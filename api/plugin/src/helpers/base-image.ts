@@ -68,7 +68,9 @@ export interface ParsedImageRef {
 /** Split `[host[:port]/]path[:tag][@sha256:…]`. Never throws; null for garbage. */
 export function parseImageRef(ref: string): ParsedImageRef | null {
   const trimmed = ref.trim();
-  if (!trimmed || /\s/.test(trimmed) || trimmed.includes('$')) return null;
+  // A leading `-` is never an image reference, and the parsed ref ends up as a
+  // crane argument (baseImageLocations) where it would be read as a FLAG.
+  if (!trimmed || /\s/.test(trimmed) || trimmed.includes('$') || trimmed.startsWith('-')) return null;
   let rest = trimmed;
   let digest: string | null = null;
   const at = rest.indexOf('@');

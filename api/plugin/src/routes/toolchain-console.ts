@@ -42,7 +42,7 @@ import {
   type CanaryThresholds,
 } from '../services/toolchain-console-service.js';
 
-export const CONSOLE_RELEASES_PATH = '/releases';
+const CONSOLE_RELEASES_PATH = '/releases';
 
 const releaseVersion = z.string().trim().regex(TOOLCHAIN_RELEASE_VERSION_PATTERN, 'releaseVersion must be a plain MAJOR.MINOR.PATCH release');
 

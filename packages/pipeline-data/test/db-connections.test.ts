@@ -42,6 +42,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
 const { Connection, db, closeConnection, testConnection, getConnection } = await import('../src/database/postgres-connection.js');
 const read = await import('../src/database/read-connection.js');
+const publicReader = await import('../src/database/public-reader.js');
 
 const ENV_KEYS = ['DB_HOST', 'DB_PORT', 'DATABASE', 'DB_USER', 'DB_PASSWORD', 'NODE_ENV', 'DRIZZLE_MAX_POOL_SIZE',
   'DB_READ_HOST', 'DB_READ_ENABLED', 'DB_READ_DATABASE', 'DB_READ_PORT', 'DB_READ_MAX_POOL_SIZE', 'DB_SSL', 'PGSSLMODE'];
@@ -191,5 +192,34 @@ describe('read replica', () => {
     expect(replica.end).toHaveBeenCalled();
     // Forgotten after close: the next ask builds a fresh pool.
     expect(read.getReadPool()).not.toBe(replica);
+  });
+});
+
+describe('public reader', () => {
+  const savedPw = process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD;
+  beforeEach(async () => {
+    await publicReader.closePublicReader();
+    process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD = 'reader-pw';
+    pools.length = 0;
+  });
+  afterEach(async () => {
+    await publicReader.closePublicReader();
+    if (savedPw === undefined) delete process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD;
+    else process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD = savedPw;
+  });
+
+  it('an idle-client error is logged, never thrown (an unhandled pool error would crash the process)', () => {
+    publicReader.getPublicReaderDb();
+    const pool = pools[0]!;
+    expect(pool.handlers.error).toBeDefined();
+    expect(() => pool.handlers.error!(new Error('pgbouncer restarted'))).not.toThrow();
+  });
+
+  it('closeConnection closes the public reader pool too', async () => {
+    Connection.getInstance({ enableLogging: false });
+    publicReader.getPublicReaderDb();
+    const reader = pools.find((p) => p.config.user === publicReader.PUBLIC_READER_ROLE)!;
+    await closeConnection();
+    expect(reader.end).toHaveBeenCalled();
   });
 });

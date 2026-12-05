@@ -40,7 +40,7 @@ import {
   PLATFORM_INTERNAL,
   SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
-import { Config } from '@pipeline-builder/pipeline-core';
+import { internalClient } from '../helpers/report-helpers.js';
 
 const logger = createLogger('report-identity');
 
@@ -82,10 +82,7 @@ export interface ReportIdentity {
   readers(orgId: string): Promise<ReportReaders | null>;
 }
 
-function client(): InternalHttpClient {
-  const { services } = Config.get('server');
-  return new InternalHttpClient({ host: services.platformHost, port: services.platformPort });
-}
+const client = (): InternalHttpClient => internalClient('platform');
 
 const headers = () => ({
   Authorization: getServiceAuthHeader({ serviceName: 'reporting', orgId: SYSTEM_ORG_ID, role: 'member' }),

@@ -11,6 +11,7 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { renderUntrustedMarkdown } from '@pipeline-builder/api-server/markdown';
 import { Router } from 'express';
 import { z } from 'zod';
+import { findOwnPlugin } from './own-plugin.js';
 import { onPluginDeprecated } from '../helpers/deprecation-notice.js';
 import { assertNotManaged, isYankedVersion } from '../helpers/managed-toolchain.js';
 import { shapePlugin } from '../helpers/plugin-helpers.js';
@@ -130,7 +131,8 @@ export function createUpdatePluginRoutes(): Router {
 
     ctx.log('INFO', 'Plugin update request received', { id });
 
-    const existing = await pluginService.findById(id, orgId);
+    // Another org's version (one the read can see) answers like a missing one.
+    const existing = await findOwnPlugin(id, orgId);
 
     if (!existing) return sendEntityNotFound(res, 'Plugin');
 

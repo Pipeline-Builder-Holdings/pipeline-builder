@@ -312,33 +312,13 @@ describe('callQuotaExemption', () => {
 // increment() / decrement() — fire-and-forget, never throw
 // ---------------------------------------------------------------------------
 
-describe('quota.increment', () => {
-  it('posts to the increment endpoint on the happy path', async () => {
-    const quotaService = await loadQuotaService();
-    mockPost.mockResolvedValue(httpResponse(200, { success: true }));
-
-    await expect(quotaService.increment('org1', 'apiCalls', AUTH, 2)).resolves.toBeUndefined();
-    expect(mockPost).toHaveBeenCalledWith(
-      '/quotas/org1/increment',
-      { quotaType: 'apiCalls', amount: 2 },
-      expect.any(Object),
-    );
-  });
-
-  it('does not throw when the service is unreachable (null response)', async () => {
-    const quotaService = await loadQuotaService();
-    mockPost.mockResolvedValue(null);
-    await expect(quotaService.increment('org1', 'apiCalls', AUTH)).resolves.toBeUndefined();
-  });
-});
-
 describe('usage attribution + metering selection', () => {
   it('sends an explicit attribution block and its request id', async () => {
     const quotaService = await loadQuotaService();
-    mockPost.mockResolvedValue(httpResponse(200, { success: true }));
+    mockPost.mockResolvedValue(httpResponse(200, { success: true, data: { quota: { type: 'automationCalls', limit: 5, used: 1, remaining: 4 } } }));
     const attribution = { principalType: 'service_account' as const, principalId: 'sa-1', keyId: 'k-1', route: 'GET /plugins/:name', requestId: 'req-1' };
 
-    await quotaService.increment('org1', 'automationCalls', AUTH, 1, attribution);
+    await quotaService.reserve('org1', 'automationCalls', AUTH, 1, attribution);
 
     const [, body, opts] = mockPost.mock.calls[0] as [string, Record<string, unknown>, { headers: Record<string, string> }];
     expect(body).toEqual({ quotaType: 'automationCalls', amount: 1, attribution });
@@ -364,26 +344,6 @@ describe('usage attribution + metering selection', () => {
     mockPost.mockResolvedValue(httpResponse(200, { success: true }));
     await quotaService.decrement('org1', 'plugins', AUTH, 1);
     expect(mockPost.mock.calls[0][1]).toEqual({ quotaType: 'plugins', amount: 1 });
-  });
-
-  it('counts a LOST metering increment, but not an over-limit 429', async () => {
-    jest.resetModules();
-    registerMocks();
-    const emitter = await import('../src/utils/metric-emitter.js');
-    const counts: Array<[string, Record<string, string> | undefined]> = [];
-    emitter.setCounterEmitter((name, labels) => { counts.push([name, labels]); });
-    const mod = await import('../src/services/quota.js');
-    const quotaService = mod.createQuotaService();
-
-    mockPost.mockResolvedValueOnce(httpResponse(429, { success: false, code: 'QUOTA_EXCEEDED' }));
-    await quotaService.increment('org1', 'apiCalls', AUTH);
-    mockPost.mockResolvedValueOnce(null);
-    await quotaService.increment('org1', 'apiCalls', AUTH);
-    mockPost.mockResolvedValueOnce(httpResponse(500, {}));
-    await quotaService.increment('org1', 'apiCalls', AUTH);
-    emitter.resetCounterEmitter();
-
-    expect(counts.filter(([n]) => n === 'quota_increment_failures_total').map(([, l]) => l?.reason)).toEqual(['unreachable', 'non-ok']);
   });
 
   it('meteredQuotaTypeFor: an org service account spends automationCalls instead of apiCalls', async () => {
@@ -646,5 +606,30 @@ describe('quota.reportUsage (after-the-call AI usage report)', () => {
     const quotaService = await loadQuotaService();
     await quotaService.reportUsage!('org1', 'aiCalls', AUTH, { tokensIn: 0, tokensOut: 0 });
     expect(mockPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('quota client request timeout', () => {
+  it('defaults to QUOTA_SERVICE_TIMEOUT_MS (5000 when unset); an explicit config.timeout wins', async () => {
+    const configs: Array<{ timeout?: number }> = [];
+    const load = async () => {
+      jest.resetModules();
+      registerMocks();
+      jest.unstable_mockModule('../src/services/http-client.js', () => ({
+        createSafeClient: (config: { timeout?: number }) => { configs.push(config); return { get: mockGet, post: mockPost, put: mockPut, delete: mockDelete }; },
+      }));
+      return import('../src/services/quota.js');
+    };
+    try {
+      delete process.env.QUOTA_SERVICE_TIMEOUT_MS;
+      (await load()).createQuotaService();
+      process.env.QUOTA_SERVICE_TIMEOUT_MS = '1500';
+      const mod = await load();
+      mod.createQuotaService();
+      mod.createQuotaService({ timeout: 900 });
+      expect(configs.map((c) => c.timeout)).toEqual([5000, 1500, 900]);
+    } finally {
+      delete process.env.QUOTA_SERVICE_TIMEOUT_MS;
+    }
   });
 });

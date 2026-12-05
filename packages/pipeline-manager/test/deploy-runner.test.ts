@@ -15,7 +15,7 @@ jest.unstable_mockModule('../src/utils/cdk-utils.js', () => ({
   __esModule: true,
   executeCdkShellCommand: (...a: unknown[]) => mockExecuteCdk(...(a as [])),
   spawnCdkShellCommand: (...a: unknown[]) => mockSpawnCdk(...(a as [])),
-  resolveBoilerplatePath: () => '/app/boilerplate.js',
+  boilerplateAppArg: () => "--app='node /app/boilerplate.js'",
 }));
 jest.unstable_mockModule('../src/utils/registry.js', () => ({
   __esModule: true,

@@ -267,6 +267,13 @@ export async function notifyThresholds(input: ThresholdInput): Promise<void> {
         priority: threshold >= 100 ? 'high' : 'normal',
       });
       emitCounter(NOTICES_METRIC, { type: input.quotaType, threshold: String(threshold), outcome: delivered ? 'sent' : 'failed' });
+      if (!delivered) {
+        // Give the claim back: kept, it deduped every later attempt this period,
+        // so one message-service blip lost the notice for the whole period. The
+        // email/webhook legs wait for that retry so it does not send them twice.
+        await releaseClaim(input, threshold);
+        continue;
+      }
       await deliverEmail(input, threshold, text);
       if (settings?.webhookUrl) await deliverWebhook(settings.webhookUrl, input, threshold, text.subject);
     }
@@ -274,6 +281,19 @@ export async function notifyThresholds(input: ThresholdInput): Promise<void> {
     emitCounter(NOTICES_METRIC, { type: input.quotaType, threshold: 'any', outcome: 'failed' });
     logger.warn('Quota threshold notice failed', { rootOrgId: input.rootOrgId, quotaType: input.quotaType, error: errorMessage(err) });
   }
+}
+
+/** Undo a notice claim whose inbox delivery failed (best effort: a stuck claim only costs the retry). */
+async function releaseClaim(input: ThresholdInput, threshold: QuotaNoticeThreshold): Promise<void> {
+  claimedNotices.delete(noticeKey(input, threshold));
+  await QuotaNotice.deleteOne({
+    rootOrgId: input.rootOrgId,
+    quotaType: input.quotaType,
+    periodResetAt: input.resetAt ?? 'unknown',
+    threshold,
+  }).catch((err: unknown) => logger.warn('Could not release a failed quota-notice claim', {
+    rootOrgId: input.rootOrgId, quotaType: input.quotaType, threshold, error: errorMessage(err),
+  }));
 }
 
 let platformClient: ReturnType<typeof createSafeClient> | null = null;

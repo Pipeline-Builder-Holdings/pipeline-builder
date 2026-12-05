@@ -988,6 +988,20 @@ describe('DELETE /subscriptions/by-org/:orgId (admin Purge)', () => {
     expect(JSON.stringify(event)).not.toContain('cus_LEAKED');
   });
 
+  it('drops a still-existing org back to the baseline tier once nothing billable is left (no paid entitlements for free)', async () => {
+    mockSubscriptionFind.mockReturnValue({ limit: jest.fn<AnyFn>().mockResolvedValue([makeSubscription({ orgId: 'org-9' })]) });
+    mockCancelSubscription.mockResolvedValue(undefined);
+    await handler(mockReq({ params: { orgId: 'org-9' }, user: { organizationId: 'sys-org', sub: 'sysadmin-1' } }), mockRes());
+    expect(mockSyncTierToQuotaService).toHaveBeenCalledWith('org-9', 'developer', expect.anything(), undefined, []);
+  });
+
+  it('leaves entitlements alone while a subscription is retained (still live at the provider)', async () => {
+    mockSubscriptionFind.mockReturnValue({ limit: jest.fn<AnyFn>().mockResolvedValue([]) });
+    mockSubscriptionDistinct.mockResolvedValue(['sub-live']);
+    await handler(mockReq({ params: { orgId: 'org-9' }, user: { organizationId: 'sys-org', sub: 'sysadmin-1' } }), mockRes());
+    expect(mockSyncTierToQuotaService).not.toHaveBeenCalled();
+  });
+
   it('looks up every NON-TERMINAL subscription (incomplete included), not just active, for the provider-cancel sweep', async () => {
     mockSubscriptionFind.mockReturnValue({ limit: jest.fn<AnyFn>().mockResolvedValue([]) });
     const req = mockReq({ params: { orgId: 'org-9' }, user: { organizationId: 'sys-org', sub: 'sysadmin-1' } });

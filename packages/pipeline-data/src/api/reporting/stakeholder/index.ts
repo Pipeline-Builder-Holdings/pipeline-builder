@@ -33,7 +33,6 @@ export {
 export {
   REPORT_TEMPLATE_SPECS,
   getReportTemplate,
-  assertTemplatesResolve,
   type ReportTemplateSpec,
 } from './templates.js';
 

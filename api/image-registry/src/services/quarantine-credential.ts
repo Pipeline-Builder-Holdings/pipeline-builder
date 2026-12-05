@@ -16,8 +16,9 @@
  */
 
 import { createPublicKey, randomUUID } from 'crypto';
-
+import { QUARANTINE_SUBMISSION_ID_RE } from '@pipeline-builder/api-core';
 import jwt from 'jsonwebtoken';
+import { tunables } from '../config/tunables.js';
 
 /** The signing config, loaded on first use (the route module that mints must not need it at import). */
 async function signing() {
@@ -25,13 +26,11 @@ async function signing() {
 }
 
 /** The audience that marks a quarantine build credential (never the registry's own `service`). */
-export const QUARANTINE_CREDENTIAL_AUDIENCE = 'pb-quarantine-build';
+const QUARANTINE_CREDENTIAL_AUDIENCE = 'pb-quarantine-build';
 /** Basic-auth username the plugin service writes with the credential (informational). */
-export const QUARANTINE_CREDENTIAL_USERNAME = '_quarantine';
+const QUARANTINE_CREDENTIAL_USERNAME = '_quarantine';
 /** Longest credential lifetime (a build + scan + smoke test window, with slack). */
-export const QUARANTINE_CREDENTIAL_MAX_TTL_SECONDS = 3 * 3600;
-/** One lowercase path component — the submission id `quarantine/<id>` is keyed by. */
-const SUBMISSION_ID_RE = /^[a-z0-9][a-z0-9-]{0,127}$/;
+export const QUARANTINE_CREDENTIAL_MAX_TTL_SECONDS = tunables.quarantineCredentialMaxTtlSeconds;
 
 interface QuarantineClaims {
   sub: string;
@@ -40,7 +39,7 @@ interface QuarantineClaims {
 
 /** Whether `id` can name a quarantine repository. */
 export function isQuarantineSubmissionId(id: string): boolean {
-  return SUBMISSION_ID_RE.test(id);
+  return QUARANTINE_SUBMISSION_ID_RE.test(id);
 }
 
 /** Mint a credential for `quarantine/<submissionId>`, valid for `ttlSeconds` (clamped to [60, max]). */

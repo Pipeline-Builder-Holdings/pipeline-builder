@@ -165,6 +165,36 @@ describe('log export', () => {
     }));
   });
 
+  it('a client that disconnects WHILE Loki is being read ends the export (close fired before any full buffer)', async () => {
+    let pagesRead = 0;
+    // eslint-disable-next-line prefer-const
+    let res: EventEmitter & { destroyed: boolean; ended: boolean; setHeader(): unknown; write: jest.Mock; end(): unknown };
+    iterateLogs = async function* () {
+      for (let i = 0; i < 5; i++) {
+        pagesRead += 1;
+        // The socket goes away during the Loki fetch: `close` fires now, never again.
+        if (i === 1) { res.destroyed = true; res.emit('close'); }
+        yield [{ time: Date.now(), line: `line ${i}`, labels: {} }];
+      }
+    };
+    // A destroyed stream's write returns false and never emits drain or close.
+    res = Object.assign(new EventEmitter(), {
+      destroyed: false,
+      ended: false,
+      setHeader() { return res; },
+      write: jest.fn(() => !res.destroyed),
+      end() { res.ended = true; return res; },
+    });
+    const run = (ctl.logExport as unknown as (req: unknown, r: unknown) => Promise<void>)(
+      { user: MEMBER, query: { range: '1h' }, headers: {} }, res,
+    );
+    const outcome = await Promise.race([run.then(() => 'done'), new Promise((r) => setTimeout(() => r('hung'), 500))]);
+    iterateLogs = async function* () { /* nothing */ };
+    expect(outcome).toBe('done');
+    expect(pagesRead).toBe(2);
+    expect(res.ended).toBe(false);
+  });
+
   // A `# TRUNCATED` comment line is not JSON: it broke every JSONL consumer
   // (jq, a line-by-line JSON.parse) at the very end of a truncated export.
   it('marks a truncated JSONL export with a JSON line, keeping every line parseable', async () => {

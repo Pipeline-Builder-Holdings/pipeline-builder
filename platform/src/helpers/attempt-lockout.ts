@@ -73,7 +73,7 @@ export async function recordFailure(
       ...(windowMs !== undefined ? { $max: { expiresAt: new Date(Date.now() + windowMs) } } : {}),
       ...(pull ? { $pull: pull } : {}),
     },
-    { new: true, projection: { failedAttempts: 1 }, ...(upsert ? { upsert: true } : {}) },
+    { returnDocument: 'after', projection: { failedAttempts: 1 }, ...(upsert ? { upsert: true } : {}) },
   ).lean();
   if (!updated || (updated.failedAttempts ?? 0) < limits.maxFailures) return;
   const lockedUntil = new Date(Date.now() + limits.lockoutMs);

@@ -3,8 +3,9 @@
 
 import { useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
+import { ADVISORY_STATES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Check, FilePenLine, Plus, ShieldAlert, Undo2, X } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { FormField } from '@/components/ui/FormField';
@@ -16,7 +17,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import {
-  ADVISORY_SOURCE_LABELS, ADVISORY_STATE_COLORS, ADVISORY_STATE_LABELS, severityColor, severityLabel,
+  ADVISORY_SOURCE_LABELS, ADVISORY_STATE, severityColor, severityLabel,
 } from '@/lib/advisories';
 import { formatError } from '@/lib/constants';
 import type { AdvisoryInput, AdvisoryState, AdvisoryView } from '@/types/ecosystem';
@@ -37,8 +38,6 @@ type Action =
   | { kind: 'create'; value: AdvisoryFormValue; error?: string | null }
   | { kind: 'save'; advisory: AdvisoryView; value: AdvisoryInput; error?: string | null }
   | { kind: 'publish' | 'discard' | 'withdraw'; advisory: AdvisoryView };
-
-const STATES: AdvisoryState[] = ['draft', 'published', 'withdrawn'];
 
 /**
  * Ecosystem console → Advisories (`plugins:moderate`). Drafts come
@@ -140,7 +139,7 @@ export function AdvisoriesPanel({ can }: Props) {
       <div className="space-y-4">
         <FormField label="State" className="max-w-[12rem]">
           <Select value={state} onChange={(e) => setState(e.target.value as AdvisoryState)}>
-            {STATES.map((s) => <option key={s} value={s}>{ADVISORY_STATE_LABELS[s]}</option>)}
+            {ADVISORY_STATES.map((s) => <option key={s} value={s}>{ADVISORY_STATE[s].label}</option>)}
           </Select>
         </FormField>
 
@@ -149,7 +148,7 @@ export function AdvisoriesPanel({ can }: Props) {
         ) : advisoriesQ.error ? (
           <RetryError message={formatError(advisoriesQ.error, 'Failed to load advisories')} onRetry={advisoriesQ.refetch} />
         ) : advisories.length === 0 ? (
-          <EmptyState compact icon={ShieldAlert} title={`No ${ADVISORY_STATE_LABELS[state].toLowerCase()} advisories`} />
+          <EmptyState compact icon={ShieldAlert} title={`No ${ADVISORY_STATE[state].label.toLowerCase()} advisories`} />
         ) : (
           <ul className="space-y-3" aria-label="Ecosystem advisories">
             {advisories.map((a) => (
@@ -159,7 +158,7 @@ export function AdvisoriesPanel({ can }: Props) {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-sm font-medium text-fg">{a.publisherHandle}/{a.listingName}</span>
                       <Badge color={severityColor(a.severity)}>{severityLabel(a.severity)}</Badge>
-                      <Badge color={ADVISORY_STATE_COLORS[a.state]}>{ADVISORY_STATE_LABELS[a.state]}</Badge>
+                      <SpecBadge spec={ADVISORY_STATE[a.state]} />
                       <Badge color="indigo">{ADVISORY_SOURCE_LABELS[a.source]}</Badge>
                     </div>
                     <p className="text-sm text-fg">{a.summary}</p>

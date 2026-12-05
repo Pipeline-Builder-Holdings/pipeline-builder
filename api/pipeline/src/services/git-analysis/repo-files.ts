@@ -7,8 +7,7 @@ import type { RepoFile } from './analysis-core.js';
 /**
  * Which file CONTENTS an analysis reads for the prompt, and how much of each.
  *
- * The prompt used to tell the model to "use the commands from buildspec.yml"
- * without ever fetching it. These are the few files that actually say how a
+ * These are the few files that actually say how a
  * repository builds ({@link REPOSITORY_BUILD_FILES}, shared with the runner's
  * inspect build, which collects the same files from a clone) — read through the analyzers' SSRF-safe
  * `fetchWithTimeout`, each response capped at {@link MAX_FILE_RESPONSE_BYTES},
@@ -23,7 +22,7 @@ export const MAX_FILES = 8;
 /** Cap on one file read's RESPONSE (bytes) — a larger file is skipped, never streamed in. */
 export const MAX_FILE_RESPONSE_BYTES = 128 * 1024;
 /** Characters of one file's summary that reach the prompt. */
-export const MAX_FILE_CHARS = 6_000;
+const MAX_FILE_CHARS = 6_000;
 
 
 /** An entry of a directory listing. */
@@ -70,7 +69,7 @@ export function filesToRead(input: {
  * dependency lists are noise and can be huge), any other file as text — both
  * capped at {@link MAX_FILE_CHARS}. Null when there is nothing usable.
  */
-export function summarizeFile(path: string, text: string): string | null {
+function summarizeFile(path: string, text: string): string | null {
   if (!text.trim()) return null;
   if (path === 'package.json' || path.endsWith('/package.json')) {
     try {
@@ -90,7 +89,7 @@ export function summarizeFile(path: string, text: string): string | null {
  * Read `paths` with `read` (fail-soft: a file that errors, is too large or is
  * empty is skipped) and summarize each.
  */
-export async function readRepoFiles(paths: string[], read: (path: string) => Promise<string | null>): Promise<RepoFile[]> {
+async function readRepoFiles(paths: string[], read: (path: string) => Promise<string | null>): Promise<RepoFile[]> {
   const results = await Promise.all(paths.map(async (path) => {
     try {
       const text = await read(path);
@@ -119,7 +118,7 @@ export function encodePath(path: string): string {
  * branch or subdirectory is not there (a `null` listing is a 404). The default
  * branch's root 404 is an empty repository, not an error.
  */
-export function requireTarget(
+function requireTarget(
   root: DirEntry[] | null,
   dir: DirEntry[] | null | undefined,
   target: { branch: string; defaultBranch: string; subdirectory: string },

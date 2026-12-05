@@ -297,16 +297,15 @@ describe('plugin version numbering', () => {
 });
 
 describe('remediationPublishMode', () => {
-  const ok = { majorUpgrade: false, hasSmokeTest: true, askAgentPatch: false };
+  const ok = { majorUpgrade: false, hasSmokeTest: true };
   it('publishes automatically only under apply with nothing holding it', () => {
     expect(remediationPublishMode('apply', ok)).toEqual({ mode: 'apply', proposeReasons: [] });
     expect(remediationPublishMode('propose', ok)).toEqual({ mode: 'propose', proposeReasons: ['org_mode'] });
     expect(remediationPublishMode('off', ok)).toEqual({ mode: 'off', proposeReasons: [] });
   });
-  it('holds major upgrades, plugins without smokeTest and ask-agent patches for approval', () => {
+  it('holds major upgrades and plugins without smokeTest for approval', () => {
     expect(remediationPublishMode('apply', { ...ok, majorUpgrade: true }).proposeReasons).toEqual(['major_upgrade']);
     expect(remediationPublishMode('apply', { ...ok, hasSmokeTest: false }).proposeReasons).toEqual(['no_smoke_test']);
-    expect(remediationPublishMode('apply', { ...ok, askAgentPatch: true })).toEqual({ mode: 'propose', proposeReasons: ['ask_agent_patch'] });
   });
 });
 

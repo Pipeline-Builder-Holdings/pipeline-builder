@@ -4,6 +4,7 @@
 import crypto from 'crypto';
 import { createLogger, PLAN_TIERS, SYSTEM_ORG_ID, SYSTEM_ORG_SLUG, type PlanTier } from '@pipeline-builder/api-core';
 import { isAdminOrgRole, type OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
+import bcrypt from 'bcryptjs';
 import type { ClientSession } from 'mongoose';
 import { DUPLICATE_CREDENTIALS, RESERVED_ORG_NAME, ONBOARDING_USER_NOT_FOUND, ONBOARDING_NO_ORG, ACCOUNT_EMAIL_UNVERIFIED, OAUTH_LINK_REQUIRES_SIGN_IN, SSO_SUPERADMIN_REFUSED } from './auth-errors.js';
 import { seedDefaultRoles } from './roles-service.js';
@@ -19,18 +20,33 @@ import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('auth-service');
 
+/** Compare-and-set attempts for minting a verification token against concurrent email changes. */
+const VERIFICATION_MINT_ATTEMPTS = 3;
+
+/**
+ * A hash of a random secret at the configured cost, compared against when a
+ * sign-in names no password account (see findByCredentials). Minted once.
+ */
+let dummyHash: Promise<string> | undefined;
+function dummyPasswordHash(): Promise<string> {
+  dummyHash ??= bcrypt.hash(crypto.randomBytes(16).toString('hex'), config.auth.passwordSaltRounds);
+  return dummyHash;
+}
+
+/** Only the SHA-256 of a verification token is stored. */
+function hashVerificationToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
 /**
  * Tier for the platform's own system org: always `unlimited`.
  *
- * It used to be `enterprise` whenever billing was ON, "so it reconciles like a
- * normal high-tier org". But the system org is not a customer, and `enterprise`
- * is a SELLABLE tier with finite caps — so the platform's own org was metered
- * against limits someone might lower, and counted as a subscriber in anything
- * that aggregates orgs by tier.
- *
- * `unlimited` is the tier built for this. Its limits are hard-wired to -1 and
- * deliberately not env-overridable, STANDARD_TIERS excludes it so it is never
- * offered for sale, and it is already team-capable.
+ * The system org is not a customer: a SELLABLE tier (finite caps) would meter
+ * the platform's own org against limits someone might lower, and count it as a
+ * subscriber wherever orgs are aggregated by tier. `unlimited` is the tier
+ * built for this. Its limits are hard-wired to -1 and deliberately not
+ * env-overridable, STANDARD_TIERS excludes it so it is never offered for sale,
+ * and it is already team-capable.
  *
  * Billing handles it without a special case, which is why this is safe with
  * billing ON: the `unlimited` plan is seeded precisely "so the tier→plan
@@ -67,7 +83,6 @@ interface RegisterResult {
   organizationName: string;
   /** The new org's plan. Absent when the account joined an existing org by invitation. */
   planId?: string;
-  /** Set when the account was created by accepting an invitation (no org of its own was made). */
   /** Set when the registration ACCEPTED an invitation, with what that grant
    *  conferred — the Roles it named, and any dropped because the inviter's
    *  authority had lapsed. Carried so the `invitation.accept` audit this path
@@ -352,8 +367,14 @@ class AuthService {
       $or: [{ email: identifier.toLowerCase() }, { username: identifier.toLowerCase() }],
     }).select('+password +isSuperAdmin');
 
-    if (!user || !(await user.comparePassword(password))) return null;
-    return user;
+    if (!user?.password) {
+      // No password to check (unknown identifier, or a social/SSO-only account):
+      // still pay for one bcrypt compare, so the response time doesn't say
+      // whether the identifier names a password account.
+      await bcrypt.compare(password, await dummyPasswordHash());
+      return null;
+    }
+    return (await user.comparePassword(password)) ? user : null;
   }
 
   /**
@@ -452,21 +473,32 @@ class AuthService {
   /**
    * Generate + persist an email-verification token for the user. Returns
    * the raw token (caller emails it to the user) or marks already-verified.
+   *
+   * The token is stored ONLY while the address it is mailed to is still the
+   * account's address (a compare-and-set on `email`): an email change landing
+   * between the read and the write would otherwise leave a link, mailed to the
+   * OLD address, that verifies the NEW one. A lost race re-reads and mints for
+   * the current address.
    */
   async createVerificationToken(userId: string): Promise<VerificationDispatch | null> {
-    const user = await User.findById(userId).select('+emailVerificationToken +emailVerificationExpires');
-    if (!user) return null;
+    for (let attempt = 0; attempt < VERIFICATION_MINT_ATTEMPTS; attempt++) {
+      const user = await User.findById(userId).select('email isEmailVerified').lean();
+      if (!user) return null;
+      if (user.isEmailVerified) return { rawToken: '', email: user.email, alreadyVerified: true };
 
-    if (user.isEmailVerified) {
-      return { rawToken: '', email: user.email, alreadyVerified: true };
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const stored = await User.updateOne(
+        { _id: user._id, email: user.email, isEmailVerified: false },
+        {
+          $set: {
+            emailVerificationToken: hashVerificationToken(rawToken),
+            emailVerificationExpires: new Date(Date.now() + config.auth.verificationTokenTtlMs),
+          },
+        },
+      );
+      if (stored.matchedCount === 1) return { rawToken, email: user.email, alreadyVerified: false };
     }
-
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    user.emailVerificationToken = crypto.createHash('sha256').update(rawToken).digest('hex');
-    user.emailVerificationExpires = new Date(Date.now() + config.auth.verificationTokenTtlMs);
-    await user.save();
-
-    return { rawToken, email: user.email, alreadyVerified: false };
+    throw new Error('Email verification token could not be stored: the account changed concurrently');
   }
 
   /**
@@ -662,24 +694,19 @@ class AuthService {
   }
 
   /**
-   * Look up a user by the hash of the supplied verification token, mark
-   * them verified, and clear the token fields. Returns the user on
-   * success, null when the token is invalid or expired.
+   * Consume a verification token: mark its account verified and clear the
+   * token fields in ONE conditional update, so an email change racing the
+   * click (which voids the token) can never be followed by a write that
+   * verifies the new address. Returns the user on success, null when the token
+   * is invalid or expired.
    */
   async verifyEmailWithToken(rawToken: string) {
-    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
-
-    const user = await User.findOne({
-      emailVerificationToken: hashedToken,
-      emailVerificationExpires: { $gt: new Date() },
-    }).select('+emailVerificationToken +emailVerificationExpires');
-
+    const user = await User.findOneAndUpdate(
+      { emailVerificationToken: hashVerificationToken(rawToken), emailVerificationExpires: { $gt: new Date() } },
+      { $set: { isEmailVerified: true }, $unset: { emailVerificationToken: '', emailVerificationExpires: '' } },
+      { returnDocument: 'after' },
+    );
     if (!user) return null;
-
-    user.isEmailVerified = true;
-    user.emailVerificationToken = undefined;
-    user.emailVerificationExpires = undefined;
-    await user.save();
     logger.info('Email verified', { userId: user._id.toString(), email: user.email });
     return user;
   }

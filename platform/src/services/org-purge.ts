@@ -40,7 +40,7 @@ import { cascadeDeleteOrg, type CascadeReport } from './org-cascade-service.js';
 import { organizationService } from './organization-service.js';
 import { config } from '../config/index.js';
 import { recordAuditEvent } from '../helpers/audit.js';
-import { Organization, PURGE_CLAIM_STALE_MS } from '../models/index.js';
+import { Organization } from '../models/index.js';
 import { incCounter } from '../observability/metrics.js';
 
 const logger = createLogger('org-purge');
@@ -102,7 +102,7 @@ function failedTeardownLegs(report: CascadeReport): string[] {
 
 /**
  * Hand a claimed org back, so the next window retries it immediately instead of
- * waiting out {@link PURGE_CLAIM_STALE_MS}. Best-effort: if this fails the claim
+ * waiting out `config.organization.purgeClaimStaleMs`. Best-effort: if this fails the claim
  * simply goes stale on its own, which is the same outcome a crashed pod gets.
  *
  * Note there is nothing to release on the SUCCESS path — the org row is gone.
@@ -154,10 +154,10 @@ export async function purgeExpiredOrgs(run?: { signal: AbortSignal }): Promise<P
 
     // CLAIM the org before doing anything destructive. `findOneAndUpdate` is
     // atomic, so of two concurrent runners exactly one wins and the other skips.
-    // A claim older than PURGE_CLAIM_STALE_MS is reclaimed: its claimant died
+    // A claim older than `ORG_PURGE_CLAIM_STALE_MS` is reclaimed: its claimant died
     // mid-cascade, and resuming is the sequential idempotency the sweep has always
     // relied on.
-    const staleBefore = new Date(Date.now() - PURGE_CLAIM_STALE_MS);
+    const staleBefore = new Date(Date.now() - config.organization.purgeClaimStaleMs);
     let claimed: unknown;
     try {
       claimed = await Organization.findOneAndUpdate(
@@ -174,7 +174,7 @@ export async function purgeExpiredOrgs(run?: { signal: AbortSignal }): Promise<P
           ],
         },
         { $set: { purgeStartedAt: new Date() } },
-        { new: true, projection: { _id: 1 } },
+        { returnDocument: 'after', projection: { _id: 1 } },
       ).lean();
     } catch (err) {
       logger.warn('Org purge claim failed (continuing)', { orgId, error: errorMessage(err) });

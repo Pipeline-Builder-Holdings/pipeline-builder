@@ -53,7 +53,7 @@ import { Organization } from '../models/organization.js';
 const logger = createLogger('pooled-quota');
 
 /** Resolved org → team pool: the root that owns the shared caps + its whole subtree. */
-export interface OrgPool {
+interface OrgPool {
   rootOrgId: string;
   /** Root + every descendant org id (always > 1 entry). */
   scope: string[];

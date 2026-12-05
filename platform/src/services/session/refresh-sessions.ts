@@ -30,20 +30,6 @@ export type { RefreshSession } from './session-store.js';
 
 const logger = createLogger('token');
 
-/**
- * Most INTERACTIVE refresh-session slots (signed-in devices) a user keeps.
- * Opening a new one beyond this evicts the OLDEST interactive slot (push order).
- * Machine slots are counted separately and are never evicted by a sign-in.
- */
-export const MAX_REFRESH_SESSIONS = 10;
-
-/**
- * Most MACHINE slots (stored credentials from generate-token) a user keeps.
- * Opening a new one beyond this evicts the LEAST RECENTLY USED machine slot, so
- * a credential renewed daily is never dropped while abandoned ones are.
- */
-export const MAX_MACHINE_SESSIONS = 10;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -353,7 +339,9 @@ export interface NewSession {
  *
  * `interactive` — sign-in (password, OAuth, SSO) on a device. `machine` — a
  * stored credential from generate-token. Each kind has its own cap (see
- * {@link MAX_REFRESH_SESSIONS} / {@link MAX_MACHINE_SESSIONS}); opening one
+ * `config.auth.session.maxInteractivePerUser` / `maxMachinePerUser`; an
+ * interactive sign-in past it evicts the OLDEST interactive slot, a machine
+ * credential the LEAST RECENTLY USED machine slot); opening one
  * never evicts a slot of the other kind. The slot stores the scope and the
  * auth context, so later renewals can neither widen the one nor raise the other.
  *
@@ -406,7 +394,7 @@ export async function issueTokens(user: UserDocument, activeOrgId: string | unde
   const evicted = await insertSlot(
     user._id,
     slot,
-    session.kind === 'interactive' ? MAX_REFRESH_SESSIONS : MAX_MACHINE_SESSIONS,
+    session.kind === 'interactive' ? config.auth.session.maxInteractivePerUser : config.auth.session.maxMachinePerUser,
   );
   await recordIssuedToken(user._id, historyEntry);
   // A slot pushed out by the per-kind cap is signed out like any other: its

@@ -5,7 +5,7 @@
  * Tests for `listAllAlertDestinations` — the sysadmin-only cross-tenant
  * destinations view.
  *
- * The controller's contract: gate on sysadmin, escape RLS via
+ * The controller's contract (the route gates it on system-org `platform:read`): escape RLS via
  * `runWithTenantContext({ isSuperAdmin: true })`, mask every row's
  * target before returning. The masking matters — Slack hook URLs are
  * bearer-equivalent secrets and the sysadmin's view does NOT entitle
@@ -103,12 +103,15 @@ beforeEach(() => {
 });
 
 describe('listAllAlertDestinations', () => {
-  it('returns 403 when caller is not a sysadmin', async () => {
+  it('serves a Role-staffed operator the route gate admitted, without the superadmin flag', async () => {
+    // The route's requireSystemOrgPermission('platform:read') is the authority;
+    // a second superadmin check in the handler 403'd every staffed operator.
     mockIsSystemAdmin.mockReturnValue(false);
+    mockListAll.mockResolvedValue([]);
     const res = mockRes();
     await (listAllAlertDestinations as unknown as (req: any, res: any) => Promise<void>)({}, res);
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(mockListAll).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockListAll).toHaveBeenCalled();
   });
 
   it('runs the cross-tenant query inside a sysadmin tenant context', async () => {

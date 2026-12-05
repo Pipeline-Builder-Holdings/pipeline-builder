@@ -4,41 +4,22 @@
 import { randomUUID } from 'node:crypto';
 import { SYSTEM_ACTOR_ID, createCacheService } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { CrudService, schema, withTenantTx, buildMessageConditions, currentViewerUserId, withViewerContext, type CrudTx, type MessageFilter, type PaginatedResult, type QueryOptions } from '@pipeline-builder/pipeline-data';
-import { SQL, eq, and, or, sql, inArray, isNull, isNotNull } from 'drizzle-orm';
+import { CrudService, schema, withTenantTx, buildMessageConditions, currentViewerUserId, withViewerContext, type CrudMutationContext, type CrudTx, type MessageFilter, type PaginatedResult, type QueryOptions } from '@pipeline-builder/pipeline-data';
+import { SQL, eq, and, or, sql, desc, inArray, isNull, isNotNull } from 'drizzle-orm';
 import type { AnyColumn } from 'drizzle-orm/column';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { deleteAttachments } from './attachment-storage.js';
+import { inboxFilterFields, type InboxFilters } from '../helpers/inbox-filters.js';
 
 type Message = typeof schema.message.$inferSelect;
 type MessageInsert = typeof schema.message.$inferInsert;
 type MessageUpdate = Partial<Omit<MessageInsert, 'id' | 'createdAt' | 'createdBy'>>;
 
+/** Age past which a purge stash entry can only be a rolled-back attempt's (see `purgedBlobKeys`). */
+const PURGE_STASH_STALE_MS = 10 * 60 * 1000;
+
 /** Cache for message reads — announcements/conversations are stable between mutations. */
 const messageCache = createCacheService('message:', CoreConstants.CACHE_TTL_MESSAGE_SECONDS);
-
-/**
- * Optional narrowing for the announcements / conversations tab views — the same
- * filters the mixed `/` inbox honors (see `MessageFilterSchema`), so a tab can
- * be filtered SERVER-side over the whole corpus rather than client-side over
- * whichever page happened to be loaded.
- */
-export interface InboxFilters {
-  /** Free-text term over subject/content. */
-  search?: string;
-  /** Read state for the REQUESTING org (`readBy` has its key or not). */
-  isRead?: boolean;
-  priority?: MessageFilter['priority'];
-  channel?: string;
-  /** Sender relative to the viewer — see `MessageFilter.sentBy`. */
-  sentBy?: MessageFilter['sentBy'];
-  /** A specific author (`created_by`). */
-  senderUserId?: string;
-  /** A specific counterparty org (sent by it, or addressed to it). */
-  counterpartyOrgId?: string;
-  /** List what this org REMOVED from its inbox instead of the inbox. */
-  hidden?: boolean;
-}
 
 /** What a bulk hide acts on: the list filters, optionally cut to an explicit selection. */
 export interface HideScope extends InboxFilters {
@@ -46,19 +27,6 @@ export interface HideScope extends InboxFilters {
   ids?: string[];
 }
 
-/** `InboxFilters` → the builder's `MessageFilter` fields (absent keys stay absent). */
-function inboxFilterFields(f: InboxFilters): Partial<MessageFilter> {
-  return {
-    ...(f.search ? { search: f.search } : {}),
-    ...(f.isRead !== undefined ? { isRead: f.isRead } : {}),
-    ...(f.priority ? { priority: f.priority } : {}),
-    ...(f.channel ? { channel: f.channel } : {}),
-    ...(f.sentBy ? { sentBy: f.sentBy } : {}),
-    ...(f.senderUserId ? { senderUserId: f.senderUserId } : {}),
-    ...(f.counterpartyOrgId ? { counterpartyOrgId: f.counterpartyOrgId } : {}),
-    ...(f.hidden ? { hidden: true } : {}),
-  };
-}
 
 /**
  * The key an org's per-participant state lives under in `read_by` / `hidden_by`.
@@ -96,6 +64,46 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    */
   protected buildConditions(filter: Partial<MessageFilter>, orgId: string): SQL[] {
     return buildMessageConditions(withViewerContext(filter), orgId);
+  }
+
+  /**
+   * A tombstone THIS viewer may see: the base tombstone rule (pinned to the
+   * caller's org) AND the same viewer-scoped visibility the live reads apply.
+   * The inherited tombstone reads only had a `visibility`-column rung, which
+   * messages do not have — so a same-org message private to one member was
+   * readable by every colleague once deleted.
+   */
+  private viewerTombstoneConditions(orgId: string, id?: string): SQL[] {
+    return [
+      ...(id !== undefined ? [eq(schema.message.id, id)] : []),
+      eq(schema.message.orgId, orgId),
+      isNotNull(schema.message.deletedAt),
+      ...this.buildConditions({ isActive: false }, orgId),
+    ];
+  }
+
+  /** Viewer-scoped override of the inherited tombstone list (see {@link viewerTombstoneConditions}). */
+  async findDeleted(orgId: string, opts: { limit?: number; offset?: number } = {}): Promise<Message[]> {
+    const limit = Math.min(Math.max(1, opts.limit ?? 50), 200);
+    const offset = Math.max(0, opts.offset ?? 0);
+    return withTenantTx(async (tx) => tx
+      .select()
+      .from(schema.message)
+      .where(and(...this.viewerTombstoneConditions(orgId)))
+      .orderBy(desc(schema.message.deletedAt))
+      .limit(limit)
+      .offset(offset));
+  }
+
+  /** Viewer-scoped override of the inherited tombstone read (restore loads through it). */
+  async findDeletedById(id: string, orgId?: string): Promise<Message | null> {
+    if (!orgId) return super.findDeletedById(id, orgId);
+    const [row] = await withTenantTx(async (tx) => tx
+      .select()
+      .from(schema.message)
+      .where(and(...this.viewerTombstoneConditions(orgId, id)))
+      .limit(1));
+    return row ?? null;
   }
 
   protected getSortColumn(sortBy: string): AnyColumn | null {
@@ -236,8 +244,14 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    * never used for anything else. Additive (a Set, not overwrite) so a
    * concurrent purge of the same id whose DELETE matched nothing cannot erase
    * the committed attempt's keys before they are consumed.
+   *
+   * An entry older than {@link PURGE_STASH_STALE_MS} belongs to a rolled-back
+   * attempt (no purge transaction lives that long) and is swept on the next
+   * purge: the rollback resurrected its attachment rows, so a later purge of
+   * that message re-stashes them — dropping it loses nothing, and keeping it
+   * leaked one entry per rolled-back-then-restored message for the process's life.
    */
-  private readonly purgedBlobKeys = new Map<string, Set<string>>();
+  private readonly purgedBlobKeys = new Map<string, { keys: Set<string>; at: number }>();
 
   /**
    * Cascade attachment teardown when messages are HARD-purged (retention sweep
@@ -263,11 +277,16 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
       .delete(schema.messageAttachment)
       .where(inArray(schema.messageAttachment.messageId, ids))
       .returning({ messageId: schema.messageAttachment.messageId, storageKey: schema.messageAttachment.storageKey });
+    const now = Date.now();
+    for (const [messageId, entry] of this.purgedBlobKeys) {
+      if (now - entry.at > PURGE_STASH_STALE_MS) this.purgedBlobKeys.delete(messageId);
+    }
     for (const { messageId, storageKey } of removed as Array<{ messageId: string | null; storageKey: string }>) {
       if (!messageId) continue;
-      const keys = this.purgedBlobKeys.get(messageId) ?? new Set<string>();
-      keys.add(storageKey);
-      this.purgedBlobKeys.set(messageId, keys);
+      const entry = this.purgedBlobKeys.get(messageId) ?? { keys: new Set<string>(), at: now };
+      entry.keys.add(storageKey);
+      entry.at = now;
+      this.purgedBlobKeys.set(messageId, entry);
     }
   }
 
@@ -283,7 +302,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
       const stashed = this.purgedBlobKeys.get(id);
       if (!stashed) continue;
       this.purgedBlobKeys.delete(id);
-      keys.push(...stashed);
+      keys.push(...stashed.keys);
     }
     await deleteAttachments(keys);
   }
@@ -697,8 +716,10 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
   }
 
   /**
-   * Cascade soft-delete all replies in a thread.
-   * Called after deleting a root message to prevent orphaned replies.
+   * Cascade soft-delete all replies in a thread, INSIDE the transaction that
+   * tombstoned the root (`onDeleteInTx` / `deleteAsSysadmin`), so a root can
+   * never be left deleted with live replies (which kept counting as unread and
+   * could not be restored, having no batch id).
    *
    * Tenancy: replies in a thread can have either the original sender's
    * orgId OR the recipient org's orgId (depending on who replied), so we
@@ -715,7 +736,7 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    * @param orgId - The caller's org — scopes the cascade to that tenant
    * @param allOrgs - When true, skip the org-scope filter (sysadmin only)
    */
-  async deleteThread(threadId: string, userId: string, orgId: string, allOrgs = false): Promise<void> {
+  async cascadeThreadInTx(tx: CrudTx, threadId: string, userId: string, orgId: string, allOrgs = false): Promise<void> {
     const now = new Date();
     // One batch id for everything THIS conversation delete tombstones — the
     // (already soft-deleted) root and the replies swept below — so a restore of
@@ -723,51 +744,52 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
     // was deleted on its own earlier is not matched (isActive=true guard) and
     // keeps its own NULL batch id, so it is never resurrected.
     const deleteBatchId = randomUUID();
-    await withTenantTx(async (tx) => {
-      await tx
-        .update(schema.message)
-        .set({ deleteBatchId })
-        .where(and(
-          eq(schema.message.id, threadId),
-          isNull(schema.message.threadId),
-          eq(schema.message.isActive, false),
-          isNotNull(schema.message.deletedAt),
-          allOrgs ? undefined : eq(schema.message.orgId, orgId),
-        ));
-      await tx
-        .update(schema.message)
-        .set({
-          isActive: false,
-          updatedAt: now,
-          updatedBy: userId,
-          deletedAt: now,
-          deletedBy: userId,
-          deleteBatchId,
-          // Stamp the purge deadline so these cascade tombstones are collected by
-          // the retention sweep (the base delete does this; this hand-rolled path
-          // must too, else purge_after stays NULL and the rows are immortal).
-          ...this.purgeAfterStamp(now),
-        })
-        .where(
-          and(
-            eq(schema.message.threadId, threadId),
-            eq(schema.message.isActive, true),
-            allOrgs ? undefined : or(
-              eq(schema.message.orgId, orgId),
-              eq(schema.message.recipientOrgId, orgId),
-            ),
+    await tx
+      .update(schema.message)
+      .set({ deleteBatchId })
+      .where(and(
+        eq(schema.message.id, threadId),
+        isNull(schema.message.threadId),
+        eq(schema.message.isActive, false),
+        isNotNull(schema.message.deletedAt),
+        allOrgs ? undefined : eq(schema.message.orgId, orgId),
+      ));
+    await tx
+      .update(schema.message)
+      .set({
+        isActive: false,
+        updatedAt: now,
+        updatedBy: userId,
+        deletedAt: now,
+        deletedBy: userId,
+        deleteBatchId,
+        // Stamp the purge deadline so these cascade tombstones are collected by
+        // the retention sweep (the base delete does this; this hand-rolled path
+        // must too, else purge_after stays NULL and the rows are immortal).
+        ...this.purgeAfterStamp(now),
+      })
+      .where(
+        and(
+          eq(schema.message.threadId, threadId),
+          eq(schema.message.isActive, true),
+          allOrgs ? undefined : or(
+            eq(schema.message.orgId, orgId),
+            eq(schema.message.recipientOrgId, orgId),
           ),
-        );
-    });
-    // Direct tx bypasses the onAfter* hooks — invalidate the caller's cached
-    // inbox/conversation views (the preceding root-message delete already
-    // invalidated both participants via CrudService.delete's hook).
-    await this.invalidateMessageCaches(orgId);
+        ),
+      );
+    // Cache invalidation rides the root delete's own `onAfterDelete` (both
+    // participants), which runs after this transaction commits.
+  }
+
+  /** A ROOT delete cascades to its thread in the same transaction (see {@link cascadeThreadInTx}). */
+  protected async onDeleteInTx(entity: Message, tx: CrudTx, ctx: CrudMutationContext): Promise<void> {
+    if (!entity.threadId && ctx.orgId) await this.cascadeThreadInTx(tx, entity.id, ctx.userId, ctx.orgId);
   }
 
   /**
    * Sysadmin moderation: soft-delete ANY message by id, regardless of which org
-   * authored it. Mirrors `deleteThread(allOrgs=true)`: the base `delete` pins the
+   * authored it. Mirrors `cascadeThreadInTx(allOrgs=true)`: the base `delete` pins the
    * mutation to the caller's org, so a message a member org sent to the system org
    * was un-deletable by a sysadmin (404) even though the reply-cascade already
    * sweeps cross-org. This lets a sysadmin remove any conversation root/reply.
@@ -778,23 +800,29 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    */
   async deleteAsSysadmin(id: string, userId: string): Promise<Message | null> {
     const now = new Date();
-    const [deleted] = await withTenantTx(async (tx) => tx
-      .update(schema.message)
-      .set({
-        isActive: false,
-        updatedAt: now,
-        updatedBy: userId || SYSTEM_ACTOR_ID,
-        deletedAt: now,
-        deletedBy: userId || SYSTEM_ACTOR_ID,
-        // Stamp the purge deadline so sysadmin-moderated tombstones are collected
-        // by the retention sweep (parity with the base delete).
-        ...this.purgeAfterStamp(now),
-      })
-      .where(and(
-        eq(schema.message.id, id),
-        eq(schema.message.isActive, true),
-      ))
-      .returning());
+    const actor = userId || SYSTEM_ACTOR_ID;
+    const [deleted] = await withTenantTx(async (tx) => {
+      const rows = await tx
+        .update(schema.message)
+        .set({
+          isActive: false,
+          updatedAt: now,
+          updatedBy: actor,
+          deletedAt: now,
+          deletedBy: actor,
+          // Stamp the purge deadline so sysadmin-moderated tombstones are collected
+          // by the retention sweep (parity with the base delete).
+          ...this.purgeAfterStamp(now),
+        })
+        .where(and(
+          eq(schema.message.id, id),
+          eq(schema.message.isActive, true),
+        ))
+        .returning();
+      // Cross-org cascade (both participants' replies), same transaction.
+      if (rows[0] && !rows[0].threadId) await this.cascadeThreadInTx(tx, id, actor, rows[0].orgId, true);
+      return rows;
+    });
     if (deleted) {
       // Reuse the delete hook so BOTH participants' cached inbox/conversation
       // views are invalidated (the actual message's sender + recipient orgs, not

@@ -67,7 +67,7 @@ const TEMPLATE_PROMPT_VERSION = 'ask-template@2';
 const TEMPLATE_TEMPERATURE = 0.2;
 
 /** What a generating tool says once the turn's generation budget is spent. */
-export const GENERATION_BUDGET_SPENT =
+const GENERATION_BUDGET_SPENT =
   `This reply has already started its limit of ${ASK_MAX_TURN_GENERATIONS} AI drafts. `
   + 'Finish with the drafts you have; the user can ask for more in a new message.';
 
@@ -339,8 +339,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'template to instantiate into a pipeline, and to see which inputs it needs.',
       inputSchema: z.object({}),
       execute: async () => {
-        const res = (await pipeline.get('/pipeline-templates')) as { data?: unknown };
-        return { templates: res?.data ?? res };
+        return { templates: unwrap(await pipeline.get('/pipeline-templates')) };
       },
     }),
 

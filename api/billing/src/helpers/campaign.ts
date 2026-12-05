@@ -12,7 +12,7 @@
  * claimed alongside the redemption and released on any later failure.
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { aggregateLedgerSpend, type LedgerSpend } from './ledger-spend.js';
 import { Campaign } from '../models/campaign.js';
@@ -126,7 +126,14 @@ export async function releaseCampaignBudget(campaignId: string, cents: number): 
   await Campaign.findOneAndUpdate(
     { _id: campaignId, spentCents: { $gte: cents } },
     { $inc: { spentCents: -cents, grantsCount: -1 } },
-  ).catch(() => undefined);
+  ).catch((error: unknown) => {
+    // Best-effort (the caller is already unwinding a failure it must surface),
+    // but never silent: an unreleased claim leaves the budget over-counted.
+    incCounter('billing_campaign_budget_release_failed_total', {});
+    logger.warn('Could not release a campaign budget claim; spentCents stays over-counted until reconciled', {
+      campaignId, cents, error: errorMessage(error),
+    });
+  });
 }
 
 /**

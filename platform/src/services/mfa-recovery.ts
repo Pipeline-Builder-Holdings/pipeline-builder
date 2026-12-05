@@ -46,6 +46,7 @@ import {
   MFA_RESET_SELF,
 } from './mfa-recovery-errors.js';
 import { deleteAllSlots } from './session/session-store.js';
+import { envLite } from '../config/env-lite.js';
 import { hasMembershipOutsideAccount } from '../helpers/account-membership.js';
 import { MFA_RESET_GRACE_MAX_HOURS } from '../helpers/mfa-policy.js';
 import { publishUserRevocation } from '../helpers/session-revocation.js';
@@ -64,8 +65,6 @@ const logger = createLogger('mfa-recovery');
 
 /** Default enrolment grace after a reset. */
 export const MFA_RESET_GRACE_DEFAULT_HOURS = 72;
-/** How long a request waits for a second admin before it can't be approved. */
-export const MFA_RESET_REQUEST_TTL_MS = 24 * 60 * 60 * 1000;
 
 
 /** What a reset removed and granted. */
@@ -122,7 +121,7 @@ export async function resetFactors(userId: string, graceHours?: number): Promise
     const bumped = await User.findByIdAndUpdate(
       userId,
       { $inc: { tokenVersion: 1 }, $set: { mfaResetGraceUntil: graceUntil } },
-      { new: true, session },
+      { returnDocument: 'after', session },
     ).select('tokenVersion claimsVersion').lean();
     await deleteAllSlots(userId, session);
     return { passkeys: passkeysRes, totp: totpRes, codes: codesRes, updated: bumped };
@@ -298,7 +297,7 @@ export async function requestMfaReset(input: {
       reason,
       status: 'pending',
       createdAt: now,
-      expiresAt: new Date(now.getTime() + MFA_RESET_REQUEST_TTL_MS),
+      expiresAt: new Date(now.getTime() + envLite.mfaResetRequestTtlMs),
     });
     return toRequestView(created.toObject());
   } catch (err) {
@@ -373,7 +372,7 @@ export async function approveMfaReset(input: {
       targetUserId: { $ne: approverId },
     },
     { $set: { status: 'approved', decidedBy: approverId, decidedByEmail: approver.email ?? '', decidedAt: now } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!claimed) throw new Error(await refusalFor(requestId, now));
 
@@ -424,7 +423,7 @@ export async function approveMfaReset(input: {
         },
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   return { request: toRequestView(stored ?? claimed), result };
 }
@@ -448,7 +447,7 @@ export async function denyMfaReset(input: { requestId: string; actor: ResetActor
         ...(note ? { decisionNote: note } : {}),
       },
     },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!updated) throw new Error(await refusalFor(requestId, now));
   return toRequestView(updated);

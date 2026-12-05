@@ -84,7 +84,7 @@ export const SUMMARY_MAX_OUTPUT_TOKENS = 400;
  * it is recorded on the summary's audit row, so a change in draft quality (or in the
  * ungrounded-rejection rate) can be traced to the prompt that produced it.
  */
-export const SUMMARY_PROMPT_VERSION = 'report-summary@2';
+const SUMMARY_PROMPT_VERSION = 'report-summary@2';
 
 /** Near-deterministic: a summary restates numbers, it does not need variety. */
 const SUMMARY_TEMPERATURE = 0.1;

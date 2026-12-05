@@ -308,7 +308,7 @@ function validateGeneratedPlugins(
  * that does not start with the org's name segment, so the platform derives the
  * default name. Returns the warnings to show.
  */
-export function applyCallerOrganization(props: Record<string, unknown>, organization: string | undefined): string[] {
+function applyCallerOrganization(props: Record<string, unknown>, organization: string | undefined): string[] {
   const org = organization?.trim();
   if (!org) return [];
   const warnings: string[] = [];

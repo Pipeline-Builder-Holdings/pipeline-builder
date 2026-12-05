@@ -380,7 +380,7 @@ export async function previewPromotion(
 export interface BatchResult { total: number; matched: number; granted: number; alreadyGranted: number; skippedBudget: number; spentCents: number }
 
 /**
- * Grant a promotion across the EXISTING eligible base — phase 2b activation and
+ * Grant a promotion across the EXISTING eligible base — activation and
  * the v1.1 backfill cron. Idempotent per org (the atomic dedupe guard makes a
  * re-run safe), budget-bounded; when the budget exhausts mid-run it LOGS how many
  * eligible orgs were skipped (no silent truncation).
@@ -681,7 +681,7 @@ export async function grantRecurringPromotions(subscription: SubscriptionDocumen
       }
     }
     // Guarded atomic write so it can't clobber — or be clobbered by — a
-    // concurrent credit write on the same ledger (M2). The dedupeKey guard keeps
+    // concurrent credit write on the same ledger. The dedupeKey guard keeps
     // it idempotent per period; the reservation is compensated if it loses.
     const committed = await Subscription.findOneAndUpdate(
       { _id: subscription._id, creditLedger: { $not: { $elemMatch: { dedupeKey } } } },
@@ -705,7 +705,7 @@ async function contextForSubscription(subscription: SubscriptionDocument): Promi
   return { tier: plan.tier, interval, planPriceCents: plan.prices[interval] };
 }
 
-// ─── Referral (phase 2c) ────────────────────────────────────────────
+// ─── Referral ────────────────────────────────────────────
 
 /**
  * Record a PENDING referral at signup — a NEW org (`refereeOrgId`) subscribed with

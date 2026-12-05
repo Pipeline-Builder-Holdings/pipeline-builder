@@ -70,10 +70,6 @@ const baseIngestFields = {
   detail: z.record(z.string(), z.unknown())
     .refine(d => JSON.stringify(d).length < 8192, 'detail exceeds 8KB serialized size')
     .optional(),
-  // Structured failure (FAILED events): a machine-readable `code` (e.g. a plugin
-  // resolution refusal such as `PLUGIN_NOT_INSTALLED`, a contract violation, a
-  // build error), the human message, and the plugins involved. Stored as
-  // `detail.failure` — see foldFailure.
   // Provenance from the AWS forwarder: the EventBridge event id (stored as
   // `source_event_id`, the dedup key and the thread back to the exact AWS event)
   // and the SQS message id it arrived in (kept in detail). Both opaque ids.
@@ -83,7 +79,7 @@ const baseIngestFields = {
   // forwarder in AWS's own spelling (`BUILD_GENERAL1_MEDIUM`). MEASURED, NOT
   // CHARGED: duration x this size is the vCPU-minute figure the tier ladder has
   // to be re-derived from before pipeline execution can be charged into
-  // `cpuCredits` at all. Stored as `detail.computeType` (see foldCompute)
+  // `cpuCredits` at all. Stored as `detail.computeType` (see foldIntoDetail)
   // and narrowed to our vocabulary where the credits are computed.
   //
   // A bounded STRING rather than an enum, deliberately: the producer is a
@@ -94,13 +90,17 @@ const baseIngestFields = {
   // How long a terminal CodeBuild action's build WAITED before it ran: the
   // QUEUED and PROVISIONING phase lengths in ms, read by the forwarder off the
   // same BatchGetBuilds record as `computeType`. Stored as `detail.buildPhases`
-  // (see foldBuildPhases) and read by the Flow report's queue-time panel. A phase
+  // (see foldIntoDetail) and read by the Flow report's queue-time panel. A phase
   // AWS did not report is absent, never zero. Strict: an unknown key is a
   // producer bug, refused rather than silently stored.
   buildPhases: z.object({
     queuedMs: z.number().int().min(0).optional(),
     provisioningMs: z.number().int().min(0).optional(),
   }).strict().optional(),
+  // Structured failure (FAILED events): a machine-readable `code` (e.g. a plugin
+  // resolution refusal such as `PLUGIN_NOT_INSTALLED`, a contract violation, a
+  // build error), the human message, and the plugins involved. Stored as
+  // `detail.failure` — see foldIntoDetail.
   failure: z.object({
     code: z.string().min(1).max(64),
     message: z.string().max(2048),
@@ -145,30 +145,26 @@ const ingestBatchSchema = z.object({
 
 
 /**
- * Move an event's structured `failure` into `detail.failure`, where the event
- * row keeps it (jsonb, no column of its own) and the execution reads pick it up.
- * Its own field on the wire, so the producer cannot have it truncated by — or
- * truncate — its free-form detail.
+ * Wire fields the event row keeps inside `detail` (jsonb) rather than in a column
+ * of their own: the structured `failure` (read back by the execution reports),
+ * the measured `computeType` and the `buildPhases` queue / provisioning wait (read
+ * by the Flow report). Each is its own field on the wire so the producer cannot
+ * have it truncated by — or truncate — its free-form detail, and each is folded
+ * AFTER validation: the incoming `detail` is size-refined at 8 KB, so a field
+ * folded here cannot be the one an oversized payload sheds.
  */
-function foldFailure<E extends { failure?: unknown; detail?: Record<string, unknown> }>(event: E): Omit<E, 'failure'> {
-  const { failure, ...rest } = event;
-  return failure === undefined ? rest : { ...rest, detail: { ...(rest.detail ?? {}), failure } };
-}
+const DETAIL_FOLDED_FIELDS = ['failure', 'computeType', 'buildPhases'] as const;
+type DetailFoldedField = typeof DETAIL_FOLDED_FIELDS[number];
 
-/**
- * Same fold for `computeType`, and folded AFTER validation on purpose: the
- * incoming `detail` is size-refined at 8 KB, so a field added here cannot be the
- * one an oversized payload sheds.
- */
-function foldCompute<E extends { computeType?: unknown; detail?: Record<string, unknown> }>(event: E): Omit<E, 'computeType'> {
-  const { computeType, ...rest } = event;
-  return computeType === undefined ? rest : { ...rest, detail: { ...(rest.detail ?? {}), computeType } };
-}
-
-/** Same fold for `buildPhases` (the queue / provisioning wait), after validation like {@link foldCompute}. */
-function foldBuildPhases<E extends { buildPhases?: unknown; detail?: Record<string, unknown> }>(event: E): Omit<E, 'buildPhases'> {
-  const { buildPhases, ...rest } = event;
-  return buildPhases === undefined ? rest : { ...rest, detail: { ...(rest.detail ?? {}), buildPhases } };
+/** Move every {@link DETAIL_FOLDED_FIELDS} field the event carries into its `detail`. */
+function foldIntoDetail<E extends { detail?: Record<string, unknown> } & Partial<Record<DetailFoldedField, unknown>>>(
+  event: E,
+): Omit<E, DetailFoldedField> {
+  const { failure, computeType, buildPhases, ...rest } = event;
+  const folded = Object.fromEntries(
+    Object.entries({ failure, computeType, buildPhases }).filter(([, v]) => v !== undefined),
+  );
+  return Object.keys(folded).length === 0 ? rest : { ...rest, detail: { ...(rest.detail ?? {}), ...folded } };
 }
 
 /** The ingest's region and CodePipeline name are registration hints, never part of the stored event. */
@@ -375,7 +371,7 @@ export function createEventIngestRoutes(sseManager: SSEManager): Router {
     // see ReportingService.ingestEvents for the cross-tenant rationale
     const ingest = (batch: typeof events) => runWithTenantContext(
       { isSuperAdmin: true },
-      () => reportingService.ingestEvents(batch.map(dropRegistrationHints).map(foldFailure).map(foldCompute).map(foldBuildPhases), onMetric, caller),
+      () => reportingService.ingestEvents(batch.map(dropRegistrationHints).map(foldIntoDetail), onMetric, caller),
     );
     let result = await ingest(events);
 

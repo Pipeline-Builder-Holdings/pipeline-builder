@@ -11,7 +11,7 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const logger = createLogger('dashboard-service');
 
-type Dashboard = typeof schema.dashboard.$inferSelect;
+export type Dashboard = typeof schema.dashboard.$inferSelect;
 type DashboardInsert = typeof schema.dashboard.$inferInsert;
 type DashboardPanel = typeof schema.dashboardPanel.$inferSelect;
 type DashboardPanelInsert = typeof schema.dashboardPanel.$inferInsert;

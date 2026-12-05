@@ -39,14 +39,14 @@ export const AI_QUOTA_EXHAUSTED = 'The organization has no AI generation quota l
  * the model relays. Any other code — `QUOTA_EXCEEDED`, an unknown one, none —
  * is the period cap ({@link AI_QUOTA_EXHAUSTED}).
  */
-export const QUOTA_REFUSAL_MESSAGES = {
+const QUOTA_REFUSAL_MESSAGES = {
   AI_MEMBER_SHARE_EXCEEDED: 'You have used your share of the organization\'s AI generation quota for this period.',
   AI_TOKEN_BUDGET_EXCEEDED: 'The organization\'s AI token budget for this period is used up.',
   RATE_LIMIT_EXCEEDED: 'The generator is rate-limited right now. Try again in a minute.',
 } as const satisfies Record<string, string>;
 
 /** A refusal code {@link QUOTA_REFUSAL_MESSAGES} names. */
-export type QuotaRefusalCode = keyof typeof QUOTA_REFUSAL_MESSAGES;
+type QuotaRefusalCode = keyof typeof QUOTA_REFUSAL_MESSAGES;
 
 export function quotaRefusalMessage(code: string | undefined): string {
   // Own keys only, so a code like `constructor` can never read the prototype.
@@ -60,7 +60,7 @@ export function quotaRefusalMessage(code: string | undefined): string {
  * not with a usable draft. Our wording — only the peer's CODE is read, never its
  * body (see internal-http).
  */
-export const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it was cut off, was not valid JSON, or did not match the required format. '
+const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft: it was cut off, was not valid JSON, or did not match the required format. '
   + 'Choose a larger or more capable model and try again.';
 
 /**
@@ -73,7 +73,7 @@ export const AI_OUTPUT_UNUSABLE = 'The AI model\'s answer was not a usable draft
  *  - VALIDATION_ERROR: the URL itself was refused (credentials in it, not a
  *    repository URL) or the repository couldn't be analyzed.
  */
-export const REPOSITORY_REFUSAL_MESSAGES = {
+const REPOSITORY_REFUSAL_MESSAGES = {
   REPOSITORY_NOT_ACCESSIBLE: 'The repository is private or doesn\'t exist, so it couldn\'t be read. '
     + 'If it\'s private, add an access token under Private repository token in the Ask panel\'s model settings and ask again, '
     + 'or use Create pipeline → Git URL, which can also read it with your organization\'s stored GitHub token.',
@@ -87,7 +87,7 @@ export const REPOSITORY_REFUSAL_MESSAGES = {
  * host's limit on anonymous reads is used up (GitHub allows 60 an hour). A token
  * lifts it, so say where to add one.
  */
-export const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
+const REPOSITORY_READ_RATE_LIMITED = 'The Git host\'s limit on anonymous reads is used up for now. '
   + 'Try again later — or add an access token under Private repository token in the Ask panel\'s model settings, which raises the limit.';
 
 /**

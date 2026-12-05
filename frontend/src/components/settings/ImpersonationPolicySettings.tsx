@@ -7,7 +7,7 @@ import { SectionCard } from '@/components/ui/SectionCard';
 import { Callout } from '@/components/ui/Callout';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { ToggleRow } from '@/components/ui/SettingRow';
 import { StepUpModal } from '@/components/admin/StepUpModal';
@@ -102,9 +102,7 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the access policy')} onRetry={read.refetch} />
       ) : loading || !policy || !draft ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted">
-          <LoadingSpinner size="sm" /> Loading…
-        </div>
+        <InlineLoading className="py-4 text-sm text-fg-muted" />
       ) : (
         <div className="space-y-4">
           {!policy.resolved && (

@@ -260,6 +260,8 @@ export type OfficialInstalls = (typeof OFFICIAL_INSTALLS_MODES)[number];
  * banner. `warn` is the same resolution with the fact recorded prominently.
  * `deny` refuses the upload, which is the only setting that actually stops a
  * team replacing the Official `trivy` for every pipeline that names it.
+ *
+ * Declared in increasing strictness: the team/root policy merge ranks by index.
  */
 export const SHADOWING_MODES = ['allow', 'warn', 'deny'] as const;
 export type ShadowingMode = (typeof SHADOWING_MODES)[number];

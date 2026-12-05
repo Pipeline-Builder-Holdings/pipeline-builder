@@ -4,13 +4,13 @@
 import { useId, useState, type ReactNode } from 'react';
 import { History, Lock, Wrench } from 'lucide-react';
 import { SectionCard } from '@/components/ui/SectionCard';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { StepUpModal } from '@/components/admin/StepUpModal';
@@ -20,7 +20,7 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import {
-  RELEASE_STATUS_COLOR, RELEASE_STATUS_LABEL, RESOLVED_VIA_LABEL, isReleaseSelectable, releaseWarnings,
+  RELEASE_STATUS, RESOLVED_VIA_LABEL, isReleaseSelectable, releaseWarnings,
   scanSummaryText, toolchainErrorMessage, toolchainVersionsText, warningMessages,
 } from '@/lib/toolchain';
 import type {
@@ -118,7 +118,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   if (!data) {
     return (
       <Card>
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>
+        <InlineLoading className="py-4 text-sm text-fg-muted" />
       </Card>
     );
   }
@@ -257,7 +257,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
                 <span className="min-w-0 space-y-1">
                   <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
                     <span className="font-mono">{r.releaseVersion}</span>
-                    <Badge color={RELEASE_STATUS_COLOR[r.status]}>{RELEASE_STATUS_LABEL[r.status]}</Badge>
+                    <SpecBadge spec={RELEASE_STATUS[r.status]} />
                     {r.relation !== 'current' && <Badge color="gray">{r.relation}</Badge>}
                   </span>
                   <span className="block text-xs text-fg-muted">{toolchainVersionsText(r.toolchain)}</span>

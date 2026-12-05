@@ -23,12 +23,12 @@
 
 import { createLogger, getParam, sendError, sendSuccess, userHasPermission, isSystemAdmin } from '@pipeline-builder/api-core';
 import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { audit } from '../helpers/audit.js';
 import { forbid, getAdminContext, requireAuthContext, withController } from '../helpers/controller-helper.js';
 import { releaseFeatureQuota, withFeatureQuota } from '../middleware/quota.js';
 import { canQueryCatalogKey, type CatalogCaller, QUERIES } from '../observability/catalog.js';
-import { dashboardService, type PanelInput } from '../services/dashboard-service.js';
+import { dashboardService, type Dashboard, type PanelInput } from '../services/dashboard-service.js';
 import { createDashboardSchema, updateDashboardSchema } from '../utils/validation-observability.js';
 import { validateBody } from '../utils/validation.js';
 
@@ -71,6 +71,27 @@ function checkPanelKeys(panels: PanelInput[], caller: CatalogCaller, res: Respon
     span: p.span ?? 6,
     position: p.position ?? i,
   }));
+}
+
+/**
+ * The dynamic write gate shared by update / delete / restore / purge:
+ * canWrite is creator | org-admin | sysadmin and must resolve the target row
+ * first, so it can't be a route-level requirePermission. A dashboard the caller
+ * can't even READ (a colleague's private one, another org's) answers the same
+ * 404 as GET /:id — a 403 there would confirm the id exists. Readable but not
+ * writable is a genuine 403. Sends the refusal and returns false, else true.
+ */
+function canMutate(req: Request, res: Response, dashboard: Dashboard, ctx: { orgId: string; userId: string }, refusal: string): boolean {
+  const isSuperAdmin = isSystemAdmin(req);
+  if (!dashboardService.canRead(dashboard, { ...ctx, isSuperAdmin })) {
+    sendError(res, 404, 'Dashboard not found');
+    return false;
+  }
+  if (!dashboardService.canWrite(dashboard, { ...ctx, isSuperAdmin, isOrgAdmin: userHasPermission(req, 'dashboards:write') })) {
+    forbid(req, res, 'dashboard-owner', refusal);
+    return false;
+  }
+  return true;
 }
 
 /** GET /api/dashboards — list dashboards visible to the caller. */
@@ -170,27 +191,33 @@ export const updateDashboard = withController('Update dashboard', async (req, re
   const existing = await dashboardService.findById(getParam(req.params, 'id')!);
   if (!existing) return sendError(res, 404, 'Dashboard not found');
 
-  // Handler-gated on purpose: canWrite is DYNAMIC (creator | org-admin |
-  // sysadmin) and must resolve the target dashboard first, so it can't be a
-  // route-level requirePermission.
-  const canWrite = dashboardService.canWrite(existing, {
-    orgId,
-    userId,
-    isSuperAdmin: isSystemAdmin(req),
-    isOrgAdmin: userHasPermission(req, 'dashboards:write'),
-  });
-  if (!canWrite) return forbid(req, res, 'dashboard-owner', 'You cannot modify this dashboard');
+  if (!canMutate(req, res, existing, { orgId, userId }, 'You cannot modify this dashboard')) return;
 
   const body = validateBody(updateDashboardSchema, req.body, res);
   if (!body) return;
   if (body.visibility === 'public' && !isSystemAdmin(req)) {
     return forbid(req, res, 'system-admin', 'Only system admins can promote a dashboard to public');
   }
+  const caller = getAdminContext(req);
   let panels: PanelInput[] | undefined;
   if (body.panels !== undefined) {
-    const checked = checkPanelKeys(body.panels, getAdminContext(req), res);
+    const checked = checkPanelKeys(body.panels, caller, res);
     if (!checked) return;
-    panels = checked;
+    // GET /:id withheld the panels this caller can't run, so the set they sent
+    // can't mention them — keep them after the caller's own, or a save would
+    // silently delete a colleague's admin-only panels.
+    const hidden = existing.panels
+      .filter((p) => !canQueryCatalogKey(p.queryKey, caller))
+      .map((p, i): PanelInput => ({
+        queryKey: p.queryKey,
+        vizKind: p.vizKind,
+        title: p.title,
+        span: p.span,
+        groupBy: p.groupBy,
+        format: p.format,
+        position: checked.length + i,
+      }));
+    panels = [...checked, ...hidden];
   }
 
   let updated: Awaited<ReturnType<typeof dashboardService.update>>;
@@ -216,7 +243,8 @@ export const updateDashboard = withController('Update dashboard', async (req, re
   // canWrite lets sysadmins edit any dashboard, so the affected org may
   // differ from the actor's org — record the dashboard's own orgId.
   audit(req, 'dashboard.update', { targetType: 'dashboard', targetId: updated.id, affectedOrgId: existing.orgId });
-  sendSuccess(res, 200, { dashboard: updated });
+  // Withheld exactly as GET /:id withholds them.
+  sendSuccess(res, 200, { dashboard: { ...updated, panels: updated.panels.filter((p) => canQueryCatalogKey(p.queryKey, caller)) } });
 });
 
 /** DELETE /api/dashboards/:id — soft delete. */
@@ -228,16 +256,7 @@ export const deleteDashboard = withController('Delete dashboard', async (req, re
   const existing = await dashboardService.findById(getParam(req.params, 'id')!);
   if (!existing) return sendError(res, 404, 'Dashboard not found');
 
-  // Handler-gated on purpose: canWrite is DYNAMIC (creator | org-admin |
-  // sysadmin) and must resolve the target dashboard first, so it can't be a
-  // route-level requirePermission.
-  const canWrite = dashboardService.canWrite(existing, {
-    orgId,
-    userId,
-    isSuperAdmin: isSystemAdmin(req),
-    isOrgAdmin: userHasPermission(req, 'dashboards:write'),
-  });
-  if (!canWrite) return forbid(req, res, 'dashboard-owner', 'You cannot delete this dashboard');
+  if (!canMutate(req, res, existing, { orgId, userId }, 'You cannot delete this dashboard')) return;
 
   const ok = await dashboardService.delete(getParam(req.params, 'id')!, { userId });
   if (!ok) return sendError(res, 404, 'Dashboard not found');
@@ -289,7 +308,7 @@ export const listDeletedDashboards = withController('List deleted dashboards', a
  * POST /api/dashboards/:id/purge — PERMANENT hard-delete of a tombstone,
  * finalizing now what the retention sweep would do at `purge_after`.
  *
- * Same authority as restore: the dynamic `canWrite` gate against the tombstone's
+ * Same authority as restore: the `canMutate` gate against the tombstone's
  * own row, plus the route's step-up (re-verify before an irreversible
  * destruction). 404 when the id is unknown or still live — a live dashboard has
  * to be soft-deleted first and can never be destroyed in one call.
@@ -303,13 +322,7 @@ export const purgeDashboard = withController('Purge dashboard', async (req, res)
   const existing = await dashboardService.findDeletedById(id);
   if (!existing) return sendError(res, 404, 'Dashboard not found');
 
-  const canWrite = dashboardService.canWrite(existing, {
-    orgId,
-    userId,
-    isSuperAdmin: isSystemAdmin(req),
-    isOrgAdmin: userHasPermission(req, 'dashboards:write'),
-  });
-  if (!canWrite) return forbid(req, res, 'dashboard-owner', 'You cannot delete this dashboard');
+  if (!canMutate(req, res, existing, { orgId, userId }, 'You cannot delete this dashboard')) return;
 
   const ok = await dashboardService.purgeById(id);
   if (!ok) return sendError(res, 404, 'Dashboard not found');
@@ -332,18 +345,11 @@ export const restoreDashboard = withController('Restore dashboard', async (req, 
   const { userId, orgId } = ctx;
   const id = getParam(req.params, 'id')!;
 
-  // Load the TOMBSTONE and apply the same DYNAMIC canWrite gate as delete
-  // (creator | org-admin | sysadmin) against the deleted dashboard's own row.
+  // Load the TOMBSTONE and apply the same gate as delete against its own row.
   const existing = await dashboardService.findDeletedById(id);
   if (!existing) return sendError(res, 404, 'Dashboard not found');
 
-  const canWrite = dashboardService.canWrite(existing, {
-    orgId,
-    userId,
-    isSuperAdmin: isSystemAdmin(req),
-    isOrgAdmin: userHasPermission(req, 'dashboards:write'),
-  });
-  if (!canWrite) return forbid(req, res, 'dashboard-owner', 'You cannot restore this dashboard');
+  if (!canMutate(req, res, existing, { orgId, userId }, 'You cannot restore this dashboard')) return;
 
   // Restore re-adds a LIVE row, so re-reserve the feature slot delete released —
   // else an org could delete→restore→create to drift past its `dashboards` cap.

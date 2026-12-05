@@ -279,7 +279,9 @@ describe('POST /internal/plugin-images/discard', () => {
 
   beforeEach(() => {
     // A companion tag resolves to its own (signature / attestation) manifest.
-    getManifest.mockImplementation(async (_repo, ref) => ({ digest: `sha256:${(ref.endsWith('.sig') ? 'c' : 'd').repeat(64)}` }));
+    headManifest.mockImplementation(async (_repo, ref) => (ref.startsWith('sha256-')
+      ? { digest: `sha256:${(ref.endsWith('.sig') ? 'c' : 'd').repeat(64)}` }
+      : { digest: DIGEST }));
     deleteManifest.mockResolvedValue(undefined);
   });
 
@@ -287,7 +289,7 @@ describe('POST /internal/plugin-images/discard', () => {
     const { status, body } = await discard({ repository: `org-${ORG}/foo`, digest: DIGEST });
     expect(status).toBe(200);
     expect(body.data).toEqual({ repository: `org-${ORG}/foo`, digest: DIGEST, deleted: 3 });
-    expect(getManifest.mock.calls.map((c) => c[1])).toEqual([`sha256-${HEX}.sig`, `sha256-${HEX}.att`]);
+    expect(headManifest.mock.calls.map((c) => c[1]).filter((r) => r.startsWith('sha256-'))).toEqual([`sha256-${HEX}.sig`, `sha256-${HEX}.att`]);
     // Companions before the image, the image last.
     expect(deleteManifest.mock.calls.at(-1)).toEqual([`org-${ORG}/foo`, DIGEST]);
     expect(recordAuditMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -299,7 +301,7 @@ describe('POST /internal/plugin-images/discard', () => {
   });
 
   it('is idempotent: everything already gone answers deleted: 0 and audits nothing', async () => {
-    getManifest.mockRejectedValue(notFound());
+    headManifest.mockResolvedValue(null);
     deleteManifest.mockRejectedValue(notFound());
     const { status, body } = await discard({ repository: `org-${ORG}/foo`, digest: DIGEST });
     expect(status).toBe(200);
@@ -345,7 +347,7 @@ describe('POST /internal/plugin-images/discard', () => {
   });
 
   it('leaves storage alone when the discard found nothing to delete', async () => {
-    getManifest.mockRejectedValue(notFound());
+    headManifest.mockResolvedValue(null);
     deleteManifest.mockRejectedValue(notFound());
     await discard({ repository: `org-${ORG}/foo`, digest: DIGEST, context: { reason: 'purged' } });
     expect(orgStorageInvalidated).not.toHaveBeenCalled();

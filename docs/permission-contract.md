@@ -316,9 +316,9 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | compliance | POST | `/compliance/subscriptions/preview/impact` | `any(compliance:read)` |
 | compliance | GET | `/compliance/templates` | `any(compliance:read)` |
 | compliance | POST | `/compliance/templates/apply` | `any(compliance:write)` |
-| compliance | POST | `/compliance/validate/pipeline` | `any(compliance:read)+svc` |
+| compliance | POST | `/compliance/validate/pipeline` | `service-principal` |
 | compliance | POST | `/compliance/validate/pipeline/dry-run` | `any(compliance:read)+svc` |
-| compliance | POST | `/compliance/validate/plugin` | `any(compliance:read)+svc` |
+| compliance | POST | `/compliance/validate/plugin` | `service-principal` |
 | compliance | POST | `/compliance/validate/plugin/dry-run` | `any(compliance:read)+svc` |
 | image-registry | POST | `/api/admin/gc` | `any(registry:purge) + aal2` |
 | image-registry | GET | `/api/admin/storage/:prefix` | `system-org + any(registry:read) + aal2` |

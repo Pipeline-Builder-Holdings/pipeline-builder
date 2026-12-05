@@ -18,10 +18,14 @@ import { z } from 'zod';
 import { CASCADE_LEG_AUTH, CascadeOrgParams, OrgPurgeResponse } from './cascade.js';
 import { defineInternalEndpoint } from './define.js';
 import { MESSAGE_PRIORITIES, type MessagePriority } from '../types/wire-vocabulary.js';
+import { MESSAGE_SUBJECT_MAX } from '../validation/message-schemas.js';
 
-/** Matches the `subject` varchar(500) column. */
-export const NOTIFY_SUBJECT_MAX = 500;
-/** A sane bound for a notification body (content is TEXT). */
+/**
+ * A notification body's bound (content is TEXT) — deliberately tighter than a
+ * direct message's `MESSAGE_CONTENT_MAX`: a notification is fanned out by the
+ * system, not written by a person. The subject shares the message column's
+ * `MESSAGE_SUBJECT_MAX`.
+ */
 export const NOTIFY_CONTENT_MAX = 10000;
 
 /**
@@ -72,7 +76,7 @@ const NotifyBodySchema = z.preprocess(
   }
   // '*' is the announcement-broadcast recipient — a notification is a concrete DM.
   if (recipient === '*') return fail('recipientOrgId "*" is reserved for announcements', 'VALIDATION_ERROR');
-  if (subject.length > NOTIFY_SUBJECT_MAX || content.length > NOTIFY_CONTENT_MAX) {
+  if (subject.length > MESSAGE_SUBJECT_MAX || content.length > NOTIFY_CONTENT_MAX) {
     return fail('subject or content exceeds the maximum length', 'VALIDATION_ERROR');
   }
   if (b.priority !== undefined && (typeof b.priority !== 'string' || !(MESSAGE_PRIORITIES as readonly string[]).includes(b.priority))) {

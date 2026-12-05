@@ -324,6 +324,29 @@ describe('targeted refresh after a delete / prune', () => {
     expect(listRepositoriesUnderPrefix).toHaveBeenCalledTimes(1);
   });
 
+  it('concurrent refreshes of different orgs share ONE scan limiter (a GC sweep invalidates many orgs at once)', async () => {
+    const saved = process.env.REGISTRY_STORAGE_SCAN_CONCURRENCY;
+    process.env.REGISTRY_STORAGE_SCAN_CONCURRENCY = '1';
+    try {
+      await run();
+      let inFlight = 0;
+      let peak = 0;
+      listTags.mockImplementation(async () => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        return { tags: ['v1'] };
+      });
+      await Promise.all([refreshOrgSnapshot('acme'), refreshOrgSnapshot('beta')]);
+      expect(listTags).toHaveBeenCalled();
+      expect(peak).toBe(1);
+    } finally {
+      if (saved === undefined) delete process.env.REGISTRY_STORAGE_SCAN_CONCURRENCY;
+      else process.env.REGISTRY_STORAGE_SCAN_CONCURRENCY = saved;
+    }
+  });
+
   it('does nothing for an org the snapshot has never measured', async () => {
     await refreshOrgSnapshot('nobody');
     expect(listTags).not.toHaveBeenCalled();

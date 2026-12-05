@@ -30,6 +30,7 @@ const mockRecordAudit = jest.fn<AnyFn>();
 const mockRollup = jest.fn<AnyFn>();
 const mockNotifyPaused = jest.fn<AnyFn>();
 const mockSync = jest.fn<AnyFn>();
+const mockWarn = jest.fn<AnyFn>();
 const scopes: Array<{ orgId?: string }> = [];
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -39,6 +40,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit: (e: unknown) => mockRecordAudit(e),
   requireInternalService: () => (_req: any, _res: any, next: any) => next(),
   audited: () => (_req: any, _res: any, next: any) => next(),
+  createLogger: () => ({ info: jest.fn(), warn: (...a: unknown[]) => mockWarn(...a), error: jest.fn(), debug: jest.fn() }),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -152,6 +154,8 @@ describe('PUT /reports/internal/stakeholder-sync/:orgId', () => {
     // The pause is the durable part and it already landed; a lost notice must not make
     // billing retry a change that was applied.
     expect(payload()).toMatchObject({ paused: 1 });
+    // …but not silently: nobody else will tell the lead their report stopped.
+    expect(mockWarn).toHaveBeenCalledWith('Could not notify a paused report', expect.objectContaining({ error: 'message service down' }));
   });
 
   it('audits a pause and a resume as DIFFERENT actions', async () => {

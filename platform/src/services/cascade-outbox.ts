@@ -181,7 +181,7 @@ export async function dispatchCascadeOutbox(
     const leg = await CascadeOutbox.findOneAndUpdate(
       { _id, status: 'pending', nextAttemptAt: { $lte: now } },
       { $set: { nextAttemptAt: leaseUntil } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean<CascadeOutboxData & { _id: unknown }>();
     if (!leg) {
       result.skipped += 1;

@@ -28,6 +28,8 @@ const mockSendSuccess = jest.fn<AnyFn>();
 const mockSendError = jest.fn<AnyFn>();
 const mockCompose = jest.fn<AnyFn>();
 const mockBillingEnabled = jest.fn<AnyFn>();
+/** Whether the template registry knows the preview's template. */
+let templateKnown = true;
 
 const store = {
   claimReportPreview: jest.fn<AnyFn>(),
@@ -56,7 +58,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
   stakeholderReportStore: store,
   composeSnapshot: (...a: unknown[]) => mockCompose(...a),
-  getReportTemplate: (t: string) => (t === 'weekly_delivery' ? { sections: ['success_rate', 'dora'] } : undefined),
+  getReportTemplate: (t: string) => (templateKnown && t === 'weekly_delivery' ? { sections: ['success_rate', 'dora'] } : undefined),
   resolvePeriod: () => ({
     start: new Date('2026-09-14T00:00:00Z'),
     end: new Date('2026-09-21T00:00:00Z'),
@@ -98,6 +100,7 @@ const SNAPSHOT = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockBillingEnabled.mockReturnValue(true);
+  templateKnown = true;
   store.claimReportPreview.mockResolvedValue(true);
   store.reportPreviewUsed.mockResolvedValue(false);
   mockCompose.mockResolvedValue(SNAPSHOT);
@@ -171,6 +174,15 @@ describe('POST /reports/stakeholder-preview', () => {
     expect(errorOf()?.[1]).toBe(409);
     expect(String(errorOf()?.[2])).toContain('already used its free preview');
     expect(mockCompose).not.toHaveBeenCalled();
+  });
+
+  it('a missing preview template answers 500 WITHOUT spending the preview', async () => {
+    templateKnown = false;
+    await call('post');
+    expect(errorOf()?.[1]).toBe(500);
+    // The lookup is free and side-effect-free, so it runs before the once-ever claim:
+    // a registry problem must not burn the org's one sample on a request that got nothing.
+    expect(store.claimReportPreview).not.toHaveBeenCalled();
   });
 
   it('does NOT roll the claim back when the compose fails, and says support can restore it', async () => {

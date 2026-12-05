@@ -161,6 +161,20 @@ Run `pipeline-manager <command> --help` for the full flag reference on any comma
 | `PLATFORM_TOKEN` | No | Access key or token; overrides the stored `auth login` session (what CI uses) |
 | `PLATFORM_BASE_URL` | No | Base URL of your platform; overrides the platform `auth login` signed in to and `config.yml` |
 | `AWS_REGION` | Yes (for deploy) | Target AWS region for `synth` / `deploy` / `provision` teardown |
+| `CLI_CONFIG_PATH` | No | Project config file path (default: the `config.yml` shipped in the CLI package) |
+| `UPLOAD_TIMEOUT_MS` | No | Plugin-upload request timeout (ms, default 900000) |
+| `DEBUG` | No | `true` prints debug output |
+| `PLATFORM_IDENTIFIER` / `PLATFORM_PASSWORD` | No | Login identifier / password for the commands that sign in inline (prefer them over `--identifier` / `--password`) |
+| `PIPELINE_ID` | No | `pipeline synth` pipeline id when `--id` is not given |
+| `PLATFORM_TLS_VERIFY` | No | `false` skips TLS verification for a dev platform (ignored when `NODE_ENV=production`); prefer `PLATFORM_CA_BUNDLE` |
+| `PLATFORM_CA_BUNDLE` | No | PEM of a private CA to trust for the platform (verification stays on) |
+| `PLATFORM_SECRET_NAME` | No | Secrets Manager secret holding the platform credential, read by commands run with `--store-tokens` |
+| `AWS_PROFILE` / `AWS_ACCESS_KEY_ID` | No | Standard AWS credentials; when set they take precedence over `--profile` (which is ignored with a warning) |
+| `AWS_ACCOUNT_ID` / `CDK_DEFAULT_ACCOUNT` | No | `infra bootstrap` account when `--account` is not given |
+| `IMAGE_REGISTRY_PULL_HOST` | No | Registry host the synthesized pipeline pulls plugin images from; overrides the platform's advertised pull host |
+| `PIPELINE_MANAGER_NO_UPDATE_CHECK` | No | `1` turns off the daily update notice |
+| `PIPELINE_MANAGER_UPGRADE_SKIP_VERIFY` | No | `1` skips the npm registry-signature check in `--upgrade` (a mirror that does not serve npm's signing keys) |
+| `NO_COLOR` | No | `1` disables colored output (same as `--no-color`) |
 | `ANTHROPIC_API_KEY` (or other provider key) | No | Enables `provision`'s natural-language `--prompt` parsing + failure diagnosis (else it falls back to the deterministic issue matcher) |
 | `AI_PROVIDER` / `AI_MODEL` | No | Provider + model for `provision` (`anthropic` \| `openai` \| `google` \| `xai` \| `bedrock`) |
 

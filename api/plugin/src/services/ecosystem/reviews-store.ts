@@ -67,8 +67,16 @@ export const reviews = {
     elevated(async (tx) => tx.select().from(RV()).where(and(eq(RV().listingId, listingId), gte(RV().createdAt, since)))),
   insert: (values: PluginReviewInsert): Promise<PluginReview> =>
     elevated(async (tx) => (await tx.insert(RV()).values(values).returning())[0] as PluginReview),
-  update: (id: string, patch: Partial<PluginReviewInsert>): Promise<PluginReview | null> =>
-    elevated(async (tx) => first(await tx.update(RV()).set({ ...patch, updatedAt: new Date() }).where(eq(RV().id, id)).returning())),
+  /**
+   * Write `patch` (bumping `updated_at`), but only while the review is still in `fromStatus` —
+   * the optimistic lock that stops two moderation decisions (or a moderator's
+   * remove and a report's auto-hold, or an author's edit) from overwriting each
+   * other: a release racing a remove must not re-publish the removed review.
+   * Null when the status moved on since it was read.
+   */
+  transition: (id: string, fromStatus: ReviewStatus, patch: Partial<PluginReviewInsert>): Promise<PluginReview | null> =>
+    elevated(async (tx) => first(await tx.update(RV()).set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(RV().id, id), eq(RV().status, fromStatus))).returning())),
   /**
    * Recompute `helpful_count` from the votes table and store it, ATOMICALLY:
    * one transaction that row-locks the review FIRST, then counts and writes.

@@ -120,6 +120,12 @@ describe('expandNodeDisk — refusals before any AWS call', () => {
     expect(ec2Sent).toHaveLength(0);
   });
 
+  it('a Redis ERROR on the cooldown claim fails closed as an outcome, never a thrown 500', async () => {
+    redis.set.mockRejectedValue(new Error('READONLY'));
+    expect(await expandNodeDisk(CFG)).toMatchObject({ outcome: 'error', detail: expect.stringMatching(/Redis unavailable/) });
+    expect(ec2Sent).toHaveLength(0);
+  });
+
   it('inside the cooldown: SET NX lost → cooldown, no AWS call', async () => {
     redis.set.mockResolvedValue(null);
     expect(await expandNodeDisk(CFG)).toMatchObject({ outcome: 'cooldown' });

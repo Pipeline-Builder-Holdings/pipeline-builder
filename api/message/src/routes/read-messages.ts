@@ -18,24 +18,11 @@ import { withRoute, createAuthenticatedWithOrgRoute } from '@pipeline-builder/ap
 import { listActiveSupportContacts, listOrgCases, listQueue, SUPPORT_CASE_PAGE_MAX, type MessageFilter, type SupportCasePageOptions } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import { config } from '../config.js';
+import { inboxFilterFields } from '../helpers/inbox-filters.js';
 import { enrichOneWithOrgNames, enrichWithOrgNames } from '../helpers/org-names.js';
 import { listReachableOrgs } from '../helpers/org-reachability.js';
 import { attachmentService } from '../services/attachment-service.js';
-import { messageService, type InboxFilters } from '../services/message-service.js';
-
-/** The tab-view filters from a validated query — absent keys stay absent. */
-function inboxFiltersOf(v: InboxFilters): InboxFilters {
-  return {
-    ...(v.search && { search: v.search }),
-    ...(v.isRead !== undefined && { isRead: v.isRead }),
-    ...(v.priority && { priority: v.priority }),
-    ...(v.channel && { channel: v.channel }),
-    ...(v.sentBy && { sentBy: v.sentBy }),
-    ...(v.senderUserId && { senderUserId: v.senderUserId }),
-    ...(v.counterpartyOrgId && { counterpartyOrgId: v.counterpartyOrgId }),
-    ...(v.hidden && { hidden: true }),
-  };
-}
+import { messageService } from '../services/message-service.js';
 
 /** `?limit=` / `?cursor=` for the case lists (pipeline-data clamps the limit and ignores a bad cursor). */
 function casePageQuery(query: Record<string, unknown>): SupportCasePageOptions {
@@ -91,7 +78,7 @@ export function createReadMessageRoutes(): Router {
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
-    const { messageType, priority, channel, isRead, sentBy, senderUserId, counterpartyOrgId, hidden, threadId, search } = validation.value;
+    const { messageType, channel, isRead, threadId, search } = validation.value;
 
     ctx.log('INFO', 'Fetching messages inbox', { orgId, messageType, channel, isRead, search: search ? '(set)' : undefined });
 
@@ -105,14 +92,7 @@ export function createReadMessageRoutes(): Router {
       // No `viewerUserId` here: the service stamps the viewer from the request's
       // tenant context (`withViewerContext`), which refuses a filter naming one.
       ...(messageType && { messageType }),
-      ...(priority && { priority }),
-      ...(channel && { channel }),
-      ...(isRead !== undefined && { isRead }),
-      ...(sentBy && { sentBy }),
-      ...(senderUserId && { senderUserId }),
-      ...(counterpartyOrgId && { counterpartyOrgId }),
-      ...(hidden && { hidden: true }),
-      ...(search && { search }),
+      ...inboxFilterFields(validation.value),
     };
 
     const result = await messageService.findPaginated(
@@ -152,7 +132,7 @@ export function createReadMessageRoutes(): Router {
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
-    const filters = inboxFiltersOf(validation.value);
+    const filters = inboxFilterFields(validation.value);
     ctx.log('INFO', 'Fetching announcements', { orgId, ...filters, search: filters.search ? '(set)' : undefined });
     const result = await messageService.findAnnouncements(orgId, {
       limit, offset, sortBy: sortBy || 'createdAt', sortOrder: sortOrder || 'desc',
@@ -175,7 +155,7 @@ export function createReadMessageRoutes(): Router {
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
-    const filters = inboxFiltersOf(validation.value);
+    const filters = inboxFilterFields(validation.value);
     ctx.log('INFO', 'Fetching conversations', { orgId, ...filters, search: filters.search ? '(set)' : undefined });
     const result = await messageService.findConversations(orgId, {
       limit, offset, sortBy: sortBy || 'createdAt', sortOrder: sortOrder || 'desc',

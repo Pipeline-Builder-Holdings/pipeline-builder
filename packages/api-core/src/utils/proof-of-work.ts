@@ -119,8 +119,11 @@ export function parseProofOfWorkChallenge(challenge: string, secret: string): Pr
   const dot = challenge.indexOf('.');
   if (dot <= 0 || dot !== challenge.lastIndexOf('.')) return null;
   const encoded = challenge.slice(0, dot);
-  const given = Buffer.from(challenge.slice(dot + 1), 'base64url');
-  const expected = Buffer.from(sign(encoded, secret), 'base64url');
+  // Compare the signature TEXT, not its decoded bytes: base64url decoding
+  // ignores padding and stray characters, so a byte compare let one challenge
+  // be respelled into many distinct (separately single-use) challenge keys.
+  const given = Buffer.from(challenge.slice(dot + 1), 'utf8');
+  const expected = Buffer.from(sign(encoded, secret), 'utf8');
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
   try {
     const body = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Record<string, unknown>;

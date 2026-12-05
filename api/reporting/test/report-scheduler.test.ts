@@ -371,6 +371,15 @@ describe('running a definition', () => {
     expect(mockReadyForReview).not.toHaveBeenCalled();
   });
 
+  it('an auto-send whose delivery another attempt already holds is not a failed run', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: true })]);
+    mockDeliver.mockResolvedValue(null);
+    await cycle();
+    expect(mockDeliver).toHaveBeenCalledTimes(1);
+    expect(mockLogError).not.toHaveBeenCalled();
+    expect(mockEmit).not.toHaveBeenCalledWith('report_run_error_total', expect.anything());
+  });
+
   it("bounds a TEAM's run by its account root's retention, as the on-demand route does", async () => {
     // Retention is synced onto the root only; read against the team's own row the run fell
     // back to the env default and refused every period older than it.

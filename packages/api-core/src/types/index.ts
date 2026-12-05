@@ -71,6 +71,16 @@ export {
   BUILD_IMAGE_MANIFEST_ACTION,
   PLUGIN_LOOKUP_NOT_FOUND_STATES,
   type PluginLookupNotFoundState,
+  PLUGIN_TYPES,
+  STEP_PLUGIN_TYPES,
+  PLUGIN_COMPUTE_TYPES,
+  PLUGIN_FAILURE_BEHAVIORS,
+  HEALTH_COMPONENTS,
+  type HealthComponent,
+  type HealthBand,
+  HEALTH_BAND_GOOD,
+  HEALTH_BAND_FAIR,
+  healthBand,
 } from './plugin-catalog.js';
 export {
   type HttpRequest,
@@ -198,6 +208,8 @@ export {
 } from './ask-proposals.js';
 export {
   isEcosystemNotificationEvent,
+  ECOSYSTEM_NOTIFY_SUBJECT_MAX,
+  ECOSYSTEM_NOTIFY_TEXT_MAX,
   MAX_RECIPIENT_RULES,
   parseEcosystemNotifyRequest,
   nextEcosystemDigestTime,
@@ -235,14 +247,11 @@ export {
   computeHealthScore,
   publisherHealthScore,
   publisherSuccessRate,
-  healthBand,
-  HEALTH_COMPONENTS,
   HEALTH_WEIGHTS,
   type HealthBreakdown,
   type HealthComponentScore,
   type HealthResult,
   type HealthInputs,
-  type HealthBand,
 } from './plugin-health.js';
 export {
   applyVulnWaivers,

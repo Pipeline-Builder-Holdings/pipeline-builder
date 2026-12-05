@@ -179,16 +179,9 @@ export function createStripeWebhookRoutes(): Router {
         // Release the idempotency claim so Stripe's retry reprocesses this
         // event. The claim is a concurrency lock taken BEFORE processing, not a
         // record of success — leaving it after a failure would make every retry
-        // short-circuit as a duplicate and silently drop the event. Best-effort:
-        // a failed release is logged but doesn't change the 500 we return.
-        try {
-          await releaseWebhookEvent('stripe', event.id, claimToken);
-        } catch (releaseError) {
-          logger.error('Failed to release Stripe webhook idempotency claim after processing error', {
-            eventId: event.id,
-            error: errorMessage(releaseError),
-          });
-        }
+        // short-circuit as a duplicate and silently drop the event. Fail-soft
+        // (logged + counted inside) so it never changes the 500 we return.
+        await releaseWebhookEvent('stripe', event.id, claimToken);
         logger.error('Failed to process Stripe webhook event', {
           type: event.type,
           error: errorMessage(error),

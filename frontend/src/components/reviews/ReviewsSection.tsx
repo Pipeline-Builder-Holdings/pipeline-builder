@@ -7,7 +7,7 @@ import { MessageSquare } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FilterSelect } from '@/components/ui/FilterSelect';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { useClientAuth } from '@/components/public-directory/PublicHeader';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import { useFetch } from '@/hooks/useFetch';
@@ -182,7 +182,7 @@ export function ReviewsSection({ listing, initial }: { listing: ListingDetail; i
         </ul>
       )}
       {list.loading ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading reviews…</div>
+        <InlineLoading className="py-4 text-sm text-fg-muted">Loading reviews…</InlineLoading>
       ) : list.error ? (
         <ErrorAlert message={list.error} onRetry={() => void load(list.reviews.length ? list.nextCursor : null)} />
       ) : list.reviews.length === 0 ? (

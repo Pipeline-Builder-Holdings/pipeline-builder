@@ -68,14 +68,14 @@ export const STEP_FACT_FIELDS = [
 ] as const;
 
 /** What a step's reference resolves to, as far as the step facts care. */
-export interface StepPluginFacts {
+interface StepPluginFacts {
   category: string | null;
   pluginType: string | null;
   /** KEV-listed Critical/High findings in the version's latest scan. */
   kev: number;
 }
 
-export interface PipelineStepFacts {
+interface PipelineStepFacts {
   securityScanSteps: number;
   testSteps: number;
   productionStages: number;

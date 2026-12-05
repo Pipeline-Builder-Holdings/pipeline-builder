@@ -121,6 +121,35 @@ export const envLite = {
     return envInt('SAML_METADATA_FETCH_TIMEOUT_MS', 5000, { min: 500 });
   },
 
+  /** How long a just-rotated refresh token still yields the pair that replaced
+   *  it (two tabs / a CLI retry refreshing at once) instead of reading as reuse
+   *  and revoking the slot (helpers/refresh-grace.ts). Read once, at load. */
+  get refreshTokenReuseGraceMs(): number {
+    return envInt('REFRESH_TOKEN_REUSE_GRACE_MS', 30_000, { min: 1000, max: 300_000 });
+  },
+
+  /** A pending domain-join request nobody acts on for this long is removed
+   *  (the person may ask again). */
+  get joinRequestPendingTtlDays(): number {
+    return envInt('JOIN_REQUEST_PENDING_TTL_DAYS', 30, { min: 1 });
+  },
+
+  /** How long an MFA-reset request waits for a second admin before it can no
+   *  longer be approved (services/mfa-recovery.ts). */
+  get mfaResetRequestTtlMs(): number {
+    return envInt('MFA_RESET_REQUEST_TTL_MS', 86_400_000, { min: 60_000 });
+  },
+
+  /** Break-glass rate limit (services/impersonation-service.ts): emergency
+   *  accesses per sysadmin per rolling window. Exceeding it never refuses (that
+   *  would be a lockout during the incident) — it ESCALATES to a second sysadmin. */
+  get breakglassWindowDays(): number {
+    return envInt('IMPERSONATION_BREAKGLASS_WINDOW_DAYS', 30, { min: 1 });
+  },
+  get breakglassCap(): number {
+    return envInt('IMPERSONATION_BREAKGLASS_CAP', 5, { min: 1 });
+  },
+
   /** `BOOTSTRAP_SETUP_WINDOW_MS`, or undefined when unset / not a positive integer. */
   get bootstrapSetupWindowMs(): number | undefined {
     const ms = envInt('BOOTSTRAP_SETUP_WINDOW_MS', 0);

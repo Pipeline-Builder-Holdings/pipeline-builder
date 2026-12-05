@@ -136,6 +136,27 @@ const TRIAGE_CACHE_MAX_ENTRIES = config.queue.triageCacheMaxEntries;
 /** Jobs per source (tier failed set / DLQ) the triage summary buckets. */
 const TRIAGE_SOURCE_ROWS = 200;
 
+/**
+ * The triage bucket a failure's error text falls in: the FIRST row any of whose
+ * needles the lower-cased text contains (so the order is the precedence);
+ * `other` when none does, `unknown` when there is no text.
+ */
+const TRIAGE_NEEDLES: ReadonlyArray<readonly [BuildTriageCategory, readonly string[]]> = [
+  ['docker-build', ['docker']],
+  ['template', ['template', '{{']],
+  ['quota', ['quota', 'rate limit']],
+  ['timeout', ['timeout', 'timed out']],
+  ['auth-secrets', ['secret', 'unauthorized', 'forbidden']],
+  ['network', ['network', 'econnrefused', 'enotfound']],
+  ['validation', ['validation', 'invalid']],
+];
+
+function classifyTriage(err: string | null): BuildTriageCategory {
+  if (!err) return 'unknown';
+  const lower = err.toLowerCase();
+  return TRIAGE_NEEDLES.find(([, needles]) => needles.some((n) => lower.includes(n)))?.[0] ?? 'other';
+}
+
 /** Drop expired entries, then evict oldest keys until at/under the cap. */
 function pruneTriageCache(cache: Map<string, TriageCacheEntry>, now: number): void {
   for (const [key, entry] of cache) {
@@ -266,6 +287,70 @@ const jobBelongsToOrg = (
   const oid = jobOrgId(data);
   return typeof oid === 'string' && oid.toLowerCase() === orgId.toLowerCase();
 };
+
+/**
+ * The ONE failed build `POST /failed/:jobId/retry` and `DELETE /failed/:jobId`
+ * act on, or null once the refusal has been sent.
+ *
+ * Optional `?tier=` qualifier: BullMQ ids are minted PER tier queue, so a bare
+ * id can name a different build in each. The qualifier pins the lookup to one
+ * queue; an unknown tier is a caller error (400), not a miss.
+ *
+ * Tenant isolation: callers other than system-org queue operators reach only
+ * their own org's jobs. The lookup itself is SCOPED to the caller's org (the
+ * first failed job with this id may be another org's while the caller's own
+ * sits in a later tier), and the action then runs on exactly the job found
+ * here, never a fresh lookup by bare id. Another org's job answers exactly like
+ * a missing one: ids are sequential, so a distinct 403 would let a tenant
+ * enumerate which exist. The denial still reaches the `authz.denied` trail.
+ *
+ * Several tier queues holding a visible failed job with this bare id is a 409
+ * `AMBIGUOUS_JOB_ID` naming the tiers: acting on the first would be a guess.
+ */
+async function resolveFailedJob(
+  req: Request,
+  res: Response,
+  orgId: string,
+  verb: 'retry' | 'dismiss',
+): Promise<{ jobId: string; job: Job<PluginBuildJobData>; tier: PlanTier } | null> {
+  const jobId = getParam(req.params, 'jobId');
+  if (!jobId) {
+    sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    return null;
+  }
+
+  const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
+  let tier: PlanTier | undefined;
+  if (rawTier !== undefined) {
+    if (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier)) {
+      sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
+      return null;
+    }
+    tier = rawTier as PlanTier;
+  }
+
+  const scoped = !seesEveryOrg(req);
+  const matches = await findFailedJobs(jobId, {
+    ...(scoped ? { belongsTo: (data: PluginBuildJobData | undefined) => jobBelongsToOrg(data, orgId) } : {}),
+    ...(tier ? { tier } : {}),
+  });
+  if (matches.length === 0) {
+    if (scoped && (await findFailedJobs(jobId, tier ? { tier } : {})).length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
+    sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
+    return null;
+  }
+  if (matches.length > 1) {
+    const tiers = matches.map((m) => m.tier);
+    sendError(
+      res, 409,
+      `Job id ${jobId} matches failed jobs in several tier queues (${tiers.join(', ')}); ${verb} from the queue view with a tier-qualified id (?tier=<tier>)`,
+      'AMBIGUOUS_JOB_ID',
+      { tiers },
+    );
+    return null;
+  }
+  return { jobId, job: matches[0]!.job, tier: matches[0]!.tier };
+}
 
 /**
  * Register queue status routes.
@@ -422,52 +507,9 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
    * retry counters; the original failed entry is removed on success.
    */
   router.post('/failed/:jobId/retry', requireQueueAccess, audited('plugin.build.retry'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const jobId = getParam(req.params, 'jobId');
-    if (!jobId) return sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
-
-    // Optional `?tier=` qualifier: BullMQ ids are minted PER tier queue, so a
-    // bare id can name a different build in each. The qualifier pins the lookup
-    // to one queue; an unknown tier is a caller error, not a miss.
-    const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
-    let tier: PlanTier | undefined;
-    if (rawTier !== undefined) {
-      if (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier)) {
-        return sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
-      }
-      tier = rawTier as PlanTier;
-    }
-
-    // Tenant-isolation: callers other than system-org queue operators can only
-    // retry jobs owned by their org. The lookup itself is SCOPED to the caller's
-    // org: BullMQ ids collide across the tier queues, so the first failed job
-    // with this id may be another org's while the caller's own sits in a later
-    // tier. The retry then runs on exactly the job found here, never a fresh
-    // lookup by bare id.
-    const scoped = !seesEveryOrg(req);
-    const matches = await findFailedJobs(jobId, {
-      ...(scoped ? { belongsTo: (data: PluginBuildJobData | undefined) => jobBelongsToOrg(data, orgId) } : {}),
-      ...(tier ? { tier } : {}),
-    });
-    if (matches.length === 0) {
-      // Another org's job answers exactly like a missing one: BullMQ ids are
-      // sequential, so a distinct 403 would let a tenant enumerate which ids
-      // exist. The denial still reaches the `authz.denied` trail.
-      if (scoped && (await findFailedJobs(jobId, tier ? { tier } : {})).length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
-      return sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
-    }
-    if (matches.length > 1) {
-      // Several tier queues hold a failed job with this bare id (all visible to
-      // the caller — a tenant's matches are its own): retrying the first would
-      // be a guess, possibly the wrong build. Make the caller say which.
-      const tiers = matches.map((m) => m.tier);
-      return sendError(
-        res, 409,
-        `Job id ${jobId} matches failed jobs in several tier queues (${tiers.join(', ')}); retry from the queue view with a tier-qualified id (?tier=<tier>)`,
-        'AMBIGUOUS_JOB_ID',
-        { tiers },
-      );
-    }
-    const failedJob = matches[0].job;
+    const found = await resolveFailedJob(req, res, orgId, 'retry');
+    if (!found) return;
+    const { jobId, job: failedJob } = found;
 
     const newJobId = await retryFailedJob(failedJob, quotaService, retrierFrom(req, userId));
     if (!newJobId) return sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
@@ -510,37 +552,9 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
    * PLUGIN_BUILD_FAILED_RETENTION_SECS sweep.
    */
   router.delete('/failed/:jobId', requireQueueAccess, audited('plugin.build.dismiss'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const jobId = getParam(req.params, 'jobId');
-    if (!jobId) return sendError(res, 400, 'Job ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
-
-    const rawTier = (req.query as Record<string, unknown> | undefined)?.tier;
-    let tier: PlanTier | undefined;
-    if (rawTier !== undefined) {
-      if (typeof rawTier !== 'string' || !(VALID_TIERS as readonly string[]).includes(rawTier)) {
-        return sendError(res, 400, `Invalid tier: expected one of ${VALID_TIERS.join(', ')}`, ErrorCode.VALIDATION_ERROR);
-      }
-      tier = rawTier as PlanTier;
-    }
-
-    const scoped = !seesEveryOrg(req);
-    const matches = await findFailedJobs(jobId, {
-      ...(scoped ? { belongsTo: (data: PluginBuildJobData | undefined) => jobBelongsToOrg(data, orgId) } : {}),
-      ...(tier ? { tier } : {}),
-    });
-    if (matches.length === 0) {
-      if (scoped && (await findFailedJobs(jobId, tier ? { tier } : {})).length > 0) recordAuthzDenial(req, 'job-owned-by-caller-org');
-      return sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
-    }
-    if (matches.length > 1) {
-      const tiers = matches.map((m) => m.tier);
-      return sendError(
-        res, 409,
-        `Job id ${jobId} matches failed jobs in several tier queues (${tiers.join(', ')}); dismiss from the queue view with a tier-qualified id (?tier=<tier>)`,
-        'AMBIGUOUS_JOB_ID',
-        { tiers },
-      );
-    }
-    const failedJob = matches[0].job;
+    const found = await resolveFailedJob(req, res, orgId, 'dismiss');
+    if (!found) return;
+    const { jobId, job: failedJob, tier } = found;
 
     const result = await dismissFailedJob(failedJob, quotaService);
     if (!result) return sendError(res, 404, `Failed job ${jobId} not found`, ErrorCode.NOT_FOUND);
@@ -554,7 +568,7 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       targetType: 'plugin',
       details: {
         failedJobId: jobId,
-        tier: matches[0].tier,
+        tier,
         pluginName: failedJob.data?.pluginRecord?.name ?? null,
         version: failedJob.data?.pluginRecord?.version ?? null,
         contextReleased: result.contextReleased,
@@ -744,24 +758,11 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       return fresh;
     };
 
-    const classify = (err: string | null): BuildTriageCategory => {
-      if (!err) return 'unknown';
-      const lower = err.toLowerCase();
-      if (lower.includes('docker') || lower.includes('dockerfile')) return 'docker-build';
-      if (lower.includes('template') || lower.includes('{{')) return 'template';
-      if (lower.includes('quota') || lower.includes('rate limit')) return 'quota';
-      if (lower.includes('timeout') || lower.includes('timed out')) return 'timeout';
-      if (lower.includes('secret') || lower.includes('unauthorized') || lower.includes('forbidden')) return 'auth-secrets';
-      if (lower.includes('network') || lower.includes('econnrefused') || lower.includes('enotfound')) return 'network';
-      if (lower.includes('validation') || lower.includes('invalid')) return 'validation';
-      return 'other';
-    };
-
     const ingest = (job: Job<PluginBuildJobData>, source: 'queue' | 'dlq') => {
       const err = job.data?.lastError ?? job.failedReason ?? null;
       // Always from the error text: `job.data.failureCategory` is the retry
       // class (retryable / permanent), not a triage bucket.
-      const bucket = bucketFor(classify(err));
+      const bucket = bucketFor(classifyTriage(err));
       bucket.count++;
       const pluginName = job.data?.pluginRecord?.name ?? null;
       if (pluginName) bucket.pluginNames.add(pluginName);

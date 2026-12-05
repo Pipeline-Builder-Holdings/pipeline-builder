@@ -29,9 +29,9 @@ import {
   clearOrgToolchainDefault, getEligibleToolchainReleases, getOrgToolchainHistory, getOrgToolchainPanel, setOrgToolchainDefault,
 } from '../services/org-toolchain-default-service.js';
 
-export const ORG_DEFAULT_PATH = '/org-default';
-export const ORG_DEFAULT_HISTORY_PATH = '/org-default/history';
-export const ELIGIBLE_PATH = '/eligible';
+const ORG_DEFAULT_PATH = '/org-default';
+const ORG_DEFAULT_HISTORY_PATH = '/org-default/history';
+const ELIGIBLE_PATH = '/eligible';
 
 const SetOrgDefaultBodySchema = z.object({
   releaseVersion: z.string().trim().regex(TOOLCHAIN_RELEASE_VERSION_PATTERN, 'releaseVersion must be a plain MAJOR.MINOR.PATCH release'),

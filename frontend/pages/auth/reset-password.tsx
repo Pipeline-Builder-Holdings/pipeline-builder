@@ -157,7 +157,7 @@ export default function ResetPasswordPage() {
                   disabled={submitting}
                 />
                 <Button type="submit" fullWidth disabled={submitting || !password || !confirm} className="text-sm">
-                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" /> Resetting…</> : 'Reset password'}
+                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Resetting…</> : 'Reset password'}
                 </Button>
               </form>
             )}

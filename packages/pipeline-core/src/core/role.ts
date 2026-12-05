@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { BROAD_PERMISSIONS_HINT, findBroadRolePermissions } from '@pipeline-builder/api-core';
-import { ArnFormat, Duration, Stack, Token } from 'aws-cdk-lib';
+import { Duration, Token } from 'aws-cdk-lib';
 import {
   Effect,
   type IOpenIdConnectProvider,
@@ -12,12 +12,10 @@ import {
   OpenIdConnectProvider,
   PolicyStatement,
   Role,
-  ServicePrincipal,
 } from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
 import { UniqueId } from './id-generator.js';
-import type { CodeBuildDefaultRoleOptions, OidcRoleOptions, RoleConfig } from './role-types.js';
-import { Config } from '../config/app-config.js';
+import type { OidcRoleOptions, RoleConfig } from './role-types.js';
 
 /**
  * Resolve a RoleConfig into a CDK IRole.
@@ -42,8 +40,6 @@ export function resolveRole(
       return Role.fromRoleName(scope, id.generate('role:name'), config.options.roleName, {
         mutable: config.options.mutable,
       });
-    case 'codeBuildDefault':
-      return createCodeBuildDefaultRole(scope, id, config.options);
     case 'oidc':
       return createOidcRole(scope, id, config.options);
     default: {
@@ -51,47 +47,6 @@ export function resolveRole(
       throw new Error(`Unknown role config type: ${(_exhaustive as RoleConfig).type}`);
     }
   }
-}
-
-/**
- * Creates a new IAM role with CodeBuild service principal and CloudWatch Logs permissions.
- */
-function createCodeBuildDefaultRole(
-  scope: Construct,
-  id: UniqueId,
-  options: CodeBuildDefaultRoleOptions,
-): IRole {
-  const role = new Role(scope, id.generate('role:codebuild'), {
-    assumedBy: new ServicePrincipal('codebuild.amazonaws.com'),
-    ...(options.roleName && { roleName: options.roleName }),
-  });
-
-  const stack = Stack.of(scope);
-  const logGroupPrefix = Config.get('aws').logging.groupName;
-  // Derive ARN pattern from the configured log group name (strip trailing segment for wildcard)
-  const logGroupPattern = logGroupPrefix.replace(/\/[^/]*$/, '/*');
-  role.addToPolicy(
-    new PolicyStatement({
-      effect: Effect.ALLOW,
-      actions: [
-        'logs:CreateLogGroup',
-        'logs:CreateLogStream',
-        'logs:PutLogEvents',
-      ],
-      // formatArn emits the stack's partition (aws / aws-cn / aws-us-gov)
-      // rather than a hardcoded `arn:aws`.
-      resources: [
-        stack.formatArn({
-          service: 'logs',
-          resource: 'log-group',
-          resourceName: `${logGroupPattern}:*`,
-          arnFormat: ArnFormat.COLON_RESOURCE_NAME,
-        }),
-      ],
-    }),
-  );
-
-  return role;
 }
 
 /**

@@ -142,8 +142,8 @@ const aiPluginTx = { select: jest.fn().mockReturnThis(), from: jest.fn().mockRet
 
 const mockResolvableListings = jest.fn<(...a: unknown[]) => Promise<unknown[]>>(async () => []);
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => {
-  // Plugin reads now run through withTenantTx (RLS-safe); the tx exposes the
-  // same chaining select/from/where as the legacy bare db.
+  // Plugin reads run through withTenantTx (RLS-safe); the tx exposes the
+  // chaining select/from/where the service uses.
   const tx = aiPluginTx;
   return stubModule('@pipeline-builder/pipeline-data', {
     db: tx,

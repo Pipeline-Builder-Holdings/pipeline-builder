@@ -236,3 +236,22 @@ describe('POST /plugins with a managed toolchain name', () => {
     expect(mockSubmitAfterBuild).not.toHaveBeenCalled();
   });
 });
+
+// A spec with no `version` deploys as the default version; the image-less
+// answer and its audit named `undefined` instead of the version deployed.
+describe('POST /plugins — an image-less spec without a version', () => {
+  it('answers and audits the version it deployed', async () => {
+    spec.value = { name: 'lint', commands: ['lint'], description: 'Lints.' };
+    mockDeployVersion.mockResolvedValueOnce({ id: 'p-1', version: '0.0.0' });
+    const { recordAudit } = await import('@pipeline-builder/api-core');
+    const { res, done } = call({ visibility: 'org' }, ['plugins:write']);
+    await done;
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(mockDeployVersion).toHaveBeenCalledWith(expect.objectContaining({ version: '0.0.0' }), 'user-1', expect.anything());
+    expect(res.json.mock.calls[0][0].data).toMatchObject({ pluginId: 'p-1', version: '0.0.0' });
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'plugin.upload',
+      details: expect.objectContaining({ version: '0.0.0' }),
+    }));
+  });
+});

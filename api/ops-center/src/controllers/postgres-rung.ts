@@ -49,7 +49,7 @@ const ACTIONABLE: Record<string, { workload: Workload; direction: Direction }> =
 };
 
 export const postgresRungWebhook = withController('Postgres rung scaling', async (req, res) => {
-  const auth = authenticateAlertmanager(req);
+  const auth = authenticateAlertmanager('platform', req);
   if (!auth.ok) {
     if (auth.reason !== 'no-instances') {
       logger.warn('Postgres rung webhook rejected', { reason: auth.reason });

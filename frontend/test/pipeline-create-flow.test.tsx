@@ -335,7 +335,6 @@ describe('useFormBuilderState reducer → assembly, section by section', () => {
   it.each([
     ['roleArn', { roleArn: 'arn:aws:iam::1:role/x' }, { type: 'roleArn', options: { roleArn: 'arn:aws:iam::1:role/x', mutable: false } }],
     ['roleName', { roleName: 'deployer' }, { type: 'roleName', options: { roleName: 'deployer', mutable: false } }],
-    ['codeBuildDefault', { roleName: 'cb' }, { type: 'codeBuildDefault', options: { roleName: 'cb' } }],
     // Every OIDC role needs a `<host>:sub` condition (an unscoped role trusts every repository).
     ['oidc', { oidcIssuer: 'https://issuer', oidcClientIds: 'a, b', oidcConditions: 'issuer:sub=repo:x\nbad\nissuer:aud=sts', oidcDescription: 'GH', roleName: 'r' },
       { type: 'oidc', options: { issuer: 'https://issuer', clientIds: ['a', 'b'], conditions: { 'issuer:sub': 'repo:x', 'issuer:aud': 'sts' }, description: 'GH', roleName: 'r' } }],

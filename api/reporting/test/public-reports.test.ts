@@ -37,6 +37,7 @@ const store = {
   unsubscribeByToken: jest.fn<AnyFn>(),
 };
 const mockRecordAudit = jest.fn<(e: unknown) => void>();
+const mockWarn = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   withRoute: (handler: any) => async (req: any, res: any) => {
@@ -50,6 +51,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess: mockSendSuccess,
   sendError: mockSendError,
   recordAudit: (e: unknown) => mockRecordAudit(e),
+  createLogger: () => ({ info: jest.fn(), warn: (...a: unknown[]) => mockWarn(...a), error: jest.fn(), debug: jest.fn() }),
 }));
 
 // The renderer is REAL (a pure snapshot -> string function), so the shared-PDF tests can
@@ -647,6 +649,24 @@ describe('public report routes', () => {
         headers: { 'user-agent': 'Mozilla/5.0 Chrome/141.0 Safari/537.36' },
       });
       expect(mockSendSuccess).toHaveBeenCalled();
+      // Best-effort, but not silent: a counter that quietly stops counting tells the lead
+      // nobody read the report.
+      expect(mockWarn).toHaveBeenCalledWith('Share-link view not counted', expect.objectContaining({ linkId: 'link-1', error: 'redis down' }));
+    });
+
+    it('takes its per-IP read and PDF budgets from the environment', () => {
+      process.env.REPORT_PUBLIC_READ_RATE_LIMIT_PER_MIN = '240';
+      process.env.REPORT_PUBLIC_PDF_RATE_LIMIT_PER_MIN = '12';
+      try {
+        router = createPublicReportRoutes();
+        const max = (path: string) => layers(path, 'get').map((l: any) => (l.handle as any).limiterOpts).find(Boolean)?.max;
+        // A report shared with a whole department behind one corporate NAT is one IP.
+        expect(max('/reports/:token')).toBe(240);
+        expect(max('/reports/:token/pdf')).toBe(12);
+      } finally {
+        delete process.env.REPORT_PUBLIC_READ_RATE_LIMIT_PER_MIN;
+        delete process.env.REPORT_PUBLIC_PDF_RATE_LIMIT_PER_MIN;
+      }
     });
 
     it('redacts internal names when the link was minted that way', async () => {

@@ -13,7 +13,7 @@ import { Select } from '@/components/ui/Select';
 import { Switch } from '@/components/ui/Switch';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { useToast } from '@/components/ui/Toast';
@@ -143,9 +143,7 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
       {read.error ? (
         <RetryError message={formatError(read.error, 'Could not load domains')} onRetry={read.refetch} />
       ) : loading ? (
-        <div className="flex items-center gap-2 text-sm text-fg-muted py-4">
-          <LoadingSpinner size="sm" /> Loading domains…
-        </div>
+        <InlineLoading className="text-sm text-fg-muted py-4">Loading domains…</InlineLoading>
       ) : (
         <>
           {/* Add a domain — gated on entitlement (matches the server-side gate). */}

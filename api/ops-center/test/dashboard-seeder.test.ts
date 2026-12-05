@@ -45,6 +45,15 @@ describe('seedDefaultDashboards', () => {
     expect(await rows()).toEqual(first);
   });
 
+  it('does not resurrect a default a sysadmin soft-deleted (its tombstone stays restorable)', async () => {
+    await seedDefaultDashboards();
+    await tdb.asOwner((q) => q.query('UPDATE dashboards SET deleted_at = now() WHERE name = \'Queue Health\' AND deleted_at IS NULL'));
+    await seedDefaultDashboards();
+    expect((await rows()).map((r) => r.name)).not.toContain('Queue Health');
+    // Put it back for the later cases.
+    await tdb.asOwner((q) => q.query('UPDATE dashboards SET deleted_at = NULL WHERE name = \'Queue Health\''));
+  });
+
   it('every seeded panel names a query the catalog serves', async () => {
     const keys = await tdb.asOwner(async (q) => (await q.query<{ query_key: string }>('SELECT DISTINCT query_key FROM dashboard_panels')).rows.map((r) => r.query_key));
     expect(keys.filter((k) => !Object.hasOwn(QUERIES, k))).toEqual([]);

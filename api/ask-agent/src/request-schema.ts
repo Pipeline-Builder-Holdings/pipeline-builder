@@ -15,15 +15,18 @@ export const MAX_HISTORY_CHARS = 32_000;
 /**
  * Request body shared by the read-only how-to routes (`/ask-agent`, `/ask-agent/stream`) and the
  * tool-calling agent (`/ask-agent/agent/stream`). `history` is the client-held transcript
- * (v1 has no server-side conversation store); it is bounded to keep the prompt sane.
+ * (there is no server-side conversation store); it is bounded to keep the prompt sane.
  */
 export const AskBodySchema = z.object({
   // Sized to carry a full generation prompt (the create dialogs allow 5000 chars)
   // plus the short instruction the dialogs wrap it in when routed via the agent.
   query: z.string().trim().min(1, 'query is required').max(6000),
-  provider: z.string().optional(),
-  model: z.string().optional(),
-  apiKey: z.string().optional(),
+  // Bounded like every other free-form input: each value reaches provider
+  // resolution (and `apiKey` an outbound request header), so an oversized one
+  // is refused here rather than carried that far.
+  provider: z.string().max(64).optional(),
+  model: z.string().max(256).optional(),
+  apiKey: z.string().max(1000).optional(),
   /**
    * Private-repo access token for `propose_pipeline_from_repo`. Handed to that
    * tool out-of-band (like provider/model) — it is never placed in the model's

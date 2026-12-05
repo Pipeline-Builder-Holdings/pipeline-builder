@@ -9,7 +9,7 @@
  * exactly one wins the atomic swap (`renewSessionTokens`). Without a grace, the
  * loser reads as token REUSE and its slot is revoked: an ordinary race signs the
  * person out. So the winner parks the pair it just minted under the hash of the
- * token it rotated AWAY, for {@link REFRESH_GRACE_MS}; a loser presenting that
+ * token it rotated AWAY, for `REFRESH_TOKEN_REUSE_GRACE_MS` (30 s by default); a loser presenting that
  * immediately-previous token inside the window is handed the SAME current pair
  * instead of being revoked. Past the window, a previous token is reuse again.
  *
@@ -20,10 +20,9 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { createPendingStateStore } from './pending-state-store.js';
+import { envLite } from '../config/env-lite.js';
 import type { IssuedTokens } from '../services/session/refresh-sessions.js';
 
-/** How long a just-rotated refresh token still yields the pair that replaced it. */
-const REFRESH_GRACE_MS = 30_000;
 
 interface GraceEntry {
   userId: string;
@@ -35,7 +34,7 @@ const logger = createLogger('refresh-grace');
 
 const graceStore = createPendingStateStore<GraceEntry>({
   prefix: 'refresh-grace:',
-  ttlMs: REFRESH_GRACE_MS,
+  ttlMs: envLite.refreshTokenReuseGraceMs,
   cleanupIntervalMs: 60_000,
   maxEntries: 10_000,
 });
@@ -47,7 +46,7 @@ const graceStore = createPendingStateStore<GraceEntry>({
  * refuses writes in production while Redis is down) would cost the caller the
  * new pair it was just issued — and its next refresh, with the old token, would
  * then be treated as reuse. Without the grace entry the only loss is that a
- * concurrent refresh in the next 30 s is treated as reuse.
+ * concurrent refresh inside the grace window is treated as reuse.
  */
 export async function rememberRotation(previousHash: string, entry: GraceEntry): Promise<void> {
   try {
@@ -59,7 +58,7 @@ export async function rememberRotation(previousHash: string, entry: GraceEntry):
 
 /**
  * The current pair for a refresh token that was rotated away less than
- * {@link REFRESH_GRACE_MS} ago — for the same user and slot — or null.
+ * the grace window ago — for the same user and slot — or null.
  * Read without consuming: every racing loser in the window gets the same pair.
  */
 export async function graceTokensFor(previousHash: string, userId: string, sessionId: string): Promise<IssuedTokens | null> {

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, createLogger, errorMessage, recordAudit, runWithAuditContext, SYSTEM_ORG_ID, toComplianceAttributes, type ComplianceScanTarget } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, createLogger, errorMessage, recordAudit, runWithAuditContext, isSystemOrgId, toComplianceAttributes, type ComplianceScanTarget } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { schema, withTenantTx, runWithTenantContext, type RuleTarget } from '@pipeline-builder/pipeline-data';
 import { eq, and, gt, lt, asc } from 'drizzle-orm';
@@ -145,8 +145,7 @@ async function executeScanInternal(scanId: string): Promise<void> {
   const isDryRun = scan.triggeredBy === 'rule-dry-run';
 
   // System org is exempt from all compliance scans.
-  // Use the same case-insensitive comparison style used in DB queries.
-  if ((scan.orgId ?? '').toLowerCase() === SYSTEM_ORG_ID) {
+  if (isSystemOrgId(scan.orgId ?? undefined)) {
     logger.info('Skipping scan for system org (exempt)', { scanId });
     const completed = await updateRunningScan(scanId, {
       status: 'completed', completedAt: new Date(), passCount: 0, warnCount: 0, blockCount: 0, processedEntities: 0, totalEntities: 0,
@@ -305,8 +304,8 @@ interface BatchCounts {
 
 /**
  * Evaluate one batch of entities in parallel and tally the outcomes. Outside a
- * dry run each entity's check is logged and blocks/warnings notified —
- * fire-and-forget, so a slow audit or notification write never stalls the scan.
+ * dry run each entity's check is logged and blocks/warnings notified before the
+ * batch settles, so a large scan never queues an unbounded backlog of writes.
  *
  * An entity whose rules could not be evaluated is NOT a pass: it counts as
  * blocked so it surfaces, rather than a soft warning that reads as "mostly fine".
@@ -326,24 +325,19 @@ async function evaluateBatch(
     });
 
     if (!isDryRun) {
-      logComplianceCheck(
-        scan.orgId,
-        scan.userId ?? SYSTEM_ACTOR_ID,
-        target,
-        'scan',
-        entity.id,
-        entity.name,
-        result,
-        scanId,
-      ).catch((err) => logger.warn('Audit write failed', { error: errorMessage(err) }));
-
-      if (result.blocked) {
-        notifyComplianceBlock(scan.orgId, target, entity.name ?? entity.id, result.violations)
-          .catch((err) => logger.warn('Notification failed', { error: errorMessage(err) }));
-      } else if (result.warnings.length > 0) {
-        notifyComplianceWarnings(scan.orgId, target, entity.name ?? entity.id, result.warnings)
-          .catch((err) => logger.warn('Warning notification failed', { error: errorMessage(err) }));
-      }
+      // Awaited inside the entity's task, so `config.scan.concurrency` bounds the
+      // audit writes and notifications too. A failure is logged, never counted
+      // against the entity.
+      const name = entity.name ?? entity.id;
+      const notify = result.blocked
+        ? notifyComplianceBlock(scan.orgId, target, name, result.violations)
+        : result.warnings.length > 0 ? notifyComplianceWarnings(scan.orgId, target, name, result.warnings) : undefined;
+      const [audit, notified] = await Promise.allSettled([
+        logComplianceCheck(scan.orgId, scan.userId ?? SYSTEM_ACTOR_ID, target, 'scan', entity.id, entity.name, result, scanId),
+        notify,
+      ]);
+      if (audit.status === 'rejected') logger.warn('Audit write failed', { error: errorMessage(audit.reason) });
+      if (notified.status === 'rejected') logger.warn('Notification failed', { error: errorMessage(notified.reason) });
     }
     return result;
   }));

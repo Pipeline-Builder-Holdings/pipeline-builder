@@ -147,9 +147,6 @@ export {
 } from './template/index.js';
 // The pipeline props' own `{{ … }}` contract (validate / resolve / bake the source)
 export {
-  PIPELINE_SELF_SCOPE_ROOTS,
-  isPipelineTemplatableField,
-  pipelineFieldScopePath,
   pipelineTemplatableView,
   type PipelineTemplatableView,
   validatePipelineProps,

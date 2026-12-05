@@ -152,6 +152,51 @@ suite('password reset (real Mongo)', () => {
     expect(after.tokenVersion).toBe(2);
   });
 
+  it('stores the new password BEFORE bumping tokenVersion: the old password cannot mint a surviving session mid-reset', async () => {
+    const { rawToken } = await svc.requestPasswordReset('forgetful@example.com');
+    // What a concurrent sign-in with the OLD password would see while the new
+    // hash is being written: the version its tokens would carry.
+    const proto = m.User.prototype as { save: (...a: unknown[]) => Promise<unknown> };
+    const original = proto.save;
+    const versionsAtSave: number[] = [];
+    proto.save = async function (this: unknown, ...a: unknown[]) {
+      versionsAtSave.push((await m.User.findById(userId).select('tokenVersion').lean()).tokenVersion);
+      return original.apply(this, a);
+    };
+    try {
+      await svc.resetPassword(rawToken, 'New-Passw0rd!secret');
+    } finally {
+      proto.save = original;
+    }
+    // Still the pre-reset version while the old password is live; bumped after.
+    expect(versionsAtSave).toEqual([0]);
+    expect((await m.User.findById(userId).select('tokenVersion').lean()).tokenVersion).toBe(1);
+  });
+
+  it('self-service password change bumps tokenVersion with $inc: a concurrent bump is not folded away', async () => {
+    const { userProfileService } = await import('../src/services/user-profile-service.js');
+    const proto = m.User.prototype as { comparePassword: (pw: string) => Promise<boolean> };
+    const original = proto.comparePassword;
+    proto.comparePassword = async function (this: unknown, pw: string) {
+      await m.User.updateOne({ _id: userId }, { $inc: { tokenVersion: 1 } });
+      return original.call(this, pw);
+    };
+    try {
+      await userProfileService.changePassword(userId, 'Old-Passw0rd!secret', 'New-Passw0rd!secret');
+    } finally {
+      proto.comparePassword = original;
+    }
+    expect((await m.User.findById(userId).select('tokenVersion').lean()).tokenVersion).toBe(2);
+  });
+
+  it('concurrent reset requests leave exactly one live link', async () => {
+    const results = await Promise.all([1, 2, 3, 4].map(() => svc.requestPasswordReset('forgetful@example.com')));
+    expect(await m.PasswordResetToken.countDocuments({})).toBe(1);
+    const live = await m.PasswordResetToken.findOne({}).lean();
+    const hashes = results.map((r: { rawToken: string }) => crypto.createHash('sha256').update(r.rawToken).digest('hex'));
+    expect(hashes).toContain(live.tokenHash);
+  });
+
   it('lifts a live failed-password lockout — the guarded password is gone', async () => {
     await m.PasswordLoginLockout.collection.insertOne({
       userId: new mongoose.Types.ObjectId(userId),

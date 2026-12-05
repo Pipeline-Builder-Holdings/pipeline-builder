@@ -3,7 +3,7 @@
 
 import { useId } from 'react';
 import { Select } from '@/components/ui/Select';
-import { RELEASE_STATUS_LABEL } from '@/lib/toolchain';
+import { RELEASE_STATUS } from '@/lib/toolchain';
 import type { ToolchainConsoleRelease } from '@/types/toolchain';
 
 /** The release a per-release panel (Canary, Adoption, Affected) is looking at. */
@@ -19,7 +19,7 @@ export function ReleaseSelect({ releases, value, onChange }: {
       <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="w-auto">
         {releases.map((r) => (
           <option key={r.releaseVersion} value={r.releaseVersion}>
-            {r.releaseVersion} ({RELEASE_STATUS_LABEL[r.status]})
+            {r.releaseVersion} ({RELEASE_STATUS[r.status].label})
           </option>
         ))}
       </Select>

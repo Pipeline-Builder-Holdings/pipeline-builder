@@ -24,7 +24,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
-import { businessCalendar, responseDueAt, SUPPORT_TARGET_MEASURES, type BusinessCalendar } from '../src/helpers/support-calendar.js';
+import { businessCalendar, responseDueAt, type BusinessCalendar } from '../src/helpers/support-calendar.js';
+import { SUPPORT_RESPONSE_TARGETS, SUPPORT_TARGET_MEASURES } from '../src/types/feature-flags.js';
 
 /** Mon–Fri, closing at 17:00 New York, no holidays. */
 const NY: BusinessCalendar = {
@@ -57,6 +58,20 @@ describe('the published measures', () => {
   it('returns null for a level with no target rather than guessing one', () => {
     expect(responseDueAt(new Date(), 'support_enterprise_bespoke', NY)).toBeNull();
     expect(responseDueAt(new Date(), '', NY)).toBeNull();
+  });
+
+  it('returns null for an Object.prototype member name, never a deadline built from it', () => {
+    for (const level of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(responseDueAt(new Date(), level, NY)).toBeNull();
+    }
+  });
+
+  it('publishes target text derived from the same measures', () => {
+    expect(SUPPORT_RESPONSE_TARGETS).toEqual({
+      support_standard: '2 business days',
+      support_priority: 'next business day',
+      support_premium: '8 hours, any day',
+    });
   });
 });
 

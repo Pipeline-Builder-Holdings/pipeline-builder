@@ -38,7 +38,7 @@ const logger = createLogger('ai-controls');
 
 const DAY_MS = 86_400_000;
 
-export interface AiControls {
+interface AiControls {
   aiCallsPerMemberPct: number | null;
   aiTokenBudget: number | null;
 }

@@ -143,9 +143,9 @@ describe('reads', () => {
 
   it('findById returns the first row or null', async () => {
     results.push([dest()]);
-    await expect(alertDestinationService.findById('d1', 'org-1')).resolves.toEqual(dest());
+    await expect(alertDestinationService.findById('org-1', 'd1')).resolves.toEqual(dest());
     results.push([]);
-    await expect(alertDestinationService.findById('nope', 'org-1')).resolves.toBeNull();
+    await expect(alertDestinationService.findById('org-1', 'nope')).resolves.toBeNull();
   });
 
   it('listDeletedForOrg returns tombstones', async () => {
@@ -155,9 +155,9 @@ describe('reads', () => {
 
   it('findDeletedById returns the first tombstone or null', async () => {
     results.push([dest()]);
-    await expect(alertDestinationService.findDeletedById('d1', 'org-1')).resolves.toEqual(dest());
+    await expect(alertDestinationService.findDeletedById('org-1', 'd1')).resolves.toEqual(dest());
     results.push([]);
-    await expect(alertDestinationService.findDeletedById('d1', 'org-1')).resolves.toBeNull();
+    await expect(alertDestinationService.findDeletedById('org-1', 'd1')).resolves.toBeNull();
   });
 });
 
@@ -215,9 +215,9 @@ describe('writes', () => {
 
   it('purgeById reports whether a tombstone was removed', async () => {
     results.push([{ id: 'd1' }]);
-    await expect(alertDestinationService.purgeById('d1', 'org-1')).resolves.toBe(true);
+    await expect(alertDestinationService.purgeById('org-1', 'd1')).resolves.toBe(true);
     results.push([]);
-    await expect(alertDestinationService.purgeById('d1', 'org-1')).resolves.toBe(false);
+    await expect(alertDestinationService.purgeById('org-1', 'd1')).resolves.toBe(false);
   });
 
   it('restore clears deletedAt and reports the outcome', async () => {

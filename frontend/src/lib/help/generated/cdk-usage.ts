@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: af142866e6015e00e65748fb8098ac8f473ea3c3b478ed9b896ba2bad83fea65
+// SOURCE-SHA256: 4c32fbd0ab26b7944e5fe85efa73d1cad042383c4b68881e459fc630d671c4f2
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -533,10 +533,6 @@ export const cdkUsageTopic: HelpTopic = {
             [
               "oidc",
               "Create new role with OIDC federated trust"
-            ],
-            [
-              "codeBuildDefault",
-              "Create new role with codebuild.amazonaws.com trust (steps only)"
             ]
           ]
         }

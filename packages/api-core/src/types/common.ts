@@ -347,7 +347,7 @@ export interface JwtPayload {
   /** Active organization name */
   organizationName?: string;
   /**
-   * Org → team hierarchy (org-team-hierarchy proposal, phase 1).
+   * Org → team hierarchy.
    * `parentOrganizationId` is the active org's direct parent; `rootOrganizationId`
    * is the top of its ancestry chain. Both are **omitted for flat (root) orgs** —
    * consumers should treat the effective root as `rootOrganizationId ?? organizationId`

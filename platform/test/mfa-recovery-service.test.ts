@@ -353,7 +353,7 @@ describe('requestMfaReset — who may be asked for, and by whom', () => {
       reason: 'Lost phone',
     });
     const ttl = new Date(view.expiresAt).getTime() - new Date(view.createdAt).getTime();
-    expect(ttl).toBe(svc.MFA_RESET_REQUEST_TTL_MS);
+    expect(ttl).toBe(24 * 60 * 60 * 1000); // MFA_RESET_REQUEST_TTL_MS default
   });
 
   it('REFUSES a request for oneself, before any database work', async () => {

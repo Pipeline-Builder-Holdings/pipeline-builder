@@ -73,6 +73,10 @@ interface AppConfig {
   auditPrune: {
     intervalMs: number;
     startupDelayMs: number;
+    /** Leader-lock TTL (ms) for the prune cycle. */
+    lockTtlMs: number;
+    /** Rows deleted per statement by each retention prune. */
+    batchSize: number;
   };
   /** Days ahead of an exemption's expiry that its org is warned. */
   exemptionExpiryWarnDays: number;
@@ -80,6 +84,8 @@ interface AppConfig {
   exemptionExpiry: {
     intervalMs: number;
     startupDelayMs: number;
+    /** Leader-lock TTL (ms) for the sweep. */
+    lockTtlMs: number;
   };
   /** Per-channel notification delivery timeout (ms). */
   notifyTimeoutMs: number;
@@ -121,11 +127,14 @@ export const config: AppConfig = {
   auditPrune: {
     intervalMs: envInt('COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
     startupDelayMs: envInt('COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS', 60_000, { min: 0 }),
+    lockTtlMs: envInt('COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
+    batchSize: envInt('COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE', 5000, { min: 1, max: 100_000 }),
   },
   exemptionExpiryWarnDays: envInt('COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS', 7, { min: 1, max: 90 }),
   exemptionExpiry: {
     intervalMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
     startupDelayMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS', 90_000, { min: 0 }),
+    lockTtlMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
   },
   notifyTimeoutMs: envInt('COMPLIANCE_NOTIFY_TIMEOUT_MS', 5000, { min: 1 }),
 };

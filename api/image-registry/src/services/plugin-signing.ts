@@ -25,9 +25,8 @@ import path from 'path';
 
 import { createLogger, extractPredicate, isPluginRepository, isPublicRepository, isSha256Digest, SPDX_PREDICATE_TYPE } from '@pipeline-builder/api-core';
 
+import { deleteCosignCompanions } from './cosign-tags.js';
 import {
-  deleteManifest,
-  headManifest,
   mintRepositoryPullToken,
   mintRepositoryPushToken,
 } from './registry-client.js';
@@ -292,15 +291,7 @@ async function withCredential<T>(repository: string, access: 'push' | 'pull', fn
  * without this a re-sign would leave the old tier verifying alongside the new.
  */
 async function dropSignature(repository: string, digest: string): Promise<void> {
-  const tag = `sha256-${digest.slice('sha256:'.length)}.sig`;
-  const existing = await headManifest(repository, tag);
-  if (!existing) return;
-  try {
-    await deleteManifest(repository, existing.digest);
-  } catch (err) {
-    const status = (err as { response?: { status?: number } }).response?.status;
-    if (status !== 404) throw err;
-  }
+  await deleteCosignCompanions(repository, digest, ['sig']);
 }
 
 /**

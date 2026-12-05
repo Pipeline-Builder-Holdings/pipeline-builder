@@ -19,7 +19,7 @@ import type { ActiveExemption } from '../engine/rule-engine.js';
  * - `CE_EXPIRY_NOT_LATER` — the requested expiry is not in the future, or not later than the current one.
  * - `CE_LAPSED` — a pending request whose `expiresAt` passed before anyone reviewed it.
  */
-export const EXEMPTION_REFUSALS = [
+const EXEMPTION_REFUSALS = [
   'CE_NOT_FOUND',
   'CE_SELF_APPROVE',
   'CE_ALREADY_EXISTS',

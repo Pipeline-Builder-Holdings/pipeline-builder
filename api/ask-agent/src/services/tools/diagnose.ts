@@ -411,7 +411,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           settle(async () => unwrap<{ stages?: unknown[] }>(await reporting.get(`/reports/execution/stage-failures${rangeQs}`))),
           settle(async () => unwrap<{ actions?: unknown[] }>(await reporting.get(`/reports/execution/action-failures${rangeQs}`))),
           // Build health is PER PIPELINE: the route 400s without `pipelineId`, so
-          // an org-wide question used to report it "unavailable -> 400" every time.
+          // an org-wide question reports it as needing one rather than reading it.
           pipelineId
             ? settle(async () => {
               const q = new URLSearchParams(range);
@@ -440,8 +440,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       description: "List the current organization's existing pipelines, to reason about what is already there.",
       inputSchema: z.object({}),
       execute: async () => {
-        const res = (await pipeline.get('/pipelines')) as { data?: unknown };
-        return { pipelines: res?.data ?? res };
+        return { pipelines: unwrap(await pipeline.get('/pipelines')) };
       },
     }),
 
@@ -454,8 +453,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         + 'Secret values come back as [REDACTED:…] placeholders; when proposing an edit, leave each one exactly as it is.',
       inputSchema: z.object({ id: ResourceId.describe('The pipeline id') }),
       execute: async ({ id }) => {
-        const res = (await pipeline.get(`/pipelines/${encodeURIComponent(id)}`)) as { data?: unknown };
-        return { pipeline: res?.data ?? res };
+        return { pipeline: unwrap(await pipeline.get(`/pipelines/${encodeURIComponent(id)}`)) };
       },
     }),
   };

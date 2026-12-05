@@ -362,13 +362,16 @@ export async function updateReview(caller: Caller, id: string, body: unknown) {
   const verified = await verifiedUse(caller, publisher, listing);
   // An edit can trip the link filter; it never lifts an existing hold.
   const hold = review.status === 'published' ? await holdFor(listing, { title: next.title, bodyMd: next.bodyMd, verifiedUse: verified }, false) : null;
-  const updated = (await reviews.update(review.id, {
+  // Guarded on the status read above: a moderator's removal (or hold) in the
+  // meantime wins, rather than this edit rewriting — or re-holding — it.
+  const updated = await reviews.transition(review.id, review.status, {
     ...next,
     bodyHtml: next.bodyMd ? renderUntrustedMarkdown(next.bodyMd) : null,
     verifiedUse: verified,
     authorDisplayName: authorDisplayName(caller),
     ...(hold ? { status: 'held' as const, holdReason: hold } : {}),
-  }))!;
+  });
+  if (!updated) throw new EcosystemError(ErrorCode.CONFLICT, 'The review was moderated meanwhile; reload it before editing.');
   ecosystemAudit({
     action: 'plugin.review.update',
     actor: actorId({ userId: caller.userId }),
@@ -472,8 +475,9 @@ export async function reportReview(caller: Caller, id: string, body: unknown) {
       .filter((r) => r.resolvedAt === null && (!owner || r.reporterOrgId !== owner));
     if (new Set(open.map((r) => r.reporterUserId)).size >= reviewAutoHoldReports()) hold = 'reports';
   }
-  if (hold && review.status === 'published') {
-    await reviews.update(review.id, { status: 'held', holdReason: hold });
+  // Guarded on `published`: a moderator who removed or held it meanwhile keeps
+  // their decision (an unguarded write turned a removed review back into a held one).
+  if (hold && review.status === 'published' && await reviews.transition(review.id, 'published', { status: 'held', holdReason: hold })) {
     ecosystemAudit({ action: 'plugin.review.hold', actor: SYSTEM_ACTOR_ID, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: ref, reason: hold, trigger: input.category === 'security' ? 'security_report' : 'reports' } });
     await refreshListingRating(listing.id);
     if (hold !== 'security') await announceHold(publisher, listing, hold);
@@ -520,11 +524,18 @@ export async function putReply(caller: Caller, id: string, body: unknown) {
   const { review, listing, publisher } = await replyTarget(caller, id);
   const values = { bodyMd: input.body, bodyHtml: renderUntrustedMarkdown(input.body), authorUserId: caller.userId };
   const existing = await replies.byReview(review.id);
+  // One reply per review (keyed on the review): a concurrent first reply that
+  // won the insert makes this one an edit of it, not a 500.
+  let created = !existing;
   const reply = existing
     ? (await replies.update(review.id, values))!
-    : await replies.insert({ reviewId: review.id, publisherId: publisher.id, ...values });
-  ecosystemAudit({ action: existing ? 'plugin.review.reply.update' : 'plugin.review.reply.create', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}` } });
-  if (!existing) await notifyReplied(publisher, listing, review);
+    : await replies.insert({ reviewId: review.id, publisherId: publisher.id, ...values }).catch(async (err: unknown) => {
+      if (!isUniqueViolation(err)) throw err;
+      created = false;
+      return (await replies.update(review.id, values))!;
+    });
+  ecosystemAudit({ action: created ? 'plugin.review.reply.create' : 'plugin.review.reply.update', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}` } });
+  if (created) await notifyReplied(publisher, listing, review);
   return { reply: { ...replyView(reply, publisher), bodyMd: reply.bodyMd } };
 }
 

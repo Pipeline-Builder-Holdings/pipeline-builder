@@ -171,6 +171,11 @@ export interface IterateOptions {
  * remainder of that instant, while re-querying from `last` would repeat it.
  * We re-query from the last timestamp and drop the ids already emitted at it.
  */
+/** Identity of an entry within one instant for the boundary dedup: its stream labels and its text. */
+function entryKey(e: LokiEntry): string {
+  return `${JSON.stringify(e.labels)}\u0000${e.line}`;
+}
+
 export async function* iterateLogs(
   logQL: string,
   tenants: string,
@@ -179,13 +184,16 @@ export async function* iterateLogs(
   const startedAt = Date.now();
   let cursorMs = opts.startMs;
   let emitted = 0;
-  // Lines already yielded AT cursorMs — the dedup set for the boundary instant.
-  let seenAtCursor = new Set<string>();
+  // Entries already yielded AT cursorMs, as a multiset keyed on labels + line:
+  // distinct entries with identical text in one instant (two pods logging the
+  // same message) are separate lines and must each survive the re-query.
+  let seenAtCursor = new Map<string, number>();
+  const seenCount = () => { let n = 0; for (const c of seenAtCursor.values()) n += c; return n; };
 
   while (emitted < opts.maxEntries) {
     if (Date.now() - startedAt > opts.deadlineMs) return;
 
-    const limit = Math.min(opts.pageSize, opts.maxEntries - emitted + seenAtCursor.size);
+    const limit = Math.min(opts.pageSize, opts.maxEntries - emitted + seenCount());
     const page = await queryLogs(logQL, tenants, {
       startMs: cursorMs,
       endMs: opts.endMs,
@@ -194,7 +202,16 @@ export async function* iterateLogs(
     });
     if (page.length === 0) return;
 
-    const fresh = page.filter((e) => !(e.time === cursorMs && seenAtCursor.has(e.line)));
+    // Skip, per key, as many boundary-instant entries as were already sent.
+    const toSkip = new Map(seenAtCursor);
+    const fresh = page.filter((e) => {
+      if (e.time !== cursorMs) return true;
+      const key = entryKey(e);
+      const left = toSkip.get(key) ?? 0;
+      if (left === 0) return true;
+      toSkip.set(key, left - 1);
+      return false;
+    });
     if (fresh.length === 0) {
       // A SHORT page of nothing new: the window is exhausted.
       if (page.length < limit) return;
@@ -204,7 +221,7 @@ export async function* iterateLogs(
       // ending the walk — ending it silently truncated the export of EVERY
       // later line, where stepping loses at most the rest of this millisecond.
       cursorMs += 1;
-      seenAtCursor = new Set();
+      seenAtCursor = new Map();
       continue;
     }
 
@@ -213,11 +230,12 @@ export async function* iterateLogs(
     yield slice;
 
     const lastTime = slice[slice.length - 1].time;
-    if (lastTime === cursorMs) {
-      for (const e of slice) seenAtCursor.add(e.line);
-    } else {
+    if (lastTime !== cursorMs) {
       cursorMs = lastTime;
-      seenAtCursor = new Set(slice.filter((e) => e.time === lastTime).map((e) => e.line));
+      seenAtCursor = new Map();
+    }
+    for (const e of slice) {
+      if (e.time === lastTime) seenAtCursor.set(entryKey(e), (seenAtCursor.get(entryKey(e)) ?? 0) + 1);
     }
     // A short page means the window is exhausted.
     if (page.length < opts.pageSize) return;

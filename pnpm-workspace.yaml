@@ -30,6 +30,7 @@ overrides:
   glob@14: 14.0.7
   minimatch@9: 11.0.10
   minimatch@10: 11.0.10
+  minimatch@11: 11.0.10
   "@esbuild-kit/core-utils>esbuild": 0.28.2
 verifyDepsBeforeRun: false
 minimumReleaseAge: 0

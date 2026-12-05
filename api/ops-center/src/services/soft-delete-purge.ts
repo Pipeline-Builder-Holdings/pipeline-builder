@@ -38,15 +38,23 @@ async function purgeExpiredTombstones(
   limit: number,
 ): Promise<number> {
   const doomed = await withTenantTx(async (tx) => {
+    const expired = [sql`${cols.deletedAt} IS NOT NULL`, sql`${cols.purgeAfter} < ${now}`];
     const rows = await tx
-      .select({ id: cols.id as never, orgId: cols.orgId as never })
+      .select({ id: cols.id as never })
       .from(table)
-      .where(and(sql`${cols.deletedAt} IS NOT NULL`, sql`${cols.purgeAfter} < ${now}`))
+      .where(and(...expired))
       .limit(limit)
-      .then((r) => (r as Array<{ id: unknown; orgId?: unknown }>).map((d) => ({ id: String(d.id), orgId: d.orgId == null ? undefined : String(d.orgId) })));
-    if (rows.length === 0) return rows;
-    await tx.delete(table).where(inArray(cols.id, rows.map((d) => d.id)));
-    return rows;
+      .then((r) => (r as Array<{ id: unknown }>).map((d) => String(d.id)));
+    if (rows.length === 0) return [];
+    // The DELETE re-states the tombstone conditions: a restore that commits
+    // between the SELECT and here leaves a LIVE row, which must survive. Only
+    // the rows actually destroyed come back, so only they are audited.
+    const deleted = await tx
+      .delete(table)
+      .where(and(inArray(cols.id, rows), ...expired))
+      .returning({ id: cols.id as never, orgId: cols.orgId as never });
+    return (deleted as Array<{ id: unknown; orgId?: unknown }>)
+      .map((d) => ({ id: String(d.id), orgId: d.orgId == null ? undefined : String(d.orgId) }));
   });
   for (const row of doomed) {
     recordAuditEvent({
@@ -63,32 +71,26 @@ async function purgeExpiredTombstones(
   return doomed.length;
 }
 
-const ENTITIES: PurgeableEntity[] = [
-  {
-    name: 'dashboard',
-    purgeExpired: (now, limit = 500) => purgeExpiredTombstones(
-      schema.dashboard,
-      { id: schema.dashboard.id, orgId: schema.dashboard.orgId, deletedAt: schema.dashboard.deletedAt, purgeAfter: schema.dashboard.purgeAfter },
-      { action: 'dashboard.purge', targetType: 'dashboard' }, now, limit,
-    ),
-  },
-  {
-    name: 'org_alert_destination',
-    purgeExpired: (now, limit = 500) => purgeExpiredTombstones(
-      schema.orgAlertDestination,
-      { id: schema.orgAlertDestination.id, orgId: schema.orgAlertDestination.orgId, deletedAt: schema.orgAlertDestination.deletedAt, purgeAfter: schema.orgAlertDestination.purgeAfter },
-      { action: 'alert.destination.purge', targetType: 'alert-destination' }, now, limit,
-    ),
-  },
-  {
-    name: 'org_alert_rule',
-    purgeExpired: (now, limit = 500) => purgeExpiredTombstones(
-      schema.orgAlertRule,
-      { id: schema.orgAlertRule.id, orgId: schema.orgAlertRule.orgId, deletedAt: schema.orgAlertRule.deletedAt, purgeAfter: schema.orgAlertRule.purgeAfter },
-      { action: 'alert.rule.purge', targetType: 'alert-rule' }, now, limit,
-    ),
-  },
+/** Fallback batch when the shared scheduler passes none (it passes its configured batch size). */
+const DEFAULT_PURGE_BATCH = 500;
+
+type PurgeTable = typeof schema.dashboard | typeof schema.orgAlertDestination | typeof schema.orgAlertRule;
+
+/** Every ops-center soft-delete table the sweep finalizes, with how its purge is audited. */
+const PURGEABLE: Array<{ name: string; table: PurgeTable; action: AuditAction; targetType: string }> = [
+  { name: 'dashboard', table: schema.dashboard, action: 'dashboard.purge', targetType: 'dashboard' },
+  { name: 'org_alert_destination', table: schema.orgAlertDestination, action: 'alert.destination.purge', targetType: 'alert-destination' },
+  { name: 'org_alert_rule', table: schema.orgAlertRule, action: 'alert.rule.purge', targetType: 'alert-rule' },
 ];
+
+const ENTITIES: PurgeableEntity[] = PURGEABLE.map(({ name, table, action, targetType }) => ({
+  name,
+  purgeExpired: (now, limit = DEFAULT_PURGE_BATCH) => purgeExpiredTombstones(
+    table as PgTable,
+    { id: table.id, orgId: table.orgId, deletedAt: table.deletedAt, purgeAfter: table.purgeAfter },
+    { action, targetType }, now, limit,
+  ),
+}));
 
 /** The retention purge as a background sweep; disabled (no scheduler) when
  *  SOFT_DELETE_PURGE_ENABLED=false. Leader-locked inside the shared scheduler. */

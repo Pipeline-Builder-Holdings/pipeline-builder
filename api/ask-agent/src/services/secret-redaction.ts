@@ -48,7 +48,7 @@ function tagOf(value: unknown): string {
 const isUnset = (v: unknown): boolean => v === undefined || v === null || v === '';
 
 /** `props.stages[0].steps[1].env.API_KEY` */
-export function formatPath(path: SecretValuePath): string {
+function formatPath(path: SecretValuePath): string {
   return path.reduce<string>((out, seg) => (typeof seg === 'number' ? `${out}[${seg}]` : out ? `${out}.${seg}` : seg), '');
 }
 

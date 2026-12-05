@@ -791,6 +791,26 @@ In `alert-rules.yml` on **all four targets**, from the platform service's `/metr
 
 The `refused` and `auth_error` series are created at 0 when platform starts, so the first one on a replica counts as an increase.
 
+### Billing compensation alerts
+
+In `alert-rules.yml` on **all four targets**, from the billing service's `/metrics`; the promtool cases are in the minikube suite and in `deploy/local/docker/config/prometheus/alert-rules.test.yml`. Each counter is a best-effort undo inside an error path that failed in turn, so a balance, budget or cap is left wrong and nothing retries it. Each fires on one occurrence in the last hour.
+
+| Alert | Fires when | Severity |
+|-------|-----------|----------|
+| `BillingCreditReversalFailed` | a discount credit posted at the provider, whose ledger commit failed, could not be debited back | warning |
+| `BillingMarketplacePeriodClaimUndoFailed` | a Marketplace period's credit grant failed and its period marker could not be cleared | warning |
+| `BillingDiscountReservationReleaseFailed` | a reserved discount code redemption could not be given back | warning |
+| `BillingCampaignBudgetReleaseFailed` | a campaign budget claim could not be released | warning |
+| `BillingWebhookClaimReleaseFailing` | a failed webhook handler's idempotency claim could not be released (by `provider`) | warning |
+
+- **`BillingCreditReversalFailed`** reads `billing_credit_reversal_failed_total`. The customer's provider balance holds a credit the ledger does not, and the provider applies it to the next invoice. The billing log line `Could not reverse an unledgered provider credit` (or `Cannot reverse…` when the provider has no debit) carries the org and cents: debit that amount from the customer balance at the provider.
+- **`BillingMarketplacePeriodClaimUndoFailed`** reads `billing_marketplace_period_claim_undo_failed_total`. The subscription's `metadata.lastCreditPeriod` still names the period, so no later cycle re-grants it and the customer is short those credits. Unset `metadata.lastCreditPeriod` on the subscription named in `Could not undo the period re-grant claim`; the next metering cycle grants the period, and grants that did land dedupe on their period key.
+- **`BillingDiscountReservationReleaseFailed`** reads `billing_discount_reservation_release_failed_total`. A limited code is one redemption short. Decrement `timesRedeemed` on the discount named in `Could not release a discount redemption reservation`.
+- **`BillingCampaignBudgetReleaseFailed`** reads `billing_campaign_budget_release_failed_total`. The campaign's `spentCents` is over-counted, so it stops granting early. Reduce `spentCents` (and `grantsCount` by one) on the campaign named in `Could not release a campaign budget claim`.
+- **`BillingWebhookClaimReleaseFailing`** reads `billing_webhook_claim_release_failed_total{provider}`. The claim expires on its own lease and the provider's retries short-circuit until then, so each failure only delays that event; repeated failures mean billing's Mongo is failing. Read `Failed to release webhook idempotency claim`.
+
+These series are created at 0 when billing starts (`helpers/failure-metrics.ts`), so the first failure on a replica counts as an increase.
+
 ### The monitoring stack itself
 
 Every observability component is scrape-annotated, so `ServiceDown` catches the
@@ -827,7 +847,7 @@ accepts writes at all, because RustFS exposes no Prometheus endpoint of its own.
 
 #### Inhibition: suppressing consequences, and what cannot be suppressed
 
-At 259 rules one root cause is a pager flood, and a flood is functionally the same
+At 264 rules one root cause is a pager flood, and a flood is functionally the same
 as no alert. The inhibition tree in `alertmanager.yml` suppresses the consequences
 of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service
 being down.

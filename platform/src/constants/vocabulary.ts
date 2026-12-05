@@ -117,7 +117,7 @@ export type DomainJoinMode = (typeof DOMAIN_JOIN_MODES)[number];
 /**
  * A refresh-session slot's kind:
  * - `interactive` — a person signed in (password, OAuth, SSO). Renewed by
- *   POST /auth/refresh; capped at `MAX_REFRESH_SESSIONS`, oldest pushed out.
+ *   POST /auth/refresh; capped at `SESSION_MAX_INTERACTIVE_PER_USER`, oldest pushed out.
  * - `machine` — a stored credential opened by POST /user/generate-token. Has a
  *   fixed end (`expiresAt` = the requested lifetime); renewed by POST
  *   /auth/refresh with the slot's OWN refresh token (its access tokens have the
@@ -128,7 +128,7 @@ export type RefreshSessionKind = (typeof REFRESH_SESSION_KINDS)[number];
 
 /** A credential's state as the account pages show it: an access key
  *  (`GET /user/keys`) or an issued token (`GET /user/tokens`). */
-export const CREDENTIAL_STATUSES = ['active', 'expired', 'revoked'] as const;
+const CREDENTIAL_STATUSES = ['active', 'expired', 'revoked'] as const;
 export type CredentialStatus = (typeof CREDENTIAL_STATUSES)[number];
 
 // -----------------------------------------------------------------------------

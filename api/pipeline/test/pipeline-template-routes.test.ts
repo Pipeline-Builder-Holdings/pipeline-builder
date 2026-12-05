@@ -285,7 +285,7 @@ describe('PUT /:id', () => {
     expect(svc.update).toHaveBeenLastCalledWith('t-1', expect.objectContaining({ ownerId: 'u-9' }), 'acme', 'user-1', { expectedUpdatedAt: undefined });
   });
 
-  // The `(name, org_id)` unique index used to surface a colliding rename as a
+  // The `(name, org_id)` unique index must not surface a colliding rename as a
   // 500 from the UPDATE.
   it('409s a rename onto a name the org already uses, without writing', async () => {
     svc.findByNameInOrg.mockResolvedValueOnce({ ...template, id: 't-2', name: 'taken' });

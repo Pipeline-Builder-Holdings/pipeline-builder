@@ -4,7 +4,8 @@
 import winston from 'winston';
 import { envOneOf, envStr } from './env.js';
 import { safeCreateRequire } from './safe-require.js';
-import { SENSITIVE_KEY_PATTERN, REDACTED, maskLine } from './sensitive-patterns.js';
+import { REDACTED, maskLine } from './sensitive-patterns.js';
+import { SENSITIVE_KEY_PATTERN } from '../types/sensitive-keys.js';
 
 const { combine, timestamp, printf, colorize, errors, json } = winston.format;
 

@@ -5,6 +5,13 @@ import { BILLING_PROVIDERS, type BillingProvider, DEFAULT_BILLING_PROVIDER, envB
 import { DEFAULT_BUNDLE_DIMENSION_MAP } from './config/billing-config.js';
 import { BILLING_CURRENCY } from './config/currency.js';
 import { tunables, type BillingTunables } from './config/tunables.js';
+import {
+  DEFAULT_ANNOYANCE_COST_CENTS,
+  DEFAULT_DECLINE_BACKOFF_DAYS,
+  DEFAULT_HOLDOUT_PERCENT,
+  DEFAULT_OFFER_EXPIRY_DAYS,
+  DEFAULT_QUIET_PERIOD_DAYS,
+} from './helpers/offers-gates.js';
 
 export interface MarketplaceConfig {
   productCode: string;
@@ -117,6 +124,16 @@ export interface AppConfig {
     profileIntervalMs: number;
     /** Interval between offer-decision cycles (`OFFERS_CYCLE_INTERVAL_MS`). */
     cycleIntervalMs: number;
+    /** Measurement holdout, % of accounts never offered to (`OFFERS_HOLDOUT_PERCENT`). */
+    holdoutPercent: number;
+    /** Minimum days between offers to one account, from SEND (`OFFERS_QUIET_PERIOD_DAYS`). */
+    quietPeriodDays: number;
+    /** How long an offer stands; must be < the quiet period (`OFFERS_EXPIRY_DAYS`). */
+    expiryDays: number;
+    /** Extra quiet days after a decline (`OFFERS_DECLINE_BACKOFF_DAYS`). */
+    declineBackoffDays: number;
+    /** The priced cost of an unwanted offer in the EV check (`OFFERS_ANNOYANCE_COST_CENTS`). */
+    annoyanceCostCents: number;
   };
   enabled: boolean;
   port: number;
@@ -311,6 +328,15 @@ export const config: AppConfig = {
      * profile PERIOD rather than on the cycle.
      */
     cycleIntervalMs: envInt('OFFERS_CYCLE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
+    // The offer POLICY (see helpers/offers-gates.ts for why each default is what
+    // it is). An expiry at or past the quiet period is refused per decision
+    // (`preflight_refused`), not clamped here — clamping would silently replace
+    // the operator's stated policy with another.
+    holdoutPercent: envInt('OFFERS_HOLDOUT_PERCENT', DEFAULT_HOLDOUT_PERCENT, { min: 0, max: 100 }),
+    quietPeriodDays: envInt('OFFERS_QUIET_PERIOD_DAYS', DEFAULT_QUIET_PERIOD_DAYS, { min: 1 }),
+    expiryDays: envInt('OFFERS_EXPIRY_DAYS', DEFAULT_OFFER_EXPIRY_DAYS, { min: 1 }),
+    declineBackoffDays: envInt('OFFERS_DECLINE_BACKOFF_DAYS', DEFAULT_DECLINE_BACKOFF_DAYS, { min: 0 }),
+    annoyanceCostCents: envInt('OFFERS_ANNOYANCE_COST_CENTS', DEFAULT_ANNOYANCE_COST_CENTS, { min: 0 }),
   },
   port: envInt('PORT', 3000, { min: 1 }),
   billingProvider: resolveBillingProvider(),

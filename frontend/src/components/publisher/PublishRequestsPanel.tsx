@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Inbox } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -18,7 +18,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { REQUEST_KIND_LABELS, REQUEST_STATUS_COLORS, REQUEST_STATUS_LABELS, isOpenRequest } from '@/lib/ecosystem';
+import { REQUEST_KIND_LABELS, REQUEST_STATUS, isOpenRequest } from '@/lib/ecosystem';
 import type { PublishRequestKind, PublishRequestStatus, PublishRequestView } from '@/types/ecosystem';
 
 /** Kinds submitted (and withdrawn) under `publishers:manage`; the rest need `plugins:publish`. */
@@ -31,7 +31,7 @@ type StatusFilter = 'all' | PublishRequestStatus;
  * `PublishRequestStatus` is a compile error here rather than a status with no
  * chip — this was a plain array, and a missing entry type-checked.
  *
- * The copy is its own and not `REQUEST_STATUS_LABELS`: a chip is abbreviated
+ * The copy is its own and not the `REQUEST_STATUS` labels: a chip is abbreviated
  * ("Second approval") where a badge spells it out ("Awaiting second approval").
  */
 const FILTER_LABELS: Record<StatusFilter, string> = {
@@ -200,7 +200,7 @@ export function PublishRequestsPanel({ canPublish, canManage }: Props) {
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-medium text-fg">{REQUEST_KIND_LABELS[r.kind]}</span>
                     <span className="font-mono text-fg-muted">{requestSubject(r)}</span>
-                    <Badge color={REQUEST_STATUS_COLORS[r.status]}>{REQUEST_STATUS_LABELS[r.status]}</Badge>
+                    <SpecBadge spec={REQUEST_STATUS[r.status]} />
                     {r.lane === 'security' && <Badge color="red">Security lane</Badge>}
                     {r.autoRuleId && <Badge color="blue">Auto-approved</Badge>}
                   </div>

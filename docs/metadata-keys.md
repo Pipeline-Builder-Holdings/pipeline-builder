@@ -223,7 +223,7 @@ Place builds inside a VPC for accessing private resources (databases, internal A
 
 ## IAM Role Configuration
 
-Import existing IAM roles for pipeline and build steps. **Wiring:** Typed config — parsed by `roleConfigFromMetadata()` into a `RoleConfig` and resolved via `resolveRole()`. The four keys express `roleArn` / `roleName` / `codeBuildDefault`; the full `oidc` variant requires the typed `BuilderProps.role` prop.
+Import an existing IAM role as the pipeline role. **Wiring:** Typed config — parsed by `roleConfigFromMetadata()` into a `RoleConfig` and resolved via `resolveRole()`. The four keys express `roleArn` / `roleName`; the full `oidc` variant requires the typed `BuilderProps.role` prop.
 
 | MetadataKeys constant | String value |
 |----|-----|

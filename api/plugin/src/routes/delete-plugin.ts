@@ -4,6 +4,7 @@
 import { AppError, SYSTEM_ACTOR_ID, audited, getParam, ErrorCode, requireStepUp, requireVisibilityWriteAccess, sendBadRequest, sendSuccess, sendEntityNotFound, actorId, type QuotaService, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { findOwnPlugin } from './own-plugin.js';
 import { assertNotManaged } from '../helpers/managed-toolchain.js';
 import { refundPluginSlot } from '../helpers/quota-refund.js';
 import { pluginService } from '../services/plugin-service.js';
@@ -104,7 +105,10 @@ export function createDeletePluginRoutes(quotaService: QuotaService): Router {
     const force = isForce(req);
     ctx.log('INFO', 'Plugin delete request received', { id, force });
 
-    const existing = await pluginService.findById(id, orgId);
+    // Another org's version (one the read can see) answers like a missing one —
+    // before the in-use check, which reads every org's pipelines and notifies
+    // their owners.
+    const existing = await findOwnPlugin(id, orgId);
 
     if (!existing) return sendEntityNotFound(res, 'Plugin');
 
@@ -115,8 +119,7 @@ export function createDeletePluginRoutes(quotaService: QuotaService): Router {
     if (!requireVisibilityWriteAccess(req, res, existing, userId, 'plugins:publish')) return;
 
     // Throws a typed 409 (frozen / in use / listed) the error middleware maps.
-    // The delete is pinned to the caller's org, so a public/system-org sample the
-    // read surfaced matches zero rows → null: no 200, no audit, no refund.
+    // Null when the row went away since the read: no 200, no audit, no refund.
     const { deleted, inUse, listed, promoted } = await pluginService.deleteVersion(existing, orgId, userId || SYSTEM_ACTOR_ID, { force })
       .catch((err: unknown) => auditRemovalRefused(err, { action: 'plugin.delete', orgId, userId, pluginId: id, pluginName: existing.name, version: existing.version }));
     if (!deleted) return sendEntityNotFound(res, 'Plugin');

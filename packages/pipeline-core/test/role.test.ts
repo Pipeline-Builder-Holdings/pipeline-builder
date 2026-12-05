@@ -1,26 +1,12 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { describe, it, expect, beforeEach } from '@jest/globals';
 import { App, Fn, Stack } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
+import { UniqueId } from '../src/core/id-generator.js';
 import type { RoleConfig } from '../src/core/role-types.js';
-
-// Mock Config.get('aws') used by createCodeBuildDefaultRole
-jest.unstable_mockModule('../src/config/app-config.js', () => ({
-  Config: {
-    get: (key: string) => {
-      if (key === 'aws') {
-        return { logging: { groupName: '/pipeline-builder/builds/default' } };
-      }
-      return {};
-    },
-  },
-}));
-
-const { UniqueId } = await import('../src/core/id-generator.js');
-const { resolveRole } = await import('../src/core/role.js');
-type UniqueId = InstanceType<typeof UniqueId>;
+import { resolveRole } from '../src/core/role.js';
 
 /** A scoped subject condition — every OIDC role must carry one. */
 const SUB_CONDITION = {
@@ -67,62 +53,6 @@ describe('resolveRole', () => {
       };
       const role = resolveRole(stack, id, config);
       expect(role.roleName).toBe('TestRole');
-    });
-  });
-
-  describe('codeBuildDefault', () => {
-    it('should create a role with CodeBuild service principal', () => {
-      const config: RoleConfig = {
-        type: 'codeBuildDefault',
-        options: {},
-      };
-      resolveRole(stack, id, config);
-
-      const template = Template.fromStack(stack);
-      template.hasResourceProperties('AWS::IAM::Role', {
-        AssumeRolePolicyDocument: {
-          Statement: [
-            {
-              Action: 'sts:AssumeRole',
-              Effect: 'Allow',
-              Principal: { Service: 'codebuild.amazonaws.com' },
-            },
-          ],
-        },
-      });
-    });
-
-    it('should attach CloudWatch Logs policy', () => {
-      const config: RoleConfig = {
-        type: 'codeBuildDefault',
-        options: {},
-      };
-      resolveRole(stack, id, config);
-
-      const template = Template.fromStack(stack);
-      template.hasResourceProperties('AWS::IAM::Policy', {
-        PolicyDocument: {
-          Statement: [
-            {
-              Action: [
-                'logs:CreateLogGroup',
-                'logs:CreateLogStream',
-                'logs:PutLogEvents',
-              ],
-              Effect: 'Allow',
-              // Partition-aware: never a hardcoded `arn:aws`.
-              Resource: {
-                'Fn::Join': ['', [
-                  'arn:', { Ref: 'AWS::Partition' },
-                  ':logs:', { Ref: 'AWS::Region' },
-                  ':', { Ref: 'AWS::AccountId' },
-                  ':log-group:/pipeline-builder/builds/*:*',
-                ]],
-              },
-            },
-          ],
-        },
-      });
     });
   });
 

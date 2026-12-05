@@ -362,8 +362,24 @@ describe('queueing after a completed pass', () => {
     // Whichever row the sweep reaches first, moving its rollout to the owner's version fails.
     rollout.startTenantRollout.mockRejectedValueOnce(new Error('pipeline service down'));
     const r = await queuePassRemediations([], { enqueue });
-    expect(r.superseded).toBe(2);
+    expect(r.superseded).toBe(1);
+    // The failed move stays live, and the next sweep moves and supersedes it.
+    expect((await queuePassRemediations([], { enqueue })).superseded).toBe(1);
     for (const id of ids) expect((await rowsOf(id))[0]).toMatchObject({ stage: 'done', outcome: 'superseded' });
+  });
+
+  it('a rollout move to the owner\'s version the pipeline service did not take is retried on the next sweep', async () => {
+    const id = await plugin(ORG, 'lint', '1.0.0', { flagged: true });
+    await queuePassRemediations([cand(id, 'lint', '1.0.0', [finding()])], { enqueue });
+    await raw.query("UPDATE plugin_remediations SET stage = 'rolling_out'");
+    const owner = await plugin(ORG, 'lint', '1.1.0', { createdBy: 'owner' });
+    rollout.startTenantRollout.mockResolvedValueOnce({ ok: false, status: '503', permanent: false });
+    expect((await queuePassRemediations([], { enqueue })).superseded).toBe(0);
+    expect((await rowsOf(id))[0]).toMatchObject({ stage: 'rolling_out' });
+    expect((await queuePassRemediations([], { enqueue })).superseded).toBe(1);
+    expect(rollout.startTenantRollout).toHaveBeenCalledTimes(2);
+    expect(rollout.startTenantRollout).toHaveBeenLastCalledWith(expect.objectContaining({ pluginId: id }), { toVersion: '1.1.0', toPluginId: owner });
+    expect((await rowsOf(id))[0]).toMatchObject({ stage: 'done', outcome: 'superseded' });
   });
 });
 
@@ -384,7 +400,6 @@ function ports(opts: { clears?: boolean } = {}): any {
     runTool: async () => undefined,
     discardImage: async (r: { digest: string }) => { discarded.push(r.digest); },
     imageReference: (r: { name: string; digest: string }) => `reg:5000/org/${r.name}@${r.digest}`,
-    askAgent: async () => null,
     ensureSharedBase: async () => null,
   };
 }
@@ -575,6 +590,13 @@ describe('deactivating a fixed version', () => {
     await raw.query('UPDATE plugins SET is_active = true WHERE id = $1', [id]);
     expect(await deactivateIfUnreferenced({ pluginId: id, orgId: ORG, pluginName: 'lint', fromVersion: '1.0.0' })).toBe(false);
   });
+  it('never deactivates another org\'s version (the id is read and written under the row\'s org)', async () => {
+    const theirs = await plugin(OTHER, 'lint', '1.0.0', { flagged: true });
+    await plugin(ORG, 'lint', '1.0.0');
+    await plugin(ORG, 'lint', '1.0.1');
+    expect(await deactivateIfUnreferenced({ pluginId: theirs, orgId: ORG, pluginName: 'lint', fromVersion: '1.0.0' })).toBe(false);
+    expect((await raw.query<any>('SELECT is_active FROM plugins WHERE id = $1', [theirs])).rows[0].is_active).toBe(true);
+  });
 });
 
 describe('org checks on remediation rows', () => {
@@ -632,6 +654,20 @@ describe('cancel on delete', () => {
     expect((await rowsOf(row.pluginId))[0]).toMatchObject({ stage: 'failed', outcome: 'cancelled' });
     expect(rollout.cancelRollout).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), 'version_deleted');
     expect(await cancelRemediationsFor({ orgId: OTHER, pluginIds: [row.pluginId], reason: 'version_deleted' })).toBe(0);
+  });
+
+  it('a rollout cancel the pipeline service did not take stays live, and the next sweep cancels it once its version is gone', async () => {
+    const row = await queued(ORG, 'lint', '1.0.0');
+    await raw.query("UPDATE plugin_remediations SET stage = 'rolling_out'");
+    rollout.cancelRollout.mockResolvedValueOnce(false);
+    expect(await cancelRemediationsFor({ orgId: ORG, pluginIds: [row.pluginId], reason: 'version_deleted' })).toBe(0);
+    expect((await rowsOf(row.pluginId))[0]).toMatchObject({ stage: 'rolling_out' });
+    // The delete itself goes through; the next sweep finds the version gone and retries the cancel.
+    await raw.query('UPDATE plugins SET deleted_at = now() WHERE id = $1', [row.pluginId]);
+    await queuePassRemediations([], { enqueue });
+    expect(rollout.cancelRollout).toHaveBeenCalledTimes(2);
+    expect(rollout.cancelRollout).toHaveBeenLastCalledWith(expect.objectContaining({ id: row.id }), 'version_deleted');
+    expect((await rowsOf(row.pluginId))[0]).toMatchObject({ stage: 'failed', outcome: 'cancelled' });
   });
 });
 
@@ -832,6 +868,13 @@ describe('the rollout report', () => {
       applyRolloutReport(row.id, { summary: S('batches'), events: [ev] }),
       applyRolloutReport(row.id, { summary: S('batches'), events: [ev] }),
     ]);
+    expect(notices.filter((n) => n.code === 'N38')).toHaveLength(1);
+  });
+
+  it('one report carrying the same event twice notifies the rollback once', async () => {
+    const row = await queued(ORG, 'lint', '1.0.0');
+    await raw.query("UPDATE plugin_remediations SET stage = 'rolling_out', to_version = '1.0.1'");
+    await applyRolloutReport(row.id, { summary: S('batches'), events: [ev, { ...ev }] });
     expect(notices.filter((n) => n.code === 'N38')).toHaveLength(1);
   });
 

@@ -96,6 +96,18 @@ export const config = {
       max: envInt('ALERT_WEBHOOK_LIMITER_MAX', 3000, { min: 1 }),
       windowMs: envInt('ALERT_WEBHOOK_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
     },
+    /**
+     * `POST /observability/client-vitals` (browser telemetry). The client
+     * batches — a page view posts a handful of times at most — so these are
+     * generous for a person and tight for a script. Per USER: one person across
+     * all their tabs. Per IP: a cap one host cannot reset by signing in as other
+     * accounts. Both share one window.
+     */
+    clientVitals: {
+      userMax: envInt('CLIENT_VITALS_LIMITER_USER_MAX', 60, { min: 1 }),
+      ipMax: envInt('CLIENT_VITALS_LIMITER_IP_MAX', 300, { min: 1 }),
+      windowMs: envInt('CLIENT_VITALS_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
+    },
   },
   alertWebhook: {
     instances: envJson('ALERT_WEBHOOK_INSTANCES', [], parseAlertWebhookInstances),

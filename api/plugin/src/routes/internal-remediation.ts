@@ -59,8 +59,13 @@ export async function applyRolloutReport(remediationId: string, report: RolloutR
   const applied = await lockedUpdateRemediation(remediationId, (row) => {
     const prev = (row.rollout ?? null) as StoredRollout | null;
     const seen = new Set(prev?.eventKeys ?? []);
-    const fresh = report.events.filter((e) => !seen.has(`${e.pipelineId}|${e.kind}|${e.at}`));
-    for (const e of fresh) seen.add(`${e.pipelineId}|${e.kind}|${e.at}`);
+    // Marked seen as it is taken, so an event repeated WITHIN one report is fresh once.
+    const fresh = report.events.filter((e) => {
+      const key = `${e.pipelineId}|${e.kind}|${e.at}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     const rolledBack = new Set(prev?.rolledBackPipelineIds ?? []);
     for (const e of fresh) if (e.kind === 'rolled_back') rolledBack.add(e.pipelineId);
 

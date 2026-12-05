@@ -26,8 +26,8 @@ import { pipelineService, type Pipeline } from '../services/pipeline-service.js'
 
 const logger = createLogger('plugin-upgrade-apply');
 
-export const INTERNAL_UPGRADE_ERROR = 'The upgrade failed because of an internal error; try again.';
-export const INTERNAL_REDEPLOY_ERROR = 'The redeploy could not be started because of an internal error; run the pipeline again from its page.';
+const INTERNAL_UPGRADE_ERROR = 'The upgrade failed because of an internal error; try again.';
+const INTERNAL_REDEPLOY_ERROR = 'The redeploy could not be started because of an internal error; run the pipeline again from its page.';
 
 /**
  * What a per-pipeline failure tells the client: a runner refusal or a
@@ -35,7 +35,7 @@ export const INTERNAL_REDEPLOY_ERROR = 'The redeploy could not be started becaus
  * logged and answered with `fallback` — a driver, SQL or network error's text
  * never reaches the response.
  */
-export function clientError(err: unknown, fallback: string, pipelineId: string): string {
+function clientError(err: unknown, fallback: string, pipelineId: string): string {
   if (err instanceof RunnerRouteError || err instanceof ConcurrencyConflictError) return err.message;
   logger.warn('Plugin upgrade step failed', { pipelineId, error: errorMessage(err) });
   return fallback;

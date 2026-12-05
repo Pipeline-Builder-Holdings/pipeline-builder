@@ -48,16 +48,16 @@ import {
   type PluginScanFinding,
   type PluginScanSummary,
   type RemediationPriorityInput,
-  type RemediationRemainingFinding,
 } from '@pipeline-builder/api-core';
 import { pipelinesOnVersion, schema, type Plugin, type PluginRemediation } from '@pipeline-builder/pipeline-data';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
 import { isCanaryPlugin } from './canary.js';
 import { removeQueuedRemediationJobs } from './cancel.js';
+import { remainingOf } from './engine.js';
 import { auditRemediation, countStage, sendOwnerRequest } from './lifecycle.js';
 import { recordRolloutStart } from './rollout-start.js';
-import { startTenantRollout } from './rollout.js';
+import { cancelRollout, startTenantRollout, type RolloutStartResult } from './rollout.js';
 import {
   elevatedTx, insertRemediationUnderCap, isRolloutStage, liveRemediations, newestCleanOwnerVersion, readSettings, remediationExistsFor,
   updateRemediation,
@@ -99,19 +99,6 @@ export function targetedFindings(summary: PluginScanSummary, severities: readonl
   const waived = new Set(summary.waived ?? []);
   return (summary.findings ?? []).filter((f) => !waived.has(scanFindingKey(f)) && isRemediationTarget(f, severities));
 }
-
-const toRemaining = (f: PluginScanFinding, reason: RemediationRemainingFinding['reason'], detail?: string): RemediationRemainingFinding => ({
-  id: f.id,
-  severity: f.severity,
-  purl: f.purl,
-  packageName: f.packageName,
-  packageType: f.packageType,
-  packageVersion: f.packageVersion,
-  fixedIn: f.fixedIn,
-  ...(f.kev ? { kev: true } : {}),
-  reason,
-  ...(detail ? { detail } : {}),
-});
 
 const SYSTEM_PRIORITY_CEILING = 1_000_501;
 
@@ -290,7 +277,7 @@ export async function queuePassRemediations(candidates: readonly RemediationCand
 
       if (c.kind === 'listing_version') {
         if (remediationOwnership({ kind: 'listing_version', publisherHandle: c.publisherHandle }) !== 'publisher_fix_request') continue;
-        await sendPublisherFixRequest({ listingId: c.listingId, version: c.version, remaining: targeted.map((f) => toRemaining(f, 'third_party_listing')) });
+        await sendPublisherFixRequest({ listingId: c.listingId, version: c.version, remaining: targeted.map((f) => remainingOf(f, 'third_party_listing')) });
         result.publisherRequests++;
         continue;
       }
@@ -327,7 +314,7 @@ export async function queuePassRemediations(candidates: readonly RemediationCand
           stage: 'needs_owner' as const,
           outcome: 'owner_request' as const,
           finishedAt: now,
-          remaining: targeted.map((f) => toRemaining(f, 'no_patcher', 'MANAGED_TOOLCHAIN')),
+          remaining: targeted.map((f) => remainingOf(f, 'no_patcher', { detail: 'MANAGED_TOOLCHAIN' })),
         }),
       }, cfg.maxPerOrgPerDay, { now });
       if (inserted.status === 'capped') { cappedOrgs.add(org); result.capped++; continue; }
@@ -447,13 +434,49 @@ async function sweepLive(result: QueuePassResult, deps: Pick<QueueDeps, 'discard
   }
 }
 
+/**
+ * Whether a rollout's from- or to-version is no longer live (soft-deleted, or
+ * purged so the row lost its id): the plugin-side check that it must be
+ * cancelled rather than carried on. Org-pinned.
+ */
+async function rolloutVersionGone(row: Pick<PluginRemediation, 'orgId' | 'pluginId' | 'toPluginId'>): Promise<boolean> {
+  const ids = [row.pluginId, row.toPluginId].filter((id): id is string => Boolean(id));
+  if (!row.pluginId) return true;
+  const p = schema.plugin;
+  const live = await elevatedTx((tx) => tx.select({ id: p.id }).from(p)
+    .where(and(inArray(p.id, ids), sql`lower(${p.orgId}) = ${row.orgId.toLowerCase()}`, isNull(p.deletedAt)))) as Array<{ id: string }>;
+  return live.length < ids.length;
+}
+
 async function sweepOne(row: PluginRemediation, result: QueuePassResult, deps: Pick<QueueDeps, 'discardToolchainCandidate' | 'enqueue' | 'hasLiveJob'>, now: Date): Promise<void> {
   // An approved toolchain candidate is publishing (or resumes): a newer release never cancels it half-way.
   if (row.kind === 'toolchain' && row.toolchainCandidate?.publish) return;
+  // A rollout whose version was deleted under it, and whose cancel the pipeline
+  // service did not take at delete time (cancel.ts): cancel it again.
+  if (row.kind !== 'toolchain' && isRolloutStage(row.stage) && await rolloutVersionGone(row)) {
+    if (!(await cancelRollout(row, 'version_deleted'))) {
+      logger.warn('Remediation rollout cancel not taken; retried on the next sweep', { remediationId: row.id });
+      return;
+    }
+    if (await updateRemediation(row.id, { stage: 'failed', outcome: 'cancelled', error: 'VERSION_DELETED', finishedAt: new Date() }, [row.stage])) countStage('failed', 'cancelled');
+    return;
+  }
   const owner = await newestCleanOwnerVersion(row.orgId, row.pluginName, row.fromVersion, row.toVersion ? [row.toVersion] : []);
   if (owner) {
     const p = schema.plugin;
-    const [ownerRow] = await elevatedTx((tx) => tx.select({ id: p.id }).from(p).where(and(eq(p.orgId, row.orgId), eq(p.name, row.pluginName), eq(p.version, owner))).limit(1)) as Array<{ id: string }>;
+    const [ownerRow] = await elevatedTx((tx) => tx.select({ id: p.id }).from(p).where(and(eq(p.orgId, row.orgId), eq(p.name, row.pluginName), eq(p.version, owner), isNull(p.deletedAt))).limit(1)) as Array<{ id: string }>;
+    // A rollout already under way moves to the owner's version (superseding the
+    // open proposals) BEFORE the row ends: a move the pipeline service did not
+    // take leaves the row live, and the next sweep tries again. Only a refusal
+    // retrying cannot fix (permanent) lets the row end without the move.
+    if (row.kind !== 'toolchain' && ownerRow && isRolloutStage(row.stage)) {
+      const moved = await startTenantRollout(row, { toVersion: owner, toPluginId: ownerRow.id })
+        .catch((err): RolloutStartResult => ({ ok: false, status: errorMessage(err), permanent: false }));
+      if (!moved.ok && !moved.permanent) {
+        logger.warn('Remediation rollout move not taken; retried on the next sweep', { remediationId: row.id, status: moved.status });
+        return;
+      }
+    }
     const done = await updateRemediation(row.id, { stage: 'done', outcome: 'superseded', finishedAt: new Date(), error: null }, [row.stage]);
     if (!done) return;
     result.superseded++;
@@ -463,10 +486,6 @@ async function sweepOne(row: PluginRemediation, result: QueuePassResult, deps: P
     if (row.kind === 'toolchain') {
       await (deps.discardToolchainCandidate ?? liveDiscardToolchainCandidate)(row).catch((err) => logger.warn('Superseded toolchain candidate not discarded', { remediationId: row.id, error: errorMessage(err) }));
       return;
-    }
-    // A rollout already under way moves to the owner's version instead (supersedes the open proposals).
-    if (ownerRow && isRolloutStage(row.stage)) {
-      await startTenantRollout(row, { toVersion: owner, toPluginId: ownerRow.id });
     }
     return;
   }
@@ -508,13 +527,15 @@ export async function deactivateIfUnreferenced(row: Pick<PluginRemediation, 'plu
   const pluginId = row.pluginId;
   if (!pluginId) return false;
   const p = schema.plugin;
-  const [from] = await elevatedTx((tx) => tx.select({ isActive: p.isActive, imageDigest: p.imageDigest }).from(p).where(eq(p.id, pluginId)).limit(1)) as Array<{ isActive: boolean; imageDigest: string | null }>;
+  // Elevated: every read and write by id carries the row's own org.
+  const ofOrg = and(eq(p.id, pluginId), sql`lower(${p.orgId}) = ${row.orgId.toLowerCase()}`);
+  const [from] = await elevatedTx((tx) => tx.select({ isActive: p.isActive, imageDigest: p.imageDigest }).from(p).where(ofOrg).limit(1)) as Array<{ isActive: boolean; imageDigest: string | null }>;
   if (!from?.isActive) return false;
   // Never the plugin's only remaining version (automatic paths never take a plugin's last version out of use).
   if (await onlyRemainingVersion({ ...row, pluginId })) return false;
   const using = await pipelinesOnVersion({ pluginName: row.pluginName, pluginVersion: row.fromVersion, imageDigest: from.imageDigest });
   if (using.length > 0) return false;
-  await elevatedTx((tx) => tx.update(p).set({ isActive: false, updatedAt: new Date(), updatedBy: SYSTEM_PLUGIN_REMEDIATION }).where(eq(p.id, pluginId)));
+  await elevatedTx((tx) => tx.update(p).set({ isActive: false, updatedAt: new Date(), updatedBy: SYSTEM_PLUGIN_REMEDIATION }).where(ofOrg));
   logger.info('Flagged version deactivated: its fix is published and no pipeline references it', { pluginId });
   return true;
 }

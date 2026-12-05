@@ -5,14 +5,12 @@ import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { formatDateTime } from '@/lib/format';
 import { useMutation } from '@/hooks/useMutation';
 import { useEntityFetch } from '@/hooks/useEntityFetch';
-import { ChevronLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { Modal } from '@/components/ui/Modal';
 import { ReadonlyField } from '@/components/ui/ReadonlyField';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Select } from '@/components/ui/Select';
-import { Checkbox } from '@/components/ui/Checkbox';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { ConcurrencyConflictAlert } from '@/components/ui/ConcurrencyConflictAlert';
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
@@ -27,7 +25,8 @@ import CollapsibleSection from './editors/CollapsibleSection';
 import { WIZARD_STEPS } from '@/lib/wizard-validation';
 import { useIsDirty } from '@/hooks/useIsDirty';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
-import { INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { BLANK_EDITABLE_INPUT, INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
 
 /** Props for {@link EditTemplateModal}. */
 interface EditTemplateModalProps {
@@ -117,9 +116,6 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     reload();
   };
 
-  const addInput = () => setInputs((rows) => [...rows, { name: '', label: '', type: 'string', required: false, default: '', options: '' }]);
-  const updateInput = (i: number, patch: Partial<EditableInput>) => setInputs((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const removeInput = (i: number) => setInputs((rows) => rows.filter((_, idx) => idx !== i));
 
   const resolveProps = (): BuilderProps | null => {
     return formRef.current?.getProps() ?? null;
@@ -208,46 +204,13 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       </div>
 
       {/* Inputs (parameters) — declared vars users fill in on instantiate. */}
-      <div className="pt-2 border-t border-default">
-        <div className="flex items-center justify-between mb-1">
-          <span className="text-sm font-medium text-fg-muted">Inputs (parameters)</span>
-          <Button type="button" variant="secondary" size="xs" onClick={addInput} disabled={loading}>
-            <Plus className="w-3.5 h-3.5 mr-1 inline" /> Add input
-          </Button>
-        </div>
-        <p className="text-xs text-fg-muted mb-2">
-          Each input maps to a <code>{'{{ vars.<name> }}'}</code> value referenced in the template body above.
-        </p>
-        {inputs.length === 0 ? (
-          <p className="text-xs text-fg-subtle">No inputs — the template instantiates as a fixed clone. Add one to let users set the repo, branch, env, etc.</p>
-        ) : (
-          <div className="space-y-2">
-            {inputs.map((row, i) => (
-              <div key={i} className="rounded-lg border border-default p-2 space-y-2">
-                <div className="flex items-center gap-2">
-                  <Input value={row.name} onChange={(e) => updateInput(i, { name: e.target.value })} placeholder="name (repo)" aria-label="Input name" disabled={loading} className="text-sm" />
-                  <Input value={row.label} onChange={(e) => updateInput(i, { label: e.target.value })} placeholder="label (Repository URL)" aria-label="Input label" disabled={loading} className="text-sm" />
-                  <Select value={row.type} onChange={(e) => updateInput(i, { type: e.target.value as EditableInput['type'] })} aria-label="Input type" disabled={loading} className="text-sm !w-28">
-                    <option value="string">string</option>
-                    <option value="number">number</option>
-                    <option value="boolean">boolean</option>
-                  </Select>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => removeInput(i)} aria-label="Remove input" disabled={loading} className="text-danger shrink-0">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input value={row.default} onChange={(e) => updateInput(i, { default: e.target.value })} placeholder="default (optional)" aria-label="Input default" disabled={loading} className="text-sm" />
-                  <Input value={row.options} onChange={(e) => updateInput(i, { options: e.target.value })} placeholder="options: a,b,c (optional)" aria-label="Input options" disabled={loading} className="text-sm" />
-                  <label className="flex items-center gap-1 text-xs text-fg-muted whitespace-nowrap shrink-0">
-                    <Checkbox checked={row.required} onChange={(e) => updateInput(i, { required: e.target.checked })} disabled={loading} className="h-4 w-4" /> req
-                  </label>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <TemplateInputsEditor
+        value={inputs}
+        onChange={setInputs}
+        blank={BLANK_EDITABLE_INPUT}
+        disabled={loading}
+        description={<>Each input maps to a <code>{'{{ vars.<name> }}'}</code> value referenced in the template body above.</>}
+      />
     </div>
   );
 
@@ -282,7 +245,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
           </Button>
         ) : (
           <Button onClick={handleSave} disabled={loading || fetching}>
-            {loading ? (<><LoadingSpinner size="sm" className="mr-2" />Saving...</>) : 'Save Changes'}
+            {loading ? (<><LoadingSpinner size="sm" className="mr-2" label={null} />Saving...</>) : 'Save Changes'}
           </Button>
         )}
       </div>

@@ -237,7 +237,8 @@ describe('POST /plugins/:id/unyank', () => {
 // The managed toolchain's
 // lifecycle is the Toolchain console's, for the system org too.
 describe('managed toolchain names', () => {
-  const managedRow = { ...row, name: 'cdk-synth', orgId: '000000000000000000000001', isDefault: true };
+  // The caller's own row (the system org's, in production): another org's answers 404 first.
+  const managedRow = { ...row, name: 'cdk-synth', isDefault: true };
 
   it.each([
     ['/:id/deprecate', {}],

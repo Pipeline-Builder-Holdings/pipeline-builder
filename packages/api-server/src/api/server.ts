@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Server } from 'http';
-import { assertEnvValid, assertJwtIssuerAudienceConfigured, buildRouteTable, createLogger, errorMessage, flushQuotaIncrements, installCrashHandlers, nextBackoffMs, resolveRedisConnection, retryForever, summarizeRouteTable, sleep } from '@pipeline-builder/api-core';
+import { assertEnvValid, assertJwtIssuerAudienceConfigured, buildRouteTable, createLogger, envStr, errorMessage, flushQuotaIncrements, installCrashHandlers, nextBackoffMs, resolveRedisConnection, retryForever, summarizeRouteTable, sleep } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { getConnection, closeConnection } from '@pipeline-builder/pipeline-data';
 import type { Express } from 'express';
@@ -198,7 +198,7 @@ export async function startServer(
   // deployment, not of the app object: route-table builders and test suites
   // assemble an app without ever signing anything.
   for (const envVar of ['SERVICE_SIGNING_KEY_FILE', 'SERVICE_KEY_BUNDLE_FILE'] as const) {
-    if (!process.env[envVar]) {
+    if (!envStr(envVar, '')) {
       throw new Error(`${envVar} environment variable is required (generate with deploy/bin/service-signing-keys.sh). Set it before starting the server.`);
     }
   }

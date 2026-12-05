@@ -79,7 +79,7 @@ import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pip
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, orgDefaultRunner, registerRunner, revokeRunner, runnerDto, runnerJwksUrl, setOrgDefaultRunner, testRunner, updateRunner,
+  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDto, runnerJwksUrl, setOrgDefaultRunner, testRunner, updateRunner,
 } from '../runners/admin.js';
 
 /** The absolute per-runner JWKS URL (admin.ts owns it). */
@@ -101,6 +101,7 @@ import {
 } from '../runners/keys.js';
 import { eligibleRunners, RunnerRouteError, RUNNERS_UNAVAILABLE_MESSAGES } from '../runners/routing.js';
 import { readRunRequest } from '../runners/run-request-status.js';
+import { orgDefaultRunner } from '../runners/runner-choice.js';
 import { runnerSettings } from '../runners/vocabulary.js';
 
 const REGION = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'regions must be AWS region names');
@@ -160,7 +161,7 @@ export async function requireRunnersAvailable(_req: Request, res: Response, next
  * stops deliveries, not key changes: an admin can still rotate or revoke a
  * suspected-leaked key while every run is paused.
  */
-export async function requireRunnersConfigured(_req: Request, res: Response, next: NextFunction): Promise<void> {
+async function requireRunnersConfigured(_req: Request, res: Response, next: NextFunction): Promise<void> {
   const a = await runnerDeps().runnersAvailable({ ignorePause: true });
   if (!a.available) return sendUnavailable(res, a.reason);
   next();

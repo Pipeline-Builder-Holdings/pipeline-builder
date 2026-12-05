@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { FormField } from '@/components/ui/FormField';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Select } from '@/components/ui/Select';
 import { ToggleRow } from '@/components/ui/SettingRow';
@@ -114,7 +114,7 @@ export function PluginRemediationSettings({ orgId, canEdit, readOnly }: {
     return <RetryError message={formatError(read.error, 'Could not load the security fix settings')} onRetry={read.refetch} />;
   }
   if (!view || !draft) {
-    return <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+    return <InlineLoading className="py-4 text-sm text-fg-muted" />;
   }
 
   const rolloutOptions = isTeam ? TEAM_REMEDIATION_ROLLOUTS : PLUGIN_REMEDIATION_ROLLOUTS;
@@ -136,7 +136,7 @@ export function PluginRemediationSettings({ orgId, canEdit, readOnly }: {
       {view.enabled === false && <RemediationOffNotice />}
       {save.error && <Callout variant="danger">{save.error}</Callout>}
 
-      <FormField label="Fix building" hint="Major library upgrades, plugins without a smokeTest and ask-agent patches always wait for approval.">
+      <FormField label="Fix building" hint="Major library upgrades and plugins without a smokeTest always wait for approval.">
         <Select value={draft.mode} disabled={!editable} aria-label="Fix building"
           onChange={(e) => setDraft({ ...draft, mode: e.target.value as Draft['mode'] })}>
           {PLUGIN_REMEDIATION_MODES.map((m) => <option key={m} value={m}>{REMEDIATION_MODE_LABELS[m]}</option>)}

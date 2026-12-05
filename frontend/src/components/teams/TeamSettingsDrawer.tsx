@@ -8,7 +8,7 @@ import { FormSection } from '@/components/ui/FormSection';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { FeatureLock } from '@/components/ui/FeatureLock';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { ReadOnlyNotice } from '@/components/ui/ReadOnlyNotice';
 import { MfaPolicySettings } from '@/components/settings/MfaPolicySettings';
@@ -156,9 +156,7 @@ function TeamSsoSection({ orgId, readOnly }: { orgId: string; readOnly: boolean 
   if (idp.error) return <RetryError message={formatError(idp.error, 'Failed to load the team\'s SSO configuration')} onRetry={idp.refetch} />;
   if (idp.loading) {
     return (
-      <div className="flex items-center gap-2 py-4 text-sm text-fg-muted">
-        <LoadingSpinner size="sm" /> Loading SSO…
-      </div>
+      <InlineLoading className="py-4 text-sm text-fg-muted">Loading SSO…</InlineLoading>
     );
   }
   return (

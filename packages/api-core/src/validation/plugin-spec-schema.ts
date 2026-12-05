@@ -17,23 +17,16 @@ import { z } from 'zod';
 import {
   IconKeySchema, PLUGIN_CATALOG_FIELD_SCHEMAS, ProjectUrlSchema, isAllowedSpdxId,
 } from './plugin-catalog-metadata.js';
-import { PLUGIN_CHANGELOG_MAX_BYTES, TOOLCHAIN_METADATA_PREFIX, isManagedToolchainPlugin } from '../types/plugin-catalog.js';
+import {
+  PLUGIN_CHANGELOG_MAX_BYTES, PLUGIN_COMPUTE_TYPES, PLUGIN_FAILURE_BEHAVIORS, PLUGIN_TYPES, TOOLCHAIN_METADATA_PREFIX,
+  isManagedToolchainPlugin,
+} from '../types/plugin-catalog.js';
 import { isReservedSecretName } from '../types/reserved-secrets.js';
 
 // -----------------------------------------------------------------------------
 // Vocabularies
 // -----------------------------------------------------------------------------
 
-/**
- * `BuildImage` is the managed toolchain's build image (`pipeline-bootstrap`): a prebuilt image with no
- * commands, never a pipeline step. {@link STEP_PLUGIN_TYPES} is the subset a
- * step (or a generator) may use.
- */
-export const PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep', 'ManualApprovalStep', 'BuildImage'] as const;
-/** The plugin types a pipeline step can use — every type except `BuildImage`. */
-export const STEP_PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep', 'ManualApprovalStep'] as const;
-export const PLUGIN_COMPUTE_TYPES = ['SMALL', 'MEDIUM', 'LARGE', 'X2_LARGE'] as const;
-export const PLUGIN_FAILURE_BEHAVIORS = ['fail', 'warn', 'ignore'] as const;
 export const PLUGIN_BUILD_TYPES = ['build_image', 'prebuilt', 'metadata_only'] as const;
 export type PluginBuildType = typeof PLUGIN_BUILD_TYPES[number];
 

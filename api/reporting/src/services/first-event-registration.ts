@@ -17,14 +17,12 @@ import {
   createLogger,
   errorMessage,
   getServiceAuthHeader,
-  InternalHttpClient,
   MAX_FIRST_EVENT_ORGS,
   MAX_FIRST_EVENT_PIPELINES,
   PIPELINE_INTERNAL,
-  serviceEndpoint,
   SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
-import { REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
+import { internalClient, REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
 
 const logger = createLogger('first-event-registration');
 
@@ -37,15 +35,6 @@ export interface FirstEventCandidate {
   pipelineId: string;
   region?: string;
   pipelineName?: string;
-}
-
-let client: InternalHttpClient | undefined;
-function pipelineClient(): InternalHttpClient {
-  if (!client) {
-    const { host, port } = serviceEndpoint('pipeline');
-    client = new InternalHttpClient({ host, port });
-  }
-  return client;
 }
 
 /**
@@ -82,7 +71,7 @@ export async function registerFirstEventPipelines(candidates: FirstEventCandidat
 
 async function registerChunk(candidates: FirstEventCandidate[], allowedOrgIds: readonly string[]): Promise<string[]> {
   try {
-    const res = await callInternal(pipelineClient(), PIPELINE_INTERNAL.registerFromFirstEvent, {
+    const res = await callInternal(internalClient('pipeline'), PIPELINE_INTERNAL.registerFromFirstEvent, {
       body: { allowedOrgIds: [...allowedOrgIds], pipelines: candidates },
       // System-org token: the pipelines may belong to any org in the caller's
       // roll-up, and the endpoint confines itself to `allowedOrgIds`.

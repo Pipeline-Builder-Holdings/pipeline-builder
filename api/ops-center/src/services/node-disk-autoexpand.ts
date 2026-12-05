@@ -43,7 +43,7 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { incCounter, setGauge } from '../observability/metrics.js';
-import { getRedisClient } from '../utils/redis-client.js';
+import { claimCooldown, COOLDOWN_UNAVAILABLE } from '../utils/cooldown.js';
 
 const logger = createLogger('node-disk-autoexpand');
 
@@ -167,16 +167,15 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
 
   // Cooldown and cross-replica lock first — cheaper than any AWS call, and the
   // point is to not act twice inside the window EBS would reject anyway.
-  const redis = await getRedisClient();
-  const key = 'node-disk:autoexpand:data-volume';
-  if (!redis) {
-    incCounter('node_disk_autoexpand_total', { result: 'error' });
-    logger.error('Node-disk auto-expand skipped: no Redis, so no cooldown or cross-replica lock');
-    return { outcome: 'error', detail: 'Redis unavailable; refusing to expand without a cooldown' };
-  }
-  if ((await redis.set(key, String(Date.now()), 'EX', cfg.cooldownSeconds, 'NX')) !== 'OK') {
+  const cooldown = await claimCooldown('node-disk:autoexpand:data-volume', cfg.cooldownSeconds);
+  if (cooldown.status === 'held') {
     incCounter('node_disk_autoexpand_total', { result: 'cooldown' });
     return { outcome: 'cooldown', detail: `within ${cfg.cooldownSeconds}s of the last decision` };
+  }
+  if (cooldown.status === 'unavailable') {
+    incCounter('node_disk_autoexpand_total', { result: 'error' });
+    logger.error('Node-disk auto-expand skipped: no cooldown or cross-replica lock');
+    return { outcome: 'error', detail: COOLDOWN_UNAVAILABLE };
   }
 
   // Set the moment ModifyVolume returns, and carries what the catch needs to
@@ -203,7 +202,7 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
     const volume = found.Volumes?.[0];
     if (!volume?.VolumeId || !volume.Size) {
       incCounter('node_disk_autoexpand_total', { result: 'not-found' });
-      await redis.del(key).catch(() => undefined);
+      await cooldown.release();
       return { outcome: 'not-found', detail: `no EBS volume tagged ${DATA_VOLUME_TAG_KEY} attached to ${self}` };
     }
 
@@ -296,7 +295,7 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
     // Holding the cooldown only defers that; the FS_PENDING_TAG marker is what
     // stops it, by turning every later run into a resize-only retry.
     if (!expanded) {
-      await redis.del(key).catch(() => undefined);
+      await cooldown.release();
       incCounter('node_disk_autoexpand_total', { result: 'error' });
       logger.error('Node-disk auto-expand failed before the volume was modified', { error: errorMessage(err) });
       return { outcome: 'error', detail: errorMessage(err) };

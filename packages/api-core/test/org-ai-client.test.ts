@@ -21,7 +21,7 @@ jest.unstable_mockModule('../src/middleware/service-tokens.js', () => ({
 }));
 
 const {
-  fetchOrgAIAccess, fetchOrgAIKey, assertOrgAIEnabled, requireOrgAIEnabled, resetOrgAICache,
+  fetchOrgAIAccess, fetchOrgAIKey, assertOrgAIEnabled, requireOrgAIEnabled, resetOrgAICache, _orgAICacheSizesForTests,
 } = await import('../src/services/org-ai-client.js');
 
 const ok = (data: unknown) => ({ statusCode: 200, body: { success: true, data } });
@@ -110,5 +110,33 @@ describe('requireOrgAIEnabled', () => {
     const body = r.json.mock.calls[0]?.[0] as { message: string; code?: string };
     expect(body.message).not.toContain('/var/run/keys');
     expect(body.code).toBe('SERVICE_UNAVAILABLE');
+  });
+});
+
+describe('cache expiry', () => {
+  it('drops an expired key instead of holding the plaintext for the life of the process', async () => {
+    const realNow = Date.now;
+    let now = realNow();
+    Date.now = () => now;
+    try {
+      mockGet.mockResolvedValue(ok({ provider: 'anthropic', apiKey: 'sk-secret' }));
+      await fetchOrgAIKey('org1', 'anthropic');
+      mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: ['anthropic'] }));
+      await fetchOrgAIAccess('org1');
+      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, keys: 1 });
+
+      // Past both TTLs, a failed re-read must not leave the old key in memory.
+      now += 10 * 60_000;
+      mockGet.mockResolvedValue({ statusCode: 500, body: {} });
+      await expect(fetchOrgAIKey('org1', 'anthropic')).rejects.toMatchObject({ statusCode: 503 });
+      expect(_orgAICacheSizesForTests().keys).toBe(0);
+
+      // A write for another org sweeps every expired entry, not just its own.
+      mockGet.mockResolvedValue(ok({ aiEnabled: true, providers: [] }));
+      await fetchOrgAIAccess('org2');
+      expect(_orgAICacheSizesForTests()).toEqual({ access: 1, keys: 0 });
+    } finally {
+      Date.now = realNow;
+    }
   });
 });

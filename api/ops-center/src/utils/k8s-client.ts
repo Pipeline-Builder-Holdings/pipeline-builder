@@ -25,6 +25,7 @@
  */
 
 import { readFile } from 'fs/promises';
+import { K8sHttpError } from './k8s-error.js';
 import { config } from '../config/index.js';
 
 /** Where the kubelet projects the pod's ServiceAccount token. */
@@ -72,7 +73,7 @@ export async function k8sRequest(path: string, init?: K8sWrite): Promise<unknown
     signal: AbortSignal.timeout(requestTimeoutMs),
   });
   if (!res.ok) {
-    throw new Error(`k8s ${init?.method ?? 'GET'} ${path} -> ${res.status} ${(await res.text()).slice(0, 300)}`);
+    throw new K8sHttpError(res.status, init?.method ?? 'GET', path, await res.text());
   }
   return res.json();
 }

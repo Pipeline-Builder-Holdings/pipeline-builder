@@ -282,7 +282,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           >
             {generating ? (
               <>
-                <LoadingSpinner size="sm" className="mr-2" />
+                <LoadingSpinner size="sm" className="mr-2" label={null} />
                 {analyzing ? 'Analyzing repository...' : 'Generating...'}
               </>
             ) : (

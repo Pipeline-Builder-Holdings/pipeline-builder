@@ -65,6 +65,19 @@ interface CreatePipelineModalProps {
   templates?: { canWrite: boolean; canPublish: boolean };
 }
 
+/** What the modal asks of an authoring tab (see `authoringTabs`). */
+interface AuthoringTab {
+  /** The props to create with (validated; null when the tab refuses). */
+  createProps: () => Promise<BuilderProps | null>;
+  /** The props to preview or save as a template (the wizard skips strict validation). */
+  previewProps: () => Promise<BuilderProps | null>;
+  description: () => string;
+  /** Comma-separated. */
+  keywords: () => string;
+  /** The created pipeline came from this tab's AI draft (the acceptance metric). */
+  markAccepted?: () => void;
+}
+
 /**
  * Modal for creating a new pipeline configuration — every create entry point
  * (dashboard Generate, the Pipelines page, onboarding) opens this one.
@@ -132,6 +145,39 @@ export default function CreatePipelineModal({
   const ownFieldsDirty = useIsDirty({ visibility });
   const aiRef = useRef<GitUrlTabRef>(null);
   const promptRef = useRef<PromptGenerateTabRef>(null);
+  // Everything the modal asks of the active tab, per tab, in one table — so a
+  // new tab (or a new question) cannot be wired into one place and missed in
+  // another (the wizard was once missing from the description/keywords chain,
+  // silently dropping what was typed there from the create request).
+  const authoringTabs: Record<CreatePipelineTab, AuthoringTab> = {
+    form: {
+      createProps: async () => formRef.current?.getProps() ?? null,
+      previewProps: async () => formRef.current?.getPropsPreview() ?? null,
+      description: () => formRef.current?.getDescription() ?? '',
+      keywords: () => formRef.current?.getKeywords() ?? '',
+    },
+    upload: {
+      createProps: async () => (await uploadRef.current?.getProps()) ?? null,
+      previewProps: async () => (await uploadRef.current?.getProps()) ?? null,
+      description: () => uploadRef.current?.getDescription() ?? '',
+      keywords: () => uploadRef.current?.getKeywords() ?? '',
+    },
+    ai: {
+      // From Git: a configuration without a project or organization asks for them first.
+      createProps: async () => (await aiRef.current?.getPropsForCreate()) ?? null,
+      previewProps: async () => (await aiRef.current?.getProps()) ?? null,
+      description: () => aiRef.current?.getDescription() ?? '',
+      keywords: () => aiRef.current?.getKeywords() ?? '',
+      markAccepted: () => aiRef.current?.markAccepted(),
+    },
+    prompt: {
+      createProps: async () => (await promptRef.current?.getProps()) ?? null,
+      previewProps: async () => (await promptRef.current?.getProps()) ?? null,
+      description: () => promptRef.current?.getDescription() ?? '',
+      keywords: () => promptRef.current?.getKeywords() ?? '',
+      markAccepted: () => promptRef.current?.markAccepted(),
+    },
+  };
   // "Deploy with": each tab's draft name, the runner it resolved to, and what the last submit asked for.
   const [drafts, setDrafts] = useState<Partial<Record<CreatePipelineTab, PipelineDraftName | null>>>({});
   const [deployChoice, setDeployChoice] = useState<DeployWithChoice | null>(null);
@@ -182,8 +228,7 @@ export default function CreatePipelineModal({
   // A create that succeeded from an AI tab ACCEPTED that tab's draft (the AI
   // usage report's acceptance rate). Read on the success transition only.
   const draftCreated = useEffectEvent(() => {
-    if (activeTab === 'ai') aiRef.current?.markAccepted();
-    else if (activeTab === 'prompt') promptRef.current?.markAccepted();
+    authoringTabs[activeTab].markAccepted?.();
   });
   useEffect(() => {
     if (createSuccess) draftCreated();
@@ -207,36 +252,9 @@ export default function CreatePipelineModal({
   });
   if (!isOpen) return null;
 
-  const resolveProps = async (): Promise<BuilderProps | null> => {
-    if (activeTab === 'upload') {
-      return await uploadRef.current?.getProps() ?? null;
-    }
-    if (activeTab === 'ai') {
-      return await aiRef.current?.getProps() ?? null;
-    }
-    if (activeTab === 'prompt') {
-      return await promptRef.current?.getProps() ?? null;
-    }
-    return formRef.current?.getProps() ?? null;
-  };
-
   const handlePreview = async () => {
     setPreviewError(null);
-    let props: BuilderProps | null = null;
-    switch (activeTab) {
-      case 'form':
-        props = formRef.current?.getPropsPreview() ?? null;
-        break;
-      case 'upload':
-        props = await uploadRef.current?.getProps() ?? null;
-        break;
-      case 'ai':
-        props = await aiRef.current?.getProps() ?? null;
-        break;
-      case 'prompt':
-        props = await promptRef.current?.getProps() ?? null;
-        break;
-    }
+    const props = await authoringTabs[activeTab].previewProps();
     if (!preview.show(props)) setPreviewError('Fix validation errors above before previewing.');
   };
 
@@ -251,24 +269,14 @@ export default function CreatePipelineModal({
    * each authoring tab — pipeline-record fields, not part of `props`.
    */
   const tabDescriptionKeywords = (): { desc: string; kw: string } => {
-    switch (activeTab) {
-      case 'upload':
-        return { desc: uploadRef.current?.getDescription() ?? '', kw: uploadRef.current?.getKeywords() ?? '' };
-      case 'ai':
-        return { desc: aiRef.current?.getDescription() ?? '', kw: aiRef.current?.getKeywords() ?? '' };
-      case 'prompt':
-        return { desc: promptRef.current?.getDescription() ?? '', kw: promptRef.current?.getKeywords() ?? '' };
-      case 'form':
-        // The wizard was missing here once, so what was typed into its Description
-        // and Keywords fields was silently dropped from the create request.
-        return { desc: formRef.current?.getDescription() ?? '', kw: formRef.current?.getKeywords() ?? '' };
-    }
+    const tab = authoringTabs[activeTab];
+    return { desc: tab.description(), kw: tab.keywords() };
   };
 
   /** Save as template: the draft as it would be created, opened in the template form. */
   const saveAsTemplate = async () => {
     setPreviewError(null);
-    const props = activeTab === 'form' ? (formRef.current?.getPropsPreview() ?? null) : await resolveProps();
+    const props = await authoringTabs[activeTab].previewProps();
     if (!props) {
       setPreviewError('Fix the configuration above before saving it as a template.');
       return;
@@ -278,8 +286,7 @@ export default function CreatePipelineModal({
   };
 
   const submitCreate = async () => {
-    // From Git: a configuration without a project or organization asks for them first.
-    const props = activeTab === 'ai' ? (await aiRef.current?.getPropsForCreate() ?? null) : await resolveProps();
+    const props = await authoringTabs[activeTab].createProps();
     if (!props) return;
     const { desc, kw } = tabDescriptionKeywords();
     const keywordsArray = kw.split(',').map(k => k.trim()).filter(k => k);

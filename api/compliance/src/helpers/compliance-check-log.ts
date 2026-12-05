@@ -1,9 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, createScheduler, type Scheduler, leaderLockKey, DEFAULT_LEADER_LOCK_TTL_MS, type ComplianceCheckVerdict } from '@pipeline-builder/api-core';
+import { createLogger, createScheduler, type Scheduler, leaderLockKey, type ComplianceCheckVerdict } from '@pipeline-builder/api-core';
 import { schema, withTenantTx, runWithTenantContext, type RuleTarget } from '@pipeline-builder/pipeline-data';
-import { and, inArray, lt, ne } from 'drizzle-orm';
+import { and, inArray, lt, ne, type SQL } from 'drizzle-orm';
+import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { DAY_MS } from './compliance-vocabulary.js';
 import { config } from '../config.js';
 import type { RuleValidationResult } from '../engine/rule-engine.js';
@@ -49,26 +50,39 @@ function retentionCutoff(fn: string, maxAgeDays: number): Date {
   return new Date(Date.now() - maxAgeDays * DAY_MS);
 }
 
+/**
+ * Delete every `table` row matching `where`, `config.auditPrune.batchSize` rows
+ * per statement, each in its own short transaction, until a short batch. The
+ * first run after enabling (or lowering) retention can match millions of rows:
+ * one unbounded DELETE would hold a long transaction and return every id.
+ * Runs as sysadmin: the prune spans every org and has no caller identity.
+ */
+async function deleteInBatches(table: PgTable, id: AnyPgColumn, where: SQL | undefined): Promise<number> {
+  const batchSize = config.auditPrune.batchSize;
+  let total = 0;
+  for (;;) {
+    const rows = await runWithTenantContext({ isSuperAdmin: true }, () =>
+      withTenantTx(async (tx) => tx
+        .delete(table)
+        .where(inArray(id, tx.select({ id }).from(table).where(where).limit(batchSize)))
+        .returning({ id })),
+    );
+    total += rows.length;
+    if (rows.length < batchSize) return total;
+  }
+}
+
 /** Default retention window for compliance audit log (days); `COMPLIANCE_AUDIT_RETENTION_DAYS`. */
 export const DEFAULT_AUDIT_RETENTION_DAYS = config.auditRetentionDays;
 
 /**
  * Delete compliance audit log rows older than `maxAgeDays`.
- * Returns the number of rows pruned. Safe to call concurrently — the DELETE
- * is a single atomic statement.
+ * Returns the number of rows pruned. Safe to call concurrently: each batch
+ * deletes only rows still present.
  */
 export async function pruneComplianceAudit(maxAgeDays: number = DEFAULT_AUDIT_RETENTION_DAYS): Promise<number> {
   const cutoff = retentionCutoff('pruneComplianceAudit', maxAgeDays);
-  // Cron-driven prune deletes rows across every org; runs as a privileged
-  // background task with no caller identity. Establish a sysadmin context
-  // so the DELETE bypasses any per-org RLS policy once FORCE'd.
-  const result = await runWithTenantContext({ isSuperAdmin: true }, () =>
-    withTenantTx(async (tx) => tx
-      .delete(schema.complianceAuditLog)
-      .where(lt(schema.complianceAuditLog.createdAt, cutoff))
-      .returning({ id: schema.complianceAuditLog.id })),
-  );
-  const deleted = result.length;
+  const deleted = await deleteInBatches(schema.complianceAuditLog, schema.complianceAuditLog.id, lt(schema.complianceAuditLog.createdAt, cutoff));
   logger.info('Pruned compliance audit log', { maxAgeDays, cutoff: cutoff.toISOString(), deleted });
   return deleted;
 }
@@ -83,17 +97,12 @@ export async function pruneComplianceAudit(maxAgeDays: number = DEFAULT_AUDIT_RE
  */
 export async function pruneFinishedScans(maxAgeDays: number = DEFAULT_AUDIT_RETENTION_DAYS): Promise<number> {
   const cutoff = retentionCutoff('pruneFinishedScans', maxAgeDays);
-  const result = await runWithTenantContext({ isSuperAdmin: true }, () =>
-    withTenantTx(async (tx) => tx
-      .delete(schema.complianceScan)
-      .where(and(
-        lt(schema.complianceScan.createdAt, cutoff),
-        inArray(schema.complianceScan.status, [...FINISHED_SCAN_STATUSES]),
-      ))
-      .returning({ id: schema.complianceScan.id })),
-  );
-  logger.info('Pruned finished compliance scans', { maxAgeDays, cutoff: cutoff.toISOString(), deleted: result.length });
-  return result.length;
+  const deleted = await deleteInBatches(schema.complianceScan, schema.complianceScan.id, and(
+    lt(schema.complianceScan.createdAt, cutoff),
+    inArray(schema.complianceScan.status, [...FINISHED_SCAN_STATUSES]),
+  ));
+  logger.info('Pruned finished compliance scans', { maxAgeDays, cutoff: cutoff.toISOString(), deleted });
+  return deleted;
 }
 
 /**
@@ -104,17 +113,12 @@ export async function pruneFinishedScans(maxAgeDays: number = DEFAULT_AUDIT_RETE
  */
 export async function pruneNotificationLog(maxAgeDays: number = DEFAULT_AUDIT_RETENTION_DAYS): Promise<number> {
   const cutoff = retentionCutoff('pruneNotificationLog', maxAgeDays);
-  const result = await runWithTenantContext({ isSuperAdmin: true }, () =>
-    withTenantTx(async (tx) => tx
-      .delete(schema.complianceNotificationLog)
-      .where(and(
-        lt(schema.complianceNotificationLog.createdAt, cutoff),
-        ne(schema.complianceNotificationLog.status, 'pending'),
-      ))
-      .returning({ id: schema.complianceNotificationLog.id })),
-  );
-  logger.info('Pruned compliance notification log', { maxAgeDays, cutoff: cutoff.toISOString(), deleted: result.length });
-  return result.length;
+  const deleted = await deleteInBatches(schema.complianceNotificationLog, schema.complianceNotificationLog.id, and(
+    lt(schema.complianceNotificationLog.createdAt, cutoff),
+    ne(schema.complianceNotificationLog.status, 'pending'),
+  ));
+  logger.info('Pruned compliance notification log', { maxAgeDays, cutoff: cutoff.toISOString(), deleted });
+  return deleted;
 }
 
 /**
@@ -124,7 +128,7 @@ export async function pruneNotificationLog(maxAgeDays: number = DEFAULT_AUDIT_RE
  *
  * The first run fires `firstRunDelayMs` after start (default `config.auditPrune.startupDelayMs`, 60s) so service
  * boot isn't blocked. Leader-locked so only one replica prunes per window (the
- * DELETE is idempotent, so a lock-less deployment is still correct).
+ * DELETEs are idempotent, so a lock-less deployment is still correct).
  */
 export function startAuditPruneCron(opts: {
   maxAgeDays?: number;
@@ -139,7 +143,7 @@ export function startAuditPruneCron(opts: {
     name: 'compliance-audit-prune',
     intervalMs,
     startupDelayMs: firstRunDelayMs,
-    lock: { key: leaderLockKey('compliance', 'audit-prune'), ttlMs: DEFAULT_LEADER_LOCK_TTL_MS },
+    lock: { key: leaderLockKey('compliance', 'audit-prune'), ttlMs: config.auditPrune.lockTtlMs },
     // Sequential, and a throw propagates: the scheduler then records no success
     // for the cycle, which is what SchedulerJobStale watches.
     run: async () => {

@@ -221,6 +221,25 @@ describe('updateInstall / removeInstall', () => {
     expect(outcomes.find((o) => o.status === 'rejected')).toMatchObject({ reason: expect.objectContaining({ code: 'CONFLICT' }) });
   });
 
+  it('REGRESSION: deciding a change that was replaced meanwhile (rejected + re-requested) is a 409 and leaves the new one pending', async () => {
+    const { row } = await installed({}, 'community');
+    await installs.requestInstallChange(MEMBER(), row.id, { versionPolicy: 'latest', note: 'the new request' });
+    const current = (await store.installRows.byId(row.id))!.pendingChange!;
+    // The approver's read still carries the EARLIER (since-rejected) change.
+    const stale = (decide: () => Promise<unknown>) => {
+      const real = store.installRows.byId;
+      jest.spyOn(store.installRows, 'byId').mockImplementationOnce(async (id: string) => {
+        const r = await real(id);
+        return r ? { ...r, pendingChange: { ...current, version: '2.0.0', versionPolicy: 'minor', requestedAt: '2020-01-01T00:00:00.000Z' } } : r;
+      });
+      return decide();
+    };
+    await rejects(stale(() => installs.approveInstallChange(ADMIN(), row.id)), 'CONFLICT');
+    await rejects(stale(() => installs.rejectInstallChange(ADMIN(), row.id, 'no')), 'CONFLICT');
+    expect((await store.installRows.byId(row.id))!).toMatchObject({ pinnedVersion: '1.0.0', pendingChange: { versionPolicy: 'latest', note: 'the new request' } });
+    jest.restoreAllMocks();
+  });
+
   it('rejects a change request with a reason, and refuses a request that needs no approval', async () => {
     const { row } = await installed({}, 'community');
     // A patch move is not gated: PATCH it.

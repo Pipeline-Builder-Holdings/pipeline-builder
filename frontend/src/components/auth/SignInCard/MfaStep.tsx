@@ -49,7 +49,7 @@ export function MfaStep({ flow }: { flow: SignInFlow }) {
       />
       <Button type="submit" fullWidth disabled={mfaBusy || !mfaCode.trim()} className="text-sm">
         {mfaBusy
-          ? <><LoadingSpinner size="sm" className="mr-2" /> Verifying...</>
+          ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Verifying...</>
           : <><LogIn className="w-4 h-4 mr-1.5" /> Verify</>
         }
       </Button>

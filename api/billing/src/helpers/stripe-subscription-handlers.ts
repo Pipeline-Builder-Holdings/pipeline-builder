@@ -585,6 +585,11 @@ export async function handleSubscriptionDeleted(stripeSubscription: Stripe.Subsc
   // Detach any coupon + forfeit the local usage-credit mirror (Stripe balance
   // persists for a future reactivation). Price-only; entitlements handled below.
   clearDiscountsOnCancel(subscription);
+  // Bump `__v`: a `__v`-guarded plan change or add-on commit that read the row
+  // before this cancel must miss, not re-sync a paid tier over the downgrade.
+  // A VersionError (one of those landed first) fails the webhook, and Stripe's
+  // retry re-reads the fresh row.
+  subscription.increment();
   await subscription.save();
 
   // Downgrade to developer tier — but only when THIS row was still entitled. A

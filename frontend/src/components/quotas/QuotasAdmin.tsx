@@ -160,7 +160,7 @@ export function QuotasAdmin({
             Discard
           </Button>
           <Button size="xs" onClick={handleSave} disabled={!dirty || saving}>
-            {saving ? <><LoadingSpinner size="sm" className="mr-2" /> Saving...</> : 'Save'}
+            {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Saving...</> : 'Save'}
           </Button>
         </>
       )}

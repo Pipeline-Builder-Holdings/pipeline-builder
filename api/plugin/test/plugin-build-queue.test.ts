@@ -1649,6 +1649,17 @@ describe('plugin-build-queue', () => {
       expect(mockReserveQuota).not.toHaveBeenCalled();
     });
 
+    it('refuses (409) a retry whose build context was already cleaned — no reserve, no enqueue, source kept', async () => {
+      const quota = makeQuotaService();
+      const failedJob = makeFailedJob({ data: makeJobData({ contextCleaned: true }) });
+      mockQueueGetJob.mockImplementation((id: string) => Promise.resolve(id.startsWith('dlq-') ? undefined : failedJob));
+      await expect(requeueModule.retryFailedJob(failedJob as any, quota, SYSADMIN))
+        .rejects.toMatchObject({ statusCode: 409 });
+      expect(mockReserveQuota).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+      expect(failedJob.remove).not.toHaveBeenCalled();
+    });
+
     it('takes a queue-qualified SET NX PX lock around the retry and releases it with its token', async () => {
       const quota = makeQuotaService();
       const failedJob = makeFailedJob({ queueName: 'plugin-build-developer' });

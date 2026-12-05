@@ -64,11 +64,18 @@ jest.unstable_mockModule('../src/services/compliance-scan-service.js', () => ({ 
 jest.unstable_mockModule('../src/services/compliance-scan-schedule-service.js', () => ({ complianceScanScheduleService: unreachable }));
 jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({ complianceRuleService: unreachable }));
 jest.unstable_mockModule('../src/services/subscription-service.js', () => ({ subscriptionService: unreachable }));
+jest.unstable_mockModule('../src/services/policy-service.js', () => ({ compliancePolicyService: unreachable }));
 
 const { createExemptionRoutes } = await import('../src/routes/exemptions.js');
 const { createScanRoutes } = await import('../src/routes/scans.js');
 const { createScanScheduleRoutes } = await import('../src/routes/scan-schedules.js');
 const { createSubscriptionRoutes } = await import('../src/routes/subscriptions.js');
+const { createReadRuleRoutes } = await import('../src/routes/read-rules.js');
+const { createUpdateRuleRoutes } = await import('../src/routes/update-rules.js');
+const { createDeleteRuleRoutes } = await import('../src/routes/delete-rules.js');
+const { createReadPolicyRoutes } = await import('../src/routes/read-policies.js');
+const { createUpdatePolicyRoutes } = await import('../src/routes/update-policies.js');
+const { createDeletePolicyRoutes } = await import('../src/routes/delete-policies.js');
 const { isUuid } = await import('../src/helpers/uuid-param.js');
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -115,6 +122,13 @@ const PATH_CASES: Array<[string, () => any, Method, string, string, Record<strin
   ['subscriptions', createSubscriptionRoutes, 'post', '/:ruleId/pin', 'ruleId', {}],
   ['subscriptions', createSubscriptionRoutes, 'delete', '/:ruleId/pin', 'ruleId', {}],
   ['subscriptions', createSubscriptionRoutes, 'delete', '/:ruleId', 'ruleId', {}],
+  ['rules', createReadRuleRoutes, 'get', '/:id', 'id', {}],
+  ['rules', createReadRuleRoutes, 'get', '/:id/history', 'id', {}],
+  ['rules', createUpdateRuleRoutes, 'put', '/:id', 'id', { name: 'x' }],
+  ['rules', createDeleteRuleRoutes, 'delete', '/:id', 'id', {}],
+  ['policies', createReadPolicyRoutes, 'get', '/:id', 'id', {}],
+  ['policies', createUpdatePolicyRoutes, 'put', '/:id', 'id', { name: 'x' }],
+  ['policies', createDeletePolicyRoutes, 'delete', '/:id', 'id', {}],
 ];
 
 describe('a malformed path id is a 400 VALIDATION_ERROR, before any query', () => {

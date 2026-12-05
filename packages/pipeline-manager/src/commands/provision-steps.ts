@@ -438,7 +438,7 @@ export async function resolveLoadsInteractively(
     const absent = sparsePathsFor(target, chosen).filter((p) => !existsSync(path.join(cwd, p)));
     if (absent.length > 0) {
       printSection('Fetching selected load folders');
-      const addCmd = `git sparse-checkout add ${absent.map((p) => `'${p}'`).join(' ')} && git checkout ${shellQuote(bootstrap.ref)}`;
+      const addCmd = `git sparse-checkout add ${absent.map(shellQuote).join(' ')} && git checkout ${shellQuote(bootstrap.ref)}`;
       printInfo(addCmd);
       const { code } = await runScript(addCmd, cwd, { capture: false });
       if (code !== 0) {

@@ -235,7 +235,7 @@ export async function writeImpersonationPolicy(
   const updated = await Organization.findByIdAndUpdate(
     toOrgId(orgId),
     { $set: body },
-    { new: true, projection: 'impersonationPolicy allowSelfApproval' },
+    { returnDocument: 'after', projection: 'impersonationPolicy allowSelfApproval' },
   ).lean();
   return updated ? resolveImpersonationPolicy(updated) : null;
 }

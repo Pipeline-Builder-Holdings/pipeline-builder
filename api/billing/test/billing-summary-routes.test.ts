@@ -18,6 +18,7 @@ const sendError = jest.fn<AnyFn>();
 const pass = (_req: unknown, _res: unknown, next: () => void) => next();
 let canRollup = true;
 const fetchOrgDescendants = jest.fn<AnyFn>();
+const mockLogger = { debug: jest.fn<AnyFn>(), info: jest.fn<AnyFn>(), warn: jest.fn<AnyFn>(), error: jest.fn<AnyFn>() };
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendSuccess,
@@ -31,6 +32,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   parseQueryIntClamped: (v: unknown, d: number, max: number) => (v === undefined ? d : Math.min(parseInt(String(v), 10), max)),
   userHasPermission: (_req: unknown, perm: string) => perm === 'reports:rollup' && canRollup,
   fetchOrgDescendants,
+  createLogger: () => mockLogger,
 }));
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   withRoute: (fn: AnyFn) => async (req: { orgId: string }, res: unknown) => fn({ req, res, orgId: req.orgId }),
@@ -133,6 +135,13 @@ describe('GET /summary/allocation (showback)', () => {
     await call('/summary/allocation', { includeDescendants: 'true' });
     expect(fetchSeatUsage).toHaveBeenCalledTimes(1);
     expect(fetchSeatUsage).toHaveBeenCalledWith('root', 'Bearer svc-root');
+  });
+
+  it('warns when a requested rollup degrades to the own org because the descendant read failed', async () => {
+    fetchOrgDescendants.mockRejectedValue(new Error('platform down'));
+    mockLogger.warn.mockClear();
+    await call('/summary/allocation', { includeDescendants: 'true' });
+    expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('rollup'), expect.objectContaining({ orgId: 'root', error: 'platform down' }));
   });
 });
 

@@ -9,6 +9,7 @@ import mongoose from 'mongoose';
 import { mountRoutes } from './app-routes.js';
 import { config } from './config.js';
 import { setEntitlementSyncBus, startEntitlementSyncConsumer } from './helpers/entitlement-sync.js';
+import { seedBillingFailureMetrics } from './helpers/failure-metrics.js';
 import { startMarketplaceMetering, stopMarketplaceMetering } from './helpers/marketplace-metering.js';
 import { startOffersProfile, stopOffersProfile } from './helpers/offers-profile.js';
 import { startOffersCycle, stopOffersCycle } from './helpers/offers-run.js';
@@ -63,6 +64,7 @@ if (config.enabled) {
     port: config.port,
     onBeforeStart: async () => {
       validateProviderConfig();
+      seedBillingFailureMetrics();
       await connectMongo(mongoose, config.mongodb.uri);
       await seedPlans();
       // Durable entitlement-sync backbone: a failed sync publishes a retry event

@@ -121,8 +121,8 @@ async function call(orgId = ORG): Promise<void> {
 const payload = () => mockSendSuccess.mock.calls[0]?.[2] as Record<string, unknown>;
 
 const RULES = [
-  { id: 'r-own', orgId: ORG, tags: ['SOC 2', 'PCI DSS'] },
-  { id: 'r-sub', orgId: 'system', scope: 'published', tags: ['SOC 2'] },
+  { id: 'r-own', orgId: ORG, tags: ['framework:soc2', 'framework:pci-dss', 'control:CC6.1'] },
+  { id: 'r-sub', orgId: 'system', scope: 'published', tags: ['set:advanced', 'framework:soc2'] },
   { id: 'r-parent', orgId: 'parent-org', inherited: true, tags: null },
 ];
 const EXEMPTIONS = [{ n: 3 }];
@@ -212,17 +212,17 @@ describe('GET /compliance/internal/posture', () => {
   it('bounds an active rule by its EFFECTIVE WINDOW, as the engine does', async () => {
     const now = Date.now();
     enforced = [
-      { id: 'live', tags: ['SOC 2'] },
-      { id: 'started', effectiveFrom: new Date(now - DAY), effectiveUntil: new Date(now + DAY), tags: ['ISO'] },
+      { id: 'live', tags: ['framework:soc2'] },
+      { id: 'started', effectiveFrom: new Date(now - DAY), effectiveUntil: new Date(now + DAY), tags: ['framework:iso27001'] },
       // A rule scheduled for next quarter is not active; counting it would say the
       // org enforces something it does not.
-      { id: 'future', effectiveFrom: new Date(now + 90 * DAY), tags: ['FUTURE'] },
-      { id: 'lapsed', effectiveUntil: new Date(now - DAY), tags: ['LAPSED'] },
+      { id: 'future', effectiveFrom: new Date(now + 90 * DAY), tags: ['framework:future'] },
+      { id: 'lapsed', effectiveUntil: new Date(now - DAY), tags: ['framework:lapsed'] },
     ];
     results.push([{ n: 0 }], []);
     await call();
     expect(payload().activeRules).toBe(2);
-    expect(payload().frameworks).toEqual(['ISO', 'SOC 2']);
+    expect(payload().frameworks).toEqual(['iso27001', 'SOC 2']);
   });
 
   it('answers 500 when the parent lookup fails, rather than an owned-rules undercount', async () => {
@@ -254,8 +254,8 @@ describe('GET /compliance/internal/posture', () => {
     expect(payload()).toMatchObject({ activeRules: 0, activeExemptions: 0, frameworks: [], lastScan: null });
   });
 
-  it('drops empty and non-string tags', async () => {
-    enforced = [{ id: 'r', tags: ['SOC 2', '', null, 7] }];
+  it('reports only framework: tags — never set:/control: tags or plain labels', async () => {
+    enforced = [{ id: 'r', tags: ['framework:soc2', 'set:advanced', 'control:CC6.1', 'quality', 'framework:', '', null, 7] }];
     results.push([{ n: 0 }], []);
     await call();
     expect(payload().frameworks).toEqual(['SOC 2']);

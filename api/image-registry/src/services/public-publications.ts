@@ -146,10 +146,22 @@ export async function publicRepositoriesOwnedBy(
   return { repositories, complete };
 }
 
-/** The org billed for `publicRepository`, or null (unrecorded / unattributed). */
+/**
+ * The org billed for `publicRepository`, or null (unrecorded / unattributed).
+ * Served from a fresh full-read cache when there is one; otherwise reads that
+ * repository's one record. This runs on request paths (resign, yank, retag,
+ * collect), where a catalog walk is tens of seconds. An unreadable record
+ * throws rather than reading as "unowned".
+ */
 export async function publicationOwner(publicRepository: string): Promise<string | null> {
-  const { owners } = await readPublicationOwners();
-  return owners.get(publicRepository) ?? null;
+  if (cache && Date.now() - cache.computedAt < CACHE_TTL_MS) return cache.map.get(publicRepository) ?? null;
+  try {
+    const { body } = await getManifest(recordRepository(publicRepository), RECORD_TAG);
+    return (body as { annotations?: Record<string, string> }).annotations?.[ORG_ANNOTATION] || null;
+  } catch (err) {
+    if (isNotFound(err)) return null;
+    throw err;
+  }
 }
 
 /** @internal Tests only. */

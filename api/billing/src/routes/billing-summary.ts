@@ -10,6 +10,7 @@ import {
   sendError,
   ErrorCode,
   createLogger,
+  errorMessage,
   parseQueryString,
   userHasPermission,
   fetchOrgDescendants,
@@ -43,7 +44,12 @@ async function resolveSubtreeOrgIds(req: import('express').Request, orgId: strin
     serviceName: 'billing',
     headers: { 'x-org-id': orgId },
     timeout: getBillingTimeout(),
-  }).catch(() => undefined);
+  }).catch((error: unknown) => {
+    // Degrade to the caller's own org rather than fail the dashboard — but say
+    // so: a silent fallback reads as "the team spent nothing".
+    logger.warn('Team rollup degraded to the own org: descendant read failed', { orgId, error: errorMessage(error) });
+    return undefined;
+  });
   return descendants && descendants.length ? descendants : [orgId];
 }
 

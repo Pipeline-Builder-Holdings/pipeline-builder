@@ -14,12 +14,7 @@ import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-sec
  */
 
 /** Access-key prefixes platform issues. A stored JWT is NOT one of these. */
-export const ACCESS_KEY_PREFIXES: readonly string[] = ['pb_sa_', 'pb_pat_'];
-
-/** True for an HTTP status that means "this credential was refused". */
-export function isCredentialRefusal(status: number | undefined): boolean {
-  return status === 401 || status === 403;
-}
+const ACCESS_KEY_PREFIXES: readonly string[] = ['pb_sa_', 'pb_pat_'];
 
 /**
  * Refuse anything that is not an opaque access key, naming where it came from.
@@ -60,7 +55,7 @@ export async function readCredentialSecret<T extends Record<string, unknown>>(
 }
 
 /** Read the `pb_sa_…` key from a credential secret, refusing a missing or non-key value. */
-export async function readAccessKeyFromSecret(secretName: string): Promise<string> {
+async function readAccessKeyFromSecret(secretName: string): Promise<string> {
   const secret = await readCredentialSecret<{ password?: unknown }>(secretName);
   const key = typeof secret.password === 'string' ? secret.password : '';
   if (!key) {

@@ -401,8 +401,11 @@ class UserAdminService {
 
       if (body.password !== undefined) {
         user.password = body.password;
-        // HARD revocation: an admin password reset ends every session.
-        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        // HARD revocation: an admin password reset ends every session. Query-level
+        // `$inc` (as for the claimsVersion bump below), so the `user.save()` that
+        // follows never writes a stale read-plus-one over a bump made earlier in
+        // this transaction (a role change's recompute bumps tokenVersion too).
+        await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } }, { session });
         changes.push('password');
       }
 
@@ -525,8 +528,15 @@ class UserAdminService {
     // stale feature set lingers until natural expiry. A CLAIMS change: bump
     // claimsVersion so every service rejects the old access tokens and the next
     // refresh reissues one carrying the new features (the sessions stay valid).
-    user.claimsVersion = (user.claimsVersion || 0) + 1;
+    // Query-level `$inc` AFTER the overrides are stored — a read-plus-one written
+    // back by `save()` would fold away a concurrent bump.
     await user.save();
+    const bumped = await User.findOneAndUpdate(
+      { _id: user._id },
+      { $inc: { claimsVersion: 1 } },
+      { returnDocument: 'after', projection: { claimsVersion: 1 } },
+    ).lean();
+    if (bumped) user.claimsVersion = bumped.claimsVersion;
 
     // Post-commit: publish the now-current tokenVersion so the stateless services
     // drop the outstanding tokens immediately (best-effort).

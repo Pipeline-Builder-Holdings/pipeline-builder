@@ -27,6 +27,15 @@ const listTags = jest.fn<(name: string) => Promise<{ tags: string[] }>>();
 const getManifest = jest.fn<(name: string, ref: string) => Promise<{ digest: string }>>();
 const deleteManifest = jest.fn<(name: string, digest: string) => Promise<void>>();
 const isNotFound = (e: unknown): boolean => (e as { response?: { status?: number } })?.response?.status === 404;
+/** HEAD a manifest: what GET resolves, or null on a 404 (the real client's contract). */
+const headManifest = jest.fn(async (name: string, ref: string) => {
+  try {
+    return await getManifest(name, ref);
+  } catch (err) {
+    if (isNotFound(err)) return null;
+    throw err;
+  }
+});
 
 jest.unstable_mockModule('../src/services/registry-client.js', () => ({
   listRepositories,
@@ -34,7 +43,7 @@ jest.unstable_mockModule('../src/services/registry-client.js', () => ({
   getManifest,
   deleteManifest,
   putManifest: jest.fn<AnyFn>(),
-  headManifest: jest.fn<AnyFn>(),
+  headManifest,
   headBlob: jest.fn<AnyFn>(),
   getBlobStream: jest.fn<AnyFn>(),
   mountBlob: jest.fn<AnyFn>(),
@@ -299,8 +308,8 @@ describe('DELETE /api/images/:name/manifests/:reference', () => {
       targetId: 'org-acme/foo',
       details: expect.objectContaining({ scope: 'tag', digest, partial: true, reason: 'companions-delete-failed' }),
     }));
-    // …and the freed bytes must show.
-    expect(invalidateOrgStorageCache).toHaveBeenCalledWith('acme');
+    // …and the freed bytes must show (the org namespace's invalidation covers the org).
+    expect(invalidateStorageCache).toHaveBeenCalledWith('org-acme/');
   });
 });
 
@@ -388,7 +397,9 @@ describe('an image a pipeline references is never deleted', () => {
     expect(res.status).toBe(200);
     expect(deleteManifest).toHaveBeenCalledWith('org-acme/app', 'sha256:aaa');
     expect(invalidateStorageCache).toHaveBeenCalledWith('org-acme/');
-    expect(invalidateOrgStorageCache).toHaveBeenCalledWith('acme');
+    // Once: invalidating the org namespace already re-measures the org; a second
+    // org invalidation mid-refresh queued a second full scan of it.
+    expect(invalidateOrgStorageCache).not.toHaveBeenCalled();
   });
 
   it('a repo prune evicts the storage figures once it deleted something', async () => {
@@ -399,6 +410,8 @@ describe('an image a pipeline references is never deleted', () => {
 
     expect(status).toBe(200);
     expect(invalidateStorageCache).toHaveBeenCalledWith('org-acme/');
-    expect(invalidateOrgStorageCache).toHaveBeenCalledWith('acme');
+    // Once: invalidating the org namespace already re-measures the org; a second
+    // org invalidation mid-refresh queued a second full scan of it.
+    expect(invalidateOrgStorageCache).not.toHaveBeenCalled();
   });
 });

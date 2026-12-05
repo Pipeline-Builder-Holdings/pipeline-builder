@@ -85,7 +85,6 @@ function fakeWorld(packages: Array<{ f: CanaryFixture; finding: PluginScanFindin
     async runTool() { /* lockfiles regenerate in a tool build in production */ },
     async discardImage(ref) { fake.discarded.push(ref.digest); },
     imageReference: (ref) => `reg:5000/org-x/${ref.name}@${ref.digest}`,
-    async askAgent() { return null; },
     ensureSharedBase: jest.fn(async () => `reg:5000/system/plugin-base@sha256:${'b'.repeat(64)}`),
   };
   return fake;
@@ -289,7 +288,11 @@ describe('the shared-base pass', () => {
       get: async (k: string) => store.get(k) ?? null,
       set: async (k: string, v: string, ...a: Array<string | number>) => { if (a.includes('NX') && store.has(k)) return null; store.set(k, v); return 'OK'; },
       del: async (k: string) => { store.delete(k); },
-      eval: async (_s: string, _n: number, _k: string, _now: number, _exp: number, m: string) => { zset.set(m, 1); return 1; },
+      eval: async (s: string, _n: number, k: string, ...a: Array<string | number>) => {
+        if (s.includes('ZREMRANGEBYSCORE')) { zset.set(String(a[2]), 1); return 1; }
+        if (s.includes("'DEL'") && store.get(k) === a[0]) store.delete(k);
+        return 1;
+      },
       zrem: async (_k: string, m: string) => { zset.delete(m); },
       zadd: async () => 1,
     };

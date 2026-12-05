@@ -29,9 +29,10 @@ import { z } from 'zod';
 import { parentOrgIdOf } from '../helpers/plugin-helpers.js';
 import { startDeleteJob, readDeleteJob } from '../services/plugin-delete-jobs.js';
 import { previewDeleteByName, purgeByName, restoreByName, type NameActionCaller } from '../services/plugin-name-actions.js';
+import { isPluginName } from '../services/tidy/settings.js';
 
-/** A plugin name as the spec schema allows it. */
-const NameSchema = z.string().min(1).max(100).regex(/^[a-z0-9][a-z0-9._-]*$/);
+/** A plugin name (the same check every by-name route applies). */
+const NameSchema = z.string().refine(isPluginName);
 const BatchIdSchema = z.string().uuid();
 const JobIdSchema = z.string().uuid();
 

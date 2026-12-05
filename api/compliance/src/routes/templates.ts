@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, ErrorCode, audited, createLogger, errorMessage, validateBody, requirePermission, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { AppError, sendSuccess, sendBadRequest, ErrorCode, audited, createLogger, errorMessage, validateBody, requirePermission, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -74,6 +74,11 @@ export function createTemplateRoutes(): Router {
           details: { templateId: template.id, name: template.name },
         });
       } catch (err) {
+        // Only a client-side refusal (a same-name rule exists, an invalid
+        // template) is a per-template skip. Anything else is an outage: rethrow
+        // so withRoute answers 500 without echoing a driver message (SQL, bound
+        // params) in a 201 body.
+        if (!(err instanceof AppError) || err.statusCode >= 500) throw err;
         const reason = errorMessage(err);
         logger.warn('Template application failed', {
           templateId: template.id,

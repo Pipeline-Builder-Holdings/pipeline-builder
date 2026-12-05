@@ -66,6 +66,8 @@ export interface ApiCoreConfig {
   quota: {
     /** Budget for a counter check before it fails open, ms (`QUOTA_CHECK_TIMEOUT_MS`). */
     checkTimeoutMs: number;
+    /** Per-attempt timeout of every other quota-service call (reserve, decrement, usage, tier), ms (`QUOTA_SERVICE_TIMEOUT_MS`). */
+    requestTimeoutMs: number;
     /** Let `reserve` pass when the quota service did not confirm (`QUOTA_RESERVE_FAIL_OPEN`). */
     reserveFailOpen: boolean;
     /** Metered-increment flush interval, ms; `0` sends each increment alone (`QUOTA_INCREMENT_FLUSH_MS`). */
@@ -202,6 +204,7 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
   },
   quota: {
     checkTimeoutMs: () => envInt('QUOTA_CHECK_TIMEOUT_MS', 300, { min: 1 }),
+    requestTimeoutMs: () => envInt('QUOTA_SERVICE_TIMEOUT_MS', 5000, { min: 1 }),
     reserveFailOpen: () => envBool('QUOTA_RESERVE_FAIL_OPEN', false),
     incrementFlushMs: () => envInt('QUOTA_INCREMENT_FLUSH_MS', 1000, { min: 0, max: 60_000 }),
     incrementBufferMax: () => envInt('QUOTA_INCREMENT_BUFFER_MAX', 10_000, { min: 1 }),

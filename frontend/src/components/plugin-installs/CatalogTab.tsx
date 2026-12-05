@@ -9,7 +9,7 @@ import { FilterInput } from '@/components/ui/FilterInput';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RetryError } from '@/components/ui/RetryError';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RatingSummary, formatCount } from '@/components/public-directory/ListingCardView';
 import { TrustTierBadge } from '@/components/public-directory/TrustTierBadge';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -114,7 +114,7 @@ export function CatalogTab({
       {catalog.error && !catalog.data ? (
         <RetryError message={formatError(catalog.error, 'Could not load the catalog')} onRetry={catalog.refetch} />
       ) : catalog.loading && !catalog.data ? (
-        <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading the catalog…</div>
+        <InlineLoading className="py-6 text-sm text-fg-muted">Loading the catalog…</InlineLoading>
       ) : entries.length === 0 ? (
         <EmptyState
           icon={q || category !== 'all' || installed !== 'all' ? Search : Library}

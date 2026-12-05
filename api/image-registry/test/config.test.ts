@@ -79,6 +79,30 @@ describe('tunables', () => {
   });
 });
 
+/** The tunables lifted out of hard-coded literals: env var → [path, default, a set value, what it reads back]. */
+const LIFTED: Array<[string, (t: Awaited<ReturnType<typeof loadTunables>>) => unknown, number, string, number]> = [
+  ['REGISTRY_CLIENT_CACHE_MAX_ENTRIES', (t) => t.registryHttp.clientCacheMaxEntries, 500, '50', 50],
+  ['REGISTRY_CLIENT_CACHE_TTL_MS', (t) => t.registryHttp.clientCacheTtlMs, 60_000, '5000', 5000],
+  ['REGISTRY_CATALOG_PAGE_SIZE', (t) => t.registryHttp.catalogPageSize, 100, '5000', 1000],
+  ['REGISTRY_MAX_JSON_BLOB_BYTES', (t) => t.registryHttp.maxJsonBlobBytes, 1024 * 1024, '2048', 2048],
+  ['REGISTRY_INTERNAL_JSON_LIMIT_BYTES', (t) => t.internalJsonLimitBytes, 16 * 1024, '32768', 32_768],
+  ['REGISTRY_TOKEN_MAX_SCOPES', (t) => t.tokenMaxScopesPerRequest, 32, '1000', 256],
+  ['REGISTRY_QUARANTINE_CREDENTIAL_MAX_TTL_SECONDS', (t) => t.quarantineCredentialMaxTtlSeconds, 3 * 3600, '7200', 7200],
+  ['REGISTRY_STORAGE_CACHE_MAX_ENTRIES', (t) => t.storage.cacheMaxEntries, 1000, '10', 10],
+  ['PUBLIC_VERIFY_CACHE_MAX_ENTRIES', (t) => t.publicVerifyCacheMaxEntries, 5000, '20', 20],
+  ['REGISTRY_GC_AUDIT_DIGEST_CAP', (t) => t.gc.auditDigestCap, 100, '25', 25],
+  ['REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS', (t) => t.quarantineGc.startupDelayMs, 300_000, '0', 0],
+  ['REGISTRY_QUARANTINE_GC_LOCK_TTL_MS', (t) => t.quarantineGc.lockTtlMs, 120_000, '90000', 90_000],
+  ['REGISTRY_STORAGE_SNAPSHOT_RECORD_TTL_SECONDS', (t) => t.storageSnapshot.recordTtlSeconds, 7 * 24 * 3600, '86400', 86_400],
+];
+
+describe('tunables lifted from literals', () => {
+  it.each(LIFTED)('%s defaults, and reads (clamped) from the env', async (name, read, dflt, set, expected) => {
+    expect(read(await loadTunables({ [name]: undefined }))).toBe(dflt);
+    expect(read(await loadTunables({ [name]: set }))).toBe(expected);
+  });
+});
+
 describe('plugin signing mode', () => {
   it('defaults to local', async () => {
     expect((await loadConfig({ PLUGIN_SIGNING_MODE: undefined })).pluginSigning.mode).toBe('local');
@@ -133,6 +157,8 @@ describe('boolean and list switches', () => {
   it('reads REGISTRY_GC_PROTECTED_TAGS as a trimmed list', async () => {
     const t = await loadTunables({ REGISTRY_GC_PROTECTED_TAGS: ' stable, ,prod ' });
     expect(t.gc.protectedTags).toEqual(['stable', 'prod']);
-    expect((await loadTunables({ REGISTRY_GC_PROTECTED_TAGS: undefined })).gc.protectedTags).toEqual([]);
+    expect((await loadTunables({ REGISTRY_GC_PROTECTED_TAGS: undefined })).gc.protectedTags).toEqual([
+      'latest', 'stable', 'main', 'master', 'release', 'prod', 'production', 'edge',
+    ]);
   });
 });

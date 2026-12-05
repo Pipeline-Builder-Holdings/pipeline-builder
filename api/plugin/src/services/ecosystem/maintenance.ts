@@ -65,8 +65,6 @@ import { DAY_MS } from '../../helpers/time.js';
 
 const logger = createLogger('ecosystem-maintenance');
 
-/** The Verified grace period after a downgrade below Team. */
-export const VERIFIED_GRACE_DAYS = 30;
 /** Grace reminders, in days left. */
 export const GRACE_REMINDER_DAYS = [14, 3] as const;
 
@@ -99,7 +97,7 @@ export async function reconcileVerifiedGrace(p: Publisher, now: Date = new Date(
     return 'restored';
   }
   if (!p.verifiedGraceUntil) {
-    const until = new Date(now.getTime() + VERIFIED_GRACE_DAYS * DAY_MS);
+    const until = new Date(now.getTime() + config.ecosystem.verifiedGraceDays * DAY_MS);
     await publishers.update(p.id, { verifiedGraceUntil: until });
     await notifyPlanEffect({
       publisherOrgId: orgId,

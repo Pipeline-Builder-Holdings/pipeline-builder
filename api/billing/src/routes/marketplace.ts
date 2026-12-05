@@ -526,7 +526,7 @@ export function createMarketplaceRoutes(): Router {
         // Release the idempotency claim so SNS's retry of this MessageId
         // re-processes instead of being short-circuited as a duplicate (which
         // would silently drop the event on a transient failure).
-        if (claim) await releaseWebhookEvent('sns', claim.messageId, claim.token).catch(() => {});
+        if (claim) await releaseWebhookEvent('sns', claim.messageId, claim.token);
         return sendError(
           res, 500,
           'Failed to process notification',

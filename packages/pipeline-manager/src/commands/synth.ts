@@ -9,7 +9,7 @@ import { Command } from 'commander';
 import { assertShellSafe, cliEnv, shellQuote } from '../config/cli.constants.js';
 import type { ApiClient } from '../utils/api-client.js';
 import { auditLog } from '../utils/audit-log.js';
-import { executeCdkShellCommand, resolveBoilerplatePath } from '../utils/cdk-utils.js';
+import { executeCdkShellCommand, boilerplateAppArg } from '../utils/cdk-utils.js';
 import { createAuthenticatedClientAsync, inheritedFlag, printCommandHeader, printSslWarning, withProfileOption, withRegionOption, withSslOptions } from '../utils/command-utils.js';
 import { registerPipeline } from '../utils/deploy-runner.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
@@ -156,10 +156,9 @@ export function synth(program: Command): void {
         if (options.output) assertShellSafe(options.output, 'output');
         if (options.profile) assertShellSafe(options.profile, 'profile');
 
-        const boilerplatePath = resolveBoilerplatePath(__dirname);
         const parts = [
           'cdk synth',
-          `--app="node ${boilerplatePath}"`,
+          boilerplateAppArg(__dirname),
           `--output=${shellQuote(options.output)}`,
         ];
 

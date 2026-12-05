@@ -75,7 +75,7 @@ function answerSeverity(warnings: readonly LookupWarning[]): VulnSeverity | null
  * at `error` or louder tells the pipeline's owners (N32). A context naming a pipeline the org does not own
  * is ignored — the lookup itself is unchanged.
  */
-export interface LookupContext {
+interface LookupContext {
   pipelineId: string;
   stepKeys: string[];
 }
@@ -84,7 +84,7 @@ export interface LookupContext {
 const MAX_CONTEXT_STEP_KEYS = 200;
 
 /** The validated `context`, or null when absent; a string error when malformed. */
-export function parseLookupContext(raw: unknown): LookupContext | null | string {
+function parseLookupContext(raw: unknown): LookupContext | null | string {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'context must be an object';
   const { pipelineId, stepKeys } = raw as Record<string, unknown>;
@@ -132,7 +132,7 @@ export function lookupWarnings(plugin: {
  * cdk-synth): the pipeline's `toolchain.release`. Undefined when absent; a
  * string error when malformed.
  */
-export function parseReleasePin(raw: unknown): string | undefined | { error: string } {
+function parseReleasePin(raw: unknown): string | undefined | { error: string } {
   if (raw === undefined || raw === null || raw === '') return undefined;
   if (typeof raw !== 'string' || !TOOLCHAIN_RELEASE_VERSION_PATTERN.test(raw.trim())) {
     return { error: 'releasePin must be a toolchain release version (MAJOR.MINOR.PATCH, e.g. 1.4.2)' };
@@ -146,7 +146,7 @@ export function isPinnedFilter(filter: PluginFilter): boolean {
 }
 
 /** The warning an exact pin to a version automatic tidying deactivated resolves with. */
-export function tidyDeactivatedWarning(plugin: { name: string; version: string; tidyDeactivatedAt?: Date | string | null }): LookupWarning {
+function tidyDeactivatedWarning(plugin: { name: string; version: string; tidyDeactivatedAt?: Date | string | null }): LookupWarning {
   const since = plugin.tidyDeactivatedAt ? ` on ${new Date(plugin.tidyDeactivatedAt).toISOString().slice(0, 10)}` : '';
   return {
     code: 'PLUGIN_TIDY_DEACTIVATED',
@@ -190,19 +190,10 @@ const LOOKUP_REFUSAL_REASONS: Record<string, string> = {
  * signature, or a tier / yank / advisory / policy / install refusal. The
  * PluginLookupRefusalSpike alert watches the signature and tier reasons.
  */
-export function recordLookupRefusal(reason: string): void {
+function recordLookupRefusal(reason: string): void {
   incCounter('plugin_lookup_refusals_total', { reason: LOOKUP_REFUSAL_REASONS[reason] ?? reason });
 }
 
-/**
- * Register the read routes.
- *
- * Expects auth + orgId + tenant scope (the shared `/plugins` chain) from the
- * parent mount. `plugins:read` is attached PER ROUTE here rather than at the
- * mount: the mount's gates are prefix layers that also run for every request
- * falling through to the later write mounts, which must not require `:read`.
- * apiCalls is metered + checked by the '/plugins' prefix mount (app-routes.ts).
- */
 // Shared single-plugin lookup. `/lookup` POST takes the filter from the
 // body; `/find` GET reads it from query string. Same `PluginFilterSchema`
 // whitelist as the listing endpoint so callers can't smuggle internal
@@ -216,7 +207,7 @@ export function recordLookupRefusal(reason: string): void {
 //   - `publisher`: ONLY that publisher's listing, through an install.
 // A listed version answers with its `public/*` imageRepository, verified
 // with its signed tier annotation.
-export const respondWithSinglePlugin = async (
+const respondWithSinglePlugin = async (
   filter: PluginFilter,
   parentOrgId: string | undefined, res: Response, orgId: string,
   ctx: RequestContext,
@@ -457,6 +448,15 @@ export function lookupFromBody(body: unknown, parentOrgId: string | undefined, r
   return respondWithSinglePlugin(parsed.data as PluginFilter, parentOrgId, res, orgId, ctx, { setCacheHeader: false, resolved: true, context: lookupContext, ...(pin ? { releasePin: pin } : {}) });
 }
 
+/**
+ * Register the read routes.
+ *
+ * Expects auth + orgId + tenant scope (the shared `/plugins` chain) from the
+ * parent mount. `plugins:read` is attached PER ROUTE here rather than at the
+ * mount: the mount's gates are prefix layers that also run for every request
+ * falling through to the later write mounts, which must not require `:read`.
+ * apiCalls is metered + checked by the '/plugins' prefix mount (app-routes.ts).
+ */
 export function createReadPluginRoutes(): Router {
   const router: Router = Router();
 

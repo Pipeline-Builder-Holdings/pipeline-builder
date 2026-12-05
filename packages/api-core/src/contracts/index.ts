@@ -58,7 +58,6 @@ export { BILLING_INTERNAL, INCIDENT_KEY_PATTERN } from './billing.js';
 export {
   MESSAGE_INTERNAL,
   NOTIFY_CONTENT_MAX,
-  NOTIFY_SUBJECT_MAX,
   notifyBodyErrorCode,
   type NotifyBody,
   type NotifyBodyErrorCode,

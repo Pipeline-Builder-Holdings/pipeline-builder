@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import api from '@/lib/api';
 import { useFetch } from '@/hooks/useFetch';
 import { formatError } from '@/lib/constants';
@@ -53,9 +53,7 @@ export function CatalogDetailsStep({ file, edits, onEditsChange, disabled = fals
       testId="catalog-details-step"
     >
       {inspecting && (
-        <div className="flex items-center gap-2 text-sm text-fg-muted">
-          <LoadingSpinner size="sm" /> Reading package…
-        </div>
+        <InlineLoading>Reading package…</InlineLoading>
       )}
 
       {inspectError && (

@@ -414,7 +414,8 @@ describe('claims', () => {
     expect(await mod.linkClaimedSubmissions({ ...input, claimantEmailHash: null })).toBe(0);
     subs.list.mockResolvedValueOnce([{ id: 's1', emailHash: 'hash-owner' }, { id: 's2', emailHash: 'hash-owner' }, { id: 's3', emailHash: 'someone-else' }]);
     subs.transition.mockResolvedValueOnce({ id: 's1' }).mockResolvedValueOnce(null);
-    expect(await mod.linkClaimedSubmissions(input)).toBe(2);
+    // Only the transition that won counts (s2 changed meanwhile).
+    expect(await mod.linkClaimedSubmissions(input)).toBe(1);
     expect(recordSubmission).toHaveBeenCalledTimes(1);
     expect(notify.notifySubmissionClaimed).toHaveBeenCalledWith({ userId: 'u1', orgId: 'o1', listing: 'community/my-linter' });
     subs.list.mockRejectedValueOnce(new Error('db down'));

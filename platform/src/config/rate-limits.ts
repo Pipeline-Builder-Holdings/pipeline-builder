@@ -68,5 +68,3 @@ export const AUTH_RATE_LIMITS = {
    *  lookup, so tighter than the general limiter. */
   domainVerify: { windowMs: MINUTE_MS, max: 10 },
 } as const;
-
-export type AuthRateLimitName = keyof typeof AUTH_RATE_LIMITS;

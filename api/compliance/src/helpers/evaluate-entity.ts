@@ -22,7 +22,7 @@ import { asNonBlockingVulnRules, rulesReadStepFacts, withPipelineStepFacts } fro
 import { withPluginImageFacts } from './plugin-image-attributes.js';
 import { evaluateRules, type ActiveExemption, type EvaluableRule, type RuleValidationResult } from '../engine/rule-engine.js';
 
-export interface EvaluateEntityInput<R extends EvaluableRule> {
+interface EvaluateEntityInput<R extends EvaluableRule> {
   target: RuleTarget;
   rules: readonly R[];
   attributes: Record<string, unknown>;
@@ -35,7 +35,7 @@ export interface EvaluateEntityInput<R extends EvaluableRule> {
   deferredFields?: readonly string[];
 }
 
-export interface EvaluatedEntity {
+interface EvaluatedEntity {
   result: RuleValidationResult;
   /** What the rules saw: the input plus its derived fields. */
   attributes: Record<string, unknown>;

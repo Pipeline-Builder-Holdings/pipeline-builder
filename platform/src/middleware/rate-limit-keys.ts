@@ -105,7 +105,7 @@ const verifiedClaimsCache = new WeakMap<express.Request, TokenClaims | null>();
  * mint a fresh bucket per request (random `organizationId`) or claim
  * `tier: 'unlimited'`.
  */
-export function verifiedAccessClaims(req: express.Request): TokenClaims | null {
+function verifiedAccessClaims(req: express.Request): TokenClaims | null {
   const cached = verifiedClaimsCache.get(req);
   if (cached !== undefined) return cached;
   let claims: TokenClaims | null = null;

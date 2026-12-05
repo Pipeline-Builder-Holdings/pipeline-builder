@@ -179,13 +179,16 @@ export const ResetQuotaSchema = z.object({
 /** The `groupBy` values `GET /quotas/:orgId/usage` accepts. */
 export const USAGE_GROUP_BY = ['principal', 'route', 'pipeline', 'day', 'feature', 'model'] as const;
 
+/** `?format=` for the downloadable usage reports: JSON (default) or a CSV attachment. */
+const ReportFormatSchema = z.enum(['json', 'csv']).default('json');
+
 /** GET /quotas/:orgId/usage  query string. `from`/`to` default to the current period. */
 export const UsageQuerySchema = z.object({
   type: z.enum(VALID_QUOTA_TYPES).optional(),
   from: z.string().datetime({ offset: true }).optional(),
   to: z.string().datetime({ offset: true }).optional(),
   groupBy: z.enum(USAGE_GROUP_BY).default('principal'),
-  format: z.enum(['json', 'csv']).default('json'),
+  format: ReportFormatSchema,
 });
 
 /**
@@ -202,7 +205,7 @@ export const AiUsageQuerySchema = z.object({
   tz: z.string().optional(),
   timezone: z.string().optional(),
   weekStart: z.string().optional(),
-  format: z.enum(['json', 'csv']).default('json'),
+  format: ReportFormatSchema,
 });
 
 /**

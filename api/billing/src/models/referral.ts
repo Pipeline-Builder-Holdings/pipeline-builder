@@ -12,7 +12,7 @@ const REFERRAL_STATUSES = ['pending', 'qualified'] as const;
 export type ReferralStatus = (typeof REFERRAL_STATUSES)[number];
 
 /**
- * A two-sided referral (phase 2c). Created when a NEW org subscribes with another
+ * A two-sided referral. Created when a NEW org subscribes with another
  * org's referral code (= the referrer's org id): the referee is credited
  * immediately, and the referrer is credited only once the referee QUALIFIES (first
  * paid invoice) — which defeats fake-referral farming. Both grants flow through the

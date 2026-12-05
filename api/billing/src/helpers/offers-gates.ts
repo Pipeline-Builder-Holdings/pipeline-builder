@@ -21,9 +21,10 @@ import type { SuppressionReason } from '../models/offer.js';
  * flips in and out of the holdout is in neither group", and a holdout that
  * moves measures nothing.
  *
- * Env-tunable because it is a measurement-power decision, not a correctness
- * one: a small install needs a larger fraction to see a difference, and a large
- * one can afford less forgone revenue for the same confidence.
+ * Env-tunable (`OFFERS_HOLDOUT_PERCENT`) because it is a measurement-power
+ * decision, not a correctness one: a small install needs a larger fraction to
+ * see a difference, and a large one can afford less forgone revenue for the
+ * same confidence.
  */
 export const DEFAULT_HOLDOUT_PERCENT = 10;
 
@@ -37,10 +38,11 @@ export const DEFAULT_HOLDOUT_PERCENT = 10;
  * so declining would earn a faster next offer than ignoring, rewarding the
  * account that engaged with the thing it asked not to receive. From send both
  * are 45, and the decline backoff applies on top, in the direction intended.
+ * Env-tunable as `OFFERS_QUIET_PERIOD_DAYS`.
  */
 export const DEFAULT_QUIET_PERIOD_DAYS = 45;
 
-/** How long an offer stands. MUST be shorter than the quiet period (see below). */
+/** How long an offer stands (`OFFERS_EXPIRY_DAYS`). MUST be shorter than the quiet period (see below). */
 export const DEFAULT_OFFER_EXPIRY_DAYS = 30;
 
 /**
@@ -48,9 +50,22 @@ export const DEFAULT_OFFER_EXPIRY_DAYS = 30;
  *
  * The decline backoff. It only works because the window is measured
  * from send: added to a resolution-measured window it would compound with the
- * early-resolution bug and punish declining twice.
+ * early-resolution bug and punish declining twice. Env-tunable as
+ * `OFFERS_DECLINE_BACKOFF_DAYS`.
  */
-const DEFAULT_DECLINE_BACKOFF_DAYS = 90;
+export const DEFAULT_DECLINE_BACKOFF_DAYS = 90;
+
+/**
+ * What an unwanted offer costs, in cents, for the expected-value check
+ * (`OFFERS_ANNOYANCE_COST_CENTS`).
+ *
+ * A PRICE on the annoyance rather than a checklist, and deliberately not small:
+ * the unsubscribe rate is "the only metric here that measures whether the
+ * account experienced this as useful or as spam, and the one that cannot be
+ * fixed later by tuning a threshold." Setting this near zero turns the EV check
+ * into a rubber stamp, which is the failure mode worth guarding against.
+ */
+export const DEFAULT_ANNOYANCE_COST_CENTS = 2_000;
 
 /**
  * Whether `expiryDays` is a legal configuration against `quietDays`.

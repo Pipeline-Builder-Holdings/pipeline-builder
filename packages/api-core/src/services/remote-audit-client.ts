@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'crypto';
 import { auditAuthBlock, currentAuditContext } from './audit-context.js';
-import { auditSpoolKey, createEnvRedisAuditSpool, type AuditSpool, type AuditSpoolEntry } from './audit-spool.js';
+import { auditSpoolKey, createEnvRedisAuditSpool, type AuditSpool, type AuditSpoolEntry, type ClosableAuditSpool } from './audit-spool.js';
 import { createSafeClient, type RequestOptions } from './http-client.js';
 import { apiCoreConfig } from '../config.js';
 import { setAuthzDenialAuditor, type AuthzDenialInfo } from '../middleware/permission-gates.js';
@@ -429,6 +429,14 @@ export function wireAuthzDenialAuditor(serviceName: string, getClient: () => Rem
 interface AuditBinding {
   serviceName: string;
   client: RemoteAuditClient | null;
+  /** The env-Redis spool the lazily-built client runs on — owned by the binding. */
+  spool?: ClosableAuditSpool;
+}
+
+/** Stop the bound client's drain timer and release the spool connection it owns. */
+function closeAuditBinding(): void {
+  auditBinding?.client?.close();
+  void auditBinding?.spool?.close();
 }
 
 let auditBinding: AuditBinding | null = null;
@@ -442,16 +450,16 @@ let auditBinding: AuditBinding | null = null;
  * RemoteAuditClient wired to the durable env-Redis spool (null → no spool).
  * Lazy on purpose — building it at boot would force the spool's Redis connection
  * wherever the service module is merely imported. Rebinding closes the previous
- * client's spool-drain timer.
+ * client's spool-drain timer and its spool's Redis connection.
  */
 export function bindAuditService(serviceName: string, client?: RemoteAuditClient): void {
-  auditBinding?.client?.close();
+  closeAuditBinding();
   auditBinding = { serviceName, client: client ?? null };
 }
 
 /** Drop the binding (tests only — returns the process to the unbound state). */
 export function unbindAuditService(): void {
-  auditBinding?.client?.close();
+  closeAuditBinding();
   auditBinding = null;
 }
 
@@ -459,9 +467,10 @@ function boundAudit(): AuditBinding & { client: RemoteAuditClient } {
   if (!auditBinding) {
     throw new Error('audit not initialised: call wireServiceSecurity(serviceName) at boot before recordAudit()');
   }
-  auditBinding.client ??= createRemoteAuditClient({
-    spool: createEnvRedisAuditSpool({ key: auditSpoolKey(auditBinding.serviceName) }) ?? undefined,
-  });
+  if (!auditBinding.client) {
+    auditBinding.spool = createEnvRedisAuditSpool({ key: auditSpoolKey(auditBinding.serviceName) }) ?? undefined;
+    auditBinding.client = createRemoteAuditClient({ spool: auditBinding.spool });
+  }
   return auditBinding as AuditBinding & { client: RemoteAuditClient };
 }
 

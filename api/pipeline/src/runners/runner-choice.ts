@@ -37,7 +37,6 @@ export interface RunnerChoiceContext {
   pipelineLast: { runnerId: string; region: string | null } | null;
   /** The org's default: its explicit one, else its only eligible connector; null when neither. */
   defaultId: string | null;
-  defaultExplicit: boolean;
   /** The explicit default names a runner outside the eligible set (its owner stopped sharing it with teams). */
   defaultOutside: { runnerId: string; label: string } | null;
   /** The runner of the caller's most recent deploy request in the org. */
@@ -87,12 +86,22 @@ export function chooseByPrecedence(judged: readonly JudgedRunner[], ctx: RunnerC
   return { pick: null, defaultSkipped };
 }
 
+/**
+ * The org's default connector: its explicit one, else — with exactly one
+ * eligible connector — that one, implicitly (no row).
+ */
+export async function orgDefaultRunner(deps: RunnerDeps, orgId: string, eligible: readonly EligibleRunner[]): Promise<{ defaultRunnerId: string | null; defaultExplicit: boolean }> {
+  const explicit = await deps.store.getRunnerDefault(orgId);
+  if (explicit) return { defaultRunnerId: explicit.runnerId, defaultExplicit: true };
+  return { defaultRunnerId: eligible.length === 1 ? eligible[0]!.runner.id : null, defaultExplicit: false };
+}
+
 /** Load the order's context for org `orgId` (and its pipeline `pipelineId`, when it exists), given its eligible runners. */
 export async function loadChoiceContext(
   deps: RunnerDeps, q: { orgId: string; userId: string; pipelineId?: string }, eligible: readonly EligibleRunner[],
 ): Promise<RunnerChoiceContext> {
-  const [explicit, lastUsedId, lastDeploy] = await Promise.all([
-    deps.store.getRunnerDefault(q.orgId),
+  const [dflt, lastUsedId, lastDeploy] = await Promise.all([
+    orgDefaultRunner(deps, q.orgId, eligible),
     deps.store.lastDeployRunnerOf(q.orgId, q.userId),
     q.pipelineId ? deps.store.latestDeploy(q.orgId, q.pipelineId) : Promise.resolve(null),
   ]);
@@ -101,15 +110,14 @@ export async function loadChoiceContext(
     pipelineLast = { runnerId: lastDeploy.runnerId, region: (await deps.store.getDeploy(lastDeploy.id))?.region ?? null };
   }
   let defaultOutside: RunnerChoiceContext['defaultOutside'] = null;
-  if (explicit && !eligible.some((e) => e.runner.id === explicit.runnerId)) {
-    const row = await deps.store.getRunner(explicit.runnerId);
+  const defaultId = dflt.defaultRunnerId;
+  if (dflt.defaultExplicit && defaultId && !eligible.some((e) => e.runner.id === defaultId)) {
+    const row = await deps.store.getRunner(defaultId);
     if (row && row.status === 'active') defaultOutside = { runnerId: row.id, label: row.label };
   }
-  const implicit = !explicit && eligible.length === 1 ? eligible[0]!.runner.id : null;
   return {
     pipelineLast,
-    defaultId: explicit?.runnerId ?? implicit,
-    defaultExplicit: !!explicit,
+    defaultId,
     defaultOutside,
     lastUsedId,
   };

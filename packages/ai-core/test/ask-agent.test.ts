@@ -6,16 +6,15 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 // Mock the AI SDK so no model is actually called — capture the messages the agent
 // builds and assert the retrieved context is injected.
 
-const generateText = jest.fn(async (_args: unknown) => ({ text: 'grounded answer' }));
 let streamParts: Array<Record<string, unknown>> = [];
 const streamText = jest.fn((_args: unknown) => ({
   fullStream: (async function* () { for (const p of streamParts) yield p; })(),
 }));
 
-jest.unstable_mockModule('ai', () => ({ generateText, streamText }));
+jest.unstable_mockModule('ai', () => ({ streamText }));
 
 const { buildGroundingIndex } = await import('../src/grounding.js');
-const { answerHowTo, streamHowTo, buildGroundingContext } = await import('../src/ask-agent.js');
+const { streamHowTo, buildGroundingContext } = await import('../src/ask-agent.js');
 
 const fakeModel = { provider: 'test', modelId: 'test' } as never;
 
@@ -37,18 +36,17 @@ describe('buildGroundingContext', () => {
   });
 });
 
-describe('answerHowTo', () => {
+describe('streamHowTo grounding', () => {
   beforeEach(() => { jest.clearAllMocks(); });
 
   it('injects retrieved docs into the system message and returns sources', async () => {
     const index = buildGroundingIndex(docs);
-    const res = await answerHowTo({ model: fakeModel, query: 'how do I wire alertmanager for incidents', index });
+    const res = streamHowTo({ model: fakeModel, query: 'how do I wire alertmanager for incidents', index });
 
-    expect(res.text).toBe('grounded answer');
     // grounded on the alertmanager chunk
     expect(res.sources[0].id).toBe('deployment.md#alertmanager');
 
-    const args = generateText.mock.calls[0][0] as { messages: Array<{ role: string; content: string; providerOptions?: Record<string, unknown> }> };
+    const args = streamText.mock.calls[0][0] as { messages: Array<{ role: string; content: string; providerOptions?: Record<string, unknown> }> };
     const [staticSystem, context] = args.messages.filter((m) => m.role === 'system');
     // The STATIC instructions come first and are marked cacheable; the per-query
     // retrieved context is a separate system message after the cache breakpoint.
@@ -62,13 +60,13 @@ describe('answerHowTo', () => {
 
   it('threads prior history between the system grounding and the new question', async () => {
     const index = buildGroundingIndex(docs);
-    await answerHowTo({
+    streamHowTo({
       model: fakeModel,
       query: 'and for stripe?',
       index,
       history: [{ role: 'user', content: 'earlier question' }, { role: 'assistant', content: 'earlier answer' }],
     });
-    const args = generateText.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> };
+    const args = streamText.mock.calls[0][0] as { messages: Array<{ role: string; content: string }> };
     expect(args.messages.map((m) => m.role)).toEqual(['system', 'system', 'user', 'assistant', 'user']);
   });
 });
@@ -121,10 +119,10 @@ describe('call settings + stream edges', () => {
 
   it('passes temperature and retries through only when given', async () => {
     const index = buildGroundingIndex(docs);
-    await answerHowTo({ model: fakeModel, query: 'stripe', index, temperature: 0.2, maxRetries: 1, maxOutputTokens: 100 });
-    expect(generateText.mock.calls[0][0]).toMatchObject({ temperature: 0.2, maxRetries: 1, maxOutputTokens: 100 });
-    await answerHowTo({ model: fakeModel, query: 'stripe', index });
-    expect(generateText.mock.calls[1][0]).not.toHaveProperty('temperature');
+    streamHowTo({ model: fakeModel, query: 'stripe', index, temperature: 0.2, maxRetries: 1, maxOutputTokens: 100 });
+    expect(streamText.mock.calls[0][0]).toMatchObject({ temperature: 0.2, maxRetries: 1, maxOutputTokens: 100 });
+    streamHowTo({ model: fakeModel, query: 'stripe', index });
+    expect(streamText.mock.calls[1][0]).not.toHaveProperty('temperature');
   });
 
   it('ignores an empty delta and a finish without usage; wraps a non-Error failure', async () => {

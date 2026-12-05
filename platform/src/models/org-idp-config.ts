@@ -200,7 +200,7 @@ export interface OrgIdpConfigData {
 export type OrgIdpConfigDocument = HydratedDocument<OrgIdpConfigData>;
 
 const orgIdpConfigSchema = new Schema<OrgIdpConfigData>( {
-  organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+  organizationId: { type: Schema.Types.ObjectId, required: true },
   protocol: {
     type: String,
     enum: [...IDP_PROTOCOLS],

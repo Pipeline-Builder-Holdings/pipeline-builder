@@ -28,12 +28,10 @@ import {
   createLogger,
   errorMessage,
   getServiceAuthHeader,
-  InternalHttpClient,
   PLATFORM_INTERNAL,
-  serviceEndpoint,
   SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
-import { REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
+import { internalClient, REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
 
 const logger = createLogger('report-posture');
 
@@ -77,11 +75,6 @@ export interface PostureSnapshot {
   unavailable?: string[];
 }
 
-function client(service: 'compliance' | 'platform'): InternalHttpClient {
-  const { host, port } = serviceEndpoint(service);
-  return new InternalHttpClient({ host, port });
-}
-
 const auth = (orgId: string) => ({
   Authorization: getServiceAuthHeader({ serviceName: 'reporting', orgId, role: 'member' }),
 });
@@ -102,7 +95,7 @@ const num = (v: unknown): number => {
  */
 async function readCompliance(orgId: string): Promise<CompliancePosture | null> {
   try {
-    const res = await callInternal(client('compliance'), COMPLIANCE_INTERNAL.posture, {
+    const res = await callInternal(internalClient('compliance'), COMPLIANCE_INTERNAL.posture, {
       options: { headers: auth(orgId), timeout: REPORTING_HTTP_TIMEOUT_MS },
     });
     // A non-2xx, or a reply with no data, is "unavailable" — never an empty
@@ -119,7 +112,7 @@ async function readCompliance(orgId: string): Promise<CompliancePosture | null> 
 /** Read the access half from platform, or null. */
 async function readAccess(orgId: string, from: string, to: string): Promise<AccessPosture | null> {
   try {
-    const res = await callInternal(client('platform'), PLATFORM_INTERNAL.reportAccessPosture, {
+    const res = await callInternal(internalClient('platform'), PLATFORM_INTERNAL.reportAccessPosture, {
       params: { orgId },
       query: { from, to },
       options: { headers: auth(SYSTEM_ORG_ID), timeout: REPORTING_HTTP_TIMEOUT_MS },

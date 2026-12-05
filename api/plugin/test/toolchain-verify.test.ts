@@ -34,7 +34,6 @@ describe('verifyToolchainCandidate', () => {
     ['NEW_FINDINGS', { halves: [half({ scan: { findings: [f({ id: 'CVE-NEW', severity: 'high' })], waivedKeys: new Set(), refusal: null } })] }],
     ['SPEC_CHANGED', { halves: [half({ spec: { before: 'a', after: 'b' } })] }],
     ['FIX_NOT_REPRODUCIBLE', { halves: [half({ fixMethods: ['rebuild', 'overlay'] })] }],
-    ['FIX_NOT_REPRODUCIBLE', { halves: [half({ fixMethods: ['ask_agent'] })] }],
     ['TOOL_VERSION_CHANGED', { halves: [half({ labels: { ...LABELS, [TOOLCHAIN_IMAGE_LABELS.pipelineManager]: '6.3.2' } })] }],
     ['TOOL_VERSION_CHANGED', { halves: [half({ labels: null })] }],
     ['TOOL_VERSION_CHANGED', { dockerfileToolchain: { ...TC, node: '26.14.0' } }],

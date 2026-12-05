@@ -37,7 +37,6 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
     findOneAndUpdate: (...a: unknown[]) => ({ lean: () => mockOrgClaim(...a) }),
     updateOne: (...a: unknown[]) => mockOrgRelease(...a),
   },
-  PURGE_CLAIM_STALE_MS: 30 * 60 * 1000,
 }));
 jest.unstable_mockModule('../src/services/org-cascade-service.js', () => ({
   cascadeDeleteOrg: (...a: unknown[]) => mockCascade(...a),

@@ -25,6 +25,15 @@ describe('AskBodySchema history', () => {
   });
 });
 
+describe('AskBodySchema model selection', () => {
+  it('bounds provider, model and apiKey so an oversized value is a 400, not a provider call', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'k'.repeat(200) }).success).toBe(true);
+    expect(AskBodySchema.safeParse({ query: 'q', provider: 'p'.repeat(65) }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', model: 'm'.repeat(257) }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', apiKey: 'k'.repeat(1001) }).success).toBe(false);
+  });
+});
+
 describe('AskFeedbackSchema', () => {
   it('requires a rating for an answer, not for a search miss', () => {
     expect(AskFeedbackSchema.safeParse({ kind: 'answer' }).success).toBe(false);

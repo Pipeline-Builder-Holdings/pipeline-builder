@@ -4,6 +4,7 @@
 import { describe, it, expect } from '@jest/globals';
 import { redactDetails, redactString } from '../src/lib/redact';
 import { at } from './helpers/at';
+import { SENSITIVE_KEY_PATTERN } from '@pipeline-builder/api-core/sensitive-keys';
 
 describe('redactDetails', () => {
   it('redacts the account id in an ARN string value', () => {
@@ -35,6 +36,14 @@ describe('redactDetails', () => {
     expect(out.secret).toBe('[REDACTED]');
     expect(out.account).toBe('[REDACTED]');
     expect(out.accountId).toBe('[REDACTED]');
+  });
+
+  it('masks every key the services\' loggers mask (one denylist, not a copy)', () => {
+    const serverMasked = ['dbPassword', 'passwd', 'x-api-key', 'private_key', 'requestBody', 'systemPrompt', 'headers', 'credentials', 'set-cookie', 'mongodbUri', 'auth_header'];
+    for (const key of serverMasked) {
+      expect(SENSITIVE_KEY_PATTERN.test(key)).toBe(true);
+      expect(redactDetails({ [key]: 'v' })[key]).toBe('[REDACTED]');
+    }
   });
 
   it('recurses into nested objects and arrays', () => {

@@ -88,7 +88,7 @@ export function parseScope(raw: string): RequestedScope | null {
  * image inspection run in the plugin pod). Nobody pushes there with a platform
  * token: the build pushes with its own quarantine credential.
  */
-export const QUARANTINE_SERVICE_PRINCIPAL = 'plugin';
+const QUARANTINE_SERVICE_PRINCIPAL = 'plugin';
 
 /** Per-issuance facts {@link authorizeScope} needs beyond the identity itself. */
 export interface ScopeContext {

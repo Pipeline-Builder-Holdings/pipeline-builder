@@ -3,12 +3,13 @@
 
 import { createHash } from 'crypto';
 import {
-  createLogger, exchangeApiKey, getServiceAuthHeader, hasValidIdentityClaims, isAccessTokenRevoked,
-  isOpaqueApiKey, isServiceTokenDenied, serviceNameOf, verifyBearerToken, SYSTEM_ORG_ID,
+  createLogger, exchangeApiKey, hasValidIdentityClaims, isAccessTokenRevoked,
+  isOpaqueApiKey, isServiceTokenDenied, serviceNameOf, verifyBearerToken,
 } from '@pipeline-builder/api-core';
 import axios from 'axios';
 import { z } from 'zod';
 import { isOrgId } from './namespaces.js';
+import { serviceAuthHeader } from './plugin-client.js';
 import { verifyQuarantineCredential } from './quarantine-credential.js';
 import { config } from '../config/index.js';
 import { tunables } from '../config/tunables.js';
@@ -124,14 +125,14 @@ export function usernameHash(username: string): string {
 const REGISTRY_PUSH_SCOPE = 'registry:push';
 
 /** The only internal service whose token may push plugin images (its own builds). */
-export const PLUGIN_PUSH_SERVICE = 'plugin';
+const PLUGIN_PUSH_SERVICE = 'plugin';
 /**
  * The deploy scripts' identity (the base-image push from
  * `deploy/bin/build-plugin-images.sh` / `push-base-images.sh`). Its private key
  * lives on the operator / CI host, so api-core refuses its tokens everywhere
  * unless a seam opts in — this resolver's Path 1 is the only one that does.
  */
-export const BOOTSTRAP_SERVICE = 'deploy-bootstrap';
+const BOOTSTRAP_SERVICE = 'deploy-bootstrap';
 
 /**
  * The explicit permission a `deploy-bootstrap` token must carry to push base
@@ -139,7 +140,7 @@ export const BOOTSTRAP_SERVICE = 'deploy-bootstrap';
  * signer (`sign_service_jwt` in deploy/bin/common.sh) is handed it by its
  * callers; it never asserts superadmin or admin.
  */
-export const BASE_IMAGE_PUSH_PERMISSION = 'plugins:write';
+const BASE_IMAGE_PUSH_PERMISSION = 'plugins:write';
 
 /**
  * Whether a verified token may PUSH base images into `library/*`: the
@@ -364,7 +365,7 @@ async function resolvePlatformUser(identifier: string, password: string): Promis
         // Identify the relay as a service, so platform's per-IP login limiter
         // doesn't pool every user's attempts under this pod's IP. This service
         // rate-limits by client and username before it gets here.
-        headers: { authorization: getServiceAuthHeader({ serviceName: 'image-registry', orgId: SYSTEM_ORG_ID, role: 'member' }) },
+        headers: { authorization: serviceAuthHeader() },
         // Treat any non-2xx as a failed lookup; we don't want axios to throw
         // an error whose `.message` could interpolate the request body
         // (which contains the user's password).

@@ -18,9 +18,8 @@
  * `withController`. An earlier revision of this helper replaced `withController`
  * with a transparent pass-through, on the theory that the real wrapper "swallows"
  * a thrown error and hides it from the test. That was wrong: `withController` →
- * `handleControllerError` → `errorMap` IS production logic, and ~15 suites assert
- * exactly it (`OIDC_NOT_ENTITLED` → 403, `USER_OWNER_HAS_ORGS` → 400,
- * `SAML_INVALID_STATE` → 403, …). Faking it broke every one of them.
+ * `handleControllerError` IS production logic (a thrown 22P02 → 400, anything
+ * else → 500), and suites assert exactly it.
  *
  * So: the whole module runs for real, which means a suite must hand its handler a
  * `req` that would actually pass the gate — and a suite asserting an error

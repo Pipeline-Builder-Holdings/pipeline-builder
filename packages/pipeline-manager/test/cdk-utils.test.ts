@@ -1,7 +1,6 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import path from 'path';
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 
@@ -19,7 +18,7 @@ const {
   ensureCdkAvailable,
   executeCdkShellCommand,
   getCdkInfo,
-  resolveBoilerplatePath,
+  boilerplateAppArg,
 } = await import('../src/utils/cdk-utils.js');
 
 describe('getCdkInfo', () => {
@@ -96,17 +95,17 @@ describe('ensureCdkAvailable', () => {
   });
 });
 
-describe('resolveBoilerplatePath', () => {
-  it('should resolve boilerplate.js as a sibling of the caller directory parent', () => {
-    const callerDir = '/usr/local/lib/node_modules/@pipeline-builder/pipeline-manager/dist/commands';
-    expect(resolveBoilerplatePath(callerDir))
-      .toBe(path.join(callerDir, '..', 'boilerplate.js'));
+describe('boilerplateAppArg', () => {
+  it('runs dist/boilerplate.js, the sibling of the caller directory', () => {
+    expect(boilerplateAppArg('/abs/pm/dist/commands')).toBe("--app='node '\\''/abs/pm/dist/boilerplate.js'\\'''");
   });
 
-  it('should produce an absolute path when given an absolute caller', () => {
-    const result = resolveBoilerplatePath('/abs/path/dist/commands');
-    expect(path.isAbsolute(result)).toBe(true);
-    expect(result.endsWith('boilerplate.js')).toBe(true);
+  // cdk runs the --app value through a shell, so the install path must be quoted
+  // INSIDE the (itself shell-quoted) app string — a home dir with a space or a
+  // quote otherwise splits `node <path>` into the wrong argv.
+  it('quotes the boilerplate path inside a shell-quoted app command', () => {
+    expect(boilerplateAppArg("/Users/A B/it's/dist/commands"))
+      .toBe('--app=\'node \'\\\'\'/Users/A B/it\'\\\'\'\\\'\\\'\'\'\\\'\'s/dist/boilerplate.js\'\\\'\'\'');
   });
 });
 

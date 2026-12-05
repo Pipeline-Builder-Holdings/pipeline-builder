@@ -170,6 +170,10 @@
         "types": "./lib/types/pipeline-source.d.ts",
         "default": "./lib/types/pipeline-source.js"
       },
+      "./sensitive-keys": {
+        "types": "./lib/types/sensitive-keys.d.ts",
+        "default": "./lib/types/sensitive-keys.js"
+      },
       "./s3": {
         "types": "./lib/services/s3-client.d.ts",
         "default": "./lib/services/s3-client.js"
@@ -227,6 +231,9 @@
       ],
       "pipeline-source": [
         "lib/types/pipeline-source.d.ts"
+      ],
+      "sensitive-keys": [
+        "lib/types/sensitive-keys.d.ts"
       ]
     }
   },
@@ -399,6 +406,10 @@
     "./pipeline-source": {
       "types": "./lib/types/pipeline-source.d.ts",
       "default": "./lib/types/pipeline-source.js"
+    },
+    "./sensitive-keys": {
+      "types": "./lib/types/sensitive-keys.d.ts",
+      "default": "./lib/types/sensitive-keys.js"
     },
     "./testing": {
       "types": "./lib/testing/index.d.ts",

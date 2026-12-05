@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { LISTING_STATES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Archive, Ban, Globe, LayoutList, RotateCcw, ShieldAlert, Stamp } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { pluginPagePath } from '@/lib/public-directory/links';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
@@ -22,7 +22,7 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { isInPublicDirectory, noPublicPageReason, LISTING_STATE_COLORS, LISTING_STATE_LABELS } from '@/lib/ecosystem';
+import { isInPublicDirectory, noPublicPageReason, LISTING_STATE } from '@/lib/ecosystem';
 import type { ListingState, ListingVersionView, ListingView } from '@/types/ecosystem';
 import { EcosystemActionDialog } from './EcosystemActionDialog';
 import { postureVersionLabel } from './FleetVulnerabilityPanel';
@@ -153,7 +153,7 @@ export function ListingStatePanel({ can }: Props) {
       const res = await api.setListingState(l.id, action.state, reason, token);
       toast.success(res.data?.request
         ? `Lifting the suspension of ${l.name} now waits for a second approver`
-        : `${l.name} is now ${LISTING_STATE_LABELS[action.state].toLowerCase()}`);
+        : `${l.name} is now ${LISTING_STATE[action.state].label.toLowerCase()}`);
     } else if (action.kind === 'yank') {
       await api.yankListingVersion(l.id, action.version.version, reason, token);
       toast.success(`Yanked ${l.name} v${action.version.version}`);
@@ -195,7 +195,7 @@ export function ListingStatePanel({ can }: Props) {
             <Select value={state} onChange={(e) => setState(e.target.value as ListingState | '')}>
               <option value="">All states</option>
               {LISTING_STATES.map((s) => (
-                <option key={s} value={s}>{LISTING_STATE_LABELS[s]}</option>
+                <option key={s} value={s}>{LISTING_STATE[s].label}</option>
               ))}
             </Select>
           </FormField>
@@ -229,7 +229,7 @@ export function ListingStatePanel({ can }: Props) {
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-mono font-medium text-fg">{l.publisherHandle}/{l.name}</span>
                     <TrustTierBadge tier={l.publisherTier} compact />
-                    <Badge color={LISTING_STATE_COLORS[l.state]}>{LISTING_STATE_LABELS[l.state]}</Badge>
+                    <SpecBadge spec={LISTING_STATE[l.state]} />
                     {l.pausedAt && <Badge color="yellow">Paused by publisher</Badge>}
                     {/* A moderator deciding a listing's STATE could not see
                         what the directory currently shows for it — this panel

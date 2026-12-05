@@ -37,6 +37,6 @@ export { idpGroupMappingService } from './idp-group-mapping-service.js';
 export type { IdpGroupMappingDto } from './idp-group-mapping-service.js';
 export { assertJitSeatAvailable, provisionJitMembership } from './sso-jit-service.js';
 export type { JitProvisionResult, JitSkipReason } from './sso-jit-service.js';
-export { impersonationService, BREAKGLASS_CAP, BREAKGLASS_WINDOW_DAYS } from './impersonation-service.js';
+export { impersonationService } from './impersonation-service.js';
 export type { FourEyesReason } from './impersonation-service.js';
 export type { CreateImpersonationRequestInput } from './impersonation-service.js';

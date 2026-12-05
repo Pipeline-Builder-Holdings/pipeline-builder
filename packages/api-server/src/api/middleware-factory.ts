@@ -5,7 +5,7 @@ import { requireAuth } from '@pipeline-builder/api-core';
 import type { QuotaType, QuotaService } from '@pipeline-builder/api-core';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { checkQuota } from './check-quota.js';
-import { idempotencyMiddleware } from './idempotency-middleware.js';
+import { extendIdempotencyReservation, idempotencyMiddleware } from './idempotency-middleware.js';
 import { requireOrgId } from './require-org-id.js';
 import { withTenantContext } from './tenant-context.js';
 
@@ -96,6 +96,8 @@ export function extendRequestTimeout(ms: number): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     res.setTimeout(ms);
     req.setTimeout(ms);
+    // A retry inside the longer deadline must still find the request in flight.
+    extendIdempotencyReservation(res, ms);
     next();
   };
 }

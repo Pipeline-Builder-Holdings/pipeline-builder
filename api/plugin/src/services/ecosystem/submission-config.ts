@@ -32,18 +32,12 @@ const logger = createLogger('ecosystem-submission-config');
 // Configuration
 // -----------------------------------------------------------------------------
 
-/** Submissions per rolling 24 h, per verified email and per client IP. */
-export const SUBMISSIONS_PER_DAY = 3;
-/** Dry-run inspections per 24 h per client IP (no email on that path, so the IP is the only key). */
-export const INSPECTS_PER_DAY = 10;
 /** Entries an anonymous package may hold (a tenant upload may hold far more). */
 export const ANONYMOUS_MAX_ENTRIES = 2_000;
 /** Extracted bytes an anonymous package may expand to, as a multiple of `SUBMISSION_MAX_ZIP_BYTES`. */
 export const ANONYMOUS_EXPANSION_FACTOR = 10;
 /** The magic link's lifetime. */
 export const VERIFY_TOKEN_TTL_MS = 30 * 60_000;
-/** An undecided submission (and its quarantine artifacts) lives this long. */
-export const SUBMISSION_TTL_DAYS = 30;
 
 /** Rows per page of the expiry sweep and the email purge. */
 export const SWEEP_BATCH = 500;

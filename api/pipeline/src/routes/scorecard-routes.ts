@@ -78,6 +78,15 @@ const RollupQuerySchema = z.object({
 });
 type RollupQuery = z.infer<typeof RollupQuerySchema>;
 
+/**
+ * The cache key of one viewer's roll-up page. The free-text filters are
+ * URI-encoded so no `:` in them can make two different queries share a key.
+ */
+function rollupKey(orgId: string, q: RollupQuery): string {
+  const text = (v: string | undefined) => encodeURIComponent(v ?? '');
+  return `${orgId}:v:${viewerCacheSegment()}:o:${q.offset}:l:${q.limit}:p:${text(q.project)}:n:${text(q.pipelineName)}`;
+}
+
 /** Grade-history query: N (capped) weekly or monthly windows, bucketed in `tz`. */
 const HistoryQuerySchema = z.object({
   interval: z.enum(SCORECARD_HISTORY_INTERVALS).default('week'),
@@ -120,7 +129,7 @@ function doraRetentionWindow(s: ScorecardSettings, now: number): { maxRangeMs: n
 type ScoringWindow = { from: Date; to: Date; explicit: boolean };
 
 /**
- * `?from&to` (optional; default the trailing 30 days, exactly as before) capped
+ * `?from&to` (optional; default the trailing 30 days) capped
  * at the org's DORA retention width and floored at its horizon, plus a validated
  * `?tz` (the scorecard is one aggregate over the window, so tz only matters to
  * the grade history's window boundaries; it is validated here for parity).
@@ -493,7 +502,6 @@ export function createScorecardRoutes(): Router {
   router.get('/scorecard', requirePermission('reports:read'), requireFeature('advanced_reporting'), withRoute(async ({ req, res, ctx, orgId }) => {
     const query = RollupQuerySchema.safeParse(req.query ?? {});
     if (!query.success) return sendBadRequest(res, issuesOf(query.error), ErrorCode.VALIDATION_ERROR);
-    const { offset, limit, project, pipelineName } = query.data;
 
     const settings = await reportingService.getReportingSettings(orgId, retentionOrgIdFor(req, orgId));
     const window = parseScoringWindow((req.query ?? {}) as Record<string, unknown>, settings);
@@ -503,7 +511,7 @@ export function createScorecardRoutes(): Router {
     // pipeline is its author's), so the viewer is part of the key. An explicit
     // window is too; the default (trailing 30 days) keeps the original key.
     const range = window.explicit ? `:r:${window.from.toISOString()}:${window.to.toISOString()}` : '';
-    const cacheKey = `${orgId}:v:${viewerCacheSegment()}:o:${offset}:l:${limit}:p:${project ?? ''}:n:${pipelineName ?? ''}${range}`;
+    const cacheKey = `${rollupKey(orgId, query.data)}${range}`;
     const rollup = await rollupCache.getOrSet(cacheKey, () => computeRollup(orgId, query.data, ctx.log.bind(ctx), window, settings.incidentWindowHours));
     return sendSuccess(res, 200, { rollup });
   }));
@@ -519,15 +527,13 @@ export function createScorecardRoutes(): Router {
     if (!query.success) return sendBadRequest(res, issuesOf(query.error), ErrorCode.VALIDATION_ERROR);
     const history = parseHistoryQuery(rawQuery);
     if ('error' in history) return sendBadRequest(res, history.error, ErrorCode.VALIDATION_ERROR);
-    const { offset, limit, project, pipelineName } = query.data;
 
     const settings = await reportingService.getReportingSettings(orgId, retentionOrgIdFor(req, orgId));
     const now = new Date();
     const windows = scorecardWindows(now, history.interval, history.periods, {
       tz: history.tz, weekStart: history.weekStart, minFromMs: doraRetentionWindow(settings, now.getTime()).minFromMs,
     });
-    const cacheKey = `${orgId}:v:${viewerCacheSegment()}:o:${offset}:l:${limit}:p:${project ?? ''}:n:${pipelineName ?? ''}`
-      + `:h:${history.interval}:${history.periods}:${history.tz}:${history.weekStart}`;
+    const cacheKey = `${rollupKey(orgId, query.data)}:h:${history.interval}:${history.periods}:${history.tz}:${history.weekStart}`;
     const result = await rollupCache.getOrSet(cacheKey, () => computeOrgHistory(
       orgId, query.data, history, windows, settings.incidentWindowHours, ctx.log.bind(ctx),
     ));

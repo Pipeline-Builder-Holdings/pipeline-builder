@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { attachmentDisposition, createLogger, ErrorCode, fetchOrgDescendants, fetchParentOrgId, MAX_ORG_DEPTH, maskLine, parseReportTimezone, parseWeekStart, RETENTION_MAX_DAYS, sendError, userHasPermission, type WeekStart } from '@pipeline-builder/api-core';
+import { attachmentDisposition, createLogger, ErrorCode, fetchOrgDescendants, fetchParentOrgId, InternalHttpClient, MAX_ORG_DEPTH, maskLine, parseReportTimezone, parseWeekStart, RETENTION_MAX_DAYS, sendError, serviceEndpoint, userHasPermission, type InternalService, type WeekStart } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
 import type { PdfFailure, PdfRefusal } from '../services/report-pdf.js';
@@ -20,6 +20,17 @@ const _descLogger = createLogger('reporting-rollup');
  * budget.
  */
 export const REPORTING_HTTP_TIMEOUT_MS = config.http.timeoutMs;
+
+/**
+ * A client for one peer service at its registry endpoint (`<SERVICE>_SERVICE_HOST` /
+ * `_PORT`). Built per call — it is cheap, and it keeps the endpoint read at call
+ * time — and the ONE way reporting addresses a peer, so the platform, compliance
+ * and pipeline legs cannot drift onto different host/port sources.
+ */
+export function internalClient(service: InternalService): InternalHttpClient {
+  const { host, port } = serviceEndpoint(service);
+  return new InternalHttpClient({ host, port });
+}
 
 /**
  * The base URL user-facing report links are built from.

@@ -23,7 +23,7 @@
  */
 
 import { createLogger, fetchRotaCoverage, onCallInboundConfig } from '@pipeline-builder/api-core';
-import { incCounter, setGauge } from '../observability/metrics.js';
+import { incCounter, resetGauge, setGauge } from '../observability/metrics.js';
 
 const logger = createLogger('oncall-rota');
 
@@ -33,7 +33,10 @@ export async function publishRotaCoverage(): Promise<void> {
 
   if (!coverage.known) {
     // Deliberately NO gauge write. See the module note: a 0 here would be the
-    // most dangerous possible value.
+    // most dangerous possible value. And the LAST value must not linger either —
+    // a series is kept until removed, so a 0 from the last good read would go on
+    // reading as "covered" after the token was revoked. Drop it: absent it is.
+    resetGauge('oncall_schedule_uncovered_seconds');
     incCounter('oncall_rota_reads_total', { outcome: 'unknown' });
     return;
   }

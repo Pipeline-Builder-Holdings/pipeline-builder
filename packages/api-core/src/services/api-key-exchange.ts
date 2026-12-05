@@ -40,6 +40,7 @@ import { apiCoreConfig } from '../config.js';
 import { CLIENT_VERSION_HEADER } from '../middleware/client-version.js';
 import { getServiceAuthHeader } from '../middleware/service-tokens.js';
 import { SYSTEM_ORG_ID } from '../middleware/system-org.js';
+import { PLATFORM_AUTH_BREAKER_CLASS } from '../services/circuit-breaker.js';
 import { InternalHttpClient } from '../services/http-client.js';
 import { serviceIdentity } from '../services/service-keys.js';
 import { hashApiKey } from '../utils/api-key.js';
@@ -117,7 +118,7 @@ function platformClient(): InternalHttpClient {
   return new InternalHttpClient({
     ...serviceEndpoint('platform'),
     timeout: envInt('API_KEY_EXCHANGE_TIMEOUT_MS', 3000, { min: 1 }),
-  });
+  }, { breakerClass: PLATFORM_AUTH_BREAKER_CLASS });
 }
 
 /** The epoch ms at which a token with `ttlSeconds` of life should be refreshed early. */

@@ -109,3 +109,27 @@ describe('bindTestAuditService', () => {
     expect(spy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('spool connection lifecycle', () => {
+  it('closes the lazily-built spool (its Redis connection) when the binding is replaced or dropped', async () => {
+    const close = jest.fn<AnyFn>(async () => undefined);
+    const spool = {
+      enqueue: jest.fn<AnyFn>(),
+      take: jest.fn<AnyFn>(async () => []),
+      ack: jest.fn<AnyFn>(),
+      requeue: jest.fn<AnyFn>(),
+      recover: jest.fn<AnyFn>(async () => 0),
+      heartbeat: jest.fn<AnyFn>(async () => undefined),
+      depth: jest.fn<AnyFn>(async () => 0),
+      close,
+    };
+    createEnvRedisAuditSpool.mockReturnValueOnce(spool as never);
+    mockPost.mockResolvedValue({ statusCode: 201, body: { success: true } });
+    bindAuditService('pipeline');
+    getBoundAuditClient();
+    expect(createEnvRedisAuditSpool).toHaveBeenCalledTimes(1);
+
+    bindAuditService('pipeline');
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});

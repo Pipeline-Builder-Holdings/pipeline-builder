@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 98401d64a0797299ffdf4d30f4ca08dceaee99b99ac8a0d15fad16dbcfe1da10
+// SOURCE-SHA256: 2f03d5569d62514b86cfe060b15785a5c407378106de4ab28225802e26a7977a
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1050,7 +1050,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/compliance/scans",
-              "Trigger a scan of the caller's whole org: { target, dryRun? } (strict body — any other field, e.g. a filter, is a 400)"
+              "Trigger a scan of the caller's whole org: { target, dryRun? } (strict body — any other field, e.g. a filter, is a 400). 201 with a new scan, or 200 with the in-flight scan of the same target and kind"
             ],
             [
               "POST",
@@ -4424,7 +4424,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/compliance/validate/pipeline",
-              "compliance:read (service accounts too)",
+              "service principal",
               "apiCalls",
               "—"
             ],
@@ -4438,7 +4438,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/compliance/validate/plugin",
-              "compliance:read (service accounts too)",
+              "service principal",
               "apiCalls",
               "—"
             ],

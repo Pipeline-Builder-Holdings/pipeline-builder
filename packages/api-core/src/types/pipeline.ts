@@ -38,7 +38,7 @@ export type ComputeType = ValueOf<typeof ComputeType>;
  *
  * `X2_LARGE` is 72 vCPU — thirty-six times SMALL. That ratio is why pipeline
  * execution cannot be charged by wall-clock alone, and why ingesting it
- * (Phase 4) re-derives the tier ladder rather than simply adding to it.
+ * re-derives the tier ladder rather than simply adding to it.
  */
 export const CODEBUILD_COMPUTE_VCPU: Readonly<Record<ComputeType, number>> = {
   SMALL: 2,

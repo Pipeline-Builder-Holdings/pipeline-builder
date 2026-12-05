@@ -259,6 +259,41 @@ describe('executeScan', () => {
     expect(mockLogComplianceCheck).toHaveBeenCalled();
   });
 
+  it('awaits each batch\'s audit write before finishing (side effects are bounded, not fire-and-forget)', async () => {
+    updateReturning = [
+      [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
+      [{ id: 'scan-1' }],
+    ];
+    selectResults = [[{ id: 'p1', name: 'p1' }], []];
+    mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
+    mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [], rulesEvaluated: 1 });
+    let releaseAudit!: () => void;
+    mockLogComplianceCheck.mockImplementationOnce(() => new Promise<void>((r) => { releaseAudit = r; }));
+
+    let done = false;
+    const run = executeScan('scan-1').then(() => { done = true; });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    expect(mockLogComplianceCheck).toHaveBeenCalled();
+    expect(done).toBe(false);
+    releaseAudit();
+    await run;
+    expect(done).toBe(true);
+  });
+
+  it('a failed audit write or notification does not count the entity as blocked', async () => {
+    updateReturning = [
+      [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'manual' }],
+      [{ id: 'scan-1' }],
+    ];
+    selectResults = [[{ id: 'p1', name: 'p1' }], []];
+    mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'rule-1' }]);
+    mockEvaluateRules.mockReturnValue({ blocked: false, violations: [], warnings: [{ ruleName: 'w' }], rulesEvaluated: 1 });
+    mockLogComplianceCheck.mockRejectedValueOnce(new Error('db down'));
+    mockNotifyComplianceWarnings.mockRejectedValueOnce(new Error('smtp down'));
+    await executeScan('scan-1');
+    expect(updateSets).toContainEqual(expect.objectContaining({ warnCount: 1, blockCount: 0 }));
+  });
+
   it('skips audit entries on dry-run', async () => {
     updateReturning = [
       [{ id: 'scan-1', status: 'running', orgId: 'org-1', target: 'plugin', userId: 'u', triggeredBy: 'rule-dry-run' }],

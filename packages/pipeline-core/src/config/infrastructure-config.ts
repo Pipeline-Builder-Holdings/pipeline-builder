@@ -198,7 +198,6 @@ export function loadDockerConfig(): BuildConfig {
  * Load AWS infrastructure configuration from environment variables.
  *
  * Environment variables:
- * - `LOG_GROUP_NAME` — CloudWatch log group (default: `'/pipeline-builder/logs'`)
  * - `CODEBUILD_COMPUTE_TYPE` — CodeBuild compute type (default: `'SMALL'`):
  *   `SMALL`/`MEDIUM`/`LARGE`/`X2_LARGE` or AWS's `BUILD_GENERAL1_*` spelling,
  *   stored as ours. Anything else throws (it used to warn and build on SMALL).
@@ -214,10 +213,6 @@ export function loadAWSConfig(): AWSConfig {
     throw new Error(`CODEBUILD_COMPUTE_TYPE must be SMALL, MEDIUM, LARGE or X2_LARGE (got "${rawComputeType}")`);
   }
   return {
-    logging: {
-      groupName: envStr('LOG_GROUP_NAME', '/pipeline-builder/logs'),
-    },
-
     codeBuild: {
       computeType,
     },

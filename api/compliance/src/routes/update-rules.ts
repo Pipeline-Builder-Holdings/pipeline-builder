@@ -1,12 +1,13 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendEntityNotFound, ErrorCode, audited, getParam, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, sendEntityNotFound, ErrorCode, audited, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { ComplianceRuleUpdateSchema, INVERTED_WINDOW_MESSAGE, isWindowInverted } from './rule-schemas.js';
 import { auditedChanges } from '../helpers/audit-changes.js';
 import { rejectIfInheritedRule } from '../helpers/inherited-rule-guard.js';
+import { uuidParam } from '../helpers/uuid-param.js';
 import { complianceRuleService } from '../services/compliance-rule-service.js';
 
 /** The enforcement-bearing rule fields whose old and new values the update audit records. */
@@ -19,8 +20,8 @@ export function createUpdateRuleRoutes(): Router {
   const router = Router();
 
   router.put('/:id', requirePermission('compliance:write'), audited('compliance.rule.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendBadRequest(res, 'Rule ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
     const validation = validateBody(req, ComplianceRuleUpdateSchema);
     if (!validation.ok) {

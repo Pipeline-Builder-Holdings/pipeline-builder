@@ -27,6 +27,8 @@ import {
   createLogger,
   createScheduler,
   ECOSYSTEM_NOTIFICATION_EVENTS,
+  ECOSYSTEM_NOTIFY_SUBJECT_MAX,
+  ECOSYSTEM_NOTIFY_TEXT_MAX,
   errorMessage,
   nextEcosystemDigestTime,
   parseEcosystemNotifyRequest,
@@ -146,8 +148,15 @@ export async function enqueueEcosystemNotification(
   opts: EnqueueOptions = {},
 ): Promise<EnqueueOutcome> {
   const spec = ECOSYSTEM_NOTIFICATION_EVENTS[event];
+  // Clamped to the relay's limits HERE, for every caller: a notice that names
+  // many pipelines or findings must arrive shortened, never be refused below as
+  // invalid and lost.
   const request: EcosystemNotifyRequest = {
-    event, recipients, subject: headerSafeSubject(content.subject), text: content.text, ...(opts.mandatory ? { mandatory: true } : {}),
+    event,
+    recipients,
+    subject: headerSafeSubject(content.subject).slice(0, ECOSYSTEM_NOTIFY_SUBJECT_MAX),
+    text: content.text.slice(0, ECOSYSTEM_NOTIFY_TEXT_MAX),
+    ...(opts.mandatory ? { mandatory: true } : {}),
   };
   const parsed = parseEcosystemNotifyRequest(request);
   if (typeof parsed === 'string') throw new Error(`Invalid ecosystem notification: ${parsed}`);

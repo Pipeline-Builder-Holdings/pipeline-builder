@@ -277,7 +277,7 @@ export const PLUGIN_REMEDIATION_OUTCOMES = [
 export type PluginRemediationOutcome = typeof PLUGIN_REMEDIATION_OUTCOMES[number];
 
 /** How a finding was cleared. */
-export const REMEDIATION_FIX_METHODS = ['rebuild', 'source_patch', 'overlay', 'ask_agent'] as const;
+export const REMEDIATION_FIX_METHODS = ['rebuild', 'source_patch', 'overlay'] as const;
 export type RemediationFixMethod = typeof REMEDIATION_FIX_METHODS[number];
 
 /** Why a finding is left for the owner (each `remaining` entry carries one). */
@@ -292,7 +292,7 @@ export const REMEDIATION_REMAINING_REASONS = [
   'compiled_binary',
   /** No kept source and no overlay possible for this package type. */
   'no_source',
-  /** No patcher fits the package type or the build layout (and the ask-agent draft did not help). */
+  /** No patcher fits the package type or the build layout. */
   'no_patcher',
   /** The patched build failed the contract check, the smokeTest, or changed user / entrypoint / commands. */
   'patch_broke_plugin',
@@ -341,8 +341,6 @@ export const REMEDIATION_PROPOSE_REASONS = [
   'major_upgrade',
   /** The plugin declares no smokeTest. */
   'no_smoke_test',
-  /** The patch was drafted by the ask agent. */
-  'ask_agent_patch',
 ] as const;
 export type RemediationProposeReason = typeof REMEDIATION_PROPOSE_REASONS[number];
 
@@ -666,7 +664,6 @@ export type PipelineRemediationElection = typeof PIPELINE_REMEDIATION_ELECTIONS[
 export const DEFAULT_PLUGIN_REMEDIATION_MODE: PluginRemediationMode = 'propose';
 export const DEFAULT_ROOT_REMEDIATION_ROLLOUT: PluginRemediationRollout = 'propose';
 export const DEFAULT_TEAM_REMEDIATION_ROLLOUT: TeamRemediationRollout = 'inherit';
-export const DEFAULT_PIPELINE_REMEDIATION_ELECTION: PipelineRemediationElection = 'inherit';
 
 export const isPluginRemediationMode = (v: unknown): v is PluginRemediationMode => isOneOf(PLUGIN_REMEDIATION_MODES, v);
 export const isTeamRemediationRollout = (v: unknown): v is TeamRemediationRollout => isOneOf(TEAM_REMEDIATION_ROLLOUTS, v);
@@ -741,14 +738,13 @@ export function normalizePluginRemediationSettings(row: PluginRemediationSetting
  */
 export function remediationPublishMode(
   orgMode: PluginRemediationMode,
-  facts: { majorUpgrade: boolean; hasSmokeTest: boolean; askAgentPatch: boolean },
+  facts: { majorUpgrade: boolean; hasSmokeTest: boolean },
 ): { mode: PluginRemediationMode; proposeReasons: RemediationProposeReason[] } {
   if (orgMode === 'off') return { mode: 'off', proposeReasons: [] };
   const reasons: RemediationProposeReason[] = [];
   if (orgMode === 'propose') reasons.push('org_mode');
   if (facts.majorUpgrade) reasons.push('major_upgrade');
   if (!facts.hasSmokeTest) reasons.push('no_smoke_test');
-  if (facts.askAgentPatch) reasons.push('ask_agent_patch');
   return { mode: reasons.length === 0 ? 'apply' : 'propose', proposeReasons: reasons };
 }
 

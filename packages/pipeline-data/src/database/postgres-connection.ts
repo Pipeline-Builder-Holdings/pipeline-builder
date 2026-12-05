@@ -440,6 +440,10 @@ export async function closeConnection(): Promise<void> {
   // load time (it has no replica on most deploys).
   const { closeReadConnection } = await import('./read-connection.js');
   await closeReadConnection();
+  // And the public-directory reader pool, for the same reason (open server
+  // connections against pgbouncer's small per-user cap).
+  const { closePublicReader } = await import('./public-reader.js');
+  await closePublicReader();
 }
 
 /**

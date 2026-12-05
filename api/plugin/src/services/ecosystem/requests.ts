@@ -220,8 +220,13 @@ export async function draft(caller: Caller, pluginId: unknown) {
 async function securityAdvisory(advisoryId: unknown, listingId: string | null): Promise<string | null> {
   if (advisoryId === undefined || advisoryId === null || advisoryId === '') return null;
   if (typeof advisoryId !== 'string') throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'securityFixAdvisoryId must be a string');
+  // An advisory is per listing: a NEW listing has none to fix. Without a
+  // listing to match, any advisory id on the instance used to be accepted —
+  // the request jumped to the security lane (and its SLA) on another
+  // publisher's advisory, and the answer told the caller that id existed.
+  if (!listingId) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'A new listing has no advisory to fix; securityFixAdvisoryId applies to versions of a listed plugin.');
   const advisory = await advisoryStore.byId(advisoryId);
-  if (!advisory || (listingId && advisory.listingId !== listingId) || advisory.state === 'withdrawn') {
+  if (!advisory || advisory.listingId !== listingId || advisory.state === 'withdrawn') {
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'securityFixAdvisoryId does not name an advisory on this listing');
   }
   return advisory.id;
@@ -552,11 +557,30 @@ async function submitRequest(caller: Caller, body: Record<string, unknown>, reme
   return { request: requestView(decided ?? stored, publisher, listing?.name ?? null), autoApproved: decided !== null };
 }
 
+/**
+ * Whether the publisher itself submitted `r` — the only requests it may withdraw.
+ *
+ * Its OWN publisher id is not enough: the platform files requests against a
+ * publisher too — the private advisory drafts a CVE rescan, a security review
+ * report or a moderator opens on its listings, and the system org's two-person
+ * `moderation` actions. Withdrawing those let a publisher discard a security
+ * advisory about its own plugin before it was ever published. A tenant kind,
+ * from the publisher's own org, and (for an advisory) a draft it wrote.
+ */
+function submittedByPublisher(r: Req, publisher: Publisher): boolean {
+  if (!(TENANT_REQUEST_KINDS as readonly string[]).includes(r.kind)) return false;
+  if (!r.submittedOrgId || !publisher.ownerOrgId || r.submittedOrgId.toLowerCase() !== publisher.ownerOrgId.toLowerCase()) return false;
+  return r.kind !== 'advisory' || (r.payload as { source?: unknown } | null)?.source === 'publisher';
+}
+
 /** POST /plugins/publish-requests/:id/withdraw — the submitting publisher takes back an open request. */
 export async function withdraw(caller: Caller, id: string) {
   const publisher = await ownPublisher(caller);
   const r = await requests.byId(id);
   if (!r || r.publisherId !== publisher.id) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Request not found');
+  if (!submittedByPublisher(r, publisher)) {
+    throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, 'This request was opened by the platform; only the system org can decide it.');
+  }
   const permission = submitPermission(r.kind);
   if (!can(caller, permission)) throw new EcosystemError(ErrorCode.INSUFFICIENT_PERMISSIONS, `Withdrawing ${r.kind} requests needs ${permission}.`);
   if (!OPEN_STATUSES.includes(r.status)) throw new EcosystemError(ErrorCode.CONFLICT, `This request is ${r.status}.`);

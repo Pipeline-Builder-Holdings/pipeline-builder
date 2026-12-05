@@ -56,7 +56,7 @@ describe('public image collection', () => {
     expect(text).toContain('pipeline_step_manifests');
     expect(text).toContain('pipeline_plugin_resolution');
     expect(text).toContain('plugin_vuln_exposure');
-    expect((db.execute.calls[0] as { queryChunks: unknown[] }).queryChunks).toContainEqual(new Date(now.getTime() - gc.PUBLIC_IMAGE_GC_DAYS * DAY));
+    expect((db.execute.calls[0] as { queryChunks: unknown[] }).queryChunks).toContainEqual(new Date(now.getTime() - 180 * DAY));
   });
 
   it('leaves a digest a tag still resolves to (409) uncollected, and keeps going', async () => {

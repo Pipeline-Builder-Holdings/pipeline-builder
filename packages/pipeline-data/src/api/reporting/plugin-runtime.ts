@@ -28,9 +28,9 @@ import { runWithTenantContext, withTenantTx } from '../../database/tenancy.js';
 import { drizzleRows } from '../crud-service.js';
 
 /** Window for the ecosystem aggregate (`plugin_stats.success_rate_30d`). */
-export const PLUGIN_RUNTIME_AGGREGATE_DAYS = 30;
+const PLUGIN_RUNTIME_AGGREGATE_DAYS = 30;
 /** Window for review "verified use": a successful run in the last 90 days. */
-export const PLUGIN_VERIFIED_USE_DAYS = 90;
+const PLUGIN_VERIFIED_USE_DAYS = 90;
 
 /** The terminal-ACTION, plugin-attributed predicate every runtime read shares (alias `e`). */
 const pluginRuns = sql`e.event_type = 'ACTION' AND e.plugin_name IS NOT NULL

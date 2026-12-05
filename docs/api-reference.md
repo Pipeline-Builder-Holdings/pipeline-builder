@@ -302,7 +302,7 @@ The three answering routes take one body: `{ query (1–6000 chars), provider?, 
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/compliance/scans` | Trigger a scan of the caller's whole org: `{ target, dryRun? }` (strict body — any other field, e.g. a `filter`, is a 400) |
+| `POST` | `/compliance/scans` | Trigger a scan of the caller's whole org: `{ target, dryRun? }` (strict body — any other field, e.g. a `filter`, is a 400). 201 with a new scan, or 200 with the in-flight scan of the same target and kind |
 | `POST` | `/compliance/exemptions` | Request an exemption |
 | `POST` | `/compliance/exemptions/bulk` | Bulk-create up to 500 exemptions in one call |
 | `PUT` | `/compliance/exemptions/:id/review` | Approve/reject an exemption (requester cannot self-approve) |
@@ -893,9 +893,9 @@ Every route of the Pipeline, Plugin and Ask Agent services, generated from the r
 | `POST` | `/compliance/subscriptions/preview/impact` | `compliance:read` | `apiCalls` | — |
 | `GET` | `/compliance/templates` | `compliance:read` | `apiCalls` | — |
 | `POST` | `/compliance/templates/apply` | `compliance:write` | `apiCalls` | `compliance.template.apply` |
-| `POST` | `/compliance/validate/pipeline` | `compliance:read` (service accounts too) | `apiCalls` | — |
+| `POST` | `/compliance/validate/pipeline` | service principal | `apiCalls` | — |
 | `POST` | `/compliance/validate/pipeline/dry-run` | `compliance:read` (service accounts too) | `apiCalls` | — |
-| `POST` | `/compliance/validate/plugin` | `compliance:read` (service accounts too) | `apiCalls` | — |
+| `POST` | `/compliance/validate/plugin` | service principal | `apiCalls` | — |
 | `POST` | `/compliance/validate/plugin/dry-run` | `compliance:read` (service accounts too) | `apiCalls` | — |
 
 ### Quota Service — every route

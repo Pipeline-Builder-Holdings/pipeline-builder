@@ -8,7 +8,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Select } from '@/components/ui/Select';
 import { useToast } from '@/components/ui/Toast';
@@ -78,7 +78,7 @@ export function PluginTidySettings({ orgId, canEdit, readOnly }: { orgId: string
   });
 
   if (read.error && !view) return <RetryError message={formatError(read.error, 'Could not load the tidying settings')} onRetry={read.refetch} />;
-  if (!view?.report || !draft) return <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+  if (!view?.report || !draft) return <InlineLoading className="py-4 text-sm text-fg-muted" />;
 
   const editable = canEdit && view.canEdit && !readOnly;
   const days = Number.isInteger(draft.staleAfterDays) ? draft.staleAfterDays : 0;

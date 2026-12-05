@@ -6,7 +6,7 @@ import { History } from 'lucide-react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { DataTable, type Column } from '@/components/ui/DataTable';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
@@ -44,7 +44,7 @@ export function ToolchainHistoryPanel({ platformDefault, canWrite, onChanged }: 
   if (!history) {
     return read.error
       ? <RetryError message={formatError(read.error, 'Could not load the history')} onRetry={read.refetch} />
-      : <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+      : <InlineLoading className="py-4 text-sm text-fg-muted" />;
   }
   const previous = previousDefault(history, platformDefault);
 

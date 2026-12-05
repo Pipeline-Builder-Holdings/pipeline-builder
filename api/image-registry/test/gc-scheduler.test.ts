@@ -55,8 +55,9 @@ jest.unstable_mockModule('../src/services/registry-gc.js', () => ({
 }));
 const incCounter = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { incCounter }));
+const invalidateStorageCache = jest.fn();
 jest.unstable_mockModule('../src/services/storage-usage.js', () => ({
-  invalidateStorageCache: jest.fn(),
+  invalidateStorageCache,
   computeStorageUsage: jest.fn(async () => ({ bytes: 0, incomplete: false })),
 }));
 
@@ -64,7 +65,10 @@ const {
   startGcScheduler, stopGcScheduler, startQuarantineGcScheduler, stopQuarantineGcScheduler, sweepOnceForTests,
 } = await import('../src/services/gc-scheduler.js');
 
-const ENV_KEYS = ['REGISTRY_GC_ENABLED', 'REGISTRY_GC_LOCK_TTL_MS', 'REGISTRY_QUARANTINE_GC_INTERVAL_MS'] as const;
+const ENV_KEYS = [
+  'REGISTRY_GC_ENABLED', 'REGISTRY_GC_LOCK_TTL_MS', 'REGISTRY_GC_STARTUP_DELAY_MS', 'REGISTRY_QUARANTINE_GC_INTERVAL_MS',
+  'REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS', 'REGISTRY_QUARANTINE_GC_LOCK_TTL_MS',
+] as const;
 const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -180,6 +184,18 @@ describe('startQuarantineGcScheduler', () => {
     expect(runQuarantineGc).toHaveBeenCalledTimes(1);
   });
 
+  it('has its own startup delay and lock TTL, not the opt-in org GC\'s', () => {
+    process.env.REGISTRY_GC_STARTUP_DELAY_MS = '1';
+    process.env.REGISTRY_GC_LOCK_TTL_MS = '2000';
+    process.env.REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS = '4321';
+    process.env.REGISTRY_QUARANTINE_GC_LOCK_TTL_MS = '98765';
+    startQuarantineGcScheduler();
+    const opts = createScheduler.mock.calls[0][0];
+    expect(opts.startupDelayMs).toBe(4321);
+    expect(opts.lock?.ttlMs).toBe(98_765);
+    stopQuarantineGcScheduler();
+  });
+
   it('hands a failed sweep to the scheduler, so no success is stamped and SchedulerJobStale can fire', async () => {
     // createScheduler catches and logs a throwing run; swallowing it HERE made
     // every failed sweep look like a success.
@@ -218,6 +234,17 @@ describe('startQuarantineGcScheduler', () => {
 
 // The org sweep's failures must reach the scheduler (SchedulerJobStale) and a
 // counter (RegistryGcFailing) — a registry that is down must not look swept.
+describe('org sweep storage invalidation', () => {
+  it('leaves invalidation to the per-namespace GC (which does it only when it deleted something)', async () => {
+    // A blanket invalidation of every org kicked off a concurrent re-measure of
+    // the whole registry after every sweep, deletions or not.
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-b/y']);
+    await sweepOnceForTests(30);
+    expect(runRegistryGc).toHaveBeenCalledTimes(2);
+    expect(invalidateStorageCache).not.toHaveBeenCalled();
+  });
+});
+
 describe('org sweep failure visibility', () => {
   it('throws, and counts, when the catalog cannot be listed', async () => {
     listRepositoriesUnderPrefix.mockRejectedValueOnce(new Error('registry down'));

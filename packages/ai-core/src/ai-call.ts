@@ -184,16 +184,19 @@ export function asPromptDataBlock(label: string, value: unknown, maxChars = 8_00
 
 /**
  * True for a failure worth trying ANOTHER provider for: the provider is overloaded or
- * down (5xx, 529), it timed out, or the connection failed. Not a 4xx — a bad request
- * fails the same way everywhere, and a 401/429 is about this provider's key.
+ * down (5xx, 529), or the connection failed. Not a 4xx — a bad request fails the same
+ * way everywhere, and a 401/429 is about this provider's key. Not a `TimeoutError`
+ * either: that is the WHOLE call's budget ({@link aiCallSignal}) running out, and
+ * since each attempt builds its own signal, failing over would hand the next provider
+ * a fresh full budget after the caller has already given up.
  */
 export function isRetryableAIError(error: unknown): boolean {
   // Duck-typed on the SDK's `APICallError` fields rather than `instanceof`: the
   // check must hold across duplicated `ai` copies and under test doubles of it.
   const e = error as { name?: unknown; code?: unknown; statusCode?: unknown; isRetryable?: unknown; cause?: { name?: unknown } } | null;
+  if (e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError') return false;
   if (typeof e?.statusCode === 'number') return e.statusCode >= 500;
   if (e?.name === 'AI_APICallError' && typeof e.isRetryable === 'boolean') return e.isRetryable;
-  if (e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError') return true;
   return typeof e?.code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET'].includes(e.code);
 }
 

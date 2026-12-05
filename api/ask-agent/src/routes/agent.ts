@@ -40,7 +40,7 @@ import { addTokens, NO_TOKENS, recordAi, recordAiTokens, type TurnTokens } from 
 import { getDocsIndex } from '../services/docs-index.js';
 import { complianceClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
 import { sendAskFailure } from '../services/model-window.js';
-import { ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
+import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
 
@@ -49,7 +49,7 @@ const logger = createLogger('ask-agent');
  * every `ask.agent.turn` audit row, so a shift in what the agent does can be traced
  * to the prompt that produced it.
  */
-export const AGENT_PROMPT_VERSION = 'ask-agent@2';
+const AGENT_PROMPT_VERSION = 'ask-agent@2';
 
 const AGENT_SYSTEM = [
   'You are the Pipeline Builder "Ask" assistant. You help users understand and use the platform.',
@@ -353,8 +353,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
             system: cachedSystemPrompt(AGENT_SYSTEM),
             messages: [...(history ?? []), { role: 'user', content: query }],
             tools,
-            stopWhen: stepCountIs(6),
-            // Per-step output cap: with the 6-step bound this caps what the
+            stopWhen: stepCountIs(ASK_MAX_AGENT_STEPS),
+            // Per-step output cap: with the step bound this caps what the
             // turn's OWN aiCalls slot can cost. The generating tools draw their
             // own slots on top, capped separately by `generations` above.
             ...aiCallSettings({ selection: sel, signal: abortSignal, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
@@ -375,20 +375,22 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 sse.send({ type: 'tool-call', data: { toolName: part.toolName } });
                 break;
               case 'tool-result':
-                if (part.toolName.startsWith('propose_')) {
-                  proposalKinds.push((part.output as { kind?: string })?.kind ?? part.toolName.replace('propose_', ''));
-                }
                 // Surface grounded sources (how-to) and reviewable drafts (propose_*) to
                 // the UI; list_pipelines feeds the model but needs no client event.
                 if (part.toolName === 'answer_how_to') {
                   const sources = (part.output as { sources?: unknown })?.sources;
                   if (sources) sse.send({ type: 'sources', data: sources });
                 } else if (part.toolName.startsWith('propose_')) {
+                  const output = part.output as { kind?: string; error?: unknown } | undefined;
+                  proposalKinds.push(output?.kind ?? part.toolName.replace('propose_', ''));
                   // Every propose_* tool returns a reviewable draft (pipeline/plugin/template).
                   // Its single-use draft id rides the EVENT, not the tool output, so
                   // the model never sees it; the console sends it back with the
-                  // draft's outcome (POST /ask-agent/draft-outcome).
-                  const draftId = await issueAiDraftId({ orgId, userId, feature: 'agent' });
+                  // draft's outcome (POST /ask-agent/draft-outcome). A DECLINED
+                  // proposal (`error` set) is no draft, so it gets no id: nothing
+                  // could be accepted or discarded, and an id would let an outcome
+                  // be counted for a draft that never existed.
+                  const draftId = output?.error === undefined ? await issueAiDraftId({ orgId, userId, feature: 'agent' }) : undefined;
                   sse.send({ type: 'proposal', data: part.output, ...(draftId ? { draftId } : {}) });
                 }
                 break;

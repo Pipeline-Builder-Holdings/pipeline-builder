@@ -685,6 +685,9 @@ setPublicSurface(apiCore, {
   './pipeline-runners': entry('lib/types/pipeline-runners'),
   './pipeline-naming': entry('lib/types/pipeline-naming'),
   './pipeline-source': entry('lib/types/pipeline-source'),
+  // The sensitive-KEY denylist, so the audit UI's client-side redaction masks
+  // the keys the services' loggers mask instead of a hand-synced copy.
+  './sensitive-keys': entry('lib/types/sensitive-keys'),
   './testing': entry('lib/testing/index'),
   './s3': entry('lib/services/s3-client'),
   // The env readers (envInt/envBool/envStr) as a LEAF: utils/env.ts has no
@@ -713,6 +716,7 @@ apiCore.package.addField('typesVersions', {
     'pipeline-runners': ['lib/types/pipeline-runners.d.ts'],
     'pipeline-naming': ['lib/types/pipeline-naming.d.ts'],
     'pipeline-source': ['lib/types/pipeline-source.d.ts'],
+    'sensitive-keys': ['lib/types/sensitive-keys.d.ts'],
   },
 });
 // Test helpers are workspace-only: `pnpm deploy --prod` (every service image)
@@ -1415,6 +1419,7 @@ if (frontend.jest) {
     '^@pipeline-builder/api-core/pipeline-runners$': '<rootDir>/../packages/api-core/src/types/pipeline-runners.ts',
     '^@pipeline-builder/api-core/pipeline-naming$': '<rootDir>/../packages/api-core/src/types/pipeline-naming.ts',
     '^@pipeline-builder/api-core/pipeline-source$': '<rootDir>/../packages/api-core/src/types/pipeline-source.ts',
+    '^@pipeline-builder/api-core/sensitive-keys$': '<rootDir>/../packages/api-core/src/types/sensitive-keys.ts',
     // plugin-scan.ts is the one mapped subpath with RELATIVE imports — its two
     // dependency-free leaves, written with the `.js` extension the compiled lib
     // needs. Mapped to source, those specifiers name files that do not exist

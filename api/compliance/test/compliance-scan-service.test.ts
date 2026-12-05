@@ -27,6 +27,7 @@ const tx = {
   select: jest.fn(() => makeChain(() => Promise.resolve(shift(selectResults)))),
   insert: jest.fn(() => makeChain(() => Promise.resolve(shift(returningResults)))),
   update: jest.fn(() => makeChain(() => Promise.resolve(shift(returningResults)))),
+  execute: jest.fn(async () => []),
 };
 
 const withTenantTx = jest.fn((cb: (t: typeof tx) => Promise<unknown>) => cb(tx));
@@ -61,6 +62,7 @@ describe('ComplianceScanService', () => {
     tx.select.mockClear();
     tx.insert.mockClear();
     tx.update.mockClear();
+    tx.execute.mockClear();
     withTenantTx.mockClear();
     buildComplianceScanConditions.mockClear();
   });
@@ -103,7 +105,8 @@ describe('ComplianceScanService', () => {
   describe('create', () => {
     it('records the caller org and marks the scan pending/manual (no partial-scan filter)', async () => {
       returningResults = [[{ id: 's-new', status: 'pending', triggeredBy: 'manual' }]];
-      const scan = await complianceScanService.create('org-1', 'u1', 'plugin', false);
+      const { scan, created } = await complianceScanService.create('org-1', 'u1', 'plugin', false);
+      expect(created).toBe(true);
       const values = (tx.insert.mock.results[0].value as { values: jest.Mock }).values;
       const inserted = values.mock.calls[0][0] as Record<string, unknown>;
       expect(inserted.orgId).toBe('org-1');
@@ -119,6 +122,16 @@ describe('ComplianceScanService', () => {
       const values = (tx.insert.mock.results[0].value as { values: jest.Mock }).values;
       const inserted = values.mock.calls[0][0] as Record<string, unknown>;
       expect(inserted.triggeredBy).toBe('rule-dry-run');
+    });
+
+    it('hands back an in-flight scan of the same target instead of queuing a duplicate', async () => {
+      selectResults = [[{ id: 's-running', status: 'running', triggeredBy: 'manual' }]];
+      const { scan, created } = await complianceScanService.create('org-1', 'u1', 'plugin', false);
+      expect(created).toBe(false);
+      expect(scan).toMatchObject({ id: 's-running' });
+      expect(tx.insert).not.toHaveBeenCalled();
+      // The check + insert run under the per-(org, target) advisory lock.
+      expect(tx.execute).toHaveBeenCalledTimes(1);
     });
   });
 

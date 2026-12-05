@@ -16,6 +16,7 @@ jest.unstable_mockModule('pg', () => ({
   Pool: class {
     constructor(cfg: Record<string, unknown>) { poolConfigs.push(cfg); }
     async end() { ended.push(1); }
+    on() { return this; }
   },
 }));
 jest.unstable_mockModule('drizzle-orm/node-postgres', () => ({ drizzle: jest.fn(() => ({ __db: true })) }));

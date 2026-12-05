@@ -1,18 +1,19 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendEntityNotFound, ErrorCode, audited, getParam, requirePermission, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendEntityNotFound, audited, requirePermission, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { rejectIfInheritedRule } from '../helpers/inherited-rule-guard.js';
+import { uuidParam } from '../helpers/uuid-param.js';
 import { complianceRuleService } from '../services/compliance-rule-service.js';
 
 export function createDeleteRuleRoutes(): Router {
   const router = Router();
 
   router.delete('/:id', requirePermission('compliance:write'), audited('compliance.rule.delete'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendBadRequest(res, 'Rule ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
     const deleted = await complianceRuleService.delete(id, orgId, userId);
     if (!deleted) {

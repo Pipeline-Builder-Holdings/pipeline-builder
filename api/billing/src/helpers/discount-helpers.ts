@@ -420,17 +420,23 @@ export async function applyDiscountToOrg(
 
   let redeemed = false;
   let committed: SubscriptionDocument | null = null;
+  let realizeSeed: string | undefined;
+  let realizedRef: { kind: string; ref: string } | undefined;
   try {
-    // Realize at the provider FIRST — the call is idempotency-keyed on
-    // (org, discount), so two concurrent same-org redemptions dedupe at the
-    // provider and never double-charge the customer balance.
-    const ref = await realizeUsageCredit(subscription, cents, creditIdemSeed(orgId, discount._id));
+    // Realize at the provider FIRST, keyed per ATTEMPT (org, discount, nonce):
+    // an attempt whose commit does not land reverses its own credit below, and
+    // a key shared across attempts would let the provider REPLAY a reversed
+    // credit into a later attempt's commit (a ledger credit with no balance
+    // behind it).
+    realizeSeed = `${creditIdemSeed(orgId, discount._id)}:${randomUUID()}`;
+    realizedRef = await realizeUsageCredit(subscription, cents, realizeSeed);
+    const ref = realizedRef;
 
     // Commit the local credit ATOMICALLY, guarded on "this org hasn't already
-    // redeemed this discount" (M1). Two concurrent same-org redemptions can't both
+    // redeemed this discount". Two concurrent same-org redemptions can't both
     // bank it — the loser trips the guard → ALREADY_REDEEMED — and, being one
     // `findOneAndUpdate` rather than a full-doc `save()`, it also can't clobber a
-    // concurrent add-on / credit write (M2). A recurring discount sets its standing
+    // concurrent add-on / credit write. A recurring discount sets its standing
     // rule in the same atomic update.
     const update: Record<string, unknown> = {
       $push: { creditLedger: creditLedgerEntry({ discountId: discount._id, cents, fulfillmentRef: ref, campaign: discount.campaign }) },
@@ -453,6 +459,14 @@ export async function applyDiscountToOrg(
       {
         '_id': subscription._id,
         'creditLedger.discountId': { $ne: discount._id },
+        // An EXCLUSIVE campaign's one-code-per-account rule, re-checked in the
+        // commit itself: `campaignCheck` read it from memory, and a `credit`
+        // code takes no apply claim, so two concurrent redemptions of sibling
+        // codes both passed it. Promotion rows (`promo:` ids) share the campaign
+        // field but are not codes, so they do not count.
+        ...(campaign?.exclusive
+          ? { creditLedger: { $not: { $elemMatch: { campaign: campaign._id, discountId: { $not: /^promo:/ } } } } }
+          : {}),
         // Still ours: a claim only lapses after APPLY_CLAIM_TTL_MS, and one taken
         // over by another apply means the state checked above may have moved.
         ...(claimToken ? { [`${APPLY_CLAIM_PATH}.token`]: claimToken } : {}),
@@ -461,8 +475,9 @@ export async function applyDiscountToOrg(
       { new: true },
     );
     if (!committed) {
-      // A concurrent redemption already banked this discount — release our
-      // reservation (the provider credit, if any, was deduped by the idem key).
+      // A concurrent redemption already banked this discount (or a sibling code
+      // of an exclusive campaign) — release our reservation; the finally block
+      // reverses this attempt's provider credit.
       await settleFailure();
       return { ok: false, status: 409, error: 'This discount has already been redeemed', code: 'ALREADY_REDEEMED' };
     }
@@ -476,8 +491,11 @@ export async function applyDiscountToOrg(
     if (!redeemed) await settleFailure();
     throw error;
   } finally {
-    // Every path that did not commit gives the claim back (the commit cleared it).
+    // Every path that did not commit gives the claim back (the commit cleared it)
+    // and takes back the provider credit it posted, so the customer balance never
+    // holds a credit the ledger does not.
     if (!redeemed) await releaseClaim();
+    if (!redeemed && realizedRef && realizeSeed) await reverseUsageCredit(subscription, cents, realizeSeed);
     // Bookkeeping for a redemption that DID commit, outside the rollback scope:
     // the event write is a Mongo write of its own and used to sit inside the
     // `try`, so a failure there rolled the reservation back while the ledger
@@ -546,7 +564,14 @@ async function releaseReservation(discountId: string): Promise<void> {
   await Discount.findOneAndUpdate(
     { _id: discountId, timesRedeemed: { $gt: 0 } },
     { $inc: { timesRedeemed: -1 } },
-  ).catch(() => undefined);
+  ).catch((error: unknown) => {
+    // Best-effort (the caller is unwinding a failure it must surface), but never
+    // silent: an unreleased reservation burns one of a limited code's redemptions.
+    incCounter('billing_discount_reservation_release_failed_total', {});
+    logger.warn('Could not release a discount redemption reservation; the code stays one redemption short', {
+      discountId, error: errorMessage(error),
+    });
+  });
 }
 
 /** Post the credit to the provider (idempotency-keyed customer-balance credit,
@@ -565,12 +590,33 @@ async function realizeUsageCredit(subscription: SubscriptionDocument, cents: num
 }
 
 /**
+ * Take back an attempt's provider credit whose local commit never landed.
+ * Keyed off the attempt's own seed, so a retried reversal is deduped. Fail-soft
+ * (the caller is already answering a failure) but counted: a failed reversal
+ * leaves a customer-balance credit with no ledger row behind it.
+ */
+async function reverseUsageCredit(subscription: SubscriptionDocument, cents: number, idemSeed: string): Promise<void> {
+  const provider = getPaymentProvider();
+  if (!provider.debitUsageCredit || !subscription.externalCustomerId) {
+    incCounter('billing_credit_reversal_failed_total', {});
+    logger.error('Cannot reverse an unledgered provider credit: the provider has no debit', { orgId: subscription.orgId, cents });
+    return;
+  }
+  await provider.debitUsageCredit(subscription.externalCustomerId, cents, `discount-apply-reverse-${idemSeed}`).catch((error: unknown) => {
+    incCounter('billing_credit_reversal_failed_total', {});
+    logger.error('Could not reverse an unledgered provider credit; the customer balance holds a credit the ledger does not', {
+      orgId: subscription.orgId, cents, error: errorMessage(error),
+    });
+  });
+}
+
+/**
  * Grant a usage credit of `cents`: post it to the provider (customer balance,
  * when supported + an external customer exists), then bank it on the
  * subscription mirror + ledger with ONE guarded atomic write, and emit
  * `credit_applied`. The passed `subscription` is not mutated, so a caller's own
  * `save()` persists only its lifecycle fields and a concurrent redemption's
- * `$push` to the same ledger can't be clobbered (M2). The guard makes the grant
+ * `$push` to the same ledger can't be clobbered. The guard makes the grant
  * idempotent per period (dedupeKey) / per discount, so a redelivered webhook
  * can't double-grant. `idemSeed` dedupes the provider grant.
  */
@@ -629,7 +675,7 @@ export async function reconcileDiscountsOnInvoice(subscription: SubscriptionDocu
 
   // 1. Draw down the mirror from the Stripe customer balance (negative = credit
   //    left). Persisted ATOMICALLY (not in-memory + the caller's full save) so the
-  //    payment webhook can't clobber a concurrent redemption's credit write (M2).
+  //    payment webhook can't clobber a concurrent redemption's credit write.
   //    Ordered per INVOICE (not by the subscription's lifecycle watermark): an
   //    invoice older than the last one mirrored is skipped, so a late-delivered or
   //    retried invoice can't roll the balance back, while one that arrives after an

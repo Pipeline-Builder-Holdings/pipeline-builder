@@ -6,7 +6,7 @@
  * "send test notification" path behind POST /alert-destinations/:id/test.
  *
  * The contract:
- *  - looks the destination up ORG-SCOPED (findById(id, orgId)); a missing /
+ *  - looks the destination up ORG-SCOPED (findById(orgId, id)); a missing /
  *    wrong-org row throws DestinationNotFoundError (→ 404 in the controller);
  *  - resolves the channel via getNotificationChannel and delivers through the
  *    SAME guarded channel-send path the real relay uses, with a test payload;
@@ -24,7 +24,7 @@ import { mockConfig } from './helpers/config-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { AlertNotification } from '../src/services/notification-channels.js';
 
-// findById(id, orgId) → select().from().where().limit(1) → resolves rows[]
+// findById(orgId, id) → select().from().where().limit(1) → resolves rows[]
 const mockLimit = jest.fn<() => Promise<unknown[]>>(async () => []);
 const mockWhere = jest.fn(() => ({ limit: mockLimit }));
 const mockFrom = jest.fn(() => ({ where: mockWhere }));

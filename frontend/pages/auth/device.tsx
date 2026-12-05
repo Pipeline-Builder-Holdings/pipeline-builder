@@ -137,7 +137,7 @@ export default function DeviceApprovalPage() {
   if (!authReady) {
     return shell(
       <div className="text-center" role="status" aria-live="polite">
-        <LoadingSpinner size="md" className="mx-auto mb-3" />
+        <LoadingSpinner size="md" className="mx-auto mb-3" label={null} />
         <p className="font-bold">Checking your session…</p>
       </div>,
     );

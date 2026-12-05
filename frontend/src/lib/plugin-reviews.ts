@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Labels, limits and error copy for plugin reviews. */
-import type { BadgeColor } from '@/components/ui/Badge';
+import type { BadgeSpec } from '@/components/ui/Badge';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import type {
@@ -37,21 +37,11 @@ export const HOLD_REASON_LABELS: Record<ReviewHoldReason, string> = {
 };
 
 /** Every review status: its words and badge colour, in one place. */
-const REVIEW_STATUS = {
+export const REVIEW_STATUS: Record<ReviewStatus, BadgeSpec> = {
   published: { label: 'Published', color: 'green' },
   held: { label: 'Awaiting moderation', color: 'yellow' },
   removed: { label: 'Removed', color: 'red' },
-} as const satisfies Record<ReviewStatus, { label: string; color: BadgeColor }>;
-
-const reviewStatusEntries = Object.entries(REVIEW_STATUS) as Array<[ReviewStatus, (typeof REVIEW_STATUS)[ReviewStatus]]>;
-
-export const REVIEW_STATUS_LABELS = Object.fromEntries(
-  reviewStatusEntries.map(([status, meta]) => [status, meta.label]),
-) as Record<ReviewStatus, string>;
-
-export const REVIEW_STATUS_COLORS = Object.fromEntries(
-  reviewStatusEntries.map(([status, meta]) => [status, meta.color]),
-) as Record<ReviewStatus, BadgeColor>;
+};
 
 /** "4 stars" / "1 star". */
 export function starsLabel(n: number): string {

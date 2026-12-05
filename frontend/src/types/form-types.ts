@@ -186,7 +186,7 @@ export interface FormBuilderState {
   // Role
   /** IAM role configuration for the pipeline's CodeBuild project. */
   role: {
-    type: 'none' | 'roleArn' | 'roleName' | 'codeBuildDefault' | 'oidc';
+    type: 'none' | 'roleArn' | 'roleName' | 'oidc';
     roleArn: string;
     roleName: string;
     mutable: boolean;

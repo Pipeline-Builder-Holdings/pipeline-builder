@@ -75,6 +75,8 @@ async function sqsClient(region: string): Promise<SqsClientLike> {
 const forwardedByOrg = new BoundedMap<string, number>(CACHE_MAX_ENTRIES);
 const lastEventAtByOrg = new BoundedMap<string, string>(CACHE_MAX_ENTRIES);
 let lastHealthAt = 0;
+/** Ingest-health posts in flight at once during a tick. */
+const HEALTH_POST_CONCURRENCY = 8;
 let lastRedriveAt = 0;
 // Throttles and the poison-message ceiling come from config.ts
 // (EVENT_HEALTH_INTERVAL_MS, EVENT_DLQ_REDRIVE_INTERVAL_MS, EVENT_DLQ_REDRIVE_MAX_AGE_SEC).
@@ -198,19 +200,28 @@ export async function reportHealthAndRedrive(baseUrl: string, mainQueueArn: stri
     // Snapshot the keys first so we don't mutate the map while iterating.
     const orgKeys = new Set([...forwardedByOrg.keys(), ...lastEventAtByOrg.keys()]);
     if (orgKeys.size === 0) orgKeys.add(''); // nothing forwarded yet → still report depth
-    for (const key of orgKeys) {
-      const forwarded = forwardedByOrg.get(key) ?? 0;
-      const lastEventAt = lastEventAtByOrg.get(key);
-      const ok = await postIngestHealth(baseUrl, {
-        ...(key ? { orgId: key } : {}),
-        forwarded,
-        dropped: depth,
-        lastEventAt,
-      }, requestId);
-      // Reset the forwarded counter ONLY on a confirmed 2xx — a failed/dropped POST
-      // keeps the count so the next tick re-reports it instead of losing it.
-      if (ok) forwardedByOrg.set(key, 0);
-    }
+    // Bounded fan-out: one post per org, a few at a time, so a forwarder that has
+    // seen many orgs does not spend the invocation's budget on serial posts.
+    const keys = [...orgKeys];
+    let next = 0;
+    const postNext = async (): Promise<void> => {
+      while (next < keys.length) {
+        const key = keys[next++];
+        const forwarded = forwardedByOrg.get(key) ?? 0;
+        const lastEventAt = lastEventAtByOrg.get(key);
+        const ok = await postIngestHealth(baseUrl, {
+          ...(key ? { orgId: key } : {}),
+          forwarded,
+          dropped: depth,
+          lastEventAt,
+        }, requestId);
+        // Subtract what was REPORTED, only on a confirmed 2xx: a failed/dropped
+        // POST keeps the count for the next tick, and events forwarded while the
+        // POST was in flight are not lost.
+        if (ok) forwardedByOrg.set(key, (forwardedByOrg.get(key) ?? 0) - forwarded);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(HEALTH_POST_CONCURRENCY, keys.length) }, postNext));
 
     if (q && depth > 0 && now - lastRedriveAt >= redriveIntervalMs) {
       // Poison-message ceiling: never redrive a DLQ whose oldest message has aged

@@ -17,6 +17,7 @@ import {
   requirePermission,
   sendBadRequest,
   sendSuccess,
+  SYSTEM_ORG_ID,
   userHasPermission,
   validateBody,
   validateQuery,
@@ -291,11 +292,16 @@ export function createUsageRoutes(svc: QuotaService = defaultQuotaService): Rout
       forgetNoticeSettings(orgId);
       ctx.log('COMPLETED', 'Updated quota notice settings', { orgId });
 
+      // A tenant's billing contact acts on its own account; a system admin
+      // (admitted cross-tenant by `authorizeOrg`) acts FROM the system org — the
+      // same attribution the limit update records, so the trail does not read as
+      // the tenant changing its own webhook, consent or AI budget.
+      const crossTenant = normalizeOrgId(req.user?.organizationId) !== normalizeOrgId(orgId);
       recordAudit({
         action: 'quota.notice_settings.update',
         actorId: actorId({ userId }),
-        // A tenant's billing contact acting on its own account.
-        orgId,
+        orgId: crossTenant ? SYSTEM_ORG_ID : orgId,
+        affectedOrgId: orgId,
         details: {
           ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
           // Recorded because it is a CONSENT change: "when did this account turn

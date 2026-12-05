@@ -751,6 +751,12 @@ describe('PluginService', () => {
       expect(service.clearQuotaSnapshot).not.toHaveBeenCalled();
     });
 
+    it('re-checks the freeze inside the soft-delete transaction (a publish request that froze it after the pre-check wins)', async () => {
+      const hook = (entity: unknown) => (service as any).onDeleteInTx(entity, {}, { userId: 'u-1', orgId: 'org-1', operation: 'delete' });
+      await expect(hook({ ...row, frozenAt: new Date() })).rejects.toMatchObject({ statusCode: 409, code: 'PLUGIN_VERSION_FROZEN' });
+      await expect(hook(row)).resolves.toBeUndefined();
+    });
+
     it('never deletes a version a pending publish request references, even with force', async () => {
       blockers('frozen', 0);
       await expect(service.deleteVersion(row, 'org-1', 'u-1', { force: true }))

@@ -36,7 +36,7 @@ export function mountRoutes(app: Express, { quotaService }: AskRouteDeps): void 
   // (`requireAskAccess`) and `requireFeature('ai_generation')`.
   // rateLimitByOrg caps LLM spend per tenant (keyed on the verified org, service
   // principals exempt) and must run after auth. Reuses the existing ai_generation
-  // entitlement for v1.
+  // entitlement.
   //
   // `apiCallsQuota` meters each 2xx and arms an apiCalls check that runs right
   // after requireAuth (docs/quotas.md): an Ask costs ONE apiCall on top of the

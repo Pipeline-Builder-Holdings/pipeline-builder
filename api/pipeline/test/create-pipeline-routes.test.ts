@@ -457,8 +457,8 @@ describe('POST /pipelines (create)', () => {
   });
 
   it('reports the deploy attribution and structure the config produces', async () => {
-    // These used to reach a synth log only, so "your deploy was attributed to a
-    // stage you never named" surfaced after the reports were already wrong.
+    // Surfaced at write time, so "your deploy was attributed to a stage you
+    // never named" is known before the reports are wrong.
     const res = mockRes();
     await handler(mockReq(), res);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({

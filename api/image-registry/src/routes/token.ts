@@ -5,6 +5,7 @@ import { ANONYMOUS_ACTOR_ID, apiKeyPrefixOf, sendError, ErrorCode, createLogger,
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { config } from '../config/index.js';
+import { tunables } from '../config/tunables.js';
 import { resolveIdentity, usernameHash, type Identity } from '../services/auth-resolver.js';
 import type { RegistryScope } from '../services/scope.js';
 import { checkTokenRateLimit } from '../services/token-rate-limiter.js';
@@ -18,7 +19,8 @@ const logger = createLogger('token-route');
  * JWT `access` claim — sent on every registry request — and in the audit row,
  * so an unbounded list would mint oversized tokens and trail entries.
  */
-export const MAX_SCOPES_PER_TOKEN_REQUEST = 32;
+/** Override via `REGISTRY_TOKEN_MAX_SCOPES`. */
+const MAX_SCOPES_PER_TOKEN_REQUEST = tunables.tokenMaxScopesPerRequest;
 
 /** The raw `scope` query as a list — it can be a string, an array, or absent. */
 function rawScopeList(raw: unknown): unknown[] {

@@ -11,7 +11,7 @@
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { Callout } from '@/components/ui/Callout';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
@@ -115,7 +115,7 @@ export function RunnerChoice({ mode, uid, state, pipelineLabel, disabled }: {
   const copy = CHOICE_COPY[mode];
   const { facts, loading, error, refetch, runners, usable, runner, pick } = state;
   if (loading) {
-    return <p className="flex items-center gap-2 text-fg-muted"><LoadingSpinner size="sm" label={null} /> Finding pipeline runners…</p>;
+    return <InlineLoading className="text-fg-muted">Finding pipeline runners…</InlineLoading>;
   }
   if (error) {
     return (

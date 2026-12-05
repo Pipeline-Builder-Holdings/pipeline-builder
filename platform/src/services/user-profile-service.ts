@@ -6,7 +6,8 @@ import { isAdminOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Types } from 'mongoose';
 import { apiKeyService } from './api-key-service.js';
 import { authService } from './auth-service.js';
-import { deleteAllSlots, findSlot, listSlots, type RefreshSession } from './session/session-store.js';
+import { replacePasswordAndEndSessions } from './password-rotation.js';
+import { findSlot, listSlots, type RefreshSession } from './session/session-store.js';
 import { deleteUserCascade } from './user-cascade.js';
 import { PROFILE_USER_NOT_FOUND, PROFILE_EMAIL_TAKEN, PROFILE_EMAIL_SSO_MANAGED, PROFILE_INVALID_CREDENTIALS, USER_OWNER_HAS_ORGS } from './user-errors.js';
 import type { CredentialStatus } from '../constants/vocabulary.js';
@@ -466,12 +467,9 @@ class UserProfileService {
     // breached-password check — throws a 400-shaped PasswordPolicyServiceError.
     await assertNewPasswordAcceptable(newPassword, { userId });
 
-    user.password = newPassword;
     // HARD revocation: every session ends (tokenVersion) and every refresh slot
     // is dropped — a password change is what someone does when they fear theft.
-    user.tokenVersion += 1;
-    await user.save();
-    await deleteAllSlots(user._id);
+    await replacePasswordAndEndSessions(user, newPassword);
     // Post-commit: publish the now-current tokenVersion so the stateless services
     // reject every outstanding token immediately (best-effort).
     await publishUserRevocation(String(userId));
@@ -556,7 +554,7 @@ class UserProfileService {
     const doc = await UserPreferences.findOneAndUpdate(
       { userId, organizationId },
       { $set: set },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
     ).lean();
     return toPreferencesView(doc);
   }

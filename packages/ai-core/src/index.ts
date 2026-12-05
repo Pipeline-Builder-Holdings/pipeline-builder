@@ -1,10 +1,6 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Typed configuration (limits read once; the failover chain per call).
-export { aiCoreConfig } from './config.js';
-export type { AiCoreConfig } from './config.js';
-
 export {
   getAvailableProviders,
   getProviderModels,
@@ -26,15 +22,10 @@ export {
   AI_ROUTE_TIMEOUT_MS,
   AI_MAX_OUTPUT_TOKENS,
   AI_MAX_RETRIES,
-  aiCallSignal,
-  capOutputTokens,
-  samplingTemperature,
   aiCallSettings,
   cachedSystemPrompt,
   asPromptData,
   asPromptDataBlock,
-  isRetryableAIError,
-  platformFailoverChain,
   runWithFailover,
   tokenUsage,
   aiUsageAuditDetails,
@@ -56,7 +47,6 @@ export type { GroundingIndex, DocFile } from './grounding.js';
 
 // "Ask" agent — read-only how-to (RAG) core
 export {
-  answerHowTo,
   streamHowTo,
   buildGroundingContext,
   ASK_HOWTO_PROMPT_VERSION,

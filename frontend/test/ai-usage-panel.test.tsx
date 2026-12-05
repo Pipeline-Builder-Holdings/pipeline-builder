@@ -157,6 +157,16 @@ describe('AiUsagePanel', () => {
     render(<AiUsagePanel orgId="root" isTeam={false} />);
     expect(await screen.findByText(/boom|Could not load AI usage/)).toBeInTheDocument();
   });
+
+  it('a reply with no report shows an error with Retry, not a skeleton forever', async () => {
+    getAiUsageReport.mockResolvedValueOnce({ success: true, data: {} });
+    getAiUsageReport.mockResolvedValue({ success: true, data: { report: report() } });
+    const { container } = render(<AiUsagePanel orgId="root" isTeam={false} />);
+    expect(await screen.findByText(/Could not load AI usage/)).toBeInTheDocument();
+    expect(container.querySelector('.skeleton')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByText('AI calls')).toBeInTheDocument();
+  });
 });
 
 describe('useAiDraftOutcome', () => {

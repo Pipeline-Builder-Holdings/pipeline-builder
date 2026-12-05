@@ -32,8 +32,9 @@ import path from 'path';
 import { createEnvRedisLock, createLogger, AppError, ErrorCode, leaderLockKey, PUBLISHER_TIERS, SYSTEM_ORG_ID, withLeaderLock, type LockRedis, type PublisherTier } from '@pipeline-builder/api-core';
 import { incCounter, observe, setGauge } from '@pipeline-builder/api-server';
 
-import { cosignCompanionTags, isCosignCompanionTag } from './cosign-tags.js';
+import { deleteCosignCompanions, isCosignCompanionTag } from './cosign-tags.js';
 import { copyManifestTree } from './manifest-copy.js';
+import { childDigests } from './manifest.js';
 import {
   CosignRejectedError,
   PUBLISHER_ANNOTATION,
@@ -170,7 +171,7 @@ export interface PublicationVerification {
  * long another replica can serve the old annotations.
  */
 const VERIFY_CACHE_TTL_MS = tunables.publicVerifyCacheTtlMs;
-const verifyCache = new TtlCache<PublicationVerification>(5000, VERIFY_CACHE_TTL_MS);
+const verifyCache = new TtlCache<PublicationVerification>(tunables.publicVerifyCacheMaxEntries, VERIFY_CACHE_TTL_MS);
 
 const cacheKey = (repository: string, digest: string) => `${repository}@${digest}`;
 
@@ -528,7 +529,7 @@ async function collectDigest(
       }
     }
     await deleteManifest(imageRepository, digest);
-    await deleteCompanions(imageRepository, digest);
+    await deleteCosignCompanions(imageRepository, digest);
     for (const child of new Set(ownChildren)) {
       if (child === digest || liveDigests.has(child)) continue;
       try {
@@ -536,30 +537,11 @@ async function collectDigest(
       } catch (err) {
         if (!isNotFound(err)) throw err;
       }
-      await deleteCompanions(imageRepository, child);
+      await deleteCosignCompanions(imageRepository, child);
     }
     await onDeleted();
     return { deleted: true };
   });
-}
-
-/** The child manifest digests an index lists; none for a single-arch manifest. */
-function childDigests(body: unknown): string[] {
-  const manifests = (body as { manifests?: Array<{ digest?: string }> } | null)?.manifests ?? [];
-  return manifests.map((c) => c.digest).filter((d): d is string => typeof d === 'string');
-}
-
-/** Delete a digest's cosign signature / attestation, tolerating ones already gone. */
-async function deleteCompanions(imageRepository: string, digest: string): Promise<void> {
-  for (const companion of cosignCompanionTags(digest)) {
-    const c = await headManifest(imageRepository, companion);
-    if (!c) continue;
-    try {
-      await deleteManifest(imageRepository, c.digest);
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
-  }
 }
 
 /** @internal Tests only. */

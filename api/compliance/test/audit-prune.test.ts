@@ -15,9 +15,13 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { drizzleMock, stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
+// Small batch so the batching loop is exercised. Read at module load (below).
+process.env.COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE = '3';
+process.env.COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS = '12345';
+
 const dbDelete = jest.fn<(...args: unknown[]) => Promise<unknown>>();
-/** Which table each DELETE targeted, and its WHERE, in call order. */
-const deletes: Array<{ table: unknown; where: unknown }> = [];
+/** Which table each DELETE targeted, and the WHERE of its id-selecting subquery, in call order. */
+const deletes: Array<{ table: unknown; where: unknown; limit?: number }> = [];
 const ltMock = jest.fn((col: unknown, val: unknown) => ({ __op: 'lt', col, val }));
 
 type SchedOpts = { name: string; intervalMs: number; startupDelayMs?: number; lock?: { key: string; ttlMs: number }; run: () => Promise<void> };
@@ -38,9 +42,15 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   // the dbDelete spy still observes a single call per prune invocation.
   runWithTenantContext: (_ctx: unknown, fn: () => unknown) => fn(),
   withTenantTx: (fn: (tx: unknown) => unknown) => fn({
+    // DELETE ... WHERE id IN (SELECT id FROM t WHERE <cond> LIMIT n)
+    select: () => ({
+      from: () => ({
+        where: (where: unknown) => ({ limit: (limit: number) => ({ __sub: true, where, limit }) }),
+      }),
+    }),
     delete: (table: unknown) => ({
-      where: (where: unknown) => {
-        deletes.push({ table, where });
+      where: (outer: { vals: { where: unknown; limit: number } }) => {
+        deletes.push({ table, where: outer.vals.where, limit: outer.vals.limit });
         return { returning: () => dbDelete() };
       },
     }),
@@ -51,7 +61,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 jest.unstable_mockModule('drizzle-orm', () => drizzleMock({
   lt: (col: unknown, val: unknown) => ltMock(col, val),
   and: (...a: unknown[]) => ({ __op: 'and', a }),
-  inArray: (col: unknown, vals: unknown[]) => ({ __op: 'inArray', col, vals }),
+  inArray: (col: unknown, vals: unknown) => ({ __op: 'inArray', col, vals }),
   ne: (col: unknown, val: unknown) => ({ __op: 'ne', col, val }),
 }));
 
@@ -70,10 +80,10 @@ describe('pruneComplianceAudit', () => {
   });
 
   it('uses the default retention when no arg passed', async () => {
-    dbDelete.mockResolvedValue([{ id: '1' }, { id: '2' }, { id: '3' }]);
+    dbDelete.mockResolvedValue([{ id: '1' }, { id: '2' }]);
     const before = Date.now();
     const deleted = await pruneComplianceAudit();
-    expect(deleted).toBe(3);
+    expect(deleted).toBe(2);
     expect(ltMock).toHaveBeenCalledTimes(1);
     const cutoff = ltMock.mock.calls[0]?.[1] as Date;
     const expectedMs = before - DEFAULT_AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -90,6 +100,17 @@ describe('pruneComplianceAudit', () => {
     expect(Math.abs(cutoff.getTime() - expectedMs)).toBeLessThan(2_000);
   });
 
+  it('deletes in bounded batches until a short batch, summing the count', async () => {
+    deletes.length = 0;
+    dbDelete
+      .mockResolvedValueOnce([{ id: '1' }, { id: '2' }, { id: '3' }])
+      .mockResolvedValueOnce([{ id: '4' }, { id: '5' }, { id: '6' }])
+      .mockResolvedValueOnce([{ id: '7' }]);
+    await expect(pruneComplianceAudit(30)).resolves.toBe(7);
+    expect(dbDelete).toHaveBeenCalledTimes(3);
+    expect(deletes.map((d) => d.limit)).toEqual([3, 3, 3]);
+  });
+
   it('rejects zero, negative, and NaN maxAgeDays', async () => {
     await expect(pruneComplianceAudit(0)).rejects.toThrow(/maxAgeDays/);
     await expect(pruneComplianceAudit(-5)).rejects.toThrow(/maxAgeDays/);
@@ -103,7 +124,7 @@ describe('startAuditPruneCron', () => {
   it('starts a leader-locked scheduler with the first-run delay and interval', () => {
     startAuditPruneCron({ maxAgeDays: 30, intervalMs: 60_000, firstRunDelayMs: 1_000 });
     expect(schedStart).toHaveBeenCalledTimes(1);
-    expect(schedOpts).toMatchObject({ intervalMs: 60_000, startupDelayMs: 1_000, lock: { key: 'compliance:audit-prune:leader' } });
+    expect(schedOpts).toMatchObject({ intervalMs: 60_000, startupDelayMs: 1_000, lock: { key: 'compliance:audit-prune:leader', ttlMs: 12_345 } });
   });
 
   it('each cycle prunes the audit log, finished scans and the notification log with the configured retention', async () => {

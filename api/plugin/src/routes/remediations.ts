@@ -60,16 +60,14 @@ import { startTenantRollout } from '../services/remediation/rollout.js';
 import {
   getOrgRemediation, insertRemediationUnderCap, listRemediations, readSettings, readSettingsRow, REMEDIATION_LEVEL_MAX_NAMES, remediationsCreatedSince, updateRemediation, updateSettingsLocked,
 } from '../services/remediation/store.js';
+import { isPluginName } from '../services/tidy/settings.js';
 
-export type { ArtifactReader };
 /** The stored-artifact reader (swappable in tests). */
 let readArtifact: ArtifactReader = readRemediationArtifact;
 export function setRemediationArtifactReaderForTests(r?: ArtifactReader): void { readArtifact = r ?? readRemediationArtifact; }
 
 /** The stages POST …/retry starts a new attempt from. */
 const RETRYABLE_STAGES = ['failed', 'needs_owner', 'needs_review'] as const satisfies readonly PluginRemediationStage[];
-
-const PLUGIN_NAME = /^[a-z0-9][a-z0-9._-]{0,254}$/;
 
 const disabled = (): EcosystemError => new EcosystemError(ErrorCode.SERVICE_UNAVAILABLE, 'Plugin remediation is turned off by the operator');
 /** The org's pluginRemediation.mode is off: nothing would run for it, so approving or retrying is refused. */
@@ -293,7 +291,7 @@ export function createRemediationRoutes(): Router {
 
   router.put('/by-name/:name/remediation-level', write, audited('plugin.remediation_level.update') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
     const name = param(req, 'name');
-    if (!PLUGIN_NAME.test(name)) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'name must be a plugin name');
+    if (!isPluginName(name)) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'name must be a plugin name');
     const { level } = bodyFrom(req, PluginRemediationLevelWriteSchema);
     let before: LibraryUpgradeLevel | null = null;
     await updateSettingsLocked(caller.orgId, caller.userId, async (row, tx) => {

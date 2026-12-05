@@ -17,10 +17,14 @@ const lockedCalls: Array<{ name: string; lockKey: string }> = [];
 const fakeScheduler = () => ({ start: jest.fn<AnyFn>(), stop: jest.fn<AnyFn>() });
 const mockCreateScheduler = jest.fn<AnyFn>(() => fakeScheduler());
 let apiToken: string | undefined = 'pd-token';
+let failList = false;
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   createScheduler: (...a: unknown[]) => mockCreateScheduler(...a),
-  onCallInboundConfig: () => ({ apiToken }),
+  onCallInboundConfig: () => {
+    if (failList) throw new Error('bad on-call config');
+    return { apiToken };
+  },
   leaderLockKey: (svc: string, name: string) => `${svc}:leader:${name}`,
 }));
 let failBuild: string | undefined;
@@ -52,6 +56,7 @@ beforeEach(() => {
   apiToken = 'pd-token';
   softDeleteScheduler = fakeScheduler();
   failBuild = undefined;
+  failList = false;
 });
 
 describe('sweepDefinitions', () => {
@@ -88,5 +93,10 @@ describe('registerBackgroundSweeps', () => {
     failBuild = 'oncall-rota-coverage';
     const started = await registerBackgroundSweeps();
     expect(started).toHaveLength(2);
+  });
+
+  it('resolves to no sweeps (never an unhandled rejection) when building the list throws', async () => {
+    failList = true;
+    await expect(registerBackgroundSweeps()).resolves.toEqual([]);
   });
 });

@@ -39,10 +39,16 @@ const WAIT_MS = 30 * 60_000;
 const POLL_MS = 15_000;
 const MARKER_TTL_S = 24 * 3600;
 
+/** Delete the rebuild lock only while `owner` still holds it (a lapsed lock may be another worker's now). */
+const LOCK_RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0`;
+/** Extend the rebuild lock only while `owner` still holds it. */
+const LOCK_RENEW = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+return 0`;
+
 export interface BasePassRedis extends SemaphoreRedis {
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ...args: Array<string | number>): Promise<unknown>;
-  del(key: string): Promise<unknown>;
 }
 
 /** The base's identity for one findings set (the "once per pass" key). */
@@ -66,7 +72,8 @@ export async function ensureSharedBaseRebuilt(
 
   // One rebuilder per key; everyone else waits for its marker.
   const owner = `${process.pid}:${Math.random().toString(36).slice(2)}`;
-  const mine = await redis.set(`${key}:lock`, owner, 'PX', WAIT_MS, 'NX');
+  const lockKey = `${key}:lock`;
+  const mine = await redis.set(lockKey, owner, 'PX', WAIT_MS, 'NX');
   if (mine !== 'OK') {
     const until = now() + WAIT_MS;
     while (now() < until) {
@@ -77,12 +84,18 @@ export async function ensureSharedBaseRebuilt(
     return null;
   }
 
+  const releaseLock = (): Promise<unknown> => redis.eval(LOCK_RELEASE, 1, lockKey, owner).catch(() => undefined);
   const until = now() + WAIT_MS;
   while (!await tryAcquire(redis, 'base', key, remediationConfig().baseConcurrency)) {
-    if (now() > until) { await redis.del(`${key}:lock`); return null; }
+    if (now() > until) { await releaseLock(); return null; }
     await sleep(POLL_MS);
   }
   const stop = keepLease(redis, 'base', key);
+  // A rebuild can outlast the lock's first PX: renew it, or a dependant arriving
+  // after it lapsed would start a second rebuild of the same base under the same
+  // semaphore member.
+  const renew = setInterval(() => { void redis.eval(LOCK_RENEW, 1, lockKey, owner, WAIT_MS).catch(() => undefined); }, WAIT_MS / 3);
+  renew.unref();
   try {
     const ref = await rebuildBase(base, findings, ports);
     await redis.set(`${key}:done`, ref ?? 'failed', 'EX', MARKER_TTL_S);
@@ -92,9 +105,10 @@ export async function ensureSharedBaseRebuilt(
     await redis.set(`${key}:done`, 'failed', 'EX', MARKER_TTL_S);
     return null;
   } finally {
+    clearInterval(renew);
     stop();
     await release(redis, 'base', key).catch(() => undefined);
-    await redis.del(`${key}:lock`).catch(() => undefined);
+    await releaseLock();
   }
 }
 
@@ -115,7 +129,15 @@ async function rebuildBase(base: PluginBaseImage, findings: readonly PluginScanF
     const version = `${tag}-r${basePassKey(base, findings).slice(-8)}`;
     const digest = await ports.build({ orgId: SYSTEM_ORG_ID, name, version, contextDir: dir, dockerfile: 'Dockerfile', buildArgs: {} });
     const ref = { orgId: SYSTEM_ORG_ID, name, digest };
-    if (base.smokeTest) await ports.smokeTest(ref, base.smokeTest);
+    if (base.smokeTest) {
+      // A base that fails its own smokeTest is never used: its pushed image goes too.
+      try {
+        await ports.smokeTest(ref, base.smokeTest);
+      } catch (err) {
+        await ports.discardImage(ref).catch((e: unknown) => logger.warn('Failed shared base rebuild not discarded', { base: base.image, digest, error: errorMessage(e) }));
+        throw err;
+      }
+    }
     logger.info('Shared base rebuilt for remediation', { base: base.image, digest });
     return ports.imageReference(ref);
   } finally {

@@ -85,7 +85,7 @@ export const handleCallback = withController('OAuth callback', async (req, res) 
 }, OAUTH_ERROR_MAP);
 
 /** How long a browser may reuse the provider list (seconds). */
-export const OAUTH_PROVIDERS_MAX_AGE_SECONDS = 300;
+const OAUTH_PROVIDERS_MAX_AGE_SECONDS = 300;
 
 export const getProviders = withController('Get OAuth providers', async (_req, res) => {
   // Public, the same for every caller, and changed only by a redeploy — so let

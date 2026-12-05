@@ -23,7 +23,7 @@
  *   - **Its own quota** — each account has a per-period token-exchange budget,
  *     decremented atomically at exchange. That is its access rate, and it is the
  *     account's own, so automation can't drain the org's human API allowance.
- *   - **Key limits** — at most {@link MAX_ACTIVE_KEYS_PER_ACCOUNT} active keys,
+ *   - **Key limits** — at most `SERVICE_ACCOUNT_MAX_ACTIVE_KEYS` active keys,
  *     each at most 365 days, with an optional IP allowlist checked at exchange.
  *   - **Not orphaned, but purged with the org** — the creator is recorded for
  *     attribution only; `deleteServiceAccountsForOrg` is what removes accounts,
@@ -78,15 +78,8 @@ import type { ServiceAccountTokenContext } from './session/access-tokens.js';
 
 const logger = createLogger('service-account-service');
 
-/** Most ACTIVE (non-revoked, unexpired) keys one account may hold. Five is
- *  enough to rotate without downtime across a few consumers, and no more. */
-export const MAX_ACTIVE_KEYS_PER_ACCOUNT = 5;
-
 /** Hard ceiling on a key's lifetime (the plan's "keys expire, maximum 365 days"). */
 export const MAX_KEY_EXPIRES_IN_SECONDS = 365 * 24 * 60 * 60;
-
-/** Default key lifetime when the caller doesn't say. */
-const DEFAULT_KEY_EXPIRES_IN_SECONDS = 90 * 24 * 60 * 60;
 
 /** One service account as the API returns it. */
 export interface ServiceAccountView {
@@ -507,7 +500,7 @@ export async function deleteServiceAccount(orgId: string, id: string, actor: Rol
 /**
  * Mint a key for an account. The RAW key is returned ONCE.
  *
- * Enforces the plan's key rules: at most {@link MAX_ACTIVE_KEYS_PER_ACCOUNT}
+ * Enforces the plan's key rules: at most `SERVICE_ACCOUNT_MAX_ACTIVE_KEYS`
  * active keys, a lifetime of at most 365 days, and a validated optional IP
  * allowlist. The key inherits NO human assurance (`amr: []`, `aal: 1`).
  */
@@ -518,7 +511,7 @@ export async function createServiceAccountKey(
   actor: RoleAssignmentActor,
 ): Promise<{ key: string; view: AccessKeyView }> {
   const account = await requireAccount(orgId, id);
-  const expiresInSeconds = input.expiresInSeconds ?? DEFAULT_KEY_EXPIRES_IN_SECONDS;
+  const expiresInSeconds = input.expiresInSeconds ?? config.organization.serviceAccountKeyDefaultExpiresDays * 24 * 60 * 60;
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 1 || expiresInSeconds > MAX_KEY_EXPIRES_IN_SECONDS) {
     throw new Error(SA_KEY_EXPIRY_INVALID);
   }
@@ -535,7 +528,7 @@ export async function createServiceAccountKey(
   // key on this error and retries, and must never revoke a key for a mint the
   // ceiling would have refused anyway.
   const active = await apiKeyService.countActiveForServiceAccount(String(account._id));
-  if (active >= MAX_ACTIVE_KEYS_PER_ACCOUNT) throw new Error(SA_KEY_LIMIT);
+  if (active >= config.organization.serviceAccountMaxActiveKeys) throw new Error(SA_KEY_LIMIT);
 
   return apiKeyService.createForServiceAccount({
     serviceAccountId: account._id as Types.ObjectId,

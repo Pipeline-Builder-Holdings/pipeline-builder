@@ -16,7 +16,7 @@
  * file can't be read.
  */
 
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { readFileSync } from 'fs';
 import net from 'net';
 import path from 'path';
@@ -149,7 +149,8 @@ export function stackRunning(target: TargetId, cwd: string, spec: TargetSpec): b
   if (target !== 'docker') return false;
   try {
     const compose = path.join(cwd, spec.dir, 'docker-compose.yml');
-    const out = execSync(`docker compose -f '${compose}' ps -q`, { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 })
+    // Argument array, no shell: the checkout path is the operator's and may hold any character.
+    const out = execFileSync('docker', ['compose', '-f', compose, 'ps', '-q'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 })
       .toString()
       .trim();
     return out.length > 0;

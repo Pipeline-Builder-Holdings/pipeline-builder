@@ -75,10 +75,10 @@ export const GENERATION_TIMEOUT_MS = Math.max(HTTP_TIMEOUT_MS, AI_REQUEST_TIMEOU
 /**
  * Cap on a downstream response body. A tool result is fed to the model, so a
  * peer answering with an enormous body (a bug, or a list endpoint without a
- * page size) must fail the call rather than buffer it into memory — `res.json()`
- * previously read whatever arrived. Generous for any page a tool asks for.
+ * page size) must fail the call rather than buffer it into memory. Generous for
+ * any page a tool asks for.
  */
-export const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
+const MAX_RESPONSE_BYTES = config.http.maxResponseBytes;
 
 /** The statuses whose ErrorCode a tool may act on (never the body's text). */
 const CODE_BEARING_STATUSES: ReadonlySet<number> = new Set([400, 409, 429, 502]);

@@ -24,7 +24,7 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type RequestHandler } from 'express';
 import { isValidObjectId } from 'mongoose';
 import { config } from '../config.js';
-import { DEFAULT_QUIET_PERIOD_DAYS, frequencyVerdict } from '../helpers/offers-gates.js';
+import { frequencyVerdict } from '../helpers/offers-gates.js';
 import { measureLift } from '../helpers/offers-outcome.js';
 import { runForAccount } from '../helpers/offers-run.js';
 import { refuseTeamBilling } from '../helpers/root-org-guard.js';
@@ -138,6 +138,8 @@ export function createOfferRoutes(): Router {
     const freq = frequencyVerdict({
       lastSentAt: lastSent?.sentAt ?? null,
       lastWasDeclined: lastSent?.status === 'declined',
+      quietDays: config.offers.quietPeriodDays,
+      declineBackoffDays: config.offers.declineBackoffDays,
       now,
     });
     return sendSuccess(res, 200, {
@@ -145,7 +147,7 @@ export function createOfferRoutes(): Router {
       // Null means "nothing is holding this account back" — the card then says
       // so instead of implying a wait that does not exist.
       quietUntil: freq.allowed ? null : (freq.nextAllowedAt?.toISOString() ?? null),
-      quietPeriodDays: DEFAULT_QUIET_PERIOD_DAYS,
+      quietPeriodDays: config.offers.quietPeriodDays,
       /** The DEPLOYMENT switch, so an operator-disabled feature does not look broken. */
       offersEnabledOnInstance: config.offersEnabled && config.enabled,
     });

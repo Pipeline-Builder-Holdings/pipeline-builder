@@ -4,11 +4,10 @@
 import type { Response } from 'express';
 import { createLogger } from './logger.js';
 import { emitCounter } from './metric-emitter.js';
-import { parsePage } from './params.js';
+import { listPage } from './params.js';
 import { REDACTED } from './sensitive-patterns.js';
 import { isValidQuotaType, QUOTA_TYPE_LABELS, QUOTA_UPGRADE_PATH, type QuotaInfo } from '../types/common.js';
 import { ErrorCode } from '../types/error-codes.js';
-import { MAX_PAGE_LIMIT } from '../validation/common-schemas.js';
 
 const logger = createLogger('response');
 
@@ -450,10 +449,9 @@ export function parseSort(query: Record<string, unknown>): SortParams {
 }
 
 /**
- * The default list-route window + sort: {@link parsePage} with a page of 10
- * (capped at `MAX_PAGE_LIMIT`, offset capped at `MAX_PAGE_OFFSET` — deep paging
- * uses the cursor API) plus {@link parseSort}.
+ * The default list-route window + sort: {@link listPage} (offset capped at
+ * `MAX_PAGE_OFFSET` — deep paging uses the cursor API) plus {@link parseSort}.
  */
 export function parsePaginationParams(query: Record<string, unknown>): PaginationParams {
-  return { ...parsePage(query, { def: 10, max: MAX_PAGE_LIMIT }), ...parseSort(query) };
+  return { ...listPage(query), ...parseSort(query) };
 }

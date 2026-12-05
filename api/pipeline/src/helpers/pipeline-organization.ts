@@ -16,7 +16,7 @@
 import { AppError, ErrorCode, errorMessage, fetchPipelineOrganization } from '@pipeline-builder/api-core';
 
 /** How long one org's identity is reused (10 min). */
-export const IDENTITY_CACHE_MS = 10 * 60_000;
+const IDENTITY_CACHE_MS = 10 * 60_000;
 
 type Fetch = (orgId: string) => Promise<{ organization: string }>;
 

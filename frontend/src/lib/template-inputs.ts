@@ -17,11 +17,17 @@
 
 import type { TemplateInput } from '@/types';
 
+/** The input types a template may declare, in the order the editor offers them. */
+export const TEMPLATE_INPUT_TYPES = ['string', 'number', 'boolean'] as const;
+
+/** A fresh, empty row. */
+export const BLANK_EDITABLE_INPUT: EditableInput = { name: '', label: '', type: 'string', required: false, default: '', options: '' };
+
 /** A row in the inputs editor — the editable counterpart of a {@link TemplateInput}. */
 export interface EditableInput {
   name: string;
   label: string;
-  type: 'string' | 'number' | 'boolean';
+  type: (typeof TEMPLATE_INPUT_TYPES)[number];
   required: boolean;
   default: string;
   /** Comma-separated in the editor; a string[] on the API. */

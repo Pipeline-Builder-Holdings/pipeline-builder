@@ -328,8 +328,9 @@ export class InternalHttpClient {
   ): Promise<HttpClientResponse<T>> {
     // A malformed path is a CLIENT bug, not a downstream fault — reject it up
     // front so it never burns retries or feeds the circuit breaker (which would
-    // otherwise shed traffic to a perfectly healthy downstream). request() keeps
-    // the same guard as defence-in-depth.
+    // otherwise shed traffic to a perfectly healthy downstream). This also
+    // stops protocol injection / request smuggling: request() is only reached
+    // from here.
     if (path.includes('://') || path.startsWith('//') || /[\r\n\0]/.test(path)) {
       throw new Error(`Invalid request path: ${path}`);
     }
@@ -480,11 +481,6 @@ export class InternalHttpClient {
         headers['Content-Length'] = Buffer.byteLength(bodyStr);
       } else if (raw) {
         headers['Content-Length'] = raw.length;
-      }
-
-      // Validate path to prevent protocol injection / request smuggling
-      if (path.includes('://') || path.startsWith('//') || /[\r\n\0]/.test(path)) {
-        throw new Error(`Invalid request path: ${path}`);
       }
 
       const timeoutMs = options?.timeout ?? this.config.timeout;

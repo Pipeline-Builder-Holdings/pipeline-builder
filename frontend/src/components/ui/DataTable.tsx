@@ -190,7 +190,7 @@ export function DataTable<T>({
   if (isLoading) {
     if (skeletonRows > 0) {
       return (
-        <div className="data-table">
+        <div className="data-table" aria-busy="true">
           <table className="min-w-full">
             <thead>
               <tr>

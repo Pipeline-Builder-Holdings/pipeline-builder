@@ -71,10 +71,7 @@ import type { Gate } from './policy.js';
 import { deleteQuarantineImage } from './registry.js';
 import { listings, publishers, reservedNames, settings, versions } from './store.js';
 import {
-  SUBMISSIONS_PER_DAY,
-  INSPECTS_PER_DAY,
   VERIFY_TOKEN_TTL_MS,
-  SUBMISSION_TTL_DAYS,
   SWEEP_BATCH,
   preparedAnonymousExtract,
   verifyUrl,
@@ -94,6 +91,7 @@ import {
 } from './submission-guards.js';
 import { closeSubmissionRequest } from './submission-moderation.js';
 import { listingOwnerHash, submissions, topInstalledListings, trustedListingsNamed } from './submissions-store.js';
+import { config } from '../../config.js';
 import { DEFAULT_PLUGIN_VERSION } from '../../helpers/default-version.js';
 import { assertListable } from '../../helpers/managed-toolchain.js';
 import { readPackageFiles } from '../../helpers/package-files.js';
@@ -176,14 +174,18 @@ async function parseSubmittedZip(zipPath: string): Promise<ParsedPlugin> {
   // Lazy: the spec parser pulls in the build tooling, which the moderation and
   // request graphs that import this module never need.
   const spec: typeof import('../../helpers/plugin-spec.js') = await import('../../helpers/plugin-spec.js');
-  let plugin: ParsedPlugin;
-  try {
-    plugin = await spec.parsePluginZip(zipPath, await preparedAnonymousExtract());
-    spec.validateBuildArgs(plugin.pluginSpec.buildArgs);
-  } catch (err) {
+  const plugin = await spec.parsePluginZip(zipPath, await preparedAnonymousExtract()).catch((err: unknown) => {
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, errorMessage(err));
+  });
+  // From here the package is EXTRACTED: every refusal removes it (a bad
+  // buildArgs map used to throw past the cleanup and leave the tree on disk).
+  let problem: string | null;
+  try {
+    spec.validateBuildArgs(plugin.pluginSpec.buildArgs);
+    problem = packageShapeProblem(plugin);
+  } catch (err) {
+    problem = errorMessage(err);
   }
-  const problem = packageShapeProblem(plugin);
   if (problem) {
     await fs.rm(plugin.extractDir, { recursive: true, force: true }).catch(() => undefined);
     throw new EcosystemError(ErrorCode.VALIDATION_ERROR, problem);
@@ -227,13 +229,13 @@ export async function inspectSubmission(zipPath: string, pow: unknown, clientIp:
   await consumeProofOfWork(pow);
   // A MISSING IP IS NOT A SHARED IDENTITY. `req.ip` can be empty (a proxy that
   // strips it, a socket with no remote address), and `|| 'unknown'` hashed every
-  // such caller into ONE bucket — so with SUBMISSIONS_PER_DAY at 3 the whole
+  // such caller into ONE bucket — so with PLUGIN_SUBMISSIONS_PER_DAY at 3 the whole
   // instance shared a 3-a-day cap and everyone was refused, with nothing to
   // alert on. Refuse the individual request instead: a submitter we cannot
   // rate-limit is one we cannot admit, and that fails one caller rather than
   // all of them.
   if (!clientIp) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'The caller address could not be determined; inspection is unavailable.');
-  await consumeDailyCaps([`inspect:ip:${hashClientIp(clientIp)}`], INSPECTS_PER_DAY, 'inspections');
+  await consumeDailyCaps([`inspect:ip:${hashClientIp(clientIp)}`], config.ecosystem.submissionInspectsPerDay, 'inspections');
   return withExtractSlot(() => inspectPackage(zipPath));
 }
 
@@ -306,7 +308,7 @@ export async function createSubmission(input: CreateSubmissionInput): Promise<{ 
   const ipHash = hashClientIp(input.clientIp);
   // Counted before the package is even opened: a refused attempt (a zip bomb, a
   // bad spec) still spends its slot, so the caps bound the parsing work too.
-  await consumeDailyCaps([`submit:email:${emailHash}`, `submit:ip:${ipHash}`], SUBMISSIONS_PER_DAY, 'submissions');
+  await consumeDailyCaps([`submit:email:${emailHash}`, `submit:ip:${ipHash}`], config.ecosystem.submissionsPerDay, 'submissions');
   return withExtractSlot(() => stageSubmission(input, email, emailHash, ipHash, edits.value));
 }
 
@@ -351,7 +353,7 @@ async function stageSubmission(
       dockerfile: plugin.dockerfileContent,
       artifactKey: submissionArtifactKey(id),
       clientIpHash: ipHash,
-      expiresAt: new Date(now + SUBMISSION_TTL_DAYS * DAY_MS),
+      expiresAt: new Date(now + config.ecosystem.submissionTtlDays * DAY_MS),
     });
     try {
       await putPluginArtifact(submissionArtifactKey(id), await fs.readFile(input.zipPath), pluginQuarantineBucket());

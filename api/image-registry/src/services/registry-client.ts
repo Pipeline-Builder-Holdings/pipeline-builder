@@ -3,8 +3,9 @@
 
 import { Agent } from 'https';
 import type { Readable } from 'stream';
-import { createLogger, ValidationError } from '@pipeline-builder/api-core';
+import { AppError, createLogger, ErrorCode, errorMessage, ValidationError } from '@pipeline-builder/api-core';
 import axios, { type AxiosInstance, type AxiosResponse } from 'axios';
+import { IMAGE_MANIFEST_MEDIA_TYPES, INDEX_MEDIA_TYPES } from './manifest.js';
 import { isRepositoryName, isTagName } from './namespaces.js';
 import type { RegistryScope } from './scope.js';
 import { authorizeAndIssue } from './token-service.js';
@@ -123,17 +124,23 @@ function tokenReuseWindowMs(): number {
  * `repository:<repo>:pull`. Keying by the exact scope set keeps each op's
  * token correctly scoped while still sharing across identical calls.
  */
-const authedClientCache = new TtlCache<AxiosInstance>(500, 60_000);
+const authedClientCache = new TtlCache<AxiosInstance>(tunables.registryHttp.clientCacheMaxEntries, tunables.registryHttp.clientCacheTtlMs);
 
 /** Mint a management-identity bearer token scoped to `scopes` (catalog when empty). */
 async function mintManagementToken(scopes: RegistryScope[]): Promise<string> {
   const effective: RegistryScope[] =
     scopes.length === 0 ? [{ type: 'registry', name: 'catalog', actions: ['*'] }] : scopes;
-  const { token } = await authorizeAndIssue(
+  const { token, pushFrozen } = await authorizeAndIssue(
     { type: 'management' as const },
     effective,
     'pipeline-image-registry-management',
   );
+  // The blob-GC freeze strips `push` even from this identity. A push-less
+  // token would fail the write as an opaque 401/403 (a 500 or a cosign 502 to
+  // the caller) and be cached past the freeze: answer the reason instead.
+  if (pushFrozen) {
+    throw new AppError(503, ErrorCode.SERVICE_UNAVAILABLE, 'Registry pushes are frozen while blob garbage collection runs; retry shortly');
+  }
   return token;
 }
 
@@ -211,7 +218,7 @@ export async function listRepositoriesUnderPrefix(prefix: string): Promise<strin
   const repos: string[] = [];
   let cursor: string | undefined;
   do {
-    const page = await listRepositories({ n: 100, last: cursor });
+    const page = await listRepositories({ n: tunables.registryHttp.catalogPageSize, last: cursor });
     for (const r of page.repositories) if (r.startsWith(prefix)) repos.push(r);
     cursor = page.next;
   } while (cursor);
@@ -227,12 +234,7 @@ export async function listTags(name: string): Promise<{ name: string; tags: stri
 }
 
 /** Manifest media types we accept: Distribution v2 + OCI, single-arch and multi-arch. */
-const MANIFEST_ACCEPT = [
-  'application/vnd.docker.distribution.manifest.v2+json',
-  'application/vnd.docker.distribution.manifest.list.v2+json',
-  'application/vnd.oci.image.manifest.v1+json',
-  'application/vnd.oci.image.index.v1+json',
-].join(', ');
+const MANIFEST_ACCEPT = [...IMAGE_MANIFEST_MEDIA_TYPES, ...INDEX_MEDIA_TYPES].join(', ');
 
 /** A fetched manifest: the parsed body plus the exact bytes the registry served. */
 export interface FetchedManifest {
@@ -329,8 +331,7 @@ export async function uploadSmallBlob(name: string, digest: string, bytes: Buffe
   if (!location) throw new Error(`Registry opened no upload session for ${name}`);
   // Location is absolute or registry-relative; either way resolve it against the
   // registry base (never follow a location to another host).
-  const url = new URL(location, baseURL);
-  if (url.origin !== new URL(baseURL).origin) throw new Error(`Upload location ${url.origin} is not the registry`);
+  const url = registryUploadUrl(location);
   url.searchParams.set('digest', digest);
   await c.put<unknown>(`${url.pathname}${url.search}`, bytes, {
     headers: { 'Content-Type': 'application/octet-stream' },
@@ -413,7 +414,7 @@ export async function getBlobJson<T = unknown>( name: string,
 ): Promise<T> {
   const c = await authedClient([{ type: 'repository', name, actions: ['pull'] }]);
   const { data } = await c.get<T>( `/v2/${encodeRepoName(name)}/blobs/${encodeDigest(digest)}`,
-    { maxContentLength: 1024 * 1024, responseType: 'json' },
+    { maxContentLength: tunables.registryHttp.maxJsonBlobBytes, responseType: 'json' },
   );
   return data;
 }
@@ -449,10 +450,34 @@ export async function mountBlob( fromRepo: string,
     },
   );
   if (response.status !== 201) {
+    // A 202 opened an upload session in `toRepo` instead: cancel it (best
+    // effort) rather than leave it to the registry's upload purge.
+    await cancelUploadSession(c, response.headers.location as string | undefined, toRepo);
     throw new Error( `Cross-mount fell back to upload (status ${response.status}); blob ${digest} from ${fromRepo} did not mount into ${toRepo}.`,
     );
   }
   return { mounted: true };
+}
+
+/**
+ * Resolve an upload-session `Location` against the registry base, refusing one
+ * on another host (never follow a location off the registry).
+ */
+function registryUploadUrl(location: string): URL {
+  const url = new URL(location, baseURL);
+  if (url.origin !== new URL(baseURL).origin) throw new Error(`Upload location ${url.origin} is not the registry`);
+  return url;
+}
+
+/** DELETE an open upload session; failures are logged, never thrown. */
+async function cancelUploadSession(c: AxiosInstance, location: string | undefined, repo: string): Promise<void> {
+  if (!location) return;
+  try {
+    const url = registryUploadUrl(location);
+    await c.delete(`${url.pathname}${url.search}`, { validateStatus: (st) => st === 204 || st === 404 });
+  } catch (err) {
+    logger.warn('Could not cancel an upload session', { repo, error: errorMessage(err) });
+  }
 }
 
 /** Best-effort 404 detection for axios errors. */

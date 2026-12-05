@@ -13,7 +13,8 @@
  * is refused, and a retry after the short failure TTL tries again).
  */
 
-import { callInternal, createLogger, errorMessage, getServiceAuthHeader, InternalHttpClient, PLUGIN_INTERNAL, serviceEndpoint, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { callInternal, createLogger, errorMessage, PLUGIN_INTERNAL } from '@pipeline-builder/api-core';
+import { dataOr, pluginServiceClient, serviceAuthHeader } from './plugin-client.js';
 import { TtlCache } from './ttl-cache.js';
 import { tunables } from '../config/tunables.js';
 
@@ -28,14 +29,11 @@ type Fetcher = (orgId: string) => Promise<string[]>;
 const cache = new TtlCache<ReadonlySet<string>>(MAX_ENTRIES, TTL_MS);
 
 const liveFetcher: Fetcher = async (orgId) => {
-  const client = new InternalHttpClient(serviceEndpoint('plugin'));
-  const res = await callInternal(client, PLUGIN_INTERNAL.publicPluginNames, {
+  const res = await callInternal(pluginServiceClient(), PLUGIN_INTERNAL.publicPluginNames, {
     query: { orgId },
-    options: { headers: { Authorization: getServiceAuthHeader({ serviceName: 'image-registry', orgId: SYSTEM_ORG_ID, role: 'member' }) } },
+    options: { headers: { Authorization: serviceAuthHeader() } },
   });
-  if (res.ok) return res.data.names;
-  if (res.reason === 'invalid-response') throw new Error('plugin service answered without a names list');
-  throw new Error(`plugin service answered HTTP ${res.reason === 'status' ? res.status : 'unreachable'}`);
+  return dataOr(res, 'names').names;
 };
 
 let fetcher: Fetcher = liveFetcher;

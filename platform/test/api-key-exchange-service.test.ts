@@ -20,10 +20,16 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { mockConfig } from './helpers/config-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// The key limits the service reads (config.auth.accessKeys / organization).
+jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
+  auth: { accessKeys: { maxActivePerUser: 50, expiringSoonDays: 14 } },
+  organization: { serviceAccountMaxActiveKeys: 5 },
+}));
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({}));
 
 let record: any = null;

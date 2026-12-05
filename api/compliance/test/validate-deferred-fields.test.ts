@@ -9,7 +9,9 @@
  * services (api/plugin's pre-build and post-build checks, which re-validate the
  * deferred image facts later). A USER token able to send it could skip any rule
  * it liked — `deferredFields: ['signed', 'scanned']` and the image-signing
- * policy passes — so a user token that sends it is refused 400.
+ * policy passes — so the whole enforcement leg is service-only (the route gate
+ * is pinned in validate-service-only.test.ts); this suite pins that a service's
+ * deferredFields reach evaluation.
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
@@ -65,25 +67,11 @@ async function validate(target: 'plugin' | 'pipeline', user: any, body: any) {
   return { status, json };
 }
 
-const USER = { sub: 'u-1', organizationId: 'org-a', permissions: ['compliance:read'] };
 const SERVICE = { sub: 'service:plugin', principalType: 'service', organizationId: 'org-a' };
 
 beforeEach(() => { jest.clearAllMocks(); });
 
 describe('POST /validate/{target} — deferredFields is service-only', () => {
-  it.each(['plugin', 'pipeline'] as const)('400s a USER token that sends deferredFields (%s), without evaluating', async (target) => {
-    const { status, json } = await validate(target, USER, { attributes: {}, deferredFields: ['signed', 'scanned'] });
-    expect(status).toHaveBeenCalledWith(400);
-    expect(json).toHaveBeenCalledWith(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
-    expect(evaluateEntityMock).not.toHaveBeenCalled();
-  });
-
-  it('still lets a USER token validate without deferredFields', async () => {
-    const { status } = await validate('plugin', USER, { attributes: {} });
-    expect(status).toHaveBeenCalledWith(200);
-    expect(evaluateEntityMock).toHaveBeenCalledWith(expect.objectContaining({ deferredFields: [] }));
-  });
-
   it('a SERVICE principal still sends deferredFields and they reach evaluation', async () => {
     const { status } = await validate('plugin', SERVICE, { attributes: {}, deferredFields: ['signed', 'scanned'] });
     expect(status).toHaveBeenCalledWith(200);

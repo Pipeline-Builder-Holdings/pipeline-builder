@@ -216,9 +216,12 @@ async function runDefinition(
           definitionId: run.definitionId,
           period: run.periodLabel,
           version: run.version,
-          recipients: outcome.email.sent + outcome.inApp,
-          emailFailed: outcome.email.failed,
-          destinationsDelivered: outcome.destinations.delivered,
+          // Null: another attempt already holds this run's delivery and reports its own.
+          ...(outcome ? {
+            recipients: outcome.email.sent + outcome.inApp,
+            emailFailed: outcome.email.failed,
+            destinationsDelivered: outcome.destinations.delivered,
+          } : {}),
         },
       });
     } else {

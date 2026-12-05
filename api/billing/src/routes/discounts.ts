@@ -100,6 +100,16 @@ function toDiscountResponse(d: DiscountDocument): Record<string, unknown> {
  * Admin (system-admin): mint, issue token (Mode B), direct grant (Mode A),
  * list/inspect, edit/revoke. Self-service (billing:manage): redeem, remove.
  */
+/**
+ * {@link resolveRedeemable} for a CUSTOMER: another org's targeted discount
+ * resolves to nothing, so the self-service answer is the same 404 as an unknown
+ * code. A distinct 403 let any org confirm that a private alias exists.
+ */
+async function resolveRedeemableForOrg(code: string, orgId: string) {
+  const discount = await resolveRedeemable(code);
+  return discount && (!discount.targetOrgId || discount.targetOrgId === orgId) ? discount : null;
+}
+
 export function createDiscountRoutes(): Router {
   const router: Router = Router();
 
@@ -374,7 +384,7 @@ export function createDiscountRoutes(): Router {
   router.post('/subscriptions/:id/discounts/preview', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:read') as RequestHandler, probeLimit, withRoute(async ({ req, res, orgId }) => {
     const validation = validateBody(req, DiscountRedeemSchema);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
-    const discount = await resolveRedeemable(validation.value.code);
+    const discount = await resolveRedeemableForOrg(validation.value.code, orgId);
     if (!discount) return sendError(res, 404, 'Invalid or unknown discount code', ErrorCode.DISCOUNT_NOT_FOUND);
     // The `:id` must be the org's own subscription (404 otherwise), checked
     // against the sub the helper loads — not decorative.
@@ -388,7 +398,7 @@ export function createDiscountRoutes(): Router {
     const validation = validateBody(req, DiscountRedeemSchema);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
 
-    const discount = await resolveRedeemable(validation.value.code);
+    const discount = await resolveRedeemableForOrg(validation.value.code, orgId);
     if (!discount) return sendError(res, 404, 'Invalid or unknown discount code', ErrorCode.DISCOUNT_NOT_FOUND);
 
     const result = await applyDiscountToOrg(orgId, discount, req.user?.sub, getParam(req.params, 'id'));

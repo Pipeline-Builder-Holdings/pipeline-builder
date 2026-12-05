@@ -418,6 +418,10 @@ export const logExport = withController('Log export', async (req, res) => {
       // Checked BEFORE counting: the page that would cross the cap is never
       // written, so it must not be audited as exported either.
       if (bytes + chunkBytes > EXPORT_MAX_BYTES) { truncated = true; break; }
+      // The client can leave while Loki is being read — its `close` has then
+      // already fired, a write to the destroyed response returns false and
+      // neither `drain` nor `close` ever comes again, so check before writing.
+      if (res.destroyed) { clientGone = true; truncated = true; break; }
       bytes += chunkBytes;
       lines += page.length;
       if (!res.write(chunk)) {
@@ -425,6 +429,7 @@ export const logExport = withController('Log export', async (req, res) => {
         // Wait for `close` too — a client that disconnects with the buffer full
         // never emits `drain`, and waiting on it alone parks this handler (and
         // the Loki iteration) forever.
+        if (res.destroyed) { clientGone = true; truncated = true; break; }
         await new Promise<void>((resolve) => {
           const done = () => { res.off('drain', done); res.off('close', done); resolve(); };
           res.once('drain', done);

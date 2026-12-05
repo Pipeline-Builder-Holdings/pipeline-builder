@@ -145,7 +145,7 @@ function streamKey(topic: string): string {
 }
 
 /** Dead-letter stream for a topic. */
-export function deadLetterStreamKey(topic: string): string {
+function deadLetterStreamKey(topic: string): string {
   return `evt:${topic}:dlq`;
 }
 
@@ -239,8 +239,8 @@ export function createRedisDurableEventBus(
       const deliver = async (envs: ParsedEnvelope<T>[]): Promise<void> => {
         for (const env of envs) {
           try {
-            // The narrowing that used to be a cast: inside this branch `payload` is `T`,
-            // so `env` really is an EventEnvelope<T> and the handler's type is honest.
+            // Inside this branch `payload` is `T`, so `env` really is an
+            // EventEnvelope<T> and the handler's type is honest.
             if (env.payload !== undefined) await handler(env as EventEnvelope<T>);
             // Ack on success OR on an undefined (corrupt) payload — a poison
             // message must not block the group forever.

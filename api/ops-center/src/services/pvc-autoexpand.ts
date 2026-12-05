@@ -45,8 +45,9 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { incCounter, setGauge } from '../observability/metrics.js';
+import { claimCooldown, COOLDOWN_UNAVAILABLE } from '../utils/cooldown.js';
 import { k8sRequest } from '../utils/k8s-client.js';
-import { getRedisClient } from '../utils/redis-client.js';
+import { isK8sNotFound } from '../utils/k8s-error.js';
 
 const logger = createLogger('pvc-autoexpand');
 
@@ -177,23 +178,19 @@ export async function expandClaim(
 
   // Cooldown FIRST: cheaper than a round trip, and the whole point is to not act
   // twice inside the window EBS would reject anyway.
-  const redis = await getRedisClient();
-  const key = `pvc:autoexpand:${namespace}/${claim}`;
-  if (redis) {
-    // NX+EX: claim the window atomically. Two platform replicas receiving the
-    // same Alertmanager fan-out must not both patch.
-    const won = await redis.set(key, String(Date.now()), 'EX', cfg.cooldownSeconds, 'NX');
-    if (won !== 'OK') {
-      incCounter('pvc_autoexpand_total', { ...labels, result: 'cooldown' });
-      return { namespace, claim, outcome: 'cooldown', detail: `within ${cfg.cooldownSeconds}s of the last decision` };
-    }
-  } else {
-    // Fail CLOSED. Without Redis there is no cooldown and no cross-replica
-    // mutual exclusion, and the failure mode is repeated EBS modification
-    // attempts on every repeat_interval — worse than not expanding.
+  // NX+EX: claim the window atomically. Two replicas receiving the same
+  // Alertmanager fan-out must not both patch. Fail CLOSED without it: the
+  // failure mode is repeated EBS modification attempts on every
+  // repeat_interval — worse than not expanding.
+  const cooldown = await claimCooldown(`pvc:autoexpand:${namespace}/${claim}`, cfg.cooldownSeconds);
+  if (cooldown.status === 'held') {
+    incCounter('pvc_autoexpand_total', { ...labels, result: 'cooldown' });
+    return { namespace, claim, outcome: 'cooldown', detail: `within ${cfg.cooldownSeconds}s of the last decision` };
+  }
+  if (cooldown.status === 'unavailable') {
     incCounter('pvc_autoexpand_total', { ...labels, result: 'error' });
-    logger.error('PVC auto-expand skipped: no Redis, so no cooldown or cross-replica lock');
-    return { namespace, claim, outcome: 'error', detail: 'Redis unavailable; refusing to expand without a cooldown' };
+    logger.error('PVC auto-expand skipped: no cooldown or cross-replica lock');
+    return { namespace, claim, outcome: 'error', detail: COOLDOWN_UNAVAILABLE };
   }
 
   try {
@@ -271,7 +268,7 @@ export async function expandClaim(
     // Release the cooldown: the window exists to respect EBS's refusal to modify
     // twice, and nothing was modified. Holding it would blind us for 6h after a
     // transient API error.
-    if (redis) await redis.del(key).catch(() => undefined);
+    await cooldown.release();
     return { namespace, claim, outcome: 'error', detail: errorMessage(err) };
   }
 }
@@ -337,7 +334,7 @@ export async function reconcileTemplateDrift(namespace: string): Promise<Templat
     try {
       sts = (await k8sRequest(statefulSetPath(namespace, statefulSet))) as StatefulSetBody;
     } catch (err) {
-      if (/-> 404\b/.test(errorMessage(err))) {
+      if (isK8sNotFound(err)) {
         // No StatefulSet, so no template for a new replica to provision from.
         for (const claim of earlier) setDrift(namespace, claim, 0);
       } else {
@@ -363,7 +360,7 @@ export async function reconcileTemplateDrift(namespace: string): Promise<Templat
         setDrift(namespace, claim, drift ? 1 : 0);
         results.push({ claim, statefulSet, claimBytes, templateBytes, drift });
       } catch (err) {
-        if (/-> 404\b/.test(errorMessage(err))) {
+        if (isK8sNotFound(err)) {
           // Not provisioned yet, or deleted: either way not drift.
           if (publishedDrift.has(`${namespace}/${claim}`)) setDrift(namespace, claim, 0);
         } else {

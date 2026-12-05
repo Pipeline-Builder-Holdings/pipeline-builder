@@ -137,6 +137,16 @@ describe('runRegistryGc', () => {
     }));
   });
 
+  it('outside an org namespace, also invalidates the owner of each repo it pruned', async () => {
+    wireRepo({ old: STALE, keep: RECENT });
+    listRepositoriesUnderPrefix.mockResolvedValue(['system/app']);
+
+    await runRegistryGc({ prefix: 'system/', dryRun: false });
+
+    expect(invalidateStorageCache).toHaveBeenCalledWith('system/');
+    expect(invalidateOrgStorageCache).toHaveBeenCalledWith('000000000000000000000001');
+  });
+
   it('does not delete anything when every tag is within the retention window', async () => {
     wireRepo({ keep1: RECENT, keep2: RECENT });
 

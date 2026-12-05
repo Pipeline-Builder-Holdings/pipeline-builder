@@ -151,7 +151,10 @@ export async function publishCandidate(input: {
   try {
     await putRemediationArtifact(key, candidate.patched.zip);
     await recordVersionSource(stored.id, { key, sha256, sizeBytes: candidate.patched.zip.length });
-  } catch { /* the version is stored source-less (overlay-only next time); plugin-sources counts it */ }
+  } catch (err) {
+    // The version is stored source-less (overlay-only next time).
+    logger.warn('Fix version\'s patched source not kept', { remediationId: row.id, toPluginId: stored.id, error: errorMessage(err) });
+  }
 
   const published = await updateRemediation(row.id, {
     stage: 'published',
@@ -188,12 +191,16 @@ export async function publishCandidate(input: {
     cleared: published.cleared ?? [],
     remaining: published.remaining ?? [],
     uploaderId: input.uploaderId,
-  }).catch(() => undefined);
+  }).catch((err: unknown) => logger.warn('N36 not sent', { remediationId: published.id, error: errorMessage(err) }));
 
   if (isSystemOrgId(published.orgId)) {
     // Official: the maintainers' export, then the listing new-version request; the ecosystem starts the rollout.
-    if (kept.patchKey) await storeOfficialExport(published.id, candidate.diff, putRemediationArtifact, from.category).catch(() => null);
-    await openOfficialListingFix({ remediationId: published.id, toPluginId: stored.id, toVersion: stored.version, digest: candidate.ref.digest }).catch(() => null);
+    if (kept.patchKey) {
+      await storeOfficialExport(published.id, candidate.diff, putRemediationArtifact, from.category)
+        .catch((err: unknown) => logger.warn('Official export not stored', { remediationId: published.id, error: errorMessage(err) }));
+    }
+    await openOfficialListingFix({ remediationId: published.id, toPluginId: stored.id, toVersion: stored.version, digest: candidate.ref.digest })
+      .catch((err: unknown) => logger.warn('Official listing fix not opened', { remediationId: published.id, error: errorMessage(err) }));
     return (await getRemediation(published.id)) ?? published;
   }
   // A failed start is counted (attempt 1) and retried by the nightly sweep, or given up at once when permanent.

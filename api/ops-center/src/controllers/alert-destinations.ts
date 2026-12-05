@@ -26,13 +26,13 @@
  * create/update/delete (org admins own their notification surface).
  */
 
-import { assertSafeUrl, createLogger, ErrorCode, errorMessage, sendError, sendSuccess, isSystemAdmin } from '@pipeline-builder/api-core';
+import { assertSafeUrl, createLogger, ErrorCode, errorMessage, sendError, sendSuccess } from '@pipeline-builder/api-core';
 import { ALERT_CHANNELS, type AlertChannel } from '@pipeline-builder/api-core/wire-vocabulary';
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { config } from '../config/index.js';
 import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
 import { audit } from '../helpers/audit.js';
-import { forbid, requireAuthContext, requireOrgMembership, withController } from '../helpers/controller-helper.js';
+import { requireAuthContext, requireOrgMembership, withController } from '../helpers/controller-helper.js';
 import { releaseFeatureQuota, withFeatureQuota } from '../middleware/quota.js';
 import { deliveryStatusesFor, type DeliveryStatusView } from '../services/alert-delivery-status.js';
 import { alertDestinationService, DestinationNotFoundError, toApiDestination } from '../services/alert-destination-service.js';
@@ -143,14 +143,12 @@ export const listDeletedAlertDestinations = withController('List deleted alert d
 });
 
 /**
- * GET /api/observability/alert-destinations/all — sysadmin cross-tenant
- * list. Same masked-target shape as the per-org list, but grouped by
+ * GET /api/observability/alert-destinations/all — cross-tenant list, gated at
+ * the route by `requireSystemOrgPermission('platform:read')`. Same masked-target shape as the per-org list, but grouped by
  * orgId on the client. Wrapped in a privileged tenant context so RLS
  * lets the query span tenants.
  */
-export const listAllAlertDestinations = withController('List all alert destinations', async (req, res) => {
-  if (!isSystemAdmin(req)) return forbid(req, res, 'system-admin', 'System admin required');
-
+export const listAllAlertDestinations = withController('List all alert destinations', async (_req, res) => {
   const destinations = await runWithTenantContext({ isSuperAdmin: true }, () =>
     alertDestinationService.listAllAcrossOrgs(),
   );
@@ -219,7 +217,7 @@ export const updateAlertDestination = withController('Update alert destination',
     if (body.channel !== undefined) {
       channel = body.channel;
     } else {
-      const existing = await alertDestinationService.findById(id, orgId);
+      const existing = await alertDestinationService.findById(orgId, id);
       if (!existing) return sendError(res, 404, 'Destination not found');
       channel = existing.channel;
     }
@@ -231,7 +229,7 @@ export const updateAlertDestination = withController('Update alert destination',
     // Channel changed but no new target supplied — re-validate the STORED target
     // against the new channel's rules, else a webhook target (e.g. an internal
     // URL) could be relabeled as slack/email and bypass the channel allowlist.
-    const existing = await alertDestinationService.findById(id, orgId);
+    const existing = await alertDestinationService.findById(orgId, id);
     if (!existing) return sendError(res, 404, 'Destination not found');
     const err = validateChannelTarget(body.channel, existing.target);
     if (err) return sendError(res, 400, err);
@@ -309,10 +307,10 @@ export const purgeAlertDestination = withController('Purge alert destination', a
   // Load the tombstone first: gates on own-org scope + genuine soft-delete, and
   // captures the label for the audit record before the row is destroyed. Never
   // the target — that is a secret and has no place in the audit trail.
-  const existing = await alertDestinationService.findDeletedById(id, orgId);
+  const existing = await alertDestinationService.findDeletedById(orgId, id);
   if (!existing) return sendError(res, 404, 'Destination not found');
 
-  const ok = await alertDestinationService.purgeById(id, orgId);
+  const ok = await alertDestinationService.purgeById(orgId, id);
   if (!ok) return sendError(res, 404, 'Destination not found');
 
   audit(req, 'alert.destination.purge', {
@@ -386,7 +384,7 @@ export const alertWebhook = withController('Alertmanager webhook relay', async (
   // Per-instance shared secret, compared in constant time. Extracted to
   // helpers/alertmanager-auth.ts because the PVC auto-expand endpoint needs the
   // identical check and two copies of it would drift.
-  const auth = authenticateAlertmanager(req);
+  const auth = authenticateAlertmanager('tenant', req);
   if (!auth.ok) {
     if (auth.reason === 'no-instances') {
       logger.warn('Alert webhook called but ALERT_WEBHOOK_INSTANCES is not configured');

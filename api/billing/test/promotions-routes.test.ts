@@ -54,15 +54,18 @@ jest.unstable_mockModule('../src/helpers/promotion-engine.js', () => ({
 const promoStore = new Map<string, Record<string, unknown>>();
 const mockPromoCreate = jest.fn(async (doc: Record<string, unknown>) => { promoStore.set(doc._id as string, { ...doc, createdAt: new Date(), updatedAt: new Date() }); return promoStore.get(doc._id as string); });
 const mockPromoFindById = jest.fn(async (id: string) => promoStore.get(id) ?? null);
-const mockPromoFindByIdAndUpdate = jest.fn(async (id: string, u: { $set: Record<string, unknown> }, _opts?: unknown) => {
-  const row = promoStore.get(id);
+const mockPromoFindOneAndUpdate = jest.fn(async (filter: { _id: string; spentCents?: { $lte: number }; grantsCount?: { $lte: number } }, u: { $set: Record<string, unknown> }, _opts?: unknown) => {
+  const row = promoStore.get(filter._id);
   if (!row) return null;
+  // The commitments ride the write: honoured, or the mock hides the race.
+  if (filter.spentCents && !((row.spentCents as number) <= filter.spentCents.$lte)) return null;
+  if (filter.grantsCount && !((row.grantsCount as number) <= filter.grantsCount.$lte)) return null;
   Object.assign(row, u.$set);
   return row;
 });
 const mockPromoFind = jest.fn(() => ({ sort: () => ({ limit: async () => [...promoStore.values()] }) }));
 jest.unstable_mockModule('../src/models/promotion.js', () => ({
-  Promotion: { create: mockPromoCreate, findById: mockPromoFindById, find: mockPromoFind, findByIdAndUpdate: mockPromoFindByIdAndUpdate },
+  Promotion: { create: mockPromoCreate, findById: mockPromoFindById, find: mockPromoFind, findOneAndUpdate: mockPromoFindOneAndUpdate },
 }));
 jest.unstable_mockModule('../src/models/plan.js', () => ({
   Plan: { findById: (_id: string) => ({ lean: async () => ({ tier: 'pro', prices: { monthly: 4900, annual: 49000 } }) }) },
@@ -165,7 +168,7 @@ describe('PUT /admin/promotions/:id', () => {
     seedPromo();
     await call(handler('put', '/admin/promotions/:id'), adminReq({ params: { id: 'promo_1' }, body: { budgetCents: 3_000 } }));
     expect(mockSendError).toHaveBeenCalledWith({}, 400, expect.stringContaining('4000c already granted'), 'VALIDATION_ERROR');
-    expect(mockPromoFindByIdAndUpdate).not.toHaveBeenCalled();
+    expect(mockPromoFindOneAndUpdate).not.toHaveBeenCalled();
     expect(mockAuditRecord).not.toHaveBeenCalled();
   });
 
@@ -173,7 +176,7 @@ describe('PUT /admin/promotions/:id', () => {
     seedPromo();
     await call(handler('put', '/admin/promotions/:id'), adminReq({ params: { id: 'promo_1' }, body: { maxGrants: 5 } }));
     expect(mockSendError).toHaveBeenCalledWith({}, 400, expect.stringContaining('8 grants already made'), 'VALIDATION_ERROR');
-    expect(mockPromoFindByIdAndUpdate).not.toHaveBeenCalled();
+    expect(mockPromoFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('refuses an end before the stored start', async () => {
@@ -189,10 +192,25 @@ describe('PUT /admin/promotions/:id', () => {
     expect(mockAuditRecord).not.toHaveBeenCalled();
   });
 
+  it('refuses (409) a budget that a concurrent grant overtook between the check and the write', async () => {
+    seedPromo();
+    // The check reads 4000c spent; a grant lands before the write and spends 6000c.
+    mockPromoFindById.mockImplementationOnce(async (id: string) => {
+      const row = promoStore.get(id)!;
+      const snapshot = { ...row };
+      row.spentCents = 6_000;
+      return snapshot as never;
+    });
+    await call(handler('put', '/admin/promotions/:id'), adminReq({ params: { id: 'promo_1' }, body: { budgetCents: 5_000 } }));
+    expect(mockSendError).toHaveBeenCalledWith({}, 409, expect.stringContaining('changed'), 'CONFLICT');
+    expect(promoStore.get('promo_1')!.budgetCents).toBe(10_000);
+    expect(mockAuditRecord).not.toHaveBeenCalled();
+  });
+
   it('applies a valid edit and audits it', async () => {
     seedPromo();
     await call(handler('put', '/admin/promotions/:id'), adminReq({ params: { id: 'promo_1' }, body: { budgetCents: 20_000, maxGrants: 50 } }));
-    expect(mockPromoFindByIdAndUpdate).toHaveBeenCalledWith('promo_1', { $set: { budgetCents: 20_000, maxGrants: 50 } }, { new: true });
+    expect(mockPromoFindOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: 'promo_1' }), { $set: { budgetCents: 20_000, maxGrants: 50 } }, { new: true });
     expect(mockAuditRecord).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.promotion.update' }));
   });
 });
@@ -237,6 +255,14 @@ describe('POST /admin/promotions/:id/grant', () => {
     mockLoadSub.mockResolvedValue(null as never);
     await call(handler('post', '/admin/promotions/:id/grant'), adminReq({ params: { id: 'promo_1' }, body: { targetOrgId: 'org-cust' } }));
     expect(mockSendError).toHaveBeenCalledWith({}, 404, 'Target org has no active subscription', 'NOT_FOUND');
+    expect(mockGrant).not.toHaveBeenCalled();
+  });
+
+  it('refuses a RECURRING promotion — only the per-period pass may grant it, or that period pays twice', async () => {
+    promoStore.set('promo_r', { _id: 'promo_r', isActive: true, kind: 'recurring' });
+    mockLoadSub.mockResolvedValue({ _id: 'sub_1', planId: 'pro', interval: 'monthly' } as never);
+    await call(handler('post', '/admin/promotions/:id/grant'), adminReq({ params: { id: 'promo_r' }, body: { targetOrgId: 'org-cust' } }));
+    expect(mockSendError).toHaveBeenCalledWith({}, 409, expect.stringContaining('recurring'), 'CONFLICT');
     expect(mockGrant).not.toHaveBeenCalled();
   });
 });

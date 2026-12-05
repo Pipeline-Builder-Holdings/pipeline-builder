@@ -3,7 +3,7 @@
 
 import { runConcurrent } from '@pipeline-builder/api-core';
 
-import { isIndex } from './manifest.js';
+import { childDigests, isIndex } from './manifest.js';
 import {
   getManifest,
   putManifest,
@@ -16,7 +16,7 @@ import { tunables } from '../config/tunables.js';
 // Parallelism budget for cross-repo copy. 3 children × 8 unique blobs per
 // child = 24 in-flight registry calls at most. Tuned for a comfortable load
 // on the in-cluster registry. Override via `REGISTRY_COPY_PARALLEL_*`.
-export const COPY_PARALLEL_CHILDREN = tunables.copy.parallelChildren;
+const COPY_PARALLEL_CHILDREN = tunables.copy.parallelChildren;
 export const COPY_PARALLEL_BLOBS = tunables.copy.parallelBlobs;
 
 /**
@@ -96,7 +96,7 @@ export async function copyManifestTree(
   // mis-typed / Content-Type-less index isn't silently single-arch-copied,
   // dropping its child manifests.
   if (isIndex(sourceManifest.mediaType, body)) {
-    const children = (body.manifests as Array<{ digest: string }> | undefined) ?? [];
+    const children = childDigests(body).map((digest) => ({ digest }));
     // Collect unique blob digests across all child manifests so duplicates
     // (shared base layers across platforms) get mounted once.
     const uniqueBlobs = new Set<string>();

@@ -3,13 +3,13 @@
 
 // The "Ask" agent's read-only "Explain" brain: retrieval-augmented how-to answers.
 //
-// `answerHowTo` / `streamHowTo` retrieve the most relevant documentation chunks from
-// a GroundingIndex and ask the model to answer using ONLY that context, citing the
+// `streamHowTo` retrieves the most relevant documentation chunks from
+// a GroundingIndex and asks the model to answer using ONLY that context, citing the
 // sections it used. This is the read-only core — no write tools, nothing
 // mutated. The HTTP service wires a model (via the provider registry) + a docs index
-// to these functions and streams the result over SSE.
+// to it and streams the result over SSE.
 
-import { generateText, streamText } from 'ai';
+import { streamText } from 'ai';
 import type { LanguageModel, LanguageModelUsage } from 'ai';
 
 import { cachedSystemPrompt } from './ai-call.js';
@@ -23,7 +23,7 @@ export interface AskSource {
   url?: string;
 }
 
-export interface AnswerHowToOptions {
+export interface HowToOptions {
   model: LanguageModel;
   /** The user's question. */
   query: string;
@@ -79,7 +79,7 @@ export function buildGroundingContext(hits: GroundingHit[]): string {
  * the cacheable static prompt (see {@link buildMessages}), and the SDK refuses
  * system-role entries in `messages` (InvalidPromptError) unless told otherwise.
  */
-function callSettings(opts: AnswerHowToOptions) {
+function callSettings(opts: HowToOptions) {
   return {
     allowSystemInMessages: true,
     abortSignal: opts.abortSignal,
@@ -94,7 +94,7 @@ function toSources(hits: GroundingHit[]): AskSource[] {
 }
 
 /** Retrieve, build the grounded messages, and derive the sources — shared prelude. */
-function prepare(opts: AnswerHowToOptions): { messages: ReturnType<typeof buildMessages>; sources: AskSource[] } {
+function prepare(opts: HowToOptions): { messages: ReturnType<typeof buildMessages>; sources: AskSource[] } {
   const hits = opts.index.search(opts.query, opts.topK ?? 5);
   const context = buildGroundingContext(hits);
   return { messages: buildMessages(opts, context), sources: toSources(hits) };
@@ -105,23 +105,13 @@ function prepare(opts: AnswerHowToOptions): { messages: ReturnType<typeof buildM
  * the prefix every turn shares), then the per-query documentation context as its own
  * system message, then any history and the question.
  */
-function buildMessages(opts: AnswerHowToOptions, context: string) {
+function buildMessages(opts: HowToOptions, context: string) {
   return [
     cachedSystemPrompt(SYSTEM_PROMPT),
     { role: 'system' as const, content: `## Documentation context\n\n${context}` },
     ...(opts.history ?? []),
     { role: 'user' as const, content: opts.query },
   ];
-}
-
-/**
- * Answer a how-to question, grounded in the docs index. Returns the full text plus
- * the sources it was grounded in.
- */
-export async function answerHowTo(opts: AnswerHowToOptions): Promise<{ text: string; sources: AskSource[] }> {
-  const { messages, sources } = prepare(opts);
-  const result = await generateText({ model: opts.model, messages, ...callSettings(opts) });
-  return { text: result.text, sources };
 }
 
 /** What a how-to stream yields. */
@@ -143,7 +133,7 @@ export type AskStreamEvent =
  * from the iterator, and `provider-responded` marks the moment a call was paid
  * for — so callers can refund exactly when the provider was never reached.
  */
-export function streamHowTo(opts: AnswerHowToOptions): { sources: AskSource[]; events: AsyncIterable<AskStreamEvent> } {
+export function streamHowTo(opts: HowToOptions): { sources: AskSource[]; events: AsyncIterable<AskStreamEvent> } {
   const { messages, sources } = prepare(opts);
   const result = streamText({ model: opts.model, messages, ...callSettings(opts) });
   return { sources, events: toAskEvents(result.fullStream, opts.abortSignal) };

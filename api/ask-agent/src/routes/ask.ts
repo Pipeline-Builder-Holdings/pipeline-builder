@@ -141,7 +141,7 @@ export function askQuotaDetail(slot: Pick<AiCallSlot, 'reservation' | 'waived' |
 /**
  * Read-only "Ask" agent routes: grounded how-to answers over the docs corpus.
  *
- * Gated with `requireFeature('ai_generation')` (reused for v1 — same entitlement as
+ * Gated with `requireFeature('ai_generation')` (the same entitlement as
  * pipeline/plugin AI). Each turn resolves its model FIRST, then reserves its
  * `aiCalls` slot (`withAiCallReservation`, via a service-minted auth header — the
  * quota `/increment` endpoint rejects user principals): the model's weight in
@@ -166,15 +166,15 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   //
   // Asked by the panel BEFORE the user types, so it can open straight into help
   // topics rather than inviting a question that is going to fail. Outside its
-  // business-hours window `ask-model` has zero replicas, and the only signal
-  // used to be the failed turn itself.
+  // business-hours window `ask-model` has zero replicas, and without this the
+  // only signal would be the failed turn itself.
   //
   // Without `?probe=true`, resolution is CONFIGURATION ONLY — `resolveModelSelection`
   // never opens a socket (see services/model-window.ts) — so this stays a cheap,
   // side-effect free read that never wakes the model. It therefore PREDICTS from
   // the configured schedule rather than observing the Deployment: a `true` here
   // is "no reason to think it is off", and a turn that still fails is explained
-  // by `sendAskFailure` as before. Deliberately no quota reservation: no
+  // by `sendAskFailure`. Deliberately no quota reservation: no
   // provider is contacted and nothing is billed.
   //
   // Predicts what the routes below resolve when the caller names no provider:

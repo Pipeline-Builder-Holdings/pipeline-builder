@@ -147,6 +147,14 @@ export function envStr(name: string, def: string): string {
 }
 
 /**
+ * Whether this process runs with `NODE_ENV=production` — the one spelling of the
+ * check every production-only guard keys off. Read at call time (tests flip it).
+ */
+export function isProductionEnv(): boolean {
+  return envStr('NODE_ENV', '') === 'production';
+}
+
+/**
  * Read a comma-separated list: entries trimmed, blanks dropped. Unset / blank →
  * `def` (a copy). The one parse for every `A, B ,,C` list knob, so no two of
  * them disagree about whitespace or empty entries.

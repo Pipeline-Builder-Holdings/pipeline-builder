@@ -4,7 +4,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 
 /** PostgreSQL SQLSTATE for `unique_violation`. */
-export const PG_UNIQUE_VIOLATION = '23505';
+const PG_UNIQUE_VIOLATION = '23505';
 
 /**
  * True when `err` is a PostgreSQL unique-constraint violation. Drizzle may

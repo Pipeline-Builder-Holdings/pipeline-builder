@@ -74,8 +74,6 @@ const KEY_PREFIX = 'image-registry:storage-snapshot:';
 const META_KEY = `${KEY_PREFIX}meta`;
 const SEQ_KEY = `${KEY_PREFIX}seq`;
 const orgKey = (orgId: string): string => `${KEY_PREFIX}org:${orgId}`;
-/** Records outlive any freshness window by far; the expiry only drops departed orgs. */
-const RECORD_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const LOCK_KEY = leaderLockKey('image-registry', 'storage-snapshot');
 
@@ -103,7 +101,7 @@ export const SNAPSHOT_LAST_SUCCESS_GAUGE = 'registry_storage_snapshot_last_succe
  * carries on and the marker names the org, which reads as unknown (the push
  * gate refuses) until a later write lands.
  */
-export const SNAPSHOT_ORG_WRITE_FAILURES_COUNTER = 'registry_storage_snapshot_org_write_failures_total';
+const SNAPSHOT_ORG_WRITE_FAILURES_COUNTER = 'registry_storage_snapshot_org_write_failures_total';
 /** Gauge: the interval (seconds) the last completed run was scheduled at; the stale alert's yardstick. */
 export const SNAPSHOT_INTERVAL_GAUGE = 'registry_storage_snapshot_interval_seconds';
 
@@ -114,7 +112,7 @@ export const SNAPSHOT_INTERVAL_GAUGE = 'registry_storage_snapshot_interval_secon
  * another full walk inside the same interval. Under 1 so ordinary timer jitter
  * never skips a run that is due.
  */
-export const RECENT_RUN_FRACTION = 0.9;
+const RECENT_RUN_FRACTION = 0.9;
 
 /** The marker of the last COMPLETED run. */
 export interface SnapshotMeta {
@@ -175,7 +173,7 @@ function figuresFrom(perRepo: ReadonlyMap<string, RepoUsage> | undefined, seq: n
  * leaves the org incomplete. The record's `runId` never goes backwards, so a
  * record that already counted as current for the latest marker still does.
  */
-export function mergeOrgRecord(opts: {
+function mergeOrgRecord(opts: {
   measured: ReadonlyMap<string, RepoFigure>;
   repos: readonly string[];
   stored: OrgRecord | null;
@@ -318,7 +316,7 @@ async function storeMergedOrgRecord(s: SnapshotStore, orgId: string, build: (sto
   for (let attempt = 0; attempt < attempts; attempt++) {
     const raw = await s.get(key);
     const record = build(parse<OrgRecord>(raw));
-    if (await s.setIfUnchanged(key, raw, JSON.stringify(record), RECORD_TTL_SECONDS)) return record;
+    if (await s.setIfUnchanged(key, raw, JSON.stringify(record), tunables.storageSnapshot.recordTtlSeconds)) return record;
   }
   throw new Error(`org record still contended after ${attempts} attempts`);
 }
@@ -334,7 +332,7 @@ function publishSnapshotGauges(meta: SnapshotMeta): void {
  * so dashboards and the stale alert read the fleet's last success from any
  * replica. No marker yet → nothing to publish. Never throws.
  */
-export async function republishSnapshotGauges(): Promise<void> {
+async function republishSnapshotGauges(): Promise<void> {
   try {
     const meta = parse<SnapshotMeta>(await getStore().get(META_KEY));
     if (meta) publishSnapshotGauges(meta);
@@ -502,7 +500,7 @@ export async function runStorageSnapshot(opts: { intervalMs: number; signal?: Ab
     orgs: orgRepos.size,
     ...(unstoredOrgs.length > 0 ? { incompleteOrgIds: unstoredOrgs.sort() } : {}),
   };
-  await s.set(META_KEY, JSON.stringify(meta), RECORD_TTL_SECONDS);
+  await s.set(META_KEY, JSON.stringify(meta), tunables.storageSnapshot.recordTtlSeconds);
   publishSnapshotGauges(meta);
 
   const phases: Record<string, number> = {
@@ -553,6 +551,19 @@ export async function runStorageSnapshotCycle(opts: { intervalMs: number; signal
   return outcome;
 }
 
+/**
+ * One limiter for every targeted refresh, so a burst of invalidations across
+ * many orgs (a GC sweep, a bulk delete) keeps at most `storageScanConcurrency()`
+ * registry calls in flight in total, not that many per org. Rebuilt when the
+ * configured concurrency changes.
+ */
+let refreshLimiter: { concurrency: number; limiter: ReturnType<typeof createLimiter> } | undefined;
+function sharedRefreshLimiter(): ReturnType<typeof createLimiter> {
+  const concurrency = storageScanConcurrency();
+  if (refreshLimiter?.concurrency !== concurrency) refreshLimiter = { concurrency, limiter: createLimiter(concurrency) };
+  return refreshLimiter.limiter;
+}
+
 /** In-flight targeted refreshes, one per org; `again` coalesces a burst into one re-run. */
 const refreshing = new Map<string, { promise: Promise<void>; again: boolean }>();
 
@@ -564,7 +575,7 @@ async function refreshOnce(orgId: string): Promise<void> {
   const startedAt = Date.now();
   const seq = await s.nextSeq();
   const repos = [...record.repos].sort();
-  const scan = await scanRepositories(repos, { perRepo: true });
+  const scan = await scanRepositories(repos, { perRepo: true, limiter: sharedRefreshLimiter() });
   // Merge into what is stored AT THE WRITE: a full run may have written since
   // this refresh read the record (or write while this one is in flight — the
   // write is conditional on what it merged). The run's repositories (including

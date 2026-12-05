@@ -172,13 +172,12 @@ describe('list / isolation', () => {
     expect((await call(ctl.listDeletedAlertDestinations, { orgId: '', userId: 'u' })).statusCode).toBe(400);
   });
 
-  it('the cross-tenant list is sysadmin-only and spans every org (still masked)', async () => {
+  it('the cross-tenant list spans every org (still masked)', async () => {
     await create(A, { channel: 'slack', label: 'a', target: SLACK });
     await create(B, { channel: 'in-app', label: 'b' });
 
-    expect((await call(ctl.listAllAlertDestinations, A)).statusCode).toBe(403);
-
-    const res = await call(ctl.listAllAlertDestinations, { orgId: 'sys', userId: 'root', isSuperAdmin: true });
+    // Gated at the route (system-org platform:read); the handler adds no superadmin check.
+    const res = await call(ctl.listAllAlertDestinations, { orgId: 'sys', userId: 'operator' });
     expect(res.statusCode).toBe(200);
     const list = res.body!.data.destinations as Array<{ orgId: string; target: string }>;
     expect(list.map((x) => x.orgId).sort()).toEqual([A.orgId, B.orgId]);

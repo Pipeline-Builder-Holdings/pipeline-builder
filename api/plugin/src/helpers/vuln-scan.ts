@@ -44,9 +44,9 @@ import * as os from 'os';
 import path from 'path';
 
 import {
-  createLogger, errorMessage, scanFindingKey, SCAN_SUMMARY_MAX_BINARIES, SCAN_SUMMARY_MAX_FINDINGS,
+  ADVISORY_SEVERITIES, createLogger, errorMessage, scanFindingKey, SCAN_SUMMARY_MAX_BINARIES, SCAN_SUMMARY_MAX_FINDINGS,
   GRYPE_PACKAGE_TYPES, toGrypePackageType,
-  type GrypePackageType, type PluginScanFinding, type PluginScanFindingLocation, type PluginScanSummary,
+  type AdvisorySeverity, type GrypePackageType, type PluginScanFinding, type PluginScanFindingLocation, type PluginScanSummary,
 } from '@pipeline-builder/api-core';
 import { incCounter, observe, setGauge } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
@@ -67,12 +67,8 @@ const logger = createLogger('vuln-scan');
 
 export type ScanTrigger = 'build' | 'rescan' | 'promote';
 
-export interface VulnCounts {
-  critical: number;
-  high: number;
-  medium: number;
-  low: number;
-}
+/** Findings per counted severity — the advisory severities, so a draft advisory can carry any of them. */
+export type VulnCounts = Record<AdvisorySeverity, number>;
 
 /**
  * One critical/high finding — what an advisory draft, a gate message and a
@@ -382,7 +378,8 @@ function recordDbCacheSize(cacheDir: string): void {
 // Parsing
 // -----------------------------------------------------------------------------
 
-const COUNTED = ['critical', 'high', 'medium', 'low'] as const;
+/** The severities a finding is counted (and kept) under; grype's negligible/unknown are dropped. */
+const COUNTED = ADVISORY_SEVERITIES;
 
 /** grype's per-record exploitability enrichment (0.121: `knownExploited` = CISA KEV, `epss` = FIRST EPSS). */
 interface GrypeExploitability {

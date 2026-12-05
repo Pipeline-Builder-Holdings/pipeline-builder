@@ -73,3 +73,18 @@ it('shows the server message when applying fails', async () => {
   fireEvent.click(apply);
   expect(await screen.findByText('Quota exceeded for rules')).toBeInTheDocument();
 });
+
+it('a failed load offers Retry instead of an empty, un-appliable list', async () => {
+  getRuleTemplates.mockResolvedValueOnce({ success: false, message: 'compliance down' });
+  render(<TemplateOnboarding />);
+  expect(await screen.findByText(/compliance down/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /apply 0 templates/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+  expect(await screen.findByRole('button', { name: /pin images/i })).toBeInTheDocument();
+});
+
+it('an empty catalog says so', async () => {
+  getRuleTemplates.mockResolvedValueOnce({ success: true, data: { templates: [] } });
+  render(<TemplateOnboarding />);
+  expect(await screen.findByText(/No starter templates are available/)).toBeInTheDocument();
+});

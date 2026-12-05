@@ -31,7 +31,7 @@ import { createUpdateRuleRoutes } from './routes/update-rules.js';
 import { createValidateRoutes } from './routes/validate.js';
 
 /** Dependencies the route factories need. */
-export interface ComplianceRouteDeps {
+interface ComplianceRouteDeps {
   quotaService: QuotaService;
 }
 

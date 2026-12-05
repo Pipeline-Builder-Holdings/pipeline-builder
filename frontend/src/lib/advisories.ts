@@ -7,7 +7,7 @@
  */
 
 import { ADVISORY_SEVERITIES } from '@pipeline-builder/api-core/wire-vocabulary';
-import type { BadgeColor } from '@/components/ui/Badge';
+import type { BadgeColor, BadgeSpec } from '@/components/ui/Badge';
 import type { AdvisorySeverity, AdvisorySource, AdvisoryState } from '@/types/ecosystem';
 
 
@@ -51,16 +51,10 @@ export function severityLabel(severity: string): string {
   return known ? ADVISORY_SEVERITY_META[known].label : severity;
 }
 
-export const ADVISORY_STATE_LABELS: Record<AdvisoryState, string> = {
-  draft: 'Draft',
-  published: 'Published',
-  withdrawn: 'Withdrawn',
-};
-
-export const ADVISORY_STATE_COLORS: Record<AdvisoryState, BadgeColor> = {
-  draft: 'yellow',
-  published: 'red',
-  withdrawn: 'gray',
+export const ADVISORY_STATE: Record<AdvisoryState, BadgeSpec> = {
+  draft: { label: 'Draft', color: 'yellow' },
+  published: { label: 'Published', color: 'red' },
+  withdrawn: { label: 'Withdrawn', color: 'gray' },
 };
 
 export const ADVISORY_SOURCE_LABELS: Record<AdvisorySource, string> = {

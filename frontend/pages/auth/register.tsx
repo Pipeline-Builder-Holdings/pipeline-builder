@@ -254,7 +254,7 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
 
                 <Button type="submit" disabled={isSubmitting} fullWidth className="text-sm mt-1">
                   {isSubmitting
-                    ? <><LoadingSpinner size="sm" className="mr-2" /> Creating...</>
+                    ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Creating...</>
                     : <><UserPlus className="w-4 h-4 mr-1.5" /> Create account</>
                   }
                 </Button>
@@ -279,7 +279,7 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
                         className="text-sm"
                       >
                         {oauthBusy === p
-                          ? <><LoadingSpinner size="sm" className="mr-2" /> Redirecting…</>
+                          ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
                           : <><LogIn className="w-4 h-4 mr-1.5" /> Sign up with {providerLabel(p)}</>}
                       </Button>
                     ))}

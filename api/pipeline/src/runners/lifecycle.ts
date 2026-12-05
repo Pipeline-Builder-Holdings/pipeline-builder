@@ -113,7 +113,7 @@ export async function finishRequest(
 }
 
 /** Apply a runner verdict to a request. Returns the retry delay, if any. */
-export async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: RunnerRow, verdict: ReplyVerdict): Promise<DispatchResult> {
+async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: RunnerRow, verdict: ReplyVerdict): Promise<DispatchResult> {
   const now = deps.now();
   if (verdict.kind === 'success') {
     await recordRunnerSuccess(deps, runner, verdict);
@@ -238,7 +238,7 @@ export async function recordRunnerFailure(deps: RunnerDeps, runner: RunnerRow, i
  * the transition, so the orgs hear once. Returns the row when THIS call made
  * the transition, else null.
  */
-export async function markUnreachable(deps: RunnerDeps, runner: RunnerRow, cause: string): Promise<RunnerRow | null> {
+async function markUnreachable(deps: RunnerDeps, runner: RunnerRow, cause: string): Promise<RunnerRow | null> {
   const updated = await deps.store.markRunnerUnreachable(runner.id);
   if (!updated) return null;
   healthAudit(deps, runner, 'unreachable');
@@ -276,7 +276,7 @@ function healthAudit(deps: RunnerDeps, runner: RunnerRow, health: string): void 
 }
 
 /** Re-enqueue a recovered runner's paused requests. */
-export async function resumeRunner(deps: RunnerDeps, runnerId: string): Promise<number> {
+async function resumeRunner(deps: RunnerDeps, runnerId: string): Promise<number> {
   const queued = await deps.store.listRunnerRequests(runnerId, ['queued']);
   for (const r of queued) await deps.queue.enqueue(r.id);
   return queued.length;
@@ -368,7 +368,7 @@ export async function processDelivery(deps: RunnerDeps, requestId: string): Prom
 }
 
 /** The last known location, when the registry has one. */
-export async function hintFor(deps: RunnerDeps, request: RunRequestRow): Promise<{ region: string; pipelineName: string } | undefined> {
+async function hintFor(deps: RunnerDeps, request: RunRequestRow): Promise<{ region: string; pipelineName: string } | undefined> {
   const link = await deps.store.getRegistryLink(request.pipelineId, request.orgId).catch(() => null);
   return link && link.region ? { region: link.region, pipelineName: link.pipelineName } : undefined;
 }
@@ -540,7 +540,7 @@ async function healthPing(deps: RunnerDeps, runner: RunnerRow, unhealthyAfterPin
  * leader may export it: a replica that lost the lock would otherwise keep its
  * last value forever, and `max()` in RunnerUnreachable would keep firing.
  */
-export const UNHEALTHY_GAUGE = 'pipeline_runners_unhealthy';
+const UNHEALTHY_GAUGE = 'pipeline_runners_unhealthy';
 /**
  * `pipeline_runner_reporting_failed_events`: CodePipeline events waiting in the
  * reporting dead-letter queues of all active connectors (each one's last

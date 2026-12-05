@@ -26,14 +26,14 @@ export const CLIENT_UPGRADE_REQUIRED_METRIC = 'pipeline_manager_upgrade_required
  * control (a CLI can omit or overstate its version; a vulnerable version is
  * shut out by revoking tokens, never by this).
  */
-export const CI_CALLER_HEADER = 'X-CodeBuild-Build-Id';
+const CI_CALLER_HEADER = 'X-CodeBuild-Build-Id';
 
 /** Distinct `version` label values one process will emit before folding the rest into `other`. */
 export const MAX_VERSION_LABELS = 64;
 const seenVersions = new Set<string>();
 
 /** `x.y.z` of a version (prerelease / build dropped). */
-export function versionLabel(v: string): string {
+function versionLabel(v: string): string {
   return v.replace(/^v/, '').split(/[-+]/, 1)[0]!;
 }
 

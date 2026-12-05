@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { errorMessage } from '@pipeline-builder/api-core';
 import pico from 'picocolors';
 import { resolveDeployRegion } from './aws-env.js';
-import { executeCdkShellCommand, resolveBoilerplatePath, spawnCdkShellCommand } from './cdk-utils.js';
+import { executeCdkShellCommand, boilerplateAppArg, spawnCdkShellCommand } from './cdk-utils.js';
 import { ensureOutputDirectory, printInfo, printKeyValue, printSection, printSuccess, printWarning } from './output-utils.js';
 import { withPropsFile } from './props-file.js';
 import { buildRegistryPayload, identityMismatchWarning, readStepManifest, writePendingIntent } from './registry.js';
@@ -15,8 +15,8 @@ import { type Pipeline } from '../types/index.js';
 
 const { bold, cyan, dim } = pico;
 
-// ESM has no __dirname; derive it from this module's URL. `resolveBoilerplatePath`
-// returns `../boilerplate.js`, which is the same target whether resolved from
+// ESM has no __dirname; derive it from this module's URL. `boilerplateAppArg`
+// resolves `../boilerplate.js`, which is the same target whether resolved from
 // src/commands or src/utils (both are siblings under src/), so this stays correct.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -99,7 +99,7 @@ export async function runDeploy(input: RunDeployInput): Promise<void> {
   if (input.app) assertShellSafe(input.app, 'app');
   const profileArg = profile ? `--profile=${shellQuote(profile)}` : '';
   const outputArg = `--output=${shellQuote(output)}`;
-  const appArg = input.app ? `--app=${shellQuote(input.app)}` : `--app="node ${resolveBoilerplatePath(__dirname)}"`;
+  const appArg = input.app ? `--app=${shellQuote(input.app)}` : boilerplateAppArg(__dirname);
   const command = `cdk deploy ${profileArg} --require-approval=${shellQuote(requireApproval)} ${outputArg} --notices=false ${appArg}`;
 
   printSection('CDK Execution');

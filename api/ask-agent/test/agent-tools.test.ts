@@ -1144,11 +1144,21 @@ describe('edit — propose_plugin_edit', () => {
   });
 
   it('dry-runs the WHOLE edited spec, not only the changed fields', async () => {
-    plugin.get.mockResolvedValue({ data: { plugin: { id: 'pl1', name: 'trivy', category: 'security', summary: 'old' } } });
-    await call('propose_plugin_edit', { id: 'pl1', changes: { summary: 'new summary' } });
+    plugin.get.mockResolvedValue({ data: { plugin: { id: 'pl1', name: 'trivy', category: 'security', description: 'old' } } });
+    await call('propose_plugin_edit', { id: 'pl1', changes: { description: 'new description' } });
     // A rule on an untouched field (here `name`/`category`) must see its real value.
     expect(compliance.post).toHaveBeenCalledWith('/compliance/validate/plugin/dry-run', {
-      attributes: expect.objectContaining({ name: 'trivy', category: 'security', summary: 'new summary', visibility: 'private' }),
+      attributes: expect.objectContaining({ name: 'trivy', category: 'security', description: 'new description' }),
+    });
+  });
+
+  it('judges the edit at the plugin\'s STORED visibility, as PUT /plugins/:id re-checks it', async () => {
+    plugin.get.mockResolvedValue({ data: { plugin: { id: 'pl1', name: 'trivy', visibility: 'public', summary: 'old' } } });
+    await call('propose_plugin_edit', { id: 'pl1', changes: { summary: 'new summary' } });
+    // A rule on public plugins must see `public`: judging every edit as
+    // `private` reported a compliant draft the update route then blocks.
+    expect(compliance.post).toHaveBeenCalledWith('/compliance/validate/plugin/dry-run', {
+      attributes: expect.objectContaining({ name: 'trivy', visibility: 'public' }),
     });
   });
 });

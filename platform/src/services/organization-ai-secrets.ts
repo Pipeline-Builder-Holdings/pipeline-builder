@@ -50,7 +50,8 @@ export function changedAiProviderFields(body: Record<string, unknown>): string[]
 
 /**
  * Apply an AI-provider-key update onto `keys` in place. `null`/`''` clears a
- * key; an unset field is left untouched. String values are bounded then
+ * key (set to `undefined`, so the slot is still listed as changed); an unset
+ * field is left untouched. String values are bounded then
  * encrypted (JSON-stringified `EncryptedBlob`). Throws {@link ORG_AI_KEY_TOO_LONG}
  * when a value exceeds {@link AI_PROVIDER_KEY_MAX_LEN}.
  *

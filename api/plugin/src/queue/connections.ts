@@ -255,22 +255,31 @@ export const TIER_CACHE_TTL_MS = config.queue.tierCacheTtlMs;
 // neighbouring queue until the TTL, so no cross-replica invalidation is needed.
 const tierCache = new CacheService({ prefix: 'plugin-tier:', defaultTtlSeconds: TIER_CACHE_TTL_MS / 1000, maxEntries: 5_000, invalidationBus: null });
 
+/**
+ * How long a FALLBACK tier (quota service unreachable) is cached: long enough
+ * that an outage doesn't send every build to the quota service, short enough
+ * that a paid org isn't routed to the default tier's queue and buildkit pool
+ * for the whole tier-cache TTL after a one-request blip.
+ */
+export const TIER_FALLBACK_CACHE_TTL_MS = Math.min(30_000, TIER_CACHE_TTL_MS);
+
 /** Look up the org's tier with a short-TTL in-process cache. Falls open to
- *  DEFAULT_TIER (and caches the fallback) when the quota service is
- *  unreachable so a transient outage doesn't fail every build submission. */
+ *  DEFAULT_TIER (cached only for {@link TIER_FALLBACK_CACHE_TTL_MS}) when the
+ *  quota service is unreachable so a transient outage doesn't fail every build
+ *  submission. */
 export async function getOrgTier(quotaService: QuotaService, orgId: string, authHeader: string): Promise<PlanTier> {
   const cached = await tierCache.get<PlanTier>(orgId);
   if (cached) return cached;
 
-  let tier: PlanTier;
   try {
-    tier = await quotaService.getTier(orgId, authHeader);
+    const tier = await quotaService.getTier(orgId, authHeader);
+    await tierCache.set(orgId, tier);
+    return tier;
   } catch (err) {
     logger.warn('Plan tier lookup failed; using default tier', { orgId, error: errorMessage(err) });
-    tier = DEFAULT_TIER;
+    await tierCache.set(orgId, DEFAULT_TIER, TIER_FALLBACK_CACHE_TTL_MS / 1000);
+    return DEFAULT_TIER;
   }
-  await tierCache.set(orgId, tier);
-  return tier;
 }
 
 // ---------------------------------------------------------------------------

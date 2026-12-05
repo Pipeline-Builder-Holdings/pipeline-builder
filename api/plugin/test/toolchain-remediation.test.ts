@@ -178,7 +178,6 @@ function ports(o: { labels?: Record<string, string>; smokeFails?: boolean; gateR
     runTool: async () => undefined,
     discardImage: async (r: { digest: string }) => { discarded.push(r.digest); },
     imageReference: (r: { name: string; digest: string }) => `reg:5000/library/${r.name}@${r.digest}`,
-    askAgent: async () => null,
     ensureSharedBase: async () => null,
   };
 }

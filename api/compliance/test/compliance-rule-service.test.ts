@@ -80,6 +80,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   withTenantTx: (fn: (tx: unknown) => unknown) => fn({
     insert: dbInsert,
     select: dbSelect,
+    execute: async () => [],
   }),
 }));;
 
@@ -239,6 +240,7 @@ describe('ComplianceRuleService', () => {
     type Trigger = { triggerRuleChangeScan(orgId: string, target: string, userId?: string): Promise<void> };
 
     it('queues a pending scan for a tenant org', async () => {
+      dbInsertValues.mockReturnValueOnce({ returning: async () => [{ id: 'scan-1' }] });
       await (svc as unknown as Trigger).triggerRuleChangeScan('org-1', 'plugin', 'u1');
       expect(dbInsertValues).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-1', target: 'plugin', status: 'pending', triggeredBy: 'rule-change' }));
     });

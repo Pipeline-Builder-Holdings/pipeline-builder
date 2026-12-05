@@ -23,8 +23,8 @@
  * | rating     | 10     | Bayesian rating / 5; only with ≥ 3 ratings                            |
  */
 
-export const HEALTH_COMPONENTS = ['runtime', 'vulns', 'freshness', 'signed', 'smokeTest', 'docs', 'rating'] as const;
-export type HealthComponent = (typeof HEALTH_COMPONENTS)[number];
+
+import { HEALTH_COMPONENTS, type HealthComponent } from './plugin-catalog.js';
 
 /** Nominal weight of each component (they sum to 100). */
 export const HEALTH_WEIGHTS: Readonly<Record<HealthComponent, number>> = {
@@ -201,16 +201,4 @@ export function publisherSuccessRate(listings: ReadonlyArray<{ successRate30d: n
     succeeded += l.successRate30d * l.runs30d;
   }
   return runs === 0 ? null : round3(succeeded / runs);
-}
-
-/** Display band for a score: good ≥ 80, fair ≥ 50, poor below, unknown when null. */
-export type HealthBand = 'good' | 'fair' | 'poor' | 'unknown';
-export const HEALTH_BAND_GOOD = 80;
-export const HEALTH_BAND_FAIR = 50;
-
-export function healthBand(score: number | null | undefined): HealthBand {
-  if (score === null || score === undefined || !Number.isFinite(score)) return 'unknown';
-  if (score >= HEALTH_BAND_GOOD) return 'good';
-  if (score >= HEALTH_BAND_FAIR) return 'fair';
-  return 'poor';
 }

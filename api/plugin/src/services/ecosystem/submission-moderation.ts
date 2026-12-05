@@ -433,9 +433,14 @@ export async function linkClaimedSubmissions(input: {
     if (!input.claimantEmailHash) return 0;
     const rows = (await submissions.list({ listingId: input.listing.id, statuses: ['approved'] }))
       .filter((s) => s.emailHash === input.claimantEmailHash);
+    // Counted as LINKED, not as found: a row another claim linked first is not
+    // this claimer's to announce (N5 used to go out, and the count came back,
+    // even when every transition lost).
+    let linked = 0;
     for (const s of rows) {
       const done = await submissions.transition(s.id, 'approved', { status: 'claimed' });
       if (!done) continue;
+      linked++;
       ecosystemAudit({
         action: 'plugin.submission.claim',
         actor: input.actor,
@@ -447,8 +452,8 @@ export async function linkClaimedSubmissions(input: {
       });
       recordSubmission('claimed');
     }
-    if (rows.length > 0) await notifySubmissionClaimed({ userId: input.userId, orgId: input.orgId, listing: `${input.publisherHandle}/${input.listing.name}` });
-    return rows.length;
+    if (linked > 0) await notifySubmissionClaimed({ userId: input.userId, orgId: input.orgId, listing: `${input.publisherHandle}/${input.listing.name}` });
+    return linked;
   } catch (err) {
     logger.warn('Linking claimed submissions failed', { listingId: input.listing.id, error: errorMessage(err) });
     return 0;

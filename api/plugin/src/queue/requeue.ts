@@ -157,6 +157,15 @@ export async function retryFailedJob(failedJob: Job<PluginBuildJobData>, quotaSe
 async function retryLockedFailedJob(failedJob: Job<PluginBuildJobData>, jobId: string, quotaService: QuotaService, retrier: Retrier): Promise<string | null> {
   if (!(await failedJob.isFailed())) return null;
 
+  // The terminal cleanup already deleted this build's context (local dir AND
+  // the staged S3 object — markBuildContextCleaned), so a re-run could only die
+  // in ensureLocalBuildContext with "Build context missing" after reserving a
+  // quota slot. Refuse up front with the actionable answer instead.
+  if (failedJob.data?.contextCleaned === true) {
+    throw new AppError(409, ErrorCode.CONFLICT,
+      'This build\'s context was already cleaned up, so it cannot be retried; upload the plugin again.');
+  }
+
   // Refuse a manual retry when this job has already been handed to the DLQ (a
   // retryable final attempt creates a queue-qualified DLQ entry; the failure
   // handler then removes the tier `failed` entry, but that removal is

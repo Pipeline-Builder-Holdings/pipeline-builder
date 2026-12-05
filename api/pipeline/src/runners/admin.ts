@@ -18,7 +18,8 @@ import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
 import { deliverPush, verdictCode } from './delivery.js';
 import type { RunnerDeps } from './deps.js';
 import { finishRequest, recordRunnerFailure, recordRunnerSuccess } from './lifecycle.js';
-import { eligibleRunners, RunnerRouteError, type EligibleRunner } from './routing.js';
+import { eligibleRunners, RunnerRouteError } from './routing.js';
+import { orgDefaultRunner } from './runner-choice.js';
 import type { RunnerRow } from './store.js';
 import { checkFunctionUrl } from './url-policy.js';
 import { MAX_RUNNERS_PER_ORG, PENDING_STATUSES } from './vocabulary.js';
@@ -108,16 +109,6 @@ export function runnerDto(row: RunnerRow, viewerOrgId: string, pipelineCount = 0
     reporting: row.reportingFailedEvents == null ? null : { failedEvents: row.reportingFailedEvents, lastEventAt: iso(row.reportingLastEventAt) },
     isDefault,
   };
-}
-
-/**
- * The org's default connector: its explicit one, else — with exactly one
- * eligible connector — that one, implicitly (no row).
- */
-export async function orgDefaultRunner(deps: RunnerDeps, orgId: string, eligible: readonly EligibleRunner[]): Promise<{ defaultRunnerId: string | null; defaultExplicit: boolean }> {
-  const explicit = await deps.store.getRunnerDefault(orgId);
-  if (explicit) return { defaultRunnerId: explicit.runnerId, defaultExplicit: true };
-  return { defaultRunnerId: eligible.length === 1 ? eligible[0]!.runner.id : null, defaultExplicit: false };
 }
 
 export async function listRunners(deps: RunnerDeps, orgId: string, parentOrgId?: string) {

@@ -521,6 +521,14 @@ export function createAdminSubscriptionRoutes(): Router {
       const targetOrgId = getParam(req.params, 'orgId');
       if (!targetOrgId) return sendError(res, 400, 'orgId is required', ErrorCode.MISSING_REQUIRED_FIELD);
       const result = await purgeOrgBilling(targetOrgId, userId);
+      // Unlike the org-purge cascade, this Purge can target an org that still
+      // EXISTS — and removing its subscription rows leaves its synced paid
+      // entitlements behind, which the drift reconcile (it walks subscription
+      // rows) never revisits. Once nothing billable is left, sync the baseline.
+      if (result.subscriptions > 0 && result.retained === 0) {
+        const synced = await syncEntitlements(targetOrgId, BASELINE_TIER, billingServiceAuth(targetOrgId), undefined, []);
+        if (!synced) logger.warn('Purge could not reset entitlements to the baseline tier', { orgId: targetOrgId });
+      }
       return sendSuccess(res, 200, { deleted: result.subscriptions, events: result.billingEvents, retained: result.retained });
     }, { requireOrgId: false }),
   );

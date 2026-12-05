@@ -17,6 +17,7 @@ import { asTenantContext, bootTenantDb, type TenantTestDb } from '@pipeline-buil
 
 const { complianceRuleService, InvalidRuleRegexError } = await import('../src/services/compliance-rule-service.js');
 const { evaluateEntity } = await import('../src/helpers/evaluate-entity.js');
+const { compliancePolicyService } = await import('../src/services/policy-service.js');
 
 let tdb: TenantTestDb;
 // The raw PGlite handle's type, via the testing entry (PGlite is pipeline-data's dependency, not this service's).
@@ -63,7 +64,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await owner((q) => q.exec('DELETE FROM compliance_rule_history; DELETE FROM compliance_scans; DELETE FROM compliance_rules;'));
+  await owner((q) => q.exec('DELETE FROM compliance_rule_history; DELETE FROM compliance_scans; DELETE FROM compliance_rules; DELETE FROM compliance_policies;'));
 });
 
 describe('rule CRUD + history (real Postgres, RLS)', () => {
@@ -153,6 +154,20 @@ describe('rule CRUD + history (real Postgres, RLS)', () => {
     expect(rows).toEqual([]);
   });
 
+  it('a value-only patch to a regex rule validates the NEW pattern', async () => {
+    const created = await as(() => complianceRuleService.create(ruleInput({ operator: 'regex', value: '^web' }) as never, USER));
+    await expect(as(() => complianceRuleService.update(created.id, { value: '(a+)+$' }, ORG, USER)))
+      .rejects.toBeInstanceOf(InvalidRuleRegexError);
+    const { rows } = await owner((q) => q.query<{ value: unknown }>('SELECT value FROM compliance_rules WHERE id = $1', [created.id]));
+    expect(rows[0]?.value).toBe('^web');
+  });
+
+  it('an operator-only patch to regex validates the EXISTING value as a pattern', async () => {
+    const created = await as(() => complianceRuleService.create(ruleInput({ value: '(a+)+$' }) as never, USER));
+    await expect(as(() => complianceRuleService.update(created.id, { operator: 'regex' } as never, ORG, USER)))
+      .rejects.toBeInstanceOf(InvalidRuleRegexError);
+  });
+
   it('another org cannot update or delete the rule (RLS + org scope)', async () => {
     const created = await as(() => complianceRuleService.create(ruleInput() as never, USER));
     expect(await as(() => complianceRuleService.update(created.id, { value: 'x' }, OTHER, USER), OTHER)).toBeNull();
@@ -194,5 +209,41 @@ describe('validate — the active-rule read feeding the engine (real Postgres, R
   it('another org\'s rules do not apply', async () => {
     await as(() => complianceRuleService.create(ruleInput() as never, USER));
     expect((await validate({ project: 'api' }, OTHER)).blocked).toBe(false);
+  });
+});
+
+describe('policy create links rules like any other rule mutation (real Postgres, RLS)', () => {
+  const createPolicy = (rules: string[]) => as(() => compliancePolicyService.createWithRules(
+    { orgId: ORG, name: 'baseline', version: '1.0.0', createdBy: USER } as never, rules, USER,
+  ));
+
+  it('records an "updated" history row (with the prior state) for each linked rule', async () => {
+    const rule = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    const policy = await createPolicy(['project-must-be-web']);
+    const history = await historyFor(rule.id);
+    expect(history.map((h) => h.change_type)).toEqual(['created', 'updated']);
+    expect((history[1]!.previous_state as { policyId?: unknown }).policyId ?? null).toBeNull();
+    const { rows } = await owner((q) => q.query<{ policy_id: string }>('SELECT policy_id FROM compliance_rules WHERE id = $1', [rule.id]));
+    expect(rows[0]?.policy_id).toBe(policy.id);
+  });
+
+  it('never re-parents a soft-deleted rule', async () => {
+    const rule = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    await as(() => complianceRuleService.delete(rule.id, ORG, USER));
+    await createPolicy(['project-must-be-web']);
+    const { rows } = await owner((q) => q.query<{ policy_id: string | null }>('SELECT policy_id FROM compliance_rules WHERE id = $1', [rule.id]));
+    expect(rows[0]?.policy_id).toBeNull();
+  });
+
+  it('enforcement sees the new policy at once (the rules cache is invalidated)', async () => {
+    await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    const violation = async () => as(async () => {
+      const rules = await complianceRuleService.findActiveByOrgAndTarget(ORG, 'pipeline');
+      return (await evaluateEntity({ target: 'pipeline', rules, attributes: { project: 'api' }, orgId: ORG })).result.violations[0];
+    });
+    expect((await violation())?.policyId ?? null).toBeNull();
+    const policy = await createPolicy(['project-must-be-web']);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await violation())?.policyId).toBe(policy.id);
   });
 });

@@ -7,7 +7,7 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { RemediationStageBadge, isRemediationOperatorOff } from '@/components/plugin/RemediationCard';
 import { RemediationOffNotice } from '@/components/plugin/RemediationOffNotice';
 import { Button } from '@/components/ui/Button';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
@@ -90,7 +90,7 @@ export function ToolchainFixesCard({ allowed, canWrite, onPublished }: {
   if (!view) {
     return card(read.error
       ? <RetryError message={formatError(read.error, 'Could not load toolchain fixes')} onRetry={read.refetch} />
-      : <div className="flex items-center gap-2 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>);
+      : <InlineLoading />);
   }
 
   const decide = async (p: NonNullable<Pending>, token: string) => {

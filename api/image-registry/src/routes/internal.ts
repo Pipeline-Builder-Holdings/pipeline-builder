@@ -40,6 +40,7 @@ import {
 import { mintQuarantineCredential } from '../services/quarantine-credential.js';
 import { deleteManifest, deleteTag, headManifest, isNotFound } from '../services/registry-client.js';
 import { deleteOrgNamespace, deleteQuarantineRepository } from '../services/registry-gc.js';
+import { sizeLabel } from '../services/size-label.js';
 import { readOrgStorageUsage } from '../services/storage-snapshot.js';
 import { computeOrgStorageBreakdown, computeSystemRetentionBreakdown, invalidateOrgStorageCache } from '../services/storage-usage.js';
 
@@ -134,7 +135,6 @@ function discardContext(raw: unknown): DiscardContext {
 const SBOM_MAX_BYTES = tunables.sbomMaxBytes;
 
 /** Human spelling of {@link SBOM_MAX_BYTES} for the refusal message. */
-const sbomLimitLabel = () => `${Math.round(SBOM_MAX_BYTES / (1024 * 1024))} MiB`;
 
 /**
  * Stream the request body to a file, refusing past {@link SBOM_MAX_BYTES}.
@@ -286,7 +286,7 @@ export function createInternalRoutes(): Router {
           ctx.log('ERROR', 'SBOM over the signing-request ceiling', { repository, digest });
           return sendError(
             res, 413,
-            `The SBOM exceeds this registry's ${sbomLimitLabel()} signing-request ceiling. `
+            `The SBOM exceeds this registry's ${sizeLabel(SBOM_MAX_BYTES)} signing-request ceiling. `
             + 'An image that installs a vendored SDK (for example google-cloud-cli) can produce an SPDX '
             + 'document larger than this. Raise REGISTRY_SBOM_MAX_BYTES on the image-registry service.',
             ErrorCode.PAYLOAD_TOO_LARGE,
@@ -337,7 +337,7 @@ export function createInternalRoutes(): Router {
     contractRoute(C.discardPluginImage, MOUNT),
     requireInternalService({ callers: [...C.discardPluginImage.callers] }) as RequestHandler,
     audited('registry.image.delete') as RequestHandler,
-    express.json({ limit: '16kb' }) as RequestHandler,
+    express.json({ limit: tunables.internalJsonLimitBytes }) as RequestHandler,
     withRoute(async ({ req, res, ctx }) => {
       // The org's own namespaces only: `public/*` is append-only and
       // `quarantine/*` has its own lifecycle (DELETE /internal/quarantine).

@@ -17,6 +17,7 @@
  */
 
 import type { AuditActivityQuery, AuditActivityRange } from '@pipeline-builder/api-core';
+import { isValidOrgId } from '../utils/org-id.js';
 
 /** Canonical range keys understood by the observability controller: api-core's `AUDIT_ACTIVITY_RANGES`. */
 export type RangeKey = AuditActivityRange;
@@ -283,7 +284,7 @@ export function canQueryCatalogKey(key: string, caller: CatalogCaller): boolean 
  */
 export function substituteOrg(query: string, vars: { org?: string; isSuperAdmin?: boolean }): string {
   if (vars.isSuperAdmin) return query.replaceAll('$ORG', ',org_id=~".+"');
-  if (vars.org && /^[a-zA-Z0-9_-]+$/.test(vars.org)) return query.replaceAll('$ORG', `,org_id="${vars.org}"`);
+  if (isValidOrgId(vars.org)) return query.replaceAll('$ORG', `,org_id="${vars.org}"`);
   // Missing/invalid org for a non-sysadmin — substitute an impossible match so
   // the query returns nothing rather than leaking all data.
   return query.replaceAll('$ORG', ',org_id="__no_org__"');

@@ -32,7 +32,7 @@
 import crypto from 'crypto';
 import { createLogger } from '@pipeline-builder/api-core';
 import { apiKeyService } from './api-key-service.js';
-import { deleteAllSlots } from './session/session-store.js';
+import { replacePasswordAndEndSessions } from './password-rotation.js';
 import { config } from '../config/index.js';
 import { assertNewPasswordAcceptable } from '../helpers/password-policy.js';
 import { publishUserRevocation } from '../helpers/session-revocation.js';
@@ -78,13 +78,13 @@ export async function requestPasswordReset(email: string): Promise<ResetRequestO
   if (await findSsoEnforcementForEmail(user.email)) return { dispatched: false, reason: 'sso-required', ...base };
 
   const rawToken = crypto.randomBytes(32).toString('hex');
-  // One live link per account: a new request supersedes every earlier one.
-  await PasswordResetToken.deleteMany({ userId: user._id });
-  await PasswordResetToken.create({
-    userId: user._id,
-    tokenHash: hashToken(rawToken),
-    expiresAt: new Date(Date.now() + config.auth.passwordResetTokenTtlMs),
-  });
+  // One live link per account (`userId` is unique): a new request REPLACES the
+  // earlier one in a single upsert, so concurrent requests can't leave two.
+  await PasswordResetToken.updateOne(
+    { userId: user._id },
+    { $set: { tokenHash: hashToken(rawToken), createdAt: new Date(), expiresAt: new Date(Date.now() + config.auth.passwordResetTokenTtlMs) } },
+    { upsert: true },
+  );
   return {
     dispatched: true,
     ...base,
@@ -121,14 +121,7 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
   // Single use: only the submission that deletes the row proceeds.
   if (!await PasswordResetToken.findOneAndDelete(live)) throw new Error(PASSWORD_RESET_TOKEN_INVALID);
 
-  // `$inc`, not read+1: a sign-out-everywhere that lands between the read above
-  // and this write must still advance the version past both.
-  await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } });
-  // `save()` (for the password-hashing hook) writes only modified paths, so it
-  // never puts the stale tokenVersion back.
-  user.password = newPassword;
-  await user.save();
-  await deleteAllSlots(user._id);
+  await replacePasswordAndEndSessions(user, newPassword);
   const userId = user._id.toString();
   await PasswordResetToken.deleteMany({ userId: user._id });
   // The password a failed-password lockout protected no longer exists, and the

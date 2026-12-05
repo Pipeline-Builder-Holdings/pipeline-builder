@@ -261,7 +261,7 @@ describe('pipeline-manager e2e (stub platform)', () => {
     const invocations = readFileSync(shim.logFile, 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as string[]);
     const synth = invocations.find((a) => a[0] === 'synth')!;
     expect(synth).toEqual(expect.arrayContaining([`--output=${outDir}`]));
-    expect(synth.find((a) => a.startsWith('--app='))).toMatch(/^--app=node \S*boilerplate\.js$/);
+    expect(synth.find((a) => a.startsWith('--app='))).toMatch(/^--app=node '[^']*boilerplate\.js'$/);
 
     // A cloud assembly with the pipeline stack, its CodePipeline, and the step
     // manifest `deploy` ships with the registry registration.

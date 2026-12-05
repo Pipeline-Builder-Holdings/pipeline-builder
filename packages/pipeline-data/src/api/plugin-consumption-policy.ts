@@ -11,6 +11,7 @@
  * resolver, in the policy-update route, and in tests.
  */
 
+import { BLOCK_ON_ADVISORY_LEVELS, OFFICIAL_INSTALLS_MODES, SHADOWING_MODES } from '@pipeline-builder/api-core';
 import {
   type BlockedListingRef,
   type BlockOnAdvisory,
@@ -56,11 +57,16 @@ export const DEFAULT_CONSUMPTION_POLICY: Readonly<ConsumptionPolicy> = Object.fr
 });
 
 /** At most this many blocked listings per policy. */
-export const MAX_BLOCKED_LISTINGS = 500;
+const MAX_BLOCKED_LISTINGS = 500;
 
-const BLOCK_ORDER: readonly BlockOnAdvisory[] = ['never', 'critical', 'high'];
-/** Increasing strictness, so the merge can take the greater of two. */
-const SHADOW_ORDER: readonly ShadowingMode[] = ['allow', 'warn', 'deny'];
+/**
+ * Strictness of each block level, so the merge can take the stricter of two.
+ * Keyed (not a reordered copy of BLOCK_ON_ADVISORY_LEVELS) so a new level is a
+ * type error here until it is ranked.
+ */
+const BLOCK_STRICTNESS: Readonly<Record<BlockOnAdvisory, number>> = { never: 0, critical: 1, high: 2 };
+/** Strictness of each shadowing mode — SHADOWING_MODES is declared allow → warn → deny. */
+const shadowStrictness = (m: ShadowingMode): number => SHADOWING_MODES.indexOf(m);
 
 const sortTiers = (tiers: Iterable<PublisherTier>): PublisherTier[] =>
   PUBLISHER_TIERS.filter((t) => new Set(tiers).has(t));
@@ -102,7 +108,7 @@ function stricterFloor(a: number | null, b: number | null): number | null {
 export function mergeConsumptionPolicies(root: ConsumptionPolicy, team: ConsumptionPolicy): ConsumptionPolicy {
   const intersect = (a: PublisherTier[], b: PublisherTier[]) => sortTiers(a.filter((t) => b.includes(t)));
   const union = (a: PublisherTier[], b: PublisherTier[]) => sortTiers([...a, ...b]);
-  const stricterBlock = BLOCK_ORDER.indexOf(root.blockOnAdvisory) >= BLOCK_ORDER.indexOf(team.blockOnAdvisory)
+  const stricterBlock = BLOCK_STRICTNESS[root.blockOnAdvisory] >= BLOCK_STRICTNESS[team.blockOnAdvisory]
     ? root.blockOnAdvisory : team.blockOnAdvisory;
   return {
     allowedTiers: intersect(root.allowedTiers, team.allowedTiers),
@@ -113,7 +119,7 @@ export function mergeConsumptionPolicies(root: ConsumptionPolicy, team: Consumpt
     // Stricter of the two wins, like every other field here: a team must not be
     // able to loosen a root that chose `deny`, which is the whole point of the
     // setting — the team is the party doing the shadowing.
-    shadowing: SHADOW_ORDER.indexOf(root.shadowing) >= SHADOW_ORDER.indexOf(team.shadowing) ? root.shadowing : team.shadowing,
+    shadowing: shadowStrictness(root.shadowing) >= shadowStrictness(team.shadowing) ? root.shadowing : team.shadowing,
     blockedListings: uniqueListings([...root.blockedListings, ...team.blockedListings]),
     warnFixableHigh: stricterFloor(root.warnFixableHigh, team.warnFixableHigh),
   };
@@ -161,12 +167,12 @@ export function applyPolicyUpdate(base: ConsumptionPolicy, input: unknown): Cons
     next[field] = tiers;
   }
   if (b.blockOnAdvisory !== undefined) {
-    if (!BLOCK_ORDER.includes(b.blockOnAdvisory as BlockOnAdvisory)) return 'blockOnAdvisory must be critical, high or never';
+    if (!BLOCK_ON_ADVISORY_LEVELS.includes(b.blockOnAdvisory as BlockOnAdvisory)) return 'blockOnAdvisory must be critical, high or never';
     next.blockOnAdvisory = b.blockOnAdvisory as BlockOnAdvisory;
   }
   if (b.officialInstalls !== undefined) {
-    if (b.officialInstalls !== 'implicit' && b.officialInstalls !== 'explicit') return 'officialInstalls must be implicit or explicit';
-    next.officialInstalls = b.officialInstalls;
+    if (!OFFICIAL_INSTALLS_MODES.includes(b.officialInstalls as OfficialInstalls)) return 'officialInstalls must be implicit or explicit';
+    next.officialInstalls = b.officialInstalls as OfficialInstalls;
   }
   if (b.warnFixableHigh !== undefined) {
     if (b.warnFixableHigh !== null && !(Number.isInteger(b.warnFixableHigh) && (b.warnFixableHigh as number) >= 0)) {

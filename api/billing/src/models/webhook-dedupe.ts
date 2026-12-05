@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from 'node:crypto';
+import { createLogger, emitCounter, errorMessage } from '@pipeline-builder/api-core';
 import mongoose, { Schema, type Document } from 'mongoose';
 import { tunables } from '../config/tunables.js';
 import { WEBHOOK_DONE_TTL_SECONDS } from '../config/webhook-retention.js';
@@ -179,7 +180,18 @@ export async function markWebhookEventDone(source: WebhookSource, eventId: strin
  * side-effects concurrently or after completion.
  */
 export async function releaseWebhookEvent(source: WebhookSource, eventId: string, claimToken: string): Promise<void> {
-  await WebhookDedupe.deleteOne({ source, eventId, status: 'in_progress', claimToken });
+  // FAIL-SOFT: callers release inside their own error path, so a throw here would
+  // only mask the original failure. A release that fails leaves the claim to
+  // expire on its lease (retries short-circuit until then) — logged and counted
+  // per provider so a stuck store is visible rather than silent.
+  try {
+    await WebhookDedupe.deleteOne({ source, eventId, status: 'in_progress', claimToken });
+  } catch (error) {
+    emitCounter('billing_webhook_claim_release_failed_total', { provider: source });
+    createLogger('webhook-dedupe').error('Failed to release webhook idempotency claim; retries wait for the lease to expire', {
+      source, eventId, error: errorMessage(error),
+    });
+  }
 }
 
 /**

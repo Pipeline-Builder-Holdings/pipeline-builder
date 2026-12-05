@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { SYSTEM_ACTOR_ID, ConflictError, createCacheService, createLogger, errorMessage, RULE_TARGETS, ruleFieldError, SYSTEM_ORG_ID, toComplianceAttributes, ValidationError, type RuleSeverity } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, ConflictError, createCacheService, createLogger, errorMessage, RULE_TARGETS, ruleFieldError, isSystemOrgId, toComplianceAttributes, ValidationError, type RuleSeverity } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { CrudService, buildComplianceRuleConditions, buildPublishedRuleCatalogConditions, runWithTenantContext, schema, withTenantTx, type ComplianceRuleFilter, type CrudMutationContext, type CrudTx, type RuleTarget, type RuleScope, type UpdateOptions } from '@pipeline-builder/pipeline-data';
 import { SQL, eq, and, or, asc, desc, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { AnyColumn } from 'drizzle-orm/column';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { paginatedList } from './paginated-list.js';
+import { queueScanInTx } from './scan-queue.js';
 import { subscriptionService } from './subscription-service.js';
 import { validateRuleRegexPatterns } from '../engine/rule-operators.js';
 import { knownSetTags, unknownSetTag } from '../helpers/content-set-tags.js';
@@ -104,7 +105,7 @@ export type ComplianceRuleUpdate = Partial<Omit<ComplianceRule, 'id' | 'createdA
  * parent (`propagateToChildren`) carry their origin so the UI can badge them and
  * keep them read-only; the team cannot edit or delete them.
  */
-export type EnforcedRule = ComplianceRule & {
+type EnforcedRule = ComplianceRule & {
   inherited?: true;
   /** Org that owns (and alone may edit) an inherited rule. */
   sourceOrgId?: string;
@@ -181,7 +182,7 @@ export class ComplianceRuleService extends CrudService<
     const child = orgId.toLowerCase();
     const parent = parentOrgId.toLowerCase();
     // A self-parent (mis-parented org) or the system org widens nothing.
-    if (parent === child || child === SYSTEM_ORG_ID) return conditions;
+    if (parent === child || isSystemOrgId(child)) return conditions;
 
     // The shared builder pushes the org-visibility predicate FIRST and every
     // field filter after it, so widening means OR-ing into that first disjunct
@@ -241,7 +242,7 @@ export class ComplianceRuleService extends CrudService<
     // orgId='system' — evaluates the whole library against itself and blocks).
     // Returning [] here makes system inert across every caller: validate
     // (upload), entity events, scheduled scans, and the /enforced view.
-    if (orgId === SYSTEM_ORG_ID) return [];
+    if (isSystemOrgId(orgId)) return [];
 
     // Parent org id determines visibility of parent-propagated rules, so it's
     // the trailing key segment (`${child}:${target}:${parent}`). This lets
@@ -471,8 +472,8 @@ export class ComplianceRuleService extends CrudService<
    * Fire-and-forget: create a pending scan triggered by a rule change.
    * The scan scheduler picks it up and executes it automatically.
    *
-   * Coalesces by (orgId, target): if a pending or running scan for the same
-   * pair already exists, skip the insert. Avoids backlog buildup when many
+   * Coalesces by (orgId, target) through {@link queueScanInTx}: an in-flight
+   * scan for the pair absorbs the change. Avoids backlog buildup when many
    * rules are mutated in quick succession (e.g. bulk imports).
    *
    * Never for the system org: its rules (the published library, templates) are
@@ -480,27 +481,8 @@ export class ComplianceRuleService extends CrudService<
    * empty scan of the system org.
    */
   private async triggerRuleChangeScan(orgId: string, target: RuleTarget, userId: string = SYSTEM_ACTOR_ID): Promise<void> {
-    if (orgId.toLowerCase() === SYSTEM_ORG_ID) return;
-    await withTenantTx(async (tx) => {
-      const [existing] = await tx
-        .select({ id: schema.complianceScan.id })
-        .from(schema.complianceScan)
-        .where(and(
-          eq(schema.complianceScan.orgId, orgId),
-          eq(schema.complianceScan.target, target),
-          inArray(schema.complianceScan.status, ['pending', 'running']),
-        ))
-        .limit(1);
-      if (existing) return;
-
-      await tx.insert(schema.complianceScan).values({
-        orgId,
-        target,
-        status: 'pending',
-        triggeredBy: 'rule-change',
-        userId,
-      });
-    });
+    if (isSystemOrgId(orgId)) return;
+    await withTenantTx((tx) => queueScanInTx(tx, { orgId, target, triggeredBy: 'rule-change', userId }));
   }
 
   /**
@@ -543,8 +525,11 @@ export class ComplianceRuleService extends CrudService<
    * `alsoOwnedBy` admits, in addition, the rules OWNED by these orgs whatever
    * their scope — for a caller that must see its own (and its parent's) private
    * rules, like the exemption check. Named orgs only: never "any scope".
+   *
+   * `includeInactive` also returns switched-off rules: the entitlement gate
+   * must see a curated rule's `set:` tag even while it is inactive.
    */
-  async findManyByIds(ids: string[], options: { alsoOwnedBy?: Array<string | undefined> } = {}): Promise<ComplianceRule[]> {
+  async findManyByIds(ids: string[], options: { alsoOwnedBy?: Array<string | undefined>; includeInactive?: boolean } = {}): Promise<ComplianceRule[]> {
     if (ids.length === 0) return [];
     const owners = [...new Set((options.alsoOwnedBy ?? []).filter((o): o is string => !!o).map((o) => o.toLowerCase()))];
     const visible = owners.length > 0
@@ -557,7 +542,7 @@ export class ComplianceRuleService extends CrudService<
         .where(and(
           inArray(schema.complianceRule.id, ids),
           visible,
-          eq(schema.complianceRule.isActive, true),
+          options.includeInactive ? undefined : eq(schema.complianceRule.isActive, true),
           isNull(schema.complianceRule.deletedAt),
         ))),
     );
@@ -569,8 +554,9 @@ export class ComplianceRuleService extends CrudService<
    * null on miss. Runs under sysadmin scope (published rules don't share the
    * caller's orgId), so the `scope='published'` filter is REQUIRED — without it
    * this would return any org's private rule by UUID (cross-tenant disclosure).
+   * `includeInactive` also returns a switched-off rule (see {@link findManyByIds}).
    */
-  async findPublishedById(id: string): Promise<ComplianceRule | null> {
+  async findPublishedById(id: string, options: { includeInactive?: boolean } = {}): Promise<ComplianceRule | null> {
     const [rule] = await runWithTenantContext({ isSuperAdmin: true }, () =>
       withTenantTx(async (tx) => tx
         .select()
@@ -578,7 +564,7 @@ export class ComplianceRuleService extends CrudService<
         .where(and(
           eq(schema.complianceRule.id, id),
           eq(schema.complianceRule.scope, 'published' as RuleScope),
-          eq(schema.complianceRule.isActive, true),
+          options.includeInactive ? undefined : eq(schema.complianceRule.isActive, true),
           isNull(schema.complianceRule.deletedAt),
         ))),
     );
@@ -720,9 +706,20 @@ export class ComplianceRuleService extends CrudService<
     userId: string,
     options: UpdateOptions = {},
   ): Promise<ComplianceRule | null> {
-    const regexError = validateRuleRegexPatterns(data as Parameters<typeof validateRuleRegexPatterns>[0]);
-    if (regexError) throw new InvalidRuleRegexError(regexError);
     const existing = await this.findById(id, orgId);
+    // The patch is partial, so validate the pattern that will be STORED — the
+    // patch merged over the existing rule. Checking the patch alone let
+    // `{ value }` on a regex rule (or `{ operator: 'regex' }` on a rule with a
+    // non-pattern value) save an unvalidated, possibly ReDoS-prone pattern.
+    const patch = data as Parameters<typeof validateRuleRegexPatterns>[0];
+    const regexError = validateRuleRegexPatterns(existing
+      ? {
+        operator: patch.operator ?? existing.operator ?? undefined,
+        value: 'value' in patch ? patch.value : existing.value,
+        conditions: patch.conditions ?? (existing.conditions as unknown as typeof patch.conditions) ?? undefined,
+      }
+      : patch);
+    if (regexError) throw new InvalidRuleRegexError(regexError);
     if (existing) {
       const fieldError = unknownRuleFieldMessage(existing.target as RuleTarget, data as { field?: unknown; conditions?: unknown });
       if (fieldError) throw new UnknownRuleFieldError(fieldError);

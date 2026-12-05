@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  ErrorCode, sendSuccess, sendPaginatedNested, sendEntityNotFound, sendBadRequest, getParam, parsePaginationParams, requirePermission, validateQuery,
+  ErrorCode, sendSuccess, sendPaginatedNested, sendEntityNotFound, sendBadRequest, parsePaginationParams, requirePermission, validateQuery,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
+import { uuidParam } from '../helpers/uuid-param.js';
 import { compliancePolicyService } from '../services/policy-service.js';
 
 /**
@@ -56,8 +57,8 @@ export function createReadPolicyRoutes(): Router {
 
   // GET /:id — single policy by ID
   router.get('/:id', requireComplianceRead, withRoute(async ({ req, res, orgId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendEntityNotFound(res, 'Policy');
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
     const policy = await compliancePolicyService.findById(id, orgId);
     if (!policy) return sendEntityNotFound(res, 'Policy');

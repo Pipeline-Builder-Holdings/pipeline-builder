@@ -13,7 +13,7 @@ import type { OAuthProviderName } from '../types/oauth-provider.js';
 const logger = createLogger('email-service');
 
 /** Counter for every send attempt: `{transport: smtp|ses|disabled, outcome: success|failure|skipped}`. */
-export const EMAIL_SEND_METRIC = 'platform_email_send_total';
+const EMAIL_SEND_METRIC = 'platform_email_send_total';
 
 function sendTimeoutMs(): number {
   return config.email.timeoutMs;

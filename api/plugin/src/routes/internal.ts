@@ -41,7 +41,6 @@ import {
   ErrorCode,
   errorMessage,
   fetchParentOrgId,
-  MAX_REFERENCE_DIGESTS,
   parseContractParams,
   parseContractQuery,
   PLUGIN_INTERNAL,
@@ -61,8 +60,6 @@ import { Router, type RequestHandler } from 'express';
 import { plugins } from '../services/ecosystem/store.js';
 import { deleteOrgSources } from '../services/plugin-sources.js';
 
-/** Digests one image-pipeline-references read may ask about (the contract's cap). */
-export { MAX_REFERENCE_DIGESTS };
 /** Pipelines named per digest; the count is always exact. */
 const MAX_NAMED_PIPELINES = 50;
 

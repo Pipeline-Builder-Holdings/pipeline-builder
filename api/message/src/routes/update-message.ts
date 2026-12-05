@@ -21,6 +21,7 @@ import {
 import { withRoute, createAuthenticatedWithOrgRoute } from '@pipeline-builder/api-server';
 import type { SSEManager } from '@pipeline-builder/api-server';
 import { Router } from 'express';
+import { inboxFilterFields } from '../helpers/inbox-filters.js';
 import { BROADCAST, signalUnreadCountChanged } from '../helpers/new-message.js';
 import { enrichOneWithOrgNames } from '../helpers/org-names.js';
 import { messageService } from '../services/message-service.js';
@@ -182,13 +183,7 @@ export function createUpdateMessageRoutes(sseManager: SSEManager): Router {
 
     const hidden = await messageService.hideFromInbox(messageType, orgId, userId, {
       ...(ids ? { ids } : {}),
-      ...(search ? { search } : {}),
-      ...(isRead !== undefined ? { isRead } : {}),
-      ...(priority ? { priority } : {}),
-      ...(channel ? { channel } : {}),
-      ...(sentBy ? { sentBy } : {}),
-      ...(senderUserId ? { senderUserId } : {}),
-      ...(counterpartyOrgId ? { counterpartyOrgId } : {}),
+      ...inboxFilterFields(validation.value),
     });
 
     recordAudit({

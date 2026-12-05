@@ -275,7 +275,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           >
             {generating ? (
               <>
-                <LoadingSpinner size="sm" className="mr-2" />
+                <LoadingSpinner size="sm" className="mr-2" label={null} />
                 Generating...
               </>
             ) : (
@@ -325,7 +325,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
           <div className="flex items-center justify-between mb-2">
             <span className="label">Generating...</span>
             <span className="text-xs text-brand font-medium flex items-center gap-1">
-              <LoadingSpinner size="sm" /> Streaming...
+              <LoadingSpinner size="sm" label={null} /> Streaming...
             </span>
           </div>
           <pre className="input font-mono text-xs overflow-x-auto max-h-60 overflow-y-auto whitespace-pre">
@@ -398,7 +398,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
               >
                 {deploying || isBuilding ? (
                   <>
-                    <LoadingSpinner size="sm" className="mr-2" />
+                    <LoadingSpinner size="sm" className="mr-2" label={null} />
                     {isBuilding ? 'Building...' : 'Queueing build...'}
                   </>
                 ) : (

@@ -48,6 +48,7 @@ jest.unstable_mockModule('../src/middleware/authorize-org.js', () => ({
 
 const mockSettingsFindOne = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/quota-notice.js', () => ({
+  QUOTA_NOTICE_THRESHOLDS: [80, 100],
   QuotaNoticeSettings: { findOne: mockSettingsFindOne },
   QuotaNotice: { create: jest.fn<AnyFn>() },
 }));

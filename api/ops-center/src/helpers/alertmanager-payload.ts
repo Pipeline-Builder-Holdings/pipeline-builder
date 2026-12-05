@@ -19,17 +19,22 @@ export interface WebhookAlert {
   labels: Record<string, string>;
 }
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+/** A JSON object (not null, not an array) — the shape every webhook entry must have. */
+export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** An entry's labels with every non-string value dropped (absent → `{}`). */
+export function stringLabels(raw: unknown): Record<string, string> {
+  return isPlainObject(raw)
+    ? Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'))
+    : {};
+}
 
 /** The body's alerts, normalized; null when the body has no `alerts` array (a 400). */
 export function webhookAlerts(body: unknown): WebhookAlert[] | null {
   if (!isPlainObject(body) || !Array.isArray(body.alerts)) return null;
   return body.alerts.map((raw: unknown) => {
     if (!isPlainObject(raw)) return { labels: {} };
-    const labels = isPlainObject(raw.labels)
-      ? Object.fromEntries(Object.entries(raw.labels).filter((e): e is [string, string] => typeof e[1] === 'string'))
-      : {};
-    return { ...(typeof raw.status === 'string' ? { status: raw.status } : {}), labels };
+    return { ...(typeof raw.status === 'string' ? { status: raw.status } : {}), labels: stringLabels(raw.labels) };
   });
 }

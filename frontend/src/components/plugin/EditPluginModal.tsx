@@ -272,7 +272,7 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
         Cancel
       </Button>
       <Button onClick={() => void saveAllM.run()} disabled={readOnly || loadingRecord}>
-        {saving ? (<><LoadingSpinner size="sm" className="mr-2" />Saving...</>) : 'Save Changes'}
+        {saving ? (<><LoadingSpinner size="sm" className="mr-2" label={null} />Saving...</>) : 'Save Changes'}
       </Button>
     </div>
   );

@@ -66,6 +66,11 @@ export interface AuditSpool {
   depth(): Promise<number>;
 }
 
+/** A spool that owns its Redis connection; `close` releases it. Never rejects. */
+export interface ClosableAuditSpool extends AuditSpool {
+  close(): Promise<void>;
+}
+
 /** Minimal Redis LIST surface the spool needs (a subset of ioredis). */
 interface RedisListClient {
   rpush(key: string, ...values: string[]): Promise<number>;
@@ -293,12 +298,22 @@ export function createRedisAuditSpool(redis: RedisListClient, opts: RedisAuditSp
  * configured — the caller then runs without a spool (best-effort behavior). The shared helper loads
  * ioredis via `createRequire`, so this stays importable where Redis isn't present.
  */
-export function createEnvRedisAuditSpool(opts: Omit<RedisAuditSpoolOptions, 'ready'>): AuditSpool | null {
-  const inst = createEnvRedisClient<RedisListClient & ReadyAwareRedis>('audit-spool');
+export function createEnvRedisAuditSpool(opts: Omit<RedisAuditSpoolOptions, 'ready'>): ClosableAuditSpool | null {
+  const inst = createEnvRedisClient<RedisListClient & ReadyAwareRedis & { quit(): Promise<unknown> }>('audit-spool');
   if (!inst) return null;
   logger.info('Redis audit spool initialized', { key: opts.key });
   // The env client has no offline queue: a boot-time recover() run before the
   // connection is up would fail and strand batches until the next restart, so
   // every command waits (bounded) for readiness.
-  return createRedisAuditSpool(inst, { ...opts, ready: createRedisReadyGate(inst, 10_000) });
+  const spool = createRedisAuditSpool(inst, { ...opts, ready: createRedisReadyGate(inst, 10_000) });
+  return {
+    ...spool,
+    async close() {
+      try {
+        await inst.quit();
+      } catch (err) {
+        logger.warn('Audit spool Redis close failed', { error: errorMessage(err) });
+      }
+    },
+  };
 }

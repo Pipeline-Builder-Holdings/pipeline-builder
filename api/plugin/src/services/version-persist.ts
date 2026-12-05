@@ -100,7 +100,7 @@ export async function persistVersion(input: PersistVersionInput): Promise<Plugin
   if (input.skippedScan && image) {
     recordAudit({
       action: 'plugin.scan.skipped',
-      actorId: userId ?? SYSTEM_ACTOR_ID,
+      actorId: userId || SYSTEM_ACTOR_ID,
       orgId,
       targetType: 'plugin',
       targetId: result.id,

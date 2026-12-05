@@ -11,7 +11,7 @@
  *  - no Critical/High appears that the half's original did not have;
  *  - its plugin-spec.yaml is unchanged by the fix, and the fix is reproducible
  *    from the exported spec patch (a rebuild or a source patch — never an
- *    overlay layer or an ask-agent draft);
+ *    overlay layer);
  *  - the exact tool versions — pipeline-manager, aws-cdk, cdk-assets, node —
  *    are the release's, read from the image LABELs AND the patched bootstrap
  *    Dockerfile ARGs (what the spec's `toolchain` block will say);

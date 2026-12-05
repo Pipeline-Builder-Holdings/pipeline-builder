@@ -4,7 +4,7 @@
 /**
  * Collection of `public/*` images nobody can reach any more. A yank only
  * removes the version TAG — deployed pipelines keep pulling by digest — so the
- * content stays until it is both long yanked ({@link PUBLIC_IMAGE_GC_DAYS})
+ * content stays until it is both long yanked (`ECOSYSTEM_PUBLIC_IMAGE_GC_DAYS`)
  * and referenced by NO pipeline, by the one rule every removal path asks
  * (pipeline-data `findVersionReferences`): a live pipeline's declared
  * resolution, any deployed step manifest (a soft-deleted pipeline's too — its
@@ -19,12 +19,11 @@ import { and, eq, sql } from 'drizzle-orm';
 
 import { gcImage, RegistryPublicationError } from './registry.js';
 import { elevated } from './store.js';
+import { config } from '../../config.js';
 import { DAY_MS } from '../../helpers/time.js';
 
 const logger = createLogger('ecosystem-image-gc');
 
-/** A yanked version's public image is kept at least this long. */
-export const PUBLIC_IMAGE_GC_DAYS = 180;
 /** Digests collected per pass (the rest wait for the next one). */
 const GC_BATCH = 50;
 
@@ -86,7 +85,7 @@ async function markCollected(c: Candidate, now: Date): Promise<void> {
  * failure is logged and the pass moves on.
  */
 export async function collectYankedPublicImages(now: Date = new Date(), signal?: AbortSignal): Promise<number> {
-  const cutoff = new Date(now.getTime() - PUBLIC_IMAGE_GC_DAYS * DAY_MS);
+  const cutoff = new Date(now.getTime() - config.ecosystem.publicImageGcDays * DAY_MS);
   let deleted = 0;
   for (const c of await candidates(cutoff, GC_BATCH)) {
     if (signal?.aborted) break;

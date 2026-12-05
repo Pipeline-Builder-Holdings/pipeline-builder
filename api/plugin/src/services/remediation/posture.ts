@@ -23,7 +23,6 @@ export interface FleetRemediationPosture {
   stages: Partial<Record<PluginRemediationStage, number>>;
   /** Latest remediation stage per plugin version id. */
   byVersion: Record<string, PluginRemediationStage>;
-  basePass: null;
   canary: { fixtures: number; failing: string[]; lastPassAt: string | null; stale: boolean } | null;
   orphans: number;
 }
@@ -43,8 +42,6 @@ export async function fleetRemediationPosture(now: Date = new Date()): Promise<F
     enabled: remediationConfig().enabled,
     stages,
     byVersion: Object.fromEntries(latest.map((l) => [l.pluginId, l.stage])),
-    // The shared-base pass keeps no rows of its own (Redis markers per base and findings set).
-    basePass: null,
     canary: canary ? {
       fixtures: canary.fixtures,
       failing: canary.failing,

@@ -164,7 +164,7 @@ function refId(ref: unknown): string | undefined {
  * References are flattened back to ids and the inviter's display name is
  * carried separately as `inviterName`.
  */
-export function toInvitationListItem<T extends { _id: unknown; invitedBy?: unknown; acceptedBy?: unknown }>(inv: T) {
+function toInvitationListItem<T extends { _id: unknown; invitedBy?: unknown; acceptedBy?: unknown }>(inv: T) {
   const { _id, invitedBy, acceptedBy, ...rest } = inv;
   const inviter = invitedBy as { username?: string; email?: string } | null | undefined;
   return {

@@ -6,16 +6,16 @@ import {
   sendBadRequest,
   ErrorCode,
   createLogger,
-  isServicePrincipal,
   isSystemAdmin,
   requirePermissionOrService,
+  requireServicePrincipal,
   validateBody,
 } from '@pipeline-builder/api-core';
 import { incCounter, observe, withRoute } from '@pipeline-builder/api-server';
 import { type RuleTarget } from '@pipeline-builder/pipeline-data';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { config } from '../config.js';
+import { attributesSchema } from '../helpers/attributes-schema.js';
 import { logComplianceCheck } from '../helpers/compliance-check-log.js';
 import { notifyComplianceBlock, notifyComplianceWarnings } from '../helpers/compliance-notifier.js';
 import { evaluateEntity } from '../helpers/evaluate-entity.js';
@@ -24,35 +24,6 @@ import { complianceExemptionService } from '../services/compliance-exemption-ser
 import { complianceRuleService } from '../services/compliance-rule-service.js';
 
 const logger = createLogger('compliance-validate');
-
-/** Max top-level keys for attributes to prevent DoS. Override via
- *  `COMPLIANCE_MAX_ATTRIBUTE_KEYS`. */
-const MAX_ATTRIBUTE_KEYS = config.validate.maxAttributeKeys;
-/** Max nesting depth for attribute values to prevent stack-overflow DoS.
- *  Default 10 — real pipeline payloads forwarded from bulk routes nest 5+
- *  levels deep (`attributes.props.stages[].steps[].plugin.field`). A 5-level
- *  cap silently 400'd every bulk pipeline create until we noticed. Override
- *  via `COMPLIANCE_MAX_ATTRIBUTE_DEPTH`. */
-const MAX_ATTRIBUTE_DEPTH = config.validate.maxAttributeDepth;
-
-/** Recursively check that a value does not exceed the max nesting depth. */
-function checkDepth(value: unknown, depth: number): boolean {
-  if (depth > MAX_ATTRIBUTE_DEPTH) return false;
-  if (value !== null && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).every(v => checkDepth(v, depth + 1));
-  }
-  return true;
-}
-
-const attributesSchema = z.record(z.string(), z.unknown())
-  .refine(
-    (obj) => Object.keys(obj).length <= MAX_ATTRIBUTE_KEYS,
-    { message: `attributes must have at most ${MAX_ATTRIBUTE_KEYS} keys` },
-  )
-  .refine(
-    (obj) => checkDepth(obj, 0),
-    { message: `attributes must not exceed ${MAX_ATTRIBUTE_DEPTH} levels of nesting` },
-  );
 
 /**
  * Attributes the caller cannot know yet — rules reading them are skipped (not
@@ -192,7 +163,7 @@ async function runValidation(
  * rules.
  */
 async function resolveParentForValidate(req: Request, orgId: string): Promise<string | undefined> {
-  const jwtParent = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+  const jwtParent = req.user?.parentOrganizationId;
   if (jwtParent) return jwtParent;
   // Sysadmins are exempt from enforcement (validateEntity returns early), so
   // there is nothing to inherit — skip the network lookup and its throw path.
@@ -201,31 +172,29 @@ async function resolveParentForValidate(req: Request, orgId: string): Promise<st
 }
 
 /**
- * Enforcement checks read the org's rule set, so a USER token needs
- * `compliance:read` (the member bundle has it; the UI's dry-run buttons run on
- * the caller's token). A SERVICE principal passes without it: api/pipeline and
- * api/plugin call these legs with a minted service token while creating or
- * updating an entity, and that token carries no org-user permissions.
+ * The DRY-RUN leg reads the org's rule set and persists nothing, so a USER
+ * token needs `compliance:read` (the member bundle has it; the UI's dry-run
+ * buttons and the Ask agent run on the caller's token), and a SERVICE principal
+ * passes without it.
  */
-const requireValidateAccess = requirePermissionOrService('compliance:read');
+const requireDryRunAccess = requirePermissionOrService('compliance:read');
 
 export function createValidateRoutes(): Router {
   const router = Router();
 
   // Shared handler for both plugin and pipeline validation (live + dry-run)
   function registerValidateRoute(target: RuleTarget, defaultAction: string) {
-    // POST /validate/{target} — blocking check with audit + notifications
-    router.post(`/${target}`, requireValidateAccess, withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    // POST /validate/{target} — blocking check with audit + notifications.
+    // SERVICE-ONLY: it writes a compliance_check_log row and notifies the org's
+    // channels with the caller's entityId / entityName, and `deferredFields`
+    // switches off every rule reading them. Its only callers are api/plugin and
+    // api/pipeline (minted service tokens, while creating or updating the
+    // entity); a user token could otherwise forge check-log entries, spam the
+    // org's channels and skip any rule it liked.
+    router.post(`/${target}`, requireServicePrincipal, withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const validation = validateBody(req, ValidateSchema);
       if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
       const { attributes, entityId, entityName, action, deferredFields } = validation.value;
-      // SERVICE-ONLY. Every rule reading a deferred field is skipped, not
-      // evaluated, so a user token that could send it could switch off any rule
-      // it liked. Only internal services (api/plugin's pre-/post-build checks,
-      // which re-validate the deferred image facts later) legitimately send it.
-      if (deferredFields !== undefined && !isServicePrincipal(req)) {
-        return sendBadRequest(res, 'deferredFields may only be sent by an internal service', ErrorCode.VALIDATION_ERROR);
-      }
 
       const parentOrgId = await resolveParentForValidate(req, orgId);
       const result = await validateEntity(
@@ -242,7 +211,7 @@ export function createValidateRoutes(): Router {
     }));
 
     // POST /validate/{target}/dry-run — no audit, no notifications
-    router.post(`/${target}/dry-run`, requireValidateAccess, withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    router.post(`/${target}/dry-run`, requireDryRunAccess, withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const validation = validateBody(req, DryRunSchema);
       if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
 

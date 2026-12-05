@@ -18,22 +18,13 @@
  */
 
 export {
-  ACCESS_KEY_PREFIXES,
-  isCredentialRefusal,
   assertAccessKey,
   readCredentialSecret,
-  readAccessKeyFromSecret,
   createPlatformCredential,
   type PlatformCredential,
 } from './handlers/platform-credential.js';
-export { MAX_CORRELATION_VALUE, sanitizeCorrelationValue, correlationHeaders } from './core/audit-correlation.js';
-export {
-  PLATFORM_CA_BUNDLE_ENV,
-  PLATFORM_TLS_VERIFY_ENV,
-  platformCaBundle,
-  platformCaList,
-  platformTlsVerify,
-} from './core/platform-tls.js';
+export { sanitizeCorrelationValue, correlationHeaders } from './core/audit-correlation.js';
+export { platformCaList, platformTlsVerify } from './core/platform-tls.js';
 export {
   SYNTH_FAILURE_MARKER,
   synthFailure,

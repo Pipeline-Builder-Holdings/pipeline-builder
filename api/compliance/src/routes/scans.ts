@@ -80,12 +80,18 @@ export function createScanRoutes(): Router {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
 
-    const scan = await complianceScanService.create(
+    const { scan, created } = await complianceScanService.create(
       orgId,
       userId,
       validation.value.target,
       Boolean(validation.value.dryRun),
     );
+    // A scan of the same target and kind is already queued or running: it will
+    // evaluate the current rules, so hand that one back instead of a duplicate.
+    if (!created) {
+      ctx.log('COMPLETED', 'Scan already in flight', { scanId: scan.id, target: validation.value.target });
+      return sendSuccess(res, 200, { scan });
+    }
     ctx.log('COMPLETED', 'Triggered compliance scan', { scanId: scan.id, target: validation.value.target });
 
     // Best-effort attributed audit — the scan was persisted. A scan re-evaluates

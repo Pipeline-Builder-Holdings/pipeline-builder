@@ -30,7 +30,7 @@ export const CASCADE_LEG_STATUSES = ['pending', 'done', 'dead'] as const;
 export type CascadeLegStatus = (typeof CASCADE_LEG_STATUSES)[number];
 
 /** How long a delivered leg is kept (for the status read) before it expires. */
-export const CASCADE_DONE_RETENTION_SECONDS = 30 * 24 * 60 * 60;
+const CASCADE_DONE_RETENTION_SECONDS = 30 * 24 * 60 * 60;
 
 export interface CascadeOutboxData {
   kind: CascadeKind;

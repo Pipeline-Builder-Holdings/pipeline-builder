@@ -943,7 +943,10 @@ export abstract class CrudService<
     orgId: string,
     userId: string,
   ): Promise<TEntity[]> {
-    const conditions = this.buildConditions(filter, orgId);
+    // Tombstones excluded, as on update(): an id filter skips the isActive
+    // default, so a bulk `isActive: true` would otherwise half-revive a
+    // soft-deleted row (deletedAt/purgeAfter stay set; the sweep purges it later).
+    const conditions = [...this.buildConditions(filter, orgId), ...this.notTombstoned()];
     // Own-org write-pin: buildConditions also matches system/other-org PUBLIC
     // rows, so without the strict orgId pin a filter-based update could mutate
     // shared (or another tenant's public) records. Mirror update/delete/

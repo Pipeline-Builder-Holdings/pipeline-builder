@@ -28,7 +28,7 @@ import { KeyRound, MonitorPlay, RefreshCw, Send, ShieldAlert } from 'lucide-reac
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
 import { usePagination } from '@/hooks/usePagination';
-import { LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { TabbedLayout as DashboardLayout } from '@/components/ui/TabbedPage';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Button } from '@/components/ui/Button';
@@ -247,9 +247,7 @@ export default function AccessRequestsTab() {
           actions={toDecideView.total > 0 ? <Badge color="yellow">{toDecideView.total} pending</Badge> : undefined}
         >
           {toDecideView.loading ? (
-            <div className="flex items-center gap-2 py-4 text-sm text-fg-muted">
-              <LoadingSpinner size="sm" /> Loading…
-            </div>
+            <InlineLoading className="py-4 text-sm text-fg-muted" />
           ) : toDecide.length === 0 ? (
             <p className="py-2 text-sm text-fg-muted">Nothing is waiting for you.</p>
           ) : (
@@ -312,9 +310,7 @@ export default function AccessRequestsTab() {
           description="Read-only sessions in progress that you can end. Ending one takes effect on its next request."
         >
           {sessionsView.loading ? (
-            <div className="flex items-center gap-2 py-4 text-sm text-fg-muted">
-              <LoadingSpinner size="sm" /> Loading…
-            </div>
+            <InlineLoading className="py-4 text-sm text-fg-muted" />
           ) : sessions.length === 0 ? (
             <p className="py-2 text-sm text-fg-muted">No one is viewing an account right now.</p>
           ) : (

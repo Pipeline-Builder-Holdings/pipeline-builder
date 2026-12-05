@@ -43,9 +43,15 @@ const EXCEPTIONS: RouteCoverageException[] = [
   },
   {
     method: 'POST',
-    path: /^POST \/compliance\/validate\//,
+    path: /^POST \/compliance\/validate\/(plugin|pipeline)$/,
+    waive: 'all',
+    reason: 'SERVICE-ONLY enforcement evaluation: requireAuth + requireServicePrincipal — only api/plugin and api/pipeline call it, with minted service tokens that carry no user permission. It persists a compliance_check_log row (read back via GET /compliance/audit), never an admin mutation — the rules/subscriptions it evaluates are audited where they are authored.',
+  },
+  {
+    method: 'POST',
+    path: /^POST \/compliance\/validate\/(plugin|pipeline)\/dry-run$/,
     waive: 'audit',
-    reason: 'Enforcement evaluation: persists a compliance_check_log row (read back via GET /compliance/audit), never an admin mutation — the rules/subscriptions it evaluates are audited where they are authored.',
+    reason: 'Dry-run evaluation for a compliance:read user or a service: persists nothing.',
   },
   {
     method: 'POST',

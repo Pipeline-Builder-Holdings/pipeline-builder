@@ -375,7 +375,6 @@ metadata: {
 | `roleArn` | Import existing role by ARN |
 | `roleName` | Import existing role by name |
 | `oidc` | Create new role with OIDC federated trust |
-| `codeBuildDefault` | Create new role with `codebuild.amazonaws.com` trust (steps only) |
 
 ---
 

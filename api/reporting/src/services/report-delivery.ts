@@ -44,7 +44,6 @@ import {
   InternalHttpClient,
   PLATFORM_INTERNAL,
   sendSystemNotification,
-  serviceEndpoint,
   type NotificationMessage,
 } from '@pipeline-builder/api-core';
 import {
@@ -58,7 +57,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 import { reportIdentity } from './report-identity.js';
 import { config } from '../config.js';
-import { publicBaseUrl as baseUrl, REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
+import { internalClient, publicBaseUrl as baseUrl, REPORTING_HTTP_TIMEOUT_MS } from '../helpers/report-helpers.js';
 
 const logger = createLogger('report-delivery');
 
@@ -100,10 +99,7 @@ export function deliveryIncomplete(outcome: Pick<DeliveryOutcome, 'state' | 'inA
     || outcome.destinations.failed > 0;
 }
 
-function platform(): InternalHttpClient {
-  const { host, port } = serviceEndpoint('platform');
-  return new InternalHttpClient({ host, port });
-}
+const platform = (): InternalHttpClient => internalClient('platform');
 
 /** Platform's relay and its switch, defined once in api-core. */
 const { notifyEmail: NOTIFY_EMAIL, notifyEmailStatus: NOTIFY_EMAIL_STATUS } = PLATFORM_INTERNAL;
@@ -357,73 +353,123 @@ export function recordedDelivery(run: ReportRun): DeliveryOutcome | null {
   return d && typeof d.state === 'string' && d.delivered ? d as DeliveryOutcome : null;
 }
 
+/** A delivery record with nothing delivered yet. */
+const EMPTY_DELIVERY: Omit<DeliveryOutcome, 'state' | 'attempts' | 'attemptedAt'> = {
+  inApp: 0,
+  email: { sent: 0, failed: 0, skipped: 0 },
+  destinations: { delivered: 0, failed: 0 },
+  emailAvailable: false,
+  relayFailed: false,
+  delivered: { recipientIds: [], destinationIds: [] },
+  notes: [],
+};
+
 /**
- * Deliver a published run, RECORD the outcome on the run, and tell the lead when
- * it left anybody out — the single path the publish route, the scheduler's
- * auto-send and the redeliver route all take. NEVER THROWS: it runs detached
- * from (or after) the request that caused it.
+ * CLAIM a published run's delivery and start it: the single path the publish
+ * route, the scheduler's auto-send and the redeliver route all take.
  *
- * The record is written twice: `delivering` before the fan-out, the outcome after.
- * A pod that dies mid-fan-out therefore leaves a visible `delivering` record that
- * goes stale, instead of no record at all.
+ * The claim writes the `delivering` record as a compare-and-set against the
+ * record the caller saw (`previous` — none for a first delivery), so two attempts
+ * racing for one run (a double click on redeliver, or a redeliver that lands
+ * before the publish's own attempt wrote its record) cannot both fan out: the
+ * loser gets `null` and sends nothing. A pod that dies mid-fan-out leaves a
+ * visible `delivering` record that goes stale, instead of no record at all.
+ *
+ * THROWS only when the claim itself fails (nothing was sent). The returned
+ * `finished` never rejects: it records the outcome on the run and tells the lead
+ * when it left anybody out.
+ */
+export async function startDelivery(
+  definition: ReportDefinition,
+  run: ReportRun,
+  previous: DeliveryOutcome | null = null,
+): Promise<{ finished: Promise<DeliveryOutcome> } | null> {
+  const startedAt = new Date().toISOString();
+  const claimed = await stakeholderReportStore.claimDelivery(definition.orgId, run.id, previous?.attemptedAt ?? null, {
+    ...(previous ?? EMPTY_DELIVERY),
+    state: 'delivering',
+    attempts: (previous?.attempts ?? 0) + 1,
+    attemptedAt: startedAt,
+  } satisfies DeliveryOutcome as unknown as Record<string, unknown>);
+  if (!claimed) {
+    logger.info('Report delivery already claimed by another attempt; not sending it twice', {
+      orgId: definition.orgId, runId: run.id,
+    });
+    emitCounter('report_delivery_claim_lost_total', {});
+    return null;
+  }
+  return { finished: runClaimedDelivery(definition, run, previous, startedAt) };
+}
+
+/**
+ * {@link startDelivery}, awaited to the end. `null` when another attempt holds the
+ * run. NEVER THROWS: it runs detached from (or after) the request that caused it,
+ * so even a failed claim is recorded and the lead told.
  */
 export async function deliverAndRecord(
   definition: ReportDefinition,
   run: ReportRun,
   previous: DeliveryOutcome | null = null,
+): Promise<DeliveryOutcome | null> {
+  try {
+    const started = await startDelivery(definition, run, previous);
+    return started ? await started.finished : null;
+  } catch (err) {
+    // Only the claim can throw here (`finished` never rejects), so nothing was sent.
+    return recordFailedDelivery(definition, run, previous, new Date().toISOString(), undefined, err);
+  }
+}
+
+/** The fan-out of a claimed delivery, recorded on the run. Never rejects. */
+async function runClaimedDelivery(
+  definition: ReportDefinition,
+  run: ReportRun,
+  previous: DeliveryOutcome | null,
+  startedAt: string,
 ): Promise<DeliveryOutcome> {
-  const startedAt = new Date().toISOString();
   const progress: { outcome?: DeliveryOutcome } = {};
   try {
-    await stakeholderReportStore.recordDelivery(definition.orgId, run.id, {
-      ...(previous ?? {
-        inApp: 0,
-        email: { sent: 0, failed: 0, skipped: 0 },
-        destinations: { delivered: 0, failed: 0 },
-        emailAvailable: false,
-        relayFailed: false,
-        delivered: { recipientIds: [], destinationIds: [] },
-        notes: [],
-      }),
-      state: 'delivering',
-      attempts: (previous?.attempts ?? 0) + 1,
-      attemptedAt: startedAt,
-    } satisfies DeliveryOutcome as unknown as Record<string, unknown>);
     const outcome = await deliverPublishedRun(definition, run, previous, progress);
     await stakeholderReportStore.recordDelivery(definition.orgId, run.id, outcome as unknown as Record<string, unknown>);
     if (outcome.state === 'failed') await notifyDeliveryFailed(definition, run, outcome);
     return outcome;
   } catch (err) {
-    logger.warn('Report delivery failed', { orgId: definition.orgId, runId: run.id, error: errorMessage(err) });
-    emitCounter('report_delivery_failed_total', { channel: 'publish' });
-    // Built on what THIS attempt already did when it got that far: an in-app notice
-    // posted or an email sent before the throw is recorded as delivered, so the
-    // redelivery the lead is told to run skips them instead of sending them twice.
-    const partial = progress.outcome;
-    const failed: DeliveryOutcome = {
-      ...(partial ?? previous ?? {
-        inApp: 0,
-        email: { sent: 0, failed: 0, skipped: 0 },
-        destinations: { delivered: 0, failed: 0 },
-        emailAvailable: false,
-        relayFailed: false,
-        delivered: { recipientIds: [], destinationIds: [] },
-      }),
-      state: 'failed',
-      attempts: (previous?.attempts ?? 0) + 1,
-      attemptedAt: startedAt,
-      notes: [
-        `Delivery stopped before it finished: ${errorMessage(err)}. Redeliver to reach whoever it missed.`,
-        ...(partial?.notes ?? []),
-      ],
-    };
-    // Best-effort: if the store is what failed, this fails too and the log + counter
-    // are all that is left — but the lead is still told.
-    await stakeholderReportStore.recordDelivery(definition.orgId, run.id, failed as unknown as Record<string, unknown>)
-      .catch((e) => logger.warn('Could not record the failed delivery', { orgId: definition.orgId, runId: run.id, error: errorMessage(e) }));
-    await notifyDeliveryFailed(definition, run, failed);
-    return failed;
+    return recordFailedDelivery(definition, run, previous, startedAt, progress.outcome, err);
   }
+}
+
+/**
+ * Record an attempt that stopped part-way and tell the lead. Built on what THIS
+ * attempt already did when it got that far (`partial`): an in-app notice posted or
+ * an email sent before the throw is recorded as delivered, so the redelivery the
+ * lead is told to run skips them instead of sending them twice. Never throws.
+ */
+async function recordFailedDelivery(
+  definition: ReportDefinition,
+  run: ReportRun,
+  previous: DeliveryOutcome | null,
+  startedAt: string,
+  partial: DeliveryOutcome | undefined,
+  err: unknown,
+): Promise<DeliveryOutcome> {
+  logger.warn('Report delivery failed', { orgId: definition.orgId, runId: run.id, error: errorMessage(err) });
+  emitCounter('report_delivery_failed_total', { channel: 'publish' });
+  const failed: DeliveryOutcome = {
+    ...(partial ?? previous ?? EMPTY_DELIVERY),
+    state: 'failed',
+    attempts: (previous?.attempts ?? 0) + 1,
+    attemptedAt: startedAt,
+    notes: [
+      `Delivery stopped before it finished: ${errorMessage(err)}. Redeliver to reach whoever it missed.`,
+      ...(partial?.notes ?? []),
+    ],
+  };
+  // Best-effort: if the store is what failed, this fails too and the log + counter
+  // are all that is left — but the lead is still told.
+  await stakeholderReportStore.recordDelivery(definition.orgId, run.id, failed as unknown as Record<string, unknown>)
+    .catch((e) => logger.warn('Could not record the failed delivery', { orgId: definition.orgId, runId: run.id, error: errorMessage(e) }));
+  await notifyDeliveryFailed(definition, run, failed);
+  return failed;
 }
 
 /**
@@ -648,6 +694,7 @@ const PAUSE_REASON_TEXT: Record<ReportPauseReason, string> = {
  * The reason matters more than the pause: an entitlement lapse is a billing
  * conversation, a deactivated owner is a handover, and a lost permission is an admin
  * question. A single "paused" notice would send all three to the wrong person.
+
  */
 export async function notifyPaused(definition: ReportDefinition, reason: ReportPauseReason): Promise<void> {
   const why = PAUSE_REASON_TEXT[reason];

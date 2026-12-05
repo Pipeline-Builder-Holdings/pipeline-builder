@@ -8,7 +8,7 @@ import { createLogger } from '../utils/logger.js';
 const logger = createLogger('ai-call-weight');
 
 /** Largest weight one model may carry — one call can never reserve more than this many units. */
-export const MAX_AI_CALL_WEIGHT = 100;
+const MAX_AI_CALL_WEIGHT = 100;
 
 /**
  * Built-in weights, under whatever `AI_MODEL_WEIGHTS` sets. The self-hosted

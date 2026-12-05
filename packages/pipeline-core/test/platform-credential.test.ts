@@ -10,7 +10,7 @@ jest.unstable_mockModule('@aws-sdk/client-secrets-manager', () => ({
   GetSecretValueCommand: jest.fn((params: unknown) => params),
 }));
 
-const { createPlatformCredential, assertAccessKey, isCredentialRefusal } = await import('../src/handlers/platform-credential.js');
+const { createPlatformCredential, assertAccessKey } = await import('../src/handlers/platform-credential.js');
 
 const KEY = 'pb_sa_1111111111111111111111111111aaaa';
 
@@ -57,7 +57,6 @@ describe('platform credential', () => {
     mockSend.mockResolvedValueOnce({ SecretString: '{}' });
     await expect(cred.getKey()).rejects.toThrow(/missing password/);
     expect(() => assertAccessKey('opaque', 'x')).toThrow(/expected a "pb_sa_…" value\)\.$/);
-    expect(isCredentialRefusal(401) && isCredentialRefusal(403) && !isCredentialRefusal(500)).toBe(true);
   });
 
   it('refuses a non-JSON or non-object secret without echoing its value', async () => {

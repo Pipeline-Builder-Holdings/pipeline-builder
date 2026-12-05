@@ -193,7 +193,6 @@ const PROPOSE_REASON_TEXT: Record<RemediationProposeReason, string> = {
   org_mode: 'your organization reviews fixes before they are published',
   major_upgrade: 'a library crosses a major version',
   no_smoke_test: 'the plugin declares no smokeTest, so the fix could not be run',
-  ask_agent_patch: 'the patch was drafted by the Ask agent',
 };
 
 /** Why a rollout paused, as the N37 notice says it. */
@@ -206,7 +205,7 @@ const PAUSE_REASON_TEXT: Record<RemediationRolloutPauseReason, string> = {
 async function relay(event: 'N36' | 'N37' | 'N38' | 'N39' | 'N40', recipients: EcosystemRecipientSpec[], content: { subject: string; text: string }, opts: EnqueueOptions): Promise<boolean> {
   if (recipients.length === 0) return false;
   for (let i = 0; i < recipients.length; i += RELAY_RECIPIENT_CHUNK) {
-    await enqueueEcosystemNotification(event, recipients.slice(i, i + RELAY_RECIPIENT_CHUNK), { subject: content.subject.slice(0, 500), text: content.text.slice(0, 10_000) }, opts);
+    await enqueueEcosystemNotification(event, recipients.slice(i, i + RELAY_RECIPIENT_CHUNK), content, opts);
   }
   return true;
 }

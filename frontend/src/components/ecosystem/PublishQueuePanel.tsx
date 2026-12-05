@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { PUBLISH_REQUEST_KINDS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { ArrowLeft, BookOpen, Check, CheckCheck, Inbox, ShieldAlert, X } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -22,7 +22,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import {
-  ECOSYSTEM_RUNBOOK_URL, MODERATION_ACTION_LABELS, REQUEST_KIND_LABELS, REQUEST_STATUS_COLORS, REQUEST_STATUS_LABELS,
+  ECOSYSTEM_RUNBOOK_URL, MODERATION_ACTION_LABELS, REQUEST_KIND_LABELS, REQUEST_STATUS,
 } from '@/lib/ecosystem';
 import type { DecisionResponse, EcosystemOverview, PublishRequestKind, PublishRequestLane, QueueItem, QueueStatusFilter } from '@/types/ecosystem';
 import { EcosystemActionDialog } from './EcosystemActionDialog';
@@ -205,7 +205,7 @@ export function QueueItemDetail({ id, can, holds, onBack, onDecided, backLabel =
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-base font-semibold text-fg">{REQUEST_KIND_LABELS[item.kind]}</h3>
           <span className="font-mono text-sm text-fg-muted">{subjectOf(item)}</span>
-          <Badge color={REQUEST_STATUS_COLORS[item.status]}>{REQUEST_STATUS_LABELS[item.status]}</Badge>
+          <SpecBadge spec={REQUEST_STATUS[item.status]} />
           {item.lane === 'security' && <Badge color="red">Security lane</Badge>}
           {item.payload.bootstrap && <Badge color="blue">Bootstrap</Badge>}
           {isRemediationRequest(item) && <Badge color="indigo">Remediation fix</Badge>}
@@ -425,7 +425,7 @@ export function PublishQueuePanel({ can, holds }: Props) {
                       <div className="flex flex-wrap items-center gap-2 text-sm">
                         <span className="font-medium text-fg">{REQUEST_KIND_LABELS[item.kind]}</span>
                         <span className="font-mono text-fg-muted">{subjectOf(item)}</span>
-                        <Badge color={REQUEST_STATUS_COLORS[item.status]}>{REQUEST_STATUS_LABELS[item.status]}</Badge>
+                        <SpecBadge spec={REQUEST_STATUS[item.status]} />
                         {item.lane === 'security' && <Badge color="red">Security lane · {item.slaHours}h SLA</Badge>}
                         {item.slaBreached && <Badge color="red">SLA breached</Badge>}
                         {item.requiresTwoPerson && <Badge color="indigo">Two-person</Badge>}

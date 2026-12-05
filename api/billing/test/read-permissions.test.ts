@@ -156,6 +156,7 @@ jest.unstable_mockModule('../src/models/subscription.js', () => ({
 
 const mockPlanFindById = jest.fn(() => ({ lean: async () => null }));
 jest.unstable_mockModule('../src/models/plan.js', () => ({
+  SELLABLE_PLAN_FILTER: { isActive: true, tier: { $ne: 'unlimited' } },
   Plan: { findById: (...a: unknown[]) => mockPlanFindById(...(a as [])) },
 }));
 

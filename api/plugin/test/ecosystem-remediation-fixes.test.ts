@@ -398,12 +398,12 @@ describe('remediation notices N36–N39', () => {
 
   it('N36 goes to the plugin security recipients, held for the org\'s digest, and names why a proposal waits', async () => {
     db.seed('plugin_security_notification_prefs', { orgId: ORG, digestMode: 'daily', notifyPipelineOwners: true });
-    await notices.sendRemediationNotice({ ...base, code: 'N36', awaitingApproval: true, proposeReasons: ['org_mode', 'ask_agent_patch'], cleared: [cleared('CVE-1') as never], remaining: [], uploaderId: 'u-up' });
+    await notices.sendRemediationNotice({ ...base, code: 'N36', awaitingApproval: true, proposeReasons: ['org_mode', 'no_smoke_test'], cleared: [cleared('CVE-1') as never], remaining: [], uploaderId: 'u-up' });
     const [event, recipients, content, opts] = h.notify.mock.calls[0] as any[];
     expect(event).toBe('N36');
     expect(recipients).toEqual([{ kind: 'org_permission', orgId: ORG, permission: 'plugins:write' }, { kind: 'org_members', orgId: ORG, userIds: ['u-up'] }]);
     expect(content.subject).toBe('Fix ready for approval: lint 1.4.3 clears 1 finding in lint@1.4.2');
-    expect(content.text).toContain('drafted by the Ask agent');
+    expect(content.text).toContain('the plugin declares no smokeTest');
     expect(content.text).toContain('- openssl 3.0.1 → 3.0.2 [rebuild]: CVE-1');
     expect(content.text).toContain('https://pb.example.com/dashboard/plugins?tab=security&section=remediations&remediation=11111111-1111-4111-8111-111111111111');
     expect(opts).toEqual({ deliverAfter: expect.any(Date), digestKey: `N36:${ORG}` });

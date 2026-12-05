@@ -23,6 +23,9 @@ const VARS = {
   COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS: 'auditPrune.startupDelayMs',
   COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS: 'exemptionExpiry.intervalMs',
   COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS: 'exemptionExpiry.startupDelayMs',
+  COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS: 'auditPrune.lockTtlMs',
+  COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE: 'auditPrune.batchSize',
+  COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS: 'exemptionExpiry.lockTtlMs',
 } as const;
 
 const DEFAULTS: Record<keyof typeof VARS, number> = {
@@ -39,6 +42,9 @@ const DEFAULTS: Record<keyof typeof VARS, number> = {
   COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS: 60_000,
   COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS: 86_400_000,
   COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS: 90_000,
+  COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS: 120_000,
+  COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE: 5000,
+  COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS: 120_000,
 };
 
 type Config = typeof import('../src/config.js')['config'];
@@ -83,11 +89,14 @@ describe('compliance config', () => {
     expect(config.auditPrune.startupDelayMs).toBe(123_456);
     expect(config.exemptionExpiry.intervalMs).toBe(123_456);
     expect(config.exemptionExpiry.startupDelayMs).toBe(123_456);
+    expect(config.auditPrune.lockTtlMs).toBe(123_456);
+    expect(config.exemptionExpiry.lockTtlMs).toBe(123_456);
     // Capped ones land on their ceiling.
     expect(config.scanScheduler.batchSize).toBe(1000);
     expect(config.digest.pageSize).toBe(10_000);
     expect(config.preview.entityCap).toBe(100_000);
     expect(config.preview.concurrency).toBe(200);
+    expect(config.auditPrune.batchSize).toBe(100_000);
   });
 
   it('falls back to the default on a non-integer value', async () => {
@@ -108,6 +117,8 @@ describe('compliance config', () => {
     expect(config.preview.entityCap).toBe(1);
     expect(config.auditPrune.intervalMs).toBe(60_000);
     expect(config.exemptionExpiry.intervalMs).toBe(60_000);
+    expect(config.auditPrune.lockTtlMs).toBe(1000);
+    expect(config.auditPrune.batchSize).toBe(1);
     // A zero startup delay is allowed (run at once).
     expect(config.auditPrune.startupDelayMs).toBe(0);
     expect(config.exemptionExpiry.startupDelayMs).toBe(0);

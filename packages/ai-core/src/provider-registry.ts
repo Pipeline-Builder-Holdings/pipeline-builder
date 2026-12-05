@@ -19,6 +19,7 @@ import {
   ErrorCode,
   type AIProviderInfo,
   type AIModelInfo,
+  envStr,
   type AiKeySource,
 } from '@pipeline-builder/api-core';
 import type { LanguageModel } from 'ai';
@@ -116,7 +117,7 @@ function awsCredentialSourceConfigured(): boolean {
  * {@link awsCredentialSourceConfigured} for why the region alone is not enough.
  */
 function keylessProviderAvailable(): boolean {
-  return !!(process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION) && awsCredentialSourceConfigured();
+  return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')) !== '' && awsCredentialSourceConfigured();
 }
 
 /**
@@ -133,7 +134,7 @@ function initRegistry(): void {
     const factory = PROVIDER_FACTORIES[id];
     if (!factory) continue;
     const envVar = AI_PROVIDER_ENV_VARS[id];
-    const apiKey = envVar ? process.env[envVar] : undefined;
+    const apiKey = envVar ? envStr(envVar, '') || undefined : undefined;
     // A keyless provider is gated SOLELY by its own availability check — never
     // by the presence of `envVar`. Bedrock's mapped env var is
     // `AWS_ACCESS_KEY_ID`, so the key path would otherwise register it whenever

@@ -3,7 +3,7 @@
 
 import { createLogger, errorMessage, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { runWithTenantContext, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 
 import auditActivity from '../observability/dashboards/audit-activity.json' with { type: 'json' };
 import platformOverview from '../observability/dashboards/platform-overview.json' with { type: 'json' };
@@ -63,8 +63,9 @@ const DEFAULT_DASHBOARDS: SeedDashboard[] = [
 ] as unknown as SeedDashboard[];
 
 /**
- * Insert any missing default dashboard. Skips dashboards that already exist
- * for `(org_id='system', name=X)` so operator edits + repeated cold starts
+ * Insert any missing default dashboard. Skips dashboards that already exist —
+ * live or soft-deleted — for `(org_id='system', name=X)` so operator edits,
+ * deletions and repeated cold starts
  * don't clobber state. Per dashboard, runs in a transaction so a half-inserted
  * dashboard never appears in the DB.
  */
@@ -79,8 +80,11 @@ export async function seedDefaultDashboards(): Promise<void> {
           .from(schema.dashboard)
           .where(and(
             eq(schema.dashboard.orgId, SYSTEM_ORG_ID),
+            // A TOMBSTONE counts as present: a default a sysadmin deleted stays
+            // deleted (and restorable) rather than being re-seeded on the next
+            // boot, whose live namesake would then 409 the restore. Once the
+            // retention sweep purges it, the next boot seeds it afresh.
             eq(schema.dashboard.name, def.name),
-            isNull(schema.dashboard.deletedAt),
           ))
           .limit(1));
 

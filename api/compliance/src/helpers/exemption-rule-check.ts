@@ -1,18 +1,19 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ErrorCode } from '@pipeline-builder/api-core';
 import { complianceRuleService } from '../services/compliance-rule-service.js';
 
 /** One requested exemption's rule reference. */
-export interface ExemptionRuleRef {
+interface ExemptionRuleRef {
   ruleId: string;
   entityType: string;
 }
 
 /** Why a requested exemption's rule cannot be exempted, as the route answers it. */
-export type ExemptionRuleRefusal =
-  | { status: 400; message: string }
-  | { status: 403; message: string };
+type ExemptionRuleRefusal =
+  | { status: 400; code: ErrorCode.VALIDATION_ERROR; message: string }
+  | { status: 403; code: ErrorCode.INSUFFICIENT_PERMISSIONS; message: string };
 
 /** Answered when a team asks to waive a rule its parent organization imposes. */
 export const INHERITED_RULE_EXEMPTION_MESSAGE =
@@ -47,12 +48,12 @@ export async function checkExemptionRules(
   for (const ref of refs) {
     const rule = rules.get(ref.ruleId.toLowerCase());
     if (rule && parentOrgId && rule.orgId === parentOrgId && rule.propagateToChildren) {
-      return { status: 403, message: INHERITED_RULE_EXEMPTION_MESSAGE };
+      return { status: 403, code: ErrorCode.INSUFFICIENT_PERMISSIONS, message: INHERITED_RULE_EXEMPTION_MESSAGE };
     }
     const exemptable = rule && (rule.orgId === orgId || rule.scope === 'published');
-    if (!exemptable) return { status: 400, message: `Unknown or inactive compliance rule: ${ref.ruleId}` };
+    if (!exemptable) return { status: 400, code: ErrorCode.VALIDATION_ERROR, message: `Unknown or inactive compliance rule: ${ref.ruleId}` };
     if (rule.target !== ref.entityType) {
-      return { status: 400, message: `Rule ${ref.ruleId} applies to ${rule.target}s, not ${ref.entityType}s` };
+      return { status: 400, code: ErrorCode.VALIDATION_ERROR, message: `Rule ${ref.ruleId} applies to ${rule.target}s, not ${ref.entityType}s` };
     }
   }
   return null;

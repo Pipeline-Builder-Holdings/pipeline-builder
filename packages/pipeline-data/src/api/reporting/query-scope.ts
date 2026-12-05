@@ -34,7 +34,7 @@ export function orgScope(orgId: string, orgIds?: string[]) {
   // omits the caller's own org is a malformed/spoofed rollup — collapse to the
   // safe single-org scope rather than reading an arbitrary org under sysadmin.
   // (Full descendant-membership validation needs the org tree, which this
-  // service does not hold — see the report FLAG.)
+  // service does not hold; the route resolves the subtree from platform.)
   const anchor = orgId.toLowerCase();
   const provided = (orgIds ?? []).filter((id) => typeof id === 'string' && id.length > 0);
   const anchored = provided.some((id) => id.toLowerCase() === anchor);

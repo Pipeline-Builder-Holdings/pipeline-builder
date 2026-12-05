@@ -11,19 +11,10 @@
  * tenant through. The system org's human identifier stays the slug/name
  * 'system' (see {@link SYSTEM_ORG_SLUG}); only its `_id` is this ObjectId.
  *
- * NOT ENV-OVERRIDABLE, and the removed override is worth a note so nobody
- * re-adds it. It read `process.env.SYSTEM_ORG_ID` "for alternate installs" —
- * but the schema contradicts it: `postgres-init.sql` hardcodes this literal as
- * the DEFAULT on 23 org-scoped columns and seeds its rows with it. So an
- * override moved the application's idea of the system org while the database's
- * stayed put, which is a half-feature that fails in the worst possible
- * place — tenancy. The divergence was already being worked around in two spots
- * (`query-builders.ts` drops an orgId predicate over it; the ecosystem
- * bootstrap repairs the Official publisher), and the knob appeared in no
- * `.env.example`, so nothing could set it deliberately anyway.
- *
- * An alternate install changes the DDL and this constant together, or not at
- * all.
+ * NOT ENV-OVERRIDABLE: `postgres-init.sql` hardcodes this literal as the
+ * DEFAULT on the org-scoped columns and seeds its rows with it, so an override
+ * would move the application's idea of the system org while the database's
+ * stayed put. An alternate install changes the DDL and this constant together.
  */
 export const SYSTEM_ORG_ID = '000000000000000000000001';
 

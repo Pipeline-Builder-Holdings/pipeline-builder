@@ -6,6 +6,7 @@ import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadata
 import { PluginCatalogEditsSchema } from './plugin-catalog-metadata.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
+import { PLUGIN_FAILURE_BEHAVIORS } from '../types/plugin-catalog.js';
 
 /**
  * Plugin filter schema for query parameters
@@ -44,7 +45,7 @@ export const PluginCreateSchema = z.object({
   isActive: BooleanQuerySchema.optional(),
   isDefault: BooleanQuerySchema.optional(),
   timeout: z.number().int().positive().nullable().optional(),
-  failureBehavior: z.enum(['fail', 'warn', 'ignore']).optional(),
+  failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).optional(),
   secrets: z.array(z.object({
     name: z.string().min(1),
     required: z.boolean(),

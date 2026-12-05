@@ -41,7 +41,6 @@ jest.unstable_mockModule('../src/services/plugin-artifact-storage.js', () => ({
 const { solveProofOfWork, SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
 const { createPublicSubmissionRoutes } = await import('../src/routes/public-submissions.js');
 const submissionsSvc = await import('../src/services/ecosystem/submissions.js');
-const submissionConfig = await import('../src/services/ecosystem/submission-config.js');
 const submissionGuards = await import('../src/services/ecosystem/submission-guards.js');
 const pipeline = await import('../src/services/ecosystem/submission-pipeline.js');
 const decisions = await import('../src/services/ecosystem/decisions.js');
@@ -550,7 +549,7 @@ describe('POST /inspect', () => {
       form.append('pow', await pow());
       return fetch(`${base}/inspect`, { method: 'POST', body: form });
     };
-    for (let i = 0; i < submissionConfig.INSPECTS_PER_DAY; i++) expect((await inspect()).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await inspect()).status).toBe(200);
     const over = await inspect();
     expect(over.status).toBe(429);
     expect(((await over.json()) as any).code).toBe('SUBMISSION_LIMIT');

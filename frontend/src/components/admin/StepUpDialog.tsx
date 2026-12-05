@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import { Input } from '@/components/ui/Input';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
 import { Modal } from '@/components/ui/Modal';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
@@ -258,9 +258,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
         {details && <div className="space-y-2 text-sm text-fg-muted">{details}</div>}
 
         {!factors ? (
-          <p className="flex items-center gap-2 text-xs text-fg-muted">
-            <LoadingSpinner size="sm" /> Checking how you can confirm…
-          </p>
+          <InlineLoading className="text-xs text-fg-muted">Checking how you can confirm…</InlineLoading>
         ) : (
           <>
             {/* Passkey first: the strongest factor offered here, and the one

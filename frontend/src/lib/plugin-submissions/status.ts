@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Labels and wording for anonymous plugin submissions. */
-import type { BadgeColor } from '@/components/ui/Badge';
+import type { BadgeSpec } from '@/components/ui/Badge';
 import { PROJECT_REPO_URL } from '@/lib/public-directory/links';
 import type { SubmissionStatus } from '@/types/plugin-submissions';
-
 
 /** The docs section a submitter should read (terms, what's checked, claiming). */
 export const SUBMISSION_DOCS_URL = `${PROJECT_REPO_URL}/blob/main/docs/plugin-publishing.md#submitting-without-an-account`;
@@ -13,26 +12,15 @@ export const SUBMISSION_DOCS_URL = `${PROJECT_REPO_URL}/blob/main/docs/plugin-pu
 /** The publisher every approved submission is listed under. */
 export const COMMUNITY_PUBLISHER = 'community';
 
-export const SUBMISSION_STATUS_LABELS: Record<SubmissionStatus, string> = {
-  pending_verification: 'Waiting for email confirmation',
-  pending_review: 'Checks and moderation in progress',
-  publishing: 'Approved, being listed',
-  gate_failed: 'Failed an automated check',
-  approved: 'Approved and listed',
-  rejected: 'Rejected',
-  expired: 'Expired',
-  claimed: 'Claimed by an account',
-};
-
-export const SUBMISSION_STATUS_COLORS: Record<SubmissionStatus, BadgeColor> = {
-  pending_verification: 'yellow',
-  pending_review: 'blue',
-  publishing: 'blue',
-  gate_failed: 'red',
-  approved: 'green',
-  rejected: 'red',
-  expired: 'gray',
-  claimed: 'purple',
+export const SUBMISSION_STATUS: Record<SubmissionStatus, BadgeSpec> = {
+  pending_verification: { label: 'Waiting for email confirmation', color: 'yellow' },
+  pending_review: { label: 'Checks and moderation in progress', color: 'blue' },
+  publishing: { label: 'Approved, being listed', color: 'blue' },
+  gate_failed: { label: 'Failed an automated check', color: 'red' },
+  approved: { label: 'Approved and listed', color: 'green' },
+  rejected: { label: 'Rejected', color: 'red' },
+  expired: { label: 'Expired', color: 'gray' },
+  claimed: { label: 'Claimed by an account', color: 'purple' },
 };
 
 /** One sentence on what happens next, per status. */

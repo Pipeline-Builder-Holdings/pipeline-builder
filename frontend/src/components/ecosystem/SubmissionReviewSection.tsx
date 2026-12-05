@@ -3,7 +3,7 @@
 
 import { AlertTriangle, Download, UserX } from 'lucide-react';
 import { SubmissionGateList, HeuristicFindingsList } from '@/components/plugin-submissions/SubmissionChecks';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { CopyButton } from '@/components/ui/CopyButton';
@@ -12,7 +12,7 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { triggerBlobDownload } from '@/lib/download';
 import { normalizeSubmissionModeration } from '@/lib/plugin-submissions/moderation';
-import { SUBMISSION_STATUS_COLORS, SUBMISSION_STATUS_LABELS } from '@/lib/plugin-submissions/status';
+import { SUBMISSION_STATUS } from '@/lib/plugin-submissions/status';
 import type { EcosystemRequestDetail } from '@/types/ecosystem';
 import { Section } from './ReviewSection';
 
@@ -64,7 +64,7 @@ export function SubmissionReviewSection(
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="text-sm font-semibold text-fg">Anonymous submission</h4>
-          <Badge color={SUBMISSION_STATUS_COLORS[submission.status]}>{SUBMISSION_STATUS_LABELS[submission.status]}</Badge>
+          <SpecBadge spec={SUBMISSION_STATUS[submission.status]} />
           <Badge color={submission.newListing ? 'purple' : 'gray'}>{submission.newListing ? 'New listing' : 'Update to an existing listing'}</Badge>
         </div>
         <p className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">

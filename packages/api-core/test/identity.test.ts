@@ -19,20 +19,23 @@ function mockRequest(overrides: Partial<HttpRequest> = {}): HttpRequest {
 // Tests
 
 describe('getIdentity', () => {
+  it('never derives a role from the client-settable x-user-role header', () => {
+    const identity = getIdentity(mockRequest({ headers: { 'x-user-role': 'admin' } }));
+    expect(identity).not.toHaveProperty('role');
+  });
+
   it('should extract identity from headers', () => {
     const req = mockRequest({
       headers: {
         'x-org-id': 'org-1',
         'x-user-id': 'user-1',
         'x-request-id': 'req-123',
-        'x-user-role': 'admin',
       },
     });
     const identity = getIdentity(req);
     expect(identity.orgId).toBe('org-1');
     expect(identity.userId).toBe('user-1');
     expect(identity.requestId).toBe('req-123');
-    expect(identity.role).toBe('admin');
   });
 
   it('should prefer JWT claims (req.user) over headers', () => {
@@ -43,18 +46,15 @@ describe('getIdentity', () => {
       headers: {
         'x-org-id': 'header-org',
         'x-user-id': 'header-user',
-        'x-user-role': 'user',
       },
       user: {
         sub: 'jwt-user',
         organizationId: 'jwt-org',
-        role: 'admin',
       },
     });
     const identity = getIdentity(req);
     expect(identity.orgId).toBe('jwt-org');
     expect(identity.userId).toBe('jwt-user');
-    expect(identity.role).toBe('admin');
   });
 
   it('falls back to headers for non-tenant fields when user fields are missing', () => {
@@ -159,7 +159,6 @@ describe('getIdentity', () => {
     expect(identity.orgId).toBeUndefined();
     expect(identity.userId).toBeUndefined();
     expect(identity.requestId).toBeUndefined();
-    expect(identity.role).toBeUndefined();
   });
 });
 

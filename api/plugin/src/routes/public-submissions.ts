@@ -29,6 +29,7 @@ import multer from 'multer';
 
 import { bodyFrom, ecosystemRoute } from './ecosystem-route.js';
 import { InspectFields, SubmissionFields, TokenBody } from './ecosystem-schemas.js';
+import { config } from '../config.js';
 import { UPLOAD_DEST, isZipUpload, multipartUploadErrors } from '../helpers/zip-upload.js';
 import { EcosystemError } from '../services/ecosystem/context.js';
 import { assertSubmissionsAvailable, submissionConfig } from '../services/ecosystem/submission-config.js';
@@ -80,8 +81,8 @@ export function createPublicSubmissionRoutes(limits: { readsPerMinute?: number; 
   // Reads (challenge, status) and writes (inspect, submit, verify) bucket
   // separately per trusted client IP; the per-email/IP daily caps (and the
   // per-IP inspect cap) are atomic Redis counters in the service.
-  const reads = rateLimitByOrg({ name: 'plugin-submission-read', keyBy: 'ip', max: limits.readsPerMinute ?? 60, windowMs: 60_000 }) as RequestHandler;
-  const writes = rateLimitByOrg({ name: 'plugin-submission-write', keyBy: 'ip', max: limits.writesPerMinute ?? 10, windowMs: 60_000 }) as RequestHandler;
+  const reads = rateLimitByOrg({ name: 'plugin-submission-read', keyBy: 'ip', max: limits.readsPerMinute ?? config.rateLimits.submissionReadsPerMin, windowMs: 60_000 }) as RequestHandler;
+  const writes = rateLimitByOrg({ name: 'plugin-submission-write', keyBy: 'ip', max: limits.writesPerMinute ?? config.rateLimits.submissionWritesPerMin, windowMs: 60_000 }) as RequestHandler;
 
   router.get('/challenge', reads, anonymous(async ({ res }) => {
     sendSuccess(res, 200, issueChallenge());

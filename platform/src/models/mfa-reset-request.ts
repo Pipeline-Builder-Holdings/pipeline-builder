@@ -14,7 +14,7 @@ import mongoose, { Schema, Types, type HydratedDocument } from 'mongoose';
  * instead of the org's MFA policy being turned off for everybody.
  *
  * The requester can never approve their own request, nor can the person being
- * reset. A request lives `MFA_RESET_REQUEST_TTL_MS` (24h); after that it is
+ * reset. A request lives `MFA_RESET_REQUEST_TTL_MS` (24h by default); after that it is
  * marked `expired` the next time anything touches it, and can never be
  * approved. At most one live (`pending`) request per member per org — enforced
  * by a partial unique index, so two admins racing to file one produce exactly

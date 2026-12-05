@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 /** Props for the LoadingSpinner component. */
 interface LoadingSpinnerProps {
   /** Spinner diameter: sm (16px), md (32px), or lg (48px) */
@@ -65,6 +67,28 @@ export function PanelLoading() {
   return (
     <div className="flex justify-center py-12">
       <LoadingSpinner label="Loading section" />
+    </div>
+  );
+}
+
+/** Props for the InlineLoading component. */
+interface InlineLoadingProps {
+  /** The visible — and announced — status text. */
+  children?: ReactNode;
+  /** Spacing and tone; replaces the default `text-sm text-fg-muted`. */
+  className?: string;
+}
+
+/**
+ * A small spinner beside a "Loading…" line. The TEXT is the status (one
+ * `role="status"` region) and the spinner is decorative, so a screen reader
+ * hears the line once — not "Loading" from the spinner and then the text.
+ */
+export function InlineLoading({ children = 'Loading…', className = 'text-sm text-fg-muted' }: InlineLoadingProps) {
+  return (
+    <div role="status" className={`flex items-center gap-2 ${className}`}>
+      <LoadingSpinner size="sm" label={null} />
+      <span>{children}</span>
     </div>
   );
 }

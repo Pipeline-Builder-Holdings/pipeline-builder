@@ -25,6 +25,39 @@ export const PLUGIN_CHANGELOG_MAX_BYTES = 32 * 1024;
 /** Project URL cap, characters. */
 export const PLUGIN_URL_MAX = 2048;
 
+/**
+ * `BuildImage` is the managed toolchain's build image (`pipeline-bootstrap`): a prebuilt image with no
+ * commands, never a pipeline step. {@link STEP_PLUGIN_TYPES} is the subset a
+ * step (or a generator) may use.
+ */
+export const PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep', 'ManualApprovalStep', 'BuildImage'] as const;
+/** The plugin types a pipeline step can use — every type except `BuildImage`. */
+export const STEP_PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep', 'ManualApprovalStep'] as const;
+/** CodeBuild compute sizes a plugin may declare. */
+export const PLUGIN_COMPUTE_TYPES = ['SMALL', 'MEDIUM', 'LARGE', 'X2_LARGE'] as const;
+/** What a failing step does to its pipeline: fail (stop), warn (log and continue), ignore (silent continue). */
+export const PLUGIN_FAILURE_BEHAVIORS = ['fail', 'warn', 'ignore'] as const;
+
+/**
+ * The plugin health score's components, in display order. The score itself is
+ * computed in `plugin-health.ts`; the names and display bands live here so the
+ * browser renders the breakdown from the same list.
+ */
+export const HEALTH_COMPONENTS = ['runtime', 'vulns', 'freshness', 'signed', 'smokeTest', 'docs', 'rating'] as const;
+export type HealthComponent = (typeof HEALTH_COMPONENTS)[number];
+
+/** Display band for a score: good ≥ 80, fair ≥ 50, poor below, unknown when null. */
+export type HealthBand = 'good' | 'fair' | 'poor' | 'unknown';
+export const HEALTH_BAND_GOOD = 80;
+export const HEALTH_BAND_FAIR = 50;
+
+export function healthBand(score: number | null | undefined): HealthBand {
+  if (score === null || score === undefined || !Number.isFinite(score)) return 'unknown';
+  if (score >= HEALTH_BAND_GOOD) return 'good';
+  if (score >= HEALTH_BAND_FAIR) return 'fair';
+  return 'poor';
+}
+
 /** Canonical plugin categories (the directory's category grid, `plugin-spec.yaml`, `report-schema.json`). */
 export const PLUGIN_CATEGORIES = [
   'language', 'security', 'quality', 'monitoring', 'artifact',

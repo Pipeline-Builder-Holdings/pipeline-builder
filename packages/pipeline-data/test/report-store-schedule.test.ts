@@ -199,6 +199,24 @@ describe('recordDelivery', () => {
   });
 });
 
+describe('claimDelivery', () => {
+  it('claims a run with no delivery record only while it still has none', async () => {
+    tx.queue([{ id: 'run-1' }]);
+    await expect(store.claimDelivery(ORG, 'run-1', null, { state: 'delivering' })).resolves.toBe(true);
+    const q = tx.of('update')[0];
+    expect((q?.arg('set') as Record<string, unknown>).delivery).toEqual({ state: 'delivering' });
+    // The predicate IS the guard: two publishes / redeliveries racing for the same run
+    // must not both fan out to the same managers.
+    expect(q?.whereSql()).toMatch(/delivery.*is null/i);
+  });
+
+  it('claims a redelivery only while the record is the attempt the caller saw', async () => {
+    tx.queue([]);
+    await expect(store.claimDelivery(ORG, 'run-1', '2026-09-21T11:00:00.000Z', { state: 'delivering' })).resolves.toBe(false);
+    expect(tx.of('update')[0]?.whereSql()).toContain('attemptedAt');
+  });
+});
+
 describe('unsubscribeByToken', () => {
   it('matches by token across orgs, as sysadmin', async () => {
     tx.queue([{ id: 'rec-1', orgId: ORG, email: 'm@x.io', unsubscribedAt: NOW }]);

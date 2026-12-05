@@ -281,7 +281,7 @@ describe('raw process.env reads are documented too', () => {
     // `process.env.X` cannot read as "nothing undocumented". Not a count: moving
     // tunables into config modules lowers the number of raw reads by design.
     const found = rawReads();
-    for (const name of ['SECRET_ENCRYPTION_KEY', 'SECRET_ENCRYPTION_KMS_KEY_ID', 'SERVICE_SIGNING_KEY_FILE', 'OTEL_EXPORTER_OTLP_ENDPOINT']) {
+    for (const name of ['SECRET_ENCRYPTION_KEY', 'SECRET_ENCRYPTION_KMS_KEY_ID', 'SECRET_ENCRYPTION_KEY_PREVIOUS', 'AWS_KMS_ENDPOINT']) {
       expect(found.has(name)).toBe(true);
     }
   });

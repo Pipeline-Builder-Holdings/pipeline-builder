@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { EyeOff, Plus, ShieldAlert } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -17,7 +17,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import {
-  ADVISORY_SOURCE_LABELS, ADVISORY_STATE_COLORS, ADVISORY_STATE_LABELS, severityColor, severityLabel,
+  ADVISORY_SOURCE_LABELS, ADVISORY_STATE, severityColor, severityLabel,
 } from '@/lib/advisories';
 import { formatError } from '@/lib/constants';
 import type { AdvisoryView } from '@/types/ecosystem';
@@ -92,7 +92,7 @@ export function PublisherAdvisoriesPanel({ canManage }: { canManage: boolean }) 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-sm font-medium text-fg">{a.listingName}</span>
                     <Badge color={severityColor(a.severity)}>{severityLabel(a.severity)}</Badge>
-                    <Badge color={ADVISORY_STATE_COLORS[a.state]}>{ADVISORY_STATE_LABELS[a.state]}</Badge>
+                    <SpecBadge spec={ADVISORY_STATE[a.state]} />
                     {a.source !== 'publisher' && <Badge color="indigo">{ADVISORY_SOURCE_LABELS[a.source]}</Badge>}
                   </div>
                   <p className="text-sm text-fg">{a.summary}</p>

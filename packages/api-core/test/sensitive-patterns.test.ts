@@ -12,6 +12,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 
+import { SENSITIVE_KEY_PATTERN } from '../src/types/sensitive-keys.js';
 import {
   SENSITIVE_VALUE_PATTERNS,
   looksSensitive,
@@ -105,6 +106,31 @@ describe('maskLine', () => {
   it('handles empty input', () => {
     expect(maskLine('')).toBe('');
   });
+});
+
+describe('platform access keys and key-named JSON fields', () => {
+  const PAT = 'pb_pat_0123456789abcdef0123456789abcdef0123456789a';
+  const SA = 'pb_sa_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210-_abcdef';
+
+  it.each([
+    ['docker login', `docker login -u x -p ${PAT} registry.example.com`],
+    ['JSON value under an innocuous key', JSON.stringify({ key: PAT })],
+    ['free text', `presented ${SA} was revoked`],
+  ])('masks a pb_pat_/pb_sa_ key in %s', (_label, line) => {
+    const masked = maskLine(line);
+    expect(masked).not.toContain(PAT);
+    expect(masked).not.toContain(SA);
+    expect(masked).toContain(REDACTED);
+  });
+
+  it.each(['stripe_key', 'stripeSecret', 'mongo_uri', 'mongodbUri'])(
+    'masks the JSON field %s, which the key denylist already covers',
+    (key) => {
+      expect(SENSITIVE_KEY_PATTERN.test(key)).toBe(true);
+      const masked = maskLine(JSON.stringify({ [key]: 'v4lue-that-is-plain' }));
+      expect(masked).not.toContain('v4lue-that-is-plain');
+    },
+  );
 });
 
 describe('looksSensitive', () => {

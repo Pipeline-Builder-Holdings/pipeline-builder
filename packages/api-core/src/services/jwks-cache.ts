@@ -27,6 +27,7 @@
  */
 
 import type { KeyObject } from 'crypto';
+import { PLATFORM_AUTH_BREAKER_CLASS } from './circuit-breaker.js';
 import { envInt, envStr } from '../utils/env.js';
 import {
   JWKS_PATH,
@@ -43,13 +44,13 @@ import { serviceEndpoint } from '../utils/service-registry.js';
 const logger = createLogger('jwks-cache');
 
 /** How long a fetched key set is served before a refresh is due. */
-export const JWKS_REFRESH_INTERVAL_MS = 600_000; // 10 minutes
+const JWKS_REFRESH_INTERVAL_MS = 600_000; // 10 minutes
 
 /** How long a fetch FAILURE suppresses further attempts. */
-export const JWKS_NEGATIVE_TTL_MS = 10_000;
+const JWKS_NEGATIVE_TTL_MS = 10_000;
 
 /** Minimum gap between unknown-`kid` refetches, so forged kids can't stampede platform. */
-export const UNKNOWN_KID_REFETCH_COOLDOWN_MS = 30_000;
+const UNKNOWN_KID_REFETCH_COOLDOWN_MS = 30_000;
 
 /** The key set could not be obtained — the token's validity is UNKNOWN (503-shaped). */
 export class JwksUnavailableError extends Error {
@@ -237,7 +238,7 @@ async function fetchPlatformJwks(): Promise<JwksDocument> {
   const client = new InternalHttpClient({
     ...serviceEndpoint('platform'),
     timeout,
-  });
+  }, { breakerClass: PLATFORM_AUTH_BREAKER_CLASS });
   const res = await client.get<unknown>(JWKS_PATH, { idempotent: true });
   if (res.statusCode !== 200 || !isJwksDocument(res.body)) {
     throw new Error(`Unexpected JWKS response (status ${res.statusCode})`);

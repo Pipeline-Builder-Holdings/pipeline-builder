@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { Package } from 'lucide-react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { DataTable, type Column } from '@/components/ui/DataTable';
@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { RELEASE_STATUS_COLOR, RELEASE_STATUS_LABEL, scanSummaryText, toolchainVersionsText } from '@/lib/toolchain';
+import { RELEASE_STATUS, scanSummaryText, toolchainVersionsText } from '@/lib/toolchain';
 import { releaseActionAvailability } from '@/lib/toolchain-console';
 import { shortDigest } from '@/lib/format';
 import type { ToolchainConsoleRelease, ToolchainReleaseHalf, ToolchainReleasesView } from '@/types/toolchain';
@@ -134,7 +134,7 @@ export function ToolchainReleasesPanel({ view, canWrite, onChanged, onOpenCanary
       header: 'Status',
       render: (r) => (
         <span className="flex flex-col items-start gap-1">
-          <Badge color={RELEASE_STATUS_COLOR[r.status]}>{RELEASE_STATUS_LABEL[r.status]}</Badge>
+          <SpecBadge spec={RELEASE_STATUS[r.status]} />
           {r.canaryOrgCount > 0 && <span className="text-xs text-fg-muted">{r.canaryOrgCount} canary org{r.canaryOrgCount === 1 ? '' : 's'}</span>}
         </span>
       ),

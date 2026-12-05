@@ -160,7 +160,7 @@ describe('PipelineService', () => {
 
     // The upsert bypasses CrudService.create, so it emits its own compliance
     // event once the write committed — `created` for a fresh row, `updated` for
-    // an `?upsert=true` overwrite. It used to emit nothing at all.
+    // an `?upsert=true` overwrite.
     it('emits the compliance lifecycle event after the write (created, or updated on overwrite)', async () => {
       const captured: any[] = [];
       const subscriber = { onEntityEvent: async (e: any) => { captured.push(e); } };

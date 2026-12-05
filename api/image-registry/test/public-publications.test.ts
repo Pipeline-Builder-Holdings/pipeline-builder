@@ -226,4 +226,19 @@ describe('publicRepositoriesOwnedBy / publicationOwner', () => {
     expect(await publicationOwner('public/nobody/x')).toBeNull();
     expect(await publicationOwner('public/unknown/y')).toBeNull();
   });
+
+  it('reads ONE record on a cache miss — never walks the catalog (a request-path lookup)', async () => {
+    // writePublicationRecord drops the cache, so this is a miss.
+    listRepositoriesUnderPrefix.mockClear();
+    getManifest.mockClear();
+    expect(await publicationOwner('public/beta/tool')).toBe('org2');
+    expect(listRepositoriesUnderPrefix).not.toHaveBeenCalled();
+    expect(getManifest).toHaveBeenCalledTimes(1);
+    expect(getManifest).toHaveBeenCalledWith(`${PUBLICATION_RECORD_PREFIX}beta/tool`, 'owner');
+  });
+
+  it('propagates an unreadable record instead of answering "unowned"', async () => {
+    getManifest.mockImplementationOnce(async () => { throw Object.assign(new Error('502'), { response: { status: 502 } }); });
+    await expect(publicationOwner('public/beta/tool')).rejects.toThrow('502');
+  });
 });

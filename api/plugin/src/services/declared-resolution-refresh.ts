@@ -31,7 +31,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 
 import { listingSource } from './ecosystem/installs-store.js';
-import { pluginService } from './plugin-service.js';
+import { pluginService, type Plugin } from './plugin-service.js';
 import { config } from '../config.js';
 
 const logger = createLogger('declared-resolution-refresh');
@@ -44,18 +44,8 @@ export function resolutionRefreshMax(): number {
 /** Whose plugin moved: a listing (by publisher handle) or an org's own plugin. */
 export type RefreshTarget = { pluginName: string; publisher: string } | { pluginName: string; orgId: string };
 
-/**
- * A managed toolchain step (pipeline-bootstrap, cdk-synth) the way `/plugins/lookup`
- * answers it: the toolchain resolver, with the pipeline's release pin — never a
- * row or listing of the same name.
- */
-async function resolveManagedAsLookup(name: ManagedToolchainPlugin, rowFilter: Partial<PluginFilter>, orgId: string, releasePin?: string): Promise<DeclaredStepResolution> {
-  if (managedRefPinsVersion(rowFilter)) {
-    return { refusal: { code: 'PLUGIN_UNAVAILABLE', reason: 'pin_via_release', message: `${name} can't be pinned on its own; pin the release with toolchain.release.` } };
-  }
-  const res = await resolveManagedToolchainHalf({ orgId }, name, releasePin ? { releasePin } : {});
-  if ('refusal' in res) return { refusal: res.refusal };
-  const row = res.plugin;
+/** A `plugins` row (an org's own, or a managed toolchain half) as a declared step's resolution. */
+function orgRowResolution(row: Pick<Plugin, 'id' | 'name' | 'version' | 'imageDigest' | 'scanSummary' | 'scanFlag' | 'scanFlaggedAt'>): DeclaredStepResolution {
   return {
     plugin: {
       id: row.id,
@@ -68,6 +58,20 @@ async function resolveManagedAsLookup(name: ManagedToolchainPlugin, rowFilter: P
   };
 }
 
+/**
+ * A managed toolchain step (pipeline-bootstrap, cdk-synth) the way `/plugins/lookup`
+ * answers it: the toolchain resolver, with the pipeline's release pin — never a
+ * row or listing of the same name.
+ */
+async function resolveManagedAsLookup(name: ManagedToolchainPlugin, rowFilter: Partial<PluginFilter>, orgId: string, releasePin?: string): Promise<DeclaredStepResolution> {
+  if (managedRefPinsVersion(rowFilter)) {
+    return { refusal: { code: 'PLUGIN_UNAVAILABLE', reason: 'pin_via_release', message: `${name} can't be pinned on its own; pin the release with toolchain.release.` } };
+  }
+  const res = await resolveManagedToolchainHalf({ orgId }, name, releasePin ? { releasePin } : {});
+  if ('refusal' in res) return { refusal: res.refusal };
+  return orgRowResolution(res.plugin);
+}
+
 /** Resolve one step filter for an org the way `/plugins/lookup` does (no warnings, no verification). */
 async function resolveAsLookup(filter: Record<string, unknown>, orgId: string, rootOrgId: string | null, releasePin?: string): Promise<DeclaredStepResolution> {
   const parsed = PluginFilterSchema.safeParse(filter);
@@ -78,18 +82,7 @@ async function resolveAsLookup(filter: Record<string, unknown>, orgId: string, r
   }
   if (!publisher) {
     const row = await pluginService.findFirst({ ...rowFilter, ...(rowFilter.name !== undefined ? { nameMatch: 'exact' as const } : {}), excludeYanked: true }, orgId, rootOrgId ?? undefined);
-    if (row) {
-      return {
-        plugin: {
-          id: row.id,
-          publisher: null,
-          name: row.name,
-          version: row.version,
-          imageDigest: row.imageDigest ?? null,
-          scan: { imageDigest: row.imageDigest ?? null, scanSummary: row.scanSummary, scanFlag: row.scanFlag, scanFlaggedAt: row.scanFlaggedAt },
-        },
-      };
-    }
+    if (row) return orgRowResolution(row);
   }
   if (typeof rowFilter.name !== 'string' || rowFilter.id !== undefined) return null;
   const res = await resolveListingReference(listingSource, {

@@ -175,3 +175,49 @@ describe('hidden state (real Postgres, RLS)', () => {
     expect((await row(id)).hidden_by).toEqual({});
   });
 });
+
+describe('deleted-message tombstones (real Postgres, RLS)', () => {
+  /** A same-org message PRIVATE to one member, authored by another, then soft-deleted. */
+  async function deletedPrivate(): Promise<string> {
+    const id = randomUUID();
+    await owner((q) => q.query(
+      `INSERT INTO messages (id, org_id, created_by, updated_by, recipient_org_id, recipient_user_id, message_type, subject, content, is_active, deleted_at, deleted_by)
+       VALUES ($1, $2, 'author', 'author', $2, 'target', 'conversation', 'private', 'secret body', false, now(), 'author')`,
+      [id, ORG_A],
+    ));
+    return id;
+  }
+
+  it('a third member does NOT see another member\'s private message in the deleted list or by id', async () => {
+    const id = await deletedPrivate();
+    const listed = await as(ORG_A, 'bystander', () => messageService.findDeleted(ORG_A, { limit: 50 }));
+    expect(listed.map((m) => m.id)).not.toContain(id);
+    expect(await as(ORG_A, 'bystander', () => messageService.findDeletedById(id, ORG_A))).toBeNull();
+  });
+
+  it('its author and its target still do', async () => {
+    const id = await deletedPrivate();
+    for (const viewer of ['author', 'target']) {
+      const listed = await as(ORG_A, viewer, () => messageService.findDeleted(ORG_A, { limit: 50 }));
+      expect([viewer, listed.map((m) => m.id)]).toEqual([viewer, [id]]);
+    }
+  });
+});
+
+describe('conversation delete (real Postgres, RLS)', () => {
+  it('a root delete tombstones its replies in the SAME transaction, under one batch id', async () => {
+    const root = await seed({ from: ORG_A, to: ORG_B });
+    await seed({ from: ORG_B, to: ORG_A, threadId: root });
+    await seed({ from: ORG_A, to: ORG_B, threadId: root });
+
+    const deleted = await as(ORG_A, USER_A, () => messageService.delete(root, ORG_A, USER_A));
+    expect(deleted?.id).toBe(root);
+
+    const rows = await owner((q) => q.query<{ id: string; is_active: boolean; delete_batch_id: string | null }>(
+      'SELECT id, is_active, delete_batch_id FROM messages', [],
+    ));
+    expect(rows.rows.every((r) => r.is_active === false)).toBe(true);
+    expect(new Set(rows.rows.map((r) => r.delete_batch_id)).size).toBe(1);
+    expect(rows.rows[0]!.delete_batch_id).not.toBeNull();
+  });
+});

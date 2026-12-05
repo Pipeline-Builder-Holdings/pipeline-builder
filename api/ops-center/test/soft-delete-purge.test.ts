@@ -24,6 +24,8 @@ const schema = { dashboard: table('dashboard'), orgAlertDestination: table('org_
 
 /** A drizzle-shaped fake transaction: select → from → where → limit → then; delete → where. */
 let doomedIds: string[] = [];
+/** Ids the DELETE still finds tombstoned (default: all selected) — a restore can land between the two. */
+let stillTombstoned: string[] | null = null;
 const ops: Array<{ op: string; table?: unknown; where?: unknown; limit?: number }> = [];
 const tx = {
   select: () => ({
@@ -36,7 +38,12 @@ const tx = {
       }),
     }),
   }),
-  delete: (t: unknown) => ({ where: async (w: unknown) => { ops.push({ op: 'delete', table: t, where: w }); } }),
+  delete: (t: unknown) => ({
+    where: (w: unknown) => {
+      ops.push({ op: 'delete', table: t, where: w });
+      return { returning: async () => (stillTombstoned ?? doomedIds).map((id) => ({ id })) };
+    },
+  }),
 };
 const withTenantTx = jest.fn<AnyFn>(async (fn: (t: typeof tx) => unknown) => fn(tx));
 
@@ -74,6 +81,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   ops.length = 0;
   doomedIds = [];
+  stillTombstoned = null;
   enabled = true;
 });
 
@@ -112,12 +120,25 @@ describe.each(['dashboard', 'org_alert_destination', 'org_alert_rule'])('%s purg
     const where = select!.where as { and: Array<{ sql: string; values: unknown[] }> };
     expect(where.and[0]!.values).toEqual([`${name}.deleted_at`]);
     expect(where.and[1]!.values).toEqual([`${name}.purge_after`, NOW]);
-    expect(del).toMatchObject({ op: 'delete', where: { inArray: [`${name}.id`, ['a', 'b']] } });
+    // The DELETE re-states the tombstone conditions, so a row restored since the
+    // SELECT is not destroyed.
+    const delWhere = del!.where as { and: Array<{ sql?: string; values?: unknown[]; inArray?: unknown[] }> };
+    expect(delWhere.and[0]).toEqual({ inArray: [`${name}.id`, ['a', 'b']] });
+    expect(delWhere.and[1]!.values).toEqual([`${name}.deleted_at`]);
+    expect(delWhere.and[2]!.values).toEqual([`${name}.purge_after`, NOW]);
     // Each hard delete is audited by id under the system actor.
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(2);
     expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
       actorId: 'system', targetId: 'a', details: { reason: 'retention-purge' },
     }));
+  });
+
+  it('neither destroys nor audits a row restored between the SELECT and the DELETE', async () => {
+    doomedIds = ['a', 'b'];
+    stillTombstoned = ['b'];
+    await expect(entity(name).purgeExpired(NOW, 25)).resolves.toBe(1);
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+    expect(mockRecordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ targetId: 'b' }));
   });
 
   it('issues no DELETE when nothing has expired, and defaults the batch to 500', async () => {

@@ -26,7 +26,6 @@ import {
 
 const mockFindById = jest.fn<AnyFn>();
 const mockDelete = jest.fn<AnyFn>();
-const mockDeleteThread = jest.fn<AnyFn>();
 const mockDeleteAsSysadmin = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('../src/services/message-service.js', () => ({
@@ -34,7 +33,6 @@ jest.unstable_mockModule('../src/services/message-service.js', () => ({
     findById: mockFindById,
     findVisibleById: forbiddenLookup('findVisibleById'),
     delete: mockDelete,
-    deleteThread: mockDeleteThread,
     deleteAsSysadmin: mockDeleteAsSysadmin,
   },
 }));
@@ -64,7 +62,6 @@ describe('DELETE /messages/:id', () => {
   it('allows system admin to delete any message', async () => {
     (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
     mockDeleteAsSysadmin.mockResolvedValue({ id: 'msg-1', threadId: null, orgId: 'org-1', recipientOrgId: '000000000000000000000001' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ params: { id: 'msg-1' } });
     const res = mockRes();
@@ -86,7 +83,6 @@ describe('DELETE /messages/:id', () => {
     (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(false);
     mockFindById.mockResolvedValue({ id: 'msg-1', createdBy: 'user-1' });
     mockDelete.mockResolvedValue({ id: 'msg-1', threadId: null, orgId: 'org-1', recipientOrgId: '000000000000000000000001' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ params: { id: 'msg-1' } });
     const res = mockRes();
@@ -165,7 +161,6 @@ describe('DELETE /messages/:id', () => {
   it('broadcasts the deletion of a \'*\' announcement to every org', async () => {
     (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
     mockDeleteAsSysadmin.mockResolvedValue({ id: 'msg-1', threadId: null, orgId: '000000000000000000000001', recipientOrgId: '*' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ params: { id: 'msg-1' } });
     const res = mockRes();
@@ -199,7 +194,6 @@ describe('Remote audit emissions (delete)', () => {
       recipientOrgId: '000000000000000000000001',
       messageType: 'announcement',
     });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ user: { sub: 'admin-9' }, params: { id: 'msg-1' } });
     const res = mockRes();
@@ -232,7 +226,6 @@ describe('Remote audit emissions (delete)', () => {
       recipientOrgId: '000000000000000000000001',
       messageType: 'conversation',
     });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ user: { sub: 'admin-9' }, params: { id: 'msg-2' } });
     const res = mockRes();
@@ -264,7 +257,6 @@ describe('POST /messages/delete — bulk', () => {
       return null;
     });
     mockDelete.mockResolvedValue({ id: MINE, threadId: null, orgId: 'org-1', recipientOrgId: 'org-2', messageType: 'conversation' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ body: { ids: [MINE, THEIRS, GONE, MINE] } });
     const res = mockRes();
@@ -272,25 +264,38 @@ describe('POST /messages/delete — bulk', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: { deleted: [MINE], notFound: [GONE], refused: [THEIRS] },
+      data: { deleted: [MINE], notFound: [GONE], refused: [THEIRS], failed: [] },
     }));
     // Duplicates collapse; only the deletable row reached the delete.
     expect(mockDelete).toHaveBeenCalledTimes(1);
-    expect(mockDeleteThread).toHaveBeenCalledWith(MINE, expect.any(String), 'org-1', false);
     const deletes = mockAuditRecord.mock.calls.map((c) => c[0] as { action: string; targetId: string });
     expect(deletes).toEqual([expect.objectContaining({ action: 'message.delete', targetId: MINE })]);
+  });
+
+  it('reports a row whose delete FAILED and carries on, instead of 500ing over rows already deleted', async () => {
+    (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
+    const OTHER = '00000000-0000-4000-8000-0000000000c9';
+    mockDeleteAsSysadmin.mockImplementation(async (id: unknown) => {
+      if (id === THEIRS) throw new Error('db down');
+      return { id, threadId: null, orgId: 'org-2', recipientOrgId: 'org-3', messageType: 'conversation' };
+    });
+
+    const res = mockRes();
+    await handler(mockReq({ body: { ids: [THEIRS, OTHER] } }), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { deleted: [OTHER], notFound: [], refused: [], failed: [THEIRS] } }));
   });
 
   it('a sysadmin deletes any row without the ownership lookup', async () => {
     (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
     mockDeleteAsSysadmin.mockResolvedValue({ id: THEIRS, threadId: null, orgId: 'org-2', recipientOrgId: 'org-3', messageType: 'conversation' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const req = mockReq({ body: { ids: [THEIRS] } });
     const res = mockRes();
     await handler(req, res);
 
     expect(mockFindById).not.toHaveBeenCalled();
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { deleted: [THEIRS], notFound: [], refused: [] } }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ data: { deleted: [THEIRS], notFound: [], refused: [], failed: [] } }));
   });
 });

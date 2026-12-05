@@ -100,13 +100,6 @@ describe('reads', () => {
     expect(calls.find(([m]) => m === 'offset')![1]).toEqual([10]);
   });
 
-  it('findById returns the first row or null', async () => {
-    results.push([rule()]);
-    await expect(alertRuleService.findById('org-1', 'r1')).resolves.toEqual(rule());
-    results.push([]);
-    await expect(alertRuleService.findById('org-1', 'nope')).resolves.toBeNull();
-  });
-
   it('listDeletedForOrg returns tombstones', async () => {
     results.push([rule({ deletedAt: new Date() })]);
     await expect(alertRuleService.listDeletedForOrg('org-1')).resolves.toHaveLength(1);

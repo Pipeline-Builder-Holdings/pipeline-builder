@@ -14,7 +14,7 @@ export const MAX_SANITIZE_DEPTH = 10;
  * The middleware maps this to HTTP 400 instead of silently truncating the walk
  * (which would let operator-shaped keys below the cap slip through unsanitized).
  */
-export class PayloadTooDeepError extends Error {
+class PayloadTooDeepError extends Error {
   readonly statusCode = HttpStatus.BAD_REQUEST;
   constructor(message = `Request payload nesting exceeds the maximum depth of ${MAX_SANITIZE_DEPTH}`) {
     super(message);

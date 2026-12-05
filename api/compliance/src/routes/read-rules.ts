@@ -3,12 +3,13 @@
 
 import {
   ErrorCode, RULE_SCOPES, RULE_SEVERITIES, RULE_TARGETS,
-  sendSuccess, sendPaginatedNested, sendEntityNotFound, sendBadRequest, getParam, parsePaginationParams, requirePermission, validateQuery,
+  sendSuccess, sendPaginatedNested, sendEntityNotFound, sendBadRequest, parsePaginationParams, requirePermission, validateQuery,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
 import { withInheritedSource } from '../helpers/inherited-source.js';
+import { uuidParam } from '../helpers/uuid-param.js';
 import { complianceRuleService } from '../services/compliance-rule-service.js';
 
 /**
@@ -49,7 +50,7 @@ export function createReadRuleRoutes(): Router {
     // them from the rule list made a failing build unexplainable. They come back
     // labelled with their source org (name, not id) and are read-only: the
     // update/delete routes refuse a team's attempt with a 403.
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
     // `includeTotal`: CrudService's COUNT is opt-in, and without it `pagination.total`
     // is absent — the Overview's "Active rules" card and the Rules tab pager both
     // read it ("Could not count the rules"). A per-org rule set is small.
@@ -75,21 +76,25 @@ export function createReadRuleRoutes(): Router {
     return sendSuccess(res, 200, { rules: deleted });
   }));
 
-  // GET /:id — single rule by ID
+  // GET /:id — single rule by ID. A team also reads its parent's propagated
+  // rules, labelled exactly as the list labels them: the list shows them, so
+  // opening one must not 404.
   router.get('/:id', requireComplianceRead, withRoute(async ({ req, res, orgId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendEntityNotFound(res, 'Rule');
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
-    const rule = await complianceRuleService.findById(id, orgId);
-    if (!rule) return sendEntityNotFound(res, 'Rule');
+    const parentOrgId = req.user?.parentOrganizationId;
+    const found = await complianceRuleService.findById(id, orgId, parentOrgId);
+    if (!found) return sendEntityNotFound(res, 'Rule');
 
+    const [rule] = await withInheritedSource([found], parentOrgId);
     return sendSuccess(res, 200, { rule });
   }));
 
   // GET /:id/history — rule change history (org-scoped, paginated)
   router.get('/:id/history', requireComplianceRead, withRoute(async ({ req, res, orgId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendEntityNotFound(res, 'Rule');
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
     const { limit, offset } = parsePaginationParams(req.query);
     const { history, total } = await complianceRuleService.findRuleHistory(id, orgId, { limit, offset });

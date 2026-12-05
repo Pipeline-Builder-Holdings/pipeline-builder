@@ -232,7 +232,34 @@ const IDEMPOTENCY_HANDLED = Symbol('pipeline-builder.idempotency.handled');
  * anything that bills per successful response (`meterQuotaOnSuccess`) must skip
  * it — the original request already paid. Use {@link isIdempotentReplay}.
  */
-export const IDEMPOTENT_REPLAY_LOCAL = 'idempotentReplay';
+const IDEMPOTENT_REPLAY_LOCAL = 'idempotentReplay';
+
+/** `res.locals` key: the server's request deadline answered this request (see {@link markRequestTimedOut}). */
+const REQUEST_TIMED_OUT_LOCAL = 'requestTimedOut';
+/** `res.locals` key: extends this request's pending reservation (see {@link extendIdempotencyReservation}). */
+const EXTEND_RESERVATION_LOCAL = 'idempotencyExtendReservation';
+
+/**
+ * Mark `res` as answered by the server-wide request deadline, BEFORE that 503
+ * is sent. The handler keeps running and may still commit, so the reservation
+ * must stay pending rather than be released by the 503: the handler's own
+ * (late) completion settles it, and a retry meanwhile gets 409.
+ */
+export function markRequestTimedOut(res: Response): void {
+  (res.locals ??= {})[REQUEST_TIMED_OUT_LOCAL] = true;
+}
+
+/**
+ * Keep this request's pending reservation alive for `ms`. Called by a route
+ * that moves its own deadline past the default pending TTL
+ * (`extendRequestTimeout`): otherwise a retry arriving after the pending TTL but
+ * before the handler finishes would find no reservation and run the mutation
+ * a second time. A no-op for a request with no reservation.
+ */
+export function extendIdempotencyReservation(res: Response, ms: number): void {
+  const extend = res.locals?.[EXTEND_RESERVATION_LOCAL] as ((ms: number) => void) | undefined;
+  extend?.(ms);
+}
 
 /** True when `res` is a replay of a cached idempotent response. */
 export function isIdempotentReplay(res: Response): boolean {
@@ -441,6 +468,20 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
         return sendInProgress();
       }
 
+      // A route that moves its own deadline past the pending TTL keeps the
+      // reservation alive to match (extendIdempotencyReservation).
+      (res.locals ??= {})[EXTEND_RESERVATION_LOCAL] = (ms: number): void => {
+        if (settled) return;
+        const extendedMs = Math.max(pendingTtlMs, ms);
+        store.set(
+          fullKey,
+          { statusCode: 0, body: null, bodyKind: 'empty', pending: true, expiresAt: Date.now() + extendedMs },
+          Math.ceil(extendedMs / 1000),
+        ).catch((err) => {
+          logger.warn('Idempotency reservation extension failed', { keyHash: logKey(fullKey), error: errorMessage(err) });
+        });
+      };
+
       // We own the reservation. It MUST be resolved exactly once — either the
       // real 2xx response is cached for replay, or the reservation is released so
       // a retry can proceed. `settled` guards against a double-resolve.
@@ -451,6 +492,9 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       let capturedViaJson = false;
       /** Streamed (res.write / SSE / sendFile): not replayable, never cached. */
       let streamed = false;
+      /** True while the server deadline's own 503 is being sent (see markRequestTimedOut). */
+      let answeringTimeout = false;
+      const timedOut = (): boolean => res.locals?.[REQUEST_TIMED_OUT_LOCAL] === true;
 
       /** Remember the response body for replay (first capture wins). */
       const captureBody = (body: unknown): void => {
@@ -494,8 +538,11 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
        * replay; anything else (the handler refused or failed — the mutation did
        * not take effect) releases the key so a retry genuinely re-runs.
        */
-      const settleFromStatus = (): void => {
+      const settleFromStatus = (late = false): void => {
         if (settled) return;
+        // After the server deadline answered 503 the handler is still running and
+        // may commit: only its own (late) completion settles the reservation.
+        if (timedOut() && !late) return;
         if (res.statusCode >= 200 && res.statusCode < 300) cacheSuccess();
         else release();
       };
@@ -504,10 +551,22 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       // immediately off the status set by res.status(...).json(...).
       const originalJson = res.json.bind(res);
       res.json = (body: unknown) => {
-        res.setHeader('X-Idempotent-Replayed', 'false');
+        const late = timedOut() && res.headersSent === true;
+        if (timedOut() && !late) {
+          // The deadline's 503: sent as-is, recorded nowhere.
+          answeringTimeout = true;
+          try {
+            return originalJson(body);
+          } finally {
+            answeringTimeout = false;
+          }
+        }
+        // The handler finishing after the 503 went out: its send will fail
+        // (headers already sent), but its outcome is what a retry must see.
+        if (!late) res.setHeader('X-Idempotent-Replayed', 'false');
         if (!bodyCaptured) capturedViaJson = true;
         captureBody(body);
-        settleFromStatus();
+        settleFromStatus(late);
         return originalJson(body);
       };
 
@@ -534,15 +593,17 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       if (typeof patched.send === 'function') {
         const originalSend = patched.send.bind(res);
         patched.send = (body?: unknown) => {
-          captureBody(body);
+          if (!answeringTimeout) captureBody(body);
           return originalSend(body);
         };
       }
       if (typeof patched.end === 'function') {
         const originalEnd = patched.end.bind(res);
         patched.end = (...args: unknown[]) => {
+          if (answeringTimeout) return originalEnd(...args);
           const chunk = args[0];
           if (chunk !== undefined && typeof chunk !== 'function') captureBody(chunk);
+          if (timedOut() && res.headersSent === true) settleFromStatus(true);
           const out = originalEnd(...args);
           // The handler has produced its final status. Settle HERE rather than
           // waiting for 'finish': after a client disconnect 'finish' never fires,
@@ -559,7 +620,7 @@ export function idempotencyMiddleware(options: IdempotencyMiddlewareOptions = {}
       // 409-ing every retry for the full TTL. Guarded — test doubles may not be
       // EventEmitters; res.json's fast path already settled the common case.
       if (typeof patched.on === 'function') {
-        patched.on('finish', settleFromStatus);
+        patched.on('finish', () => settleFromStatus());
         // A client that disconnects emits 'close' WITHOUT 'finish' — but the
         // HANDLER keeps running and may still commit the mutation. Releasing
         // here let the client's retry run it a second time (a duplicate create /

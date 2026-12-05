@@ -165,6 +165,20 @@ describe('validateBulkArray', () => {
 });
 
 describe('parseDateRange', () => {
+  it.each(['foo 1', '1', '2026', 'March 3 2026', '2026-02-30', '2026-13-01', '2026-01-01T25:00:00Z'])(
+    'rejects %s, which Date.parse alone would accept or roll over (a 500 at Postgres instead of a 400)',
+    (from) => {
+      expect(parseDateRange({ from, to: '2026-12-31' })).toEqual({ error: '"from" is not a valid ISO timestamp' });
+    },
+  );
+
+  it.each(['2026-02-28', '2024-02-29', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00.123+02:00', '2026-01-01T10:30'])(
+    'accepts the ISO 8601 form %s and returns it as given',
+    (from) => {
+      expect(parseDateRange({ from, to: '2026-12-31T00:00:00Z' })).toEqual({ from, to: '2026-12-31T00:00:00Z' });
+    },
+  );
+
   it('should return both from and to when provided as ISO strings', () => {
     const from = '2026-01-01T00:00:00.000Z';
     const to = '2026-01-31T23:59:59.999Z';

@@ -10,6 +10,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { ConflictError } from '@pipeline-builder/api-core';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
@@ -80,7 +81,7 @@ describe('POST /apply — emits compliance.template.apply per applied template',
     // Two templates requested; only the first successfully mints a rule.
     createMock
       .mockResolvedValueOnce({ id: RULE_A })
-      .mockRejectedValueOnce(new Error('duplicate'));
+      .mockRejectedValueOnce(new ConflictError('duplicate'));
     const handler = lastHandler('/apply', 'post');
     const { res, status } = makeRes();
 
@@ -97,6 +98,14 @@ describe('POST /apply — emits compliance.template.apply per applied template',
       targetId: RULE_A,
       details: { templateId: 'tmpl-a', name: 'Template A' },
     }));
+  });
+
+  it('rethrows an infrastructure error instead of echoing it as a "skipped" reason in a 201', async () => {
+    createMock.mockRejectedValueOnce(new Error('insert into "compliance_rules" ... connection terminated'));
+    const handler = lastHandler('/apply', 'post');
+    const { res, status } = makeRes();
+    await expect(handler({ __orgId: 'org-a', body: { templateIds: ['tmpl-a'] }, user: USER } as any, res)).rejects.toThrow(/connection terminated/);
+    expect(status).not.toHaveBeenCalled();
   });
 
   it('does not emit when validation fails', async () => {

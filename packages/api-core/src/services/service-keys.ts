@@ -4,11 +4,9 @@
 /**
  * Per-service signing keys for INTERNAL service-to-service tokens.
  *
- * Before this, every service held one shared `JWT_SECRET`, so any service could
- * mint a token naming any OTHER service — "billing said so" was unfalsifiable,
- * and a single compromised workload could speak for the whole fleet. Now each
- * service signs with its OWN ES256 (EC P-256) key and consumers verify against
- * the public halves. The `kid` is bound to the signer's NAME, so a token whose
+ * Each service signs with its OWN ES256 (EC P-256) key and consumers verify
+ * against the public halves, so no service can mint a token naming another and
+ * one compromised workload cannot speak for the whole fleet. The `kid` is bound to the signer's NAME, so a token whose
  * `sub` says `service:billing` but was signed with compliance's key is a
  * forgery, not a valid token with a confusing subject.
  *
@@ -56,6 +54,7 @@
 import crypto, { type KeyObject } from 'crypto';
 import { readFileSync, statSync } from 'fs';
 import jwt from 'jsonwebtoken';
+import { envStr, isProductionEnv } from '../utils/env.js';
 import { compactJws, encodeJwsSigningInput, publicJwkFrom, publicKeyFromJwk, type PublicJwk } from '../utils/jwk.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
@@ -64,13 +63,15 @@ import { errorMessage } from '../utils/response.js';
 const logger = createLogger('service-keys');
 
 /** The ONLY algorithm an internal service token may be signed with. */
-export const SERVICE_TOKEN_ALGORITHM = 'ES256';
+const SERVICE_TOKEN_ALGORITHM = 'ES256';
 
 /** Subject prefix naming the calling service on a service token (`service:<name>`). */
 export const SERVICE_SUBJECT_PREFIX = 'service:';
 
 /** How long a loaded bundle is served before it is re-read (rotation pickup). */
 const BUNDLE_REFRESH_INTERVAL_MS = 300_000; // 5 minutes
+/** How often the bundle file's mtime is re-checked; lookups in between use the loaded copy. */
+const BUNDLE_STAT_INTERVAL_MS = 1_000;
 
 /** One service's published verification keys, as they appear in the bundle file. */
 export interface ServiceKeyEntry {
@@ -105,7 +106,7 @@ export class ServiceKeyError extends Error {
  * audit and metric labels use, so there is one source of truth for "who am I".
  */
 export function serviceIdentity(): string {
-  return process.env.SERVICE_NAME || 'api';
+  return envStr('SERVICE_NAME', 'api');
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +164,7 @@ function ephemeralSigningKey(serviceName: string): LocalSigningKey {
  * runtime 401.
  */
 function signingKeyFor(serviceName: string): LocalSigningKey {
-  const file = process.env.SERVICE_SIGNING_KEY_FILE;
+  const file = envStr('SERVICE_SIGNING_KEY_FILE', '');
   if (!file) return ephemeralSigningKey(serviceName);
 
   if (!localKey || localKey.serviceName !== serviceIdentity()) {
@@ -187,6 +188,8 @@ interface LoadedBundle {
   byKid: Map<string, { serviceName: string; key: KeyObject }>;
   loadedAt: number;
   mtimeMs: number;
+  /** When the file's mtime was last checked (bounds the per-request stat). */
+  checkedAt: number;
 }
 
 let bundle: LoadedBundle | undefined;
@@ -227,7 +230,7 @@ function parseBundle(raw: string, file: string): Map<string, { serviceName: stri
  * Never throws for a missing file in that mode — it just holds those keys.
  */
 function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }> {
-  const file = process.env.SERVICE_KEY_BUNDLE_FILE;
+  const file = envStr('SERVICE_KEY_BUNDLE_FILE', '');
   if (!file) {
     const local = new Map<string, { serviceName: string; key: KeyObject }>();
     for (const key of ephemeralKeys?.values() ?? []) {
@@ -237,6 +240,9 @@ function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }
   }
 
   const now = Date.now();
+  // Consulted several times per request: skip the blocking stat while the last
+  // check is fresh, so a rotation is still picked up within the interval.
+  if (bundle && now - bundle.checkedAt < BUNDLE_STAT_INTERVAL_MS) return bundle.byKid;
   let mtimeMs = 0;
   try {
     mtimeMs = statSync(file).mtimeMs;
@@ -244,19 +250,24 @@ function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }
     // Unreadable now: keep serving a bundle already in hand (public keys don't
     // expire, and refusing every internal call because a mount blipped would be
     // a self-inflicted outage). With nothing in hand, fail closed below.
-    if (bundle) return bundle.byKid;
+    if (bundle) {
+      bundle.checkedAt = now;
+      return bundle.byKid;
+    }
   }
   if (bundle && bundle.mtimeMs === mtimeMs && now - bundle.loadedAt < BUNDLE_REFRESH_INTERVAL_MS) {
+    bundle.checkedAt = now;
     return bundle.byKid;
   }
 
   try {
     const byKid = parseBundle(readFileSync(file, 'utf8'), file);
-    bundle = { byKid, loadedAt: now, mtimeMs };
+    bundle = { byKid, loadedAt: now, mtimeMs, checkedAt: now };
     return byKid;
   } catch (error) {
     if (bundle) {
       logger.warn('Service key bundle reload failed; continuing on the loaded copy', { file, error: errorMessage(error) });
+      bundle.checkedAt = now;
       return bundle.byKid;
     }
     throw error instanceof ServiceKeyError ? error : new ServiceKeyError(String(error));
@@ -293,7 +304,7 @@ export function isServiceKid(kid: string): boolean {
  * `issuerAudienceOptions`, for direct callers such as platform's verifier.
  */
 function requirePinsInProduction(op: 'sign' | 'verify', options: { issuer?: string; audience?: string }): void {
-  if (process.env.NODE_ENV !== 'production') return;
+  if (!isProductionEnv()) return;
   const missing = [...(options.issuer ? [] : ['issuer']), ...(options.audience ? [] : ['audience'])];
   if (missing.length > 0) {
     throw new ServiceKeyError(
@@ -425,13 +436,9 @@ export function verifyServiceJwt<T = Record<string, unknown>>(
 ): T {
   requirePinsInProduction('verify', options);
   const entry = verificationKeys().get(options.kid);
-  // EVERY emission of this counter carries the same label KEYS. The Prometheus
-  // counter is registered lazily with whatever keys its first emission used,
-  // and an increment with a different set throws — which `emitCounter`
-  // swallows. So when the first token a pod verified was bad (`{ result }`
-  // alone), every later `ok` and `subject_mismatch` (`{ result, service }`) was
-  // silently dropped for the life of the process: the metric that tells you
-  // service-to-service auth is healthy went quiet exactly when it mattered.
+  // EVERY emission of this counter carries the same label KEYS: the Prometheus
+  // counter is registered with the keys of its first emission, and an
+  // increment with a different set throws (swallowed by `emitCounter`).
   if (!entry) {
     emitCounter('service_token_verify_total', { result: 'unknown_kid', service: 'unknown' });
     throw new jwt.JsonWebTokenError(`No published service key for kid ${options.kid}`);

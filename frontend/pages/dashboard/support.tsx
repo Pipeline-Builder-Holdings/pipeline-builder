@@ -5,7 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { LifeBuoy } from 'lucide-react';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
-import { LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { Card } from '@/components/ui/Card';
 import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -143,7 +143,7 @@ export default function SupportPage() {
             {/* Not while the first page is in flight: an org with cases would
                 read "none yet" on every visit until it lands. */}
             {cases.loading && rows.length === 0 && (
-              <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" label={null} /> Loading your support cases…</div>
+              <InlineLoading className="py-6 text-sm text-fg-muted">Loading your support cases…</InlineLoading>
             )}
             {!cases.loading && !cases.error && rows.length === 0 && (
               <EmptyState

@@ -79,10 +79,6 @@ describe('resolveRedisConnection', () => {
     expect(conn).toMatchObject({ mode: 'sentinel', masterName: 'mymaster' });
   });
 
-  it('REFUSES REDIS_HOST — a stale config must not silently mean "no Redis"', () => {
-    expect(() => resolveRedisConnection({ REDIS_HOST: 'redis', REDIS_PORT: '6379' })).toThrow(/REDIS_HOST is not supported/);
-  });
-
   it('ignores the Kubernetes service-link REDIS_PORT=tcp://…', () => {
     expect(resolveRedisConnection({ REDIS_PORT: 'tcp://10.98.51.96:6379', REDIS_URL: 'redis://redis:6379' }))
       .toMatchObject({ mode: 'url' });

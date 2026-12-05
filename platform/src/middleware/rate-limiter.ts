@@ -27,7 +27,7 @@ export interface LimiterOptions {
 }
 
 /** Name of the counter every platform limiter bumps when it refuses a request. */
-export const RATE_LIMIT_REJECTED_METRIC = 'platform_rate_limit_rejected_total';
+const RATE_LIMIT_REJECTED_METRIC = 'platform_rate_limit_rejected_total';
 
 /** Counter bumped each time a limiter's shared store errors (the request is
  *  then let through — `passOnStoreError`). Label: `limiter`. */
@@ -83,7 +83,7 @@ export function withStoreErrorCounting(store: Store, name: string): Store {
  * mounted ahead of routing (the root `generalLimiter`) has no matched route
  * yet, so it reports `unrouted`.
  */
-export function rejectedRouteLabel(req: Request): string {
+function rejectedRouteLabel(req: Request): string {
   const pattern = (req.route as { path?: unknown } | undefined)?.path;
   return typeof pattern === 'string' ? `${req.baseUrl ?? ''}${pattern}` : 'unrouted';
 }

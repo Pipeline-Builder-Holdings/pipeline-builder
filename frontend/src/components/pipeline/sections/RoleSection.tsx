@@ -37,7 +37,6 @@ export default function RoleSection({
             <option value="none">None</option>
             <option value="roleArn">Role ARN</option>
             <option value="roleName">Role name</option>
-            <option value="codeBuildDefault">CodeBuild Default</option>
             <option value="oidc">OIDC (GitHub Actions, GitLab CI, etc.)</option>
           </Select>
         </FormField>
@@ -87,20 +86,6 @@ export default function RoleSection({
               />
               <label htmlFor="roleNameMutable" className="ml-2 text-sm text-fg-muted">Mutable</label>
             </div>
-          </div>
-        )}
-
-        {role.type === 'codeBuildDefault' && (
-          <div className="pl-4 border-l-2 border-default">
-            <FormField label="Role name (optional)">
-              <Input
-                type="text"
-                value={role.roleName}
-                onChange={(e) => onFieldChange('roleName', e.target.value)}
-                placeholder="Optional custom role name"
-                disabled={disabled}
-              />
-            </FormField>
           </div>
         )}
 

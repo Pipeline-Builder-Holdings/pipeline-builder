@@ -39,8 +39,8 @@ const mockListDeletedRules = jest.fn<(orgId: string) => Promise<unknown[]>>();
 const mockFindDeletedRule = jest.fn<(orgId: string, id: string) => Promise<unknown>>();
 const mockPurgeRule = jest.fn<(orgId: string, id: string) => Promise<boolean>>();
 const mockListDeletedDests = jest.fn<(orgId: string) => Promise<unknown[]>>();
-const mockFindDeletedDest = jest.fn<(id: string, orgId: string) => Promise<unknown>>();
-const mockPurgeDest = jest.fn<(id: string, orgId: string) => Promise<boolean>>();
+const mockFindDeletedDest = jest.fn<(orgId: string, id: string) => Promise<unknown>>();
+const mockPurgeDest = jest.fn<(orgId: string, id: string) => Promise<boolean>>();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isSystemAdmin: (req: unknown) => mockIsSystemAdmin(req),
@@ -94,6 +94,7 @@ jest.unstable_mockModule('../src/services/dashboard-service.js', () => ({
     listDeleted: (...a: unknown[]) => mockListDeletedDash(...a),
     findDeletedById: (id: string) => mockFindDeletedDash(id),
     purgeById: (id: string) => mockPurgeDash(id),
+    canRead: () => true,
     canWrite: (row: any, ctx: any) => mockCanWrite(row, ctx),
   },
 }));
@@ -113,8 +114,8 @@ class DestinationNotFoundError extends Error {}
 jest.unstable_mockModule('../src/services/alert-destination-service.js', () => ({
   alertDestinationService: {
     listDeletedForOrg: (orgId: string) => mockListDeletedDests(orgId),
-    findDeletedById: (id: string, orgId: string) => mockFindDeletedDest(id, orgId),
-    purgeById: (id: string, orgId: string) => mockPurgeDest(id, orgId),
+    findDeletedById: (orgId: string, id: string) => mockFindDeletedDest(orgId, id),
+    purgeById: (orgId: string, id: string) => mockPurgeDest(orgId, id),
   },
   DestinationNotFoundError,
   // Mirror the real mask so a leak of the raw target would fail the assertion.
@@ -277,7 +278,7 @@ describe('alert destinations: deleted listing + purge', () => {
     await purgeAlertDestination(req(), res);
 
     expect(res._status).toBe(200);
-    expect(mockPurgeDest).toHaveBeenCalledWith('x1', 'org1');
+    expect(mockPurgeDest).toHaveBeenCalledWith('org1', 'x1');
     const [, action, entry] = mockAudit.mock.calls[0] as [unknown, string, any];
     expect(action).toBe('alert.destination.purge');
     expect(entry.details).toEqual({ channel: 'slack', label: 'Ops' });

@@ -105,7 +105,7 @@ export const terminalStatusList = sql.join(TERMINAL_EVENT_STATUSES.map((s) => sq
  * (or re-opened) and a terminal row will follow. A report counting outcomes
  * excludes them.
  */
-export const NON_OUTCOME_EVENT_STATUSES = ['STARTED', 'RESUMED', 'IN_PROGRESS', 'STOPPING'] as const;
+const NON_OUTCOME_EVENT_STATUSES = ['STARTED', 'RESUMED', 'IN_PROGRESS', 'STOPPING'] as const;
 
 /** {@link NON_OUTCOME_EVENT_STATUSES} as a SQL list, for `status NOT IN (…)`. */
 export const nonOutcomeStatusList = sql.join(NON_OUTCOME_EVENT_STATUSES.map((s) => sql`${s}`), sql`, `);

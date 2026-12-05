@@ -148,6 +148,14 @@ export const listings = {
     elevated(async (tx) => (await tx.insert(L()).values(values).returning())[0] as PluginListing),
   update: (id: string, patch: Partial<PluginListingInsert>): Promise<PluginListing | null> =>
     elevated(async (tx) => first(await tx.update(L()).set({ ...patch, updatedAt: new Date() }).where(eq(L().id, id)).returning())),
+  /**
+   * {@link listings.update}, but only while the listing is still in `fromState`
+   * — the optimistic lock for a state change decided on a read. Null when the
+   * state moved on (another moderator's change won).
+   */
+  transition: (id: string, fromState: PluginListing['state'], patch: Partial<PluginListingInsert>): Promise<PluginListing | null> =>
+    elevated(async (tx) => first(await tx.update(L()).set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(L().id, id), eq(L().state, fromState))).returning())),
 };
 
 /** Listings by id, each with its publisher (null when missing) — two queries, however many ids. */

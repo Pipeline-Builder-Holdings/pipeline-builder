@@ -4,7 +4,13 @@
 // Middleware
 export * from './middleware-factory.js';
 export * from './context-middleware.js';
-export * from './check-quota.js';
+export {
+  QUOTA_CHECK_CACHE_TTL_MS,
+  QUOTA_CHECK_DENIED_CACHE_MS,
+  checkQuota,
+  clearQuotaCheckCache,
+  deferredCheckQuota,
+} from './check-quota.js';
 export * from './meter-quota.js';
 export * from './rate-limit-by-org.js';
 export { createSharedRateLimitStore } from './rate-limit-store.js';
@@ -23,13 +29,19 @@ export * from './health-checks.js';
 export * from './mongo-connect.js';
 
 // Quota helpers
-export * from './quota-reservation.js';
+export {
+  withQuotaReservation,
+  type QuotaReservationOptions,
+  type QuotaReservationOutcome,
+  type QuotaSlot,
+  type QuotaSlotReservation,
+} from './quota-reservation.js';
 export * from './ai-call-reservation.js';
 
 // Idempotency — only the store accessor is public; the middleware, the store
 // factories and the store setter are wired by `createApp`/`middleware-factory`
 // inside this package and have no external caller.
-export { getIdempotencyStore, idempotencyMiddleware, isIdempotentReplay, IDEMPOTENT_REPLAY_LOCAL, type IdempotencyMiddlewareOptions, type IdempotencyStore } from './idempotency-middleware.js';
+export { getIdempotencyStore, idempotencyMiddleware, isIdempotentReplay, type IdempotencyMiddlewareOptions, type IdempotencyStore } from './idempotency-middleware.js';
 
 // Observability. `shutdownTracing` is called by this package's own
 // `graceful-shutdown.js`, and the metrics middleware/handler are mounted by `createApp`.

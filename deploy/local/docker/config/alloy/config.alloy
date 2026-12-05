@@ -136,6 +136,11 @@ loki.process "pipeline" {
     expression = "(-----BEGIN[A-Z ]*PRIVATE KEY-----)"
     replace    = "[REDACTED]"
   }
+  // platform_access_key
+  stage.replace {
+    expression = "\\b((?:pb_pat|pb_sa)_[A-Za-z0-9_-]{32,64})"
+    replace    = "[REDACTED]"
+  }
   // jwt
   stage.replace {
     expression = "(eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*)"
@@ -188,7 +193,7 @@ loki.process "pipeline" {
   }
   // json_sensitive_field
   stage.replace {
-    expression = "(?i)\"(?:[A-Za-z0-9_-]*(?:password|passwd|secret|bearer|authorization|cookie|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]*|[A-Za-z0-9_-]*(?:token|prompt|body|headers|credentials?)|auth|auth_header)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
+    expression = "(?i)\"(?:[A-Za-z0-9_-]*(?:password|passwd|secret|bearer|authorization|cookie|api[_-]?key|private[_-]?key|stripe[_-]?(?:key|secret)|mongo(?:db)?[_-]?uri)[A-Za-z0-9_-]*|[A-Za-z0-9_-]*(?:token|prompt|body|headers|credentials?)|auth|auth_header)\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\""
     replace    = "[REDACTED]"
   }
   // url_secret_param

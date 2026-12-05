@@ -184,8 +184,22 @@ export function createPromotionRoutes(): Router {
       }
     }
 
-    const promo = await Promotion.findByIdAndUpdate(id, { $set: update }, { new: true });
-    if (!promo) return sendError(res, 404, 'Promotion not found', ErrorCode.NOT_FOUND);
+    // The commitments ride the WRITE too: the check above read the counters, and
+    // a grant landing between that read and this write would otherwise leave the
+    // budget/cap below what was granted — the state the check exists to refuse.
+    const promo = await Promotion.findOneAndUpdate(
+      {
+        _id: id,
+        ...(body.budgetCents !== undefined ? { spentCents: { $lte: body.budgetCents } } : {}),
+        ...(body.maxGrants !== undefined ? { grantsCount: { $lte: body.maxGrants } } : {}),
+      },
+      { $set: update },
+      { new: true },
+    );
+    if (!promo) {
+      if (!(await Promotion.findById(id))) return sendError(res, 404, 'Promotion not found', ErrorCode.NOT_FOUND);
+      return sendError(res, 409, 'The promotion changed while it was being edited (a grant landed) — reload and try again', ErrorCode.CONFLICT);
+    }
 
     recordAudit({
       action: 'billing.promotion.update',
@@ -225,6 +239,12 @@ export function createPromotionRoutes(): Router {
     const promo = await Promotion.findById(id);
     if (!promo) return sendError(res, 404, 'Promotion not found', ErrorCode.NOT_FOUND);
     if (!promo.isActive) return sendError(res, 409, 'Promotion is not active', ErrorCode.CONFLICT);
+    // A recurring promotion is granted ONLY by the per-period pass (keyed per
+    // period); a manual grant banked under the one-time key would pay that
+    // period a second time when the periodic pass runs.
+    if (promo.kind === 'recurring') {
+      return sendError(res, 409, 'A recurring promotion is granted each billing period automatically and cannot be granted manually', ErrorCode.CONFLICT);
+    }
 
     const subscription = await loadManageableSubscription(targetOrgId);
     if (!subscription) return sendError(res, 404, 'Target org has no active subscription', ErrorCode.NOT_FOUND);
@@ -247,7 +267,7 @@ export function createPromotionRoutes(): Router {
   }));
 
   // POST /billing/admin/promotions/:id/activate — grant across the EXISTING
-  // eligible base now (phase 2b). Idempotent per org; budget-bounded (skips are
+  // eligible base now. Idempotent per org; budget-bounded (skips are
   // logged). Use /preview first to project reach/spend.
   router.post('/admin/promotions/:id/activate', requireAuth(AUTH_OPTS) as RequestHandler, ...requireSystemOrgPermission('billing:operate'), audited('billing.promotion.activate'), withRoute(async ({ req, res, userId }) => {
     const id = getParam(req.params, 'id');

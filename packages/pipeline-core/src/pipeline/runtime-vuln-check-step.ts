@@ -1,11 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { Aws } from 'aws-cdk-lib';
 import { BuildSpec } from 'aws-cdk-lib/aws-codebuild';
 import { Effect, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { CodeBuildStep } from 'aws-cdk-lib/pipelines';
 import { RUNTIME_CHECK_STEPS_ENV, type RuntimeCheckStep } from '../core/runtime-check.js';
+import { secretArnForName } from '../core/secret-arn.js';
 
 /** What a stage's verify step needs. */
 export interface RuntimeVulnCheckStepProps {
@@ -49,7 +49,7 @@ export function createRuntimeVulnCheckStep(props: RuntimeVulnCheckStepProps): Co
       // The step's CodeBuild project lives in the pipeline stack, so the pseudo
       // parameters resolve to that stack's partition/region/account — where the
       // secret is read by name (same account and region as the build).
-      resources: [`arn:${Aws.PARTITION}:secretsmanager:${Aws.REGION}:${Aws.ACCOUNT_ID}:secret:${props.platformSecretName}-*`],
+      resources: [secretArnForName(props.platformSecretName)],
     })],
   });
 }

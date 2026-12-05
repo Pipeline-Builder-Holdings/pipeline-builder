@@ -101,6 +101,10 @@ const EXEMPT: Record<string, Exemption> = {
     reason: 'caller-error',
     why: 'Not a failure at all: a second scheduler replica found the definition already claimed and skipped it. That is the concurrency guard working, and it is EXPECTED with more than one replica — the counter exists to show the guard is exercised.',
   },
+  report_delivery_claim_lost_total: {
+    reason: 'caller-error',
+    why: 'Not a failure: startDelivery() in services/report-delivery.ts lost the compare-and-set on the run\'s delivery outcome because another attempt (a second replica, or the retry sweep) already claimed it, so this attempt correctly does not send the report twice. Same concurrency-guard shape as report_claim_lost_total; a delivery that actually fails is counted as report_delivery_failed_total, which is alerted.',
+  },
   platform_api_key_auth_failed_total: {
     reason: 'caller-error',
     why: 'middleware/auth.ts answers 401 when apiKeyService.exchange() rejects — a revoked or expired key, or one presented from outside its IP allowlist. The refusal IS the control working. A brute-force pattern belongs to the rate limiter and its own alerts, not to a counter that increments once per bad credential.',

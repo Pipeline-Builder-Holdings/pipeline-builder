@@ -81,7 +81,7 @@ suite('join request lifecycle (real Mongo)', () => {
   });
 
   it('a pending request unanswered for 30 days lapses and is audited; a fresh one and a denial stay', async () => {
-    const old = new Date(Date.now() - mod.JOIN_REQUEST_PENDING_TTL_MS - 60_000);
+    const old = new Date(Date.now() - 30 * 86_400_000 - 60_000);
     await m.JoinRequest.collection.insertOne({ organizationId: new mongoose.Types.ObjectId(orgId), userId, email: 'old@acme.com', status: 'pending', createdAt: old, updatedAt: old });
     await m.JoinRequest.collection.insertOne({ organizationId: new mongoose.Types.ObjectId(orgId), userId: new mongoose.Types.ObjectId(), email: 'no@acme.com', status: 'denied', createdAt: old, updatedAt: old });
     await m.JoinRequest.create({ organizationId: orgId, userId: new mongoose.Types.ObjectId(), email: 'new@acme.com', status: 'pending' });

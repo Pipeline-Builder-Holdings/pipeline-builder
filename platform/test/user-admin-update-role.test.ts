@@ -99,6 +99,14 @@ jest.unstable_mockModule('../src/helpers/password-policy.js', () => ({
   assertNewPasswordAcceptable: jest.fn(async () => undefined),
 }));
 
+const mockDeleteAllSlots = jest.fn(async (..._a: unknown[]) => undefined);
+jest.unstable_mockModule('../src/services/session/session-store.js', () => ({
+  deleteAllSlots: (...a: unknown[]) => mockDeleteAllSlots(...a),
+}));
+jest.unstable_mockModule('../src/services/api-key-service.js', () => ({
+  apiKeyService: { revokeAllForUser: jest.fn(async () => 0) },
+}));
+
 const { userAdminService } = await import('../src/services/user-admin-service.js');
 const { UA_CANNOT_CHANGE_OWNER } = await import('../src/services/user-errors.js');
 
@@ -175,6 +183,23 @@ describe('UserAdminService.updateUserById — role change', () => {
     expect(mockRemoveBuiltinAdminRole).not.toHaveBeenCalled();
     expect(mockEnsureBaselineRole).not.toHaveBeenCalled();
     expect(changes).not.toContain('role');
+  });
+});
+
+describe('UserAdminService.updateUserById — admin password reset', () => {
+  it('bumps tokenVersion with a query-level $inc in the transaction, never a read-plus-one the save writes back', async () => {
+    // Regression: `user.tokenVersion = stale + 1` was `$set` by the save, folding
+    // away any bump made earlier in the same transaction (a role change's
+    // recompute bumps tokenVersion too).
+    const user: any = { _id: 'u1', tokenVersion: 3, save: mockUserSave, lastActiveOrgId: 'org-1' };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+
+    const { changes } = await userAdminService.updateUserById('u1', { password: 'N3w-Passw0rd!secret' }, orgAdminOpts);
+
+    expect(changes).toContain('password');
+    expect(user.tokenVersion).toBe(3);
+    expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { tokenVersion: 1 } }, { session: { id: 'sess' } });
+    expect(mockDeleteAllSlots).toHaveBeenCalledWith('u1', { id: 'sess' });
   });
 });
 

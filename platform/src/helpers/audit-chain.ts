@@ -369,7 +369,7 @@ const CHECKPOINT_FORMAT_VERSION = 1;
 export type CheckpointFields = Pick<AuditChainCheckpointDoc, 'chainKey' | 'seq' | 'hash' | 'eventCreatedAt'>;
 
 /** Sign a retention watermark with the chain key (domain `checkpoint`). */
-export function signCheckpoint(f: CheckpointFields): string {
+function signCheckpoint(f: CheckpointFields): string {
   return auditHmac('checkpoint', stableStringify({
     v: CHECKPOINT_FORMAT_VERSION,
     chainKey: f.chainKey,

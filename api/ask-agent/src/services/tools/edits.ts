@@ -48,7 +48,7 @@ import { PLUGIN_CATALOG_FIELDS, pickRuleAttributes } from '@pipeline-builder/api
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
-import { checkDraft, pipelineAttributes, pluginAttributes } from './compliance.js';
+import { checkDraft, pipelineAttributes } from './compliance.js';
 import type { CommitTarget, DeclinedProposal, EditProposal } from '../proposals.js';
 import { ASK_PROVENANCE, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
@@ -240,12 +240,14 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         if (!('changedFields' in proposal)) return proposal;
         // Catalog fields such as `keywords` and `category` are readable by
         // compliance rules, so the edited spec is dry-run like any other draft —
-        // the WHOLE spec as it would stand after the edit. `proposal.current`
-        // holds only the changed fields, so judging that alone left every rule
-        // on an untouched field (name, publisher, compute type…) reading absent.
+        // the WHOLE spec as it would stand after the edit, its STORED visibility
+        // included: exactly the document `PUT /plugins/:id` re-checks
+        // (`checkUpdateCompliance`). `proposal.current` holds only the changed
+        // fields, so judging that alone left every rule on an untouched field
+        // (name, publisher, compute type…) reading absent.
         return {
           ...proposal,
-          compliance: await checkDraft(deps, 'plugin', pluginAttributes({ ...currentDoc, ...proposal.proposed })),
+          compliance: await checkDraft(deps, 'plugin', pickRuleAttributes('plugin', { ...currentDoc, ...proposal.proposed })),
         };
       },
     }),

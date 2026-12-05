@@ -300,7 +300,7 @@ describe('StageBuilder — run-time vulnerability check (report-only)', () => {
         'arn:', { Ref: 'AWS::Partition' },
         ':secretsmanager:', { Ref: 'AWS::Region' },
         ':', { Ref: 'AWS::AccountId' },
-        ':secret:pipeline-builder/org-123/platform-*',
+        ':secret:pipeline-builder/org-123/platform-??????',
       ]],
     });
     // Visibility, never a gate: nothing waits on the verify step.

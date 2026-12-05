@@ -57,6 +57,12 @@ export interface ReportingConfig {
     /** How long the instance-wide email switch is cached. */
     readonly emailStatusCacheMs: number;
   };
+  publicLinks: {
+    /** Shared-report page reads per client IP per minute. */
+    readonly readsPerMin: number;
+    /** Shared-report PDF downloads per client IP per minute (each one is a Chromium launch). */
+    readonly pdfPerMin: number;
+  };
   pdf: {
     readonly enabled: boolean;
     readonly chromiumPath: string;
@@ -113,6 +119,12 @@ export const config: ReportingConfig = {
     // At least a minute: a live attempt is never presumed dead while it still runs.
     get staleMs() { return envInt('REPORT_DELIVERY_STALE_MS', 15 * 60_000, { min: 60_000 }); },
     get emailStatusCacheMs() { return envInt('REPORT_EMAIL_STATUS_CACHE_MS', 60_000, { min: 0 }); },
+  },
+  publicLinks: {
+    // Per client IP, so a report shared with a whole department behind one corporate
+    // NAT shares one budget — the reason these are tunable at all.
+    get readsPerMin() { return envInt('REPORT_PUBLIC_READ_RATE_LIMIT_PER_MIN', 60, { min: 1 }); },
+    get pdfPerMin() { return envInt('REPORT_PUBLIC_PDF_RATE_LIMIT_PER_MIN', 6, { min: 1 }); },
   },
   pdf: {
     get enabled() { return envBool('REPORT_PDF_ENABLED', true); },

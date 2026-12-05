@@ -85,7 +85,7 @@ function getSandbox(): RegexSandbox {
  * wall-clock deadline. Returns false (= VIOLATED, fail-closed) when the pattern
  * is too long, is invalid, or exceeds {@link REGEX_TIMEOUT_MS}.
  */
-export function safeRegexTest(pattern: string, value: string): boolean {
+function safeRegexTest(pattern: string, value: string): boolean {
   if (pattern.length > MAX_REGEX_LENGTH) return false;
   const ctx = getSandbox();
   ctx.__pbPattern = pattern;

@@ -166,9 +166,22 @@ describe('scheduled scans', () => {
   });
 });
 
+describe('manual scan coalescing', () => {
+  it('a second manual scan of the same target returns the queued one; a dry run is its own kind', async () => {
+    const first = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', false));
+    const second = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', false));
+    expect(first.created).toBe(true);
+    expect(second).toEqual({ scan: expect.objectContaining({ id: first.scan.id }), created: false });
+    const dry = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', true));
+    expect(dry.created).toBe(true);
+    const { rows } = await owner((q) => q.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM compliance_scans WHERE org_id = $1', [ORG]));
+    expect(rows[0]?.n).toBe(2);
+  });
+});
+
 describe('scan cancel', () => {
   it('cancels a queued scan, which the executor then never claims', async () => {
-    const scan = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', false));
+    const { scan } = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', false));
     const cancelled = await asOrg(() => complianceScanService.cancel(scan.id, ORG, REVIEWER));
     expect(cancelled).toMatchObject({ id: scan.id, status: 'cancelled', cancelledBy: REVIEWER });
     await executeScan(scan.id);

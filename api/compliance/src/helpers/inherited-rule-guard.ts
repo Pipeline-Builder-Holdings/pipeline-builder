@@ -17,7 +17,7 @@ export const INHERITED_RULE_MESSAGE =
  * not-found path, so owned-rule edits pay nothing.
  */
 export async function rejectIfInheritedRule(req: Request, res: Response, id: string): Promise<boolean> {
-  const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+  const parentOrgId = req.user?.parentOrganizationId;
   if (!parentOrgId) return false;
   if (!(await complianceRuleService.isInheritedRule(id, parentOrgId))) return false;
   sendError(res, 403, INHERITED_RULE_MESSAGE, ErrorCode.INSUFFICIENT_PERMISSIONS);

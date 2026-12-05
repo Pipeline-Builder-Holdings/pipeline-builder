@@ -38,6 +38,7 @@ function makeSub(overrides: Partial<Subscription> = {}): Subscription {
 
 const baseProps = {
   canChangePlan: true,
+  selfService: true,
   actionLoading: false,
   portalLoading: false,
   onReactivate: jest.fn<AnyFn>(),
@@ -115,5 +116,23 @@ describe('SubscriptionStatusCard — dunning dates', () => {
       dunning: { firstFailedAt: '2026-07-01T12:00:00Z', downgradeAt: '2026-07-15T12:00:00Z', downgraded: true },
     }))).toBe('Moved to Developer — pay the open invoice to restore your plan.');
     expect(dunningMessage(makeSub({ status: 'past_due', dunning: null }))).toBe('Update your payment method to keep your plan.');
+  });
+});
+
+describe('SubscriptionStatusCard — Marketplace-managed subscriptions', () => {
+  it('offers no Cancel or Reactivate when the plan is managed in AWS Marketplace', () => {
+    const { rerender } = render(
+      <SubscriptionStatusCard {...baseProps} selfService={false} subscription={makeSub()} />,
+    );
+    expect(screen.queryByRole('button', { name: /cancel subscription/i })).not.toBeInTheDocument();
+    rerender(
+      <SubscriptionStatusCard {...baseProps} selfService={false} subscription={makeSub({ cancelAtPeriodEnd: true })} />,
+    );
+    expect(screen.queryByRole('button', { name: /reactivate subscription/i })).not.toBeInTheDocument();
+  });
+
+  it('still offers Cancel on a self-service provider', () => {
+    render(<SubscriptionStatusCard {...baseProps} selfService subscription={makeSub()} />);
+    expect(screen.getByRole('button', { name: /cancel subscription/i })).toBeInTheDocument();
   });
 });

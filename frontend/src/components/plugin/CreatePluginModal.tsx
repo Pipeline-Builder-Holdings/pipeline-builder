@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useEffectEvent, useId } from 'react';
 import { useMutation } from '@/hooks/useMutation';
 import { Upload, CheckCircle } from 'lucide-react';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
 import { formatBytes } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { FormField } from '@/components/ui/FormField';
@@ -231,7 +231,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
       {!requestId && (
         <Button onClick={handleUpload} disabled={uploadDisabled || !file || buildCreditsBlocked(creditQuota?.summary)}>
           {loading ? (
-            <><LoadingSpinner size="sm" className="mr-2" />Uploading...</>
+            <><LoadingSpinner size="sm" className="mr-2" label={null} />Uploading...</>
           ) : (
             <><Upload className="w-4 h-4 mr-2" />Upload</>
           )}
@@ -286,9 +286,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
                 </div>
               ))}
               {isBuilding && (
-                <div className="flex items-center gap-2 mt-1 text-xs text-brand">
-                  <LoadingSpinner size="sm" /> Building...
-                </div>
+                <InlineLoading className="mt-1 text-xs text-brand">Building...</InlineLoading>
               )}
             </div>
           )}

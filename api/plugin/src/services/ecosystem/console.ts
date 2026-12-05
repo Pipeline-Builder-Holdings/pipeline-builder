@@ -425,7 +425,11 @@ export async function setListingState(moderator: Caller, id: string, body: Recor
   if (listing.state === 'suspended' && state === 'listed') {
     return { request: await openModeration(moderator, publisher, 'relist', { listing, reason }) };
   }
-  const updated = (await listings.update(listing.id, { state }))!;
+  // Guarded on the state read above: a concurrent suspension must not be
+  // overwritten by a change decided on the pre-suspension read — that would
+  // lift the suspension without the two-person relist.
+  const updated = await listings.transition(listing.id, listing.state, { state });
+  if (!updated) throw new EcosystemError(ErrorCode.CONFLICT, 'The listing\'s state changed meanwhile; reload it and decide again.');
   const ref = `${publisher.handle}/${listing.name}`;
   let impact: Awaited<ReturnType<typeof withdrawalImpact>> = { affected: [], warning: null };
   if (state === 'suspended') {
@@ -458,7 +462,11 @@ export async function setListingState(moderator: Caller, id: string, body: Recor
     text: `The system org marked ${publisher.handle}/${listing.name} as ${state}: ${reason}.`,
     listing: updated,
   });
-  if (state === 'unmaintained') await notifyListingUnmaintained(publisher, updated, reason).catch(() => 0);
+  if (state === 'unmaintained') {
+    // The state change already committed: a failed notice is logged, never the decision's failure.
+    await notifyListingUnmaintained(publisher, updated, reason).catch((err: unknown) =>
+      logger.warn('Unmaintained-listing notice (N14) failed', { listing: ref, error: errorMessage(err) }));
+  }
   if (impact.affected.length > 0) void notifyWithdrawal({ label: ref, kind: 'listing_suspended', affected: impact.affected, reason });
   return { listing: listingView(updated, publisher), ...(warning ? { warnings: [warning] } : {}) };
 }

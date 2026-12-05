@@ -5,7 +5,7 @@
  * The production {@link RemediationPorts}: buildctl / crane against the
  * platform registry and buildkitd, the same scan + floor + compliance the build
  * worker runs (helpers/image-facts, image-gates), kept sources (plugin-sources),
- * the ask-agent fallback and the shared-base pass.
+ * and the shared-base pass.
  *
  * Builds differ from an upload build in exactly the two ways the plan asks for:
  * `--no-cache` and `image-resolve-mode=pull` (a fresh base of the same tag).
@@ -22,7 +22,6 @@ import { createLogger, errorMessage, SYSTEM_ORG_ID } from '@pipeline-builder/api
 import { Config } from '@pipeline-builder/pipeline-core';
 import YAML from 'yaml';
 
-import { draftAskAgentPatch } from './ask-agent-patch.js';
 import { ensureSharedBaseRebuilt } from './base-pass.js';
 import type { ToolRun } from './patchers/index.js';
 import type { GatedScan, ImageRef, RemediationPorts } from './ports.js';
@@ -222,7 +221,6 @@ export function liveRemediationPorts(): RemediationPorts {
       await discardPluginImage({ repository: repoOf(ref), digest: ref.digest, registry: registry(), orgId: ref.orgId, context: { refusalCode: 'REMEDIATION_CANDIDATE' } });
     },
     imageReference: (ref) => `${repoOf(ref)}@${ref.digest}`,
-    askAgent: (input) => draftAskAgentPatch(input),
     ensureSharedBase: (base, findings) => ensureSharedBaseRebuilt(base, findings, liveRemediationPorts()),
   };
 }
