@@ -1,6 +1,6 @@
 // GENERATED FROM docs/observability-logs.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c967fc4db6543e7a506575d063d7ce4ccdc5363dc92b2e81d4cbd357d2851224
+// SOURCE-SHA256: ba61ca9da37cd46607835b600d0fecd53a42eb9ec8e1b679891d6e228120e1ff
 // SPDX-License-Identifier: Apache-2.0
 import { FileSearch } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -347,7 +347,7 @@ export const observabilityLogsTopic: HelpTopic = {
           "items": [
             "Copy line (the whole stored record) / Copy as JSON",
             "Show context — the lines either side of it in the same stream",
-            "View trace — the logger stamps trace_id into the record, so you can jump straight to the distributed trace"
+            "Trace — the record's trace_id (the logger stamps it from the active span), with a copy button. Traces live in the operator's tracing backend (Jaeger, through Grafana), not in a tenant page, so paste the id there"
           ]
         },
         {

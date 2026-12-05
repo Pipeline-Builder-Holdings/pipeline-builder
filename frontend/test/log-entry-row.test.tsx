@@ -38,10 +38,14 @@ describe('LogEntryRow', () => {
     expect(within(fields).getByText('Billing service returned 409')).toBeInTheDocument();
   });
 
-  it('links the trace from the record trace_id', () => {
+  it('shows the record trace_id as a copyable id, not a link to a page that does not exist', () => {
     render(<LogEntryRow entry={entry(jsonLine)} wrap={false} showOrg={false} />);
     fireEvent.click(screen.getByRole('button', { name: 'Show log entry details' }));
-    expect(screen.getByRole('link', { name: /view trace/i })).toHaveAttribute('href', '/dashboard/observability/traces?traceId=abc123');
+    // There is no in-app trace viewer: /dashboard/observability/traces fell
+    // through to the dashboard page as id "traces".
+    expect(screen.queryByRole('link', { name: /view trace/i })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href*="/dashboard/observability/traces"]')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Trace id' })).toHaveTextContent('abc123');
   });
 
   it('renders a plain-text line unchanged, with no field list', () => {
