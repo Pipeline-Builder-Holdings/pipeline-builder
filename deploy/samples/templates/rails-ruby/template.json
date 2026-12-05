@@ -32,7 +32,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "m9rc1n/hello-world-rails",
+          "repo": "m9sh/hello-world-rails",
           "branch": "main",
           "trigger": "NONE",
           "token": "secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token"

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ab56d29ce4b9cff9183ba166c0b7cc94336f0ca18a08193e75850deca730aebb
+// SOURCE-SHA256: 21091bab9e8e6eb13d1562e6271d16b4dd9e319ec7e77fb72f5df80c941b179e
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -247,7 +247,7 @@ export const samplesTopic: HelpTopic = {
             [
               "rails-ruby",
               "Ruby",
-              "m9rc1n/hello-world-rails",
+              "m9sh/hello-world-rails",
               "Security"
             ],
             [

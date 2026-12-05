@@ -123,7 +123,7 @@ Or pick the template from the dashboard's golden-path catalog and fill in the in
 | [django-python](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/django-python) | Python | django-ve/django-helloworld | Security |
 | [gin-golang](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/gin-golang) | Go | lamhotsimamora/Hello-World-Golang-Gin | Build, Security |
 | [axum-rust](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/axum-rust) | Rust | ChiefTechDev/Rust-Axum-Hello-World | Build, Security |
-| [rails-ruby](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/rails-ruby) | Ruby | m9rc1n/hello-world-rails | Security |
+| [rails-ruby](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/rails-ruby) | Ruby | m9sh/hello-world-rails | Security |
 | [aspnetcore-dotnet](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/aspnetcore-dotnet) | C#/.NET | Azure-Samples/dotnetcore-docs-hello-world | Build, Security |
 
 ### Anatomy of a `template.json`
