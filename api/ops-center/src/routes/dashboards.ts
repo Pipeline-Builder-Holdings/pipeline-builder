@@ -14,10 +14,14 @@ import {
   purgeDashboard,
   cloneDashboard,
 } from '../controllers/dashboards.js';
+import { dashboardIdParam } from '../helpers/dashboard-id.js';
 import { requireAuth, tenantScope } from '../middleware/index.js';
 import { generalLimiter } from '../middleware/limiters.js';
 
 const router: Router = Router();
+
+// A dashboard id is a UUID; anything else is 404 before a handler runs.
+router.param('id', dashboardIdParam);
 
 /** Verify the caller, then spend the per-org general bucket (middleware/limiters.ts). */
 const authed = [requireAuth, tenantScope, generalLimiter];
