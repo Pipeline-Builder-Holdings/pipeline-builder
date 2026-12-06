@@ -17,8 +17,12 @@ jest.unstable_mockModule('../src/middleware/index.js', () => ({ requireAuth: tag
 jest.unstable_mockModule('../src/middleware/limiters.js', () => ({
   clientVitalsUserLimiter: tag('clientVitalsUserLimiter'),
   clientVitalsIpLimiter: tag('clientVitalsIpLimiter'),
+  clientPasskeyIpLimiter: tag('clientPasskeyIpLimiter'),
 }));
-jest.unstable_mockModule('../src/observability/client-vitals.js', () => ({ clientVitals: tag('clientVitals') }));
+jest.unstable_mockModule('../src/observability/client-vitals.js', () => ({
+  clientVitals: tag('clientVitals'),
+  clientPasskeyOutcomes: tag('clientPasskeyOutcomes'),
+}));
 
 const { default: router, CLIENT_VITALS_PATH } = await import('../src/routes/client-vitals.js');
 
@@ -35,7 +39,13 @@ describe('client-vitals route', () => {
     ]);
   });
 
+  it('takes passkey outcomes at /passkey WITHOUT a session (a failed sign-in has none), behind client-vitals\' per-IP bucket and its own', () => {
+    const layer = (router.stack as any[]).find((l) => l.route?.path === '/passkey' && l.route?.methods?.post);
+    expect(layer).toBeDefined();
+    expect((layer.route.stack as any[]).map((s) => s.handle.__mw)).toEqual(['clientVitalsIpLimiter', 'clientPasskeyIpLimiter', 'clientPasskeyOutcomes']);
+  });
+
   it('serves nothing else', () => {
-    expect((router.stack as any[]).filter((l) => l.route).length).toBe(1);
+    expect((router.stack as any[]).filter((l) => l.route).length).toBe(2);
   });
 });

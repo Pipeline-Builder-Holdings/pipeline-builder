@@ -63,3 +63,16 @@ export const clientVitalsIpLimiter: RequestHandler = rateLimitByOrg({
   max: config.rateLimit.clientVitals.ipMax,
   message: 'Telemetry rate limit exceeded.',
 });
+
+/**
+ * `POST /observability/client-vitals/passkey` — anonymous passkey outcomes, so
+ * keyed by IP alone (there is no user to key on) — see
+ * `config.rateLimit.clientVitals.passkeyIpMax`.
+ */
+export const clientPasskeyIpLimiter: RequestHandler = rateLimitByOrg({
+  name: 'client-passkey-ip',
+  keyBy: 'ip',
+  windowMs: config.rateLimit.clientVitals.windowMs,
+  max: config.rateLimit.clientVitals.passkeyIpMax,
+  message: 'Telemetry rate limit exceeded.',
+});

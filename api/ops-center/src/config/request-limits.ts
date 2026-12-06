@@ -79,5 +79,7 @@ export const REQUEST_LIMITS = {
     maxTimingMs: 120_000,
     /** CLS is a unitless score; real pages sit well under 1, a broken one a few. */
     maxCls: 10,
+    /** Passkey outcomes per anonymous POST: a ceremony reports two or three, and the client flushes each attempt. */
+    maxPasskeySamplesPerBatch: 20,
   },
 } as const;

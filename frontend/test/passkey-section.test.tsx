@@ -22,6 +22,7 @@ const toastError = jest.fn<AnyFn>();
 const toastSuccess = jest.fn<AnyFn>();
 const beginPasskeyRegistration = jest.fn<AnyFn>();
 const finishPasskeyRegistration = jest.fn<AnyFn>();
+const cancelPasskeyCeremony = jest.fn<AnyFn>(async () => undefined);
 const PENDING = { ceremonyId: 'c1', options: { challenge: 'x' } };
 const getRecoveryCodeStatus = jest.fn<AnyFn>();
 const getTotpStatus = jest.fn<AnyFn>();
@@ -45,6 +46,7 @@ jest.mock('@/lib/passkeys', () => ({
   browserSupportsWebAuthn: () => webauthnSupported,
   beginPasskeyRegistration: (...a: unknown[]) => beginPasskeyRegistration(...a),
   finishPasskeyRegistration: (...a: unknown[]) => finishPasskeyRegistration(...a),
+  cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
 }));
 // One toast spy object, shared by every render (the real `useToast` memoizes).
 const toast = { success: toastSuccess, error: toastError, warning: jest.fn<AnyFn>(), info: jest.fn<AnyFn>() };
@@ -62,6 +64,7 @@ jest.mock('@/components/admin/StepUpModal', () => ({
 const refreshUser = jest.fn<AnyFn>(async () => undefined);
 jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ refreshUser })));
 
+import Router from 'next/router';
 import { PasskeySection } from '../src/components/settings/PasskeySection';
 import { clearQueryCache } from '../src/lib/query-cache';
 
@@ -271,5 +274,40 @@ describe('PasskeySection — the account\'s recovery codes', () => {
     await renderSection();
     await waitFor(() => expect(getTotpStatus).toHaveBeenCalled());
     expect(screen.queryByRole('button', { name: /new recovery codes/i })).not.toBeInTheDocument();
+  });
+});
+
+/** The enrolment prompt must not outlive the panel that started it. */
+describe('PasskeySection — a pending enrolment prompt does not outlive the panel', () => {
+  const startCreate = async () => {
+    finishPasskeyRegistration.mockImplementation(() => new Promise(() => undefined));
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<PasskeySection readOnly={false} />); });
+    fireEvent.change(screen.getByPlaceholderText(/MacBook Touch ID/i), { target: { value: 'Work laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /add passkey/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^create passkey$/i })); });
+    return view;
+  };
+
+  it('unmounting aborts it', async () => {
+    const view = await startCreate();
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
+    view.unmount();
+    expect(cancelPasskeyCeremony).toHaveBeenCalled();
+  });
+
+  it('navigating away aborts it', async () => {
+    await startCreate();
+    act(() => { Router.events.emit('routeChangeStart', '/elsewhere', { shallow: false }); });
+    expect(cancelPasskeyCeremony).toHaveBeenCalled();
+  });
+
+  it('touches nothing when no prompt is pending', async () => {
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<PasskeySection readOnly={false} />); });
+    act(() => { Router.events.emit('routeChangeStart', '/elsewhere', { shallow: false }); });
+    view.unmount();
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
   });
 });

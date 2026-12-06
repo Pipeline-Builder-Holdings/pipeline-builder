@@ -20,8 +20,9 @@
  *     match the controllers' anti-probing contract.
  *   - When Redis is UNSET (neither `REDIS_URL` nor
  *     `REDIS_SENTINELS` configured) the store degrades to a
- *     process-local Map with the same TTL sweep + bounded eviction the
- *     controllers used before — single-pod deployments keep working unchanged.
+ *     process-local Map with the same TTL sweep, bounded at `maxEntries` —
+ *     evicting the oldest when full, or refusing new entries for a store
+ *     created with `whenFull: 'refuse'`.
  *   - `peek(state)` reads WITHOUT deleting and `remove(state)` deletes without
  *     reading — the multi-step device-authorization flow polls and rewrites its
  *     state many times before the single `consume` that issues the session.
@@ -43,10 +44,10 @@
  * uses to publish session-revocation entries — so no new connection/config.
  */
 
-import { PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
+import { PENDING_STATE_FULL, PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
 import { getRedisClient } from '../utils/redis-client.js';
 
-export { PENDING_STATE_UNAVAILABLE };
+export { PENDING_STATE_FULL, PENDING_STATE_UNAVAILABLE };
 
 /**
  * Whether a missing / failing shared store must fail closed. Read per call (not
@@ -114,8 +115,20 @@ export interface PendingStateStoreOptions {
   ttlMs: number;
   /** How often the in-memory fallback sweeps expired entries. */
   cleanupIntervalMs: number;
-  /** Cap on the in-memory fallback map (bounded eviction when full). */
+  /** Cap on the in-memory fallback map. */
   maxEntries: number;
+  /**
+   * What a full in-memory fallback does with a NEW entry (expired entries are
+   * swept first either way):
+   *  - `evict` (default): drop the oldest tenth. Right for a CSRF `state`,
+   *    where the oldest entries are abandoned flows.
+   *  - `refuse`: keep every live entry — `put` throws {@link PENDING_STATE_FULL}
+   *    and `putIfAbsent` answers "already claimed". For stores whose entries
+   *    are LIVE work (a passkey ceremony someone is completing) or replay
+   *    records (a spent SAML assertion id), where evicting one breaks a sign-in
+   *    in progress or re-opens a replay.
+   */
+  whenFull?: 'evict' | 'refuse';
 }
 
 /** Every store's in-memory fallback, so a test can clear them all at once. */
@@ -127,7 +140,7 @@ export function _resetAllPendingStoresForTests(): void {
 }
 
 export function createPendingStateStore<T>(opts: PendingStateStoreOptions): PendingStateStore<T> {
-  const { prefix, ttlMs, cleanupIntervalMs, maxEntries } = opts;
+  const { prefix, ttlMs, cleanupIntervalMs, maxEntries, whenFull = 'evict' } = opts;
   // `expiresAt` (not `createdAt`) so a `put` with a shortened TTL — a rewrite of
   // a longer-lived flow's state — expires when the ORIGINAL flow does.
   const mem = new Map<string, { value: T; expiresAt: number }>();
@@ -141,6 +154,22 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
     }
   }, cleanupIntervalMs);
   sweep.unref();
+
+  /**
+   * Make room for a NEW entry under `state`, or say there is none (`false`,
+   * only with `whenFull: 'refuse'`). Overwriting an existing key needs no room.
+   */
+  function makeRoom(state: string): boolean {
+    if (mem.size < maxEntries || mem.has(state)) return true;
+    const now = Date.now();
+    for (const [entryKey, { expiresAt }] of mem) {
+      if (now > expiresAt) mem.delete(entryKey);
+    }
+    if (mem.size < maxEntries) return true;
+    if (whenFull === 'refuse') return false;
+    evictOldestIfFull();
+    return true;
+  }
 
   function evictOldestIfFull(): void {
     if (mem.size < maxEntries) return;
@@ -178,7 +207,7 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
       } else if (failClosed()) {
         throw new Error(PENDING_STATE_UNAVAILABLE);
       }
-      evictOldestIfFull();
+      if (!makeRoom(state)) throw new Error(PENDING_STATE_FULL);
       mem.set(state, { value, expiresAt: Date.now() + entryTtl });
     },
 
@@ -204,7 +233,9 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
       if (failClosed()) return false;
       const existing = mem.get(state);
       if (existing && Date.now() <= existing.expiresAt) return false;
-      evictOldestIfFull();
+      // Full of live records: answer "already claimed" — fail closed, like the
+      // Redis error path above.
+      if (!makeRoom(state)) return false;
       mem.set(state, { value, expiresAt: Date.now() + entryTtl });
       return true;
     },
@@ -253,7 +284,7 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
       const now = Date.now();
       const entry = mem.get(state);
       const count = entry && now <= entry.expiresAt ? (entry.value as unknown as number) + 1 : 1;
-      if (count === 1) evictOldestIfFull();
+      if (count === 1 && !makeRoom(state)) throw new Error(PENDING_STATE_FULL);
       mem.set(state, { value: count as unknown as T, expiresAt: count === 1 ? now + entryTtl : entry!.expiresAt });
       return count;
     },

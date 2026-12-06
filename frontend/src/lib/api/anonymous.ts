@@ -39,3 +39,24 @@ export async function anonymousRequest<T>(path: string, init: RequestInit & { si
   // The platform wraps payloads as `{ success, data }`; tolerate a bare body too.
   return (body && typeof body === 'object' && 'data' in body ? body.data : body) as T;
 }
+
+/**
+ * Fire-and-forget POST of a JSON body to an ANONYMOUS route (browser
+ * telemetry): no auth header, no cookies, `keepalive` so a send as the page
+ * goes away outlives it. Never throws, never rejects — the caller has nothing
+ * to do with the outcome.
+ */
+export function anonymousBeacon(path: string, init: { method: 'POST'; json: unknown }): void {
+  try {
+    if (typeof fetch !== 'function') return;
+    void fetch(`${API_URL}${path}`, {
+      method: init.method,
+      keepalive: true,
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(init.json),
+    }).catch(() => undefined);
+  } catch {
+    // Telemetry must never surface to the person using the page.
+  }
+}

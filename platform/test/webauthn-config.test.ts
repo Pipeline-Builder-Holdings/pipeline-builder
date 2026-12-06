@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from '@jest/globals';
-import { assertWebAuthnConfig, resolveWebAuthnConfig } from '../src/config/webauthn-validate.js';
+import { assertWebAuthnConfig, resolveWebAuthnConfig, webauthnOriginWarnings } from '../src/config/webauthn-validate.js';
 
 const ok = (over: Partial<Parameters<typeof assertWebAuthnConfig>[0]> = {}) =>
   assertWebAuthnConfig({ rpID: 'example.com', rpName: 'Pipeline Builder', origins: ['https://example.com'], ...over });
@@ -72,5 +72,38 @@ describe('assertWebAuthnConfig', () => {
 
   it('names the env vars and the permanence of the RP ID in the failure', () => {
     expect(() => ok({ origins: [] })).toThrow(/PLATFORM_FRONTEND_URL[\s\S]*invalidates every passkey/);
+  });
+});
+
+describe('webauthnOriginWarnings', () => {
+  const cfg = (origins: string[], rpID = 'example.com') => ({ rpID, rpName: 'Pipeline Builder', origins });
+
+  it('is silent when the frontend URL origin is among the accepted origins', () => {
+    expect(webauthnOriginWarnings(cfg(['https://example.com']), 'https://example.com')).toEqual([]);
+    // Path and trailing slash do not matter — only scheme + host + port.
+    expect(webauthnOriginWarnings(cfg(['https://example.com', 'https://www.example.com']), 'https://example.com/app/')).toEqual([]);
+  });
+
+  it('is silent for the derived defaults of every shipped target', () => {
+    for (const url of ['https://localhost:8443', 'http://localhost:3000', 'https://pipelines.example.com']) {
+      expect(webauthnOriginWarnings(resolveWebAuthnConfig({}, url), url)).toEqual([]);
+    }
+  });
+
+  it('warns when WEBAUTHN_ORIGINS leaves out the origin the app is served from', () => {
+    // Every passkey ceremony started from the app itself would fail with an
+    // origin mismatch, though boot validation (all origins under the RP ID) passes.
+    const [warning, ...rest] = webauthnOriginWarnings(cfg(['https://app.example.com']), 'https://example.com');
+    expect(rest).toEqual([]);
+    expect(warning).toMatch(/https:\/\/example\.com/);
+    expect(warning).toMatch(/WEBAUTHN_ORIGINS/);
+  });
+
+  it('treats a different port as a different origin', () => {
+    expect(webauthnOriginWarnings(cfg(['https://localhost'], 'localhost'), 'https://localhost:8443')).toHaveLength(1);
+  });
+
+  it('says nothing about an unparseable frontend URL (assertWebAuthnConfig already refuses it)', () => {
+    expect(webauthnOriginWarnings(cfg(['https://example.com']), 'not-a-url')).toEqual([]);
   });
 });

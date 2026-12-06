@@ -15,12 +15,23 @@
  * neither meters nor checks `apiCalls`: telemetry the app sends on its own
  * must not spend a customer's API budget, and an org at its cap must still
  * report how the UI is performing for it.
+ *
+ * `POST /observability/client-vitals/passkey` is the one ANONYMOUS leg:
+ * passkey ceremony outcomes (observability/client-vitals.ts,
+ * `client_passkey_ceremonies_total`). The ceremony that most needs counting is
+ * a sign-in that never produced a session, so requiring one would count only
+ * the successes. What keeps it from being a free write is the same closed-set
+ * design, tightened: three enum labels (at most 4 x 9 x 4 series, ever), a
+ * small strict batch, client-vitals' per-IP bucket (shared with the signed-in
+ * leg, so one host cannot double its telemetry budget by posting both), and a
+ * tighter per-IP bucket of its own. There is no per-USER bucket here: with no
+ * session there is no user to key on (it would fall back to the IP anyway).
  */
 
 import { Router } from 'express';
 import { requireAuth } from '../middleware/index.js';
-import { clientVitalsIpLimiter, clientVitalsUserLimiter } from '../middleware/limiters.js';
-import { clientVitals } from '../observability/client-vitals.js';
+import { clientPasskeyIpLimiter, clientVitalsIpLimiter, clientVitalsUserLimiter } from '../middleware/limiters.js';
+import { clientPasskeyOutcomes, clientVitals } from '../observability/client-vitals.js';
 
 /** Where app-routes.ts mounts this router (the nginx `/api/observability` prefix already proxies it). */
 export const CLIENT_VITALS_PATH = '/observability/client-vitals';
@@ -28,5 +39,6 @@ export const CLIENT_VITALS_PATH = '/observability/client-vitals';
 const router: Router = Router();
 
 router.post('/', requireAuth, clientVitalsUserLimiter, clientVitalsIpLimiter, clientVitals);
+router.post('/passkey', clientVitalsIpLimiter, clientPasskeyIpLimiter, clientPasskeyOutcomes);
 
 export default router;

@@ -116,3 +116,36 @@ export function resolveWebAuthnConfig(env: NodeJS.ProcessEnv, frontendUrl: strin
     origins,
   };
 }
+
+/**
+ * Non-fatal checks, logged at boot: configurations the browser would accept but
+ * that break passkeys for the app as it is actually served.
+ *
+ * The one that matters: `WEBAUTHN_ORIGINS` set without the origin of
+ * `PLATFORM_FRONTEND_URL`. Every origin can still sit under the RP ID (so
+ * {@link assertWebAuthnConfig} passes), yet every ceremony started from the app
+ * itself is refused at verify with an origin mismatch — the user sees a
+ * passkey prompt, picks a credential, and is told it failed. A warning rather
+ * than a refusal because a deployment whose users genuinely browse to a
+ * different origin (a CDN alias) is the reason the override exists.
+ *
+ * An unparseable frontend URL yields nothing: assertWebAuthnConfig already
+ * refuses that config with a clearer message.
+ */
+export function webauthnOriginWarnings(cfg: WebAuthnRpConfig, frontendUrl: string): string[] {
+  let appOrigin: string;
+  try {
+    appOrigin = new URL(frontendUrl).origin;
+  } catch {
+    return [];
+  }
+  const accepted = new Set(cfg.origins.map((o) => {
+    try { return new URL(o).origin; } catch { return o; }
+  }));
+  if (accepted.has(appOrigin)) return [];
+  return [
+    `WebAuthn origins (${cfg.origins.join(', ')}) do not include ${appOrigin}, the origin of `
+    + 'PLATFORM_FRONTEND_URL: passkey sign-in from the app will fail verification with an origin '
+    + 'mismatch. Add it to WEBAUTHN_ORIGINS (comma-separated), or unset WEBAUTHN_ORIGINS to use the default.',
+  ];
+}

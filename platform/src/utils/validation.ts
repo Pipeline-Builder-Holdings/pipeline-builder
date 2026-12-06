@@ -557,6 +557,13 @@ export const webauthnCeremonySchema = z.object({
   response: z.object({ id: z.string().min(1).max(512) }).passthrough(),
 });
 
+/** POST /auth/webauthn/login/options — which kind of sign-in request: the page's
+ *  autofill (conditional UI) one, or the explicit button's (longer-lived, for
+ *  another device). */
+export const webauthnLoginOptionsSchema = z.object({
+  mode: z.enum(['autofill', 'button']),
+}).strict();
+
 export const webauthnRegisterVerifySchema = webauthnCeremonySchema.extend({
   name: z.string().trim().min(1).max(64),
 });

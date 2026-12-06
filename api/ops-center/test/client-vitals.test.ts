@@ -30,7 +30,12 @@ jest.unstable_mockModule('../src/observability/metrics.js', () => ({
 const {
   clientVitalsSchema,
   clientVitals,
+  clientPasskeySchema,
+  clientPasskeyOutcomes,
   FRONTEND_ROUTE_PATTERNS,
+  PASSKEY_BROWSERS,
+  PASSKEY_MODES,
+  PASSKEY_OUTCOMES,
   routeLabel,
 } = await import('../src/observability/client-vitals.js');
 const { REQUEST_LIMITS } = await import('../src/config/request-limits.js');
@@ -160,6 +165,71 @@ describe('POST /observability/client-vitals handler', () => {
     const res = await run({ samples: [lcp({ metric: 'FID' })] });
     expect(res.statusCode).toBe(400);
     expect(observe).not.toHaveBeenCalled();
+    expect(incCounter).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * `POST /observability/client-vitals/passkey` — passkey ceremony outcomes the
+ * browser alone sees (a prompt that never opened, a sheet the person dismissed,
+ * our own watchdog firing). ANONYMOUS, because the ceremony that most needs
+ * counting is the sign-in that never produced a session — so the cardinality
+ * contract is the whole defence: three closed label sets, a strict schema, a
+ * small batch, and nothing that could identify the person.
+ */
+describe('passkey ceremony outcomes', () => {
+  const sample = (over: Record<string, unknown> = {}) => ({ kind: 'passkey', mode: 'button', outcome: 'started', browser: 'safari', ...over });
+  const runPasskey = async (body: unknown) => {
+    const res = mockRes();
+    await clientPasskeyOutcomes({ body } as unknown as Request, res as unknown as Response);
+    return res;
+  };
+
+  it('pins the closed label sets', () => {
+    expect([...PASSKEY_MODES]).toEqual(['autofill', 'button', 'stepup', 'register']);
+    expect([...PASSKEY_OUTCOMES]).toEqual([
+      'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'error',
+    ]);
+    expect([...PASSKEY_BROWSERS]).toEqual(['safari', 'chrome', 'firefox', 'other']);
+  });
+
+  it('accepts every combination of the allow-lists', () => {
+    const samples = PASSKEY_MODES.flatMap((mode) => PASSKEY_OUTCOMES.map((outcome) => sample({ mode, outcome })));
+    expect(clientPasskeySchema.safeParse({ samples: samples.slice(0, REQUEST_LIMITS.clientVitals.maxPasskeySamplesPerBatch) }).success).toBe(true);
+  });
+
+  it('refuses a value outside each allow-list', () => {
+    expect(clientPasskeySchema.safeParse({ samples: [sample({ mode: 'login' })] }).success).toBe(false);
+    expect(clientPasskeySchema.safeParse({ samples: [sample({ outcome: 'weird' })] }).success).toBe(false);
+    expect(clientPasskeySchema.safeParse({ samples: [sample({ browser: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)' })] }).success).toBe(false);
+  });
+
+  it('is strict: no user agent, user id or extra field rides along, and no other sample kind', () => {
+    expect(clientPasskeySchema.safeParse({ samples: [sample({ userAgent: 'Mozilla/5.0' })] }).success).toBe(false);
+    expect(clientPasskeySchema.safeParse({ samples: [sample({ userId: 'u-1' })] }).success).toBe(false);
+    expect(clientPasskeySchema.safeParse({ samples: [sample()], email: 'a@b.c' }).success).toBe(false);
+    // The anonymous path takes passkey samples ONLY: a web vital needs a session.
+    expect(clientPasskeySchema.safeParse({ samples: [lcp()] }).success).toBe(false);
+  });
+
+  it('bounds the batch size', () => {
+    expect(clientPasskeySchema.safeParse({ samples: [] }).success).toBe(false);
+    const many = Array.from({ length: REQUEST_LIMITS.clientVitals.maxPasskeySamplesPerBatch + 1 }, () => sample());
+    expect(clientPasskeySchema.safeParse({ samples: many }).success).toBe(false);
+  });
+
+  it('counts each sample on client_passkey_ceremonies_total{mode,outcome,browser} and answers 204', async () => {
+    const res = await runPasskey({ samples: [sample(), sample({ outcome: 'not_allowed_fast' }), sample({ mode: 'autofill', outcome: 'settle_cap', browser: 'chrome' })] });
+    expect(res.statusCode).toBe(204);
+    expect(incCounter).toHaveBeenCalledTimes(3);
+    expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'button', outcome: 'started', browser: 'safari' });
+    expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'button', outcome: 'not_allowed_fast', browser: 'safari' });
+    expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'autofill', outcome: 'settle_cap', browser: 'chrome' });
+  });
+
+  it('answers 400 and records nothing for an invalid body', async () => {
+    const res = await runPasskey({ samples: [sample({ outcome: 'nope' })] });
+    expect(res.statusCode).toBe(400);
     expect(incCounter).not.toHaveBeenCalled();
   });
 });

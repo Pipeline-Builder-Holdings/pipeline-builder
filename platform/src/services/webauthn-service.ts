@@ -84,6 +84,11 @@ function ceremonyStore(kind: 'reg' | 'login' | 'stepup') {
     ttlMs: rp.challengeTtlMs,
     cleanupIntervalMs: config.oauth.cleanupIntervalMs,
     maxEntries: rp.maxPendingCeremonies,
+    // Every entry is somebody's ceremony in progress: when the in-memory
+    // fallback is full, refuse the NEW one (503 WEBAUTHN_BUSY) rather than
+    // evict a live one — a flood of option requests must not be able to break
+    // the sign-ins already under way.
+    whenFull: 'refuse',
   });
 }
 
@@ -507,14 +512,19 @@ export async function verifyStepUp(
  * username-less (and autofill) sign-in work. Nothing here identifies a user, so
  * the response leaks nothing about which accounts exist.
  */
-export async function loginOptions(): Promise<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
+export async function loginOptions(
+  mode: 'autofill' | 'button',
+): Promise<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
+  // The explicit button may be answered from another device (QR / hybrid),
+  // so its challenge — and the stored ceremony — live longer.
+  const ttlMs = mode === 'button' ? rp.loginButtonTtlMs : rp.challengeTtlMs;
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
     userVerification: 'required',
-    timeout: rp.challengeTtlMs,
+    timeout: ttlMs,
   });
   const ceremonyId = newCeremonyId();
-  await loginCeremonies.put(ceremonyId, { challenge: options.challenge });
+  await loginCeremonies.put(ceremonyId, { challenge: options.challenge }, ttlMs);
   return { ceremonyId, options };
 }
 

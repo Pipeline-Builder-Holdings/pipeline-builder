@@ -15,6 +15,16 @@
  *  - an ERROR-BOUNDARY CATCH, counted on
  *    `frontend_error_boundary_caught_total{boundary,route}`.
  *
+ * A third kind arrives on its own, ANONYMOUS path
+ * (`POST /observability/client-vitals/passkey`, from
+ * frontend/src/lib/telemetry/passkey.ts): a PASSKEY CEREMONY OUTCOME, counted on
+ * `client_passkey_ceremonies_total{mode,outcome,browser}`. These are the
+ * outcomes only the browser sees — a prompt that never opened, a sheet the
+ * person dismissed, the page's own watchdog — and the sign-in that fails has no
+ * session to post under, so this leg takes no auth and accepts nothing but
+ * these three closed sets (no route, no user agent: the browser is a coarse
+ * family the client derives).
+ *
  * LABEL CARDINALITY IS THE WHOLE DESIGN. A browser can send anything, so every
  * label is from a closed set: the metric, rating and boundary are enums, and
  * the route is the Next.js route PATTERN (`/dashboard/pipelines/[id]`, never a
@@ -125,7 +135,24 @@ export const VITAL_RATINGS = ['good', 'needs-improvement', 'poor'] as const;
 /** Where in the UI an error boundary sits (frontend ErrorBoundary `boundary` prop). */
 export const ERROR_BOUNDARIES = ['app', 'page', 'ask-panel', 'chart'] as const;
 
-const { maxSamplesPerBatch: MAX_SAMPLES_PER_BATCH, maxTimingMs: MAX_TIMING_MS, maxCls: MAX_CLS } = REQUEST_LIMITS.clientVitals;
+/** Which passkey ceremony: the sign-in page's autofill (conditional UI) or button, a step-up, an enrolment. */
+export const PASSKEY_MODES = ['autofill', 'button', 'stepup', 'register'] as const;
+/**
+ * How a passkey ceremony went, as the browser saw it (frontend lib/passkeys.ts
+ * classifies). `started` once per browser request; then one terminal outcome —
+ * except `settle_cap`, an extra mark on a request that started before the one
+ * it replaced had finished unwinding.
+ */
+export const PASSKEY_OUTCOMES = [
+  'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'error',
+] as const;
+/** A coarse browser family — never the user agent itself. */
+export const PASSKEY_BROWSERS = ['safari', 'chrome', 'firefox', 'other'] as const;
+
+const {
+  maxSamplesPerBatch: MAX_SAMPLES_PER_BATCH, maxTimingMs: MAX_TIMING_MS, maxCls: MAX_CLS,
+  maxPasskeySamplesPerBatch: MAX_PASSKEY_SAMPLES_PER_BATCH,
+} = REQUEST_LIMITS.clientVitals;
 
 const KNOWN_ROUTES: ReadonlySet<string> = new Set(FRONTEND_ROUTE_PATTERNS);
 
@@ -179,6 +206,28 @@ export function recordClientTelemetry(body: ClientVitalsBody): void {
       incCounter('frontend_error_boundary_caught_total', { boundary: s.boundary, route });
     }
   }
+}
+
+const passkeySampleSchema = z.object({
+  kind: z.literal('passkey'),
+  mode: z.enum(PASSKEY_MODES),
+  outcome: z.enum(PASSKEY_OUTCOMES),
+  browser: z.enum(PASSKEY_BROWSERS),
+}).strict();
+
+/** The anonymous passkey-outcome body: passkey samples only, strict, small. */
+export const clientPasskeySchema = z.object({
+  samples: z.array(passkeySampleSchema).min(1).max(MAX_PASSKEY_SAMPLES_PER_BATCH),
+}).strict();
+
+/** `POST /observability/client-vitals/passkey` — validate, count, 204. Reads nothing about the caller. */
+export async function clientPasskeyOutcomes(req: Request, res: Response): Promise<void> {
+  const body = validateBody(clientPasskeySchema, req.body, res);
+  if (!body) return;
+  for (const s of body.samples) {
+    incCounter('client_passkey_ceremonies_total', { mode: s.mode, outcome: s.outcome, browser: s.browser });
+  }
+  res.status(204).end();
 }
 
 /** `POST /observability/client-vitals` — validate, record, 204. Persists nothing else. */

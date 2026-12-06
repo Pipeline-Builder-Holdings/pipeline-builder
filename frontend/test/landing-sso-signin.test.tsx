@@ -50,6 +50,8 @@ jest.mock('@/lib/passkeys', () => ({
   browserSupportsWebAuthn: () => true,
   browserSupportsWebAuthnAutofill: async () => false,
   cancelPasskeyCeremony: jest.fn<AnyFn>(),
+  prefetchPasskeySignIn: async () => undefined,
+  passkeyOutcomeOf: () => undefined,
 }));
 
 import LandingPage from '../src/components/landing/LandingPage';

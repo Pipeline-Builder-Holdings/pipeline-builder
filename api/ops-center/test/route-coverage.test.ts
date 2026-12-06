@@ -51,6 +51,12 @@ const EXCEPTIONS: RouteCoverageException[] = [
     waive: 'all',
     reason: 'Browser real-user monitoring (web vitals + error-boundary catches): ANY signed-in user may post (requireAuth), because the samples describe the browser\'s own experience of the UI, not tenant data, so no capability applies. Not audited: it is not an actor-attributed action and records nothing but aggregate Prometheus series — frontend_web_vitals{metric,route,rating} and frontend_error_boundary_caught_total{boundary,route} — whose labels are closed sets (the route a known page pattern or `other`), with no user id or URL. Bounded per user and per IP (middleware/limiters.ts).',
   },
+  {
+    method: 'POST',
+    path: '/observability/client-vitals/passkey',
+    waive: 'all',
+    reason: 'Passkey ceremony outcomes the browser alone sees (a prompt that never opened, a dismissed sheet, the page\'s own watchdog). ANONYMOUS on purpose: the ceremony that most needs counting is a sign-in that failed, which has no session to post under. No capability applies and nothing is audited — it records only client_passkey_ceremonies_total{mode,outcome,browser}, three closed enum sets (at most 4 x 9 x 4 series), from a strict schema that refuses a user agent, a user id or any other field. Bounded by its own per-IP bucket (clientPasskeyIpLimiter).',
+  },
   // -- Dynamic per-row authorization ----------------------------------------
   {
     path: /^(PUT|DELETE|POST) \/dashboards\/:id(\/restore|\/purge)?$/,

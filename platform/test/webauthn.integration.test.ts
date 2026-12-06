@@ -101,7 +101,7 @@ suite('WebAuthn ceremonies (real Mongo, software authenticator)', () => {
   }
 
   async function signIn(auth: SoftAuthenticator, overrides: Parameters<SoftAuthenticator['assert']>[1] = {}) {
-    const { ceremonyId, options } = await svc.loginOptions();
+    const { ceremonyId, options } = await svc.loginOptions('autofill');
     return svc.verifyLogin(ceremonyId, auth.assert(options, overrides));
   }
 
@@ -214,14 +214,14 @@ suite('WebAuthn ceremonies (real Mongo, software authenticator)', () => {
 
     it('refuses a captured assertion replayed into a fresh ceremony (challenge mismatch)', async () => {
       const { auth } = await registerPasskey();
-      const a = await svc.loginOptions();
+      const a = await svc.loginOptions('autofill');
       const captured = auth.assert(a.options);
       await svc.verifyLogin(a.ceremonyId, captured);
 
       // Same ceremony again: consumed.
       await expect(svc.verifyLogin(a.ceremonyId, captured)).rejects.toThrow(errors.WEBAUTHN_INVALID_CEREMONY);
       // A new ceremony: signed over the old challenge.
-      const b = await svc.loginOptions();
+      const b = await svc.loginOptions('autofill');
       await expect(svc.verifyLogin(b.ceremonyId, captured)).rejects.toThrow(errors.WEBAUTHN_VERIFICATION_FAILED);
       expect(await storedCounter(auth)).toBe(1);
     });
@@ -246,7 +246,7 @@ suite('WebAuthn ceremonies (real Mongo, software authenticator)', () => {
 
     it('refuses a sign-in challenge redeemed as a step-up (separate ceremony spaces)', async () => {
       const { auth } = await registerPasskey();
-      const login = await svc.loginOptions();
+      const login = await svc.loginOptions('autofill');
       await expect(svc.verifyStepUp(userId, login.ceremonyId, auth.assert(login.options))).rejects.toThrow(errors.WEBAUTHN_INVALID_CEREMONY);
     });
   });

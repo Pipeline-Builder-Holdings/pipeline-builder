@@ -14,12 +14,50 @@ import { parseSignInReason } from '@/lib/sign-in-reason';
 import { formatError, providerLabel } from '@/lib/constants';
 import { rateLimitedMessage } from '@/lib/rate-limit-message';
 import { useRequiredPasswordChange, signInError } from './useRequiredPasswordChange';
-import { browserSupportsWebAuthn, browserSupportsWebAuthnAutofill, cancelPasskeyCeremony } from '@/lib/passkeys';
-import { webauthnErrorMessage } from '@/lib/webauthn';
+import {
+  browserSupportsWebAuthn, browserSupportsWebAuthnAutofill, cancelPasskeyCeremony, passkeyOutcomeOf, prefetchPasskeySignIn,
+} from '@/lib/passkeys';
+import { SECURITY_KEY_PIN_MESSAGE, needsSecurityKeyPin, webauthnErrorMessage } from '@/lib/webauthn';
+import { useFeatures } from '@/hooks/useFeatures';
+
+/** The server refused a new ceremony because its pending-ceremony store is full (503 WEBAUTHN_BUSY). */
+const PASSKEY_BUSY_MESSAGE = 'Passkey sign-in is busy — try again shortly.';
+
+const isPasskeyBusy = (err: unknown) => (err as { code?: string } | null)?.code === 'WEBAUTHN_BUSY';
 
 /** The same for a passkey ceremony, which stays silent when the person cancelled. */
 function passkeyError(err: unknown): string | null {
-  return rateLimitedMessage(err) ?? webauthnErrorMessage(err, 'Passkey sign-in failed');
+  if (isPasskeyBusy(err)) return PASSKEY_BUSY_MESSAGE;
+  return rateLimitedMessage(err) ?? webauthnErrorMessage(err, 'Passkey sign-in failed', 'authenticate');
+}
+
+/**
+ * What the explicit button says when its request ends without a sign-in.
+ *
+ * Unlike autofill (which waits silently and is never the person's deliberate
+ * act), a tap that leads nowhere must say so — the reported failure was a
+ * button that "just waits, nothing happens". So a NotAllowedError is no longer
+ * read as a cancel: one inside a second came before any sheet could have been
+ * shown, and a later one means the sheet closed without a passkey. Only the
+ * person's own Cancel (and the page replacing the request) stays silent.
+ */
+function passkeyButtonError(err: unknown): string | null {
+  // A PIN-less security key, where the browser says so, outranks the timing
+  // classification: the fix is the same however fast the refusal came.
+  if (needsSecurityKeyPin(err)) return SECURITY_KEY_PIN_MESSAGE;
+  switch (passkeyOutcomeOf(err)) {
+    case 'cancelled_by_user':
+    case 'aborted_superseded':
+      return null;
+    case 'not_allowed_fast':
+      return 'Couldn\'t open the passkey prompt — tap again.';
+    case 'not_allowed':
+      return 'No passkey was used. Try again, or sign in with your password.';
+    case 'timed_out':
+      return 'Passkey sign-in timed out — try again.';
+    default:
+      return passkeyError(err);
+  }
 }
 
 /** How long the identifier has to stop changing before we ask the backend about
@@ -100,6 +138,13 @@ export function useSignInFlow() {
   // is a separate, narrower question (Safari and Firefox had WebAuthn for years
   // without it), asked inside the effect that arms autofill.
   const [passkeySupported, setPasskeySupported] = useState(false);
+  // The deployment's WEBAUTHN_AUTOFILL_ENABLED (runtime `/config`; undefined
+  // until it answers). Off means no autofill request is ever armed — the button
+  // is unaffected.
+  const { passkeyAutofill } = useFeatures();
+  // The text of the error a PASSKEY attempt produced, so the card can offer
+  // passkey troubleshooting next to it — and only next to it.
+  const [passkeyErrorText, setPasskeyErrorText] = useState<string | null>(null);
   // Why they are here, when the app sent them: a session past its lifetime
   // (`reason=session-expired`), an org that needs a fresh sign-in
   // (`reason=org-reauth`), or the generic refresh rejection (`expired=1`).
@@ -163,28 +208,74 @@ export function useSignInFlow() {
    * sign-in path aborts it) simply stops it; `webauthnErrorMessage` keeps a
    * cancel silent, and a genuine failure shows once.
    *
+   * Every other path aborts it (one WebAuthn request per page), so after an
+   * attempt that did NOT sign in — the button, or a password — it is armed
+   * again ({@link rearmAutofill}), or passkeys would vanish from the dropdown
+   * for the rest of the visit. It is never re-armed from its OWN ending, which
+   * would loop.
+   *
+   * The deployment can turn autofill off (`passkeyAutofill`, from `/config`);
+   * nothing is armed until that answer is in.
+   *
+   * The explicit button's challenge is NOT fetched on load — every challenge
+   * holds a slot in the server's bounded pending-ceremony store — but once the
+   * person shows intent ({@link warmPasskey}: the button hovered, focused or
+   * pressed — focus returns to it after an attempt — or on screen once the
+   * page is idle), so a tap still goes straight to the browser.
+   *
    * The pending ceremony is aborted on unmount — a WebAuthn request outliving
    * the component would block the next one the page tries to start.
    */
+  const mountedRef = useRef(false);
+  const autofillRef = useRef(false);
+  const armAutofill = useCallback(async () => {
+    if (!mountedRef.current || !autofillRef.current) return;
+    try {
+      await loginWithPasskey({ autofill: true });
+    } catch (err) {
+      // A busy server is not worth a banner for a request nobody asked for.
+      if (!mountedRef.current || isPasskeyBusy(err)) return;
+      const message = passkeyError(err);
+      if (message) { setError(message); setPasskeyErrorText(message); }
+    }
+  }, [loginWithPasskey]);
+
   useEffect(() => {
-    let cancelled = false;
+    mountedRef.current = true;
     setPasskeySupported(browserSupportsWebAuthn());
-    void (async () => {
-      if (!browserSupportsWebAuthn() || !(await browserSupportsWebAuthnAutofill())) return;
-      if (cancelled) return;
-      try {
-        await loginWithPasskey({ autofill: true });
-      } catch (err) {
-        if (cancelled) return;
-        const message = passkeyError(err);
-        if (message) setError(message);
-      }
-    })();
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
+      autofillRef.current = false;
       void cancelPasskeyCeremony();
     };
-  }, [loginWithPasskey]);
+  }, []);
+
+  useEffect(() => {
+    if (passkeyAutofill !== true) { autofillRef.current = false; return; }
+    let current = true;
+    void (async () => {
+      if (!browserSupportsWebAuthn() || !(await browserSupportsWebAuthnAutofill())) return;
+      if (!current || !mountedRef.current) return;
+      autofillRef.current = true;
+      await armAutofill();
+    })();
+    return () => { current = false; };
+  }, [passkeyAutofill, armAutofill]);
+
+  /** The person is about to use the passkey button: fetch its challenge now (reused while fresh). */
+  const warmPasskey = useCallback(() => {
+    if (passkeySupported) void prefetchPasskeySignIn();
+  }, [passkeySupported]);
+
+  /**
+   * An attempt ended without a session: put passkeys back in the dropdown. The
+   * button's next challenge is left to {@link warmPasskey} — after a button
+   * attempt focus returns to the button, which fetches it.
+   */
+  const rearmAutofill = useCallback(() => {
+    if (!mountedRef.current) return;
+    void armAutofill();
+  }, [armAutofill]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -193,7 +284,7 @@ export function useSignInFlow() {
     // Only one WebAuthn ceremony may be in flight per page, and the autofill one
     // started on mount is still waiting — drop it before using a password.
     void cancelPasskeyCeremony();
-    if (!identifier || !password) { setError('Enter your email and password'); return; }
+    if (!identifier || !password) { setError('Enter your email and password'); rearmAutofill(); return; }
     try {
       const result = await login(identifier, password);
       if (result.status === 'mfa_required') {
@@ -221,13 +312,16 @@ export function useSignInFlow() {
       }
 
       // The org's MFA requirement refused the session, not the credentials.
+      // A passkey satisfies it on its own, so offer it again.
       if (code === 'MFA_REQUIRED') {
         setPassword('');
         setMfaPolicyBlocked(formatError(err, 'Your organization requires two-factor authentication.'));
+        rearmAutofill();
         return;
       }
 
       setError(signInError(err, 'Sign in failed'));
+      rearmAutofill();
     }
   };
 
@@ -310,9 +404,9 @@ export function useSignInFlow() {
   const passkey = useMutation({
     fn: () => loginWithPasskey(),
     onError: (err) => {
-      // A dismissed ceremony has no message — nothing to show.
-      const message = passkeyError(err);
-      if (message) setError(message);
+      const message = passkeyButtonError(err);
+      if (message) { setError(message); setPasskeyErrorText(message); }
+      rearmAutofill();
     },
   });
   const passkeyBusy = passkey.pending;
@@ -322,6 +416,11 @@ export function useSignInFlow() {
     // signInWithPasskey replaces the waiting autofill request itself, starting
     // only once that request has ended.
     await passkey.run();
+  };
+
+  /** The waiting state's Cancel: ends the button's request now, silently. */
+  const cancelPasskeySignIn = () => {
+    void cancelPasskeyCeremony({ byUser: true });
   };
 
   // Either signal means the same thing to this card: this identifier signs in
@@ -370,7 +469,9 @@ export function useSignInFlow() {
     mfaPolicyBlocked,
     ...passwordChange,
     discoverSso, ssoDomain, ssoAccount, ssoRequired, ssoOffered, ssoProviderName, ssoBusy, startSso, setBreakGlass,
-    passkeySupported, passkeyBusy, handlePasskeySignIn,
+    passkeySupported, passkeyBusy, handlePasskeySignIn, cancelPasskeySignIn, warmPasskey,
+    // Troubleshooting is offered while the error on show is one a passkey attempt produced.
+    passkeyHelp: error !== null && error === passkeyErrorText,
     providers, oauthBusy, startOAuth,
   };
 }

@@ -457,6 +457,21 @@ export const config = {
     webauthn: {
       ...resolveWebAuthnConfig(process.env, FRONTEND_URL),
       challengeTtlMs: envInt('WEBAUTHN_CHALLENGE_TTL_MS', 120_000), // 2 min
+      /**
+       * Lifetime of the sign-in page's EXPLICIT-button challenge ("Sign in with
+       * a passkey"). Longer than the default because the button is the path to
+       * another device (a QR code, a phone over hybrid transport), which takes
+       * longer than picking a passkey from the autofill dropdown. Sent as the
+       * challenge's `timeout`, and the ceremony store keeps it exactly as long.
+       */
+      loginButtonTtlMs: envInt('WEBAUTHN_LOGIN_BUTTON_TTL_MS', 300_000, { min: 1000 }), // 5 min
+      /**
+       * Runtime kill switch for the sign-in page's conditional-UI (autofill)
+       * request. Served on `GET /config` as `passkeyAutofill`; off, the page arms
+       * no autofill request and the explicit button still works. For a browser
+       * release that breaks conditional UI — turned off without a rebuild.
+       */
+      autofillEnabled: envBool('WEBAUTHN_AUTOFILL_ENABLED', true),
       /** Cap on the in-memory challenge fallback (Redis-less deployments). */
       maxPendingCeremonies: envInt('WEBAUTHN_MAX_PENDING_CEREMONIES', 1000),
       /**

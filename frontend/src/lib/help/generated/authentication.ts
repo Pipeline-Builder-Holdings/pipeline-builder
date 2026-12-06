@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e135d8f83eac31c4876d4e1accaf005e9e119475f94867eef840de89b254dfe8
+// SOURCE-SHA256: 857b6f90f699a55c265241e25ddf65a62e71cf8a3951c4603b41f11fd8a79261
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2346,6 +2346,106 @@ export const authenticationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "user.passkey.register (with details.aaguid and attestationVerified; a policy refusal is the same action with outcome: failure and the reason), user.passkey.rename, user.passkey.remove, user.passkey.clone_suspected and org.authenticator_policy.update (models added / removed); sign-in and step-up carry details.method: 'webauthn', and failures are user.login.failed with the refusal reason the caller is deliberately not told. A passkey counted as aal: 1 by a list increments platform_authenticator_policy_demotions_total."
+        }
+      ]
+    },
+    {
+      "id": "passkey-sign-in-troubleshooting",
+      "title": "Passkey sign-in troubleshooting",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "What to try when signing in with a passkey does not work. The sign-in page offers this help next to every passkey error, so it is written for the person signing in."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Passkeys in the email field's suggestions. On browsers that support it,"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "tap or click the Email or username field and your passkeys are listed with your saved logins — pick yours and you are signed in, with nothing to type. If none appear, your browser may not offer passkeys there, or your organization has turned this off. Use Sign in with a passkey instead."
+        },
+        {
+          "type": "list",
+          "items": [
+            "A passkey on another device (QR code). Choose Sign in with a passkey,"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "then the option to use a phone or tablet (it may be called another device or a different passkey). Scan the QR code with the phone that holds your passkey and confirm there. Both devices need Bluetooth turned on. You have about five minutes before the request times out."
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"This security key needs a PIN set up to sign in.\" Your security key has"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "no PIN, and signing in requires one. Set a PIN in your security key settings (Windows: Settings → Accounts → Sign-in options → Security Key; Chrome on any system: Settings → Privacy and security → Security → Manage security keys; or the key maker's app), then try again."
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"Couldn't open the passkey prompt — tap again.\" The browser refused to"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "show its passkey prompt. This usually happens when something else on the page was still finishing. Tap the button once more."
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"No passkey was used. Try again, or sign in with your password.\" The"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "prompt closed without a passkey. You may have dismissed it, or there was no passkey for this site on the device."
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"Passkey sign-in timed out — try again.\" Nothing answered the prompt in"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "time. Press Sign in with a passkey again. If you meant to use another device, have it ready first."
+        },
+        {
+          "type": "list",
+          "items": [
+            "\"Passkey sign-in is busy — try again shortly.\" Too many sign-ins are in"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "progress at once. Wait a moment and try again."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Cancel under Waiting for your passkey… stops the request. Nothing is"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "wrong, and you can try again."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Sign in with your password. A passkey is never the only way in for an"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "account that has a password. Sign in with your password (and second factor, if you have one). Then open Settings → Security to check your passkeys, or add one on this device."
         }
       ]
     },

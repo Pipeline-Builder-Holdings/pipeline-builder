@@ -43,6 +43,7 @@ The through-line is that a test which *looks* like it covers something must actu
 - [Tests are type-checked](#tests-are-type-checked)
 - [Mock hygiene](#mock-hygiene)
 - [Traps worth knowing](#traps-worth-knowing)
+- [Manual passkey checks on an iPhone](#manual-passkey-checks-on-an-iphone)
 
 ## How it works
 
@@ -353,6 +354,59 @@ Each of these cost someone real debugging time.
 **Mock registration order is load order.** `jest.requireActual` on a local module pulls that module's whole graph *now*. If it validates config at import, register the `config.js` mock **before** the `requireActual`.
 
 **A spy that reads the value it is about to fake.** `jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60 * 1000)` in a `beforeEach` only advances the clock because the *previous* test's spy was still installed when `Date.now()` was read. Under `restoreMocks` it reads the real clock every time and the fake clock freezes. Hold the fake value in a variable and advance it explicitly.
+
+## Manual passkey checks on an iPhone
+
+The automated suites drive passkeys through Chromium's virtual authenticator
+(`frontend/e2e/passkey-signin.spec.ts`). That authenticator is not Safari, and
+iOS Safari is where the sign-in page's passkey failures have come from. Run
+these checks by hand on an iPhone in Safari before shipping a change to
+`frontend/src/lib/passkeys.ts`, the sign-in card, or the WebAuthn settings. Use
+a deployment whose Prometheus you can query. Each step lists the
+`client_passkey_ceremonies_total{mode,outcome,browser="safari"}` series that
+should move (query `increase(...[10m])`; the page batches its reports for about
+a second).
+
+1. **Setup.** Sign in with a password, open **Settings → Security**, and add a
+   passkey (iCloud Keychain). Expect `register:started` and
+   `register:succeeded`. Sign out.
+2. **Autofill sign-in.** Load the sign-in page and tap the email field. Your
+   passkey is offered above the keyboard. Pick it and approve with Face ID; you
+   land on the dashboard. Expect `autofill:started` and `autofill:succeeded`.
+3. **Button sign-in.** Sign out and load the sign-in page. Tap **Sign in with a
+   passkey**. The passkey sheet opens at once, with no pause or spinner first.
+   Approve it; you are signed in. Expect `autofill:aborted_superseded`,
+   `button:started` and `button:succeeded`, and no `settle_cap`.
+4. **Dismissing the sheet.** Tap the button and close the sheet. The card says
+   "No passkey was used. Try again, or sign in with your password." with a
+   **Passkey troubleshooting** link that opens the help in place. Tapping the
+   email field offers the passkey again (autofill was re-armed). Expect
+   `button:not_allowed`.
+5. **Cancel.** Tap the button and, while *Waiting for your passkey…* shows,
+   tap **Cancel**. The wait ends with no error and focus returns to the passkey
+   button. Expect `button:cancelled_by_user`.
+6. **Timeout.** Tap the button and leave the sheet open untouched for longer
+   than `WEBAUTHN_LOGIN_BUTTON_TTL_MS` (5 min by default; lower it on a test
+   deployment). The card says "Passkey sign-in timed out — try again." Expect
+   `button:timed_out`.
+7. **Another device (QR).** On a second iPhone or a Mac, tap the button and
+   choose the option to use another device. Scan the QR code with the iPhone
+   that holds the passkey and approve. You are signed in on the first device.
+   Expect `button:succeeded` with that device's `browser` label.
+8. **Security key.** With a USB-C or NFC security key that has no PIN, tap the
+   button and use the key. The card says "This security key needs a PIN set up
+   to sign in." if Safari reports the reason; Safari may instead ask for a PIN
+   itself or say "No passkey was used". Set a PIN and try again; you are signed
+   in. Expect `button:not_allowed` or `button:error` for the first attempt and
+   `button:succeeded` for the second.
+9. **Back and forward.** Load the sign-in page, go to another site, wait more
+   than 90 seconds, then come back with the back button. Tap the button: the
+   sheet opens at once (the stale pre-fetched challenge was replaced when the
+   page came back). Expect `button:succeeded`, and no `timed_out` or `error`.
+10. **Nothing failing.** Afterwards,
+    `sum by (mode, outcome) (increase(client_passkey_ceremonies_total{browser="safari"}[1h]))`
+    shows no `not_allowed_fast` and no `settle_cap` except where a step above
+    caused them, and `PasskeySignInsFailing` is not firing.
 
 ## Related
 

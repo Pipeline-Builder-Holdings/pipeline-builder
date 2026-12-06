@@ -143,6 +143,8 @@ export function authApi(core: ApiCore) {
         tierPresets: Record<string, { plugins: number; pipelines: number; apiCalls: number; automationCalls: number; aiCalls: number }>;
         /** CLI package name + docs link (CLI_NPM_PACKAGE / CLI_NPM_URL; the server derives the url). */
         cli: { npmPackage: string; npmUrl: string };
+        /** Whether the sign-in page arms its passkey autofill request (WEBAUTHN_AUTOFILL_ENABLED). */
+        passkeyAutofill: boolean;
       }>>('/api/config');
     },
 
@@ -834,11 +836,13 @@ export function authApi(core: ApiCore) {
     },
 
     /** POST /auth/webauthn/login/options — a sign-in challenge (public). Names
-     *  no user: the browser picks whichever discoverable credential it holds. */
-    getPasskeyLoginOptions: async () => {
+     *  no user: the browser picks whichever discoverable credential it holds.
+     *  `mode` is which request it is for — the sign-in page's autofill one, or
+     *  its explicit button, whose challenge lives longer (another device). */
+    getPasskeyLoginOptions: async (mode: 'autofill' | 'button') => {
       return core.request<ApiResponse<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }>>(
         '/api/auth/webauthn/login/options',
-        { method: 'POST', body: JSON.stringify({}) },
+        { method: 'POST', body: JSON.stringify({ mode }) },
       );
     },
 

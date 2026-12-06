@@ -15,8 +15,10 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { AccountRecoveryCodes, RecoveryCodes } from '@/components/settings/RecoveryCodes';
+import { useAbortPasskeyOnLeave } from '@/hooks/useAbortPasskeyOnLeave';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
+import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { invalidate } from '@/lib/api-cache';
 import { beginPasskeyRegistration, browserSupportsWebAuthn, finishPasskeyRegistration, type PendingPasskeyRegistration } from '@/lib/passkeys';
@@ -121,17 +123,18 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
   };
 
   /** The browser ceremony, run from the "Create passkey" click itself. */
-  const createPasskey = async () => {
-    if (!readyAdd) return;
-    setAdding(true);
-    try {
-      const { recoveryCodes } = await finishPasskeyRegistration(readyAdd.pending, readyAdd.name);
+  const create = useMutation({
+    fn: (ready: { name: string; pending: PendingPasskeyRegistration }) => finishPasskeyRegistration(ready.pending, ready.name),
+    onSuccess: ({ recoveryCodes }) => {
       setName('');
       setReadyAdd(null);
       if (recoveryCodes?.length) setFreshCodes(recoveryCodes);
       toast.success('Passkey added');
       void reloadAll();
-    } catch (err) {
+    },
+    onError: (err) => {
+      // The panel was navigated away from mid-prompt and aborted it: nothing to tell anyone.
+      if (abortedOnLeave.current) return;
       // Here a NotAllowedError is not a silent cancel: it is also what a browser
       // answers when it would not start the ceremony at all, so say so and
       // leave the button to try again.
@@ -142,9 +145,14 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
       if (message) toast.error(message);
       // A duplicate authenticator will not succeed on retry.
       if (errName === 'InvalidStateError') setReadyAdd(null);
-    } finally {
-      setAdding(false);
-    }
+    },
+  });
+  // The browser's create prompt is not tied to this panel: unmounted or
+  // navigated away from mid-prompt, abort it rather than leave it blocking the
+  // page's next WebAuthn request.
+  const abortedOnLeave = useAbortPasskeyOnLeave(create.pending);
+  const createPasskey = async () => {
+    if (readyAdd) await create.run(readyAdd);
   };
 
   const executeRename = async (passkey: Passkey) => {
@@ -273,7 +281,7 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. MacBook Touch ID"
             maxLength={64}
-            disabled={adding || readOnly}
+            disabled={adding || create.pending || readOnly}
           />
         </FormField>
         <Button onClick={handleAdd} loading={(adding && !readyAdd) || !!pendingAdd} disabled={!!readyAdd} readOnly={readOnly}>Add passkey</Button>
@@ -285,8 +293,8 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
             Confirmed. Press <strong>Create passkey</strong> and your browser will ask for the device —
             a fingerprint, face or screen lock — for “{readyAdd.name}”.
           </span>
-          <Button onClick={() => void createPasskey()} loading={adding}>Create passkey</Button>
-          <Button variant="ghost" onClick={() => setReadyAdd(null)} disabled={adding}>Cancel</Button>
+          <Button onClick={() => void createPasskey()} loading={create.pending}>Create passkey</Button>
+          <Button variant="ghost" onClick={() => setReadyAdd(null)} disabled={create.pending}>Cancel</Button>
         </div>
       )}
 

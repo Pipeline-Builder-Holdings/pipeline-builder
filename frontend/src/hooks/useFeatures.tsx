@@ -54,6 +54,14 @@ interface FeaturesContextType {
    *  serves every deployment. */
   cliNpmPackage: string;
   cliNpmUrl: string;
+  /**
+   * Whether the sign-in page may arm its conditional-UI (autofill) passkey
+   * request (`WEBAUTHN_AUTOFILL_ENABLED`, a runtime kill switch from `/config`).
+   * `undefined` until `/config` answers, so the page never arms a request it
+   * is about to be told not to; on when `/config` cannot be read (fail soft),
+   * and outside the provider.
+   */
+  passkeyAutofill: boolean | undefined;
 }
 
 type ServerTierPresets = Record<string, { plugins: number; pipelines: number; apiCalls: number; automationCalls: number; aiCalls: number }>;
@@ -73,6 +81,7 @@ const FeaturesContext = createContext<FeaturesContextType>({
   askUiMode: 'ask-agent',
   cliNpmPackage: DEFAULT_CLI_NPM_PACKAGE,
   cliNpmUrl: DEFAULT_CLI_NPM_URL,
+  passkeyAutofill: true,
 });
 
 /**
@@ -97,6 +106,7 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
   const [askUiMode, setAskUiMode] = useState<AskUiMode>('ask-agent');
   const [cliNpmPackage, setCliNpmPackage] = useState(DEFAULT_CLI_NPM_PACKAGE);
   const [cliNpmUrl, setCliNpmUrl] = useState(DEFAULT_CLI_NPM_URL);
+  const [passkeyAutofill, setPasskeyAutofill] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,16 +130,21 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
           setCliNpmPackage(res.data.cli.npmPackage);
           setCliNpmUrl(res.data.cli.npmUrl);
           setAskUiMode(res.data.askUiMode);
+          setPasskeyAutofill(res.data.passkeyAutofill);
           setIsLoaded(true);
         } else {
           // 200 but `success:false` (no data): still release the loading gate so
           // the page doesn't hang on it forever.
+          setPasskeyAutofill(true);
           setIsLoaded(true);
         }
       }).catch(() => {
         if (cancelled) return;
         // Show a safe default meanwhile, but keep retrying (1s, 2s, 4s … max 30s).
         setServiceFeatures((prev) => (Object.keys(prev).length ? prev : { billing: true, email: false, oauth: false }));
+        // The kill switch fails soft: it exists to turn a broken browser
+        // release off, not to lose autofill while /config is unreachable.
+        setPasskeyAutofill((prev) => prev ?? true);
         setIsLoaded(true);
         const delay = cappedBackoffMs(attempt, 1_000, 30_000);
         attempt += 1;
@@ -188,8 +203,9 @@ export function FeaturesProvider({ children }: { children: ReactNode }) {
       askUiMode,
       cliNpmPackage,
       cliNpmUrl,
+      passkeyAutofill,
     };
-  }, [serviceFeatures, user, isLoaded, billingEnabled, supportAlias, supportAliases, deployTarget, adminConsolesEnabled, tierPresets, askUiMode, cliNpmPackage, cliNpmUrl]);
+  }, [serviceFeatures, user, isLoaded, billingEnabled, supportAlias, supportAliases, deployTarget, adminConsolesEnabled, tierPresets, askUiMode, cliNpmPackage, cliNpmUrl, passkeyAutofill]);
 
   return (
     <FeaturesContext.Provider value={value}>

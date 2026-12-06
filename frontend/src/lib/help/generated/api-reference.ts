@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 2f03d5569d62514b86cfe060b15785a5c407378106de4ab28225802e26a7977a
+// SOURCE-SHA256: d69a62c6b4bb6c7a4fd7a50dc13ca554a5f3fd4d352b23af6b10cebf6038b202
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1973,7 +1973,8 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/webauthn/login/options",
-              "A sign-in challenge for a discoverable credential → { ceremonyId, options }. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load)",
+              "A sign-in challenge for a discoverable credential → { ceremonyId, options }. Body `{ mode: 'autofill' \\",
+              "'button' } (strict): a button challenge lives WEBAUTHN_LOGIN_BUTTON_TTL_MS (5 min), an autofill one WEBAUTHN_CHALLENGE_TTL_MS; options.timeout says which. 503 WEBAUTHN_BUSY` when the pending-ceremony store is full. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load)",
               "— (pre-auth)"
             ],
             [
@@ -7084,7 +7085,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "46 routes, from frontend/src/generated/route-table/ops-center.json."
+          "content": "47 routes, from frontend/src/generated/route-table/ops-center.json."
         },
         {
           "type": "table",
@@ -7303,6 +7304,13 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "/observability/client-vitals",
               "signed in",
+              "—",
+              "—"
+            ],
+            [
+              "POST",
+              "/observability/client-vitals/passkey",
+              "no bearer token",
               "—",
               "—"
             ],

@@ -503,7 +503,7 @@ from `POST /auth/step-up`).
 | `GET` | `/auth/webauthn/credentials` | The caller's passkeys: name, added, last used, synced flag. Never the public key | — (auth) |
 | `PATCH` | `/auth/webauthn/credentials/:id` | Relabel one, `{ name }` (≤ 64 chars) | — (auth), interactive session |
 | `DELETE` | `/auth/webauthn/credentials/:id` | Revoke one. `409 LAST_SIGN_IN_METHOD` when it is the account's only way in (no password, no linked provider, no other passkey) | + step-up, interactive session |
-| `POST` | `/auth/webauthn/login/options` | A **sign-in** challenge for a discoverable credential → `{ ceremonyId, options }`. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load) | — (pre-auth) |
+| `POST` | `/auth/webauthn/login/options` | A **sign-in** challenge for a discoverable credential → `{ ceremonyId, options }`. Body `{ mode: 'autofill' \| 'button' }` (strict): a `button` challenge lives `WEBAUTHN_LOGIN_BUTTON_TTL_MS` (5 min), an `autofill` one `WEBAUTHN_CHALLENGE_TTL_MS`; `options.timeout` says which. `503 WEBAUTHN_BUSY` when the pending-ceremony store is full. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load) | — (pre-auth) |
 | `POST` | `/auth/webauthn/login/verify` | Sign in, `{ ceremonyId, response }` → the same `{ accessToken }` + refresh cookie password login returns. Every failure answers one opaque `401`, except an SSO-enforced account, which gets the same `403 SSO_REQUIRED` password login gives (the assertion already proved who the caller is) | the assertion itself |
 | `GET` | `/auth/totp/status` | Whether the caller has an **authenticator app**: `{ enabled, pending, activatedAt, lastUsedAt, recoveryCodesRemaining, recoveryCodesTotal, recoveryGeneratedAt, lockedUntil }`. Never the secret | — (auth) |
 | `POST` | `/auth/totp/enrol` | Mint a secret → `{ secret, otpauthUri }` (SHA-1 / 6 digits / 30 s — fixed, for authenticator compatibility). The secret is returned **once** and stored encrypted at rest, HKDF-bound to the user. `409` when an enrolment is already active (disable first), `403` when the address is SSO-enforced — the org's IdP owns its factors | + step-up, interactive session |
@@ -1296,7 +1296,7 @@ Every route of the Pipeline, Plugin and Ask Agent services, generated from the r
 
 ### Ops Center Service — every route
 
-46 routes, from `frontend/src/generated/route-table/ops-center.json`.
+47 routes, from `frontend/src/generated/route-table/ops-center.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -1330,6 +1330,7 @@ Every route of the Pipeline, Plugin and Ask Agent services, generated from the r
 | `GET` | `/observability/alerts` | `observability:read` | `apiCalls` | — |
 | `GET` | `/observability/catalog` | `observability:read` | `apiCalls` | — |
 | `POST` | `/observability/client-vitals` | signed in | — | — |
+| `POST` | `/observability/client-vitals/passkey` | no bearer token | — | — |
 | `GET` | `/observability/logs` | `observability:read` | `apiCalls` | — |
 | `GET` | `/observability/logs/context` | `observability:read` | `apiCalls` | — |
 | `GET` | `/observability/logs/export` | `logs:export` | `apiCalls` | — |
