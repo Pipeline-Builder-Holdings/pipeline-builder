@@ -48,7 +48,7 @@ import {
   WEBAUTHN_ERROR_MAP,
 } from '../services/webauthn-errors.js';
 import * as webauthn from '../services/webauthn-service.js';
-import { passkeyRenameSchema, validateBody, webauthnCeremonySchema, webauthnRegisterVerifySchema } from '../utils/validation.js';
+import { passkeyRenameSchema, validateBody, webauthnCeremonySchema, webauthnLoginOptionsSchema, webauthnRegisterVerifySchema } from '../utils/validation.js';
 
 const logger = createLogger('webauthn');
 
@@ -250,9 +250,15 @@ export const stepUpVerifyWebAuthn = withController('Passkey step-up verify', asy
  * PUBLIC and deliberately uninformative: it names no user and reveals nothing
  * about which accounts exist, because the browser's autofill UI requests one on
  * every sign-in page load before anyone has typed anything.
+ *
+ * `mode` says which request it is for: the autofill one, or the explicit
+ * button's, whose challenge lives longer (`WEBAUTHN_LOGIN_BUTTON_TTL_MS`)
+ * because the button is how a person reaches a passkey on another device.
  */
-export const loginOptions = withController('Passkey login options', async (_req, res) => {
-  const { ceremonyId, options } = await webauthn.loginOptions();
+export const loginOptions = withController('Passkey login options', async (req, res) => {
+  const body = validateBody(webauthnLoginOptionsSchema, req.body, res);
+  if (!body) return;
+  const { ceremonyId, options } = await webauthn.loginOptions(body.mode);
   sendSuccess(res, 200, { ceremonyId, options });
 }, WEBAUTHN_ERROR_MAP);
 

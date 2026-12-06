@@ -89,6 +89,7 @@ const CONFIG = {
   serviceFeatures: {}, deployTarget: 'local', adminConsolesEnabled: false,
   supportAlias: 'support@example.test', supportAliases: ['support@example.test', 'billing@example.test'],
   askUiMode: 'ask-agent', cli: { npmPackage: '@pipeline-builder/cli', npmUrl: 'https://www.npmjs.com/package/@pipeline-builder/cli' },
+  passkeyAutofill: true,
 };
 
 /** Fixed reset date, so nothing derived from "now" renders differently per run. */

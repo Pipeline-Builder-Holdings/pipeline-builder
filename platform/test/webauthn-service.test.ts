@@ -122,6 +122,8 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
 const { _resetAllPendingStoresForTests } = await import('../src/helpers/pending-state-store.js');
 const svc = await import('../src/services/webauthn-service.js');
 const E = await import('../src/services/webauthn-errors.js');
+const { config } = await import('../src/config/index.js');
+const { PENDING_STATE_FULL } = await import('../src/helpers/pending-state-errors.js');
 
 const OWNER = new Types.ObjectId();
 const OTHER = new Types.ObjectId();
@@ -310,16 +312,63 @@ describe('counter policy', () => {
   });
 });
 
+describe('passkey sign-in — the two kinds of request', () => {
+  // The explicit button may be answered from ANOTHER device (a QR code, a
+  // phone over hybrid transport), which takes longer than picking a passkey
+  // from the autofill dropdown — so its challenge lives longer, and the
+  // ceremony store keeps it exactly as long.
+  it('a button challenge carries the longer button lifetime; an autofill one the default', async () => {
+    const button = await svc.loginOptions('button');
+    const autofill = await svc.loginOptions('autofill');
+    expect(button.options.timeout).toBe(config.auth.webauthn.loginButtonTtlMs);
+    expect(autofill.options.timeout).toBe(config.auth.webauthn.challengeTtlMs);
+    expect(config.auth.webauthn.loginButtonTtlMs).toBeGreaterThan(config.auth.webauthn.challengeTtlMs);
+  });
+
+  it('the store keeps a button ceremony for its whole lifetime, and an autofill one only for its own', async () => {
+    const c = addCred();
+    users[ownerId].webauthnUserId = 'handle-abc';
+    const start = Date.now();
+    const now = jest.spyOn(Date, 'now');
+    try {
+      const button = await svc.loginOptions('button');
+      const autofill = await svc.loginOptions('autofill');
+      now.mockReturnValue(start + config.auth.webauthn.challengeTtlMs + 1_000);
+      await expect(svc.verifyLogin(autofill.ceremonyId, assertionResponse(c.credentialId, 'handle-abc')))
+        .rejects.toThrow(E.WEBAUTHN_INVALID_CEREMONY);
+      await expect(svc.verifyLogin(button.ceremonyId, assertionResponse(c.credentialId, 'handle-abc')))
+        .resolves.toMatchObject({ userId: ownerId });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('refuses a new ceremony — never evicting a live one — when the in-memory store is full', async () => {
+    const live = [];
+    for (let i = 0; i < config.auth.webauthn.maxPendingCeremonies; i += 1) live.push(await svc.loginOptions('autofill'));
+    await expect(svc.loginOptions('button')).rejects.toThrow(PENDING_STATE_FULL);
+    const c = addCred();
+    users[ownerId].webauthnUserId = 'handle-abc';
+    // The oldest is still redeemable.
+    await expect(svc.verifyLogin(live[0]!.ceremonyId, assertionResponse(c.credentialId, 'handle-abc')))
+      .resolves.toMatchObject({ userId: ownerId });
+  });
+
+  it('answers a full store 503 WEBAUTHN_BUSY', () => {
+    expect(E.WEBAUTHN_ERROR_MAP[PENDING_STATE_FULL]).toMatchObject({ status: 503, code: 'WEBAUTHN_BUSY' });
+  });
+});
+
 describe('passkey sign-in', () => {
   it('asks for no specific credential — the browser offers whatever it holds', async () => {
-    const { options } = await svc.loginOptions();
+    const { options } = await svc.loginOptions('autofill');
     expect((options as unknown as { allowCredentials?: unknown }).allowCredentials).toBeUndefined();
   });
 
   it('resolves the user when the authenticator returns the matching user handle', async () => {
     const c = addCred();
     users[ownerId].webauthnUserId = 'handle-abc';
-    const { ceremonyId } = await svc.loginOptions();
+    const { ceremonyId } = await svc.loginOptions('autofill');
     await expect(svc.verifyLogin(ceremonyId, assertionResponse(c.credentialId, 'handle-abc')))
       .resolves.toMatchObject({ userId: ownerId });
   });
@@ -327,7 +376,7 @@ describe('passkey sign-in', () => {
   it('carries the passkey\'s model (AAGUID) out, so the session can apply the org allowlist', async () => {
     const c = addCred({ aaguid: 'CB69481E-8FF7-4039-93EC-0A2729A154A8' });
     users[ownerId].webauthnUserId = 'handle-abc';
-    const { ceremonyId } = await svc.loginOptions();
+    const { ceremonyId } = await svc.loginOptions('autofill');
     await expect(svc.verifyLogin(ceremonyId, assertionResponse(c.credentialId, 'handle-abc')))
       .resolves.toMatchObject({ aaguid: 'cb69481e-8ff7-4039-93ec-0a2729a154a8' });
   });
@@ -335,10 +384,10 @@ describe('passkey sign-in', () => {
   it('refuses a mismatched or missing user handle, without touching the stored counter', async () => {
     const c = addCred({ counter: 3 });
     users[ownerId].webauthnUserId = 'handle-abc';
-    const first = await svc.loginOptions();
+    const first = await svc.loginOptions('autofill');
     await expect(svc.verifyLogin(first.ceremonyId, assertionResponse(c.credentialId, 'handle-xyz')))
       .rejects.toThrow(E.WEBAUTHN_VERIFICATION_FAILED);
-    const second = await svc.loginOptions();
+    const second = await svc.loginOptions('autofill');
     await expect(svc.verifyLogin(second.ceremonyId, assertionResponse(c.credentialId)))
       .rejects.toThrow(E.WEBAUTHN_VERIFICATION_FAILED);
     expect(creds[0].counter).toBe(3);

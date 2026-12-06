@@ -14,7 +14,7 @@ import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals
 let redis: { set: jest.Mock } | null = null;
 jest.unstable_mockModule('../src/utils/redis-client.js', () => ({ getRedisClient: async () => redis }));
 
-const { createPendingStateStore, PENDING_STATE_UNAVAILABLE } = await import('../src/helpers/pending-state-store.js');
+const { createPendingStateStore, PENDING_STATE_UNAVAILABLE, PENDING_STATE_FULL } = await import('../src/helpers/pending-state-store.js');
 
 const store = () => createPendingStateStore<{ n: number }>({ prefix: 't:', ttlMs: 60_000, cleanupIntervalMs: 60_000, maxEntries: 100 });
 
@@ -114,5 +114,53 @@ describe('increment — atomic counter (device-flow poll ceiling)', () => {
     } finally {
       process.env.NODE_ENV = prevEnv;
     }
+  });
+});
+
+/**
+ * A full in-memory fallback (Redis-less deployments). The default EVICTS the
+ * oldest tenth — right for a CSRF `state`, where losing an abandoned flow costs
+ * nothing — but wrong where every entry is a live ceremony someone is in the
+ * middle of (a passkey sign-in) or a replay record (a SAML assertion id), so
+ * those stores opt into REFUSING: `put` throws PENDING_STATE_FULL and
+ * `putIfAbsent` answers "already claimed", while expired entries are always
+ * swept first so a map full of dead entries still accepts.
+ */
+describe('a full in-memory fallback', () => {
+  const small = (whenFull?: 'evict' | 'refuse') => createPendingStateStore<{ n: number }>({
+    prefix: 'f:', ttlMs: 60_000, cleanupIntervalMs: 60_000, maxEntries: 3, ...(whenFull ? { whenFull } : {}),
+  });
+
+  it('evicts the oldest by default', async () => {
+    const s = small();
+    for (let i = 0; i < 4; i += 1) await s.put(`k${i}`, { n: i });
+    await expect(s.peek('k0')).resolves.toBeNull();
+    await expect(s.peek('k3')).resolves.toEqual({ n: 3 });
+    s._stopSweepForTests();
+  });
+
+  it('with whenFull: refuse, keeps every live entry and refuses the new one', async () => {
+    const s = small('refuse');
+    for (let i = 0; i < 3; i += 1) await s.put(`k${i}`, { n: i });
+    await expect(s.put('k3', { n: 3 })).rejects.toThrow(PENDING_STATE_FULL);
+    await expect(s.putIfAbsent('k4', { n: 4 })).resolves.toBe(false);
+    for (let i = 0; i < 3; i += 1) await expect(s.peek(`k${i}`)).resolves.toEqual({ n: i });
+    s._stopSweepForTests();
+  });
+
+  it('with whenFull: refuse, sweeps expired entries before deciding it is full', async () => {
+    const s = small('refuse');
+    for (let i = 0; i < 3; i += 1) await s.put(`k${i}`, { n: i }, 1);
+    await new Promise((r) => setTimeout(r, 5));
+    await expect(s.put('fresh', { n: 9 })).resolves.toBeUndefined();
+    await expect(s.peek('fresh')).resolves.toEqual({ n: 9 });
+    s._stopSweepForTests();
+  });
+
+  it('overwriting an existing key is not a new entry, even when full', async () => {
+    const s = small('refuse');
+    for (let i = 0; i < 3; i += 1) await s.put(`k${i}`, { n: i });
+    await expect(s.put('k1', { n: 10 })).resolves.toBeUndefined();
+    s._stopSweepForTests();
   });
 });

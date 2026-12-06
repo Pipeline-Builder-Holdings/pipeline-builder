@@ -28,9 +28,11 @@ jest.mock('@/lib/api', () => ({
 }));
 
 const stepUpWithPasskey = jest.fn<AnyFn>();
+const cancelPasskeyCeremony = jest.fn<AnyFn>(async () => undefined);
 jest.mock('@/lib/passkeys', () => ({
   __esModule: true,
   stepUpWithPasskey: (...a: unknown[]) => stepUpWithPasskey(...a),
+  cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
 }));
 
 const runProviderReauth = jest.fn<AnyFn>();
@@ -39,6 +41,7 @@ jest.mock('@/lib/step-up-reauth', () => ({
   runProviderReauth: (...a: unknown[]) => runProviderReauth(...a),
 }));
 
+import Router from 'next/router';
 import { StepUpDialog } from '../src/components/admin/StepUpDialog';
 
 const factors = (over: Record<string, unknown> = {}) => ({
@@ -125,5 +128,55 @@ describe('StepUpModal — the passkey path', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^confirm$/i })); });
     await waitFor(() => expect(onConfirmed).toHaveBeenCalledWith('pw-token'));
     expect(stepUpWithPasskey).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * A passkey prompt outliving the dialog that asked for it would leave the page
+ * with a WebAuthn request nobody is waiting for — and block the next one. So
+ * closing the dialog, unmounting it, or navigating away aborts a pending
+ * passkey confirmation; with none pending, nothing is touched.
+ */
+describe('StepUpModal — a pending passkey prompt does not outlive the dialog', () => {
+  const startPasskey = async (onClose = jest.fn<AnyFn>()) => {
+    getProfile.mockResolvedValue({ data: { user: { authFactors: factors({ passkeyCount: 1 }) } } });
+    stepUpWithPasskey.mockImplementation(() => new Promise(() => undefined));
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<StepUpDialog action="Delete the org" onConfirmed={jest.fn<AnyFn>()} onClose={onClose} />);
+    });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    return view;
+  };
+
+  it('closing the dialog aborts it, as the person\'s own cancel', async () => {
+    const onClose = jest.fn<AnyFn>();
+    await startPasskey(onClose);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^cancel$/i })); });
+    expect(cancelPasskeyCeremony).toHaveBeenCalledWith({ byUser: true });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('unmounting aborts it', async () => {
+    const view = await startPasskey();
+    view.unmount();
+    expect(cancelPasskeyCeremony).toHaveBeenCalled();
+  });
+
+  it('navigating away aborts it', async () => {
+    await startPasskey();
+    act(() => { Router.events.emit('routeChangeStart', '/elsewhere', { shallow: false }); });
+    expect(cancelPasskeyCeremony).toHaveBeenCalled();
+  });
+
+  it('touches nothing when no passkey prompt is pending', async () => {
+    getProfile.mockResolvedValue({ data: { user: { authFactors: factors({ hasPassword: true, passkeyCount: 1 }) } } });
+    let view!: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<StepUpDialog action="Delete the org" onConfirmed={jest.fn<AnyFn>()} onClose={jest.fn<AnyFn>()} />);
+    });
+    act(() => { Router.events.emit('routeChangeStart', '/elsewhere', { shallow: false }); });
+    view.unmount();
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
   });
 });

@@ -50,6 +50,9 @@ jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
   adminConsolesEnabled: true,
   kms: { keyArn: 'arn:aws:kms:us-east-1:123:key/abc' },
   cli: { npmPackage: '@acme/pb-cli', npmUrl: 'https://registry.acme.test/pb-cli' },
+  // The passkey autofill kill switch, turned OFF here so the test proves the
+  // value travels from config rather than defaulting.
+  auth: { webauthn: { autofillEnabled: false, rpID: 'secret-rp-detail.example' } },
 }));
 
 const { default: configRouter } = await import('../src/routes/config.js');
@@ -104,6 +107,15 @@ describe('GET /config', () => {
     // build-time inlines — the step's install command and npm link come from here.
     expect(invoke().body.data.cli)
       .toEqual({ npmPackage: '@acme/pb-cli', npmUrl: 'https://registry.acme.test/pb-cli' });
+  });
+
+  // WEBAUTHN_AUTOFILL_ENABLED: the sign-in page arms its conditional-UI
+  // (autofill) passkey request only when this is true. Runtime, so an operator
+  // can turn it off for a broken browser release without a rebuild.
+  it('reports whether the sign-in page may arm passkey autofill — and nothing else of the WebAuthn config', () => {
+    const data = invoke().body.data;
+    expect(data.passkeyAutofill).toBe(false);
+    expect(JSON.stringify(data)).not.toContain('secret-rp-detail');
   });
 
   it('leaks no secret configuration', () => {

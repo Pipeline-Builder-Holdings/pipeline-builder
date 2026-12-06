@@ -14,7 +14,8 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError, providerLabel } from '@/lib/constants';
 import { PASSKEY_ENROLMENT_HREF } from '@/lib/security-links';
-import { stepUpWithPasskey } from '@/lib/passkeys';
+import { cancelPasskeyCeremony, stepUpWithPasskey } from '@/lib/passkeys';
+import { useAbortPasskeyOnLeave } from '@/hooks/useAbortPasskeyOnLeave';
 import { runProviderReauth } from '@/lib/step-up-reauth';
 import { webauthnErrorMessage } from '@/lib/webauthn';
 import type { AuthFactors, ReauthProvider } from '@/types';
@@ -165,10 +166,14 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
   const passkeyConfirm = useMutation({
     fn: async () => { await finish(await stepUpWithPasskey()); },
     // A dismissed browser prompt is a cancel, not a failure — say nothing.
-    formatError: (err) => webauthnErrorMessage(err, 'Could not confirm with that passkey') ?? '',
+    formatError: (err) => webauthnErrorMessage(err, 'Could not confirm with that passkey', 'authenticate') ?? '',
     onError: (_err, message) => setError(message || null),
   });
   const { run: runPasskeyConfirm, pending: passkeyPending } = passkeyConfirm;
+  // The browser's passkey sheet is not tied to this dialog: unmounted or
+  // navigated away from mid-prompt, abort it rather than leave it blocking the
+  // page's next WebAuthn request.
+  useAbortPasskeyOnLeave(passkeyPending);
   const handlePasskey = useCallback(async () => {
     setError(null);
     await runPasskeyConfirm();
@@ -210,8 +215,10 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
 
   const handleClose = useCallback(() => {
     abortRef.current?.abort();
+    // Closing the dialog is the person's own cancel of a pending passkey prompt.
+    if (passkeyPending) void cancelPasskeyCeremony({ byUser: true });
     onClose();
-  }, [onClose]);
+  }, [onClose, passkeyPending]);
 
   const inFlight = submitting || pendingProvider !== null || passkeyPending || totpPending;
   // Disables every confirm control while the caller's own input is incomplete.

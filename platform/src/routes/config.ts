@@ -86,6 +86,11 @@ router.get('/', (_req, res) => {
     // onboarding step's install command and link follow a republished or
     // white-labelled CLI instead of hardcoding the public npm one.
     cli: config.cli,
+    // Whether the sign-in page arms its conditional-UI (autofill) passkey
+    // request (WEBAUTHN_AUTOFILL_ENABLED). A runtime kill switch for a browser
+    // release that breaks conditional UI; the explicit passkey button works
+    // either way.
+    passkeyAutofill: config.auth.webauthn.autofillEnabled,
   });
 });
 

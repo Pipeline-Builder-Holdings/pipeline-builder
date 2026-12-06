@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e5ae5086de81e794551f3c79d0d1e600829d7ff9faf11947b545a3b0ea9c5fc4
+// SOURCE-SHA256: b3c4ac9b45c1e0767f836b4ad7dbacfb28cd58e5dedf6346e791506c34da7482
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1003,7 +1003,31 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "note",
-          "content": "The RP ID is permanent. Every passkey is bound to the value in force when it was registered. Changing WEBAUTHN_RP_ID — or the hostname in PLATFORM_FRONTEND_URL — orphans every credential already enrolled: there is no migration, and affected users must enrol again. Platform refuses to boot when the RP ID is an IP address, when an origin is not the RP ID or a subdomain of it, or when an origin is plain http (http://localhost excepted)."
+          "content": "The RP ID is permanent. Every passkey is bound to the value in force when it was registered. Changing WEBAUTHN_RP_ID — or the hostname in PLATFORM_FRONTEND_URL — orphans every credential already enrolled: there is no migration, and affected users must enrol again. Platform refuses to boot when the RP ID is an IP address, when an origin is not the RP ID or a subdomain of it, or when an origin is plain http (http://localhost excepted). It also logs a warning at boot when WEBAUTHN_ORIGINS leaves out the origin of PLATFORM_FRONTEND_URL — every origin can sit under the RP ID and still miss the one the app is served from, which fails every passkey sign-in at verify."
+        },
+        {
+          "type": "text",
+          "content": "Apex and www. hosts. A passkey ceremony is accepted only from an origin in WEBAUTHN_ORIGINS, and https://example.com and https://www.example.com are different origins. The shipped AWS targets serve exactly one host — DOMAIN: the ACM certificate has no SANs, Route 53 gets one record for DOMAIN, and the ALB (the EKS Ingress host: rule, the ec2 listener) answers only for it — so the derived default is complete and nothing needs setting. If you put a second hostname in front of the same deployment:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Prefer a redirect. Have www.example.com answer with a 301 to"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "https://example.com (a Route 53 alias to an S3 redirect bucket or CloudFront, or an ALB host-header redirect rule) before any page loads. Passkeys are then only ever used on the apex, and only the apex origin is needed."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Serving the app on both requires PLATFORM_FRONTEND_URL on the APEX (so the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "derived RP ID is example.com, which covers www. as a subdomain) and both origins listed: WEBAUTHN_ORIGINS=https://example.com,https://www.example.com. An RP ID of www.example.com cannot cover the apex — the platform refuses to boot with that combination — and choosing the RP ID is permanent, so decide before anyone enrols."
         },
         {
           "type": "table",
@@ -1031,12 +1055,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "WEBAUTHN_CHALLENGE_TTL_MS",
               "120000",
-              "How long a ceremony may take between /options and /verify (2 min). Challenges are single-use and held in the shared Redis"
+              "How long a ceremony may take between /options and /verify (2 min): enrolment, step-up and the sign-in page's autofill request. Challenges are single-use and held in the shared Redis"
+            ],
+            [
+              "WEBAUTHN_LOGIN_BUTTON_TTL_MS",
+              "300000",
+              "Lifetime (ms, at least 1000) of the sign-in page's \"Sign in with a passkey\" challenge (5 min). Longer than WEBAUTHN_CHALLENGE_TTL_MS because the button is how a person uses a passkey on another device (a QR code, a phone), which takes longer. Sent as the challenge's timeout, and the stored ceremony lives exactly as long; the page's own watchdog ends the wait at the same moment plus 2 s"
+            ],
+            [
+              "WEBAUTHN_AUTOFILL_ENABLED",
+              "true",
+              "Whether the sign-in page arms its passkey autofill (conditional UI) request, which puts passkeys in the email field's suggestions. A runtime kill switch, served to the browser on GET /config — set false when a browser release breaks conditional UI; the explicit passkey button keeps working"
             ],
             [
               "WEBAUTHN_MAX_PENDING_CEREMONIES",
               "1000",
-              "Cap on the in-memory ceremony fallback, used only when no Redis is configured"
+              "Cap on the in-memory ceremony fallback, used only when no Redis is configured. When it is full of live ceremonies a new one is refused (503 WEBAUTHN_BUSY, \"Passkey sign-in is busy — try again shortly\") rather than evicting one someone is completing"
             ],
             [
               "FIDO_MDS_BLOB_PATH",
@@ -6087,12 +6121,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "CLIENT_VITALS_LIMITER_IP_MAX",
               "300",
-              "Browser-telemetry posts allowed per source IP per window — a cap one host cannot reset by signing in as other accounts"
+              "Browser-telemetry posts allowed per source IP per window — a cap one host cannot reset by signing in as other accounts. Anonymous passkey-outcome posts spend it too"
+            ],
+            [
+              "CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX",
+              "30",
+              "Passkey-outcome posts (POST /observability/client-vitals/passkey, anonymous — a failed sign-in has no session) allowed per source IP per window, on top of CLIENT_VITALS_LIMITER_IP_MAX. A sign-in page posts about once per attempt"
             ],
             [
               "CLIENT_VITALS_LIMITER_WINDOW_MS",
               "60000",
-              "Rate-limit window (ms, at least 1000) shared by both browser-telemetry buckets"
+              "Rate-limit window (ms, at least 1000) shared by the browser-telemetry buckets"
             ],
             [
               "ALERT_EMAIL_STATUS_TTL_MS",

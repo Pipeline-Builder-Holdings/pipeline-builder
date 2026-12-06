@@ -11,6 +11,7 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 
 import { config } from './config/index.js';
+import { webauthnOriginWarnings } from './config/webauthn-validate.js';
 import { notFoundHandler, errorHandler } from './middleware/index.js';
 import { generalLimiter, scimLimiter } from './middleware/limiters.js';
 import { peekJwtClaims } from './middleware/rate-limit-keys.js';
@@ -31,6 +32,9 @@ resolveRedisConnection();
 assertRedisConfiguredForProduction();
 // Same fail-at-boot rule for JWT issuer/audience pinning (production only).
 assertJwtIssuerAudienceConfigured();
+// WebAuthn origins that pass the RP rules (config/index.ts refuses those at
+// load) but leave out the app's own origin: passkeys would fail at verify.
+for (const warning of webauthnOriginWarnings(config.auth.webauthn, config.app.frontendUrl)) logger.warn(warning);
 
 // NOTE: OpenTelemetry is initialized by the `otel-bootstrap.js` preload
 // (`node -r ./otel-bootstrap.js index.js` — see Dockerfile / start script),

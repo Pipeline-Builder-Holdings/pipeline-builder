@@ -186,6 +186,9 @@ const assertionIdCache = createPendingStateStore<number>({
   ttlMs: config.oauth.samlAssertionReplayTtlMs,
   cleanupIntervalMs: config.oauth.cleanupIntervalMs,
   maxEntries: config.oauth.maxPendingStates,
+  // A replay record: evicting a live one would let that id be used twice, so a
+  // full in-memory fallback refuses (putIfAbsent answers "already claimed").
+  whenFull: 'refuse',
 });
 
 /**
@@ -217,6 +220,9 @@ const logoutRequestIdCache = createPendingStateStore<number>({
   ttlMs: config.oauth.samlAssertionReplayTtlMs,
   cleanupIntervalMs: config.oauth.cleanupIntervalMs,
   maxEntries: config.oauth.maxPendingStates,
+  // A replay record: evicting a live one would let that id be used twice, so a
+  // full in-memory fallback refuses (putIfAbsent answers "already claimed").
+  whenFull: 'refuse',
 });
 
 // SAML instance

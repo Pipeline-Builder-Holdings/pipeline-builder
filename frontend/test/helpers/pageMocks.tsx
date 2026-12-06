@@ -172,7 +172,9 @@ export function routerModule(read?: () => Partial<PageRouter>) {
     }
     return router;
   };
-  return { __esModule: true, useRouter };
+  // The `Router` singleton (default export): code that must hear navigation
+  // outside a mounted router (useAbortPasskeyOnLeave) subscribes to its events.
+  return { __esModule: true, useRouter, default: { events: routerBase.events } };
 }
 
 /** `next/head` rendering its children in place. */

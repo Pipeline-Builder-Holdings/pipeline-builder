@@ -102,10 +102,16 @@ export const config = {
      * generous for a person and tight for a script. Per USER: one person across
      * all their tabs. Per IP: a cap one host cannot reset by signing in as other
      * accounts. Both share one window.
+     *
+     * `passkeyIpMax` is the ANONYMOUS passkey-outcome path
+     * (`/observability/client-vitals/passkey`): a sign-in page posts once per
+     * attempt, so a person needs a handful; it is the only bucket in front of
+     * an unauthenticated write, so it is the tight one.
      */
     clientVitals: {
       userMax: envInt('CLIENT_VITALS_LIMITER_USER_MAX', 60, { min: 1 }),
       ipMax: envInt('CLIENT_VITALS_LIMITER_IP_MAX', 300, { min: 1 }),
+      passkeyIpMax: envInt('CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX', 30, { min: 1 }),
       windowMs: envInt('CLIENT_VITALS_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
     },
   },

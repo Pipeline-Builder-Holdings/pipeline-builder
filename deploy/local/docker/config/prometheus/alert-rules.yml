@@ -3930,3 +3930,38 @@ groups:
         annotations:
           summary: "Real users wait over 4s for the largest paint on {{ $labels.route }}"
           description: "The 75th-percentile Largest Contentful Paint reported by browsers for {{ $labels.route }} has been above 4s (web.dev's \"poor\" line) for 30 minutes, over at least 20 page loads. Compare frontend_web_vitals TTFB for the same route: a slow TTFB points at the server/API, a fast one at the page's own JS and rendering (check the bundle budget in frontend/bundle-budgets.json)."
+
+      # ---- Passkey sign-ins dying in the browser ----
+      # The sign-in page reports how each passkey request went
+      # (ops-center POST /observability/client-vitals/passkey, anonymous) on
+      # client_passkey_ceremonies_total{mode,outcome,browser}. A request that
+      # fails before any sheet could show (not_allowed_fast), one our own
+      # watchdog had to end (timed_out), or one started on top of a request that
+      # never unwound (settle_cap) never reaches the server — this is the only
+      # place it is visible. Per (mode, browser), so one engine breaking (iOS
+      # Safari) is not diluted by the rest. `>= 20` starts in the window keeps a
+      # handful of attempts from firing it (at 50%, fewer is noise). The server-side ratio (login options
+      # issued vs platform_webauthn_ceremonies_total{type="login",outcome="success"})
+      # cannot carry this: the page fetches options for the autofill request on
+      # every load and for the button whenever it looks about to be used, so
+      # most are never used.
+      #
+      # severity: warning — passkey users fall back to their password; nobody is
+      # locked out, but the passkey path is broken for that browser.
+      - alert: PasskeySignInsFailing
+        expr: |
+          (
+            sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"button|autofill",outcome=~"not_allowed_fast|timed_out|settle_cap"}[30m]))
+            /
+            sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"button|autofill",outcome="started"}[30m]))
+          ) > 0.5
+          and on(mode, browser)
+          sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"button|autofill",outcome="started"}[30m])) >= 20
+        for: 15m
+        labels:
+          severity: warning
+          component: auth
+          tenancy: platform
+        annotations:
+          summary: "Most {{ $labels.mode }} passkey sign-ins on {{ $labels.browser }} are failing in the browser"
+          description: "Over half of the {{ $labels.mode }} passkey sign-in requests started on {{ $labels.browser }} in the last 30 minutes ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or it started before the previous request unwound), over at least 20 attempts. People can still sign in with a password. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"{{ $labels.mode }}\",browser=\"{{ $labels.browser }}\"}[30m])) and see the runbook in docs/deploy-operations.md (Passkey sign-ins failing)."

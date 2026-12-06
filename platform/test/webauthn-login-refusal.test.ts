@@ -16,6 +16,7 @@ process.env.SECRET_ENCRYPTION_KEY ||= '0'.repeat(64);
 process.env.MONGODB_URI ||= 'mongodb://stub:27017/test';
 
 const mockVerifyLogin = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockLoginOptions = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 let mockUser: unknown = null;
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -43,9 +44,10 @@ jest.unstable_mockModule('../src/services/session/access-tokens.js', () => ({
 }));
 jest.unstable_mockModule('../src/services/webauthn-service.js', () => ({
   verifyLogin: (...a: unknown[]) => mockVerifyLogin(...a),
+  loginOptions: (...a: unknown[]) => mockLoginOptions(...a),
 }));
 
-const { loginVerify } = await import('../src/controllers/webauthn.js');
+const { loginOptions, loginVerify } = await import('../src/controllers/webauthn.js');
 const { WEBAUTHN_COUNTER_REGRESSION, WEBAUTHN_VERIFICATION_FAILED } = await import('../src/services/webauthn-errors.js');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -73,5 +75,28 @@ describe('POST /auth/webauthn/login/verify refusals', () => {
 
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.json.mock.calls[0][0]).toMatchObject({ message: 'Invalid credentials', code: 'INVALID_CREDENTIALS' });
+  });
+});
+
+/**
+ * POST /auth/webauthn/login/options takes the KIND of request: the sign-in
+ * page's autofill request or its explicit button (which gets the longer
+ * lifetime, for another device). A closed set, required.
+ */
+describe('POST /auth/webauthn/login/options', () => {
+  it.each(['autofill', 'button'])('mints a challenge for mode %s', async (mode) => {
+    mockLoginOptions.mockResolvedValue({ ceremonyId: 'cer-1', options: { challenge: 'c' } });
+    const res = makeRes();
+    await loginOptions({ body: { mode }, headers: {} } as any, res);
+    expect(mockLoginOptions).toHaveBeenLastCalledWith(mode);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it.each([[{}], [{ mode: 'stepup' }], [{ mode: 'button', extra: 1 }]])('refuses %j with 400 and mints nothing', async (body) => {
+    mockLoginOptions.mockClear();
+    const res = makeRes();
+    await loginOptions({ body, headers: {} } as any, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockLoginOptions).not.toHaveBeenCalled();
   });
 });

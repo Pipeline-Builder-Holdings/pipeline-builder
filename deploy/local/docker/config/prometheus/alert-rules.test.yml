@@ -453,6 +453,87 @@ tests:
         alertname: FrontendWebVitalsPoor
         exp_alerts: []
 
+  # PasskeySignInsFailing: over half of a (mode, browser)'s passkey sign-in
+  # requests die in the browser (refused within a second, ended by the page's
+  # watchdog, or started on top of an unwinding request), over >= 20 starts in
+  # 30m. Case 1: iOS Safari button taps, one a minute, 80% refused at once ->
+  # fires for button/safari after `for: 15m`; Chrome alongside is healthy and
+  # does not dilute it.
+  - interval: 1m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+1x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="not_allowed_fast",browser="safari",service="ops-center"}'
+        values: '0+0.8x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="chrome",service="ops-center"}'
+        values: '0+5x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="succeeded",browser="chrome",service="ops-center"}'
+        values: '0+5x90'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PasskeySignInsFailing
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: PasskeySignInsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: auth, tenancy: platform, mode: button, browser: safari }
+            exp_annotations:
+              summary: "Most button passkey sign-ins on safari are failing in the browser"
+              description: "Over half of the button passkey sign-in requests started on safari in the last 30 minutes ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or it started before the previous request unwound), over at least 20 attempts. People can still sign in with a password. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"button\",browser=\"safari\"}[30m])) and see the runbook in docs/deploy-operations.md (Passkey sign-ins failing)."
+  # Case 2: healthy — most taps sign in, a few people dismiss the sheet
+  # (not_allowed is a person's choice, not counted) -> quiet.
+  - interval: 1m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+1x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="succeeded",browser="safari",service="ops-center"}'
+        values: '0+0.6x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="not_allowed",browser="safari",service="ops-center"}'
+        values: '0+0.3x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="timed_out",browser="safari",service="ops-center"}'
+        values: '0+0.1x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PasskeySignInsFailing
+        exp_alerts: []
+  # Case 3: every autofill request replaced by a password or the button
+  # (aborted_superseded) is the normal sign-in page, not a failure -> quiet.
+  - interval: 1m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="autofill",outcome="started",browser="chrome",service="ops-center"}'
+        values: '0+3x90'
+      - series: 'client_passkey_ceremonies_total{mode="autofill",outcome="aborted_superseded",browser="chrome",service="ops-center"}'
+        values: '0+3x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PasskeySignInsFailing
+        exp_alerts: []
+  # Case 4: all failing, but one attempt every five minutes (6 in 30m) is too
+  # thin to call -> quiet.
+  - interval: 1m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="firefox",service="ops-center"}'
+        values: '0+0.2x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="timed_out",browser="firefox",service="ops-center"}'
+        values: '0+0.2x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PasskeySignInsFailing
+        exp_alerts: []
+  # Case 5: all failing at one attempt every two minutes (15 in 30m) — above
+  # the old floor of 10 but below the 20 that a 50% ratio needs to mean
+  # anything on one (mode, browser) -> quiet.
+  - interval: 1m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+0.5x90'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="not_allowed_fast",browser="safari",service="ops-center"}'
+        values: '0+0.5x90'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PasskeySignInsFailing
+        exp_alerts: []
+
   # PluginQueueStalled: a job added with a priority sits in BullMQ's
   # `prioritized` state, not `waiting`, and still counts toward the backlog —
   # 30 waiting + 30 prioritized is 60 > 50 and fires after 15m ...

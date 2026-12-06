@@ -12,6 +12,10 @@
  *  - {@link addVirtualPasskey}: a Chromium virtual authenticator holding one
  *    resident credential for `localhost`, plus the step-up WebAuthn endpoints
  *    answering with a challenge for it.
+ *  - {@link addSignInPasskey}: the same authenticator for a SIGNED-OUT page —
+ *    a discoverable credential, the sign-in WebAuthn endpoints around it (the
+ *    verify opens a session), conditional UI reported available so the card
+ *    arms autofill, and the passkey-outcome telemetry recorded.
  *  - {@link stubIdleSession}: `POST /api/auth/refresh` modelled as the server's
  *    idle clock, in the page's (faked) time.
  *  - {@link openStepUp} / {@link openIdleWarning}: sign in and bring the dialog
@@ -62,18 +66,20 @@ const b64 = (buf: Buffer) => buf.toString('base64');
 const b64url = (buf: Buffer) => buf.toString('base64url');
 
 /**
- * Give the browser a passkey for `localhost` (a CDP virtual authenticator that
- * answers without a prompt) and stub the step-up WebAuthn ceremony around it.
- * The verify endpoint mints {@link STEP_UP_TOKEN} — the stub does not check
- * the assertion's signature (the platform does); a spec asserts its shape.
+ * A CDP virtual authenticator holding one resident (discoverable) credential
+ * for `localhost`, owned by {@link OWNER}. `presence: 'manual'` leaves every
+ * request waiting for a touch that never comes — a sheet nobody answers.
  */
-export async function addVirtualPasskey(page: Page, api: Backend): Promise<{ credentialId: string }> {
+async function virtualAuthenticator(
+  page: Page,
+  presence: 'automatic' | 'manual' = 'automatic',
+): Promise<{ credentialId: Buffer; setPresence: (presence: 'automatic' | 'manual') => Promise<void> }> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: {
       protocol: 'ctap2', transport: 'internal', hasResidentKey: true,
-      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: presence === 'automatic',
     },
   });
   const credentialId = randomBytes(16);
@@ -89,6 +95,20 @@ export async function addVirtualPasskey(page: Page, api: Backend): Promise<{ cre
       signCount: 0,
     },
   });
+  const setPresence = async (next: 'automatic' | 'manual') => {
+    await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled: next === 'automatic' });
+  };
+  return { credentialId, setPresence };
+}
+
+/**
+ * Give the browser a passkey for `localhost` (a CDP virtual authenticator that
+ * answers without a prompt) and stub the step-up WebAuthn ceremony around it.
+ * The verify endpoint mints {@link STEP_UP_TOKEN} — the stub does not check
+ * the assertion's signature (the platform does); a spec asserts its shape.
+ */
+export async function addVirtualPasskey(page: Page, api: Backend): Promise<{ credentialId: string }> {
+  const { credentialId } = await virtualAuthenticator(page);
   api.on('POST /api/auth/step-up/webauthn/options', ok({
     ceremonyId: 'cer-1',
     options: {
@@ -101,6 +121,57 @@ export async function addVirtualPasskey(page: Page, api: Backend): Promise<{ cre
   }));
   api.on('POST /api/auth/step-up/webauthn/verify', ok({ ok: true, stepUpToken: STEP_UP_TOKEN, expiresAt: Date.now() + 60_000, method: 'webauthn' }));
   return { credentialId: b64url(credentialId) };
+}
+
+/** The passkey-outcome samples the page reported, flattened (`mode:outcome`). */
+export function passkeyOutcomes(api: Backend): string[] {
+  return api.calls('POST /api/observability/client-vitals/passkey')
+    .flatMap((c) => (c.json as { samples: Array<{ mode: string; outcome: string }> }).samples)
+    .map((s) => `${s.mode}:${s.outcome}`);
+}
+
+/**
+ * A signed-out page whose browser holds a sign-in passkey: a discoverable
+ * credential (the options carry no `allowCredentials`, as the platform's do),
+ * conditional UI reported AVAILABLE so the card arms its autofill request, and
+ * the sign-in endpoints stubbed — each options answer is a new ceremony
+ * (`cer-login-1`, `cer-login-2`, …) delayed by `optionsDelayMs`, and the
+ * verify opens the session. Call before `page.goto`.
+ *
+ * The authenticator starts with MANUAL presence: with automatic presence a
+ * virtual authenticator answers the conditional (autofill) request on its own
+ * the moment it is armed, as though the person had picked the passkey from the
+ * dropdown. `setPresence('automatic')` before tapping the button makes the
+ * button's request answer — the waiting autofill request is aborted by the tap.
+ */
+export async function addSignInPasskey(
+  page: Page,
+  api: Backend,
+  opts: { optionsDelayMs?: number } = {},
+): Promise<{ credentialId: string; setPresence: (presence: 'automatic' | 'manual') => Promise<void> }> {
+  const { credentialId, setPresence } = await virtualAuthenticator(page, 'manual');
+  // Runs after stubBackend's init script, which reports conditional UI absent.
+  await page.addInitScript(() => {
+    try {
+      Object.defineProperty(PublicKeyCredential, 'isConditionalMediationAvailable', { value: async () => true, configurable: true });
+    } catch { /* no WebAuthn */ }
+  });
+  let issued = 0;
+  api.on('POST /api/auth/webauthn/login/options', async () => {
+    issued += 1;
+    const ceremonyId = `cer-login-${issued}`;
+    if (opts.optionsDelayMs) await new Promise((r) => setTimeout(r, opts.optionsDelayMs));
+    return ok({
+      ceremonyId,
+      options: { challenge: b64url(randomBytes(32)), rpId: 'localhost', timeout: 120_000, userVerification: 'preferred' },
+    });
+  });
+  api.on('POST /api/auth/webauthn/login/verify', () => {
+    api.signIn();
+    return ok({ accessToken: fakeJwt(), expiresIn: 3600 });
+  });
+  api.on('POST /api/observability/client-vitals/passkey', { status: 204 });
+  return { credentialId: b64url(credentialId), setPresence };
 }
 
 /** The platform's words for a wrong code (`TOTP_ERROR_MAP[TOTP_INVALID_CODE]`). */

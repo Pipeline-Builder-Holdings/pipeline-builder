@@ -1524,6 +1524,45 @@ by a list increments `platform_authenticator_policy_demotions_total`.
 
 ---
 
+## Passkey sign-in troubleshooting
+
+What to try when signing in with a passkey does not work. The sign-in page
+offers this help next to every passkey error, so it is written for the person
+signing in.
+
+- **Passkeys in the email field's suggestions.** On browsers that support it,
+  tap or click the **Email or username** field and your passkeys are listed
+  with your saved logins — pick yours and you are signed in, with nothing to
+  type. If none appear, your browser may not offer passkeys there, or your
+  organization has turned this off. Use **Sign in with a passkey** instead.
+- **A passkey on another device (QR code).** Choose **Sign in with a passkey**,
+  then the option to use a phone or tablet (it may be called *another device*
+  or *a different passkey*). Scan the QR code with the phone that holds your
+  passkey and confirm there. Both devices need Bluetooth turned on. You have
+  about five minutes before the request times out.
+- **"This security key needs a PIN set up to sign in."** Your security key has
+  no PIN, and signing in requires one. Set a PIN in your security key settings
+  (Windows: *Settings → Accounts → Sign-in options → Security Key*; Chrome on
+  any system: *Settings → Privacy and security → Security → Manage security
+  keys*; or the key maker's app), then try again.
+- **"Couldn't open the passkey prompt — tap again."** The browser refused to
+  show its passkey prompt. This usually happens when something else on the
+  page was still finishing. Tap the button once more.
+- **"No passkey was used. Try again, or sign in with your password."** The
+  prompt closed without a passkey. You may have dismissed it, or there was no
+  passkey for this site on the device.
+- **"Passkey sign-in timed out — try again."** Nothing answered the prompt in
+  time. Press **Sign in with a passkey** again. If you meant to use another
+  device, have it ready first.
+- **"Passkey sign-in is busy — try again shortly."** Too many sign-ins are in
+  progress at once. Wait a moment and try again.
+- **Cancel** under *Waiting for your passkey…* stops the request. Nothing is
+  wrong, and you can try again.
+- **Sign in with your password.** A passkey is never the only way in for an
+  account that has a password. Sign in with your password (and second factor,
+  if you have one). Then open **Settings → Security** to check your passkeys,
+  or add one on this device.
+
 ## Authenticator app (TOTP)
 
 A 6-digit code from an app on the person's phone (Google Authenticator,

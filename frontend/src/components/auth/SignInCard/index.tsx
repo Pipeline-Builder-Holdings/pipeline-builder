@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { KeyRound, LogIn, ShieldAlert } from 'lucide-react';
 import { Card } from '@/components/ui/Card';
@@ -13,6 +14,7 @@ import { LostFactorHelp } from './LostFactorHelp';
 import { MfaStep } from './MfaStep';
 import { PasswordChangeStep } from './PasswordChangeStep';
 import { PasswordStep } from './PasswordStep';
+import { PasskeyTroubleshooting } from './PasskeyTroubleshooting';
 import { useSignInFlow } from './useSignInFlow';
 
 /** The landing page's sign-in card: one step at a time, driven by {@link useSignInFlow}. */
@@ -20,8 +22,48 @@ export function SignInCard() {
   const flow = useSignInFlow();
   const {
     pwChange, mfaChallengeId, sessionExpired, signInReason, signInReasonMinutes, error, mfaPolicyBlocked, ssoRequired,
-    passkeySupported, providers, handlePasskeySignIn, isSubmitting, passkeyBusy, oauthBusy, startOAuth,
+    passkeySupported, providers, handlePasskeySignIn, cancelPasskeySignIn, warmPasskey, passkeyHelp, isSubmitting, passkeyBusy, oauthBusy, startOAuth,
   } = flow;
+
+  // The passkey button and its waiting state swap places, so focus follows:
+  // onto Cancel when the wait starts (the button the person pressed is gone),
+  // back onto the passkey button when it ends without signing in.
+  const passkeyButtonRef = useRef<HTMLButtonElement>(null);
+  const passkeyCancelRef = useRef<HTMLButtonElement>(null);
+  const wasWaiting = useRef(false);
+  useEffect(() => {
+    if (passkeyBusy) passkeyCancelRef.current?.focus();
+    else if (wasWaiting.current) passkeyButtonRef.current?.focus();
+    wasWaiting.current = passkeyBusy;
+  }, [passkeyBusy]);
+
+  // Fetch the button's challenge ahead of a tap only when one looks likely: the
+  // button is on screen once the page has gone idle (the hover/focus/press
+  // handlers below cover the rest). Once is enough — the flow refetches after
+  // each attempt. No IntersectionObserver, no guess.
+  useEffect(() => {
+    const el = passkeyButtonRef.current;
+    if (!passkeySupported || !el || typeof window.IntersectionObserver === 'undefined') return;
+    let observer: IntersectionObserver | null = null;
+    const watch = () => {
+      observer = new window.IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        observer?.disconnect();
+        warmPasskey();
+      });
+      observer.observe(el);
+    };
+    let cancelIdle: () => void;
+    if (typeof window.requestIdleCallback === 'function' && typeof window.cancelIdleCallback === 'function') {
+      const { cancelIdleCallback } = window;
+      const id = window.requestIdleCallback(watch);
+      cancelIdle = () => cancelIdleCallback(id);
+    } else {
+      const id = window.setTimeout(watch, 1_000);
+      cancelIdle = () => window.clearTimeout(id);
+    }
+    return () => { cancelIdle(); observer?.disconnect(); };
+  }, [passkeySupported, warmPasskey]);
 
   return (
     <Card className="p-5">
@@ -38,6 +80,7 @@ export function SignInCard() {
         </div>
       )}
       <ErrorAlert message={error} className="mb-3" />
+      {passkeyHelp && <PasskeyTroubleshooting />}
 
       {/* The org's MFA deadline has passed and this account has no factor to
           meet it, so there is nothing to sign in with. Say who can unblock
@@ -90,20 +133,33 @@ export function SignInCard() {
             {/* Explicit passkey sign-in. Shown even where autofill works — the
                 dropdown is easy to miss, and one visible button is better than
                 an invisible affordance. */}
-            {passkeySupported && (
+            {passkeySupported && (passkeyBusy ? (
+              // The browser's own sheet is not ours to show or dismiss, so the
+              // wait is stated here, with a way out that does not depend on it.
+              <div className="flex items-center gap-2 rounded-md border border-[var(--pb-border)] px-3 py-2">
+                <p role="status" aria-live="polite" className="flex-1 flex items-center text-sm">
+                  <LoadingSpinner size="sm" className="mr-2" label={null} /> Waiting for your passkey…
+                </p>
+                <Button ref={passkeyCancelRef} type="button" variant="ghost" size="sm" onClick={cancelPasskeySignIn}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
               <Button
+                ref={passkeyButtonRef}
                 type="button"
                 variant="secondary"
                 fullWidth
                 onClick={handlePasskeySignIn}
-                disabled={isSubmitting || passkeyBusy || oauthBusy !== null}
+                onPointerEnter={warmPasskey}
+                onFocus={warmPasskey}
+                onPointerDown={warmPasskey}
+                disabled={isSubmitting || oauthBusy !== null}
                 className="text-sm"
               >
-                {passkeyBusy
-                  ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Waiting for your passkey…</>
-                  : <><KeyRound className="w-4 h-4 mr-1.5" /> Sign in with a passkey</>}
+                <KeyRound className="w-4 h-4 mr-1.5" /> Sign in with a passkey
               </Button>
-            )}
+            ))}
             {providers.map((p) => (
               <Button
                 key={p}

@@ -3440,6 +3440,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   'platform POST /auth/sso/:orgId/saml/slo': { category: 'external-callback', why: 'IdP-initiated single logout: an IdP form POST to the backend. The dashboard-initiated leg is POST /auth/sso/logout, which api.logout() fires.' },
   'ops-center POST /observability/alert-webhook': { category: 'external-callback', why: 'Inbound webhook from an external alert source; no frontend reference exists.' },
   'ops-center POST /observability/client-vitals': { category: 'session-plumbing', why: 'Real-user monitoring the app sends on its own: src/lib/telemetry/web-vitals.ts (started once in pages/_app.tsx) batches web vitals and ErrorBoundary catches and posts them with fetch keepalive. No control drives it and no permission applies — any signed-in session may report.' },
+  'ops-center POST /observability/client-vitals/passkey': { category: 'session-plumbing', why: 'Passkey ceremony outcomes the app reports on its own: src/lib/telemetry/passkey.ts, fed by src/lib/passkeys.ts on every sign-in (autofill and button), step-up and enrolment ceremony, posted with fetch keepalive and credentials omitted. ANONYMOUS because a failed sign-in has no session; no control drives it and no permission applies.' },
   'ops-center POST /observability/oncall-ack': { category: 'external-callback', why: 'PagerDuty posts incident state changes (acknowledged / escalated / resolved) here and the handler turns them into the ack-latency histogram and a hash-chained audit row. Signature-verified with PAGERDUTY_WEBHOOK_SECRET over the RAW body (so index.ts mounts express.raw for this path) and fail-CLOSED without it; there is no user identity — the acting agent is recorded as the provider knows them, never resolved to a local user — and no frontend reference.' },
   'ops-center POST /observability/oncall-webhook': { category: 'external-callback', why: 'Alertmanager posts support criticals here and the handler pages the on-call engineer through PagerDuty Events v2. Server-to-server, authorized by the same per-instance bearer token as the relay above; there is no user identity and no frontend reference. Paging CONFIGURATION stays operator-side (ONCALL_ENABLED plus the routing key, changed by re-deploying); what the dashboard does surface is the resulting POSTURE and a test page, on pages/dashboard/admin/settings.tsx.' },
   'ops-center POST /observability/pvc-autoexpand': { category: 'external-callback', why: 'Alertmanager posts the PersistentVolume storage alerts here and the handler expands the claim. Server-to-server, authorized by the same per-instance bearer token as the relay above; there is no user identity and no frontend reference.' },
@@ -4443,8 +4444,9 @@ describe('MFA refusals are handled app-wide', () => {
   it('no authenticated endpoint bypasses the fetch core with a raw fetch', () => {
     // File / text / multipart endpoints use core.requestRaw / requestBlob /
     // requestText, so their refusals take the same path. Only the ANONYMOUS
-    // public-route clients (plugin submission, and the two emailed-link
-    // confirmations — a plugin security address and a report recipient) leave
+    // public-route clients (plugin submission, the two emailed-link
+    // confirmations — a plugin security address and a report recipient — and
+    // the passkey-outcome telemetry a signed-out sign-in page sends) leave
     // without the core, and they go through the one credential-free helper
     // (src/lib/api/anonymous.ts) rather than calling fetch themselves. Each lives
     // in its own file so a session call cannot be dropped in beside one.
@@ -4452,7 +4454,7 @@ describe('MFA refusals are handled app-wide', () => {
     const read = (f: string) => readFileSync(resolve(dir, f), 'utf8');
     expect(readdirSync(dir).filter((f) => /\bfetch\(/.test(read(f)))).toEqual([]);
     expect(readdirSync(dir).filter((f) => read(f).includes("from '../anonymous'")).sort())
-      .toEqual(['plugin-security.ts', 'plugin-submissions.ts', 'stakeholder-reports-public.ts']);
+      .toEqual(['passkey-telemetry.ts', 'plugin-security.ts', 'plugin-submissions.ts', 'stakeholder-reports-public.ts']);
   });
 });
 

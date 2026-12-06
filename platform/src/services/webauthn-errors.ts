@@ -11,6 +11,7 @@
  */
 
 import type { ErrorMap } from '../helpers/controller-helper.js';
+import { PENDING_STATE_FULL } from '../helpers/pending-state-errors.js';
 
 /** The ceremony id is unknown, expired, already consumed, or was minted for
  *  someone else. Deliberately one code for all four — telling them apart is a
@@ -43,6 +44,14 @@ export const WEBAUTHN_ATTESTATION_UNVERIFIABLE = 'WEBAUTHN_ATTESTATION_UNVERIFIA
  *  the same convention as `totp-errors.ts`, so a new sentinel and its refusal
  *  land in one file. */
 export const WEBAUTHN_ERROR_MAP: ErrorMap = {
+  // The in-memory ceremony store (Redis-less deployments) is full of live
+  // ceremonies and refused a new one rather than evict one (see
+  // services/webauthn-service.ts `ceremonyStore`). Transient: retry shortly.
+  [PENDING_STATE_FULL]: {
+    status: 503,
+    message: 'Too many passkey requests are in progress. Try again shortly.',
+    code: 'WEBAUTHN_BUSY',
+  },
   [WEBAUTHN_INVALID_CEREMONY]: { status: 403, message: 'This passkey request expired or was already used. Please try again.' },
   [WEBAUTHN_VERIFICATION_FAILED]: { status: 400, message: 'That passkey could not be verified' },
   [WEBAUTHN_CREDENTIAL_EXISTS]: { status: 409, message: 'This passkey is already registered' },
