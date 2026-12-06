@@ -97,11 +97,10 @@ describe('landing page — passkey sign-in', () => {
     expect(loginWithPasskey).not.toHaveBeenCalled();
   });
 
-  it('signs in through the explicit button, aborting the waiting autofill request first', async () => {
+  it('signs in through the explicit button (which replaces the waiting autofill request itself — see passkey-ceremonies.test.ts)', async () => {
     await renderPage();
     loginWithPasskey.mockResolvedValue(undefined);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /sign in with a passkey/i })); });
-    expect(cancelPasskeyCeremony).toHaveBeenCalled();
     expect(loginWithPasskey).toHaveBeenLastCalledWith();
   });
 

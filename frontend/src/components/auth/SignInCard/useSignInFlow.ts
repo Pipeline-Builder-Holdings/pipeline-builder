@@ -182,7 +182,7 @@ export function useSignInFlow() {
     })();
     return () => {
       cancelled = true;
-      cancelPasskeyCeremony();
+      void cancelPasskeyCeremony();
     };
   }, [loginWithPasskey]);
 
@@ -192,7 +192,7 @@ export function useSignInFlow() {
     setMfaPolicyBlocked(null);
     // Only one WebAuthn ceremony may be in flight per page, and the autofill one
     // started on mount is still waiting — drop it before using a password.
-    cancelPasskeyCeremony();
+    void cancelPasskeyCeremony();
     if (!identifier || !password) { setError('Enter your email and password'); return; }
     try {
       const result = await login(identifier, password);
@@ -266,7 +266,7 @@ export function useSignInFlow() {
   const startSso = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    cancelPasskeyCeremony();
+    void cancelPasskeyCeremony();
     await sso.run();
   };
 
@@ -319,8 +319,8 @@ export function useSignInFlow() {
 
   const handlePasskeySignIn = async () => {
     setError(null);
-    // Replaces the waiting autofill request, which would otherwise refuse this one.
-    cancelPasskeyCeremony();
+    // signInWithPasskey replaces the waiting autofill request itself, starting
+    // only once that request has ended.
     await passkey.run();
   };
 
