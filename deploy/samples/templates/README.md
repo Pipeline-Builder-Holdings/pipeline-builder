@@ -11,7 +11,7 @@ Each folder holds one `template.json` (the body POSTed to
 | [django-python](django-python/) | Python | django-ve/django-helloworld | Security |
 | [gin-golang](gin-golang/) | Go | lamhotsimamora/Hello-World-Golang-Gin | Build, Security |
 | [axum-rust](axum-rust/) | Rust | ChiefTechDev/Rust-Axum-Hello-World | Build, Security |
-| [rails-ruby](rails-ruby/) | Ruby | m9rc1n/hello-world-rails | Security |
+| [rails-ruby](rails-ruby/) | Ruby | m9sh/hello-world-rails | Security |
 | [aspnetcore-dotnet](aspnetcore-dotnet/) | C#/.NET | Azure-Samples/dotnetcore-docs-hello-world | Build, Security |
 
 ## Anatomy of a `template.json`

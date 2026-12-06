@@ -1,6 +1,6 @@
 # Rails Ruby Template
 
-**Repository:** [m9rc1n/hello-world-rails](https://github.com/m9rc1n/hello-world-rails)
+**Repository:** [m9sh/hello-world-rails](https://github.com/m9sh/hello-world-rails)
 **Language:** Ruby
 **Build Tool:** Bundler / Rails
 
