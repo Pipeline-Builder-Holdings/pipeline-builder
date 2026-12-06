@@ -73,7 +73,7 @@ jobs:
           set -euo pipefail
           CUTOFF_DATE="$(date -d "15 days ago" +%s)"
           SEEN="|"
-          PRUNED=0
+          PRUNED=()
           while read -r TAG DATE; do
             case "$TAG" in
               release/*)
@@ -84,10 +84,10 @@ jobs:
             if [ "$DATE" -lt "$CUTOFF_DATE" ]; then
               echo "Deleting tag $TAG created on $(date -d "@$DATE")"
               git tag -d "$TAG"
-              PRUNED=$((PRUNED + 1))
+              PRUNED+=("$TAG")
             fi
           done < <(git for-each-ref --sort=-creatordate --format="%(refname:short) %(creatordate:unix)" refs/tags)
-          if [ "$PRUNED" -gt 0 ]; then git push origin --tags --prune; fi
+          if [ "${#PRUNED[@]}" -gt 0 ]; then git push origin --delete "${PRUNED[@]}"; fi
       - name: Set NX_BASE
         id: nx_base
         run: if [ -f .nx_base ] && [ -s .nx_base ]; then echo NX_BASE=$(cat .nx_base) >> $GITHUB_OUTPUT; else echo NX_BASE=$(git rev-parse HEAD~1) >> $GITHUB_OUTPUT; fi
@@ -170,27 +170,6 @@ jobs:
       - name: Set git user
         id: set_git_user
         run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
-      - name: Prune tags older than 15 days
-        id: prune_tags_older_than_15_days
-        run: |-
-          set -euo pipefail
-          CUTOFF_DATE="$(date -d "15 days ago" +%s)"
-          SEEN="|"
-          PRUNED=0
-          while read -r TAG DATE; do
-            case "$TAG" in
-              release/*)
-                PROJECT="${TAG%/*}"
-                case "$SEEN" in *"|$PROJECT|"*) ;; *) SEEN="$SEEN$PROJECT|"; continue ;; esac
-                ;;
-            esac
-            if [ "$DATE" -lt "$CUTOFF_DATE" ]; then
-              echo "Deleting tag $TAG created on $(date -d "@$DATE")"
-              git tag -d "$TAG"
-              PRUNED=$((PRUNED + 1))
-            fi
-          done < <(git for-each-ref --sort=-creatordate --format="%(refname:short) %(creatordate:unix)" refs/tags)
-          if [ "$PRUNED" -gt 0 ]; then git push origin --tags --prune; fi
       - name: Set NX:BASE, NX:HEAD
         id: set_nx_base_nx_head
         run: echo NX_BASE=${{ needs.init.outputs.NX_BASE }} >> $GITHUB_ENV && echo NX_HEAD=${{ needs.init.outputs.NX_HEAD }}  >> $GITHUB_ENV
@@ -358,27 +337,6 @@ jobs:
       - name: Set git user
         id: set_git_user
         run: git config user.name "ci" && git config user.email "mwashburn160@gmail.com"
-      - name: Prune tags older than 15 days
-        id: prune_tags_older_than_15_days
-        run: |-
-          set -euo pipefail
-          CUTOFF_DATE="$(date -d "15 days ago" +%s)"
-          SEEN="|"
-          PRUNED=0
-          while read -r TAG DATE; do
-            case "$TAG" in
-              release/*)
-                PROJECT="${TAG%/*}"
-                case "$SEEN" in *"|$PROJECT|"*) ;; *) SEEN="$SEEN$PROJECT|"; continue ;; esac
-                ;;
-            esac
-            if [ "$DATE" -lt "$CUTOFF_DATE" ]; then
-              echo "Deleting tag $TAG created on $(date -d "@$DATE")"
-              git tag -d "$TAG"
-              PRUNED=$((PRUNED + 1))
-            fi
-          done < <(git for-each-ref --sort=-creatordate --format="%(refname:short) %(creatordate:unix)" refs/tags)
-          if [ "$PRUNED" -gt 0 ]; then git push origin --tags --prune; fi
       - name: Download artifact
         id: dnload_artifact
         if: ${{ matrix.project_name == 'frontend' }}
@@ -582,3 +540,6 @@ jobs:
         env:
           RELEASED_SHA: ${{ needs.build.outputs.RELEASED_SHA }}
         run: 'git pull --ff-only origin main && test -n "$RELEASED_SHA" && git merge-base --is-ancestor "$RELEASED_SHA" HEAD && echo "$RELEASED_SHA" > .nx_base && git add .nx_base && git commit -m "chore: updated last successfully built commit" && git push'
+concurrency:
+  group: release
+  cancel-in-progress: false
