@@ -50,7 +50,7 @@ spec:
       labels:
         app: ops-center
         app.kubernetes.io/component: backend
-        version: "0.2.40"
+        version: "0.2.42"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -107,7 +107,7 @@ spec:
           # on the release that first publishes ops-center;
           # test/deploy-contracts/test/version-label-contract.test.ts allows the
           # tag-only form for this image ONLY while it is listed as unpublished.
-          image: ghcr.io/mwashburn160/ops-center:0.2.40@sha256:3665056377ae89e1628fa8543953c266b34682feeed20edf6a2c71f9e340ca23
+          image: ghcr.io/mwashburn160/ops-center:0.2.42@sha256:b4c4238747b5a890585b7bef7a9a747aa6f7a2948e1b356de75840975d3942ac
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
