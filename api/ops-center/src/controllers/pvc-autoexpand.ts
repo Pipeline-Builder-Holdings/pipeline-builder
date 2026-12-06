@@ -38,7 +38,7 @@ const ACTIONABLE = new Set(['PersistentVolumeFillingUp', 'PersistentVolumeCritic
 const CLAIM_NAME = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
 
 export const pvcAutoExpandWebhook = withController('PVC auto-expand', async (req, res) => {
-  const auth = authenticateAlertmanager(req);
+  const auth = authenticateAlertmanager('platform', req);
   if (!auth.ok) {
     if (auth.reason !== 'no-instances') {
       logger.warn('PVC auto-expand webhook rejected', { reason: auth.reason });

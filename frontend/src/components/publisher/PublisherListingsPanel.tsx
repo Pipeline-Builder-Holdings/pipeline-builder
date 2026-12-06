@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Archive, ArrowRightLeft, Ban, FilePenLine, Globe, Package, Pause, Play } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -22,7 +22,7 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDate } from '@/lib/format';
-import { isInPublicDirectory, LISTING_STATE_COLORS, LISTING_STATE_LABELS } from '@/lib/ecosystem';
+import { isInPublicDirectory, LISTING_STATE } from '@/lib/ecosystem';
 import { pluginPagePath } from '@/lib/public-directory/links';
 import type { ListingVersionView, ListingView } from '@/types/ecosystem';
 import { RequestListingUpdateDialog } from './RequestListingUpdateDialog';
@@ -122,7 +122,7 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-sm font-semibold text-fg">{l.name}</span>
                     <TrustTierBadge tier={l.publisherTier} compact />
-                    <Badge color={LISTING_STATE_COLORS[l.state]}>{LISTING_STATE_LABELS[l.state]}</Badge>
+                    <SpecBadge spec={LISTING_STATE[l.state]} />
                     {l.pausedAt && <Badge color="yellow">Paused</Badge>}
                     {(l.openRequests ?? 0) > 0 && (
                       <Badge color="blue">{l.openRequests} open request{l.openRequests === 1 ? '' : 's'}</Badge>

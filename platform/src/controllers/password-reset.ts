@@ -68,22 +68,38 @@ export const requestReset = withController('Request password reset', async (req,
   if (!body) return;
 
   const outcome = await requestPasswordReset(body.email);
+  // The same answer on every path — never reveal whether the address exists.
+  // Sent BEFORE the email goes out: awaiting the provider only on the
+  // dispatched path made response time (and a provider error) an
+  // account-existence oracle.
+  sendSuccess(res, 200, undefined, RESET_REQUEST_MESSAGE);
   if (outcome.dispatched) {
-    const resetUrl = `${config.app.frontendUrl}/auth/reset-password?token=${outcome.rawToken}`;
-    const { emailService } = await import('../utils/email.js');
-    const { passwordResetTemplate } = await import('../utils/email-templates.js');
-    const sent = await emailService.send({ to: outcome.email, ...passwordResetTemplate(resetUrl, outcome.ttlMinutes) });
-    writeAudit(req, 'user.password.reset.request', outcome, sent ? 'success' : 'failure', sent ? {} : { reason: 'email-failed' });
-    incCounter('platform_password_reset_requests_total', { result: sent ? 'sent' : 'email_failed' });
+    void dispatchResetEmail(req, outcome);
   } else {
     if (outcome.userId) {
       writeAudit(req, 'user.password.reset.request', { userId: outcome.userId, orgId: outcome.orgId }, 'failure', { reason: outcome.reason });
     }
     incCounter('platform_password_reset_requests_total', { result: outcome.reason.replace('-', '_') });
   }
-  // The same answer on every path — never reveal whether the address exists.
-  sendSuccess(res, 200, undefined, RESET_REQUEST_MESSAGE);
 });
+
+/** Mail the reset link, then audit + count the outcome. Never throws. */
+async function dispatchResetEmail(
+  req: Request,
+  outcome: Extract<Awaited<ReturnType<typeof requestPasswordReset>>, { dispatched: true }>,
+): Promise<void> {
+  let sent = false;
+  try {
+    const resetUrl = `${config.app.frontendUrl}/auth/reset-password?token=${outcome.rawToken}`;
+    const { emailService } = await import('../utils/email.js');
+    const { passwordResetTemplate } = await import('../utils/email-templates.js');
+    sent = await emailService.send({ to: outcome.email, ...passwordResetTemplate(resetUrl, outcome.ttlMinutes) });
+  } catch (err) {
+    logger.warn('Password reset email failed', { userId: outcome.userId, error: errorMessage(err) });
+  }
+  writeAudit(req, 'user.password.reset.request', outcome, sent ? 'success' : 'failure', sent ? {} : { reason: 'email-failed' });
+  incCounter('platform_password_reset_requests_total', { result: sent ? 'sent' : 'email_failed' });
+}
 
 /** POST /auth/password/reset */
 export const confirmReset = withController('Reset password', async (req, res) => {

@@ -100,7 +100,7 @@ export function SignInCard() {
                 className="text-sm"
               >
                 {passkeyBusy
-                  ? <><LoadingSpinner size="sm" className="mr-2" /> Waiting for your passkey…</>
+                  ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Waiting for your passkey…</>
                   : <><KeyRound className="w-4 h-4 mr-1.5" /> Sign in with a passkey</>}
               </Button>
             )}
@@ -115,7 +115,7 @@ export function SignInCard() {
                 className="text-sm"
               >
                 {oauthBusy === p
-                  ? <><LoadingSpinner size="sm" className="mr-2" /> Redirecting…</>
+                  ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
                   : <><LogIn className="w-4 h-4 mr-1.5" /> Sign in with {providerLabel(p)}</>}
               </Button>
             ))}

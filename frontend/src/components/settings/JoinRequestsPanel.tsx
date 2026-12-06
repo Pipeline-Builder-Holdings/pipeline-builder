@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { TabBar, tabPanelProps } from '@/components/ui/TabBar';
@@ -80,9 +80,7 @@ export function JoinRequestsPanel({ orgId, readOnly = false }: { orgId: string; 
         {read.error ? (
           <RetryError message={formatError(read.error, 'Could not load join requests')} onRetry={read.refetch} />
         ) : read.loading && !read.data ? (
-          <div className="flex items-center gap-2 text-sm text-fg-muted py-2">
-            <LoadingSpinner size="sm" /> Loading join requests…
-          </div>
+          <InlineLoading className="text-sm text-fg-muted py-2">Loading join requests…</InlineLoading>
         ) : requests.length === 0 ? (
           <p className="text-sm text-fg-muted">
             {status === 'pending'

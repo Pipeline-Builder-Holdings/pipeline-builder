@@ -33,8 +33,9 @@ process.env.JWT_SECRET ||= 'test-only-jwt-secret';
 process.env.SECRET_ENCRYPTION_KEY ||= '0'.repeat(64);
 process.env.MONGODB_URI ||= 'mongodb://stub:27017/test';
 
-const { ipAllowed, MAX_ACTIVE_KEYS_PER_ACCOUNT, MAX_KEY_EXPIRES_IN_SECONDS } =
+const { ipAllowed, MAX_KEY_EXPIRES_IN_SECONDS } =
   await import('../src/services/service-account-service.js');
+const { config } = await import('../src/config/index.js');
 
 describe('service-account key IP allowlist', () => {
   it('allows anything when no allowlist is set', () => {
@@ -65,8 +66,9 @@ describe('service-account key IP allowlist', () => {
 });
 
 describe('service-account key limits', () => {
-  it('caps active keys at five and lifetimes at 365 days', () => {
-    expect(MAX_ACTIVE_KEYS_PER_ACCOUNT).toBe(5);
+  it('caps active keys at five by default and lifetimes at 365 days', () => {
+    expect(config.organization.serviceAccountMaxActiveKeys).toBe(5);
+    expect(config.organization.serviceAccountKeyDefaultExpiresDays).toBe(90);
     expect(MAX_KEY_EXPIRES_IN_SECONDS).toBe(365 * 24 * 60 * 60);
   });
 });

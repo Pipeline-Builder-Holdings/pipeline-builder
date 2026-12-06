@@ -26,12 +26,12 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
  * from here rather than a `weekly ? WEEK : DAY` ternary that would have batched
  * a third mode daily.
  */
-export const DIGEST_INTERVAL_MS = {
+const DIGEST_INTERVAL_MS = {
   immediate: 0,
   daily: DAY_MS,
   weekly: 7 * DAY_MS,
 } as const satisfies Record<string, number>;
-export type DigestMode = keyof typeof DIGEST_INTERVAL_MS;
+type DigestMode = keyof typeof DIGEST_INTERVAL_MS;
 export const DIGEST_MODES = Object.keys(DIGEST_INTERVAL_MS) as [DigestMode, ...DigestMode[]];
 
 /** Whether a stored digest mode batches notifications — anything set other than `immediate`. */

@@ -36,7 +36,7 @@ import {
   claimPasswordChangeChallenge,
   restorePasswordChangeChallenge,
 } from '../services/password-change-challenge.js';
-import { deleteAllSlots } from '../services/session/session-store.js';
+import { replacePasswordAndEndSessions } from '../services/password-rotation.js';
 import { requiredPasswordChangeSchema, validateBody } from '../utils/validation.js';
 
 export const completeRequiredPasswordChange = withController('Required password change', async (req, res) => {
@@ -68,12 +68,9 @@ export const completeRequiredPasswordChange = withController('Required password 
     // Org policy (strictest across the person's orgs) + breached-password check.
     await assertNewPasswordAcceptable(body.newPassword, { userId: pending.userId });
 
-    user.password = body.newPassword;
     // HARD revocation (tokenVersion + every refresh slot), as for any password change.
-    user.tokenVersion += 1;
-    await user.save();
+    await replacePasswordAndEndSessions(user, body.newPassword);
     saved = true;
-    await deleteAllSlots(user._id);
   } finally {
     if (!saved) await restorePasswordChangeChallenge(body.challengeId, pending);
   }

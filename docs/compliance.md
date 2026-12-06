@@ -126,7 +126,7 @@ Inline validation on upload or create is synchronous and blocking. Existing enti
 |--------|----------|-------------|
 | `GET` | `/compliance/scans` | List scans (filterable by target, status) |
 | `GET` | `/compliance/scans/:id` | Get scan by ID |
-| `POST` | `/compliance/scans` | Trigger a scan of the whole org (`{ target: 'plugin' \| 'pipeline' \| 'all', dryRun?: boolean }`; `dryRun` evaluates without blocking or notifying) |
+| `POST` | `/compliance/scans` | Trigger a scan of the whole org (`{ target: 'plugin' \| 'pipeline' \| 'all', dryRun?: boolean }`; `dryRun` evaluates without blocking or notifying). A scan of the same target and kind already pending or running is returned with 200 instead of queuing a duplicate |
 | `POST` | `/compliance/scans/:id/cancel` | Cancel a running scan |
 
 ### Scan Schedules
@@ -145,8 +145,8 @@ Cron expressions use standard 5-field format (`minute hour dayOfMonth month dayO
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/compliance/validate/plugin` | Validate plugin attributes (blocking) |
-| `POST` | `/compliance/validate/pipeline` | Validate pipeline attributes (blocking) |
+| `POST` | `/compliance/validate/plugin` | Validate plugin attributes (blocking; service principal only — api/plugin) |
+| `POST` | `/compliance/validate/pipeline` | Validate pipeline attributes (blocking; service principal only — api/pipeline) |
 | `POST` | `/compliance/validate/plugin/dry-run` | Pre-flight check (no audit/notification) |
 | `POST` | `/compliance/validate/pipeline/dry-run` | Pre-flight check (no audit/notification) |
 

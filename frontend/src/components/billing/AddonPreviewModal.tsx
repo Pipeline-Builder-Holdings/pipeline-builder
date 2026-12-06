@@ -3,7 +3,7 @@
 
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { formatCents } from '@/lib/format';
 import type { AddonResult } from '@/types';
 
@@ -34,7 +34,8 @@ export function AddonPreviewModal({
   onConfirmAddonChange,
   onOpenBillingPortal,
 }: AddonPreviewModalProps) {
-  return (    <Modal
+  return (
+    <Modal
       title={paymentRequired
         ? 'Payment method required'
         : (pendingAddon.quantity <= 0 ? `Remove ${pendingAddon.name}` : `Update ${pendingAddon.name}`)}
@@ -49,7 +50,8 @@ export function AddonPreviewModal({
         />
       }
     >
-      {paymentRequired ? (              <div className="space-y-3 py-1">
+      {paymentRequired ? (
+        <div className="space-y-3 py-1">
           <p className="text-sm text-fg">
             This account has no payment method on file, so paid add-ons can&apos;t be charged yet.
             Add a card to continue — you&apos;ll return here afterward to complete the purchase.
@@ -58,16 +60,17 @@ export function AddonPreviewModal({
             You&apos;re taken to our payment provider&apos;s secure portal; we never store card details.
           </p>
         </div>
-      ): previewLoading || !addonPreview ? (              <div className="flex items-center gap-2 text-sm text-fg-muted py-4">
-          <LoadingSpinner size="sm" /> Calculating new price…
-        </div>
-      ): (              <div className="space-y-4">
+      ) : previewLoading || !addonPreview ? (
+        <InlineLoading className="text-sm text-fg-muted py-4">Calculating new price…</InlineLoading>
+      ) : (
+        <div className="space-y-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-fg-muted mb-2">
               New {addonPreview.priceBreakdown.interval === 'annual' ? 'annual' : 'monthly'} total
             </p>
             <ul className="text-sm divide-y divide-default">
-              {addonPreview.priceBreakdown.items.map((item, i) => (                      <li key={`${item.label}-${i}`} className="flex justify-between py-1.5">
+              {addonPreview.priceBreakdown.items.map((item, i) => (
+                <li key={`${item.label}-${i}`} className="flex justify-between py-1.5">
                   <span className="text-fg-muted">
                     {item.label}{item.quantity > 1 ? ` × ${item.quantity}` : ''}
                   </span>

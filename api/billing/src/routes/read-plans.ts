@@ -14,7 +14,7 @@ import {
 import { Router, type Request, type Response } from 'express';
 import { BILLING_CURRENCY } from '../config/currency.js';
 import { tunables } from '../config/tunables.js';
-import { Plan, type PlanDocument } from '../models/plan.js';
+import { Plan, SELLABLE_PLAN_FILTER, type PlanDocument } from '../models/plan.js';
 
 const logger = createLogger('billing-plans');
 
@@ -67,7 +67,7 @@ export function createReadPlanRoutes(): Router {
         // never purchasable/shown. This route only serves when billing is enabled
         // (disabled → the catch-all 503), so filtering it here means it's never
         // displayed when billing is on — per the tier's contract.
-        const plans = await Plan.find({ isActive: true, tier: { $ne: 'unlimited' } })
+        const plans = await Plan.find(SELLABLE_PLAN_FILTER)
           .sort({ sortOrder: 1 })
           .limit(MAX_PAGE_LIMIT)
           .lean<PlanDocument[]>();
@@ -100,7 +100,7 @@ export function createReadPlanRoutes(): Router {
       const cacheKey = `id:${planId}`;
       let plan = await planCache.get<PlanDocument>(cacheKey);
       if (!plan) {
-        plan = await Plan.findOne({ _id: planId, isActive: true }).lean<PlanDocument>();
+        plan = await Plan.findOne({ _id: planId, ...SELLABLE_PLAN_FILTER }).lean<PlanDocument>();
         if (plan) await planCache.set(cacheKey, plan);
       }
 

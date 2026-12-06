@@ -10,7 +10,7 @@ import { Callout } from '@/components/ui/Callout';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Select } from '@/components/ui/Select';
 import { ToggleRow } from '@/components/ui/SettingRow';
@@ -243,7 +243,7 @@ export function PluginSecurityNotificationSettings({ orgId, canEdit, readOnly }:
       {read.error && !prefs ? (
         <RetryError message={formatError(read.error, 'Could not load the notification settings')} onRetry={read.refetch} />
       ) : !prefs || !draft ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>
+        <InlineLoading className="py-4 text-sm text-fg-muted" />
       ) : (
         <div className="space-y-5" data-testid="plugin-security-notifications">
           <p className="text-xs text-fg-muted">

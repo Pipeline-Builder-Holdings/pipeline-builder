@@ -81,7 +81,8 @@ export function UsageCard({ rollup, onPeriodChange, overridden = false }: UsageC
   const startVal = toDateInput(rollup.period.start);
   const endVal = toDateInput(rollup.period.end);
 
-  return (    <Card>
+  return (
+    <Card>
       <div className="flex items-baseline justify-between mb-4">
         <h2 className="h2">Usage this period</h2>
         <span className="text-xs text-fg-muted">
@@ -93,7 +94,7 @@ export function UsageCard({ rollup, onPeriodChange, overridden = false }: UsageC
         <div>
           <p className="text-sm text-fg-muted">Subscription</p>
           <p className="text-lg font-medium text-fg">
-            {rollup.subscription ? `${dollars(rollup.cost.subscriptionCents)} / ${rollup.subscription.interval === 'annual' ? 'year': 'month'}`: 'No active plan'}
+            {rollup.subscription ? `${dollars(rollup.cost.subscriptionCents)} / ${rollup.subscription.interval === 'annual' ? 'year' : 'month'}` : 'No active plan'}
           </p>
         </div>
         <div>

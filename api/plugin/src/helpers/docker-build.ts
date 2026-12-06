@@ -162,16 +162,17 @@ export async function buildAndPush(req: BuildRequest, opts?: { buildkitAddr?: st
   // extra CPU.
   const timeoutMs = Math.round(cfg.timeoutMs * buildTimeoutFactor(opts?.buildSize ?? '1x'));
   const dockerConfigDir = writeAuthConfig(req.registry, req.orgId, credentialTtlSeconds(timeoutMs));
-  // buildctl writes the pushed digest here — the ONLY authoritative source for
-  // it: re-resolving the tag afterwards would race any other push to that tag.
-  const metaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-buildmeta-'));
-  const metadataFile = path.join(metaDir, 'metadata.json');
+  let metaDir: string | undefined;
 
   // EVERYTHING after the credential exists on disk belongs inside the try, so
   // the `finally` removes it on every outcome — including a throw from
   // `patchDockerfile` on an unreadable or malformed (attacker-influenced)
-  // Dockerfile.
+  // Dockerfile, or from creating the metadata dir itself.
   try {
+    // buildctl writes the pushed digest here — the ONLY authoritative source for
+    // it: re-resolving the tag afterwards would race any other push to that tag.
+    metaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-buildmeta-'));
+    const metadataFile = path.join(metaDir, 'metadata.json');
     patchDockerfile(req.contextDir, req.dockerfile);
 
     logger.info('Building image', { image, buildkitAddr });
@@ -201,7 +202,7 @@ export async function buildAndPush(req: BuildRequest, opts?: { buildkitAddr?: st
     return { fullImage: image, digest, imageSource: 'built' };
   } finally {
     fs.rmSync(dockerConfigDir, { recursive: true, force: true });
-    fs.rmSync(metaDir, { recursive: true, force: true });
+    if (metaDir) fs.rmSync(metaDir, { recursive: true, force: true });
   }
 }
 

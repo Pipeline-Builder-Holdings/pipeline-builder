@@ -51,6 +51,7 @@ import {
   type PagerDutyEvent,
 } from '@pipeline-builder/api-core';
 import { authenticateAlertmanager } from '../helpers/alertmanager-auth.js';
+import { isPlainObject, stringLabels } from '../helpers/alertmanager-payload.js';
 // The request-less adapter over api-core's remote `recordAudit` (platform's
 // audit ingest) — see helpers/audit.ts.
 import { recordAuditEvent } from '../helpers/audit.js';
@@ -139,8 +140,11 @@ function ignoredSeverityLabel(severity: unknown): string {
 }
 
 export const oncallWebhook = withController('On-call paging webhook', async (req, res) => {
-  const auth = authenticateAlertmanager(req);
-  if (!auth.ok) return sendError(res, auth.status, auth.message);
+  const auth = authenticateAlertmanager('platform', req);
+  if (!auth.ok) {
+    if (auth.reason !== 'no-instances') logger.warn('On-call webhook rejected', { reason: auth.reason });
+    return sendError(res, auth.status, auth.message);
+  }
 
   const body = req.body as Partial<AlertmanagerWebhook>;
   if (!body || !Array.isArray(body.alerts)) {
@@ -168,7 +172,8 @@ export const oncallWebhook = withController('On-call paging webhook', async (req
   for (const entry of body.alerts as unknown[]) {
     // A malformed entry is ignored, never thrown on: a 500 makes Alertmanager
     // re-send the whole group and re-page the valid alerts in it.
-    const alert: OnCallAlert = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry as OnCallAlert : {};
+    // Labels keep only string values: severity / component are compared as strings.
+    const alert: OnCallAlert = isPlainObject(entry) ? { ...entry, labels: stringLabels(entry.labels) } as OnCallAlert : {};
     const event = pageDecision(alert);
     if (!event) {
       // Not a pageable alert. `severity: info` / `none` alerts route here

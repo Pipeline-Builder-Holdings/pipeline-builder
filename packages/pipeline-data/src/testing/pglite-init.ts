@@ -32,7 +32,7 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..
  * literally what a fresh postgres runs there. The k8s targets wrap the same
  * bytes in a ConfigMap first.
  */
-export const INIT_SQL_PATH = resolve(REPO_ROOT, 'deploy/local/docker/postgres-init.sql');
+const INIT_SQL_PATH = resolve(REPO_ROOT, 'deploy/local/docker/postgres-init.sql');
 
 /** The application login role the init script creates (NOSUPERUSER, NOBYPASSRLS). */
 export const APP_ROLE = 'pb_app';
@@ -40,7 +40,7 @@ export const APP_ROLE = 'pb_app';
 export const SYSTEM_ORG = '000000000000000000000001';
 
 /** The init script with its psql meta-commands resolved (see module doc). */
-export function initSqlForPglite(raw = readFileSync(INIT_SQL_PATH, 'utf8')): string {
+function initSqlForPglite(raw = readFileSync(INIT_SQL_PATH, 'utf8')): string {
   return raw
     .replace(/:'pb_app_user'/g, `'${APP_ROLE}'`)
     .replace(/:'pb_app_password'/g, "'test-only-password'")

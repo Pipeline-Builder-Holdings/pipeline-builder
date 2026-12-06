@@ -53,7 +53,7 @@ const CATEGORIES_CACHE = 'public, max-age=300, s-maxage=300, stale-while-revalid
 const SBOM_CACHE = 'public, max-age=3600, s-maxage=3600';
 
 /** Whether the directory can serve right now (flag on AND the reader login is configured). */
-export function isPublicDirectoryEnabled(): boolean {
+function isPublicDirectoryEnabled(): boolean {
   return config.ecosystem.publicDirectoryEnabled && isPublicReaderConfigured();
 }
 

@@ -16,7 +16,7 @@ import { useRouter } from 'next/router';
 import { PublicLayout } from '@/components/public-directory/PublicLayout';
 import { TrustTierBadge } from '@/components/public-directory/TrustTierBadge';
 import { SubmissionGateList } from '@/components/plugin-submissions/SubmissionChecks';
-import { Badge } from '@/components/ui/Badge';
+import { SpecBadge } from '@/components/ui/Badge';
 import { Callout } from '@/components/ui/Callout';
 import { RetryError } from '@/components/ui/RetryError';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -24,7 +24,7 @@ import { usePolling } from '@/hooks/usePolling';
 import { ApiError } from '@/lib/api/errors';
 import { getSubmissionStatus } from '@/lib/api/domains/plugin-submissions';
 import {
-  isSubmissionInFlight, SUBMISSION_STATUS_COLORS, SUBMISSION_STATUS_LABELS, SUBMISSION_STATUS_NEXT, tokenFromQuery,
+  isSubmissionInFlight, SUBMISSION_STATUS, SUBMISSION_STATUS_NEXT, tokenFromQuery,
 } from '@/lib/plugin-submissions/status';
 import { pluginPagePath } from '@/lib/public-directory/links';
 import type { SubmissionStatusView } from '@/types/plugin-submissions';
@@ -91,7 +91,7 @@ export default function SubmissionStatusPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-mono text-lg font-semibold text-fg">community/{view.name}</h2>
                 <span className="text-sm text-fg-muted">v{view.version}</span>
-                <Badge color={SUBMISSION_STATUS_COLORS[view.status]}>{SUBMISSION_STATUS_LABELS[view.status]}</Badge>
+                <SpecBadge spec={SUBMISSION_STATUS[view.status]} />
               </div>
               <p className="text-sm text-fg-muted">{SUBMISSION_STATUS_NEXT[view.status]}</p>
               {isSubmissionInFlight(view.status) && (

@@ -258,7 +258,6 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   const decision = remediationPublishMode(approved ? 'apply' : settings.mode, {
     majorUpgrade: !approved && outcome.majorUpgrade,
     hasSmokeTest: approved || outcome.hasSmokeTest,
-    askAgentPatch: !approved && outcome.askAgentPatch,
   });
   // `approved` stands in for the org mode only: the reasons a person approved stay on the row.
   const proposeReasons = approved ? row.proposeReasons : decision.proposeReasons;

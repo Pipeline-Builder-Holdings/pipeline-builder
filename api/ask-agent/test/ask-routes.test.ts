@@ -19,7 +19,6 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const SERVICE_TOKEN = 'Bearer service-minted-token';
 
-const mockAnswerHowTo = jest.fn<(...a: any[]) => any>();
 const mockFetchOrgAIAccess = jest.fn<(...a: any[]) => any>();
 // Runs the attempt; when `failOverOnce` is set, first reports a failover (as the
 // real helper does before retrying on the next platform provider).
@@ -40,7 +39,6 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   tokenUsage: () => ({ inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }),
   cachedSystemPrompt: (prompt: string) => ({ role: 'system', content: prompt }),
   ASK_HOWTO_PROMPT_VERSION: 'ask-howto@test',
-  answerHowTo: mockAnswerHowTo,
   streamHowTo: mockStreamHowTo,
   getAvailableProviders: mockGetAvailableProviders,
   getProviderModels: jest.fn(() => [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }]),

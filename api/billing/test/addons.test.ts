@@ -515,6 +515,10 @@ describe('POST /subscriptions/:id/addons (add)', () => {
     // keyed on _id + __v for optimistic concurrency).
     const [filter, update] = mockSubscriptionFindOneAndUpdate.mock.calls[0];
     expect(filter).toMatchObject({ _id: expect.anything(), __v: expect.anything() });
+    // ...and on the STATUS it read: a cancel landing between read and commit
+    // (a plain save that may not bump __v) must refuse the commit, or its sync
+    // would restore the paid tier on a canceled subscription.
+    expect(filter).toMatchObject({ status: 'active' });
     expect(update.$set.addons).toEqual([{ bundleId: 'seat_pack', quantity: 3 }]);
     // ...fanned out effective entitlements with the new add-on set...
     expect(mockSyncEntitlements).toHaveBeenCalledWith('org-1', 'pro', 'Bearer service-token', 'sub-1', [{ bundleId: 'seat_pack', quantity: 3 }]);

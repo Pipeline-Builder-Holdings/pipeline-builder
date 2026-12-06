@@ -17,10 +17,9 @@ import { describe, it, expect } from '@jest/globals';
 process.env.MONGODB_URI ||= 'mongodb://127.0.0.1:27017/billing-offers-cycle';
 
 const {
-  decideForAccount, candidatesFor, annualPackValue, packForDimension,
-  DEFAULT_ANNOYANCE_COST_CENTS, FRUSTRATION_CONFIDENCE_FLOOR,
+  decideForAccount, candidatesFor, annualPackValue, packForDimension, FRUSTRATION_CONFIDENCE_FLOOR,
 } = await import('../src/helpers/offers-cycle.js');
-const { inHoldout } = await import('../src/helpers/offers-gates.js');
+const { inHoldout, DEFAULT_ANNOYANCE_COST_CENTS } = await import('../src/helpers/offers-gates.js');
 const { config } = await import('../src/config.js');
 
 type Facts = Parameters<typeof decideForAccount>[0];
@@ -140,6 +139,37 @@ describe('decideForAccount — the order of refusals', () => {
     // Clamping would silently turn the operator's stated policy into another.
     expect(decideForAccount(facts(), { expiryDays: 45, quietDays: 45 }))
       .toMatchObject({ status: 'suppressed', reason: 'preflight_refused' });
+  });
+
+  it('takes its policy knobs from config (OFFERS_* env), not only from compiled defaults', () => {
+    const offers = config.offers as unknown as Record<string, number>;
+    const saved = { ...offers };
+    try {
+      // Holdout: 100% puts every account in the control group.
+      offers.holdoutPercent = 100;
+      expect(decideForAccount(facts())).toMatchObject({ status: 'suppressed', reason: 'holdout' });
+      offers.holdoutPercent = 0;
+      expect(decideForAccount(facts({ orgId: HELD_OUT })).holdout).toBe(false);
+
+      // Quiet period + decline backoff: 10 + 5 days after a declined send.
+      offers.quietPeriodDays = 10;
+      offers.declineBackoffDays = 5;
+      offers.expiryDays = 7;
+      const sent = new Date('2026-11-01T00:00:00.000Z');
+      const d = decideForAccount(facts({ lastSentAt: sent, lastWasDeclined: true }), { now: new Date('2026-11-12T00:00:00.000Z') });
+      expect(d).toMatchObject({ status: 'suppressed', reason: 'quiet_period' });
+      expect(d.holdUntil).toEqual(new Date('2026-11-16T00:00:00.000Z'));
+      const now = new Date('2026-11-20T00:00:00.000Z');
+      const sentNow = decideForAccount(facts({ lastSentAt: sent, lastWasDeclined: true }), { now });
+      expect(sentNow.status).toBe('sent');
+      expect(sentNow.expiresAt).toEqual(new Date('2026-11-27T00:00:00.000Z'));
+
+      // Annoyance cost: priced above the strong candidate's EV, it is refused.
+      offers.annoyanceCostCents = 1_000_000;
+      expect(decideForAccount(facts())).toMatchObject({ status: 'suppressed', reason: 'negative_ev' });
+    } finally {
+      Object.assign(offers, saved);
+    }
   });
 
   it('records no_rule_matched when the rules produced nothing', () => {

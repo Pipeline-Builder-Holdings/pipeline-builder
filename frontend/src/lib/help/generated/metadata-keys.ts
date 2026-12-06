@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bf2a897843f2e50ec8c6fe97a6b588169e22abdc80dc0e2ce150708c127cc7c8
+// SOURCE-SHA256: b12a44b3c63bec24a9ce997eb6549d1d7cebaf0248e1fdd2095bd261c5737b50
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -539,7 +539,7 @@ export const metadataKeysTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Import existing IAM roles for pipeline and build steps. Wiring: Typed config — parsed by roleConfigFromMetadata() into a RoleConfig and resolved via resolveRole(). The four keys express roleArn / roleName / codeBuildDefault; the full oidc variant requires the typed BuilderProps.role prop."
+          "content": "Import an existing IAM role as the pipeline role. Wiring: Typed config — parsed by roleConfigFromMetadata() into a RoleConfig and resolved via resolveRole(). The four keys express roleArn / roleName; the full oidc variant requires the typed BuilderProps.role prop."
         },
         {
           "type": "table",

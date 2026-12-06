@@ -17,7 +17,7 @@ export type PipelineTemplateUpdate = Partial<Omit<PipelineTemplate, 'id' | 'crea
  * `private` / `org` / `public` visibility ladder built by
  * {@link buildPipelineTemplateConditions}.
  */
-export class PipelineTemplateService extends CrudService<
+class PipelineTemplateService extends CrudService<
   PipelineTemplate,
   PipelineTemplateFilter,
   PipelineTemplateInsert,

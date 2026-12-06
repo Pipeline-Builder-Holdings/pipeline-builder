@@ -79,12 +79,16 @@ import {
   emailAvailable,
   recordedDelivery,
   sendRecipientConfirmation,
+  startDelivery,
 } from '../services/report-delivery.js';
 import { reportIdentity } from '../services/report-identity.js';
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
 
+
+/** The redeliver refusal while another attempt holds the run's delivery. */
+const STILL_DELIVERING = 'This report is still being delivered — check back in a few minutes';
 
 /** Section ids a definition may carry. Checked against the live registry. */
 const sectionIdSchema = z.string().min(1).max(64).refine((id) => getReportSection(id) !== undefined, {
@@ -146,10 +150,11 @@ const policyBody = z.object({
   externalSharing: z.boolean().optional(),
   recipientDomains: z.array(z.string().trim().min(1).max(253)).max(25).nullable().optional(),
   requireApproval: z.boolean().optional(),
-  // The org's DEFAULTS for a new report. Validated through the same shared parsers the
-  // definition routes use, so an admin cannot set a default that a report would refuse.
+  // The org's DEFAULTS for a new report. The week start is the same enum a definition
+  // takes and the timezone goes through the definition's own parser (below), so an
+  // admin cannot set a default that a report would refuse.
   defaultTimezone: z.string().trim().min(1).max(64).nullable().optional(),
-  defaultWeekStart: z.string().trim().min(1).max(10).nullable().optional(),
+  defaultWeekStart: z.enum(WEEK_STARTS).nullable().optional(),
 }).strict();
 
 /** The public half of a definition. No internal ids a manager cannot use. */
@@ -523,7 +528,7 @@ export function createStakeholderReportRoutes(): Router {
         definition,
         ...(label ? { periodLabel: label } : {}),
         ...(regenerate ? { regenerate } : {}),
-        features: (req.user as { features?: string[] } | undefined)?.features ?? [],
+        features: req.user?.features ?? [],
         // The STRICT subtree read rather than the request-driven `rollupIds`: the
         // scope lives on the DEFINITION, not in a query parameter, and an
         // unreachable platform must fail this run rather than compose a rollup
@@ -680,7 +685,7 @@ export function createStakeholderReportRoutes(): Router {
       const result = await attachExecutiveSummary(run, {
         snapshot: run.snapshot as never,
         orgId,
-        features: (req.user as { features?: string[] } | undefined)?.features ?? [],
+        features: req.user?.features ?? [],
         // A lead who navigates away stops the provider call (and its spend).
         signal: clientAbortSignal(res),
         // Route + verified principal attribute the aiCalls unit; an impersonation
@@ -795,13 +800,22 @@ export function createStakeholderReportRoutes(): Router {
     }
     const previous = recordedDelivery(run);
     if (previous?.state === 'delivering' && Date.now() - Date.parse(previous.attemptedAt) < config.delivery.staleMs) {
-      return sendError(res, 409, 'This report is still being delivered — check back in a few minutes', ErrorCode.CONFLICT);
+      return sendError(res, 409, STILL_DELIVERING, ErrorCode.CONFLICT);
     }
     if (previous && previous.state !== 'delivering' && !deliveryIncomplete(previous)) {
       return sendError(res, 409, 'This report already reached every recipient and destination', ErrorCode.CONFLICT);
     }
     const definition = await stakeholderReportStore.getDefinition(orgId, run.definitionId);
     if (!definition) return sendError(res, 404, 'Report definition not found', ErrorCode.NOT_FOUND);
+
+    // The claim is a compare-and-set against the record read above, so a second click
+    // (or a redeliver racing the publish's own attempt) cannot fan out a second time.
+    const started = await startDelivery(definition, run, previous);
+    if (!started) {
+      return sendError(res, 409, STILL_DELIVERING, ErrorCode.CONFLICT);
+    }
+    // Detached like publish: `finished` never rejects and records the outcome on the run.
+    void started.finished;
 
     recordAudit({
       action: 'reporting.report.redelivered',
@@ -817,7 +831,6 @@ export function createStakeholderReportRoutes(): Router {
         alreadyDelivered: previous?.delivered.recipientIds.length ?? 0,
       },
     });
-    void deliverAndRecord(definition, run, previous);
     ctx.log('COMPLETED', 'Redelivering report run', { runId: id, attempt: (previous?.attempts ?? 0) + 1 });
     return sendSuccess(res, 202, { run: runView(run) });
   }));
@@ -1078,10 +1091,6 @@ export function createStakeholderReportRoutes(): Router {
     if (patch.defaultTimezone) {
       const tz = parseReportTimezone({ tz: patch.defaultTimezone });
       if (typeof tz !== 'string') return sendBadRequest(res, tz.error, ErrorCode.VALIDATION_ERROR);
-    }
-    if (patch.defaultWeekStart) {
-      const ws = parseWeekStart({ weekStart: patch.defaultWeekStart });
-      if (typeof ws !== 'string') return sendBadRequest(res, ws.error, ErrorCode.VALIDATION_ERROR);
     }
     const priorPolicy = await stakeholderReportStore.getReportPolicy(orgId);
     await stakeholderReportStore.setReportPolicy(orgId, {

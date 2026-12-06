@@ -453,7 +453,7 @@ export function GeneratedConfigReview({
             <span className="label" id={`${uid}-generated-config`}>Generated configuration</span>
             {generating ? (
               <span className="text-xs text-info font-medium flex items-center gap-1">
-                <LoadingSpinner size="sm" /> Streaming...
+                <LoadingSpinner size="sm" label={null} /> Streaming...
               </span>
             ) : (
               <Button variant="secondary" size="sm" onClick={onEditJson} disabled={disabled}>

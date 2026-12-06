@@ -146,8 +146,11 @@ export function AiUsagePanel({ orgId, isTeam }: {
         )}
       </div>
 
-      {reportQ.error ? (
-        <ErrorAlert message={formatError(reportQ.error, 'Could not load AI usage')} />
+      {reportQ.error || (!report && !reportQ.loading && bucketing.ready) ? (
+        <ErrorAlert
+          message={reportQ.error ? formatError(reportQ.error, 'Could not load AI usage') : 'Could not load AI usage.'}
+          onRetry={reportQ.refetch}
+        />
       ) : !report ? (
         <div className="h-24 skeleton rounded" />
       ) : noUsage ? (

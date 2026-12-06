@@ -23,6 +23,8 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 // Shared store the mongoose mock reads/writes — the test manipulates it directly
 // to simulate lease expiry. Keyed by `${source}:${eventId}`.
 const store = new Map<string, any>();
+/** Set to make the next `deleteOne` reject (a Mongo outage during a release). */
+let failNextDelete = false;
 
 jest.unstable_mockModule('mongoose', () => {
   const Schema = class {
@@ -72,6 +74,7 @@ jest.unstable_mockModule('mongoose', () => {
     // Honors EVERY filter field (not just the key) — a compare-and-delete whose
     // status/claimToken no longer match must leave the row alone, like Mongo.
     deleteOne: async (filter: any) => {
+      if (failNextDelete) { failNextDelete = false; throw new Error('mongo down'); }
       const key = keyOf(filter);
       const existing = store.get(key);
       const matches = existing && Object.entries(filter).every(([k, v]) => existing[k] === v);
@@ -84,6 +87,7 @@ jest.unstable_mockModule('mongoose', () => {
 });
 
 const { claimWebhookEvent, markWebhookEventDone, releaseWebhookEvent, webhookEventStatus } = await import('../src/models/webhook-dedupe.js');
+const { setCounterEmitter, resetCounterEmitter } = await import('@pipeline-builder/api-core');
 
 /** Force the in-progress lease into the past — the crash-recovery signal Mongo's
  *  TTL produces after a process dies before the done-marker is written. */
@@ -242,6 +246,19 @@ describe('releaseWebhookEvent (handled failure)', () => {
 
     await releaseWebhookEvent('sns', 'evt_done_race', tokenA!);
     expect(store.get('sns:evt_done_race')?.status).toBe('done');
+  });
+
+  it('never throws on a failed release — it counts the stranded claim per provider instead', async () => {
+    const counts: Array<[string, Record<string, string> | undefined]> = [];
+    setCounterEmitter((name, labels) => { counts.push([name, labels]); });
+    try {
+      const token = await claimWebhookEvent('stripe', 'evt_rel_fail');
+      failNextDelete = true;
+      await expect(releaseWebhookEvent('stripe', 'evt_rel_fail', token!)).resolves.toBeUndefined();
+      expect(counts).toContainEqual(['billing_webhook_claim_release_failed_total', { provider: 'stripe' }]);
+    } finally {
+      resetCounterEmitter();
+    }
   });
 });
 

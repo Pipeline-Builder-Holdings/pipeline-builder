@@ -95,7 +95,7 @@ export default function ForgotPasswordPage() {
                   disabled={submitting}
                 />
                 <Button type="submit" fullWidth disabled={submitting || !email.trim()} className="text-sm">
-                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" /> Sending…</> : 'Send reset link'}
+                  {submitting ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Sending…</> : 'Send reset link'}
                 </Button>
               </form>
             )}

@@ -138,6 +138,21 @@ describe('buildAndPush', () => {
     mockReadFileSync.mockImplementation(readFileDefault);
   });
 
+  it('removes the registry-credential dir when the metadata temp dir cannot be created', async () => {
+    mockMkdtempSync.mockImplementation((prefix: string) => {
+      if (String(prefix).includes('pb-buildmeta-')) throw new Error('ENOSPC');
+      return '/tmp/pb-dockercfg-test';
+    });
+    try {
+      await expect(buildAndPush(makeRequest())).rejects.toThrow('ENOSPC');
+      expect(mockRmSync).toHaveBeenCalledWith('/tmp/pb-dockercfg-test', expect.objectContaining({ recursive: true, force: true }));
+      expect(mockSpawn).not.toHaveBeenCalled();
+    } finally {
+      mockMkdtempSync.mockReset();
+      mockMkdtempSync.mockReturnValue('/tmp/pb-dockercfg-test');
+    }
+  });
+
   it('attaches mode=min provenance (never max — build args may carry secrets)', async () => {
     await buildAndPush(makeRequest());
     const args = mockSpawn.mock.calls[0][1];

@@ -24,8 +24,6 @@ const logger = createLogger('org-domain-service');
  *  caller downgrades to a request). Never mapped to an HTTP status. */
 const JOIN_MEMBERSHIP_REVOKED = 'JOIN_MEMBERSHIP_REVOKED';
 
-/** A pending join request nobody acts on for this long is removed (the person may ask again). */
-export const JOIN_REQUEST_PENDING_TTL_MS = 30 * 86_400_000;
 /** Well-known consumer/freemail domains that must never be usable for domain-join
  *  (a shared mailbox provider isn't an "org"). Defense-in-depth beyond DNS proof. */
 const FREEMAIL_DOMAINS = new Set([
@@ -250,11 +248,18 @@ class OrgDomainService {
       if (!doc.verified) throw new Error(DOMAIN_NOT_VERIFIED);
       if (!(await isDomainJoinEntitled(orgId))) throw new Error(DOMAIN_NOT_ENTITLED);
     }
-    doc.autoJoin = mode;
-    await doc.save();
+    // Conditional on the domain STILL being verified: the re-verification sweep
+    // may un-verify it after the read above, and a plain save would then
+    // re-open discovery on a domain whose proof is gone.
+    const updated = await OrgDomain.findOneAndUpdate(
+      { _id: doc._id, organizationId: orgId, ...(mode !== 'off' ? { verified: true } : {}) },
+      { $set: { autoJoin: mode } },
+      { returnDocument: 'after' },
+    );
+    if (!updated) throw new Error(mode !== 'off' ? DOMAIN_NOT_VERIFIED : DOMAIN_NOT_FOUND);
     // Turning discovery off strands any pending requests from this domain — deny them.
-    if (mode === 'off') await this.cancelPendingRequestsForDomain(orgId, doc.domain);
-    return doc;
+    if (mode === 'off') await this.cancelPendingRequestsForDomain(orgId, updated.domain);
+    return updated;
   }
 
   /**
@@ -273,9 +278,15 @@ class OrgDomainService {
       if ((org as { parentOrgId?: unknown } | null)?.parentOrgId) throw new Error(DOMAIN_SHARE_NOT_ROOT);
       if (!doc.verified) throw new Error(DOMAIN_SHARE_UNVERIFIED);
     }
-    doc.sharedWithTeams = shared;
-    await doc.save();
-    return doc;
+    // Conditional on the domain STILL being verified when turning sharing on (the
+    // re-verification sweep may un-verify it after the read above).
+    const updated = await OrgDomain.findOneAndUpdate(
+      { _id: doc._id, organizationId: orgId, ...(shared ? { verified: true } : {}) },
+      { $set: { sharedWithTeams: shared } },
+      { returnDocument: 'after' },
+    );
+    if (!updated) throw new Error(shared ? DOMAIN_SHARE_UNVERIFIED : DOMAIN_NOT_FOUND);
+    return updated;
   }
 
   async deleteDomain(orgId: string, domainId: string): Promise<boolean> {
@@ -516,13 +527,13 @@ class OrgDomainService {
   }
 
   /**
-   * Remove PENDING requests nobody has acted on for {@link JOIN_REQUEST_PENDING_TTL_MS}
+   * Remove PENDING requests nobody has acted on for `JOIN_REQUEST_PENDING_TTL_DAYS`
    * (the requester may simply ask again), auditing each as `org.join.expire`
    * against its org. Returns how many were removed. Throws on a database
    * error, so the sweep that runs it records the failure.
    */
   async expireStaleJoinRequests(now: Date = new Date()): Promise<number> {
-    const cutoff = new Date(now.getTime() - JOIN_REQUEST_PENDING_TTL_MS);
+    const cutoff = new Date(now.getTime() - envLite.joinRequestPendingTtlDays * 86_400_000);
     const stale = await JoinRequest.find({ status: 'pending', updatedAt: { $lte: cutoff } })
       .select('_id organizationId userId email').limit(500).lean();
     if (stale.length === 0) return 0;

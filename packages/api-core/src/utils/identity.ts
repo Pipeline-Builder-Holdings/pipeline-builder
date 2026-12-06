@@ -14,8 +14,6 @@ export interface RequestIdentity {
   readonly userId?: string;
   /** Request ID from x-request-id header */
   readonly requestId?: string;
-  /** User role from x-user-role header (decoded from JWT) */
-  readonly role?: string;
 }
 
 /**
@@ -113,7 +111,6 @@ export function actorId(rc: { userId?: string | null }): string {
  * - x-org-id: Organization identifier (INTERNAL SERVICE hops only, see below)
  * - x-user-id: User identifier
  * - x-request-id: Request trace identifier
- * - x-user-role: User role
  *
  * @param req - HTTP request object
  * @returns Identity object with orgId, userId, requestId, and role
@@ -163,6 +160,5 @@ export function getIdentity(req: HttpRequest): RequestIdentity {
     orgId,
     userId: user?.sub || getHeaderString(req.headers['x-user-id']),
     requestId: getHeaderString(req.headers['x-request-id']),
-    role: user?.role || getHeaderString(req.headers['x-user-role']),
   };
 }

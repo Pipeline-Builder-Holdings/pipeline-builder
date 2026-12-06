@@ -410,6 +410,20 @@ describe('reportMarketplaceAddonUsage — usage-credit realization', () => {
     expect(mockSubscriptionFindById).toHaveBeenCalled();
   });
 
+  it('counts a period claim it could not undo after a failed re-grant (the period would never re-credit)', async () => {
+    const granted = creditSub();
+    mockSubscriptionFindOne.mockResolvedValue(creditSub());
+    mockGrantPeriodicCredits.mockRejectedValueOnce(new Error('grant failed'));
+    mockSubscriptionFindOneAndUpdate.mockImplementation((query: any, update: any) => {
+      if (update?.$unset?.['metadata.lastCreditPeriod'] !== undefined) return Promise.reject(new Error('mongo down'));
+      if (query['metadata.lastCreditPeriod']) return Promise.resolve(granted);
+      return Promise.resolve(null);
+    });
+
+    await reportMarketplaceAddonUsage('org-1', new Date('2026-07-29T14:00:00Z')).catch(() => undefined);
+    expect(mockIncCounter).toHaveBeenCalledWith('billing_marketplace_period_claim_undo_failed_total', {});
+  });
+
   it('warns + counts an unrealizable balance (credit but no priced meterable dimension)', async () => {
     mockConfig.marketplace.dimensionPriceMap = {}; // seats now unpriced
     mockSubscriptionFindOne.mockResolvedValue(creditSub());

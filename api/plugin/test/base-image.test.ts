@@ -49,6 +49,12 @@ describe('parseImageRef', () => {
     expect(parseImageRef('alpine@sha256:xyz')).toBeNull();
     expect(parseImageRef('')).toBeNull();
   });
+
+  it('rejects a ref that would reach crane as a FLAG (tenant-controlled FROM line)', () => {
+    expect(parseImageRef('--insecure.evil/x')).toBeNull();
+    expect(parseImageRef('-v.evil:1/x')).toBeNull();
+    expect(baseImageLocations('--platform=all.evil/x', { host: 'registry', port: 5000, network: '', http: true })).toEqual([]);
+  });
 });
 
 describe('provenanceImageMaterials', () => {

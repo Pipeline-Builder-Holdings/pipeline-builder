@@ -214,7 +214,9 @@ export const prefsStore = {
    * `before` (the row this save started from): the save awaits DNS and
    * encryption between its read and this write, and writing back the whole row
    * it read would revert a confirmation (or anything else) that landed in
-   * between. A new row is inserted whole.
+   * between. A new row is inserted whole — as ONE upsert on the org, so two
+   * concurrent first saves can't both insert (the loser's changed columns land
+   * on the winner's row instead of failing on the org's unique key).
    */
   async put(prefs: SecurityPrefs, before: SecurityPrefs): Promise<void> {
     const { orgId, updatedAt: _ignored, ...values } = prefs;
@@ -222,14 +224,9 @@ export const prefsStore = {
       k === 'updatedBy' || !sameValue(v, (before as unknown as Record<string, unknown>)[k])
     )));
     const now = new Date();
-    await elevated(async (tx) => {
-      const existing = await tx.select({ orgId: T().orgId }).from(T()).where(eq(T().orgId, orgId)) as Array<{ orgId: string }>;
-      if (existing.length > 0) {
-        await tx.update(T()).set({ ...changed, updatedAt: now }).where(eq(T().orgId, orgId));
-      } else {
-        await tx.insert(T()).values({ orgId, ...values, updatedAt: now });
-      }
-    });
+    await elevated((tx) => tx.insert(T())
+      .values({ orgId, ...values, updatedAt: now })
+      .onConflictDoUpdate({ target: [T().orgId], set: { ...changed, updatedAt: now } }));
   },
 };
 
@@ -548,6 +545,10 @@ export interface SecurityWebhookPayload {
   subject: string;
   text: string;
   code?: string;
+  /** N30 `PLUGIN_VULN_GATE`: the findings at or above `failOn` that broke the floor. */
+  gated?: number;
+  /** N30: the `PLUGIN_VULN_FAIL_ON` the gate ran at, when `high` (absent = `critical`). */
+  failOn?: 'high';
   critical?: number;
   high?: number;
   findings?: PluginScanFinding[];
@@ -617,7 +618,7 @@ export async function sendWebhook(prefs: SecurityPrefs, payload: SecurityWebhook
 
 async function sendRelay(event: 'N30' | 'N31' | 'N32' | 'N33', recipients: EcosystemRecipientSpec[], content: { subject: string; text: string }, opts: EnqueueOptions): Promise<EnqueueOutcome | 'failed'> {
   try {
-    return await enqueueEcosystemNotification(event, recipients, { subject: content.subject.slice(0, 500), text: content.text.slice(0, 10_000) }, opts);
+    return await enqueueEcosystemNotification(event, recipients, content, opts);
   } catch (err) {
     incCounter('plugin_security_notification_failed_total', { event });
     logger.warn('Plugin security notice not sent', { event, error: errorMessage(err) });
@@ -819,9 +820,7 @@ export async function notifyRescanFindings(n: RescanFindingsNotice): Promise<num
     for (const target of n.orgs) {
       const prefs = prefsByOrg.get(target.orgId) ?? defaultPrefs(target.orgId);
       if (!prefs.notifyRescan) continue;
-      const opts: EnqueueOptions = prefs.digestMode === 'immediate'
-        ? { immediate: true }
-        : { deliverAfter: nextEcosystemDigestTime(prefs.digestMode), digestKey: `N31:${target.orgId}` };
+      const opts = digestOptions(prefs, 'N31');
       const affected = await affectedPipelines(n, target.orgId);
       // The pipeline writers of an org whose pipelines run the version hear it in
       // the same notice (the relay de-duplicates anyone on both lists), worded for
@@ -1041,7 +1040,7 @@ export async function notifyAcceptancesLapsed(lapsed: readonly LapsedAcceptanceN
         ...await pipelineOwnerRecipients(prefs),
         ...(accepters.length > 0 ? [{ kind: 'org_members' as const, orgId, userIds: accepters.slice(0, MAX_TARGET_USERS) }] : []),
       ];
-      await sendRelay('N33', recipients, { subject, text }, { immediate: true });
+      const relayed = await sendRelay('N33', recipients, { subject, text }, { immediate: true });
       await sendWebhook(prefs, {
         event: 'N33',
         type: 'pipeline.vuln.acceptance_lapsed',
@@ -1062,7 +1061,8 @@ export async function notifyAcceptancesLapsed(lapsed: readonly LapsedAcceptanceN
         })),
         occurredAt: new Date().toISOString(),
       });
-      notified++;
+      // Like N31: an org counts as notified only when the relay took its notice.
+      if (relayed !== 'failed') notified++;
     } catch (err) {
       incCounter('plugin_security_notification_failed_total', { event: 'N33' });
       logger.warn('Lapsed-acceptance notice failed', { orgId, error: errorMessage(err) });

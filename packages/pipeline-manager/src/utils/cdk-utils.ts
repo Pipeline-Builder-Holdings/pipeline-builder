@@ -4,13 +4,24 @@
 import { execSync, spawn } from 'child_process';
 import path from 'path';
 import { printError } from './output-utils.js';
+import { shellQuote } from '../config/cli.constants.js';
 
 /**
  * Path to dist/boilerplate.js. tsc emits commands at dist/commands/, so
  * boilerplate is one level up.
  */
-export function resolveBoilerplatePath(callerDir: string): string {
+function resolveBoilerplatePath(callerDir: string): string {
   return path.join(callerDir, '..', 'boilerplate.js');
+}
+
+/**
+ * The `--app=…` argument that runs the bundled boilerplate app. cdk executes the
+ * app string through a shell, so the path is quoted INSIDE the app command and the
+ * whole command is quoted again for the outer `cdk` shell line — an install path
+ * with a space or a quote stays one argument at both levels.
+ */
+export function boilerplateAppArg(callerDir: string): string {
+  return `--app=${shellQuote(`node ${shellQuote(resolveBoilerplatePath(callerDir))}`)}`;
 }
 
 export interface CdkInfo {

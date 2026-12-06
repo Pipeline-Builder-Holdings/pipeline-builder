@@ -124,6 +124,20 @@ describe('CreateTemplateModal', () => {
     expect(at(apiFn('createPipelineTemplate').mock.calls, 0)[0]).toMatchObject({ name: 'web-template', visibility: 'private', inputs: [], props: PROPS });
   });
 
+  it('removing an input row above the focused one keeps focus and values on the right row', async () => {
+    renderCreate({ pipeline: PIPELINE as never });
+    await screen.findByDisplayValue('repo');
+    fireEvent.click(screen.getByRole('button', { name: /Add input/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add input/ }));
+    fireEvent.change(at(screen.getAllByLabelText('Input name'), 2), { target: { value: 'region' } });
+    const focused = at(screen.getAllByLabelText('Input name'), 2);
+    focused.focus();
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Remove input' }), 0));
+    expect(screen.getAllByLabelText('Input name')).toHaveLength(2);
+    expect(document.activeElement).toBe(focused);
+    expect(focused).toHaveValue('region');
+  });
+
   it('a refused create keeps the modal usable and shows the server message', async () => {
     apiFn('createPipelineTemplate').mockResolvedValueOnce({ success: false, message: 'A template with that name exists' });
     apiFn('createPipelineTemplate').mockRejectedValueOnce(new Error('network down'));
@@ -221,6 +235,18 @@ describe('EditTemplateModal', () => {
     expect(body.props).toMatchObject({ project: 'web', organization: 'acme', global: { 'aws:cdk:repo:url': REPO_URL } });
     expect(await screen.findByText('Template updated successfully!')).toBeInTheDocument();
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('removing an input row above the focused one keeps focus on the same row', async () => {
+    renderEdit();
+    expect(await screen.findByDisplayValue('repoUrl')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add input/ }));
+    fireEvent.change(at(screen.getAllByLabelText('Input name'), 1), { target: { value: 'debug' } });
+    const focused = at(screen.getAllByLabelText('Input name'), 1);
+    focused.focus();
+    fireEvent.click(at(screen.getAllByRole('button', { name: 'Remove input' }), 0));
+    expect(document.activeElement).toBe(focused);
+    expect(focused).toHaveValue('debug');
   });
 
   it('an empty name or a mis-named input sends nothing and returns to step one', async () => {

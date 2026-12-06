@@ -30,7 +30,7 @@ import { fetchWithTimeout, log } from './util.js';
  * why an auth failure re-reads the SECRET, not just the token.
  *
  * Environment variables: see `config.ts` (the only reader of `process.env`; set by
- * pipeline-manager's `events-stack.json`), plus `PLATFORM_ACCESS_KEY` — the `pb_sa_…`
+ * pipeline-manager's `account-stack.json`), plus `PLATFORM_ACCESS_KEY` — the `pb_sa_…`
  * key set directly, skipping the `PLATFORM_SECRET_NAME` Secrets Manager read.
  */
 

@@ -9,8 +9,8 @@
  * which inherits process.env.PATH) find it.
  */
 
-import { execSync } from 'child_process';
-import { existsSync, mkdirSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { chmodSync, existsSync, mkdirSync, rmSync } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -34,7 +34,7 @@ const FETCHABLE: Record<string, (osId: string, arch: string) => string> = {
   yq: (osId, arch) => `https://github.com/mikefarah/yq/releases/latest/download/yq_${osId}_${arch}`,
   minikube: (osId, arch) => `https://storage.googleapis.com/minikube/releases/latest/minikube-${osId}-${arch}`,
   kubectl: (osId, arch) => {
-    const ver = execSync('curl -fsSL https://dl.k8s.io/release/stable.txt', { timeout: 15000 }).toString().trim();
+    const ver = execFileSync('curl', ['-fsSL', 'https://dl.k8s.io/release/stable.txt'], { timeout: 15000 }).toString().trim();
     return `https://dl.k8s.io/release/${ver}/bin/${osId}/${arch}/kubectl`;
   },
 };
@@ -53,8 +53,9 @@ function hostOsArch(): { osId: string; arch: string } {
 
 /**
  * Download `tool` into {@link TOOLS_DIR} (idempotent — skips if already present)
- * and mark it executable. Returns true on success. Single-quoted args are
- * injection-safe; `tool` is only ever a known key from {@link FETCHABLE}.
+ * and mark it executable. Returns true on success. curl runs with an argument
+ * array (no shell), so neither the path nor a remotely-served version string can
+ * alter the command; `tool` is only ever a known key from {@link FETCHABLE}.
  */
 export function fetchTool(tool: string): boolean {
   const urlFor = FETCHABLE[tool];
@@ -64,9 +65,12 @@ export function fetchTool(tool: string): boolean {
   const { osId, arch } = hostOsArch();
   try {
     mkdirSync(TOOLS_DIR, { recursive: true });
-    execSync(`curl -fsSL --output '${dest}' '${urlFor(osId, arch)}' && chmod +x '${dest}'`, { stdio: 'ignore', timeout: 120000 });
+    execFileSync('curl', ['-fsSL', '--output', dest, urlFor(osId, arch)], { stdio: 'ignore', timeout: 120000 });
+    chmodSync(dest, 0o755);
     return existsSync(dest);
   } catch {
+    // A failed or partial download must not be mistaken for an installed tool next run.
+    rmSync(dest, { force: true });
     return false;
   }
 }

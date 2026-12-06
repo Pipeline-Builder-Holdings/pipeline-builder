@@ -194,13 +194,6 @@ const RoleNameConfigSchema = z.object({
   }).strict(),
 }).strict();
 
-const CodeBuildDefaultRoleConfigSchema = z.object({
-  type: z.literal('codeBuildDefault'),
-  options: z.object({
-    roleName: z.string().min(1).max(64).optional(),
-  }).strict().default({}),
-}).strict();
-
 const ConditionMapSchema = z.record(z.string().min(1), z.union([z.string(), z.array(z.string())]));
 
 /**
@@ -267,14 +260,13 @@ const OidcRoleConfigSchema = z.object({
 
 /**
  * The pipeline-level IAM role (pipeline-core `RoleConfig`): an existing role by
- * ARN or name, a CodeBuild default role, or an OIDC-federated role. Validated
+ * ARN or name, or an OIDC-federated role. Validated
  * here rather than passed through, because a tenant-supplied role is IAM the
  * platform deploys into the tenant's account.
  */
 export const RoleConfigSchema = z.discriminatedUnion('type', [
   RoleArnConfigSchema,
   RoleNameConfigSchema,
-  CodeBuildDefaultRoleConfigSchema,
   OidcRoleConfigSchema,
 ]);
 

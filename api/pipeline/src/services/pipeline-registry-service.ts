@@ -127,7 +127,7 @@ type IdentityRow = { pipelineName: string | null; project: string; organization:
  * stack and CodePipeline that exist — and a difference is kept as
  * `identityMismatch: { expected, actual }`.
  */
-export function registryIdentity(row: IdentityRow, actual: { pipelineName?: string; stackName?: string }): {
+function registryIdentity(row: IdentityRow, actual: { pipelineName?: string; stackName?: string }): {
   pipelineName: string; stackName: string; identityMismatch: RegistryIdentityMismatch | null;
 } {
   const expected = deployedPipelineNames({

@@ -18,6 +18,7 @@
 
 import { createLogger, parsePage } from '@pipeline-builder/api-core';
 import { IMP_NOT_APPROVED, IMP_EXPIRED, IMP_NOT_FOUND, IMP_ALREADY_DECIDED, IMP_NOT_LIVE } from './impersonation-errors.js';
+import { envLite } from '../config/env-lite.js';
 import { IMPERSONATION_REQUEST_TTL_MS, IMPERSONATION_SESSION_TTL_MS } from '../constants/impersonation.js';
 import { IMPERSONATION_OPEN_STATUSES, type ImpersonationApprovalReason, type ImpersonationApproverMode, type ImpersonationPolicy } from '../constants/vocabulary.js';
 import { toOrgId } from '../helpers/org-id.js';
@@ -29,17 +30,6 @@ import {
 } from '../models/index.js';
 
 const logger = createLogger('impersonation-service');
-
-/**
- * Break-glass rate limit: emergency accesses per sysadmin, per rolling window.
- *
- * An unlimited bypass that is merely logged becomes routine. Exceeding the cap
- * does NOT refuse — a hard stop on emergency access is itself a lockout, and
- * would bite during exactly the incident it exists for. It ESCALATES instead: the
- * request needs a second sysadmin even where it otherwise would not.
- */
-export const BREAKGLASS_WINDOW_DAYS = 30;
-export const BREAKGLASS_CAP = 5;
 
 /** Why a break-glass request needs a second sysadmin. */
 export type FourEyesReason = 'policy_denied' | 'rate_limit';
@@ -225,7 +215,7 @@ class ImpersonationService {
           requesterSuperAdmin: operator.isSuperAdmin,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     // `expiresAt` comes back so the caller can cap the session token at the
     // record's window: the token must never outlive the record it redeems.
@@ -274,7 +264,7 @@ class ImpersonationService {
           decidedAt: now,
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (updated) return { ok: true, request: updated };
 
@@ -313,7 +303,7 @@ class ImpersonationService {
     fourEyes: FourEyesReason | null;
     recentCount: number;
   }> {
-    const since = new Date(Date.now() - BREAKGLASS_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const since = new Date(Date.now() - envLite.breakglassWindowDays * 24 * 60 * 60 * 1000);
     const recentCount = await ImpersonationRequest.countDocuments({
       requesterId: input.requesterId, breakglass: true, createdAt: { $gte: since },
     });
@@ -321,7 +311,7 @@ class ImpersonationService {
     const policyDenied = input.policy?.resolved === true && input.policy.policy === 'denied';
     const fourEyes: FourEyesReason | null = policyDenied
       ? 'policy_denied'
-      : recentCount >= BREAKGLASS_CAP ? 'rate_limit' : null;
+      : recentCount >= envLite.breakglassCap ? 'rate_limit' : null;
 
     // Same supersede-before-insert as createRequest: the partial unique index
     // allows one pending request per (requester, target).
@@ -512,7 +502,7 @@ class ImpersonationService {
     const updated = await ImpersonationRequest.findOneAndUpdate(
       { _id: requestId, status: 'consumed' },
       { $set: { status: 'revoked', revokedBy: actorId, revokedAt: now } },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (updated) return { ok: true, request: updated };
 

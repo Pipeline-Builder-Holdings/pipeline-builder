@@ -83,7 +83,7 @@ describe('syncEntitledSets', () => {
 
     // standard rules batch subscribed + activated; advanced (not entitled) deactivated
     expect(bulkSubscribeActive).toHaveBeenCalledWith('org-1', STANDARD, 'u1', TX);
-    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, 'u1', TX);
+    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, TX);
     expect(res.activated).toEqual(STANDARD);
     expect(res.deactivated).toEqual([]); // advanced rows weren't active, so no real change
   });
@@ -101,7 +101,7 @@ describe('syncEntitledSets', () => {
     // Org had all advanced rules active; now entitled to standard only.
     getActive.mockResolvedValue([...ADVANCED]);
     const res = await svc.syncEntitledSets('org-1', ['standard'], 'u1');
-    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, 'u1', TX);
+    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, TX);
     expect(res.deactivated).toEqual(ADVANCED);
   });
 
@@ -118,7 +118,7 @@ describe('syncEntitledSets', () => {
 
     const res = await svc.syncEntitledSets('org-1', ['standard'], 'u1');
 
-    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, 'u1', TX);
+    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, TX);
     expect(bulkSetActive.mock.calls.flatMap((c: unknown[]) => c[1] as string[])).not.toContain('both');
     expect(res.deactivated).toEqual(['a1']);
     expect(res.activated).toEqual(STANDARD);
@@ -148,8 +148,8 @@ describe('syncEntitledSets', () => {
     getActive.mockResolvedValue([...STANDARD, ...ADVANCED]);
     const res = await svc.syncEntitledSets('org-1', [], 'u1');
     expect(bulkSubscribeActive).not.toHaveBeenCalled();
-    expect(bulkSetActive).toHaveBeenCalledWith('org-1', STANDARD, false, 'u1', TX);
-    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, 'u1', TX);
+    expect(bulkSetActive).toHaveBeenCalledWith('org-1', STANDARD, false, TX);
+    expect(bulkSetActive).toHaveBeenCalledWith('org-1', ADVANCED, false, TX);
     expect(res.deactivated.sort()).toEqual([...STANDARD, ...ADVANCED].sort());
   });
 

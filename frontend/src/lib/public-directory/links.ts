@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** URLs and small derivations shared by the public directory pages. */
+import { sameOriginPath } from '@/lib/same-origin';
 import { OFFICIAL_PUBLISHER } from './types';
 
 /** The project's source repository. */
@@ -31,12 +32,12 @@ export function pluginPagePath(publisher: string, name: string): string {
   return `/plugins/${encodeURIComponent(publisher)}/${encodeURIComponent(name)}`;
 }
 
-/** `/plugins/category/<id>`. */
 /** The public, signed SBOM of one listed version (SPDX JSON). */
 export function versionSbomPath(publisher: string, name: string, version: string): string {
   return `/api/public/plugins/${encodeURIComponent(publisher)}/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/sbom`;
 }
 
+/** `/plugins/category/<id>`. */
 export function categoryPagePath(category: string): string {
   return `/plugins/category/${encodeURIComponent(category)}`;
 }
@@ -71,7 +72,7 @@ export function pipelineSnippet(publisher: string, name: string, latestVersion: 
 /** Only same-origin paths or https URLs are ever rendered as links from listing data. */
 export function safeExternalUrl(url: string | null | undefined): string | null {
   if (!url) return null;
-  if (url.startsWith('/') && !url.startsWith('//')) return url;
+  if (url.startsWith('/')) return sameOriginPath(url);
   try {
     const u = new URL(url);
     return u.protocol === 'https:' ? u.toString() : null;

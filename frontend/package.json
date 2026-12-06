@@ -176,6 +176,7 @@
       "^@pipeline-builder/api-core/pipeline-runners$": "<rootDir>/../packages/api-core/src/types/pipeline-runners.ts",
       "^@pipeline-builder/api-core/pipeline-naming$": "<rootDir>/../packages/api-core/src/types/pipeline-naming.ts",
       "^@pipeline-builder/api-core/pipeline-source$": "<rootDir>/../packages/api-core/src/types/pipeline-source.ts",
+      "^@pipeline-builder/api-core/sensitive-keys$": "<rootDir>/../packages/api-core/src/types/sensitive-keys.ts",
       "^\\.\\./(middleware/system-org|utils/env)\\.js$": "<rootDir>/../packages/api-core/src/$1.ts",
       "^\\./(plugin-remediation|toolchain-remediation|package-version-order|wire-vocabulary|pipeline-runners)\\.js$": "<rootDir>/../packages/api-core/src/types/$1.ts",
       "^\\.\\./utils/semver\\.js$": "<rootDir>/../packages/api-core/src/utils/semver.ts",

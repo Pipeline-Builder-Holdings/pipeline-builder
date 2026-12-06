@@ -95,8 +95,8 @@ const NO_AUTO_INIT: InputSpec = { flag: 'no-auto-init', key: 'noAutoInit', descr
 const LEAN: InputSpec = { flag: 'lean', key: 'lean', description: 'ec2: trim optional observability/admin services so the stack fits a t3.xlarge (pair with --instance-type t3.xlarge)', boolean: true };
 
 // SES / email family — shared by ec2 + eks. SES is provisioned BY DEFAULT
-// on AWS deploys; `--no-email` is the opt-out (`--email` is a harmless no-op kept
-// for back-compat).
+// on AWS deploys; `--no-email` is the opt-out (`--email` states the default
+// explicitly, and wins over an AI-parsed `email: false`).
 const EMAIL: readonly InputSpec[] = [
   { flag: 'email', key: 'email', description: 'Enable SES transactional email (on by default for AWS)', boolean: true },
   { flag: 'no-email', key: 'noEmail', description: 'Skip SES (transactional email is provisioned by default)', boolean: true },

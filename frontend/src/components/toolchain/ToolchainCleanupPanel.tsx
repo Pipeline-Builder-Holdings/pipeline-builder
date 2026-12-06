@@ -7,7 +7,7 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { Button } from '@/components/ui/Button';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { useToast } from '@/components/ui/Toast';
@@ -30,7 +30,7 @@ export function ToolchainCleanupPanel({ canWrite, onChanged }: { canWrite: boole
   if (!candidates) {
     return read.error
       ? <RetryError message={formatError(read.error, 'Could not load cleanup candidates')} onRetry={read.refetch} />
-      : <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+      : <InlineLoading className="py-4 text-sm text-fg-muted" />;
   }
 
   const remove = async (v: string, token: string) => {

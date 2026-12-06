@@ -19,6 +19,15 @@ let insertReturnsRow = true;
 const withTenantTxMock = jest.fn(async (fn: (tx: unknown) => unknown) => {
   const txId = `tx#${++txCounter}`;
   const tx = {
+    select: () => {
+      txLog.push(`select:${txId}`);
+      const chain: Record<string, unknown> = {
+        from: () => chain,
+        where: () => chain,
+        for: async () => [{ id: 'r-a', orgId: 'org-a', name: 'rule-a' }, { id: 'r-b', orgId: 'org-a', name: 'rule-b' }],
+      };
+      return chain;
+    },
     insert: () => {
       txLog.push(`insert:${txId}`);
       let row: Record<string, unknown> = {};
@@ -52,12 +61,18 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
       version: 'col_version',
     },
     complianceRule: {
+      id: 'col_rid',
       orgId: 'col_rorgId',
       name: 'col_rname',
       policyId: 'col_policyId',
+      deletedAt: 'col_rdeletedAt',
     },
+    complianceRuleHistory: {},
   },
 }));
+
+const invalidateRulesCache = jest.fn(async (_orgId: string) => undefined);
+jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({ complianceRuleService: { invalidateRulesCache } }));
 
 const { CompliancePolicyService } = await import('../src/services/policy-service.js');
 
@@ -71,6 +86,7 @@ describe('CompliancePolicyService', () => {
     txCounter = 0;
     insertReturnsRow = true;
     withTenantTxMock.mockClear();
+    invalidateRulesCache.mockClear();
   });
 
   describe('createWithRules', () => {
@@ -86,8 +102,10 @@ describe('CompliancePolicyService', () => {
       // Exactly one transaction, and both statements ran on that same tx —
       // a failed rule-link rolls back the policy insert.
       expect(withTenantTxMock).toHaveBeenCalledTimes(1);
-      expect(txLog).toEqual(['insert:tx#1', 'update:tx#1']);
+      // policy insert, lock the live rules, re-parent them, their history rows.
+      expect(txLog).toEqual(['insert:tx#1', 'select:tx#1', 'update:tx#1', 'insert:tx#1']);
       expect(updateSets[0]).toEqual(expect.objectContaining({ policyId: 'pol-1', updatedBy: 'user-1' }));
+      expect(invalidateRulesCache).toHaveBeenCalledWith('org-a');
     });
 
     it('409s instead of overwriting an existing policy — and links no rules', async () => {

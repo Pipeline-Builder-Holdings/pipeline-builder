@@ -86,6 +86,64 @@ suite('profile email change (real Mongo)', () => {
     expect(after.emailVerificationToken).toBeUndefined();
   });
 
+  /** Run `between` once, right after the NEXT `Model.<method>` read resolves. */
+  function interleaveAfter(model: any, method: string, between: () => Promise<unknown>): () => void {
+    const original = model[method];
+    let fired = false;
+    model[method] = function (this: unknown, ...a: unknown[]) {
+      const q = original.apply(this, a);
+      const exec = q.exec.bind(q);
+      q.exec = async (...e: unknown[]) => {
+        const doc = await exec(...e);
+        if (!fired) { fired = true; await between(); }
+        return doc;
+      };
+      return q;
+    };
+    return () => { model[method] = original; };
+  }
+
+  it('a click RACING an email change never verifies the new address', async () => {
+    await m.User.updateOne({ _id: userId }, { $set: { isEmailVerified: false } });
+    const { authService } = await import('../src/services/auth-service.js');
+    const dispatch = await authService.createVerificationToken(userId);
+    const change = () => userProfileService.updateProfile(userId, { email: 'someone@bigcorp.example' });
+
+    // The change lands between the verify's token lookup and its write.
+    let changed = false;
+    const restore = interleaveAfter(m.User, 'findOne', async () => { changed = true; await change(); });
+    try {
+      await authService.verifyEmailWithToken(dispatch!.rawToken);
+    } finally {
+      restore();
+    }
+    if (!changed) await change();
+
+    const after = await m.User.findById(userId).lean();
+    expect(after.email).toBe('someone@bigcorp.example');
+    expect(after.isEmailVerified).toBe(false);
+  });
+
+  it('a link minted RACING an email change is mailed to the address it can verify', async () => {
+    await m.User.updateOne({ _id: userId }, { $set: { isEmailVerified: false } });
+    const { authService } = await import('../src/services/auth-service.js');
+
+    // The change lands between the mint's user read and its token write.
+    const restore = interleaveAfter(m.User, 'findById', () => userProfileService.updateProfile(userId, { email: 'someone@bigcorp.example' }));
+    let dispatch: { rawToken: string; email: string } | null;
+    try {
+      dispatch = await authService.createVerificationToken(userId);
+    } finally {
+      restore();
+    }
+
+    // Whatever was minted went to the CURRENT address — never the old one.
+    expect(dispatch!.email).toBe('someone@bigcorp.example');
+    await authService.verifyEmailWithToken(dispatch!.rawToken);
+    const after = await m.User.findById(userId).lean();
+    expect(after.email).toBe('someone@bigcorp.example');
+  });
+
   it('updateProfile treats re-sending the current address as no change', async () => {
     const r = await userProfileService.updateProfile(userId, { email: 'OWNER@example.com', username: 'renamed' });
     expect(r.previousEmail).toBeUndefined();

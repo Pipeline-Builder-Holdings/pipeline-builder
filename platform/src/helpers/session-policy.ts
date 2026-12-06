@@ -35,7 +35,7 @@ const MINUTE_MS = 60 * 1000;
 
 /** The platform defaults (`SESSION_MAX_AGE_DAYS` / `SESSION_IDLE_TIMEOUT_MINUTES` unset). */
 const DEFAULT_MAX_AGE_DAYS = 30;
-export const DEFAULT_IDLE_TIMEOUT_MINUTES = 15;
+const DEFAULT_IDLE_TIMEOUT_MINUTES = 15;
 
 /** Upper bound an org may store for the maximum age (days). */
 export const SESSION_POLICY_MAX_DAYS = 365;

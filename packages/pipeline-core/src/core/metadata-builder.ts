@@ -258,8 +258,7 @@ export function networkConfigFromMetadata(metadata: MetaDataType): NetworkConfig
 }
 
 /**
- * Build a RoleConfig from `iam:role` metadata keys (roleArn / roleName /
- * codeBuildDefault). The 4 keys can't express the full `oidc` option set, so an
+ * Build a RoleConfig from `iam:role` metadata keys (roleArn / roleName). The 4 keys can't express the full `oidc` option set, so an
  * `oidc` type from metadata is ignored. Returns undefined when no keys are set.
  */
 export function roleConfigFromMetadata(metadata: MetaDataType): RoleConfig | undefined {
@@ -277,8 +276,6 @@ export function roleConfigFromMetadata(metadata: MetaDataType): RoleConfig | und
     case 'roleName':
       if (!roleName) return undefined;
       return { type: 'roleName', options: { roleName, ...(mutable !== undefined && { mutable }) } };
-    case 'codeBuildDefault':
-      return { type: 'codeBuildDefault', options: { ...(roleName && { roleName }) } };
     default:
       return undefined;
   }

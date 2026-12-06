@@ -201,7 +201,6 @@ export function createEcosystemConsoleRoutes(): Router {
     sendSuccess(res, 200, { advisory: await withdrawAdvisory(caller, param(req, 'id'), bodyFrom(req, ReasonBody)) });
   }));
 
-  // Re-sign every public/* image (after a plugin-signing key rotation).
   // -- The scheduled vulnerability rescan --------------------------------------
   // Its schedule, the run in progress, a pending Run now and the last 10 runs.
   router.get('/vuln-rescan', ...moderate, ecosystemRoute(async ({ res }) => {
@@ -225,6 +224,7 @@ export function createEcosystemConsoleRoutes(): Router {
     sendSuccess(res, 202, out);
   }));
 
+  // Re-sign every public/* image (after a plugin-signing key rotation).
   router.post('/resign', ...moderate, stepUp, a('registry.image.resign'), ecosystemRoute(async ({ req, res, caller }) => {
     sendSuccess(res, 200, await resignAll(caller, bodyFrom(req, ReasonBody)));
   }));

@@ -52,9 +52,14 @@ const account = {
   lastActiveOrgId: 'org-1',
   comparePassword: jest.fn(async (candidate: string) => candidate === 'OldPassw0rd'),
   save: jest.fn(async () => undefined),
+  unmarkModified: jest.fn(),
 };
 jest.unstable_mockModule('../src/models/index.js', () => ({
-  User: { findById: () => ({ select: async () => account }) },
+  User: {
+    findById: () => ({ select: async () => account }),
+    // The bump is a query-level `$inc` (services/password-rotation.ts).
+    findOneAndUpdate: () => ({ lean: async () => ({ tokenVersion: account.tokenVersion + 1 }) }),
+  },
 }));
 jest.unstable_mockModule('../src/services/session/access-tokens.js', () => ({
   enforceOrgAssurance: async (_u: unknown, _m: unknown, a: unknown) => a,

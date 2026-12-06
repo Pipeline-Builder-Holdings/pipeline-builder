@@ -116,7 +116,7 @@ function analysisTargetOf(parsed: ParsedGitUrl, body: { repoToken?: string; bran
 interface Asker { orgId: string; parentOrgId?: string; userId: string }
 
 function askerOf(req: Request, orgId: string, userId: string): Asker {
-  const parent = (req as Request & { user?: { parentOrganizationId?: string } }).user?.parentOrganizationId;
+  const parent = req.user?.parentOrganizationId;
   return { orgId, ...(parent ? { parentOrgId: parent } : {}), userId };
 }
 
@@ -666,8 +666,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
    * frameworks, package manager, Dockerfile/CDK — WITHOUT a generation: no model
    * call, no `aiCalls` slot (the request is metered on apiCalls like any other,
    * and a call forwarded by the Ask agent carries its on-behalf marker). Exists
-   * for the agent's `propose_plugin_from_repo`, which used to run a whole
-   * pipeline generation only to keep its `analysis`.
+   * for the agent's `propose_plugin_from_repo`, which needs only the `analysis`.
    *
    * Same gate as the generators it feeds (`pipelines:write` + `ai_generation`) —
    * the summary is an input to an AI draft — with its own per-org burst cap

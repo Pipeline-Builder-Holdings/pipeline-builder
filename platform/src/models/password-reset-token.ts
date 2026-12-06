@@ -10,8 +10,8 @@ import { Schema, model, Types, type HydratedDocument } from 'mongoose';
  * Only the SHA-256 of the emailed secret is stored, so a database read never
  * yields a usable link. A token is SINGLE-USE: the reset claims it with an
  * atomic `findOneAndDelete`, so two concurrent submissions of the same link
- * produce exactly one password change. At most one live token per account —
- * issuing a new one deletes the previous ones.
+ * produce exactly one password change. At most one token per account — `userId`
+ * is unique, and issuing a new one replaces the previous one in place.
  *
  * `expiresAt` carries a TTL index, so an unclaimed token disappears on its own;
  * the reset ALSO filters `expiresAt > now`, because the TTL monitor runs about
@@ -29,7 +29,7 @@ export type PasswordResetTokenDocument = HydratedDocument<PasswordResetTokenData
 
 const passwordResetTokenSchema = new Schema<PasswordResetTokenData>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     tokenHash: { type: String, required: true, unique: true },
     createdAt: { type: Date, required: true, default: Date.now },
     expiresAt: { type: Date, required: true },

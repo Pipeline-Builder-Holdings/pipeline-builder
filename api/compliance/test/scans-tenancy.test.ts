@@ -56,9 +56,10 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => {
     returning: () => Promise.resolve(insertedRowRef.value ? [insertedRowRef.value] : []),
   };
   const dbLike = {
-    select: () => ({ from: () => ({ where: () => Promise.resolve([]) }) }),
+    select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([]), { limit: () => Promise.resolve([]) }) }) }),
     insert: () => insertChain,
     update: () => ({ set: () => ({ where: () => ({ returning: () => Promise.resolve([]) }) }) }),
+    execute: async () => [],
   };
   return stubModule('@pipeline-builder/pipeline-data', {
     schema: {

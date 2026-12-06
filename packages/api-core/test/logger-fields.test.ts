@@ -14,8 +14,8 @@
  */
 import { describe, it, expect, afterEach } from '@jest/globals';
 
-import { createLogger, setLogContextProvider } from '../src/utils/logger.js';
 import { logFields } from '../src/utils/log-fields.js';
+import { createLogger, setLogContextProvider } from '../src/utils/logger.js';
 import { maskLine, SENSITIVE_VALUE_PATTERNS } from '../src/utils/sensitive-patterns.js';
 
 function render(meta: Record<string, unknown>): Record<string, unknown> {

@@ -492,6 +492,32 @@ export class StakeholderReportStore {
   }
 
   /**
+   * Claim a run's delivery: write `delivery` only while the stored record is still
+   * the one the caller saw — none at all (`expectedAttemptedAt` null: a first
+   * delivery), or the attempt that started at `expectedAttemptedAt` (a redelivery).
+   *
+   * The compare-and-set is what stops two attempts racing for one run (a double
+   * click on redeliver, or a redeliver landing before a publish's own attempt has
+   * written its record) from both fanning out to the same managers. Returns
+   * whether this caller won.
+   */
+  async claimDelivery(orgId: string, id: string, expectedAttemptedAt: string | null, delivery: Record<string, unknown>): Promise<boolean> {
+    const seen = expectedAttemptedAt === null
+      ? isNull(schema.reportRun.delivery)
+      : sql`${schema.reportRun.delivery}->>'attemptedAt' = ${expectedAttemptedAt}`;
+    const rows = await withTenantTx((tx) => tx.update(schema.reportRun)
+      .set({ delivery, updatedAt: new Date() })
+      .where(and(
+        eq(schema.reportRun.id, id),
+        eq(schema.reportRun.orgId, orgId),
+        isNull(schema.reportRun.deletedAt),
+        seen,
+      ))
+      .returning({ id: schema.reportRun.id }));
+    return rows.length > 0;
+  }
+
+  /**
    * Publish a run.
    *
    * Conditional on the row still being unpublished (`published_at IS NULL`), so

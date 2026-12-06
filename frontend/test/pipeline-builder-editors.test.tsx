@@ -393,16 +393,14 @@ describe('RoleSection', () => {
     expect(onMutable).toHaveBeenCalledWith(false);
   });
 
-  it('CodeBuild default takes an optional name; OIDC by provider ARN locks the issuer', () => {
-    const { fields } = renderRole('codeBuildDefault');
-    change(screen.getByLabelText('Role name (optional)'), 'cb-role');
-    change(screen.getByLabelText('Role type'), 'oidc');
+  it('OIDC by provider ARN locks the issuer', () => {
+    const { fields } = renderRole('oidc');
     change(screen.getByLabelText('Provider ARN'), 'arn:aws:iam::1:oidc-provider/x');
     expect(screen.getByLabelText('Issuer URL')).toBeDisabled();
     change(screen.getByLabelText('Client IDs (comma-separated)'), 'sts.amazonaws.com');
     change(screen.getByLabelText('Description (optional)'), 'CI');
     change(screen.getByLabelText('Role name (optional)'), 'gh');
-    expect(fields.map(([f]) => f)).toEqual(['roleName', 'oidcProviderArn', 'oidcClientIds', 'oidcDescription', 'roleName']);
+    expect(fields.map(([f]) => f)).toEqual(['oidcProviderArn', 'oidcClientIds', 'oidcDescription', 'roleName']);
     change(screen.getByLabelText('Role type'), 'none');
     expect(screen.queryByLabelText('Provider ARN')).not.toBeInTheDocument();
   });

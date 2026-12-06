@@ -1391,14 +1391,17 @@ describe('POST /messages/:id/reply — first-response measurement', () => {
     expect(mockStampFirst).not.toHaveBeenCalled();
   });
 
-  it('does NOT stamp, or close the page, for a system-org member who is not SUPPORT STAFF', async () => {
-    // Being in the system org is not being support: a billing user's reply must
-    // not stop a premium case's response clock or close its on-call page.
+  it('REFUSES (403) a system-org member who is not SUPPORT STAFF — no reply, no stamp, page left open', async () => {
+    // Being in the system org is not being support: a billing user must not put
+    // words in a tenant's case (they would read as support's), nor stop a
+    // premium case's response clock or close its on-call page.
     mockFindCase.mockResolvedValue({
       id: 'case-1', level: 'support_premium', severity: 'high', createdAt: new Date().toISOString(), awaitingTotalSeconds: 0,
     } as never);
     mockStampFirst.mockResolvedValue(true as never);
-    await reply(SYSTEM_ORG, ['messages:write']);
+    const res = await reply(SYSTEM_ORG, ['messages:write'], { aal: 1 });
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockCreate).not.toHaveBeenCalled();
     expect(mockStampFirst).not.toHaveBeenCalled();
     expect(mockResolveCasePage).not.toHaveBeenCalled();
   });

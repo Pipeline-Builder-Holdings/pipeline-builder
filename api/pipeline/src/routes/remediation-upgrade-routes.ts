@@ -51,7 +51,7 @@ export interface RemediationAdvisories {
 }
 
 /** One row as the page reads it (dates ISO). */
-export function upgradeDto(row: UpgradeRow, advisories?: RemediationAdvisories) {
+function upgradeDto(row: UpgradeRow, advisories?: RemediationAdvisories) {
   const iso = (d: Date | null) => (d ? d.toISOString() : null);
   return {
     id: row.id,
@@ -81,7 +81,7 @@ export function upgradeDto(row: UpgradeRow, advisories?: RemediationAdvisories) 
  * (its `cleared` ids, graded by its `targeted` findings). Sysadmin-scoped by
  * the explicit ids: an Official fix's remediation is the system org's row.
  */
-export async function remediationAdvisories(ids: readonly string[]): Promise<Map<string, RemediationAdvisories>> {
+async function remediationAdvisories(ids: readonly string[]): Promise<Map<string, RemediationAdvisories>> {
   const out = new Map<string, RemediationAdvisories>();
   const unique = [...new Set(ids)].filter((id) => UUID.test(id));
   if (unique.length === 0) return out;

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // child_process is mocked so prereq checks are hermetic + fast (no real docker/aws).
-import { describe, it, expect, jest, beforeEach, afterAll } from '@jest/globals';
 
 jest.mock('child_process', () => ({
   execSync: jest.fn(() => {
@@ -13,6 +12,7 @@ jest.mock('child_process', () => ({
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { describe, it, expect, jest, beforeEach, afterAll } from '@jest/globals';
 import { diagnoseFailure, isAiConfigured, parseGoal } from '../src/agent/ai.js';
 import { executionBlocked } from '../src/agent/executor.js';
 import { deriveHealthUrl } from '../src/agent/health.js';

@@ -38,16 +38,6 @@ const gate = createConcurrencyGate({
   onOccupancy: (inFlight) => setGauge('registry_sign_inflight', {}, inFlight),
 });
 
-/** Current occupancy — for the metrics above and for tests. */
-export function signingGateState(): { inFlight: number; waiting: number } {
-  return gate.state();
-}
-
-/** Test seam: drop a queue left behind by a failed assertion. */
-export function _resetSigningGate(): void {
-  gate.reset();
-}
-
 /** Run `fn` holding a signing slot. */
 export async function withSigningSlot<T>(label: string, fn: () => Promise<T>): Promise<T> {
   const queuedAt = Date.now();

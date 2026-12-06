@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendError, generateOpenApiSpec, ErrorCode, createLogger, verifyServicePrincipal, createHealthRouter, clientVersionGate, setCounterEmitter, setGaugeEmitter, requireAuth, safeEqual, createEnvSseTicketStore, SSE_TICKET_TTL_MS, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId } from '@pipeline-builder/api-core';
+import { sendSuccess, sendError, generateOpenApiSpec, ErrorCode, createLogger, verifyServicePrincipal, createHealthRouter, clientVersionGate, setCounterEmitter, setGaugeEmitter, requireAuth, safeEqual, createEnvSseTicketStore, SSE_TICKET_TTL_MS, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, isProductionEnv } from '@pipeline-builder/api-core';
 import type { OpenApiSpecOptions } from '@pipeline-builder/api-core';
 import { Config, CoreConstants } from '@pipeline-builder/pipeline-core';
 import { getConnection } from '@pipeline-builder/pipeline-data';
@@ -13,7 +13,7 @@ import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { v7 as uuid } from 'uuid';
 import { etagMiddleware } from './etag-middleware.js';
-import { createEnvRedisIdempotencyStore, setIdempotencyStore, type IdempotencyStore } from './idempotency-middleware.js';
+import { createEnvRedisIdempotencyStore, markRequestTimedOut, setIdempotencyStore, type IdempotencyStore } from './idempotency-middleware.js';
 import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
 import { readinessGuard, withReadinessState } from './readiness.js';
@@ -120,7 +120,7 @@ function applySecurityHeaders(app: Express, options: CreateAppOptions, enableOpe
   // not in production. In prod, Swagger should be served behind a separate
   // host or auth-gated route; the main app keeps the strict CSP so a Stored
   // XSS in any handler can't `eval()` arbitrary script.
-  const allowSwaggerCsp = enableOpenApi && process.env.NODE_ENV !== 'production';
+  const allowSwaggerCsp = enableOpenApi && !isProductionEnv();
   if (enableHelmet) {
     app.use(helmet({
       contentSecurityPolicy: {
@@ -322,6 +322,8 @@ function applyRequestTelemetry(app: Express): void {
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setTimeout(REQUEST_TIMEOUT_MS, () => {
       if (!res.headersSent) {
+        // The handler keeps running: its idempotency reservation must outlive this 503.
+        markRequestTimedOut(res);
         sendError(res, 503, 'Request timeout');
       }
     });
@@ -445,7 +447,7 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   const {
     enableRateLimit = true,
     logStream = false,
-    enableOpenApi = process.env.NODE_ENV !== 'production',
+    enableOpenApi = !isProductionEnv(),
   } = options;
 
   const serviceName = apiServerConfig.server.serviceName;

@@ -273,7 +273,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
   } else if (deploy && isActiveDeployStatus(deploy.status)) {
     const cancelAccepted = cancelRequested === deploy.requestId;
     body = (
-      <div className="space-y-3" data-testid="deploy-progress">
+      <div className="space-y-3" data-testid="deploy-progress" data-live-progress>
         <p className="text-sm text-fg flex flex-wrap items-center gap-x-2 gap-y-1 break-words" role="status">
           <LoadingSpinner size="sm" label={null} />
           {DEPLOY_STATUS_LABEL[deploy.status]}: <strong>{deployTargetLabel({ label: deploy.runnerLabel, isOwn: true, ownerOrgName: null }, deploy.region)}</strong>

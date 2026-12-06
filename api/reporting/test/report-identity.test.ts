@@ -15,7 +15,6 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
-import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -28,10 +27,6 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     get(...args: unknown[]) { return mockGet(...args); }
   },
   getServiceAuthHeader: (...a: unknown[]) => { mockAuthHeader(...a); return 'Bearer reporting-service-token'; },
-}));
-
-jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
-  Config: { get: () => ({ services: { platformHost: 'platform', platformPort: 3000 } }) },
 }));
 
 const { httpReportIdentity, reportIdentity, setReportIdentity } = await import('../src/services/report-identity.js');

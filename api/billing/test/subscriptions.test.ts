@@ -86,6 +86,7 @@ const mockPlanFindOne = jest.fn<(...args: unknown[]) => any>();
 const mockPlanFindById = jest.fn<(...args: unknown[]) => any>();
 
 jest.unstable_mockModule('../src/models/plan.js', () => ({
+  SELLABLE_PLAN_FILTER: { isActive: true, tier: { $ne: 'unlimited' } },
   Plan: {
     findOne: mockPlanFindOne,
     findById: mockPlanFindById,
@@ -1211,5 +1212,64 @@ describe('POST /subscriptions/:id/reactivate', () => {
     await handler(req, res);
 
     expect(mockSendError).toHaveBeenCalledWith(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+  });
+});
+
+const { config: mockedConfig } = await import('../src/config.js') as unknown as { config: { billingProvider: string } };
+
+describe('AWS Marketplace subscriptions are managed in AWS, never in-app', () => {
+  const config = mockedConfig;
+  const routes: Array<[string, 'put' | 'post', string]> = [
+    ['plan change', 'put', '/subscriptions/:id'],
+    ['cancel', 'post', '/subscriptions/:id/cancel'],
+    ['reactivate', 'post', '/subscriptions/:id/reactivate'],
+  ];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsSystemAdmin.mockReturnValue(true);
+    mockValidateBody.mockReturnValue({ ok: true, value: { planId: 'enterprise' } });
+    mockPlanFindOne.mockResolvedValue({ _id: 'enterprise', name: 'Enterprise', tier: 'enterprise' });
+  });
+
+  it.each(routes)('refuses a %s on a Marketplace deployment (the provider call is a no-op, so the local change would be unbilled)', async (_label, method, path) => {
+    const saved = config.billingProvider;
+    config.billingProvider = 'aws-marketplace';
+    try {
+      const sub = makeSubscription({ cancelAtPeriodEnd: true });
+      mockSubscriptionFindOne.mockResolvedValue(sub);
+      const res = mockRes();
+      await getHandler(method, path)(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+      expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('AWS Marketplace'), expect.anything());
+      expect(sub.save).not.toHaveBeenCalled();
+      expect(mockSubscriptionUpdateOne).not.toHaveBeenCalled();
+    } finally {
+      config.billingProvider = saved;
+    }
+  });
+});
+
+describe('the internal `unlimited` tier is never selectable in-app', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockIsSystemAdmin.mockReturnValue(true);
+  });
+
+  it('plan change looks the plan up excluding the unlimited tier', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { planId: 'unlimited' } });
+    mockSubscriptionFindOne.mockResolvedValue(makeSubscription());
+    mockPlanFindOne.mockResolvedValue(null);
+    const res = mockRes();
+    await getHandler('put', '/subscriptions/:id')(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+    expect(mockPlanFindOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'unlimited', tier: { $ne: 'unlimited' } }));
+    expect(mockSendError).toHaveBeenCalledWith(res, 404, 'Plan not found', expect.anything());
+  });
+
+  it('create looks the plan up excluding the unlimited tier', async () => {
+    mockValidateBody.mockReturnValue({ ok: true, value: { planId: 'unlimited' } });
+    mockPlanFindOne.mockResolvedValue(null);
+    const res = mockRes();
+    await getHandler('post', '/subscriptions')(mockReq(), res);
+    expect(mockPlanFindOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'unlimited', tier: { $ne: 'unlimited' } }));
   });
 });

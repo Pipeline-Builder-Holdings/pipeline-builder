@@ -13,7 +13,10 @@ async function freshConfig() {
   return (await import('../src/config.js')).config;
 }
 
-afterEach(() => { delete process.env.ASK_DRAFT_OUTCOME_TIMEOUT_MS; });
+afterEach(() => {
+  delete process.env.ASK_DRAFT_OUTCOME_TIMEOUT_MS;
+  delete process.env.ASK_AGENT_MAX_STEPS;
+});
 
 describe('ASK_DRAFT_OUTCOME_TIMEOUT_MS', () => {
   it('defaults to 3 s', async () => {
@@ -30,5 +33,20 @@ describe('ASK_DRAFT_OUTCOME_TIMEOUT_MS', () => {
     expect((await freshConfig()).http.draftOutcomeTimeoutMs).toBe(3000);
     process.env.ASK_DRAFT_OUTCOME_TIMEOUT_MS = '0';
     expect((await freshConfig()).http.draftOutcomeTimeoutMs).toBe(100);
+  });
+});
+
+describe('ASK_AGENT_MAX_STEPS', () => {
+  it('defaults to 6 steps', async () => {
+    expect((await freshConfig()).model.maxAgentSteps).toBe(6);
+  });
+
+  it('is read from the env and clamped to 1-20', async () => {
+    process.env.ASK_AGENT_MAX_STEPS = '4';
+    expect((await freshConfig()).model.maxAgentSteps).toBe(4);
+    process.env.ASK_AGENT_MAX_STEPS = '0';
+    expect((await freshConfig()).model.maxAgentSteps).toBe(1);
+    process.env.ASK_AGENT_MAX_STEPS = '99';
+    expect((await freshConfig()).model.maxAgentSteps).toBe(20);
   });
 });

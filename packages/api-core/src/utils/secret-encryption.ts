@@ -159,9 +159,7 @@ async function kmsDecrypt32(keyId: string, ciphertextB64: string, region?: strin
  *        SECRET_ENCRYPTION_KMS_CIPHERTEXT=<base64-from-3>
  *
  * NO MANUAL WIRING: `initSecretEncryption()` picks this provider whenever both
- * vars are set and warms it before the service accepts traffic. (It used to
- * require a hand-written `setKeyProvider(new KmsKeyProvider())` that no service
- * ever called, so the mode was documented but unreachable.)
+ * vars are set and warms it before the service accepts traffic.
  *
  * Migrating env -> KMS: set the two vars above to the NEW wrapped master and
  * leave the old plaintext master in `SECRET_ENCRYPTION_KEY_PREVIOUS`. Reads
@@ -324,15 +322,10 @@ export async function initSecretEncryption(): Promise<{ provider: KeyProvider | 
   // there. Callers that need an instance (the per-org fallback) construct their
   // own `EnvKeyProvider` when this returns null.
   //
-  // The rotation fallback is resolved FIRST, and on both paths. It used to be
-  // resolved only after the KMS primary was installed, below — so with an env
-  // PRIMARY this function returned here and `SECRET_ENCRYPTION_KMS_CIPHERTEXT_
-  // PREVIOUS` was never read at all. The lazy `getPreviousProvider()` knows
-  // only the plaintext env var, so a KMS-wrapped outgoing master was silently
-  // ignored and every row still written under it failed to decrypt with an
-  // opaque auth-tag error. `reencrypt-secrets` counts that same var as
-  // `previousKeyConfigured`, so the tool reported itself ready to run a
-  // rotation whose reads could not succeed.
+  // The rotation fallback is resolved FIRST, on both paths: with an env
+  // PRIMARY this function returns below, and the lazy `getPreviousProvider()`
+  // knows only the plaintext env var, so a KMS-wrapped outgoing master
+  // (`SECRET_ENCRYPTION_KMS_CIPHERTEXT_PREVIOUS`) must be installed here.
   await initPreviousProvider();
 
   if (!keyId || !ciphertext) return { provider: null, mode: 'env' };

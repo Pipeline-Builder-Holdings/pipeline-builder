@@ -116,22 +116,29 @@ const OVERWRITE_REFUSAL: Readonly<
     : 'A plugin with this name and version already exists and belongs to another author.'),
 };
 
-/**
- * A managed toolchain release is immutable: an upload of an existing
- * (name, version) — live, yanked or a tombstone — is refused rather than
- * overwritten in place. The
- * loader counts a 409 as "already loaded".
- */
 /** A yanked version never becomes the default (it stops resolving for the default by definition). */
 function yankedNotDefault(name: string): ConflictError {
   return new ConflictError(`This version of ${name} is yanked and cannot be the default. Unyank it first.`);
 }
 
+/**
+ * A managed toolchain release is immutable: an upload of an existing
+ * (name, version) — live, yanked or a tombstone — is refused rather than
+ * overwritten in place. The loader counts a 409 as "already loaded".
+ */
 function managedVersionImmutable(name: string, version: string): ConflictError {
   return new ConflictError(
     `${name}@${version} is a managed toolchain release and is immutable; build a new release version instead.`,
     ErrorCode.PLUGIN_VERSION_IMMUTABLE,
     { name, version },
+  );
+}
+
+/** A version a pending publish request references (`frozen_at` set) is never deleted. */
+function frozenNotDeletable(): ConflictError {
+  return new ConflictError(
+    'This plugin version is referenced by a publish request and cannot be deleted.',
+    ErrorCode.PLUGIN_VERSION_FROZEN,
   );
 }
 
@@ -153,7 +160,6 @@ export function mergedMetadataSources(patch: MetadataSources): MetadataSources {
   return sql`coalesce(${schema.plugin.metadataSources}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` as unknown as MetadataSources;
 }
 
-/** Plugin CRUD service with multi-tenant access control. */
 /** {@link PluginService.update} options: the base optimistic-concurrency options
  *  plus the caller's write authority (needed to demote the current default). */
 export interface PluginUpdateOptions extends UpdateOptions {
@@ -168,6 +174,7 @@ function expectedTimestamp(value: Date | string | undefined): Date | undefined {
   return d;
 }
 
+/** Plugin CRUD service with multi-tenant access control. */
 export class PluginService extends CrudService<
   Plugin,
   PluginFilter,
@@ -292,6 +299,17 @@ export class PluginService extends CrudService<
 
   protected async onAfterDelete(id: string, entity: Plugin, userId: string): Promise<void> {
     await this.invalidateAndEmit('deleted', id, entity, userId);
+  }
+
+  /**
+   * The authoritative freeze check of every soft-delete (single and bulk). The
+   * callers' blocker checks run unlocked, BEFORE the delete; `freezeVersion`
+   * locks the row, so a publish request that froze the version in between has
+   * committed by the time the tombstone UPDATE holds the row, and the row it
+   * returns carries the freeze. Throwing rolls the delete back (409).
+   */
+  protected override async onDeleteInTx(entity: Plugin, _tx: TenantTx, _ctx: unknown): Promise<void> {
+    if (entity.frozenAt) throw frozenNotDeletable();
   }
 
   /** A restored plugin re-enters the live catalog, so it must be re-evaluated for
@@ -690,12 +708,7 @@ export class PluginService extends CrudService<
     // A managed toolchain release is deleted only by the Toolchain console.
     assertNotManaged(existing.name);
     const { frozen, listed, inUse } = await this.deleteBlockers(existing, orgId);
-    if (frozen) {
-      throw new ConflictError(
-        'This plugin version is referenced by a publish request and cannot be deleted.',
-        ErrorCode.PLUGIN_VERSION_FROZEN,
-      );
-    }
+    if (frozen) throw frozenNotDeletable();
     // In use by any pipeline: refused, force or not (assertRemovable throws).
     if (inUse > 0) {
       await this.assertRemovable(existing, 'delete');
@@ -998,6 +1011,13 @@ export class PluginService extends CrudService<
     return { yanked, promoted };
   }
 
+  /** Whether the row is still there (not soft-deleted): tells a lost race (409) from a gone row (null). */
+  private async liveRowExists(id: string, orgId: string): Promise<boolean> {
+    const rows = await withTenantTx((tx) => tx.select({ id: schema.plugin.id }).from(schema.plugin)
+      .where(and(eq(schema.plugin.id, id), eq(schema.plugin.orgId, orgId), isNull(schema.plugin.deletedAt))));
+    return rows.length > 0;
+  }
+
   /**
    * Reverse a yank: the version resolves for ranges and `latest` again. Its
    * lifecycle returns to what the timestamps say (`deprecated` when
@@ -1007,13 +1027,6 @@ export class PluginService extends CrudService<
    * is unyanked by the system org (409 PLUGIN_VERSION_FROZEN here), and one
    * that is not yanked is a 409 CONFLICT.
    */
-  /** Whether the row is still there (not soft-deleted): tells a lost race (409) from a gone row (null). */
-  private async liveRowExists(id: string, orgId: string): Promise<boolean> {
-    const rows = await withTenantTx((tx) => tx.select({ id: schema.plugin.id }).from(schema.plugin)
-      .where(and(eq(schema.plugin.id, id), eq(schema.plugin.orgId, orgId), isNull(schema.plugin.deletedAt))));
-    return rows.length > 0;
-  }
-
   async unyankVersion(existing: Plugin, orgId: string, userId: string): Promise<Plugin | null> {
     assertNotManaged(existing.name);
     if (await withTenantTx((tx) => this.isListed(tx, existing.id))) {

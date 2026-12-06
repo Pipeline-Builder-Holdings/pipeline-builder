@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ac83db62a38f6df0759c034f3685d490ae92268121137a58d569e26ed0cc172c
+// SOURCE-SHA256: 59e42c6c7e777b9a2cb83ff2322570e415ca13942b93dc26091b7cbc2eddd20d
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1001,6 +1001,46 @@ export const cliReferenceTopic: HelpTopic = {
               "PLATFORM_TLS_VERIFY",
               "No",
               "Set to false to skip TLS verification of the platform, for a dev platform on a self-signed certificate (NODE_TLS_REJECT_UNAUTHORIZED=0 counts the same). Ignored in NODE_ENV=production. The one name for this switch: the CLI, the synth and the key-rotation Lambda all read it. Prefer PLATFORM_CA_BUNDLE, which keeps verification on"
+            ],
+            [
+              "PLATFORM_CA_BUNDLE",
+              "No",
+              "PEM of a private CA to trust for the platform (verification stays on)"
+            ],
+            [
+              "PLATFORM_SECRET_NAME",
+              "No",
+              "Secrets Manager secret holding the platform credential, read by commands run with --store-tokens"
+            ],
+            [
+              "AWS_PROFILE / AWS_ACCESS_KEY_ID",
+              "No",
+              "Standard AWS credentials; when set they take precedence over --profile (which is ignored with a warning)"
+            ],
+            [
+              "AWS_ACCOUNT_ID / CDK_DEFAULT_ACCOUNT",
+              "No",
+              "infra bootstrap account when --account is not given"
+            ],
+            [
+              "IMAGE_REGISTRY_PULL_HOST",
+              "No",
+              "Registry host the synthesized pipeline pulls plugin images from; overrides the platform's advertised pull host"
+            ],
+            [
+              "PIPELINE_MANAGER_NO_UPDATE_CHECK",
+              "No",
+              "1 turns off the daily update notice"
+            ],
+            [
+              "PIPELINE_MANAGER_UPGRADE_SKIP_VERIFY",
+              "No",
+              "1 skips the npm registry-signature check in --upgrade (a mirror that does not serve npm's signing keys)"
+            ],
+            [
+              "NO_COLOR",
+              "No",
+              "1 disables colored output (same as --no-color)"
             ],
             [
               "ANTHROPIC_API_KEY (or other provider key)",

@@ -4,8 +4,7 @@
 /**
  * Unified diffs for remediation: the stored `remediation.diff` (what a reviewer
  * approves), the Official `export.diff` (re-rooted at deploy/plugins/<name>/),
- * the changed-line list the diff-scope check reads, and applying a drafted patch
- * (the ask-agent fallback). Pure.
+ * and the changed-line list the diff-scope check reads. Pure.
  */
 
 export type FileMap = ReadonlyMap<string, string>;
@@ -89,77 +88,4 @@ export function treeDiff(before: FileMap, after: FileMap, root = ''): string {
 export function changedLines(before: string | null, after: string | null): { removed: string[]; added: string[] } {
   const ops = lineOps(splitLines(before ?? ''), splitLines(after ?? ''));
   return { removed: ops.filter((o) => o.kind === '-').map((o) => o.text), added: ops.filter((o) => o.kind === '+').map((o) => o.text) };
-}
-
-// -- applying a patch ---------------------------------------------------------------
-
-export class PatchApplyError extends Error {
-  readonly code = 'PATCH_DOES_NOT_APPLY';
-  constructor(message: string) { super(message); this.name = 'PatchApplyError'; }
-}
-
-interface Hunk { aStart: number; lines: string[] }
-interface FilePatch { from: string | null; to: string | null; hunks: Hunk[] }
-
-const stripPrefix = (p: string): string | null => (p === '/dev/null' ? null : p.replace(/^[ab]\//, '').split('\t')[0]!);
-
-function parsePatch(diff: string): FilePatch[] {
-  const files: FilePatch[] = [];
-  const lines = diff.replace(/\r\n/g, '\n').split('\n');
-  let cur: FilePatch | null = null;
-  let hunk: Hunk | null = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.startsWith('--- ') && lines[i + 1]?.startsWith('+++ ')) {
-      cur = { from: stripPrefix(line.slice(4).trim()), to: stripPrefix(lines[i + 1]!.slice(4).trim()), hunks: [] };
-      files.push(cur);
-      hunk = null;
-      i++;
-      continue;
-    }
-    const h = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/.exec(line);
-    if (h) {
-      if (!cur) throw new PatchApplyError('hunk before a file header');
-      hunk = { aStart: Number(h[1]), lines: [] };
-      cur.hunks.push(hunk);
-      continue;
-    }
-    if (hunk && (line.startsWith(' ') || line.startsWith('-') || line.startsWith('+'))) hunk.lines.push(line);
-  }
-  return files;
-}
-
-/**
- * Apply a unified diff to a tree. Each hunk's context must match exactly (at
- * its line, or the nearest offset); paths must stay inside the tree (no `..`,
- * no absolute). Returns the new tree; throws {@link PatchApplyError}.
- */
-export function applyPatch(tree: FileMap, diff: string): Map<string, string> {
-  const out = new Map(tree);
-  const patches = parsePatch(diff);
-  if (patches.length === 0) throw new PatchApplyError('no file in the patch');
-  for (const fp of patches) {
-    const path = fp.to ?? fp.from;
-    if (!path || path.startsWith('/') || path.split('/').includes('..')) throw new PatchApplyError('patch path outside the build context');
-    if (fp.to === null) { out.delete(path); continue; }
-    let lines = fp.from === null ? [] : splitLines(out.get(fp.from) ?? (() => { throw new PatchApplyError(`no such file: ${fp.from}`); })());
-    let shift = 0;
-    for (const h of fp.hunks) {
-      const oldLines = h.lines.filter((l) => !l.startsWith('+')).map((l) => l.slice(1));
-      const newLines = h.lines.filter((l) => !l.startsWith('-')).map((l) => l.slice(1));
-      const want = Math.max(0, h.aStart - 1 + shift);
-      let at = -1;
-      for (let d = 0; d <= lines.length && at < 0; d++) {
-        for (const pos of d === 0 ? [want] : [want - d, want + d]) {
-          if (pos < 0 || pos + oldLines.length > lines.length) continue;
-          if (oldLines.every((l, k) => lines[pos + k] === l)) { at = pos; break; }
-        }
-      }
-      if (at < 0) throw new PatchApplyError(`hunk does not apply to ${path}`);
-      lines = [...lines.slice(0, at), ...newLines, ...lines.slice(at + oldLines.length)];
-      shift += newLines.length - oldLines.length + (at - want);
-    }
-    out.set(path, lines.length === 0 ? '' : `${lines.join('\n')}\n`);
-  }
-  return out;
 }

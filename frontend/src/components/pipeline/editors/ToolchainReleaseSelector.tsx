@@ -7,7 +7,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import {
-  RELEASE_STATUS_LABEL, compareReleaseVersions, followDefaultLabel, isReleaseSelectable, releaseWarnings,
+  RELEASE_STATUS, compareReleaseVersions, followDefaultLabel, isReleaseSelectable, releaseWarnings,
   scanSummaryText, toolchainVersionsText,
 } from '@/lib/toolchain';
 import type { ToolchainEligibleView, ToolchainOrgDefaultView } from '@/types/toolchain';
@@ -59,7 +59,7 @@ export default function ToolchainReleaseSelector({ value, onChange, disabled }: 
         <option value="">{followDefaultLabel(view)}</option>
         {releases.map((r) => {
           const selectable = isReleaseSelectable(r) || r.releaseVersion === pinned;
-          const tags = [RELEASE_STATUS_LABEL[r.status], r.relation !== 'current' ? r.relation : null].filter(Boolean).join(', ');
+          const tags = [RELEASE_STATUS[r.status].label, r.relation !== 'current' ? r.relation : null].filter(Boolean).join(', ');
           return (
             <option key={r.releaseVersion} value={r.releaseVersion} disabled={!selectable}>
               {r.releaseVersion} ({tags})

@@ -71,6 +71,16 @@ async function effectiveActiveRules(orgId: string, now: Date) {
   return enforced.filter((rule) => isRuleEffective(rule, now));
 }
 
+/** Tag prefix naming the compliance framework a rule implements (`framework:soc2`). */
+const FRAMEWORK_TAG_PREFIX = 'framework:';
+
+/** Display labels for the framework ids the shipped libraries use; any other id is shown as written. */
+const FRAMEWORK_LABELS: Readonly<Record<string, string>> = {
+  'soc2': 'SOC 2',
+  'pci-dss': 'PCI DSS',
+  'cis': 'CIS',
+};
+
 export function createPostureRoutes(): Router {
   const router: Router = Router();
 
@@ -104,14 +114,18 @@ export function createPostureRoutes(): Router {
             .limit(1),
         }));
 
-        // Frameworks come off rule TAGS, which is where the org put them. Reporting
-        // shows them as a header line ("SOC 2, PCI DSS"), so the set is deduped and
-        // sorted here rather than leaving the order to row sequence.
+        // Frameworks come off the rules' `framework:<id>` tags (the curated
+        // libraries tag `framework:soc2`, `control:CC6.1`, `set:advanced`; only
+        // the first names a framework). Reporting shows them as a header line
+        // ("PCI DSS, SOC 2"), so the set is labelled, deduped and sorted here.
         const frameworks = [...new Set(
           rules
             .flatMap((r) => (r.tags as unknown[] | null) ?? [])
-            .filter((t): t is string => typeof t === 'string' && t.length > 0),
-        )].sort();
+            .filter((t): t is string => typeof t === 'string' && t.startsWith(FRAMEWORK_TAG_PREFIX))
+            .map((t) => t.slice(FRAMEWORK_TAG_PREFIX.length))
+            .filter((id) => id.length > 0)
+            .map((id) => FRAMEWORK_LABELS[id] ?? id),
+        )].sort((a, b) => a.localeCompare(b));
 
         const scan = (scans as Array<{
           completedAt: Date | null; total: number; pass: number; warn: number; block: number;

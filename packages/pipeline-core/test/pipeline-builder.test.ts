@@ -96,7 +96,7 @@ function stackSecretArn(secretName: string): unknown {
       'arn:', { Ref: 'AWS::Partition' },
       ':secretsmanager:', { Ref: 'AWS::Region' },
       ':', { Ref: 'AWS::AccountId' },
-      `:secret:${secretName}-*`,
+      `:secret:${secretName}-??????`,
     ]],
   };
 }

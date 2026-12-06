@@ -519,3 +519,22 @@ describe('pipeline-owner notices', () => {
     expect(content).toMatchObject({ subject: '2 pipeline risk acceptances lapsed', text: expect.stringContaining('"waiting on upstream"') });
   });
 });
+
+describe('review fixes', () => {
+  it('two concurrent first saves of an org leave ONE settings row with both changes', async () => {
+    await Promise.all([
+      svc.putSecurityPrefs(ORG, 'admin-1', { notifyRescan: false }),
+      svc.putSecurityPrefs(ORG, 'admin-2', { digestMode: 'daily' }),
+    ]);
+    const rows = (h.db.tables.plugin_security_notification_prefs ?? []).filter((r) => r.orgId === ORG);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ notifyRescan: false, digestMode: 'daily' });
+  });
+
+  it('N33 does not count an org whose notice the relay did not take', async () => {
+    h.notify.mockRejectedValueOnce(new Error('relay down'));
+    await expect(svc.notifyAcceptancesLapsed([
+      { exposureId: 'e1', orgId: ORG, pipelineId: 'pipe-1', plugin: 'lint', version: '1.0.0', imageDigest: null, acceptedUntil: null, triagedBy: null, reason: null },
+    ])).resolves.toBe(0);
+  });
+});

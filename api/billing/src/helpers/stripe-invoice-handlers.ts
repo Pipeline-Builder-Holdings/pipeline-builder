@@ -192,7 +192,7 @@ export async function handlePaymentSucceeded(invoice: Stripe.Invoice, event: Str
   try {
     // Atomic: persist promo credits with guarded $push/$inc, NOT via the full-doc
     // save below — so a concurrent redemption's credit write on the same ledger
-    // isn't clobbered (M2). The reconcile above is atomic for the same reason.
+    // isn't clobbered. The reconcile above is atomic for the same reason.
     await grantRecurringPromotions(subscription, invoiceCreditPeriodKey(invoice, subscription));
   } catch (promoErr) {
     logger.warn('Recurring promotion re-grant failed', { orgId: subscription.orgId, invoiceId: invoice.id, error: String(promoErr) });
@@ -246,7 +246,7 @@ export async function handlePaymentSucceeded(invoice: Stripe.Invoice, event: Str
     ...(inOrder ? {} : { outOfOrder: true }),
   }, subscription._id.toString());
 
-  // Referral (phase 2c): a paid invoice is the QUALIFYING event — if this org was
+  // Referral: a paid invoice is the QUALIFYING event — if this org was
   // referred, credit the referrer now. Idempotent (flips pending→qualified) and
   // fail-soft — never fails the payment webhook.
   try {

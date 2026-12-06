@@ -45,7 +45,7 @@ const logger = createLogger('internal-registry-routes');
 const FIRST_EVENT = PIPELINE_INTERNAL.registerFromFirstEvent;
 
 /** Audit `details.source` of a registration made from a pipeline's first event. */
-export const FIRST_EVENT_REGISTRATION_SOURCE = 'first-event';
+const FIRST_EVENT_REGISTRATION_SOURCE = 'first-event';
 
 export function createInternalRegistryRoutes(): Router {
   const router: Router = Router();

@@ -31,7 +31,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   },
 }));
 
-const authorizeAndIssue = jest.fn<(...a: unknown[]) => Promise<{ token: string }>>()
+const authorizeAndIssue = jest.fn<(...a: unknown[]) => Promise<{ token: string; pushFrozen?: boolean }>>()
   .mockResolvedValue({ token: 'minted-token' });
 jest.unstable_mockModule('../src/services/token-service.js', () => ({ authorizeAndIssue }));
 
@@ -46,12 +46,13 @@ const defaultGet = async (): Promise<HttpResponse> => ({
 const httpGet = jest.fn<(url: string, cfg?: Record<string, unknown>) => Promise<HttpResponse>>();
 const httpPut = jest.fn<(url: string, data: unknown, cfg?: { headers?: Record<string, string> }) => Promise<HttpResponse>>();
 const httpPost = jest.fn<(url: string, data: unknown, cfg?: Record<string, unknown>) => Promise<HttpResponse>>();
+const httpDelete = jest.fn<(url: string, cfg?: Record<string, unknown>) => Promise<unknown>>().mockResolvedValue({});
 const makeInstance = () => ({
   head: jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue({ headers: { 'content-length': '123' } }),
   get: (url: string, cfg?: Record<string, unknown>) => httpGet(url, cfg),
   put: (url: string, data: unknown, cfg?: { headers?: Record<string, string> }) => httpPut(url, data, cfg),
   post: (url: string, data: unknown, cfg?: Record<string, unknown>) => httpPost(url, data, cfg),
-  delete: jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue({}),
+  delete: (url: string, cfg?: Record<string, unknown>) => httpDelete(url, cfg),
   defaults: { httpsAgent: {} },
 });
 const axiosCreate = jest.fn(makeInstance);
@@ -213,5 +214,37 @@ describe('reference + digest guards', () => {
       const err = await call().then(() => null, (e: unknown) => e);
       expect(err).toBeInstanceOf(ValidationError);
     }
+  });
+});
+
+describe('push freeze (blob GC) on management pushes', () => {
+  const DIGEST = `sha256:${'b'.repeat(64)}`;
+
+  it('is a 503 naming the freeze, and the push-less client is not cached past it', async () => {
+    authorizeAndIssue.mockResolvedValueOnce({ token: 'pushless', pushFrozen: true });
+    const err = await mountBlob('org-acme/frz-src', 'org-acme/frz-dst', DIGEST).then(() => null, (e: unknown) => e);
+    expect(err).toMatchObject({ statusCode: 503, code: 'SERVICE_UNAVAILABLE' });
+    expect(httpPost).not.toHaveBeenCalledWith('/v2/org-acme/frz-dst/blobs/uploads/', null, expect.anything());
+
+    // The freeze is over: the next call mints a fresh (push-capable) token.
+    const mintsBefore = authorizeAndIssue.mock.calls.length;
+    await mountBlob('org-acme/frz-src', 'org-acme/frz-dst', DIGEST);
+    expect(authorizeAndIssue.mock.calls.length - mintsBefore).toBe(1);
+  });
+});
+
+describe('mountBlob fallback to upload (202)', () => {
+  it('cancels the upload session the registry opened, then throws', async () => {
+    httpPost.mockResolvedValueOnce({ headers: { location: '/v2/org-acme/m-dst/blobs/uploads/sess-1?_state=x' }, status: 202 });
+    httpDelete.mockClear();
+    await expect(mountBlob('org-acme/m-src', 'org-acme/m-dst', `sha256:${'c'.repeat(64)}`)).rejects.toThrow(/did not mount/);
+    expect(httpDelete).toHaveBeenCalledWith('/v2/org-acme/m-dst/blobs/uploads/sess-1?_state=x', expect.anything());
+  });
+
+  it('never follows a Location to another host', async () => {
+    httpPost.mockResolvedValueOnce({ headers: { location: 'https://evil.example/v2/x/blobs/uploads/s' }, status: 202 });
+    httpDelete.mockClear();
+    await expect(mountBlob('org-acme/m-src', 'org-acme/m-dst', `sha256:${'d'.repeat(64)}`)).rejects.toThrow(/did not mount/);
+    expect(httpDelete).not.toHaveBeenCalled();
   });
 });

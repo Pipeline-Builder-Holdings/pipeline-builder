@@ -5,7 +5,7 @@
 
 import Link from 'next/link';
 import { Ban, Play } from 'lucide-react';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { RetryError } from '@/components/ui/RetryError';
@@ -149,7 +149,7 @@ export function PipelineRunsTab({ data, canEdit, canceling, cancelTarget, onCanc
           // A failed org-wide read is not "no runs": say so, with a retry.
           <RetryError message="Run totals could not be loaded" onRetry={execCounts.refetch} />
         ) : execCounts.loading ? (
-          <div className="flex items-center gap-2 text-sm text-fg-muted"><LoadingSpinner size="sm" label={null} /> Loading runs…</div>
+          <InlineLoading>Loading runs…</InlineLoading>
         ) : (
           <p className="text-sm text-fg-muted">No recorded runs yet.</p>
         )}

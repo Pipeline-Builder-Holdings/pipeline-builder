@@ -61,13 +61,24 @@ export function effectiveLimitExpr(limitExpr: unknown, snapshotPath: string): un
 }
 
 /**
- * The at-risk percentage of one status: `used / limit`, rounded and capped at
- * 100. A 0 limit is permanently at risk (any use is 100%+), so it reports 100.
+ * The at-risk percentage of one status for DISPLAY: `used / limit`, rounded and
+ * capped at 100 (membership is decided by {@link isAtRisk}). A 0 limit is permanently at risk (any use is 100%+), so it reports 100.
  * Callers skip unlimited statuses first. Shared by the cross-org scan and the
  * per-org at-risk route so the two report the same figure.
  */
 export function atRiskPercent(status: { used: number; limit: number }): number {
   return status.limit === 0 ? 100 : Math.min(100, Math.round((status.used / status.limit) * 100));
+}
+
+/**
+ * Whether a status is at or past `threshold` percent — EXACT, the same
+ * `used * 100 >= threshold * limit` test the threshold notices apply. Comparing
+ * the rounded {@link atRiskPercent} instead put an org at 79.5% in the 80% band
+ * and one at 99.5% among the exhausted, so the dashboard and alert cron
+ * disagreed with the notices. The rounded figure is for display only.
+ */
+export function isAtRisk(status: { used: number; limit: number }, threshold: number): boolean {
+  return status.limit === 0 || status.used * 100 >= threshold * status.limit;
 }
 
 /**

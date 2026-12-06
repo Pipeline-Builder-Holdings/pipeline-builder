@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { LayoutTemplate, Plus, Trash2, Wand2 } from 'lucide-react';
+import { LayoutTemplate, Wand2 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { useIsDirty } from '@/hooks/useIsDirty';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
-import { Checkbox } from '@/components/ui/Checkbox';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
@@ -23,7 +22,8 @@ import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySele
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import { useMutation } from '@/hooks/useMutation';
-import { INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { BLANK_EDITABLE_INPUT, INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
 import { draftTemplate } from '@/lib/draft-template';
 
 /** How each rung reads back in the post-save confirmation. */
@@ -75,6 +75,8 @@ function parameterizeProps(props: BuilderProps, rows: CreatableInput[]): Builder
   return JSON.parse(json) as BuilderProps;
 }
 
+
+const BLANK_CREATABLE_INPUT: CreatableInput = { ...BLANK_EDITABLE_INPUT, replaces: '' };
 
 /** The input "Parameterize repository" declares (its `replaces` is the source's repository). */
 const REPO_INPUT: Omit<CreatableInput, 'replaces'> = { name: 'repo', label: 'Repository', type: 'string', required: true, default: '', options: '' };
@@ -134,9 +136,6 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
   // The config the template is saved from: the draft's (already parameterized), else the chosen pipeline's.
   const sourceProps = fromDraft?.props ?? source?.props;
 
-  const addInput = () => setInputs((rows) => [...rows, { name: '', label: '', type: 'string', required: false, default: '', options: '', replaces: '' }]);
-  const updateInput = (i: number, patch: Partial<CreatableInput>) => setInputs((rows) => rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const removeInput = (i: number) => setInputs((rows) => rows.filter((_, idx) => idx !== i));
 
   // One-click: declare a `repo` input pre-filled with the source's repository as
   // its `replaces` value, so the template can target ANY repo on instantiate.
@@ -310,7 +309,7 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
         )}
 
         {sourceLoading && (
-          <p className="text-xs text-fg-subtle flex items-center gap-1.5"><LoadingSpinner size="sm" /> Loading pipeline config…</p>
+          <InlineLoading className="text-xs text-fg-subtle">Loading pipeline config…</InlineLoading>
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -331,52 +330,19 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
         </FormField>
 
         {/* Inputs (parameters) — declared vars users fill in on instantiate. */}
-        <div className="pt-2 border-t border-default">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-sm font-medium text-fg-muted">Inputs (parameters)</span>
-            <div className="flex items-center gap-3">
-              <Button type="button" variant="link" onClick={parameterizeRepo} disabled={saving || !sourceProps} className="text-xs">
-                <Wand2 className="w-3.5 h-3.5 mr-1 inline" /> Parameterize repository
-              </Button>
-              <Button type="button" variant="secondary" size="xs" onClick={addInput} disabled={saving}>
-                <Plus className="w-3.5 h-3.5 mr-1 inline" /> Add input
-              </Button>
-            </div>
-          </div>
-          <p className="text-xs text-fg-muted mb-2">
-            Each input becomes a <code>{'{{ vars.<name> }}'}</code> value. Set <strong>Replaces</strong> to the current value in this pipeline the input should substitute (e.g. the source repository) — “Parameterize repository” auto-detects it.
-          </p>
-          {inputs.length === 0 ? (
-            <p className="text-xs text-fg-subtle">No inputs — the template instantiates as a fixed clone. Add one to let users set the repo, branch, env, etc.</p>
-          ) : (
-            <div className="space-y-2">
-              {inputs.map((row, i) => (
-                <div key={i} className="rounded-lg border border-default p-2 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <Input value={row.name} onChange={(e) => updateInput(i, { name: e.target.value })} placeholder="name (repo)" aria-label="Input name" disabled={saving} className="text-sm" />
-                    <Input value={row.label} onChange={(e) => updateInput(i, { label: e.target.value })} placeholder="label (Repository URL)" aria-label="Input label" disabled={saving} className="text-sm" />
-                    <Select value={row.type} onChange={(e) => updateInput(i, { type: e.target.value as CreatableInput['type'] })} aria-label="Input type" disabled={saving} className="text-sm !w-28">
-                      <option value="string">string</option>
-                      <option value="number">number</option>
-                      <option value="boolean">boolean</option>
-                    </Select>
-                    <Button type="button" variant="ghost" size="xs" onClick={() => removeInput(i)} aria-label="Remove input" disabled={saving} className="text-danger shrink-0">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </Button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Input value={row.default} onChange={(e) => updateInput(i, { default: e.target.value })} placeholder="default (optional)" aria-label="Input default" disabled={saving} className="text-sm" />
-                    <Input value={row.options} onChange={(e) => updateInput(i, { options: e.target.value })} placeholder="options: a,b,c (optional)" aria-label="Input options" disabled={saving} className="text-sm" />
-                    <Input value={row.replaces} onChange={(e) => updateInput(i, { replaces: e.target.value })} placeholder="replaces value in config" aria-label="Value to replace" disabled={saving} className="text-sm" />
-                    <label className="flex items-center gap-1 text-xs text-fg-muted whitespace-nowrap shrink-0">
-                      <Checkbox checked={row.required} onChange={(e) => updateInput(i, { required: e.target.checked })} disabled={saving} className="h-4 w-4" /> req
-                    </label>
-                  </div>
-                </div>
-              ))}
-            </div>
+        <TemplateInputsEditor
+          value={inputs}
+          onChange={setInputs}
+          blank={BLANK_CREATABLE_INPUT}
+          disabled={saving}
+          withReplaces
+          description={<>Each input becomes a <code>{'{{ vars.<name> }}'}</code> value. Set <strong>Replaces</strong> to the current value in this pipeline the input should substitute (e.g. the source repository) — “Parameterize repository” auto-detects it.</>}
+          actions={(
+            <Button type="button" variant="link" onClick={parameterizeRepo} disabled={saving || !sourceProps} className="text-xs">
+              <Wand2 className="w-3.5 h-3.5 mr-1 inline" aria-hidden="true" /> Parameterize repository
+            </Button>
           )}
-        </div>
+        />
 
         <FormField label="Visibility" hint={visibilityHint(canPublish, 'templates:publish')}>
           <VisibilitySelect

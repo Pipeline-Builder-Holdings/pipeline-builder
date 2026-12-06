@@ -5,7 +5,7 @@ import { useState } from 'react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import Link from 'next/link';
 import { MessageSquareWarning } from 'lucide-react';
-import { Badge } from '@/components/ui/Badge';
+import { Badge, SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -21,7 +21,7 @@ import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import {
-  HOLD_REASON_LABELS, REPORT_CATEGORY_LABELS, REVIEW_STATUS_COLORS, REVIEW_STATUS_LABELS,
+  HOLD_REASON_LABELS, REPORT_CATEGORY_LABELS, REVIEW_STATUS,
 } from '@/lib/plugin-reviews';
 import { isInPublicDirectory, noPublicPageReason } from '@/lib/ecosystem';
 import { pluginPagePath } from '@/lib/public-directory/links';
@@ -173,7 +173,7 @@ export function ReviewModerationPanel({ can }: Props) {
                       </span>
                     )}
                     <Stars rating={r.rating} />
-                    <Badge color={REVIEW_STATUS_COLORS[r.status]}>{REVIEW_STATUS_LABELS[r.status]}</Badge>
+                    <SpecBadge spec={REVIEW_STATUS[r.status]} />
                     {r.holdReason && <Badge color="purple">{HOLD_REASON_LABELS[r.holdReason]}</Badge>}
                     {r.openReportCount > 0 && <Badge color="red">{r.openReportCount} open report{r.openReportCount === 1 ? '' : 's'}</Badge>}
                   </div>

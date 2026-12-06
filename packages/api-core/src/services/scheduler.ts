@@ -83,9 +83,9 @@ export interface Scheduler {
  * The values live in process memory, so a restart drops the last success until
  * the next cycle republishes it. Most jobs run on start, so the gap is minutes.
  */
-export const SCHEDULER_INTERVAL_METRIC = 'scheduler_interval_seconds';
-export const SCHEDULER_STARTED_METRIC = 'scheduler_started_timestamp_seconds';
-export const SCHEDULER_LAST_SUCCESS_METRIC = 'scheduler_last_success_timestamp_seconds';
+const SCHEDULER_INTERVAL_METRIC = 'scheduler_interval_seconds';
+const SCHEDULER_STARTED_METRIC = 'scheduler_started_timestamp_seconds';
+const SCHEDULER_LAST_SUCCESS_METRIC = 'scheduler_last_success_timestamp_seconds';
 
 /**
  * A periodic background job: a single unref'd `setInterval` with start-once

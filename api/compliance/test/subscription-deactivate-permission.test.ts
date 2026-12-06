@@ -168,7 +168,7 @@ describe('POST /bulk — deactivate requires compliance:write', () => {
     const { res, status } = makeRes();
     await handler({ __orgId: 'org-a', body: { ruleIds: [RULE_ID], isActive: true }, method: 'POST', originalUrl: '/compliance/subscriptions', user: { sub: 'u-1', permissions: [] } } as any, res);
     expect(status).toHaveBeenCalledWith(200);
-    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', [RULE_ID], true, 'u-1');
+    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', [RULE_ID], true);
   });
 
   it('403s a member WITHOUT compliance:write on bulk-DEACTIVATE (batch rejected)', async () => {
@@ -185,7 +185,7 @@ describe('POST /bulk — deactivate requires compliance:write', () => {
     const { res, status } = makeRes();
     await handler({ __orgId: 'org-a', body: { ruleIds: [RULE_ID], isActive: false }, method: 'POST', originalUrl: '/compliance/subscriptions', user: { sub: 'u-1', permissions: ['compliance:write'] } } as any, res);
     expect(status).toHaveBeenCalledWith(200);
-    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', [RULE_ID], false, 'u-1');
+    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', [RULE_ID], false);
   });
 });
 

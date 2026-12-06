@@ -25,7 +25,6 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockFindById = jest.fn<AnyFn>();
 const mockDelete = jest.fn<AnyFn>();
-const mockDeleteThread = jest.fn<AnyFn>();
 const mockMarkAsRead = jest.fn<AnyFn>();
 const mockMarkThreadAsRead = jest.fn<AnyFn>();
 const mockGetUnreadCount = jest.fn<AnyFn>();
@@ -40,7 +39,6 @@ jest.unstable_mockModule('../src/services/message-service.js', () => ({
     findById: mockFindById,
     findVisibleById: mockFindById,
     delete: mockDelete,
-    deleteThread: mockDeleteThread,
     markAsRead: mockMarkAsRead,
     markThreadAsRead: mockMarkThreadAsRead,
     getUnreadCount: mockGetUnreadCount,
@@ -185,7 +183,6 @@ describe('DELETE /messages/:id — requires messages:write', () => {
   it('lets a WITH-messages:write owner delete their own root message (200)', async () => {
     mockFindById.mockResolvedValue({ id: 'msg-1', createdBy: 'user-1' });
     mockDelete.mockResolvedValue({ id: 'msg-1', threadId: null, orgId: 'org-1', recipientOrgId: '000000000000000000000001' });
-    mockDeleteThread.mockResolvedValue(undefined);
 
     const { res, status } = makeRes();
     await runRoute(deleteRouter, 'delete', '/:id', makeReq({

@@ -5,12 +5,15 @@ import type { ComplianceScanStatus, ComplianceScanTarget, ComplianceScanTrigger 
 import { buildComplianceScanConditions, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { paginatedList } from './paginated-list.js';
+import { queueScanInTx } from './scan-queue.js';
 
 export interface ComplianceScanFilter {
   target?: ComplianceScanTarget;
   status?: ComplianceScanStatus;
   triggeredBy?: ComplianceScanTrigger;
 }
+
+type ScanRow = typeof schema.complianceScan.$inferSelect;
 
 class ComplianceScanService {
   /** Paginated list of scans for an org. */
@@ -41,28 +44,19 @@ class ComplianceScanService {
   }
 
   /**
-   * Create a pending scan record. A scan always evaluates every `target` entity
-   * of the row's own `orgId` — there is no partial scan.
+   * Queue a manual (or dry-run) scan. A scan always evaluates every `target`
+   * entity of the row's own `orgId`. When a scan of the same target and kind is
+   * already pending or running, that scan is returned (`created: false`)
+   * instead of queuing a duplicate.
    */
   async create(
     orgId: string,
     userId: string,
     target: ComplianceScanTarget,
     isDryRun: boolean,
-  ) {
+  ): Promise<{ scan: ScanRow; created: boolean }> {
     const triggeredBy: ComplianceScanTrigger = isDryRun ? 'rule-dry-run' : 'manual';
-
-    const [scan] = await withTenantTx(async (tx) => tx
-      .insert(schema.complianceScan)
-      .values({
-        orgId,
-        target,
-        status: 'pending',
-        triggeredBy,
-        userId,
-      })
-      .returning());
-    return scan;
+    return withTenantTx((tx) => queueScanInTx(tx, { orgId, target, triggeredBy, userId }));
   }
 
   /**

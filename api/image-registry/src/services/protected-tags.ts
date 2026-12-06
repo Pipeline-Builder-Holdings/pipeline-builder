@@ -4,19 +4,11 @@
 import { tunables } from '../config/tunables.js';
 
 /**
- * Tag names treated as mutable "floating" pointers that operators re-point at
- * a known-good build (which may be an OLD build). A digest carrying one of
- * these tags is never deleted by the registry's own sweeps, nor by a
- * `system/<name>` collection the plugin service hands over.
- * Override the set via `REGISTRY_GC_PROTECTED_TAGS` (comma-separated).
+ * The protected tag names in force (lowercased): mutable "floating" pointers a
+ * digest carrying one of is never deleted by the registry's own sweeps, nor by a
+ * `system/<name>` collection the plugin service hands over. The set is
+ * `tunables.gc.protectedTags` (`REGISTRY_GC_PROTECTED_TAGS`).
  */
-export const DEFAULT_PROTECTED_TAGS = [
-  'latest', 'stable', 'main', 'master', 'release', 'prod', 'production', 'edge',
-];
-
-/** The protected tag names in force (lowercased). */
 export function protectedTagNames(): Set<string> {
-  const configured = tunables.gc.protectedTags;
-  const names = configured.length > 0 ? configured : DEFAULT_PROTECTED_TAGS;
-  return new Set(names.map((n) => n.toLowerCase()));
+  return new Set(tunables.gc.protectedTags.map((n) => n.toLowerCase()));
 }

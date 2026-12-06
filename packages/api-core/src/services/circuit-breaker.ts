@@ -41,7 +41,7 @@ export interface CircuitBreakerConfig {
   enabled: boolean;
 }
 
-export const DEFAULT_BREAKER_CONFIG: CircuitBreakerConfig = { ...apiCoreConfig.circuitBreaker };
+const DEFAULT_BREAKER_CONFIG: CircuitBreakerConfig = { ...apiCoreConfig.circuitBreaker };
 
 /**
  * A single target's breaker. Not concurrency-locked (JS is single-threaded per
@@ -163,7 +163,14 @@ export function circuitBreakerKey(target: string, routeClass?: string): string {
 }
 
 /** The route class of a request that names none. */
-export const DEFAULT_ROUTE_CLASS = 'default';
+const DEFAULT_ROUTE_CLASS = 'default';
+
+/**
+ * The route class of the auth reads from platform (JWKS fetch, access-key
+ * exchange). Kept apart from the default class so an unrelated failing platform
+ * route can't open the breaker every token verification depends on.
+ */
+export const PLATFORM_AUTH_BREAKER_CLASS = 'auth';
 
 /** Get (or lazily create) the shared breaker for a {@link circuitBreakerKey}. */
 export function getCircuitBreaker(key: string): CircuitBreaker {

@@ -102,10 +102,11 @@ describe('sendUpstreamFailure', () => {
     expect(r.status).toHaveBeenCalledWith(500);
   });
 
-  it('maps an unclassified error to 502', () => {
+  it('rethrows an error that is not a backend failure (a platform outage, a code bug) — never a silent "unreachable" 502', () => {
     const r = res();
-    sendUpstreamFailure(r, new Error('boom'), messages, { series: [] });
-    expect(r.status).toHaveBeenCalledWith(502);
+    const bug = new TypeError('boom');
+    expect(() => sendUpstreamFailure(r, bug, messages, { series: [] })).toThrow(bug);
+    expect(r.status).not.toHaveBeenCalled();
   });
 });
 

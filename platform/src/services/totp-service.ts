@@ -176,7 +176,7 @@ export async function beginEnrolment(userId: string): Promise<TotpEnrolment> {
         },
         $setOnInsert: { createdAt: new Date() },
       },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     );
   } catch (err) {
     if ((err as { code?: number })?.code === 11000) throw new Error(TOTP_ALREADY_ENROLLED);

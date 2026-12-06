@@ -118,12 +118,12 @@ describe('ComplianceRuleSubscriptionService', () => {
 
     it('bulkSetActive invalidates only when at least one row was updated', async () => {
       nextReturningResult = [{ ruleId: 'r1' }, { ruleId: 'r2' }];
-      await svc.bulkSetActive('org-1', ['r1', 'r2'], true, 'u1');
+      await svc.bulkSetActive('org-1', ['r1', 'r2'], true);
       expect(mockInvalidate).toHaveBeenCalledWith('org-1');
 
       mockInvalidate.mockClear();
       nextReturningResult = [];
-      await svc.bulkSetActive('org-1', ['r3'], true, 'u1');
+      await svc.bulkSetActive('org-1', ['r3'], true);
       expect(mockInvalidate).not.toHaveBeenCalled();
     });
 
@@ -139,8 +139,8 @@ describe('ComplianceRuleSubscriptionService', () => {
   // ARE the HTTP contract the subscription routes serve.
   describe('error HTTP contract', () => {
     it.each([
-      [() => new SubscriptionRuleNotFoundError(), 400, 'VALIDATION_ERROR', 'Rule not found'],
-      [() => new SubscriptionNotFoundError(), 400, 'VALIDATION_ERROR', 'Subscription not found'],
+      [() => new SubscriptionRuleNotFoundError(), 404, 'NOT_FOUND', 'Rule not found'],
+      [() => new SubscriptionNotFoundError(), 404, 'NOT_FOUND', 'Subscription not found'],
       [() => new RuleNotPublishedError(), 400, 'VALIDATION_ERROR', 'Only published rules can be subscribed to'],
       [() => new SystemOrgSubscriptionError(), 403, 'INSUFFICIENT_PERMISSIONS', 'System org cannot manage rule subscriptions'],
     ])('%#: maps to its status, code and client message', (make, status, code, message) => {
@@ -241,14 +241,14 @@ describe('ComplianceRuleSubscriptionService', () => {
 
   describe('bulkSetActive', () => {
     it('rejects system org', async () => {
-      await expect(svc.bulkSetActive('000000000000000000000001', ['r1'], true, 'u')).rejects.toThrow(SystemOrgSubscriptionError);
+      await expect(svc.bulkSetActive('000000000000000000000001', ['r1'], true)).rejects.toThrow(SystemOrgSubscriptionError);
     });
 
     it('returns the ruleIds actually toggled (not the requested set), count derivable from length', async () => {
       // Requested two, but only one row matched/changed — the service must
       // return just the affected ruleId so the route audits only real toggles.
       nextReturningResult = [{ ruleId: 'r1' }];
-      const affected = await svc.bulkSetActive('org-1', ['r1', 'r2'], false, 'u');
+      const affected = await svc.bulkSetActive('org-1', ['r1', 'r2'], false);
       expect(tx.update).toHaveBeenCalled();
       expect(affected).toEqual(['r1']);
       expect(affected.length).toBe(1);
@@ -256,7 +256,7 @@ describe('ComplianceRuleSubscriptionService', () => {
 
     it('matches only rows NOT already in the target state, so RETURNING is the real toggles', async () => {
       nextReturningResult = [];
-      await svc.bulkSetActive('org-1', ['r1'], true, 'u');
+      await svc.bulkSetActive('org-1', ['r1'], true);
       const chain = (tx.update.mock.results[tx.update.mock.results.length - 1] as { value: Record<string, jest.Mock> }).value;
       const where = chain.where.mock.calls[0]?.[0];
       // Walk the drizzle SQL tree for its literal chunks + bound params.
@@ -288,6 +288,12 @@ describe('ComplianceRuleSubscriptionService', () => {
   });
 
   describe('unpinVersion', () => {
+    it('refuses the system org, like every other subscription mutation', async () => {
+      const { SYSTEM_ORG_ID } = await import('@pipeline-builder/api-core');
+      nextReturningResult = [{ id: 'sub-1', pinnedVersion: null }];
+      await expect(svc.unpinVersion(SYSTEM_ORG_ID, 'r')).rejects.toThrow(SystemOrgSubscriptionError);
+    });
+
     it('throws when subscription not found', async () => {
       nextReturningResult = [];
       await expect(svc.unpinVersion('org-1', 'r')).rejects.toThrow(SubscriptionNotFoundError);

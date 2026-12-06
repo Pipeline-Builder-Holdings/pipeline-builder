@@ -105,7 +105,7 @@ function modeAt(chain: string[], settings: Map<string, KeySettingsRow>, i: numbe
 }
 
 /** Resolve the effective key org, the transition in force and the signing org of `orgId`. */
-export async function resolveKeyContext(deps: RunnerDeps, orgId: string, now: Date = new Date(deps.now())): Promise<KeyContext> {
+async function resolveKeyContext(deps: RunnerDeps, orgId: string, now: Date = new Date(deps.now())): Promise<KeyContext> {
   const owner = lc(orgId);
   // Strict: a failed lookup throws rather than make a team look like a root org.
   const chain = [owner, ...(await deps.hierarchy.ancestors(owner, undefined, { strict: true })).map(lc)];
@@ -243,7 +243,7 @@ export async function publicKeysForRunner(deps: RunnerDeps, runnerId: string): P
  * The teams whose runners verify with `orgId`'s keys: descendants whose
  * effective key org it is, plus orgs in a transition from or to it.
  */
-export async function inheritingOrgs(deps: RunnerDeps, orgId: string): Promise<string[]> {
+async function inheritingOrgs(deps: RunnerDeps, orgId: string): Promise<string[]> {
   const org = lc(orgId);
   const out = new Set<string>();
   let descendants: string[] = [];

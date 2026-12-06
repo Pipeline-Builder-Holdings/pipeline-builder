@@ -4,8 +4,8 @@
 import { SYSTEM_ACTOR_ID, createLogger, errorMessage, SYSTEM_ORG_ID, recordAudit } from '@pipeline-builder/api-core';
 import { incCounter, setGauge } from '@pipeline-builder/api-server';
 import { cosignCompanionSubject, cosignCompanionTags, isCosignCompanionTag } from './cosign-tags.js';
-import { INDEX_MEDIA_TYPES, isIndex } from './manifest.js';
-import { inPublicNamespace, inQuarantineNamespace, inRegistryMetaNamespace, orgNamespace, QUARANTINE_PREFIX, repoOwnerOrgId } from './namespaces.js';
+import { childDigests, INDEX_MEDIA_TYPES, isIndex } from './manifest.js';
+import { inPublicNamespace, inQuarantineNamespace, inRegistryMetaNamespace, orgNamespace, QUARANTINE_PREFIX, repoOwnerOrgId, repoTenant } from './namespaces.js';
 import { pluginImageReferences } from './plugin-image-references.js';
 import { protectedTagNames } from './protected-tags.js';
 import {
@@ -18,6 +18,7 @@ import {
   isNotFound,
 } from './registry-client.js';
 import { computeStorageUsage, invalidateOrgStorageCache, invalidateStorageCache } from './storage-usage.js';
+import { tunables } from '../config/tunables.js';
 
 const logger = createLogger('registry-gc');
 
@@ -79,7 +80,7 @@ export interface GcOptions {
 }
 
 /** Counter: manifests the age GC deleted, by `kind` (`image` | `companion` | `index_child`). */
-export const GC_DELETED_COUNTER = 'registry_gc_manifests_deleted_total';
+const GC_DELETED_COUNTER = 'registry_gc_manifests_deleted_total';
 /**
  * Counter: a step of a registry sweep that FAILED, by `stage`. Alerted
  * (RegistryGcFailing) — a failed sweep step leaves bytes on disk and nobody
@@ -134,9 +135,7 @@ async function reverifyRepo(repo: string): Promise<FreshRepoState> {
   for (const digest of tagsByDigest.keys()) {
     const m = await getManifest(repo, digest);
     if (isIndex(m.mediaType, m.body as ManifestBody)) {
-      for (const c of (m.body as ManifestBody).manifests ?? []) {
-        if (c.digest) indexParents.set(c.digest, [...(indexParents.get(c.digest) ?? []), digest]);
-      }
+      for (const c of childDigests(m.body)) indexParents.set(c, [...(indexParents.get(c) ?? []), digest]);
     }
   }
   const owner = repoOwnerOrgId(repo);
@@ -151,9 +150,6 @@ async function reverifyRepo(repo: string): Promise<FreshRepoState> {
   }
   return { tagDigest, tagsByDigest, indexParents, inUse };
 }
-
-/** Cap on the digests listed in one `registry.gc` event (the count is always exact). */
-const GC_AUDIT_DIGEST_CAP = 100;
 
 export interface GcResult {
   /** Number of repos walked under `prefix`. */
@@ -244,7 +240,7 @@ async function resolveCreated(
  * would otherwise make GC delete a live, intentionally-pinned tag — data loss.
  * The registry v2 API exposes no tag push/mutation time, so we fail safe:
  *   - a digest carrying a floating/protected tag name
- *     ({@link DEFAULT_PROTECTED_TAGS}, override via `REGISTRY_GC_PROTECTED_TAGS`)
+ *     (`tunables.gc.protectedTags`, override via `REGISTRY_GC_PROTECTED_TAGS`)
  *     is NEVER age-deleted;
  *   - a digest carrying MORE THAN ONE tag (a version tag co-located with a
  *     re-pointed pin) is NEVER age-deleted;
@@ -296,7 +292,7 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
   let companionsDeleted = 0;
   let companionCandidates = 0;
   let failedRepos = 0;
-  // What was deleted, for the audit row (capped at GC_AUDIT_DIGEST_CAP).
+  // What was deleted, for the audit row (capped at `REGISTRY_GC_AUDIT_DIGEST_CAP`).
   const deletedRefs: Array<{ repo: string; digest: string; tags: string[] }> = [];
 
   // Walk the catalog and collect repos under `prefix` — never the public
@@ -380,9 +376,7 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       }
       // A live (tagged) index protects its child manifests from deletion.
       if (isIndex(mani.mediaType, body)) {
-        for (const child of body.manifests ?? []) {
-          if (child.digest) referencedByLiveIndex.add(child.digest);
-        }
+        for (const c of childDigests(body)) referencedByLiveIndex.add(c);
       }
     }
 
@@ -508,16 +502,15 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       if (!await deleteOne(info.digest, 'image')) continue;
       repoDeleted++;
       deleted++;
-      if (deletedRefs.length < GC_AUDIT_DIGEST_CAP) deletedRefs.push({ repo, digest: info.digest, tags: info.tags });
+      if (deletedRefs.length < tunables.gc.auditDigestCap) deletedRefs.push({ repo, digest: info.digest, tags: info.tags });
       await deleteCompanionsOf(info.digest);
       // A deleted INDEX leaves its per-arch children behind as untagged
       // manifests the blob GC will not reclaim (it runs without
       // --delete-untagged — see docs/deploy-operations.md). Delete each child
       // no surviving index, tag or reference still needs.
       if (isIndex(info.mediaType, info.body)) {
-        for (const child of info.body.manifests ?? []) {
-          const c = child.digest;
-          if (!c || listedByLiveIndex(c) || fresh.tagsByDigest.has(c) || fresh.inUse!.has(c)) continue;
+        for (const c of childDigests(info.body)) {
+          if (listedByLiveIndex(c) || fresh.tagsByDigest.has(c) || fresh.inUse!.has(c)) continue;
           if (await deleteOne(c, 'index_child')) await deleteCompanionsOf(c);
         }
       }
@@ -535,7 +528,15 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
     perRepo.push({ repo, scanned, deleted: repoDeleted });
   }
 
-  if (deleted + companionsDeleted > 0) invalidateStorageCache(prefix);
+  if (deleted + companionsDeleted > 0) {
+    // The namespace (and, under `org-<id>/`, its org). Outside an org
+    // namespace (`system/`, `quarantine/`), also each owner it deleted from.
+    invalidateStorageCache(prefix);
+    if (repoTenant(prefix) === null) {
+      const owners = new Set(perRepo.filter((r) => r.deleted > 0).map((r) => repoOwnerOrgId(r.repo)));
+      for (const owner of owners) if (owner) invalidateOrgStorageCache(owner);
+    }
+  }
 
   // Audit the destructive sweep AFTER the deletes land. Only a real run that
   // actually pruned something is a data-loss event worth a durable trail — a
@@ -587,14 +588,14 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
  * as the quarantine bucket's lifecycle expiry and a pending submission's
  * `expires_at`. A repo whose NEWEST image is older than this is deleted whole.
  */
-export const QUARANTINE_MAX_AGE_DAYS = 30;
+const QUARANTINE_MAX_AGE_DAYS = 30;
 
 /** Counter: quarantine repos deleted, by reason (`requested` = plugin hook, `expired` = age sweep). */
-export const QUARANTINE_DELETED_COUNTER = 'registry_quarantine_repositories_deleted_total';
+const QUARANTINE_DELETED_COUNTER = 'registry_quarantine_repositories_deleted_total';
 /** Gauge: quarantine repos currently in the registry (refreshed by each sweep). */
-export const QUARANTINE_REPOS_GAUGE = 'registry_quarantine_repositories';
+const QUARANTINE_REPOS_GAUGE = 'registry_quarantine_repositories';
 /** Gauge: unique blob bytes under `quarantine/*` (refreshed by each sweep; never tenant-billed). */
-export const QUARANTINE_STORAGE_GAUGE = 'registry_quarantine_storage_bytes';
+const QUARANTINE_STORAGE_GAUGE = 'registry_quarantine_storage_bytes';
 
 export interface QuarantineDeleteResult {
   repository: string;
@@ -648,7 +649,7 @@ async function deleteRepositoryManifests(repository: string): Promise<Quarantine
       const m = await getManifest(repository, tag);
       digests.add(m.digest);
       if (isIndex(m.mediaType, m.body as ManifestBody)) {
-        for (const c of (m.body as ManifestBody).manifests ?? []) if (c.digest) children.add(c.digest);
+        for (const c of childDigests(m.body)) children.add(c);
       }
     } catch (err) {
       if (!isNotFound(err)) throw err;

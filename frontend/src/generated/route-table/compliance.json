@@ -1850,17 +1850,9 @@
     "method": "POST",
     "path": "/compliance/validate/pipeline",
     "auth": true,
-    "permissions": [
-      {
-        "mode": "any",
-        "permissions": [
-          "compliance:read"
-        ],
-        "allowService": true
-      }
-    ],
+    "permissions": [],
     "systemAdmin": false,
-    "servicePrincipal": false,
+    "servicePrincipal": true,
     "dynamicAuthz": [],
     "internalCallers": [],
     "stepUp": false,
@@ -1916,17 +1908,9 @@
     "method": "POST",
     "path": "/compliance/validate/plugin",
     "auth": true,
-    "permissions": [
-      {
-        "mode": "any",
-        "permissions": [
-          "compliance:read"
-        ],
-        "allowService": true
-      }
-    ],
+    "permissions": [],
     "systemAdmin": false,
-    "servicePrincipal": false,
+    "servicePrincipal": true,
     "dynamicAuthz": [],
     "internalCallers": [],
     "stepUp": false,

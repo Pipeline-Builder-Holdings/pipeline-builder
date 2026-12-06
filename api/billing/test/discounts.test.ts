@@ -152,16 +152,20 @@ jest.unstable_mockModule('../src/models/campaign.js', () => ({
 
 let subDoc: any;
 const mockSubscriptionFindOne = jest.fn(async () => subDoc);
-// Atomic redemption commit (M1): honor the `creditLedger.discountId $ne` guard,
+// Atomic redemption commit: honor the `creditLedger.discountId $ne` guard,
 // then apply $push/$inc/$set to the shared subDoc and return it (so existing
 // assertions on subDoc keep working).
 const mockSubscriptionFindOneAndUpdate = jest.fn(async (filter: any, update: any) => {
-  // M1 guard: `creditLedger.discountId: { $ne }` (one-time redemption).
+  // Redemption guard: `creditLedger.discountId: { $ne }` (one-time redemption).
   const idGuard = filter?.['creditLedger.discountId'];
   if (idGuard?.$ne !== undefined && subDoc.creditLedger.some((c: any) => c.discountId === idGuard.$ne)) return null;
-  // M2 guard: `creditLedger: { $not: { $elemMatch: {...} } }` (per-period grants).
+  // Per-period guard: `creditLedger: { $not: { $elemMatch: {...} } }` (per-period grants).
   const notMatch = filter?.creditLedger?.$not?.$elemMatch;
-  if (notMatch && subDoc.creditLedger.some((c: any) => Object.entries(notMatch).every(([k, v]) => (c as any)[k] === v))) return null;
+  const fieldMatches = (actual: unknown, want: any): boolean => (
+    want && typeof want === 'object' && want.$not instanceof RegExp
+      ? !(typeof actual === 'string' && want.$not.test(actual))
+      : actual === want);
+  if (notMatch && subDoc.creditLedger.some((c: any) => Object.entries(notMatch).every(([k, v]) => fieldMatches((c as any)[k], v)))) return null;
   if (update.$push?.creditLedger) subDoc.creditLedger.push(update.$push.creditLedger);
   if (update.$inc?.creditBalanceCents) subDoc.creditBalanceCents = (subDoc.creditBalanceCents ?? 0) + update.$inc.creditBalanceCents;
   if (update.$set) Object.assign(subDoc, update.$set);
@@ -213,10 +217,12 @@ jest.unstable_mockModule('../src/helpers/combo-pricing.js', () => ({
 
 const mockAuditRecord = jest.fn<AnyFn>();
 
+const mockDebitUsageCredit = jest.fn<(...a: unknown[]) => Promise<any>>().mockResolvedValue({ ref: { kind: 'balance', ref: 'cbtxn_rev' } });
 const mockApplyUsageCredit = jest.fn<(...a: unknown[]) => Promise<any>>().mockResolvedValue({ ref: { kind: 'balance', ref: 'cbtxn_1' } });
 jest.unstable_mockModule('../src/providers/provider-factory.js', () => ({
   getPaymentProvider: () => ({
     applyUsageCredit: mockApplyUsageCredit,
+    debitUsageCredit: mockDebitUsageCredit,
     usageCreditSupport: 'balance',
   }),
 }));
@@ -229,6 +235,7 @@ const priorCurrency = process.env.BILLING_CURRENCY;
 process.env.BILLING_CURRENCY = 'GBP';
 const { createDiscountRoutes } = await import('../src/routes/discounts.js');
 const { reconcileDiscountsOnInvoice, clearDiscountsOnCancel, grantPeriodicCredits, applyDiscountToOrg, previewDiscountForOrg } = await import('../src/helpers/discount-helpers.js');
+const { incCounter: mockIncCounter } = await import('@pipeline-builder/api-server') as unknown as { incCounter: jest.Mock<AnyFn> };
 // Read once at import; restored so no later suite in this worker inherits it.
 if (priorCurrency === undefined) delete process.env.BILLING_CURRENCY; else process.env.BILLING_CURRENCY = priorCurrency;
 
@@ -441,7 +448,7 @@ describe('POST /subscriptions/:id/discounts (self-service redeem)', () => {
     expect(subDoc.creditBalanceCents).toBe(451);
   });
 
-  it('M1: a concurrent duplicate redemption is rejected (atomic guard) and the reservation is released', async () => {
+  it('a concurrent duplicate redemption is rejected (atomic guard) and the reservation is released', async () => {
     await mockDiscountCreate({ _id: 'disc_race', value: 5000, unit: 'dollar', kind: 'credit', isActive: true, alias: 'RACE50', maxRedemptions: 5 });
     // Simulate the guard losing the race: the atomic commit finds the discount
     // already banked by a concurrent redemption → returns null.
@@ -463,6 +470,15 @@ describe('POST /subscriptions/:id/discounts (self-service redeem)', () => {
     await mockDiscountCreate({ _id: 'disc_new', value: 20, unit: 'percent', kind: 'recurring', isActive: true, alias: 'TWENTY' });
     await call(handler('post', '/subscriptions/:id/discounts'), { user: { sub: 'u1', organizationId: 'org-cust' }, params: { id: 'sub-1' }, body: { code: 'TWENTY' } });
     expect(mockSendError).toHaveBeenCalledWith({}, 409, expect.any(String), 'RECURRING_ALREADY_PRESENT');
+  });
+
+  it.each([
+    ['redeem', '/subscriptions/:id/discounts'],
+    ['preview', '/subscriptions/:id/discounts/preview'],
+  ])('answers another org\'s TARGETED alias on %s exactly like an unknown code (no existence leak)', async (_label, path) => {
+    await mockDiscountCreate({ _id: 'disc_private', value: 10, unit: 'percent', kind: 'onetime', isActive: true, alias: 'PRIVATE10', targetOrgId: 'org-other' });
+    await call(handler('post', path), { user: { sub: 'u1', organizationId: 'org-cust' }, params: { id: 'sub-1' }, body: { code: 'PRIVATE10' } });
+    expect(mockSendError).toHaveBeenCalledWith({}, 404, 'Invalid or unknown discount code', 'DISCOUNT_NOT_FOUND');
   });
 
   it('rejects an unknown code (404)', async () => {
@@ -689,6 +705,42 @@ describe('provider push', () => {
     }
   });
 
+  it('an EXCLUSIVE campaign holds under concurrent redemptions of two sibling codes (guarded at commit, not only on the read)', async () => {
+    subDoc = freshSub({ externalCustomerId: 'cus_ext_1' });
+    await mockCampaignCreate({ _id: 'race26', name: 'Race 26', exclusive: true, spentCents: 0, grantsCount: 0, isActive: true });
+    await mockDiscountCreate({ _id: 'race_a', value: 500, unit: 'dollar', kind: 'credit', isActive: true, campaign: 'race26' });
+    await mockDiscountCreate({ _id: 'race_b', value: 700, unit: 'dollar', kind: 'credit', isActive: true, campaign: 'race26' });
+    const results = await Promise.all([
+      applyDiscountToOrg('org-cust', discountStore.get('race_a'), 'u1'),
+      applyDiscountToOrg('org-cust', discountStore.get('race_b'), 'u1'),
+    ]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(subDoc.creditLedger.filter((c: any) => c.campaign === 'race26')).toHaveLength(1);
+    // The loser's redemption was given back.
+    expect(discountStore.get('race_a').timesRedeemed + discountStore.get('race_b').timesRedeemed).toBe(1);
+  });
+
+  it('reverses its own provider credit when the local commit does not land (no unledgered customer-balance credit)', async () => {
+    subDoc = freshSub({ externalCustomerId: 'cus_ext_1' });
+    await mockCampaignCreate({ _id: 'rev26', name: 'Rev 26', exclusive: true, spentCents: 0, grantsCount: 0, isActive: true });
+    await mockDiscountCreate({ _id: 'rev_a', value: 500, unit: 'dollar', kind: 'credit', isActive: true, campaign: 'rev26' });
+    await mockDiscountCreate({ _id: 'rev_b', value: 700, unit: 'dollar', kind: 'credit', isActive: true, campaign: 'rev26' });
+    mockApplyUsageCredit.mockClear();
+    mockDebitUsageCredit.mockClear();
+    await Promise.all([
+      applyDiscountToOrg('org-cust', discountStore.get('rev_a'), 'u1'),
+      applyDiscountToOrg('org-cust', discountStore.get('rev_b'), 'u1'),
+    ]);
+    const banked = subDoc.creditLedger.find((c: any) => c.campaign === 'rev26');
+    const loserCents = banked.discountId === 'rev_a' ? 700 : 500;
+    expect(mockDebitUsageCredit).toHaveBeenCalledTimes(1);
+    expect(mockDebitUsageCredit).toHaveBeenCalledWith('cus_ext_1', loserCents, expect.stringContaining('reverse'));
+    // Each attempt's provider credit has its own key, so a reversed attempt can
+    // never be replayed into a later commit.
+    const keys = mockApplyUsageCredit.mock.calls.map((c) => c[2]);
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it('allows sibling codes when the campaign is not exclusive', async () => {
     subDoc = freshSub({ externalCustomerId: 'cus_ext_1' });
     await mockCampaignCreate({ _id: 'open26', name: 'Open 26', spentCents: 0, grantsCount: 0, isActive: true });
@@ -727,6 +779,34 @@ describe('provider push', () => {
     expect(campaignStore.get('rel').spentCents).toBe(0);
     expect(campaignStore.get('rel').grantsCount).toBe(0);
     expect(discountStore.get('rel_a').timesRedeemed).toBe(0);
+  });
+
+  it('counts (never swallows silently) a release that itself fails, and still surfaces the original error', async () => {
+    subDoc = freshSub({ externalCustomerId: 'cus_ext_1' });
+    await mockCampaignCreate({ _id: 'relfail', name: 'Release fail', budgetCents: 10_000, spentCents: 0, grantsCount: 0, isActive: true });
+    await mockDiscountCreate({ _id: 'relfail_a', value: 10, unit: 'percent', kind: 'onetime', isActive: true, campaign: 'relfail', maxRedemptions: 5 });
+    mockApplyUsageCredit.mockRejectedValueOnce(new Error('stripe down'));
+    // The reserve succeeds; both unwinds then hit a store outage.
+    const realDiscountUpdate = mockDiscountFindOneAndUpdate.getMockImplementation()!;
+    mockDiscountFindOneAndUpdate.mockImplementation(async (filter: any, update: any) => {
+      if (update.$inc?.timesRedeemed < 0) throw new Error('mongo down');
+      return realDiscountUpdate(filter, update);
+    });
+    const { Campaign } = await import('../src/models/campaign.js') as any;
+    const realCampaignUpdate = Campaign.findOneAndUpdate;
+    Campaign.findOneAndUpdate = async (filter: any, update: any) => {
+      if (update.$inc?.spentCents < 0) throw new Error('mongo down');
+      return realCampaignUpdate(filter, update);
+    };
+    mockIncCounter.mockClear();
+    try {
+      await expect(applyDiscountToOrg('org-cust', discountStore.get('relfail_a'), 'u1')).rejects.toThrow('stripe down');
+    } finally {
+      mockDiscountFindOneAndUpdate.mockImplementation(realDiscountUpdate);
+      Campaign.findOneAndUpdate = realCampaignUpdate;
+    }
+    expect(mockIncCounter).toHaveBeenCalledWith('billing_discount_reservation_release_failed_total', {});
+    expect(mockIncCounter).toHaveBeenCalledWith('billing_campaign_budget_release_failed_total', {});
   });
 
   it('refuses redemption outside the campaign window, and when the campaign is ended', async () => {
@@ -861,7 +941,7 @@ describe('DELETE /subscriptions/:id/discounts/:discountId (stop recurring)', () 
 });
 
 describe('lifecycle reconciliation', () => {
-  // reconcileDiscountsOnInvoice (Stripe-only) now persists ATOMICALLY (M2): the
+  // reconcileDiscountsOnInvoice (Stripe-only) now persists ATOMICALLY: the
   // mirror + expiry via Subscription.updateOne, grants via findOneAndUpdate. The
   // mocks apply those to the shared `subDoc`, so these assertions read subDoc's
   // resulting state exactly as before — and the webhook's own full-doc save() can

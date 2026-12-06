@@ -23,11 +23,11 @@ export interface CaseParticipants {
   tenantContact?: string | null;
 }
 
-export const CASE_PARTICIPANT_REFUSAL =
+const CASE_PARTICIPANT_REFUSAL =
   'Only the person who raised this case, or the contact it is assigned to, can act on it';
 
 /** Whether `userId` is the case's author or its current tenant contact. */
-export function isCaseParticipant(c: CaseParticipants, userId: string): boolean {
+function isCaseParticipant(c: CaseParticipants, userId: string): boolean {
   return (!!c.createdBy && c.createdBy === userId) || (!!c.tenantContact && c.tenantContact === userId);
 }
 

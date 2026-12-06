@@ -8,6 +8,7 @@ import { recordDeliveryOutcome } from './alert-delivery-status.js';
 import { alertDestinationService } from './alert-destination-service.js';
 import { getNotificationChannel, plainTextBody, severityToPriority, subjectLine, toAlertSeverity, type AlertNotification } from './notification-channels.js';
 import { config } from '../config/index.js';
+import { isPlainObject, stringLabels } from '../helpers/alertmanager-payload.js';
 import { incCounter } from '../observability/metrics.js';
 
 type OrgAlertDestination = typeof schema.orgAlertDestination.$inferSelect;
@@ -67,7 +68,13 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
       logger.warn('Skipping malformed alert (no labels object)');
       continue;
     }
-    const alert: Alert = isPlainObject(raw.annotations) ? raw : { ...raw, annotations: {} };
+    // Labels are read as strings downstream (org_id keys a DB lookup), so any
+    // non-string value is dropped rather than trusted.
+    const alert: Alert = {
+      ...raw,
+      labels: stringLabels(raw.labels),
+      annotations: isPlainObject(raw.annotations) ? raw.annotations : {},
+    } as Alert;
     const orgId = alert.labels.org_id;
     if (!orgId) {
       // Platform-wide alert that shouldn't have hit this relay  Alertmanager
@@ -115,10 +122,6 @@ export async function relayWebhook(payload: AlertmanagerWebhook): Promise<{
   }
 
   return { delivered, skipped, failed };
-}
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** Map an Alertmanager alert + destination onto the transport-agnostic message. */

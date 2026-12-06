@@ -140,8 +140,6 @@ export const RESCAN_REQUEST_KEY = 'plugin:vuln-rescan:requested';
 export const RESCAN_REQUEST_THROTTLE_KEY = 'plugin:vuln-rescan:request-throttle';
 /** Run now is accepted at most once per this window (fleet-wide). */
 export const RESCAN_REQUEST_WINDOW_MS = 15 * 60_000;
-/** Finished run rows older than this are pruned after each completed pass. */
-const RUN_RETENTION_MS = 365 * 24 * 60 * 60_000;
 const HOUR_MS = 60 * 60_000;
 
 /** `PLUGIN_RESCAN_ENABLED=false` switches the nightly rescan off (default on). */
@@ -853,7 +851,7 @@ async function runPass(deps: RescanTickDeps, id: string, trigger: VulnRescanTrig
       advisoryDrafts: pass.advisoryDrafts,
       flagged: pass.flagged,
     });
-    await deps.store.prune(new Date(finished.getTime() - RUN_RETENTION_MS))
+    await deps.store.prune(new Date(finished.getTime() - config.rescan.runRetentionDays * 24 * HOUR_MS))
       .catch((err: unknown) => logger.warn('Rescan run history prune failed', { error: errorMessage(err) }));
   } catch (err) {
     // A stale DB is its own outcome: the pass was REFUSED, deliberately, and the

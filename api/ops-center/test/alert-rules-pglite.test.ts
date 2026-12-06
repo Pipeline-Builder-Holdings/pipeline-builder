@@ -298,14 +298,14 @@ describe('delete → restore → purge lifecycle', () => {
 });
 
 describe('materializer', () => {
-  it('refuses a non-sysadmin, and renders every org\'s ENABLED rules for a sysadmin', async () => {
+  it('renders every org\'s ENABLED rules for any caller the route gate admitted', async () => {
     await createRule(A, { name: 'OnA' });
     await createRule(B, { name: 'OnB' });
     await createRule(B, { name: 'Disabled', enabled: false });
 
-    expect((await call(ctl.materializeAlertRules, A)).statusCode).toBe(403);
-
-    const res = await call(ctl.materializeAlertRules, { orgId: A.orgId, userId: 'root', isSuperAdmin: true });
+    // The route's requireSystemOrgPermission('platform:read') is the authority —
+    // a Role-staffed operator (no superadmin flag) the gate admitted is served.
+    const res = await call(ctl.materializeAlertRules, { orgId: A.orgId, userId: 'operator' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toMatch(/yaml/);
     expect(res.sent).toContain('OrgRule_org_rules_a_OnA');

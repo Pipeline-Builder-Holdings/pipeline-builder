@@ -33,7 +33,7 @@ export interface LockRedis extends ReadyAwareRedis {
  * `quit`; falls back to `disconnect`. No-op for a null client / one without
  * either method. Never throws.
  */
-export async function closeLeaderLock(redis: LockRedis | null | undefined): Promise<void> {
+async function closeLeaderLock(redis: LockRedis | null | undefined): Promise<void> {
   if (!redis) return;
   try {
     if (typeof redis.quit === 'function') { await redis.quit(); return; }

@@ -50,7 +50,7 @@ export function sessionRevocationKey(jti: string): string {
  * Platform PUBLISHES these ({@link publishCredentialRevocation}); every service
  * READS them in `requireAuth`. Presence is the whole signal — the value is `1`.
  */
-export const CREDENTIAL_REVOCATION_PREFIX = {
+const CREDENTIAL_REVOCATION_PREFIX = {
   sid: 'revoke:sid:',
   key: 'revoke:key:',
 } as const;

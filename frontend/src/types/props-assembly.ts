@@ -294,9 +294,6 @@ export function assembleBuilderProps(
       case 'roleName':
         role = { type: 'roleName', options: { roleName: state.role.roleName, mutable: state.role.mutable } };
         break;
-      case 'codeBuildDefault':
-        role = { type: 'codeBuildDefault', options: { ...(state.role.roleName && { roleName: state.role.roleName }) } };
-        break;
       case 'oidc': {
         const oidcOptions: Record<string, unknown> = {};
         if (state.role.oidcProviderArn) {

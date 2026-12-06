@@ -18,18 +18,18 @@ import { Types } from 'mongoose';
 import { apiKeyService } from './api-key-service.js';
 import { PROFILE_USER_NOT_FOUND } from './user-errors.js';
 import { userProfileService } from './user-profile-service.js';
+import { config } from '../config/index.js';
 import {
   AuditEvent, JoinRequest, Organization, User, UserOrganization, UserPreferences, UserTotp, WebAuthnCredential,
 } from '../models/index.js';
-
-/** Audit events carried, newest first. */
-export const USER_EXPORT_AUDIT_CAP = 10_000;
 
 /** Account fields that are the person's data rather than a credential or an internal counter. */
 const ACCOUNT_FIELDS = 'username email isEmailVerified lastActiveOrgId needsOnboarding createdAt updatedAt oauth mfaNudge';
 
 export async function exportUserData(userId: string): Promise<Record<string, unknown>> {
   const uid = new Types.ObjectId(String(userId));
+  /** Audit events carried, newest first. */
+  const cap = config.organization.userExportAuditCap;
   const account = await User.findById(uid).select(ACCOUNT_FIELDS).lean();
   if (!account) throw new Error(PROFILE_USER_NOT_FOUND);
 
@@ -46,12 +46,12 @@ export async function exportUserData(userId: string): Promise<Record<string, unk
     JoinRequest.find({ userId: uid }).select('organizationId email status createdAt decidedAt').lean(),
     AuditEvent.find({ $or: [{ actorId: String(uid) }, { targetId: String(uid) }] })
       .sort({ createdAt: -1, _id: -1 })
-      .limit(USER_EXPORT_AUDIT_CAP + 1)
+      .limit(cap + 1)
       .select('-prevHash -hash -seq')
       .lean(),
   ]);
 
-  const truncated = audit.length > USER_EXPORT_AUDIT_CAP;
+  const truncated = audit.length > cap;
   return {
     exportedAt: new Date().toISOString(),
     userId: String(uid),
@@ -69,7 +69,7 @@ export async function exportUserData(userId: string): Promise<Record<string, unk
     authenticatorApp: totp ?? null,
     preferences,
     joinRequests,
-    auditEvents: truncated ? audit.slice(0, USER_EXPORT_AUDIT_CAP) : audit,
-    ...(truncated ? { truncated: { auditEvents: { cap: USER_EXPORT_AUDIT_CAP } } } : {}),
+    auditEvents: truncated ? audit.slice(0, cap) : audit,
+    ...(truncated ? { truncated: { auditEvents: { cap } } } : {}),
   };
 }

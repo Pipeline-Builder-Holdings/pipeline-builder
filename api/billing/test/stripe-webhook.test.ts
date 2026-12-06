@@ -1004,6 +1004,7 @@ describe('handleSubscriptionDeleted', () => {
     cancelAtPeriodEnd: true,
     metadata: { provider: 'stripe' },
     save: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    increment: jest.fn(),
   });
 
   it.each(['active', 'trialing', 'past_due'])('cancels a %s row and downgrades the org', async (status) => {
@@ -1014,6 +1015,9 @@ describe('handleSubscriptionDeleted', () => {
 
     expect(sub.status).toBe('canceled');
     expect(sub.save).toHaveBeenCalled();
+    // Bumps __v so a __v-guarded plan change / add-on commit that read the row
+    // before the cancel misses instead of re-syncing a paid tier.
+    expect(sub.increment).toHaveBeenCalled();
     expect(mockSyncTier).toHaveBeenCalledWith('org-d', 'developer', '', 'sub-d');
   });
 

@@ -59,6 +59,29 @@ interface Cached<T> { value: T; expiresAt: number }
 const accessCache = new Map<string, Cached<OrgAIAccess>>();
 const keyCache = new Map<string, Cached<string>>();
 
+/** The live entry for `key`; an expired one is deleted, never just skipped. */
+function cacheGet<T>(cache: Map<string, Cached<T>>, key: string): T | undefined {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (hit.expiresAt > Date.now()) return hit.value;
+  cache.delete(key);
+  return undefined;
+}
+
+/**
+ * Store `value` for `ttlMs` (a non-positive TTL caches nothing), first sweeping
+ * every expired entry of BOTH caches, so a key read once is not held in memory
+ * past its TTL and the maps don't grow with every org ever seen.
+ */
+function cacheSet<T>(cache: Map<string, Cached<T>>, key: string, value: T, ttlMs: number): void {
+  if (ttlMs <= 0) return;
+  const now = Date.now();
+  for (const c of [accessCache, keyCache] as Array<Map<string, Cached<unknown>>>) {
+    for (const [k, v] of c) if (v.expiresAt <= now) c.delete(k);
+  }
+  cache.set(key, { value, expiresAt: now + ttlMs });
+}
+
 let client: ReturnType<typeof createSafeClient> | undefined;
 function platform(): ReturnType<typeof createSafeClient> {
   client ??= createSafeClient({ ...serviceEndpoint('platform'), timeout: 5_000 });
@@ -76,8 +99,8 @@ function authFor(orgId: string): Record<string, string> {
  * cannot answer — see the module comment for why that is not "enabled".
  */
 export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
-  const hit = accessCache.get(orgId);
-  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const hit = cacheGet(accessCache, orgId);
+  if (hit) return hit;
 
   const result = await callInternal(platform(), ACCESS, { params: { orgId }, options: { headers: authFor(orgId) } });
   if (!result.ok || result.status !== 200) {
@@ -85,7 +108,7 @@ export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
   }
   // The contract drops non-string provider ids and reads a missing list as none.
   const value: OrgAIAccess = { aiEnabled: result.data.aiEnabled, providers: result.data.providers };
-  if (ORG_AI_ACCESS_TTL_MS > 0) accessCache.set(orgId, { value, expiresAt: Date.now() + ORG_AI_ACCESS_TTL_MS });
+  cacheSet(accessCache, orgId, value, ORG_AI_ACCESS_TTL_MS);
   return value;
 }
 
@@ -96,8 +119,8 @@ export async function fetchOrgAIAccess(orgId: string): Promise<OrgAIAccess> {
  */
 export async function fetchOrgAIKey(orgId: string, provider: string): Promise<string> {
   const cacheKey = `${orgId}\u0000${provider}`;
-  const hit = keyCache.get(cacheKey);
-  if (hit && hit.expiresAt > Date.now()) return hit.value;
+  const hit = cacheGet(keyCache, cacheKey);
+  if (hit !== undefined) return hit;
 
   const result = await callInternal(platform(), KEY, { params: { orgId, provider }, options: { headers: authFor(orgId) } });
   const apiKey = result.ok && result.status === 200 ? result.data.apiKey : undefined;
@@ -108,7 +131,7 @@ export async function fetchOrgAIKey(orgId: string, provider: string): Promise<st
       + 'It was NOT retried on the platform\'s key — re-save the key in Settings, or try again shortly.',
     );
   }
-  if (ORG_AI_KEY_TTL_MS > 0) keyCache.set(cacheKey, { value: apiKey, expiresAt: Date.now() + ORG_AI_KEY_TTL_MS });
+  cacheSet(keyCache, cacheKey, apiKey, ORG_AI_KEY_TTL_MS);
   return apiKey;
 }
 
@@ -156,4 +179,9 @@ export function resetOrgAICache(orgId?: string): void {
   }
   accessCache.delete(orgId);
   for (const k of keyCache.keys()) if (k.startsWith(`${orgId}\u0000`)) keyCache.delete(k);
+}
+
+/** Test seam: how many entries each cache holds. */
+export function _orgAICacheSizesForTests(): { access: number; keys: number } {
+  return { access: accessCache.size, keys: keyCache.size };
 }

@@ -75,6 +75,7 @@ const mockAuthority = jest.fn<AnyFn>();
 const mockRecipientCheck = jest.fn<AnyFn>();
 const mockRetentionWindow = jest.fn<AnyFn>();
 const mockDeliver = jest.fn<AnyFn>();
+const mockStartDelivery = jest.fn<AnyFn>();
 const mockSendConfirmation = jest.fn<AnyFn>();
 const mockDescendants = jest.fn<AnyFn>();
 
@@ -152,6 +153,7 @@ jest.unstable_mockModule('../src/helpers/retention-cap.js', () => ({
 jest.unstable_mockModule('../src/services/report-delivery.js', () => ({
   emailAvailable: () => Promise.resolve(true),
   deliverAndRecord: (...a: unknown[]) => mockDeliver(...a),
+  startDelivery: (...a: unknown[]) => mockStartDelivery(...a),
   // The two record readers are pure; the suite drives them through stored records.
   recordedDelivery: (r: { delivery?: { state?: unknown; delivered?: unknown } | null }) =>
     (r.delivery && typeof r.delivery.state === 'string' && r.delivery.delivered ? r.delivery : null),
@@ -279,6 +281,7 @@ describe('stakeholder report routes', () => {
     store.deliverability.mockReturnValue({ deliverable: true });
     store.getRecipients.mockResolvedValue([]);
     mockRetentionWindow.mockResolvedValue({ minFromMs: 0, maxRangeMs: 0 });
+    mockStartDelivery.mockResolvedValue({ finished: Promise.resolve({ state: 'delivered' }) });
     router = createStakeholderReportRoutes();
   });
 
@@ -914,10 +917,10 @@ describe('stakeholder report routes', () => {
         const def = definition();
         store.requireRun.mockResolvedValue(r);
         store.getDefinition.mockResolvedValue(def);
-        mockDeliver.mockResolvedValue({ state: 'delivered' });
+        mockStartDelivery.mockResolvedValue({ finished: Promise.resolve({ state: 'delivered' }) });
         await call('/runs/:id/redeliver', 'post', { params: { id: 'run-1' }, userId: 'user-lead' });
         await new Promise((res2) => setImmediate(res2));
-        expect(mockDeliver).toHaveBeenCalledWith(def, r, prev);
+        expect(mockStartDelivery).toHaveBeenCalledWith(def, r, prev);
         expect(audit()).toMatchObject({
           action: 'reporting.report.redelivered',
           targetId: 'run-1',
@@ -930,7 +933,7 @@ describe('stakeholder report routes', () => {
         store.requireRun.mockResolvedValue(published(null));
         store.getDefinition.mockResolvedValue(definition());
         await call('/runs/:id/redeliver', 'post', { params: { id: 'run-1' } });
-        expect(mockDeliver).toHaveBeenCalledWith(expect.anything(), expect.anything(), null);
+        expect(mockStartDelivery).toHaveBeenCalledWith(expect.anything(), expect.anything(), null);
       });
 
       it.each([
@@ -943,7 +946,21 @@ describe('stakeholder report routes', () => {
         store.getDefinition.mockResolvedValue(definition());
         await call('/runs/:id/redeliver', 'post', { params: { id: 'run-1' } });
         expect(lastRes.status).toHaveBeenCalledWith(409);
-        expect(mockDeliver).not.toHaveBeenCalled();
+        expect(mockStartDelivery).not.toHaveBeenCalled();
+        expect(mockRecordAudit).not.toHaveBeenCalled();
+      });
+
+      /**
+       * Two redeliver clicks (or a redeliver racing the publish's own attempt) both
+       * read "not delivering"; only the attempt that wins the claim may send. The
+       * loser is told it is already in flight, and audits nothing.
+       */
+      it('409s when another attempt claimed the delivery first', async () => {
+        store.requireRun.mockResolvedValue(published(failedDelivery()));
+        store.getDefinition.mockResolvedValue(definition());
+        mockStartDelivery.mockResolvedValue(null);
+        await call('/runs/:id/redeliver', 'post', { params: { id: 'run-1' } });
+        expect(lastRes.status).toHaveBeenCalledWith(409);
         expect(mockRecordAudit).not.toHaveBeenCalled();
       });
 
@@ -951,7 +968,7 @@ describe('stakeholder report routes', () => {
         store.requireRun.mockResolvedValue(published(failedDelivery({ state: 'delivering', attemptedAt: '2026-01-01T00:00:00.000Z' })));
         store.getDefinition.mockResolvedValue(definition());
         await call('/runs/:id/redeliver', 'post', { params: { id: 'run-1' } });
-        expect(mockDeliver).toHaveBeenCalledTimes(1);
+        expect(mockStartDelivery).toHaveBeenCalledTimes(1);
       });
     });
 

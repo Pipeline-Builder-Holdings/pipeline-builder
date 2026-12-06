@@ -148,7 +148,14 @@ export async function reportMarketplaceAddonUsage(orgId: string, now: Date = new
         await Subscription.findOneAndUpdate(
           { '_id': subscription._id, 'metadata.lastCreditPeriod': periodKey },
           { $unset: { 'metadata.lastCreditPeriod': '' } },
-        ).catch(() => undefined);
+        ).catch((undoErr: unknown) => {
+          // The marker stays set, so no later cycle re-grants this period: the
+          // customer is short the credits until an operator clears it.
+          incCounter('billing_marketplace_period_claim_undo_failed_total', {});
+          logger.error('Could not undo the period re-grant claim after a failed grant; this period will not re-credit on its own', {
+            orgId: claimed.orgId, periodKey, error: String(undoErr),
+          });
+        });
         throw err;
       }
       // Bound the ledger the re-grants appended to (compare-and-set; fail-soft —

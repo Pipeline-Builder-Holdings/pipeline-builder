@@ -64,7 +64,10 @@ jest.unstable_mockModule('crypto', () => {
 });
 
 const { signInAuth } = await import('../src/services/session/access-tokens.js');
-const { MAX_REFRESH_SESSIONS, MAX_MACHINE_SESSIONS, hashRefreshToken, issueTokens } = await import('../src/services/session/refresh-sessions.js');
+const { hashRefreshToken, issueTokens } = await import('../src/services/session/refresh-sessions.js');
+const { config } = await import('../src/config/index.js');
+const MAX_REFRESH_SESSIONS = config.auth.session.maxInteractivePerUser;
+const MAX_MACHINE_SESSIONS = config.auth.session.maxMachinePerUser;
 const { verifyAccessToken, verifyRefreshToken } = await import('../src/utils/token.js');
 
 // Platform is the only minter of user tokens, so the real token module needs a

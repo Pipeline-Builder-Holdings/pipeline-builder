@@ -80,6 +80,14 @@ describe('computeOrgStorageBreakdown — eviction after a GC', () => {
     expect((await computeOrgStorageBreakdown('acme')).entries.map((e) => e.tag)).toEqual(['v2']);
   });
 
+  it('a GC of a SUB-namespace (org-acme/team/) also evicts the org\'s breakdown', async () => {
+    registry({ 'org-acme/team/app': { v1: ['sha256:c1'], v2: ['sha256:c2'] } }, { 'sha256:c1': MB, 'sha256:c2': MB });
+    expect((await computeOrgStorageBreakdown('acme')).entries).toHaveLength(2);
+    registry({ 'org-acme/team/app': { v2: ['sha256:c2'] } }, { 'sha256:c2': MB });
+    invalidateStorageCache('org-acme/team/');
+    expect((await computeOrgStorageBreakdown('acme')).entries.map((e) => e.tag)).toEqual(['v2']);
+  });
+
   it('a non-org prefix leaves an org\'s breakdown cached', async () => {
     registry({ 'org-acme/app': { v1: ['sha256:c1'] } }, { 'sha256:c1': MB });
     await computeOrgStorageBreakdown('acme');

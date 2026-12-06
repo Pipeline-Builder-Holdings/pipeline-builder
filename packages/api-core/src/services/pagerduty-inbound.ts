@@ -171,13 +171,6 @@ export async function fetchRotaCoverage(cfg: OnCallInboundConfig = onCallInbound
   }
 }
 
-/** The webhook events this system acts on. Everything else is counted and dropped. */
-export type OnCallWebhookEventType =
-  | 'incident.acknowledged'
-  | 'incident.escalated'
-  | 'incident.resolved'
-  | 'incident.unacknowledged';
-
 export interface OnCallWebhookEvent {
   eventType: string;
   /** Provider incident id — the join back to what we sent. */

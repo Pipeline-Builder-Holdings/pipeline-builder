@@ -144,7 +144,6 @@ export {
 export {
   aiCallWeight,
   parseAiModelWeights,
-  MAX_AI_CALL_WEIGHT,
 } from './ai-call-weight.js';
 export {
   QuotaIncrementBatcher,
@@ -169,7 +168,6 @@ export {
   auditAuthBlock,
   sanitizeCorrelationId,
   sanitizeUserAgent,
-  AUDIT_CORRELATION_HEADERS,
   type AuditContext,
   type AuditCorrelation,
   type AuditJobContext,
@@ -253,7 +251,6 @@ export {
   PAGERDUTY_API_URL,
   type OnCallInboundConfig,
   type OnCallWebhookEvent,
-  type OnCallWebhookEventType,
   type RotaCoverage,
 } from './pagerduty-inbound.js';
 export {

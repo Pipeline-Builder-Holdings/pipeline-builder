@@ -55,10 +55,11 @@ jest.unstable_mockModule('../src/config.js', () => ({
 
 const recordAudit = jest.fn<AnyFn>();
 const assertSafeUrl = jest.fn<AnyFn>(async () => undefined);
+let sysadmin = false;
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit,
   assertSafeUrl,
-  isSystemAdmin: () => false,
+  isSystemAdmin: () => sysadmin,
   requireAuth: (_req: any, _res: any, next: any) => next(),
   getParam: (p: any, k: string) => p[k],
   sendSuccess: jest.fn((res: any, status: number, data: any) => res.status(status).json({ success: true, data })),
@@ -293,6 +294,25 @@ describe('notice settings', () => {
       action: 'quota.notice_settings.update',
       orgId: 'root',
       details: { enabled: false, webhookConfigured: true },
+    }));
+  });
+
+  it('a SYSADMIN\'s cross-tenant PUT is audited from the system org, naming the account it changed', async () => {
+    settingsFindOneAndUpdate.mockResolvedValue({ enabled: false });
+    sysadmin = true;
+    try {
+      const res = makeRes();
+      await run('put', '/:orgId/notice-settings', {
+        user: { ...member('000000000000000000000001', ['billing:manage']), role: 'admin' },
+        params: { orgId: 'root' },
+        body: { enabled: false },
+      }, res);
+      expect(res.status).toHaveBeenCalledWith(200);
+    } finally {
+      sysadmin = false;
+    }
+    expect(recordAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'quota.notice_settings.update', orgId: '000000000000000000000001', affectedOrgId: 'root',
     }));
   });
 

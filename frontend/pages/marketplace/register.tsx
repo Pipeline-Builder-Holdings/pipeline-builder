@@ -10,7 +10,7 @@ import { useToast } from '@/components/ui/Toast';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { hasPermission } from '@/lib/auth-helpers';
@@ -154,7 +154,7 @@ export default function MarketplaceRegisterPage({ outcome }: Props) {
 
   const body = () => {
     if (phase === 'resolving' || !isInitialized) {
-      return <div className="flex items-center gap-2 text-sm text-fg-muted py-4"><LoadingSpinner size="sm" /> Verifying your AWS Marketplace subscription…</div>;
+      return <InlineLoading className="text-sm text-fg-muted py-4">Verifying your AWS Marketplace subscription…</InlineLoading>;
     }
     if (phase === 'error') {
       return (
@@ -193,7 +193,7 @@ export default function MarketplaceRegisterPage({ outcome }: Props) {
           </p>
           {error && <div className="mt-3"><ErrorAlert message={error} /></div>}
           <Button className="mt-4" disabled={phase === 'claiming'} onClick={() => void claim()}>
-            {phase === 'claiming' ? <><LoadingSpinner size="sm" className="mr-2" /> Linking…</> : `Link to ${user.organizationName || 'my organization'}`}
+            {phase === 'claiming' ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Linking…</> : `Link to ${user.organizationName || 'my organization'}`}
           </Button>
         </>
       );

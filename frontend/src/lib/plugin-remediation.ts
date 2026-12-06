@@ -62,14 +62,12 @@ export const REMEDIATION_FIX_METHOD_LABELS: Record<RemediationFixMethod, string>
   rebuild: 'Base-image rebuild',
   source_patch: 'Source patch',
   overlay: 'Overlay layer',
-  ask_agent: 'Drafted by the ask agent',
 };
 
 export const REMEDIATION_PROPOSE_REASON_LABELS: Record<RemediationProposeReason, string> = {
   org_mode: 'Your organization reviews fixes before they are published',
   major_upgrade: 'A library crosses a major version (always reviewed)',
   no_smoke_test: 'The plugin declares no smokeTest, so the fix cannot be verified automatically',
-  ask_agent_patch: 'The patch was drafted by the ask agent (always reviewed)',
 };
 
 export const REMEDIATION_ROLLOUT_STATUS_LABELS: Record<RemediationRolloutStatus, string> = {

@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/Select';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
@@ -116,9 +116,7 @@ export function TeamMemberAccess({ teams, currentUserId, readOnly }: TeamMemberA
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 py-3 text-sm text-fg-muted">
-          <LoadingSpinner size="sm" /> Loading…
-        </div>
+        <InlineLoading className="py-3 text-sm text-fg-muted" />
       ) : members.length === 0 ? (
         <p className="py-2 text-sm text-fg-muted">No active members{search ? ' match that search' : ''}.</p>
       ) : (

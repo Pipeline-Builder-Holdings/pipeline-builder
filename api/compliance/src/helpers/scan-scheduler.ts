@@ -3,9 +3,10 @@
 
 import { createLogger, errorMessage, createScheduler, nextCronRun, recordAudit, type Scheduler, SYSTEM_ACTOR_ID, SYSTEM_ORG_ID, leaderLockKey } from '@pipeline-builder/api-core';
 import { schema, withTenantTx, runWithTenantContext } from '@pipeline-builder/pipeline-data';
-import { asc, eq, and, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { asc, eq, and, isNull, lte, sql } from 'drizzle-orm';
 import { executeScan, recoverStaleScans } from './scan-executor.js';
 import { config } from '../config.js';
+import { queueScanInTx } from '../services/scan-queue.js';
 
 const logger = createLogger('scan-scheduler');
 
@@ -141,28 +142,16 @@ export async function checkDueSchedules(): Promise<void> {
           ))
           .returning({ id: schema.complianceScanSchedule.id });
         if (claimed.length === 0) return false; // lost the race — another runner claimed it
-        const [inFlight] = await tx.select({ id: schema.complianceScan.id })
-          .from(schema.complianceScan)
-          .where(and(
-            eq(schema.complianceScan.orgId, schedule.orgId),
-            eq(schema.complianceScan.target, schedule.target),
-            inArray(schema.complianceScan.status, ['pending', 'running']),
-          ))
-          .limit(1);
-        if (inFlight) {
+        const { scan, created: queued } = await queueScanInTx(tx, {
+          orgId: schedule.orgId, target: schedule.target, triggeredBy: 'scheduled', userId: schedule.createdBy,
+        });
+        if (!queued) {
           logger.info('Scheduled scan skipped: a scan of this target is already queued or running', {
-            scheduleId: schedule.id, orgId: schedule.orgId, target: schedule.target, inFlightScanId: inFlight.id,
+            scheduleId: schedule.id, orgId: schedule.orgId, target: schedule.target, inFlightScanId: scan.id,
           });
           return false;
         }
-        const [scan] = await tx.insert(schema.complianceScan).values({
-          orgId: schedule.orgId,
-          target: schedule.target,
-          status: 'pending',
-          triggeredBy: 'scheduled',
-          userId: schedule.createdBy,
-        }).returning({ id: schema.complianceScan.id });
-        return scan ?? null;
+        return { id: scan.id };
       });
 
       if (created) {

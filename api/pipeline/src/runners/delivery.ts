@@ -192,7 +192,7 @@ function deployDetailsOf(outcome: RunnerOutcome, b: Record<string, unknown>): Pa
 export { EXPECTED_OUTCOMES };
 
 /** The failure class of a thrown transport error. */
-export function failureClassOf(err: unknown): { code: FailureClass; immediate: boolean } {
+function failureClassOf(err: unknown): { code: FailureClass; immediate: boolean } {
   const e = err as { code?: unknown; cause?: { code?: unknown } };
   const sysCode = String(e?.code ?? e?.cause?.code ?? '');
   const msg = errorMessage(err).toLowerCase();
@@ -289,7 +289,7 @@ async function checkIdentity(deps: RunnerDeps, runner: RunnerRow, requestId: str
 // -- Metrics ---------------------------------------------------------------------
 
 /** `pipeline_runner_delivery_total{outcome, code}` — one per answered (or failed) delivery attempt. */
-export const DELIVERY_METRIC = 'pipeline_runner_delivery_total';
+const DELIVERY_METRIC = 'pipeline_runner_delivery_total';
 
 /**
  * Every value the `code` label can take: the catalog's runner error codes, the

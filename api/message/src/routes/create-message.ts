@@ -729,6 +729,13 @@ export function createCreateMessageRoutes(sseManager: SSEManager): Router {
       return sendError(res, 403, 'You are not a participant in this conversation', ErrorCode.INSUFFICIENT_PERMISSIONS);
     }
 
+    // A system-org member who is NOT support staff (billing, finance) has no
+    // business in a tenant's case: their reply would land in the thread as the
+    // system org's — i.e. read as support's answer.
+    if (isSystem && !isSupportStaff && rootMessage.channel?.toLowerCase() === SUPPORT_CHANNEL) {
+      return sendError(res, 403, 'Only support staff may reply to a support case', ErrorCode.INSUFFICIENT_PERMISSIONS);
+    }
+
     // A STAFF reply on a support thread is a cross-tenant act: it stops the
     // case's response clock and closes its on-call page. It is held to the
     // staff routes' bar (`requireSystemOrgPermission` / the status route's

@@ -57,7 +57,12 @@ async function probeOnce(fetchImpl: typeof fetch): Promise<ModelProbeResult> {
       headers,
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    if (!res.ok) return { reachable: false };
+    if (!res.ok) {
+      // Discard the unread body: undici holds the pooled connection until it is
+      // consumed or cancelled.
+      await res.body?.cancel().catch(() => undefined);
+      return { reachable: false };
+    }
     const served = servedIds(await res.json());
     return { reachable: provider.models.some((m) => served.has(m.id)) };
   } catch {

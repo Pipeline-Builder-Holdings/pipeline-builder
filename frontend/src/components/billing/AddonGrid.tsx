@@ -336,7 +336,8 @@ export function AddonGrid({
     }
   }, [highlightedId]);
 
-  return (    <div className="mt-10">
+  return (
+    <div className="mt-10">
       <h2 className="h2 mb-1">Add-ons</h2>
       <p className="text-sm text-fg-muted mb-4">
         {!subscribed
@@ -348,7 +349,7 @@ export function AddonGrid({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {orderedBundles.map((b) => {
           const qty = addonQty(b.id);
-          const price = billingInterval === 'annual' ? b.prices.annual: b.prices.monthly;
+          const price = billingInterval === 'annual' ? b.prices.annual : b.prices.monthly;
           const features = featureLabels(b.features);
           const nudge = comboNudge(b.id);
           const isHighlighted = b.id === highlightedId;
@@ -356,7 +357,8 @@ export function AddonGrid({
           // gate the add route 400s on). Only blocks an ADD — a held pack stays
           // manageable so it can still be removed.
           const blocked = canBuy && qty === 0 && b.unmetRequirement ? b.unmetRequirement : null;
-          return (                  <div
+          return (
+            <div
               key={b.id}
               ref={isHighlighted ? highlightRef : undefined}
               className={`card flex flex-col scroll-mt-24 transition-shadow ${
@@ -366,7 +368,7 @@ export function AddonGrid({
               <div className="flex items-start justify-between">
                 <h3 className="font-medium text-fg">{b.name}</h3>
                 <span className="text-sm text-fg-muted whitespace-nowrap">
-                  {formatCents(price, b.currency)}/{billingInterval === 'annual' ? 'yr': 'mo'}{b.stackable ? ' ea': ''}
+                  {formatCents(price, b.currency)}/{billingInterval === 'annual' ? 'yr' : 'mo'}{b.stackable ? ' ea' : ''}
                 </span>
               </div>
               <p className="text-sm text-fg-muted mt-1 flex-1">{b.description}</p>
@@ -400,7 +402,8 @@ export function AddonGrid({
                   ) : (
                     <span className="text-sm text-fg-muted">Subscribe to add</span>
                   )
-                ): !canBuy ? (                        <span className="text-sm text-fg-muted">
+                ) : !canBuy ? (
+                  <span className="text-sm text-fg-muted">
                     {qty > 0 ? (
                       `${qty} active`
                     ) : (
@@ -414,7 +417,7 @@ export function AddonGrid({
                       </a>
                     )}
                   </span>
-                ): blocked ? (
+                ) : blocked ? (
                   <div className="w-full space-y-1" data-testid={`addon-blocked-${b.id}`}>
                     <Button size="sm" disabled title={blocked.message}>
                       <Lock className="w-3.5 h-3.5 mr-1" aria-hidden="true" /> Add
@@ -431,7 +434,7 @@ export function AddonGrid({
                       })()}
                     </p>
                   </div>
-                ): b.stackable ? (
+                ) : b.stackable ? (
                   <PackQuantityEntry
                     bundle={b}
                     qty={qty}
@@ -439,13 +442,14 @@ export function AddonGrid({
                     disabled={controlsDisabled}
                     requestAddonChange={requestAddonChange}
                   />
-                ): (                        <Button
-                    variant={qty > 0 ? 'secondary': 'primary'}
+                ) : (
+                  <Button
+                    variant={qty > 0 ? 'secondary' : 'primary'}
                     size="sm"
                     disabled={controlsDisabled}
                     onClick={() => requestAddonChange(b.id, b.name, qty > 0 ? 0: 1)}
                   >
-                    {qty > 0 ? 'Remove': 'Add'}
+                    {qty > 0 ? 'Remove' : 'Add'}
                   </Button>
                 )}
               </div>

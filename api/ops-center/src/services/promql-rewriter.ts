@@ -34,6 +34,7 @@
  */
 
 import { errorMessage } from '@pipeline-builder/api-core';
+import { isValidOrgId } from '../utils/org-id.js';
 
 /** Custom error type so callers can distinguish parse failures from other throws. */
 export class PromQLRewriteError extends Error {
@@ -339,10 +340,8 @@ function findSelectors(expr: string): Selector[] {
   return out;
 }
 
-const ORG_ID_RE = /^[A-Za-z0-9_.:-]+$/;
-
 function assertOrgId(orgId: string): void {
-  if (!ORG_ID_RE.test(orgId)) throw new PromQLRewriteError('Invalid organization id for PromQL scoping');
+  if (!isValidOrgId(orgId)) throw new PromQLRewriteError('Invalid organization id for PromQL scoping');
 }
 
 /** True when the selector already carries the exact `org_id="<orgId>"` equality matcher. */

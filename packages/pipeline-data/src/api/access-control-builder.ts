@@ -80,7 +80,7 @@ export function buildIdCondition(idColumn: AnyColumn, id: unknown): SQL | null {
  * `isActive` defaults to true so soft-deleted rows stay out of normal reads.
  * Standalone for the same reason as {@link buildIdCondition}.
  */
-export function buildBooleanConditions(
+function buildBooleanConditions(
   columns: { isDefault: AnyColumn; isActive: AnyColumn },
   filter: { isDefault?: unknown; isActive?: unknown },
 ): SQL[] {

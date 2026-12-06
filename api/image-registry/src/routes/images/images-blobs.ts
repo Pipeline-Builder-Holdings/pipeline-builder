@@ -19,20 +19,22 @@ import {
   getBlobStream,
   isNotFound,
 } from '../../services/registry-client.js';
+import { sizeLabel } from '../../services/size-label.js';
 
-// 5 MB cap for the blob proxy. The endpoint is for previewing config blobs
+// Cap for the blob proxy (default 5 MiB). The endpoint is for previewing config blobs
 // in the registry UI's manifest summary — config blobs are always small
 // (typically < 50 KB). Larger payloads (layer blobs, attestations) are
 // rejected with 413 so the platform can't OOM serving a multi-GB layer.
 // Override via `REGISTRY_MAX_BLOB_PROXY_BYTES`.
 const MAX_BLOB_PROXY_BYTES = tunables.maxBlobProxyBytes;
+const OVERSIZE_MESSAGE = `Blob exceeds the ${sizeLabel(MAX_BLOB_PROXY_BYTES)} proxy cap. This endpoint serves config blobs only; layer blobs are not previewable.`;
 
 /**
  * Register the blob proxy route (gated on `registry:read`):
- *  - GET /:name/blobs/:digest (5MB cap; config blobs only, streamed)
+ *  - GET /:name/blobs/:digest (size-capped; config blobs only, streamed)
  */
 export function registerBlobRoutes(router: Router): void {
-  // GET /api/images/:name/blobs/:digest — proxy a config blob (5MB cap, streamed).
+  // GET /api/images/:name/blobs/:digest — proxy a config blob (size-capped, streamed).
   router.get('/:name/blobs/:digest', ...(requireSystemOrgPermission('registry:read') as RequestHandler[]), withRoute(async ({ req, res, ctx }) => {
     const name = getParam(req.params, 'name');
     const digest = getParam(req.params, 'digest');
@@ -58,7 +60,7 @@ export function registerBlobRoutes(router: Router): void {
       if (head.contentLength > MAX_BLOB_PROXY_BYTES) {
         return sendError(
           res, 413,
-          'Blob exceeds 5MB cap. This endpoint serves config blobs only; layer blobs are not previewable.',
+          OVERSIZE_MESSAGE,
           ErrorCode.PAYLOAD_TOO_LARGE,
         );
       }
@@ -102,7 +104,7 @@ export function registerBlobRoutes(router: Router): void {
     stream.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > MAX_BLOB_PROXY_BYTES) {
-        abort(413, 'Blob exceeds 5MB cap. This endpoint serves config blobs only; layer blobs are not previewable.');
+        abort(413, OVERSIZE_MESSAGE);
       }
     });
     stream.on('error', (err: Error) => {

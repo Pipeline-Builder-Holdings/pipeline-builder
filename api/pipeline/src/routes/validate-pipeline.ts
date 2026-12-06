@@ -28,11 +28,9 @@ const complianceClient = createComplianceClient();
 /**
  * `POST /pipelines/validate` — run every create-time check and write NOTHING.
  *
- * This is what `pipeline-manager pipeline create --dry-run` calls. `--dry-run`
- * used to print the request body and stop, so it could not catch the things that
- * actually reject a create: a compliance rule, a plugin contract, a template
- * error, an exhausted quota or a slot that is already taken. A preview that only
- * echoes the input tells you nothing you did not already type.
+ * This is what `pipeline-manager pipeline create --dry-run` calls, so a dry run
+ * catches the things that actually reject a create: a compliance rule, a plugin
+ * contract, a template error, an exhausted quota or a slot that is already taken.
  *
  * Reports ALL problems rather than stopping at the first, because the point is to
  * fix them in one pass. So the response is 200 with `valid: false` and a list —

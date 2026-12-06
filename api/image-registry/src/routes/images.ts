@@ -38,7 +38,7 @@ import { registerListRoutes } from './images/images-list.js';
  *  - GET /api/images/:name/manifests/:reference
  *  - DELETE /api/images/:name/manifests/:reference
  *  - DELETE /api/images/:name (prune a whole repo — deletes all tags)
- *  - GET /api/images/:name/blobs/:digest (5MB cap; config blobs only)
+ *  - GET /api/images/:name/blobs/:digest (size-capped, `REGISTRY_MAX_BLOB_PROXY_BYTES`; config blobs only)
  *  - POST /api/images/copy (cross-repo; multi-arch aware)
  *
  * Note on repo names: the registry treats `library/pipeline-foo` as one repo.

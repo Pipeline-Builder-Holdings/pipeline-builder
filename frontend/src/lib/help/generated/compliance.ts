@@ -1,6 +1,6 @@
 // GENERATED FROM docs/compliance.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4102f46a8c6d682b84aa2c77a006fa6a307c7f2d0d213d280c4869b4a976bb1d
+// SOURCE-SHA256: 5f9a08e0f314028658bb74cac0c9bd4d529a0dbe5893438dec4107f6a6748491
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -310,7 +310,7 @@ export const complianceTopic: HelpTopic = {
               "/compliance/scans",
               "Trigger a scan of the whole org (`{ target: 'plugin' \\",
               "'pipeline' \\",
-              "'all', dryRun?: boolean }; dryRun` evaluates without blocking or notifying)"
+              "'all', dryRun?: boolean }; dryRun` evaluates without blocking or notifying). A scan of the same target and kind already pending or running is returned with 200 instead of queuing a duplicate"
             ],
             [
               "POST",
@@ -377,12 +377,12 @@ export const complianceTopic: HelpTopic = {
             [
               "POST",
               "/compliance/validate/plugin",
-              "Validate plugin attributes (blocking)"
+              "Validate plugin attributes (blocking; service principal only — api/plugin)"
             ],
             [
               "POST",
               "/compliance/validate/pipeline",
-              "Validate pipeline attributes (blocking)"
+              "Validate pipeline attributes (blocking; service principal only — api/pipeline)"
             ],
             [
               "POST",

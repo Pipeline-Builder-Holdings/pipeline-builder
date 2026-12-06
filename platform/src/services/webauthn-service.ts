@@ -171,7 +171,7 @@ export async function ensureWebAuthnUserId(userId: string): Promise<string> {
   const updated = await User.findOneAndUpdate(
     { _id: userId, webauthnUserId: { $exists: false } },
     { $set: { webauthnUserId: minted } },
-    { new: true },
+    { returnDocument: 'after' },
   ).select('+webauthnUserId').lean();
   if (updated?.webauthnUserId) return updated.webauthnUserId;
 
@@ -547,7 +547,7 @@ export async function renameCredential(userId: string, id: string, name: string)
   const updated = await WebAuthnCredential.findOneAndUpdate(
     { _id: id, userId },
     { $set: { name } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
   if (!updated) throw new Error(WEBAUTHN_CREDENTIAL_NOT_FOUND);
   return toSummary(updated);

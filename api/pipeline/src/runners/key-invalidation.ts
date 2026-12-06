@@ -49,7 +49,7 @@ function envelope(msg: KeyInvalidationInput, origin: string): RunnerKeyInvalidat
 }
 
 /** The bus over Redis pub/sub. */
-export function createRedisKeyInvalidationBus(publisher: PubSubClient, origin: string = REPLICA_ID): KeyInvalidationBus {
+function createRedisKeyInvalidationBus(publisher: PubSubClient, origin: string = REPLICA_ID): KeyInvalidationBus {
   const subscriber = publisher.duplicate();
   const handlers: Array<(m: RunnerKeyInvalidation) => void> = [];
   const resyncs: Array<() => void> = [];
@@ -78,7 +78,7 @@ export function createRedisKeyInvalidationBus(publisher: PubSubClient, origin: s
 }
 
 /** The bus for one process (no Redis): a publish reaches this process's own subscribers. */
-export function createLocalKeyInvalidationBus(origin: string = REPLICA_ID): KeyInvalidationBus {
+function createLocalKeyInvalidationBus(origin: string = REPLICA_ID): KeyInvalidationBus {
   const handlers: Array<(m: RunnerKeyInvalidation) => void> = [];
   return {
     publish(msg) {

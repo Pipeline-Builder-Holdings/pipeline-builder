@@ -269,8 +269,8 @@ describe('GET /scorecard (org-wide roll-up)', () => {
     expect(payload.rollup.truncated).toBe(true);
   });
 
-  // Q7: the roll-up stopped at the first 50 pipelines in id order, mixed in the
-  // system samples, had no next page and recomputed every request.
+  // The roll-up pages the org's own pipelines (newest-changed first, never the
+  // system samples) and reuses a computed page.
   describe('paging, filter and reuse', () => {
     const page = (data: unknown[], hasMore: boolean, total?: number) => ({ data, hasMore, limit: 50, offset: 0, ...(total !== undefined && { total }) });
 
@@ -321,6 +321,13 @@ describe('GET /scorecard (org-wide roll-up)', () => {
       // A different page is a different key too.
       await handler()({ params: {}, query: { offset: '50' } }, res());
       expect(mockFindPaginated).toHaveBeenCalledTimes(3);
+    });
+
+    it('never serves one filter\'s page for another whose text only joins the same way', async () => {
+      mockFindPaginated.mockResolvedValue(page([], false, 0));
+      await handler()({ params: {}, query: { project: 'web:n:api' } }, res());
+      await handler()({ params: {}, query: { project: 'web', pipelineName: 'api:n:' } }, res());
+      expect(mockFindPaginated).toHaveBeenCalledTimes(2);
     });
   });
 });

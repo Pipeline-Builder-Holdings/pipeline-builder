@@ -108,7 +108,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', { CoreConstants: { SSE_STREAM_TIMEOUT_MS: 300000 } }));
 jest.unstable_mockModule('../src/services/docs-index.js', () => ({ getDocsIndex: jest.fn(async () => ({ search: () => [], size: 1 })) }));
-jest.unstable_mockModule('../src/services/model.js', () => ({ ASK_MAX_OUTPUT_TOKENS: 2048, ASK_MAX_TURN_GENERATIONS: 2, ASK_TEMPERATURE: 0.2 }));
+jest.unstable_mockModule('../src/services/model.js', () => ({ ASK_MAX_AGENT_STEPS: 6, ASK_MAX_OUTPUT_TOKENS: 2048, ASK_MAX_TURN_GENERATIONS: 2, ASK_TEMPERATURE: 0.2 }));
 const buildAgentTools = jest.fn(() => ({}));
 jest.unstable_mockModule('../src/services/agent-tools.js', () => ({ buildAgentTools }));
 const stubClient = () => ({ get: jest.fn<AnyFn>(), post: jest.fn<AnyFn>() });
@@ -215,6 +215,28 @@ describe('POST /ask-agent/agent/stream', () => {
     expect(typeof event.draftId).toBe('string');
     expect(await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'pipeline-generate' })).toBe('invalid');
     expect(await getAiDraftStore().redeem(event.draftId, { orgId: 'org-1', userId: 'u9', feature: 'agent' })).toBe('ok');
+    _setAiDraftStoreForTests();
+    if (savedName === undefined) delete process.env.SERVICE_NAME;
+    else process.env.SERVICE_NAME = savedName;
+  });
+
+  it('issues NO draft id for a declined proposal — there is no draft whose outcome could be reported', async () => {
+    const { _setAiDraftStoreForTests, createMemoryAiDraftStore } = await import('@pipeline-builder/api-core');
+    _setAiDraftStoreForTests(createMemoryAiDraftStore());
+    const savedName = process.env.SERVICE_NAME;
+    process.env.SERVICE_NAME = 'ask-agent';
+    streamParts = turn(
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'propose_pipeline', input: {} },
+      { type: 'tool-result', toolCallId: 'c1', toolName: 'propose_pipeline', input: {}, output: { kind: 'pipeline', error: 'quota', refusedFields: [] } },
+      ...text('No draft.'),
+    );
+    const res = mockRes();
+    await handler(mockReq({ query: 'create a pipeline' }), res);
+
+    const frame = res.write.mock.calls.map((c: unknown[]) => String(c[0])).find((f: string) => f.includes('"type":"proposal"'))!;
+    const event = JSON.parse(frame.replace(/^data: /, '').trim());
+    expect(event.data).toMatchObject({ kind: 'pipeline', error: 'quota' });
+    expect(event).not.toHaveProperty('draftId');
     _setAiDraftStoreForTests();
     if (savedName === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = savedName;

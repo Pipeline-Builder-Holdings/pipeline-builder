@@ -34,11 +34,17 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { Types } from 'mongoose';
+import { mockConfig } from './helpers/config-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { SessionAuth } from '../src/services/session/access-tokens.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+// The key limits the service reads (config.auth.accessKeys / organization).
+jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
+  auth: { accessKeys: { maxActivePerUser: 50, expiringSoonDays: 14 } },
+  organization: { serviceAccountMaxActiveKeys: 5 },
+}));
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({}));
 
 // ---------------------------------------------------------------------------
@@ -161,8 +167,7 @@ jest.unstable_mockModule('../src/helpers/session-revocation.js', () => ({
 const mockResolveServiceAccount = jest.fn<(...a: unknown[]) => Promise<any>>();
 jest.unstable_mockModule('../src/services/service-account-service.js', () => ({
   resolveServiceAccountExchange: (...a: unknown[]) => mockResolveServiceAccount(...a),
-  // The REAL limits, so the cap tests assert the shipped numbers.
-  MAX_ACTIVE_KEYS_PER_ACCOUNT: 5,
+  // The REAL ceiling, so the expiry tests assert the shipped number.
   MAX_KEY_EXPIRES_IN_SECONDS: 365 * 24 * 60 * 60,
 }));
 

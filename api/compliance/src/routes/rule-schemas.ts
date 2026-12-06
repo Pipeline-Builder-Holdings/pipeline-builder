@@ -23,6 +23,20 @@ const windowOrdered = (v: { effectiveFrom?: string | null; effectiveUntil?: stri
   !isWindowInverted(v.effectiveFrom, v.effectiveUntil);
 const WINDOW_REFINEMENT = { message: INVERTED_WINDOW_MESSAGE, path: ['effectiveUntil'] };
 
+/**
+ * Size bounds on rule bodies. Every evaluation walks a rule's conditions, and
+ * tags are copied into posture, clone and catalog output, so none is unbounded.
+ */
+const RULE_BOUNDS = {
+  description: 2000,
+  tags: 50,
+  tagLength: 100,
+  conditions: 50,
+} as const;
+
+const DescriptionSchema = z.string().max(RULE_BOUNDS.description);
+const TagsSchema = z.array(z.string().min(1).max(RULE_BOUNDS.tagLength)).max(RULE_BOUNDS.tags);
+
 const ConditionSchema = z.object({
   field: z.string().min(1).max(100),
   operator: OperatorEnum,
@@ -32,12 +46,12 @@ const ConditionSchema = z.object({
 
 export const ComplianceRuleCreateSchema = z.object({
   name: z.string().min(1).max(255),
-  description: z.string().optional(),
+  description: DescriptionSchema.optional(),
   policyId: z.string().uuid().optional(),
   priority: z.number().int().min(0).max(10000).default(0),
   target: z.enum(RULE_TARGETS),
   severity: z.enum(RULE_SEVERITIES).default('error'),
-  tags: z.array(z.string()).default([]),
+  tags: TagsSchema.default([]),
   effectiveFrom: z.string().datetime().optional(),
   effectiveUntil: z.string().datetime().optional(),
   scope: z.enum(RULE_SCOPES).default('org'),
@@ -47,17 +61,17 @@ export const ComplianceRuleCreateSchema = z.object({
   field: z.string().max(100).optional(),
   operator: OperatorEnum.optional(),
   value: z.unknown().optional(),
-  conditions: z.array(ConditionSchema).optional(),
+  conditions: z.array(ConditionSchema).max(RULE_BOUNDS.conditions).optional(),
   conditionMode: z.enum(RULE_CONDITION_MODES).default('all'),
 }).refine(windowOrdered, WINDOW_REFINEMENT);
 
 export const ComplianceRuleUpdateSchema = z.object({
   name: z.string().min(1).max(255).optional(),
-  description: z.string().optional(),
+  description: DescriptionSchema.optional(),
   policyId: z.string().uuid().nullable().optional(),
   priority: z.number().int().min(0).max(10000).optional(),
   severity: z.enum(RULE_SEVERITIES).optional(),
-  tags: z.array(z.string()).optional(),
+  tags: TagsSchema.optional(),
   effectiveFrom: z.string().datetime().nullable().optional(),
   effectiveUntil: z.string().datetime().nullable().optional(),
   suppressNotification: z.boolean().optional(),
@@ -65,7 +79,7 @@ export const ComplianceRuleUpdateSchema = z.object({
   field: z.string().max(100).optional(),
   operator: OperatorEnum.optional(),
   value: z.unknown().optional(),
-  conditions: z.array(ConditionSchema).optional(),
+  conditions: z.array(ConditionSchema).max(RULE_BOUNDS.conditions).optional(),
   conditionMode: z.enum(RULE_CONDITION_MODES).optional(),
   isActive: z.boolean().optional(),
   /**

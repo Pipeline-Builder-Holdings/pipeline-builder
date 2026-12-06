@@ -31,7 +31,7 @@ export async function getNotificationPreference(orgId: string): Promise<Complian
 /** Fields a caller may set on an org's notification preference. Only provided
  *  keys are written (absent = unchanged) so a webhook secret survives an edit
  *  that doesn't re-enter it. */
-export interface NotificationPreferencePatch {
+interface NotificationPreferencePatch {
   notifyOnBlock?: boolean;
   notifyOnWarning?: boolean;
   emailEnabled?: boolean;
@@ -57,7 +57,7 @@ export async function upsertNotificationPreference(
   return row;
 }
 
-export interface NotificationLogEntry {
+interface NotificationLogEntry {
   orgId: string;
   channel: 'in-app' | 'webhook' | 'email';
   status: 'sent' | 'failed';

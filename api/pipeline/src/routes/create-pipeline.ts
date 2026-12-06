@@ -118,9 +118,8 @@ export function createCreatePipelineRoutes( quotaService: QuotaService,
           : `Existing ${rung.toLowerCase()}pipeline updated in place (${audience})`;
 
         // The DORA deploy signal this config will produce, and why it may be
-        // wrong. These warnings previously reached a synth log only, which nobody
-        // reads until the reports are already attributing deploys to the wrong
-        // stage. Derived without synthesizing — see describeDeployAttribution.
+        // wrong — surfaced at write time, before the reports attribute deploys
+        // to the wrong stage. Derived without synthesizing — see describeDeployAttribution.
         const attribution = describeDeployAttribution(body.props);
 
         return sendSuccess(res, inserted ? 201 : 200, {

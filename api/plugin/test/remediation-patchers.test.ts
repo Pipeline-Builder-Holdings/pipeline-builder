@@ -11,7 +11,7 @@ import { chooseFixVersion, type GrypePackageType } from '@pipeline-builder/api-c
 
 import { fixtureFinding } from './helpers/remediation-fixtures.js';
 import { CANARY_FIXTURES, canaryContext, type CanaryFixture } from '../src/services/remediation/canary.js';
-import { applyPatch, fileDiff, treeDiff } from '../src/services/remediation/diff.js';
+import { treeDiff } from '../src/services/remediation/diff.js';
 import { findPinnedArg, pinnedArgNames, refreshPinnedBases, rewriteSharedBase, sharedBaseOf } from '../src/services/remediation/dockerfile.js';
 import { isSingleLayerOverlay, overlayDockerfile } from '../src/services/remediation/overlay.js';
 import { overlayCommand, SOURCE_PATCHERS, type FixTarget } from '../src/services/remediation/patchers/index.js';
@@ -170,15 +170,13 @@ describe('overlay layer', () => {
 });
 
 describe('diffs', () => {
-  it('round-trips through applyPatch', () => {
+  it('renders a changed, an unchanged and an added file', () => {
     const before = new Map([['a.txt', 'one\ntwo\nthree\n'], ['b.txt', 'x\n']]);
     const after = new Map([['a.txt', 'one\nTWO\nthree\n'], ['b.txt', 'x\n'], ['c.txt', 'new\n']]);
     const diff = treeDiff(before, after);
     expect(diff).toContain('-two\n+TWO');
-    expect(applyPatch(before, diff)).toEqual(after);
-  });
-  it('refuses paths outside the context', () => {
-    expect(() => applyPatch(new Map(), fileDiff('../etc/passwd', null, 'x\n'))).toThrow('outside');
+    expect(diff).toContain('+new');
+    expect(diff).not.toContain('b.txt');
   });
 });
 

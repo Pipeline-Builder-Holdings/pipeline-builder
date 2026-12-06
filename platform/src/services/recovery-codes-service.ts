@@ -106,7 +106,7 @@ export async function spendRecoveryCode(userId: string, code: string): Promise<n
   const updated = await MfaRecoveryCodes.findOneAndUpdate(
     { userId, codes: { $elemMatch: { hash, usedAt: null } } },
     { $set: { 'codes.$.usedAt': new Date() } },
-    { new: true, projection: { codes: 1 } },
+    { returnDocument: 'after', projection: { codes: 1 } },
   ).select('+codes').lean();
   if (!updated) return null;
   return (updated.codes ?? []).filter((c) => !c.usedAt).length;

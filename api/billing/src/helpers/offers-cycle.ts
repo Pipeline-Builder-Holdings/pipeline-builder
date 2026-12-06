@@ -23,9 +23,6 @@
 import { createLogger, errorMessage, OFFERS_AGENT_ACTOR_ID, type BillingInterval } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import {
-  DEFAULT_HOLDOUT_PERCENT,
-  DEFAULT_OFFER_EXPIRY_DAYS,
-  DEFAULT_QUIET_PERIOD_DAYS,
   chooseOffer,
   frequencyVerdict,
   inHoldout,
@@ -97,7 +94,11 @@ export function decideForAccount(facts: AccountFacts, opts?: {
   annoyanceCostCents?: number;
 }): CycleDecision {
   const now = opts?.now ?? new Date();
-  const holdout = inHoldout(facts.orgId, opts?.holdoutPercent ?? DEFAULT_HOLDOUT_PERCENT);
+  // Policy knobs: per-call overrides (tests, previews) over the deployment's
+  // `OFFERS_*` configuration.
+  const policy = config.offers;
+  const quietDays = opts?.quietDays ?? policy.quietPeriodDays;
+  const holdout = inHoldout(facts.orgId, opts?.holdoutPercent ?? policy.holdoutPercent);
   const base = { orgId: facts.orgId, chosen: null, holdout } as const;
   const no = (reason: SuppressionReason, extra?: Partial<CycleDecision>): CycleDecision =>
     ({ ...base, status: 'suppressed', reason, ...extra });
@@ -116,7 +117,8 @@ export function decideForAccount(facts: AccountFacts, opts?: {
   const freq = frequencyVerdict({
     lastSentAt: facts.lastSentAt ?? null,
     lastWasDeclined: facts.lastWasDeclined,
-    quietDays: opts?.quietDays,
+    quietDays,
+    declineBackoffDays: policy.declineBackoffDays,
     now,
   });
   if (!freq.allowed) return no('quiet_period', { holdUntil: freq.nextAllowedAt });
@@ -146,16 +148,15 @@ export function decideForAccount(facts: AccountFacts, opts?: {
   // 7. The judgement.
   const decision = chooseOffer({
     candidates: facts.candidates,
-    annoyanceCostCents: opts?.annoyanceCostCents ?? DEFAULT_ANNOYANCE_COST_CENTS,
-    windowDays: opts?.quietDays ?? DEFAULT_QUIET_PERIOD_DAYS,
+    annoyanceCostCents: opts?.annoyanceCostCents ?? policy.annoyanceCostCents,
+    windowDays: quietDays,
     now,
   });
   if (!decision.chosen) {
     return no(decision.reason ?? 'no_rule_matched', { holdUntil: decision.holdUntil });
   }
 
-  const expiryDays = opts?.expiryDays ?? DEFAULT_OFFER_EXPIRY_DAYS;
-  const quietDays = opts?.quietDays ?? DEFAULT_QUIET_PERIOD_DAYS;
+  const expiryDays = opts?.expiryDays ?? policy.expiryDays;
   // A configuration error, refused rather than clamped: an expiry at or past the
   // quiet period makes offers overlap and the rate undefined.
   if (!offerExpiryIsLegal(expiryDays, quietDays)) {
@@ -170,17 +171,6 @@ export function decideForAccount(facts: AccountFacts, opts?: {
     expiresAt: new Date(now.getTime() + expiryDays * 24 * 60 * 60 * 1000),
   };
 }
-
-/**
- * What an unwanted offer costs, in cents, for the expected-value check.
- *
- * A PRICE on the annoyance rather than a checklist, and deliberately not small:
- * the unsubscribe rate is "the only metric here that measures whether the
- * account experienced this as useful or as spam, and the one that cannot be
- * fixed later by tuning a threshold." Setting this near zero turns the EV check
- * into a rubber stamp, which is the failure mode worth guarding against.
- */
-export const DEFAULT_ANNOYANCE_COST_CENTS = 2_000;
 
 /**
  * How sure the model has to be before its signal costs an account its offer.

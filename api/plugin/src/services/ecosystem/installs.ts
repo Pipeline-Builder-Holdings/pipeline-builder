@@ -418,11 +418,11 @@ async function planInstallChange(caller: Caller, row: PluginInstall, body: Recor
  */
 async function applyInstallChange(
   caller: Caller, row: PluginInstall, change: { versionPolicy: InstallVersionPolicy; version: string }, ref: string,
-  extra: Record<string, unknown> = {}, opts: { decidingPending?: boolean } = {},
+  extra: Record<string, unknown> = {}, opts: { decidingPending?: InstallChangeRequest } = {},
 ) {
   const patch = { versionPolicy: change.versionPolicy, pinnedVersion: change.version, resolvedVersion: null, pendingChange: null };
   if (opts.decidingPending) {
-    if (!await installRows.updatePending(row.id, patch)) throw new ConflictError('The change was decided by someone else.');
+    if (!await installRows.updatePending(row.id, opts.decidingPending.requestedAt, patch)) throw new ConflictError('The change was decided by someone else.');
   } else if (!await installRows.update(row.id, patch)) {
     throw new EcosystemError(ErrorCode.NOT_FOUND, 'Install not found');
   }
@@ -566,10 +566,10 @@ function decideChange(caller: Caller, id: string, approve: boolean, reason: stri
     if (approve) {
     // Re-validated at decision time: the version may be yanked, paused or blocked by now.
       const plan = await planInstallChange(caller, row, { version: change.version, versionPolicy: change.versionPolicy });
-      await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, ref, { requestedBy: change.requestedBy }, { decidingPending: true });
+      await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, ref, { requestedBy: change.requestedBy }, { decidingPending: change });
       ecosystemAudit({ action: 'plugin.install.change-approve', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: caller.orgId, targetType: 'plugin-install', targetId: row.id, details: { listing: ref, requestedBy: change.requestedBy, to: { versionPolicy: change.versionPolicy, version: change.version } } });
     } else {
-      if (!await installRows.clearPendingChange(row.id)) throw new ConflictError('The change was decided by someone else.');
+      if (!await installRows.clearPendingChange(row.id, change.requestedAt)) throw new ConflictError('The change was decided by someone else.');
       ecosystemAudit({ action: 'plugin.install.change-reject', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: caller.orgId, targetType: 'plugin-install', targetId: row.id, details: { listing: ref, requestedBy: change.requestedBy, ...(reason ? { reason: reason.slice(0, 200) } : {}) } });
     }
     return {

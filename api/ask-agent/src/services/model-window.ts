@@ -243,6 +243,11 @@ export function askModelScheduleNotice(providerId: string | undefined, failure: 
     // provision, and nothing alerts on a scale-up that never succeeded.
     return `The Ask assistant's self-hosted model is scheduled to be running now (${state.span}) but is not responding. It may still be starting up — try again in a few minutes.`;
   }
+  return scheduledOffMessage(state);
+}
+
+/** The one sentence for "scheduled off right now", shared by the notice and the availability answer. */
+function scheduledOffMessage(state: Extract<WindowState, { kind: 'outside' }>): string {
   return `The Ask assistant's self-hosted model runs ${state.when} and is switched off right now. It will be available again at ${state.resumesAt}.`;
 }
 
@@ -310,7 +315,7 @@ export function askModelAvailability(providerId: string | undefined, now: Date =
   return {
     available: false,
     reason: 'scheduled-off',
-    message: `The Ask assistant's self-hosted model runs ${state.when} and is switched off right now. It will be available again at ${state.resumesAt}.`,
+    message: scheduledOffMessage(state),
     resumesAt: state.resumesAt,
     window: state.when,
   };
@@ -323,8 +328,8 @@ export function askModelAvailability(providerId: string | undefined, now: Date =
  * the call dies at TCP and the user saw either a bare 500 "Failed to answer the
  * question" or the raw SDK text in an SSE error event — both of which read as
  * "Ask is broken" rather than "Ask is off until 07:45". `askModelScheduleNotice`
- * returns a sentence only when the schedule really is the cause; otherwise this
- * is exactly the previous behaviour.
+ * returns a sentence only when the schedule really is the cause; otherwise the
+ * failure goes to `handleAIError` unchanged.
  *
  * 503 rather than 500 on the non-streamed path: the model is temporarily
  * unavailable by configuration, which is what that status means, and it lets a

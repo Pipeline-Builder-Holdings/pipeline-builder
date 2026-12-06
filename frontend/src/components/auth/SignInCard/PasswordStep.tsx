@@ -76,14 +76,14 @@ export function PasswordStep({ flow }: { flow: SignInFlow }) {
           </div>
           <Button type="submit" fullWidth disabled={isSubmitting} className="text-sm">
             {isSubmitting
-              ? <><LoadingSpinner size="sm" className="mr-2" /> Signing in...</>
+              ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Signing in...</>
               : <><LogIn className="w-4 h-4 mr-1.5" /> Sign in</>
             }
           </Button>
           {ssoOffered && (
             <Button type="button" variant="secondary" fullWidth disabled={ssoBusy} className="text-sm" onClick={(e) => { void startSso(e); }}>
               {ssoBusy
-                ? <><LoadingSpinner size="sm" className="mr-2" /> Redirecting…</>
+                ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
                 : <><Building2 className="w-4 h-4 mr-1.5" /> Continue with single sign-on</>}
             </Button>
           )}

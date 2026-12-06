@@ -1,9 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, isSystemPluginRepository, parsePublicRepository } from '@pipeline-builder/api-core';
 import { setGauge } from '@pipeline-builder/api-server';
 import { mapWithConcurrency, type Limiter } from './concurrency.js';
+import { childDigests } from './manifest.js';
 import { inPublicNamespace, inQuarantineNamespace, orgNamespace, PUBLIC_PREFIX, repoTenant } from './namespaces.js';
 import { publicRepositoriesOwnedBy } from './public-publications.js';
 import {
@@ -13,6 +14,7 @@ import {
   headBlob,
   isNotFound,
 } from './registry-client.js';
+import { TtlCache } from './ttl-cache.js';
 import { tunables } from '../config/tunables.js';
 
 const logger = createLogger('storage-usage');
@@ -29,7 +31,8 @@ const logger = createLogger('storage-usage');
  * `REGISTRY_STORAGE_CACHE_TTL_MS`.
  */
 const CACHE_TTL_MS = tunables.storage.cacheTtlMs;
-const cache = new Map<string, { bytes: number; repos: number; blobs: number; computedAt: number }>();
+/** Bounded (`REGISTRY_STORAGE_CACHE_MAX_ENTRIES`): any `registry:read` holder can ask for an arbitrary `public/<x>` prefix. */
+const cache = new TtlCache<{ bytes: number; repos: number; blobs: number; computedAt: number }>(tunables.storage.cacheMaxEntries, CACHE_TTL_MS);
 
 export interface StorageUsage {
   /** Repo namespace prefix used to compute the rollup (e.g. `org-acme/`). */
@@ -106,7 +109,11 @@ export interface StorageBreakdown {
   incomplete: boolean;
 }
 
-const breakdownCache = new Map<string, StorageBreakdown>();
+/** Breakdowns are served up to `BREAKDOWN_MAX_STALE_MS` old (see below), so they live that long. */
+const breakdownCache = new TtlCache<StorageBreakdown>(
+  tunables.storage.cacheMaxEntries,
+  Math.max(tunables.storage.cacheTtlMs, tunables.storage.breakdownMaxStaleMs),
+);
 
 /**
  * How long a complete breakdown may still be SERVED (while a refresh runs in
@@ -118,15 +125,13 @@ const breakdownCache = new Map<string, StorageBreakdown>();
  */
 const BREAKDOWN_MAX_STALE_MS = tunables.storage.breakdownMaxStaleMs;
 
-/** The one in-flight computation per org: concurrent views share it. */
-const breakdownInflight = new Map<string, Promise<StorageBreakdown>>();
-
 /**
- * Bumped by {@link invalidateOrgStorageCache}. A computation only caches its
- * result if no invalidation happened while it ran — otherwise a scan that
- * started before a prune would put the deleted versions back.
+ * The one in-flight computation per org: concurrent views share it.
+ * {@link invalidateOrgStorageCache} marks it `invalidated`: a computation only
+ * caches its result if no invalidation happened while it ran — otherwise a scan
+ * that started before a prune would put the deleted versions back.
  */
-const breakdownGeneration = new Map<string, number>();
+const breakdownInflight = new Map<string, { run: Promise<StorageBreakdown>; invalidated: boolean }>();
 
 /**
  * Per-version storage attribution for an org: what each image version costs,
@@ -172,20 +177,20 @@ export async function computeOrgStorageBreakdown(
 function refreshOrgStorageBreakdown(orgId: string): Promise<StorageBreakdown> {
   const key = `${ORG_BREAKDOWN_KEY}${orgId}`;
   const running = breakdownInflight.get(key);
-  if (running) return running;
-  const generation = breakdownGeneration.get(key) ?? 0;
-  const run: Promise<StorageBreakdown> = measureOrgStorageBreakdown(orgId)
+  if (running) return running.run;
+  const entry = { run: undefined as unknown as Promise<StorageBreakdown>, invalidated: false };
+  entry.run = measureOrgStorageBreakdown(orgId)
     .then((result) => {
       // Never cache a partial answer, for the same reason the rollup does not:
       // a cached under-count outlives the outage that caused it.
-      if (!result.incomplete && (breakdownGeneration.get(key) ?? 0) === generation) breakdownCache.set(key, result);
+      if (!result.incomplete && !entry.invalidated) breakdownCache.set(key, result);
       return result;
     })
     .finally(() => {
-      if (breakdownInflight.get(key) === run) breakdownInflight.delete(key);
+      if (breakdownInflight.get(key) === entry) breakdownInflight.delete(key);
     });
-  breakdownInflight.set(key, run);
-  return run;
+  breakdownInflight.set(key, entry);
+  return entry.run;
 }
 
 /** One uncached breakdown measurement (see {@link computeOrgStorageBreakdown}). */
@@ -265,9 +270,9 @@ function pluginVersionUnit(ref: string): string | null {
   const at = ref.lastIndexOf(':');
   const repo = ref.slice(0, at);
   const tag = ref.slice(at + 1);
-  const m = /^(?:system|public\/[^/]+)\/([^/]+)$/.exec(repo);
-  if (!m || m[1]!.endsWith('-base')) return null;
-  return `${m[1]}@${tag}`;
+  const name = isSystemPluginRepository(repo) ? repo.slice('system/'.length) : parsePublicRepository(repo)?.name;
+  if (!name || name.endsWith('-base')) return null;
+  return `${name}@${tag}`;
 }
 
 /**
@@ -378,16 +383,6 @@ export async function computeStorageUsage(
 /** Gauge: unique blob bytes under `public/*`. */
 export const PUBLIC_STORAGE_GAUGE = 'registry_public_storage_bytes';
 
-/**
- * An ORG's `storageBytes` rollup: its own `org-<id>/*` namespace PLUS every
- * `public/<handle>/<name>` repository billed to it (the
- * publisher pays for what it published, even after deleting its private copy).
- * Blobs are deduplicated across the whole set: a public copy MOUNTS the org's
- * blobs, so a layer shared by both is one set of bytes on disk and counted once.
- *
- * `incomplete` is also set when a publication record couldn't be read — the
- * fail-closed push gate must not under-count an org because of it.
- */
 /**
  * The exact repository set an org's storage is measured over: its own
  * `org-<id>/*` namespace plus every `public/*` repository billed to it.
@@ -532,7 +527,7 @@ export async function scanRepositories(
       // bypassable. A failed child fetch marks the rollup incomplete
       // (fail-closed) but doesn't abort the remaining children. Children are
       // fetched in order within the job, so the digest order is the serial one.
-      for (const childDigest of indexChildDigests(body)) {
+      for (const childDigest of childDigests(body)) {
         try {
           const { body: childBody } = await timed('manifestsMs', () => getManifest(repo, childDigest));
           collectBlobDigests(childBody, digests);
@@ -659,11 +654,16 @@ export async function scanRepositories(
  *  GC endpoint after pruning so the dashboard shows the freed bytes. */
 export function invalidateStorageCache(prefix: string): void {
   cache.delete(prefix);
-  // An org namespace's bytes are also part of that org's combined rollup AND
-  // its per-version breakdown — the prune view would otherwise keep offering
-  // the versions just deleted until the breakdown's TTL ran out.
+  // Anything under an org namespace (`org-<id>/` or a sub-namespace such as
+  // `org-<id>/team/`) is also part of that org's namespace rollup, combined
+  // rollup AND per-version breakdown — the prune view would otherwise keep
+  // offering the versions just deleted until the breakdown's TTL ran out. This
+  // is the single entry point: callers don't invalidate the org again.
   const org = repoTenant(prefix);
-  if (org && prefix === orgNamespace(org)) invalidateOrgStorageCache(org);
+  if (org) {
+    cache.delete(orgNamespace(org));
+    invalidateOrgStorageCache(org);
+  }
 }
 
 /** Called with an org id whenever that org's stored bytes may have changed. */
@@ -686,7 +686,8 @@ export function invalidateOrgStorageCache(orgId: string): void {
   // A computation already running measured the PRE-change registry: let it
   // finish for whoever awaits it, but neither cache it nor hand it to the next
   // caller.
-  breakdownGeneration.set(key, (breakdownGeneration.get(key) ?? 0) + 1);
+  const inflight = breakdownInflight.get(key);
+  if (inflight) inflight.invalidated = true;
   breakdownInflight.delete(key);
   for (const fn of orgStorageListeners) {
     try {
@@ -703,7 +704,7 @@ export function invalidateOrgStorageCache(orgId: string): void {
  * links under the repository's manifest revisions, not its layers — a blob
  * HEAD for one answers 404 in every repository, which made every multi-arch
  * rollup (every BuildKit image with provenance) `incomplete`. The caller
- * fetches each child (see {@link indexChildDigests}) and collects ITS blobs.
+ * fetches each child (see {@link childDigests}) and collects ITS blobs.
  * Manifest JSON itself is not counted, single-arch or index.
  */
 function collectBlobDigests(body: unknown, out: Set<string>): void {
@@ -717,12 +718,3 @@ function collectBlobDigests(body: unknown, out: Set<string>): void {
   }
 }
 
-/** Child manifest digests referenced by a multi-arch index (`manifests[].digest`);
- *  empty for a single-arch image. The caller fetches each so the
- *  per-architecture config+layer blobs are counted. */
-function indexChildDigests(body: unknown): string[] {
-  if (typeof body !== 'object' || body === null) return [];
-  const children = (body as Record<string, unknown>).manifests as Array<{ digest?: string }> | undefined;
-  if (!Array.isArray(children)) return [];
-  return children.map((c) => c.digest).filter((d): d is string => typeof d === 'string');
-}

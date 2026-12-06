@@ -44,6 +44,7 @@ const mockPlanFind = jest.fn<AnyFn>();
 const mockPlanFindOne = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('../src/models/plan.js', () => ({
+  SELLABLE_PLAN_FILTER: { isActive: true, tier: { $ne: 'unlimited' } },
   Plan: {
     find: mockPlanFind,
     findOne: mockPlanFindOne,

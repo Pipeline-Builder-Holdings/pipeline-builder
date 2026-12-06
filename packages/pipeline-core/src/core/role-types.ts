@@ -80,40 +80,6 @@ export interface RoleNameOptions {
 }
 
 /**
- * Role configuration that creates a new IAM role with CodeBuild service principal
- * and minimal CloudWatch Logs permissions.
- *
- * **Important:** This role type uses `codebuild.amazonaws.com` as the trust principal.
- * It is intended for CodeBuild project roles only — do NOT use it as the pipeline-level
- * role (`BuilderProps.role`), which requires `codepipeline.amazonaws.com`. For the
- * pipeline role, use `roleArn` or `roleName` to reference a pre-configured role,
- * or omit `role` entirely to let CDK auto-create one with the correct principal.
- *
- * @example
- * ```typescript
- * const role: CodeBuildDefaultRoleConfig = {
- *   type: 'codeBuildDefault',
- *   options: {},
- * };
- * ```
- */
-export interface CodeBuildDefaultRoleConfig {
-  readonly type: 'codeBuildDefault';
-  readonly options: CodeBuildDefaultRoleOptions;
-}
-
-/**
- * Configuration options for creating a CodeBuild service role
- */
-export interface CodeBuildDefaultRoleOptions {
-  /**
-   * Optional custom role name.
-   * When omitted, CDK generates a unique name.
-   */
-  readonly roleName?: string;
-}
-
-/**
  * Role configuration using an OIDC identity provider for federated role assumption.
  *
  * Creates a new IAM role that trusts an OpenID Connect provider (e.g. GitHub Actions,
@@ -290,7 +256,6 @@ export interface OidcPolicyStatement {
  * Each variant resolves to a CDK `IRole`:
  * - RoleArnConfig: Role looked up by ARN
  * - RoleNameConfig: Role looked up by name
- * - CodeBuildDefaultRoleConfig: Creates a new role with CodeBuild trust + CloudWatch Logs
  * - OidcRoleConfig: Creates a new role with OIDC federated trust (no static ARN needed)
  */
-export type RoleConfig = RoleArnConfig | RoleNameConfig | CodeBuildDefaultRoleConfig | OidcRoleConfig;
+export type RoleConfig = RoleArnConfig | RoleNameConfig | OidcRoleConfig;

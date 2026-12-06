@@ -18,7 +18,7 @@ import DeletedOrgSnapshot from '../models/deleted-org-snapshot.js';
 const logger = createLogger('deleted-org-snapshot-store');
 
 /** 8 MiB per chunk — half the BSON limit, leaving room for the envelope. */
-export const SNAPSHOT_CHUNK_BYTES = 8 * 1024 * 1024;
+const SNAPSHOT_CHUNK_BYTES = 8 * 1024 * 1024;
 
 /** A reassembled snapshot failed its size or digest check. */
 export const SNAPSHOT_CORRUPT = 'SNAPSHOT_CORRUPT';

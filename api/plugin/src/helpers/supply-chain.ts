@@ -185,7 +185,10 @@ export async function attachSupplyChain(params: AttachSupplyChainParams, opts?: 
     // refusal arrived as a bare 413, so nobody could tell how close any other
     // plugin was. An operator raising that ceiling was guessing.
     sbomBytes = fs.statSync(sbomFile).size;
-    observe('plugin_sbom_bytes', { repository }, sbomBytes);
+    // Unlabelled: a per-repository label is one histogram series per org x
+    // plugin x bucket. Which plugin produced a large SBOM is on the build
+    // stream and the signing log line below.
+    observe('plugin_sbom_bytes', {}, sbomBytes);
     opts?.onLine?.(`SBOM is ${Math.round(sbomBytes / 1024)} KiB`, 'stdout');
     // Read as BYTES, not parsed. The document's only destination is a file on
     // the registry side (cosign's `--predicate`), so parsing it here only to

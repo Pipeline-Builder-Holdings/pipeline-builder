@@ -257,7 +257,8 @@ export default function BillingTab() {
     </div>
   );
 
-  return (    <DashboardLayout title="Billing" subtitle="Plans, invoices, and payment details">
+  return (
+    <DashboardLayout title="Billing" subtitle="Plans, invoices, and payment details">
       <div className="page-section space-y-6">
         {/* Billing refused the plan chosen at signup (platform records it on the
             org and notifies its admins). Shown until a subscription exists. */}
@@ -303,6 +304,7 @@ export default function BillingTab() {
               <SubscriptionStatusCard
                 subscription={subscription}
                 canChangePlan={canChangePlan}
+                selfService={billingProvider !== 'aws-marketplace'}
                 actionLoading={busy}
                 portalLoading={portalLoading}
                 onReactivate={handleReactivate}

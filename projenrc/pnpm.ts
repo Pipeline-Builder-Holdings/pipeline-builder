@@ -112,6 +112,13 @@ export const pnpmWorkspaceYamlOptions: PnpmWorkspaceYamlOptions = {
   //   outside both; via jest-config, jest-runtime and test-exclude.
   // - minimatch@9, @10 → 11.0.10: GHSA-g3hv-75wg-m249 (fixed >=11.0.1) and
   //   GHSA-c859-jr93-m5j4 (fixed >=11.0.8), via glob and test-exclude.
+  // - minimatch@11 → 11.0.10: GHSA-3924-r96c-gp9w (Low, fixed >=11.0.10), via
+  //   @nx/devkit (build tooling).
+  // - NOT overridden: glob@7 (GHSA-c6wh-w8c3-cv3g, Moderate) under @lhci/cli >
+  //   chrome-launcher@0.13 > rimraf@3. rimraf 3 needs glob 7's callback API and
+  //   chrome-launcher 0.13 calls rimraf's callback form, so no patched glob fits;
+  //   @lhci/cli 0.16.1 (latest) still pins chrome-launcher ^0.13. Dev-only
+  //   (Lighthouse temp-dir cleanup, no `ignore` patterns), below the audit gate.
   // - @esbuild-kit/core-utils>esbuild → 0.28.2: GHSA-67mh-4wv8-2f99 (Moderate,
   //   dev server), only under drizzle-kit's loader; scoped to that parent so the
   //   repo's own esbuild is untouched.
@@ -124,6 +131,7 @@ export const pnpmWorkspaceYamlOptions: PnpmWorkspaceYamlOptions = {
     'glob@14': '14.0.7',
     'minimatch@9': '11.0.10',
     'minimatch@10': '11.0.10',
+    'minimatch@11': '11.0.10',
     '@esbuild-kit/core-utils>esbuild': '0.28.2',
   },
   // There is NO release-age quarantine and no per-scope exclusion list (see

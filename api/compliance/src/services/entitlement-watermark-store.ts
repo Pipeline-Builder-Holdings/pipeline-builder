@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createLogger } from '@pipeline-builder/api-core';
-import { drizzleRows, type withTenantTx } from '@pipeline-builder/pipeline-data';
+import { drizzleRows, type CrudTx } from '@pipeline-builder/pipeline-data';
 import { sql } from 'drizzle-orm';
 
 const logger = createLogger('entitlement-watermark');
-
-/** A `withTenantTx` transaction handle (kept local to avoid a service import cycle). */
-type SubscriptionTx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
 
 /**
  * Per-org "last applied entitlement change" watermark for the billing →
@@ -43,7 +40,7 @@ export class EntitlementWatermarkStore {
    * transaction — the entitlement reconcile's sysadmin-scoped, advisory-locked tx
    * — so the check and the later {@link record} commit atomically with the apply.
    */
-  async getLastOccurredAt(tx: SubscriptionTx, orgId: string): Promise<Date | null> {
+  async getLastOccurredAt(tx: CrudTx, orgId: string): Promise<Date | null> {
     const rows = drizzleRows<WatermarkRow>((await tx.execute(sql`
       SELECT last_occurred_at
       FROM compliance_entitlement_watermark
@@ -57,7 +54,7 @@ export class EntitlementWatermarkStore {
    * Record `occurredAt` as the org's watermark, but only if it is strictly
    * newer than what is stored (a monotonic "keep the max"), on the caller's tx.
    */
-  async record(tx: SubscriptionTx, orgId: string, occurredAt: Date): Promise<void> {
+  async record(tx: CrudTx, orgId: string, occurredAt: Date): Promise<void> {
     await tx.execute(sql`
       INSERT INTO compliance_entitlement_watermark (org_id, last_occurred_at)
       VALUES (${orgId}, ${occurredAt.toISOString()})

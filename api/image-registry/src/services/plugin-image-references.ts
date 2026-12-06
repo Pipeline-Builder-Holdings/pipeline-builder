@@ -22,31 +22,18 @@
 
 import {
   callInternal,
-  getServiceAuthHeader,
-  InternalHttpClient,
   MAX_REFERENCE_DIGESTS,
   PLUGIN_INTERNAL,
-  serviceEndpoint,
-  SYSTEM_ORG_ID,
   type ContractResponse,
-  type InternalCallResult,
 } from '@pipeline-builder/api-core';
+import { dataOr, pluginServiceClient, serviceAuthHeader } from './plugin-client.js';
 
-/** The service token both reads carry (system-org member: the plugin routes are elevated reads). */
-const authHeaders = () => ({ Authorization: getServiceAuthHeader({ serviceName: 'image-registry', orgId: SYSTEM_ORG_ID, role: 'member' }) });
-
-/** The reply's data, or the same errors the hand-parsed reads threw. */
-function dataOr<T>(res: InternalCallResult<T>, what: string): T {
-  if (res.ok) return res.data;
-  if (res.reason === 'invalid-response') throw new Error(`plugin service answered without a ${what} list`);
-  throw new Error(`plugin service answered HTTP ${res.reason === 'status' ? res.status : 'unreachable'}`);
-}
+const authHeaders = () => ({ Authorization: serviceAuthHeader() });
 
 type Fetcher = (orgId: string) => Promise<string[]>;
 
 const liveFetcher: Fetcher = async (orgId) => {
-  const client = new InternalHttpClient(serviceEndpoint('plugin'));
-  const res = await callInternal(client, PLUGIN_INTERNAL.orgImageReferences, { query: { orgId }, options: { headers: authHeaders() } });
+  const res = await callInternal(pluginServiceClient(), PLUGIN_INTERNAL.orgImageReferences, { query: { orgId }, options: { headers: authHeaders() } });
   return dataOr(res, 'digests').digests;
 };
 
@@ -75,8 +62,7 @@ type PipelineReferenceFetcher = (digests: string[]) => Promise<ImagePipelineRefe
 const REFERENCE_CHUNK = MAX_REFERENCE_DIGESTS;
 
 const livePipelineReferenceFetcher: PipelineReferenceFetcher = async (digests) => {
-  const client = new InternalHttpClient(serviceEndpoint('plugin'));
-  const res = await callInternal(client, PLUGIN_INTERNAL.imagePipelineReferences, {
+  const res = await callInternal(pluginServiceClient(), PLUGIN_INTERNAL.imagePipelineReferences, {
     query: { digests: digests.join(',') },
     options: { headers: authHeaders() },
   });

@@ -17,7 +17,7 @@ import { ORG, PARENT, PIPE, runnerRow, testDeps } from '../helpers/runner-fakes.
 const entry = (over: Parameters<typeof runnerRow>[0] = {}, depth = 0): EligibleRunner => ({ runner: runnerRow(over), depth });
 const judged = (e: EligibleRunner, reason: DeployTargetReason | null = null) => ({ entry: e, reason });
 const ctx = (over: Partial<RunnerChoiceContext> = {}): RunnerChoiceContext => ({
-  pipelineLast: null, defaultId: null, defaultExplicit: false, defaultOutside: null, lastUsedId: null, ...over,
+  pipelineLast: null, defaultId: null, defaultOutside: null, lastUsedId: null, ...over,
 });
 
 describe('chooseByPrecedence', () => {
@@ -32,18 +32,18 @@ describe('chooseByPrecedence', () => {
   });
 
   it('2 · then the org default, in its home region when allowed', () => {
-    const r = chooseByPrecedence([judged(a), judged(b), judged(c)], ctx({ defaultId: a.runner.id, defaultExplicit: true, lastUsedId: b.runner.id }));
+    const r = chooseByPrecedence([judged(a), judged(b), judged(c)], ctx({ defaultId: a.runner.id, lastUsedId: b.runner.id }));
     expect(r.pick).toMatchObject({ entry: a, via: 'org_default', region: 'eu-west-1' });
   });
 
   it('a default that can\'t do the job is passed over, with its reason', () => {
-    const r = chooseByPrecedence([judged(a, 'prefix_mismatch'), judged(b), judged(c)], ctx({ defaultId: a.runner.id, defaultExplicit: true, lastUsedId: c.runner.id }));
+    const r = chooseByPrecedence([judged(a, 'prefix_mismatch'), judged(b), judged(c)], ctx({ defaultId: a.runner.id, lastUsedId: c.runner.id }));
     expect(r.pick).toMatchObject({ entry: c, via: 'last_used' });
     expect(r.defaultSkipped).toEqual({ runnerId: a.runner.id, label: 'a', reason: 'prefix_mismatch' });
   });
 
   it('a default outside the eligible set (a parent stopped sharing it) is passed over as team_deploys_not_shared', () => {
-    const r = chooseByPrecedence([judged(b)], ctx({ defaultId: 'gone', defaultExplicit: true, defaultOutside: { runnerId: 'gone', label: 'parent-prod' } }));
+    const r = chooseByPrecedence([judged(b)], ctx({ defaultId: 'gone', defaultOutside: { runnerId: 'gone', label: 'parent-prod' } }));
     expect(r.pick).toMatchObject({ entry: b, via: 'only_usable' });
     expect(r.defaultSkipped).toEqual({ runnerId: 'gone', label: 'parent-prod', reason: 'team_deploys_not_shared' });
   });
@@ -78,11 +78,11 @@ describe('loadChoiceContext', () => {
     const deps = testDeps();
     const one = await deps.store.insertRunner({ orgId: ORG, label: 'one' });
     const eligible = [{ runner: one, depth: 0 }];
-    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, eligible)).toMatchObject({ defaultId: one.id, defaultExplicit: false });
+    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, eligible)).toMatchObject({ defaultId: one.id });
     const two = await deps.store.insertRunner({ orgId: ORG, label: 'two' });
-    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, [...eligible, { runner: two, depth: 0 }])).toMatchObject({ defaultId: null, defaultExplicit: false });
+    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, [...eligible, { runner: two, depth: 0 }])).toMatchObject({ defaultId: null });
     await deps.store.setRunnerDefault(ORG, two.id, 'admin');
-    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, [...eligible, { runner: two, depth: 0 }])).toMatchObject({ defaultId: two.id, defaultExplicit: true, defaultOutside: null });
+    expect(await loadChoiceContext(deps, { orgId: ORG, userId: 'u1' }, [...eligible, { runner: two, depth: 0 }])).toMatchObject({ defaultId: two.id, defaultOutside: null });
   });
 
   it('a default naming a runner the org can no longer use is reported outside the eligible set', async () => {

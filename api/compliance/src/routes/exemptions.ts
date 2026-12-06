@@ -155,7 +155,7 @@ export function createExemptionRoutes(): Router {
     }
 
     const refused = await checkExemptionRules(validation.value.exemptions, orgId, req.user?.parentOrganizationId);
-    if (refused) return sendError(res, refused.status, refused.message, refused.status === 403 ? ErrorCode.INSUFFICIENT_PERMISSIONS : ErrorCode.VALIDATION_ERROR);
+    if (refused) return sendError(res, refused.status, refused.message, refused.code);
 
     const ids = await complianceExemptionService.bulkCreate(validation.value.exemptions, orgId, userId);
 
@@ -194,7 +194,7 @@ export function createExemptionRoutes(): Router {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
     const refused = await checkExemptionRules([validation.value], orgId, req.user?.parentOrganizationId);
-    if (refused) return sendError(res, refused.status, refused.message, refused.status === 403 ? ErrorCode.INSUFFICIENT_PERMISSIONS : ErrorCode.VALIDATION_ERROR);
+    if (refused) return sendError(res, refused.status, refused.message, refused.code);
 
     try {
       const exemption = await complianceExemptionService.create(validation.value, orgId, userId);

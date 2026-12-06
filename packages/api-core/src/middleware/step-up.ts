@@ -85,10 +85,8 @@ export interface RequireStepUpOptions {
  * an unverifiable token is not a step-up). Does NOT bind to a caller —
  * `requireStepUp` does the `sub` match and single-use consume.
  *
- * Delegates to `requireAuth`'s own primitive (`verifyUserJwt`) rather than
- * re-implementing it. The hand-rolled copy this replaced dropped TWO of its
- * guards: it never pinned issuer/audience, and its previous-secret retry had no
- * expiry/not-before carve-out, so an EXPIRED token surfaced as a signature error.
+ * Delegates to `requireAuth`'s own primitive (`verifyUserJwt`), so the step-up
+ * chain pins the same algorithm, key set, issuer and audience as every token.
  */
 export async function verifyStepUpToken(token: string): Promise<StepUpTokenPayload> {
   const payload = await verifyUserJwt<StepUpTokenPayload>(token);
@@ -139,12 +137,17 @@ memSweep.unref?.();
  */
 const MEM_JTI_MAX = 10_000;
 
-/** Drop the soonest-to-expire entries until the map is under the ceiling. */
+/**
+ * Drop the oldest-inserted entries until the map is under the ceiling. Every
+ * step-up token has the same lifetime, so insertion order is expiry order —
+ * and taking it from the Map's own order keeps a flood O(1) per insert instead
+ * of sorting the whole map each time.
+ */
 function evictOldestJti(): void {
-  if (memJti.size < MEM_JTI_MAX) return;
-  const byExpiry = [...memJti.entries()].sort((a, b) => a[1] - b[1]);
-  const excess = memJti.size - MEM_JTI_MAX + 1;
-  for (let i = 0; i < excess; i += 1) memJti.delete(byExpiry[i][0]);
+  for (const jti of memJti.keys()) {
+    if (memJti.size < MEM_JTI_MAX) return;
+    memJti.delete(jti);
+  }
 }
 
 /**

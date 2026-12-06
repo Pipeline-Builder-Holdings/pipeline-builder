@@ -5,7 +5,7 @@
  * What the remediation engine needs from the outside world, as one injectable
  * object: kept sources, image builds (`--pull --no-cache`), the full build
  * gate's scan, image config reads, the smokeTest, digest resolution, lockfile
- * tool runs, image discard, the ask-agent fallback and the shared-base pass.
+ * tool runs, image discard and the shared-base pass.
  * Production wiring is {@link liveRemediationPorts} (tooling.ts); tests pass fakes.
  */
 
@@ -58,8 +58,6 @@ export interface RemediationPorts {
   discardImage(ref: ImageRef): Promise<void>;
   /** `<registry>/<namespace>/<name>@<digest>`. */
   imageReference(ref: ImageRef): string;
-  /** The ask-agent fallback (ECOSYSTEM's draftAskAgentPatch). */
-  askAgent(input: { remediationId: string; orgId: string; workdir: string; findings: Parameters<typeof import('./ask-agent-patch.js').draftAskAgentPatch>[0]['findings'] }): Promise<{ diff: string } | null>;
   /**
    * The system-org shared-base pass: the rebuilt `base` (once per base and
    * findings set, under PLUGIN_REMEDIATION_BASE_CONCURRENCY), by digest — or

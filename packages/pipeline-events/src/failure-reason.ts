@@ -17,7 +17,7 @@ import { loadSdk, log } from './util.js';
 // FilterLogEvents for the marker. Any failure (no permission, logs not yet
 // flushed, no marker) yields null and the event is forwarded without it — a
 // missing reason must never hold up event ingestion. Requires
-// `codebuild:BatchGetBuilds` + `logs:FilterLogEvents` (events-stack.json).
+// `codebuild:BatchGetBuilds` + `logs:FilterLogEvents` (account-stack.json).
 //
 // The SDK clients come from the Lambda runtime (variable-specifier load, like
 // CodeCommit/SQS), so they are not dependencies of this package.

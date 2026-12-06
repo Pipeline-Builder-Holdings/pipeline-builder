@@ -62,17 +62,17 @@ const DIRECTORY_SORT_ORDER = {
 } as const satisfies Record<DirectorySort, SQL>;
 
 /** A known sort (api-core's `DIRECTORY_SORTS`). */
-export function isDirectorySort(value: unknown): value is DirectorySort {
+function isDirectorySort(value: unknown): value is DirectorySort {
   return typeof value === 'string' && (DIRECTORY_SORTS as readonly string[]).includes(value);
 }
 
 /** Minimum `word_similarity(query, name)` for a fuzzy name match (typo tolerance). */
-export const FUZZY_NAME_THRESHOLD = 0.3;
+const FUZZY_NAME_THRESHOLD = 0.3;
 
 /** Max query length accepted (longer is truncated, never an error). */
 export const DIRECTORY_MAX_QUERY_LENGTH = 100;
-export const DIRECTORY_DEFAULT_LIMIT = 24;
-export const DIRECTORY_MAX_LIMIT = 60;
+const DIRECTORY_DEFAULT_LIMIT = 24;
+const DIRECTORY_MAX_LIMIT = 60;
 
 export interface DirectorySearchParams {
   q?: string;
@@ -234,8 +234,8 @@ const REVIEW_SORT_ORDER = {
 function isReviewSort(value: unknown): value is ReviewSort {
   return typeof value === 'string' && (REVIEW_SORTS as readonly string[]).includes(value);
 }
-export const REVIEWS_DEFAULT_LIMIT = 10;
-export const REVIEWS_MAX_LIMIT = 50;
+const REVIEWS_DEFAULT_LIMIT = 10;
+const REVIEWS_MAX_LIMIT = 50;
 
 export interface PublicReviewReply {
   bodyHtml: string;
@@ -397,10 +397,10 @@ export function encodeOffsetCursor(offset: number): string {
  * past it the decoder refuses the cursor, so a caller cannot walk the whole
  * catalog by incrementing an offset.
  */
-export const MAX_DIRECTORY_OFFSET = 10_000;
+const MAX_DIRECTORY_OFFSET = 10_000;
 
 /** The facet bucket for rows whose nullable key is NULL — see the facet loop. */
-export const FACET_NONE = '(none)';
+const FACET_NONE = '(none)';
 
 export function decodeOffsetCursor(cursor: string | undefined): number {
   if (!cursor) return 0;
@@ -768,7 +768,7 @@ type ReviewRow = {
 };
 
 
-export function toPublicReview(row: Omit<ReviewRow, 'total'>): PublicReviewItem {
+function toPublicReview(row: Omit<ReviewRow, 'total'>): PublicReviewItem {
   return {
     id: row.id,
     rating: num(row.rating),

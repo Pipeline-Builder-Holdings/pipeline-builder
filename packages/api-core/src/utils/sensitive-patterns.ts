@@ -26,37 +26,21 @@
  * hand-synced copies drift.
  */
 
+import { API_KEY_PREFIXES } from './api-key.js';
 import { scrubAwsIdentifiersFromString } from './aws-scrub.js';
+import { SENSITIVE_KEY_TERMS_ANYWHERE, SENSITIVE_KEY_TERMS_SUFFIX } from '../types/sensitive-keys.js';
 
 export const REDACTED = '[REDACTED]';
 
 /**
- * Keys whose VALUE must be masked wholesale, regardless of the value's shape.
- * Case-insensitive.
- *
- * Two kinds of term:
- *  - ANYWHERE in the key: password, secret, bearer, authorization, cookie
- *    (`set-cookie` included), api key, private key, Stripe key/secret, Mongo URI;
- *  - as the WHOLE key or its SUFFIX: token, prompt, body, headers, credentials —
- *    so `refreshToken` / `access_token` / `systemPrompt` / `requestBody` are
- *    masked while `inputTokens` (a count), `tokenCount`, `promptLength` and
- *    `bodySize` stay readable.
- *
- * The stored log line is the service's whole JSON record, so this list is what
- * keeps secrets out of Loki; {@link SENSITIVE_JSON_KEY_SOURCE} is the same list
- * as an RE2 fragment for the ingest backstop.
- */
-export const SENSITIVE_KEY_PATTERN = /password|passwd|secret|bearer|authorization|cookie|api[_-]?key|private[_-]?key|stripe[_-]?(key|secret)|mongo(db)?[_-]?uri|^auth(_header)?$|(token|prompt|body|headers|credentials?)$/i;
-
-/**
- * {@link SENSITIVE_KEY_PATTERN} as a JSON-key matcher (no anchors, no capture
+ * `SENSITIVE_KEY_PATTERN` (types/sensitive-keys.ts) as a JSON-key matcher (no anchors, no capture
  * groups): the whole quoted key must be one of the denylisted shapes. Used by the
  * `json_sensitive_field` value pattern — the read-time and Alloy ingest
  * backstop for a record written by something other than this logger.
  */
 export const SENSITIVE_JSON_KEY_SOURCE =
-  '(?:[A-Za-z0-9_-]*(?:password|passwd|secret|bearer|authorization|cookie|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]*'
-  + '|[A-Za-z0-9_-]*(?:token|prompt|body|headers|credentials?)|auth|auth_header)';
+  `(?:[A-Za-z0-9_-]*(?:${SENSITIVE_KEY_TERMS_ANYWHERE.join('|')})[A-Za-z0-9_-]*`
+  + `|[A-Za-z0-9_-]*(?:${SENSITIVE_KEY_TERMS_SUFFIX.join('|')})|auth|auth_header)`;
 
 /**
  * One secret-shaped value pattern.
@@ -101,6 +85,15 @@ export const SENSITIVE_VALUE_PATTERNS: readonly SensitiveValuePattern[] = [
     name: 'pem_private_key_header',
     js: /-----BEGIN[A-Z ]*PRIVATE KEY-----/g,
     re2: '(-----BEGIN[A-Z ]*PRIVATE KEY-----)',
+    replacement: REDACTED,
+    re2Replacement: REDACTED,
+  },
+  {
+    // The platform's own opaque access keys (`utils/api-key.ts`) — a user pastes
+    // one into `docker login -p`, a CLI config or a request body.
+    name: 'platform_access_key',
+    js: new RegExp(`\\b(?:${API_KEY_PREFIXES.join('|')})_[A-Za-z0-9_-]{32,64}`, 'g'),
+    re2: `\\b((?:${API_KEY_PREFIXES.join('|')})_[A-Za-z0-9_-]{32,64})`,
     replacement: REDACTED,
     re2Replacement: REDACTED,
   },

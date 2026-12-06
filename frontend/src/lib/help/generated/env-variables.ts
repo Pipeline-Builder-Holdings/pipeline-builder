@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9a3f620ea5e8b28f8c2ff266b1586d0cd6aed113469be3ee89f76b813968563e
+// SOURCE-SHA256: e5ae5086de81e794551f3c79d0d1e600829d7ff9faf11947b545a3b0ea9c5fc4
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -295,6 +295,21 @@ export const envVariablesTopic: HelpTopic = {
               "Platform ceiling (minutes) on how long an INTERACTIVE session may go without real activity before it is signed out. Only real activity counts: a /auth/refresh the client marks activity: \"user\" (input since its last refresh — pointer, key, touch, wheel; every CLI renewal), a switch-org, or the sign-in itself. A background poll's refresh (passive, or no signal) renews the token but never moves the idle clock, so an unattended open tab still times out; past the deadline /auth/refresh answers 401 SESSION_EXPIRED (details.reason: \"idle\"). The browser warns 2 minutes before the deadline and then signs every tab out. An org may only shorten it (PATCH /organization/:id/session-policy idleTimeoutMinutes). Not applied to machine credentials, which renew unattended. Minimum 5. See Session validity."
             ],
             [
+              "SESSION_MAX_INTERACTIVE_PER_USER",
+              "10",
+              "Most signed-in devices (interactive refresh-session slots) one user keeps. A sign-in beyond it ends the OLDEST interactive session. Machine credentials are counted separately and never evicted by a sign-in. Minimum 1"
+            ],
+            [
+              "SESSION_MAX_MACHINE_PER_USER",
+              "10",
+              "Most stored machine credentials (generate-token / CLI) one user keeps. A new one beyond it ends the LEAST RECENTLY USED machine credential, so one renewed daily is never dropped. Minimum 1"
+            ],
+            [
+              "REFRESH_TOKEN_REUSE_GRACE_MS",
+              "30000",
+              "How long a just-rotated refresh token still returns the pair that replaced it, so two tabs (or a CLI retry) refreshing at the same moment are not treated as token reuse and signed out. Past it, presenting the previous token is reuse and ends the session. Range 1000–300000"
+            ],
+            [
               "AUTH_REFRESH_COOKIE_PATH",
               "/api/auth/refresh",
               "Path the browser's refresh cookie is scoped to, as the browser sees it (nginx strips /api before proxying, so this is the public path). Change only when the UI is served under a different public prefix."
@@ -333,6 +348,21 @@ export const envVariablesTopic: HelpTopic = {
               "PASSWORD_CHANGE_CHALLENGE_TTL_MS",
               "600000",
               "Lifetime (ms, at least 60000) of the forced-password-change handle a sign-in returns when the account must change its password before it gets a session. Platform"
+            ],
+            [
+              "MFA_RESET_REQUEST_TTL_MS",
+              "86400000 (24 h)",
+              "How long an admin's request to reset a member's MFA waits for the second admin's approval before it can no longer be approved. Minimum 60000"
+            ],
+            [
+              "ACCESS_KEY_MAX_ACTIVE_PER_USER",
+              "50",
+              "Most active (unrevoked, unexpired) personal access keys one user may hold; creating another answers PAT_LIMIT"
+            ],
+            [
+              "ACCESS_KEY_EXPIRING_SOON_DAYS",
+              "14",
+              "A personal access key within this many days of its expiry is flagged \"expiring soon\" in the console"
             ],
             [
               "LOGIN_ACCOUNT_LIMITER_MAX",
@@ -635,7 +665,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERT_WEBHOOK_INSTANCES",
               "—",
-              "JSON array of { id, token, previousToken?, allowedOrgIds? } entries. previousToken is the rotation overlap: while non-empty, either bearer is accepted. Required to enable the relay; unset / empty returns 503 at the webhook endpoint. Each Alertmanager sends X-Alertmanager-Instance: <id> + Authorization: Bearer <token>. allowedOrgIds restricts which orgs that instance can relay alerts for. Malformed JSON, or any entry missing id/token, refuses startup."
+              "JSON array of { id, token, previousToken?, allowedOrgIds? } entries. previousToken is the rotation overlap: while non-empty, either bearer is accepted. Required to enable the relay; unset / empty returns 503 at the webhook endpoint. Each Alertmanager sends X-Alertmanager-Instance: <id> + Authorization: Bearer <token>. allowedOrgIds restricts which orgs that instance can relay alerts for, and an instance that sets it is refused (403) on the platform endpoints — on-call paging, Postgres rung, PVC and node-disk expansion. Malformed JSON, or any entry missing id/token, refuses startup."
             ],
             [
               "ALERT_WEBHOOK_INSTANCE_TOKEN",
@@ -1497,7 +1527,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Set exactly one of REDIS_URL or REDIS_SENTINELS. Setting both, or setting the retired REDIS_HOST, stops every service at startup with a configuration error, as does a malformed REDIS_URL or Sentinel entry. Neither set means Redis is off. REDIS_PORT is ignored — Kubernetes injects REDIS_PORT=tcp://… into pods next to a Service named redis."
+          "content": "Set exactly one of REDIS_URL or REDIS_SENTINELS. Setting both stops every service at startup with a configuration error, as does a malformed REDIS_URL or Sentinel entry. Neither set means Redis is off. REDIS_PORT is ignored — Kubernetes injects REDIS_PORT=tcp://… into pods next to a Service named redis."
         },
         {
           "type": "text",
@@ -1662,9 +1692,64 @@ export const envVariablesTopic: HelpTopic = {
               "Conditional-write retries (1–50) when a storage snapshot merges into the stored per-org readings"
             ],
             [
+              "REGISTRY_STORAGE_SNAPSHOT_RECORD_TTL_SECONDS",
+              "604800",
+              "Expiry (s, min 3600) of a stored per-org storage reading and the run marker; only drops orgs that left"
+            ],
+            [
+              "REGISTRY_CLIENT_CACHE_MAX_ENTRIES",
+              "500",
+              "Pre-authed registry management clients cached (one per scope set)"
+            ],
+            [
+              "REGISTRY_CLIENT_CACHE_TTL_MS",
+              "60000",
+              "TTL (ms, min 1000) of a cached registry management client"
+            ],
+            [
+              "REGISTRY_CATALOG_PAGE_SIZE",
+              "100",
+              "Repositories per /v2/_catalog page (1–1000)"
+            ],
+            [
+              "REGISTRY_MAX_JSON_BLOB_BYTES",
+              "1048576",
+              "Largest JSON blob (bytes, min 1024) read into memory, such as an image config"
+            ],
+            [
+              "REGISTRY_INTERNAL_JSON_LIMIT_BYTES",
+              "16384",
+              "Largest JSON body (bytes, min 1024) the non-SBOM /internal/* routes accept"
+            ],
+            [
+              "REGISTRY_TOKEN_MAX_SCOPES",
+              "32",
+              "Most scope parameters one /token request may carry (1–256)"
+            ],
+            [
+              "REGISTRY_QUARANTINE_CREDENTIAL_MAX_TTL_SECONDS",
+              "10800",
+              "Longest lifetime (s, min 60) of a quarantine build credential"
+            ],
+            [
+              "REGISTRY_STORAGE_CACHE_MAX_ENTRIES",
+              "1000",
+              "Storage rollups (per prefix) and org breakdowns each kept in the per-pod cache (LRU)"
+            ],
+            [
+              "REGISTRY_GC_AUDIT_DIGEST_CAP",
+              "100",
+              "Deleted manifests named in one registry.gc audit row (1–10000); the count is always exact"
+            ],
+            [
               "PUBLIC_VERIFY_CACHE_TTL_MS",
               "60000",
               "Per-pod cache (ms) of POSITIVE signature/trust-tier verification results for public plugin images. A resign/yank/GC (or POST …/verify-cache/invalidate) clears the pod it runs on; this TTL bounds how long another replica can serve stale annotations"
+            ],
+            [
+              "PUBLIC_VERIFY_CACHE_MAX_ENTRIES",
+              "5000",
+              "Public-image verification results kept per pod (LRU)"
             ],
             [
               "REGISTRY_HTTP_SECRET",
@@ -1737,6 +1822,16 @@ export const envVariablesTopic: HelpTopic = {
               "REGISTRY_QUARANTINE_GC_INTERVAL_MS",
               "21600000",
               "Cadence (ms, 60000–86400000) of the sweep that removes expired quarantine images (6 h)"
+            ],
+            [
+              "REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS",
+              "300000",
+              "Delay (ms) before the first quarantine sweep after boot"
+            ],
+            [
+              "REGISTRY_QUARANTINE_GC_LOCK_TTL_MS",
+              "120000",
+              "Leader-lock TTL (ms, min 1000) of the quarantine sweep"
             ]
           ]
         },
@@ -1938,6 +2033,11 @@ export const envVariablesTopic: HelpTopic = {
               "PLUGIN_RESCAN_PAGE_SIZE",
               "100",
               "Plugin versions read per page of the nightly rescan (1–1000)"
+            ],
+            [
+              "PLUGIN_RESCAN_RUN_RETENTION_DAYS",
+              "365",
+              "Days a finished rescan run's record is kept; older runs are pruned after each completed pass"
             ],
             [
               "PLUGIN_VULN_MAX_FINDINGS",
@@ -2694,6 +2794,31 @@ export const envVariablesTopic: HelpTopic = {
               "How often the offer-DECISION cycle runs (24 h; floor 60 s). It does not govern how often an account hears anything — the 45-day quiet period does that — only how promptly an account that just became eligible is noticed. Running it faster makes no more offers: the decision slot is keyed on the profile PERIOD, so extra passes re-read every profile to reach the same answer. Gated on OFFERS_ENABLED && BILLING_ENABLED, re-read each tick."
             ],
             [
+              "OFFERS_HOLDOUT_PERCENT",
+              "10",
+              "Percent (0–100) of accounts held out of offers as the measurement control group. Membership is a deterministic hash of the root org id, so an account never flips between groups. A small install needs a larger fraction to see a difference; a large one can afford less."
+            ],
+            [
+              "OFFERS_QUIET_PERIOD_DAYS",
+              "45",
+              "Minimum days (at least 1) between two offers to one account, measured from SEND (not resolution, so declining never earns a faster next offer). Also the window the hold decision looks ahead over."
+            ],
+            [
+              "OFFERS_EXPIRY_DAYS",
+              "30",
+              "How long an offer stands (at least 1). Must be below OFFERS_QUIET_PERIOD_DAYS: an expiry at or past the quiet period is a configuration error, refused per decision (preflight_refused) rather than clamped."
+            ],
+            [
+              "OFFERS_DECLINE_BACKOFF_DAYS",
+              "90",
+              "Extra quiet days (0 or more) after a DECLINED offer, on top of the quiet period. Also used for the account's own \"quiet until\" read."
+            ],
+            [
+              "OFFERS_ANNOYANCE_COST_CENTS",
+              "2000",
+              "The priced cost (cents, 0 or more) of an unwanted offer in the expected-value check: an offer is made only when value × probability exceeds it. Near zero turns the EV check into a rubber stamp."
+            ],
+            [
               "SUPPORT_PREMIUM_ENABLED",
               "true",
               "Whether the 24×7 level (support_premium) is offered. Still gated on SUPPORT_ENABLED — \"premium only, no ladder\" is the one combination with nothing coherent behind it. Operational note: premium sells a first response within 8 hours on a clock that does not stop for nights or weekends, which is a staffing rota rather than a code path. Pair it with on-call paging (ONCALL_ENABLED, off by default) so the target has a pager behind it — the per-case sweep pages two hours ahead of each deadline, and OnCallCasesBreachingUnpaged reports the combination of premium sold with no pager configured. See On-call Paging and Support."
@@ -2807,6 +2932,26 @@ export const envVariablesTopic: HelpTopic = {
               "PLUGIN_GENERATE_RATE_LIMIT_PER_MIN",
               "20",
               "Per-org ceiling on AI plugin generation. POST /plugins/generate and /generate/stream share ONE limiter instance, so this is the combined allowance across both, not per route"
+            ],
+            [
+              "PLUGIN_UPLOAD_RATE_LIMIT_PER_MIN",
+              "30",
+              "Per-org ceiling on plugin ZIP uploads (POST /plugins); each accepted upload starts a build"
+            ],
+            [
+              "PLUGIN_INSPECT_RATE_LIMIT_PER_MIN",
+              "30",
+              "Per-org ceiling on dry-run plugin inspections (POST /plugins/inspect)"
+            ],
+            [
+              "PLUGIN_SUBMISSION_READ_RATE_LIMIT_PER_MIN",
+              "60",
+              "Per-client-IP ceiling on anonymous submission reads (/public/plugin-submissions challenge, status)"
+            ],
+            [
+              "PLUGIN_SUBMISSION_WRITE_RATE_LIMIT_PER_MIN",
+              "10",
+              "Per-client-IP ceiling on anonymous submission writes (inspect, submit, verify)"
             ]
           ]
         },
@@ -2861,6 +3006,16 @@ export const envVariablesTopic: HelpTopic = {
               "IMPERSONATION_REAPER_INTERVAL_MS",
               "300000 (5 min)",
               "How often platform marks lapsed pending or approved impersonation requests expired. Keep it well under IMPERSONATION_REQUEST_TTL_MS. Floored at 1000"
+            ],
+            [
+              "IMPERSONATION_BREAKGLASS_WINDOW_DAYS",
+              "30",
+              "Rolling window for the break-glass rate limit (emergency impersonations per sysadmin). Minimum 1"
+            ],
+            [
+              "IMPERSONATION_BREAKGLASS_CAP",
+              "5",
+              "Break-glass requests one sysadmin may make inside the window before each further one needs a second sysadmin's approval. Exceeding it never refuses — it escalates. Minimum 1"
             ],
             [
               "SCIM_DOCUMENTATION_URL",
@@ -3134,6 +3289,31 @@ export const envVariablesTopic: HelpTopic = {
               "Send attempts (1–50) before a queued notice is dropped"
             ],
             [
+              "PLUGIN_SUBMISSIONS_PER_DAY",
+              "3",
+              "Anonymous plugin submissions per rolling 24 h, per verified email and per client IP"
+            ],
+            [
+              "PLUGIN_SUBMISSION_INSPECTS_PER_DAY",
+              "10",
+              "Anonymous dry-run inspections per rolling 24 h, per client IP"
+            ],
+            [
+              "PLUGIN_SUBMISSION_TTL_DAYS",
+              "30",
+              "Days an undecided anonymous submission (and its quarantine artifacts) lives before the expiry sweep removes it"
+            ],
+            [
+              "ECOSYSTEM_PUBLIC_IMAGE_GC_DAYS",
+              "180",
+              "Minimum days a yanked version's public image is kept before image GC may collect it (it must also be unreferenced)"
+            ],
+            [
+              "ECOSYSTEM_VERIFIED_GRACE_DAYS",
+              "30",
+              "The Verified grace period (days) after a publisher's plan drops below Team"
+            ],
+            [
               "ECOSYSTEM_STATS_INTERVAL_MS",
               "900000",
               "Interval (ms, at least 60000) of the public directory stats recompute"
@@ -3371,6 +3551,16 @@ export const envVariablesTopic: HelpTopic = {
               "PIPELINE_GIT_HTTP_RETRIES",
               "2",
               "Extra attempts (0–5) on a network error, timeout or 5xx from a Git provider"
+            ],
+            [
+              "DEPLOY_SESSION_RATE_LIMIT_PER_MIN",
+              "120",
+              "Pipeline service. Calls one deploy's CodeBuild job may make per minute on its deploy session (/deploys/:requestId/*; at least 1). A job makes a handful plus one plugin lookup per plugin; above it the job is answered 429"
+            ],
+            [
+              "DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN",
+              "1200",
+              "Pipeline service. Per-IP backstop on deploy-job calls (at least 1). CodeBuild jobs share AWS egress addresses, so keep it well above the per-deploy limit"
             ]
           ]
         }
@@ -4200,6 +4390,16 @@ export const envVariablesTopic: HelpTopic = {
               "How long (ms) the \"can this instance render a PDF?\" probe is cached"
             ],
             [
+              "REPORT_PUBLIC_READ_RATE_LIMIT_PER_MIN",
+              "60",
+              "Shared-report page reads (GET /public/reports/:token) allowed per client IP per minute. Per IP, so a report shared with a whole department behind one corporate NAT shares one budget — raise it for that, not to widen token probing"
+            ],
+            [
+              "REPORT_PUBLIC_PDF_RATE_LIMIT_PER_MIN",
+              "6",
+              "Shared-report PDF downloads allowed per client IP per minute. Each one is a Chromium launch, so keep it well below the read budget and raise it only together with REPORT_PDF_CONCURRENCY / REPORT_PDF_QUEUE"
+            ],
+            [
               "ORG_SCORECARD_MAX_PIPELINES",
               "50",
               "Pipeline service. Max pipelines graded in ONE page of the org-wide scorecard roll-up (GET /pipelines/scorecard) — the default and the ceiling of its ?limit=; further pages via ?offset= (rollup.pagination.nextOffset). Bounds the per-pipeline compliance + DORA cost of one request"
@@ -4272,11 +4472,6 @@ export const envVariablesTopic: HelpTopic = {
               "PLATFORM_TLS_VERIFY",
               "true",
               "Whether pipelines verify the platform's TLS certificate. Read at synth time. false (a dev platform on a self-signed certificate with no CA to distribute) adds --no-verify-ssl to the self-mutating synth and sets NODE_TLS_REJECT_UNAUTHORIZED=0 on every CodeBuild step; NODE_TLS_REJECT_UNAUTHORIZED=0 in the synth's environment is treated the same. The one name for this switch: pipeline-manager itself and the key-rotation Lambda read it too. Prefer PLATFORM_CA_BUNDLE, which keeps verification on. Credentialed unverified calls are still refused when NODE_ENV=production (the key-rotation Lambda always runs in production, so it always verifies)."
-            ],
-            [
-              "LOG_GROUP_NAME",
-              "/pipeline-builder/logs",
-              "CloudWatch log group"
             ],
             [
               "SECRETS_PATH_PREFIX",
@@ -4589,7 +4784,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_SERVICE_TIMEOUT_MS",
               "5000",
-              "Quota service call timeout"
+              "Per-attempt timeout of every service's calls to the quota service (api-core's quota client: reserve, decrement, usage, tier reads). Counter CHECK reads use the shorter QUOTA_CHECK_TIMEOUT_MS instead"
             ],
             [
               "BILLING_SERVICE_TIMEOUT_MS",
@@ -5056,7 +5251,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DEFAULT_PAGE_LIMIT",
               "100",
-              "Default page size"
+              "Default page size of a CrudService read that names no limit. List routes default to 10 (listPage)"
             ],
             [
               "MAX_PROMPT_LENGTH",
@@ -5885,6 +6080,21 @@ export const envVariablesTopic: HelpTopic = {
               "Rate-limit window for the observability query endpoints"
             ],
             [
+              "CLIENT_VITALS_LIMITER_USER_MAX",
+              "60",
+              "Browser-telemetry posts (POST /observability/client-vitals) allowed per signed-in user per window, across all their tabs"
+            ],
+            [
+              "CLIENT_VITALS_LIMITER_IP_MAX",
+              "300",
+              "Browser-telemetry posts allowed per source IP per window — a cap one host cannot reset by signing in as other accounts"
+            ],
+            [
+              "CLIENT_VITALS_LIMITER_WINDOW_MS",
+              "60000",
+              "Rate-limit window (ms, at least 1000) shared by both browser-telemetry buckets"
+            ],
+            [
               "ALERT_EMAIL_STATUS_TTL_MS",
               "300000",
               "How long (ms, at least 1000) the \"can this instance send email?\" answer is cached"
@@ -6061,6 +6271,31 @@ export const envVariablesTopic: HelpTopic = {
               "ORG_MAX_SERVICE_ACCOUNTS",
               "50",
               "Most service accounts one org may hold (shown to the org as maxAccounts)"
+            ],
+            [
+              "SERVICE_ACCOUNT_MAX_ACTIVE_KEYS",
+              "5",
+              "Most active keys one service account may hold — enough to rotate without downtime across a few consumers. A self-service rotation at the cap retires the oldest predecessor key"
+            ],
+            [
+              "SERVICE_ACCOUNT_KEY_DEFAULT_EXPIRES_DAYS",
+              "90",
+              "Lifetime of a new service-account key when the request names none. Range 1–365 (365 days is the fixed key ceiling)"
+            ],
+            [
+              "ORG_PURGE_CLAIM_STALE_MS",
+              "1800000 (30 min)",
+              "How long a purge sweep's claim on an org is honoured before another sweep may take it over. Must exceed the slowest live cascade; short enough that a pod dying mid-purge does not park the org. Minimum 60000"
+            ],
+            [
+              "JOIN_REQUEST_PENDING_TTL_DAYS",
+              "30",
+              "A pending domain-join request no admin acts on for this many days is removed (the person may ask again)"
+            ],
+            [
+              "USER_EXPORT_AUDIT_CAP",
+              "10000",
+              "Most audit events in one person's own data export (GET /user/export); past it the export keeps the newest and reports that it was truncated"
             ],
             [
               "ORG_MEMBER_SEARCH_MAX_TIME_MS",
@@ -6241,6 +6476,16 @@ export const envVariablesTopic: HelpTopic = {
               "Delay (ms) before the first prune after boot"
             ],
             [
+              "COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS",
+              "120000",
+              "Leader-lock TTL (ms) for the prune cycle (min 1000)"
+            ],
+            [
+              "COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE",
+              "5000",
+              "Rows deleted per statement by each retention prune (1-100000); the prune loops until a short batch"
+            ],
+            [
               "COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS",
               "7",
               "Days ahead of an exemption's expiresAt the daily expiry sweep warns the org (1–90)"
@@ -6254,6 +6499,11 @@ export const envVariablesTopic: HelpTopic = {
               "COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS",
               "90000",
               "Delay (ms) before the first expiry sweep after boot"
+            ],
+            [
+              "COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS",
+              "120000",
+              "Leader-lock TTL (ms) for the expiry sweep (min 1000)"
             ],
             [
               "COMPLIANCE_MAX_ATTRIBUTE_DEPTH",
@@ -6573,6 +6823,11 @@ export const envVariablesTopic: HelpTopic = {
               "ASK_MAX_TURN_GENERATIONS",
               "2",
               "How many charged generations (propose_pipeline / propose_plugin / their from-repo forms / propose_template) one agent turn may START (1-10). Each draws its own aiCalls slot, and one model step can call several tools, so the step bound does not cap them; past this a generating tool declines. Refusals count ask_turn_generation_budget_refused_total."
+            ],
+            [
+              "ASK_AGENT_MAX_STEPS",
+              "6",
+              "Model steps (tool-calling rounds) one Ask agent turn may take (1-20). With ASK_MAX_OUTPUT_TOKENS per step, this bounds what the turn's own aiCalls slot can cost; a turn that reaches it ends with what it has."
             ],
             [
               "ASK_MODEL_PROBE_TIMEOUT_MS",

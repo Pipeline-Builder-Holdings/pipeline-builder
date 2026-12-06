@@ -11,7 +11,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { RetryError } from '@/components/ui/RetryError';
 import { WarningAlert } from '@/components/ui/WarningAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
@@ -124,7 +124,7 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
           {detail.error ? (
             <RetryError message={formatError(detail.error, 'Could not load the campaign')} onRetry={detail.refetch} />
           ) : !d ? (
-            <div className="flex items-center gap-2 py-2 text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>
+            <InlineLoading className="py-2 text-fg-muted" />
           ) : (
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1">
               <dt className="text-fg-muted">Codes</dt>

@@ -111,7 +111,7 @@ export function currentAuditContext(): AuditContext | undefined {
 }
 
 /** Inbound correlation headers recorded into the audit context. */
-export const AUDIT_CORRELATION_HEADERS = {
+const AUDIT_CORRELATION_HEADERS = {
   pipelineExecutionId: 'x-pipeline-execution-id',
   codebuildBuildId: 'x-codebuild-build-id',
   sourceEventId: 'x-source-event-id',

@@ -118,7 +118,7 @@ export function buildPlaceholderPluginRequest(name: string): Record<string, unkn
  * would shadow it — or a name outside {@link SAFE_PLUGIN_NAME_RE}), and which may
  * be created. Read-only.
  */
-export async function planPlaceholderPlugins(pluginNames: string[], orgId: string): Promise<MissingPluginPlan> {
+async function planPlaceholderPlugins(pluginNames: string[], orgId: string): Promise<MissingPluginPlan> {
   const referenced = [...new Set(pluginNames)];
   if (referenced.length === 0) return { referenced, existing: [], proposed: [], refused: [] };
 

@@ -154,6 +154,13 @@ describe('enqueueEcosystemNotification', () => {
     expect(mockSend.mock.calls[0]![0]).not.toHaveProperty('channels');
   });
 
+  it('clamps an over-long subject and text to the relay limits instead of losing the notice', async () => {
+    await expect(enqueueEcosystemNotification('N8', mods, { subject: 's'.repeat(600), text: 't'.repeat(12_000) })).resolves.toBe('sent');
+    const sent = mockSend.mock.calls[0]![0] as { subject: string; text: string };
+    expect(sent.subject).toHaveLength(500);
+    expect(sent.text).toHaveLength(10_000);
+  });
+
   it('throws on an invalid notice (programming error)', async () => {
     await expect(enqueueEcosystemNotification('N8', [], { subject: 's', text: 't' })).rejects.toThrow(/Invalid ecosystem notification/);
     expect(mockSend).not.toHaveBeenCalled();

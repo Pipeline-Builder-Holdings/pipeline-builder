@@ -176,6 +176,12 @@ describe('iterateLogs', () => {
     expect(new Set(lines).size).toBe(lines.length);
   });
 
+  it('keeps every repeat of an IDENTICAL line at the boundary instant (two pods, one message)', async () => {
+    handler = fakeLoki([[10, 'a'], [20, 'dup'], [20, 'dup'], [20, 'dup'], [30, 'c']]);
+    const lines = (await collect(iterateLogs('{}', 't', { startMs: 0, endMs: 100, pageSize: 3, maxEntries: 100, deadlineMs: 10_000 }))).flat();
+    expect(lines).toEqual(['a', 'dup', 'dup', 'dup', 'c']);
+  });
+
   it('a page that is entirely the already-sent boundary instant ends the walk', async () => {
     handler = fakeLoki([[5, 'x'], [5, 'y']]);
     const pages = await collect(iterateLogs('{}', 't', { startMs: 5, endMs: 100, pageSize: 2, maxEntries: 100, deadlineMs: 10_000 }));

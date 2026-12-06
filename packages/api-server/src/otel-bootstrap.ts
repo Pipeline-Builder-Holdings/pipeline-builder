@@ -37,11 +37,11 @@ import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentation
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { NodeSDK } from '@opentelemetry/sdk-node';
-import { envBool } from '@pipeline-builder/api-core/env';
+import { envBool, envStr } from '@pipeline-builder/api-core/env';
 
 if (envBool('OTEL_TRACING_ENABLED', false)) {
-  const endpoint = process.env.OTEL_EXPORTER_OTLP_ENDPOINT || 'http://localhost:4318/v1/traces';
-  const serviceName = process.env.OTEL_SERVICE_NAME || process.env.SERVICE_NAME || 'api';
+  const endpoint = envStr('OTEL_EXPORTER_OTLP_ENDPOINT', 'http://localhost:4318/v1/traces');
+  const serviceName = envStr('OTEL_SERVICE_NAME', envStr('SERVICE_NAME', 'api'));
 
   // Enable ESM instrumentation: register the import-in-the-middle hook before any
   // instrumented module is imported. Wrapped so a hook-resolution failure
@@ -58,7 +58,7 @@ if (envBool('OTEL_TRACING_ENABLED', false)) {
     resource: resourceFromAttributes({
       'service.name': serviceName,
       'service.namespace': 'pipeline-builder',
-      'deployment.environment': process.env.NODE_ENV ?? 'development',
+      'deployment.environment': envStr('NODE_ENV', 'development'),
     }),
     traceExporter: new OTLPTraceExporter({ url: endpoint }),
     // `fs` spans are noise for request-level correlation; everything else

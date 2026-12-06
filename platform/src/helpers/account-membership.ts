@@ -37,7 +37,7 @@ import type { RoleAssignmentActor } from '../services/role-authority.js';
 type UserId = Types.ObjectId | string;
 
 /** Every org id in `orgId`'s account: its root and the root's whole subtree. */
-export async function accountScopeOf(orgId: string): Promise<string[]> {
+async function accountScopeOf(orgId: string): Promise<string[]> {
   const { rootOrgId } = await resolveOrgLineage(orgId);
   return expandOrgScope(rootOrgId);
 }

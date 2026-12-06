@@ -137,6 +137,12 @@ const tidyScheduler = createTidyScheduler(getHealthRedisConnection, quotaService
 // false or PLUGIN_REMEDIATION_TOOLCHAINS is off. The nightly pass is the backstop.
 const toolchainResumeScheduler = createToolchainResumeScheduler({ redis: getHealthRedisConnection });
 
+/** Every background scheduler this process runs (the disabled ones are null). */
+const schedulers = [
+  purgeScheduler, rescanScheduler, ...rescanUpkeepSchedulers, ecosystemNotificationScheduler, ecosystemMaintenanceScheduler,
+  ecosystemExecutionScheduler, ecosystemMetricsScheduler, ecosystemStatsScheduler, retentionScheduler, toolchainResumeScheduler, tidyScheduler,
+].filter((scheduler) => scheduler !== null && scheduler !== undefined);
+
 void runServer(app, {
   name: 'Plugin Service',
   sseManager,
@@ -163,18 +169,13 @@ void runServer(app, {
     reportVulnWaivers();
   },
   onShutdown: async () => {
-    await shutdownQueue(); await shutdownSubmissionQueue(); purgeScheduler?.stop(); rescanScheduler?.stop(); for (const s of rescanUpkeepSchedulers) s.stop(); ecosystemNotificationScheduler.stop(); ecosystemMaintenanceScheduler.stop(); ecosystemExecutionScheduler.stop(); ecosystemMetricsScheduler.stop(); ecosystemStatsScheduler.stop(); retentionScheduler?.stop(); toolchainResumeScheduler?.stop();
-    tidyScheduler.stop();
+    // Schedulers first (synchronous): nothing new is enqueued while the queues
+    // close, and a queue that fails to close cannot leave one ticking. Both
+    // queues are always asked to close; the first failure is still reported.
+    for (const scheduler of schedulers) scheduler.stop();
+    const closed = await Promise.allSettled([shutdownQueue(), shutdownSubmissionQueue()]);
+    const failed = closed.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
   },
 });
-purgeScheduler?.start();
-rescanScheduler?.start();
-for (const s of rescanUpkeepSchedulers) s.start();
-ecosystemNotificationScheduler.start();
-ecosystemMaintenanceScheduler.start();
-ecosystemExecutionScheduler.start();
-ecosystemMetricsScheduler.start();
-ecosystemStatsScheduler.start();
-retentionScheduler?.start();
-toolchainResumeScheduler?.start();
-tidyScheduler.start();
+for (const scheduler of schedulers) scheduler.start();

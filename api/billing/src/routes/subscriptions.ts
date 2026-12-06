@@ -36,7 +36,7 @@ import { mapStripeStatus } from '../helpers/stripe-helpers.js';
 import { setMetadataKey } from '../helpers/subscription-metadata.js';
 import { buildSubscriptionResponse } from '../helpers/subscription-response.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES, isEntitledStatus } from '../helpers/subscription-status.js';
-import { Plan } from '../models/plan.js';
+import { Plan, SELLABLE_PLAN_FILTER } from '../models/plan.js';
 import { Subscription, type SubscriptionDocument } from '../models/subscription.js';
 import { isProviderOutcomeUnknown } from '../providers/payment-provider.js';
 import { getPaymentProvider } from '../providers/provider-factory.js';
@@ -118,6 +118,24 @@ const ROOT_ONLY = refuseTeamBilling as RequestHandler;
 const IDEMPOTENT_CREATE = idempotencyMiddleware({ ttlMs: 24 * 60 * 60 * 1000 }) as RequestHandler;
 
 /**
+ * Refuse an in-app subscription mutation on an AWS Marketplace deployment.
+ *
+ * Marketplace is entitlement-driven: every provider lifecycle call (create,
+ * plan/interval change, cancel, reactivate) is a no-op, so the LOCAL write would
+ * be the only effect — a plan upgrade synced paid entitlements AWS never bills,
+ * and a cancel/reactivate told the customer something AWS never did. Changes
+ * arrive as Marketplace license events instead. Returns true when it answered.
+ */
+function refuseMarketplaceManaged(
+  res: Response,
+  message = 'This subscription is managed in AWS Marketplace. Change, cancel or renew it from your AWS Marketplace subscription.',
+): boolean {
+  if (config.billingProvider !== 'aws-marketplace') return false;
+  sendError(res, 409, message, ErrorCode.CONFLICT);
+  return true;
+}
+
+/**
  * Shared preflight for BOTH subscription-create entry points (hosted Checkout and
  * the direct create): validate the body, refuse Marketplace-billed deployments
  * (entitlements come from AWS there — see /marketplace/register), resolve the
@@ -136,15 +154,10 @@ async function preflightCreate(req: Request, res: Response, orgId: string) {
   // AWS Marketplace entitlements are the source of truth — an org can't
   // self-serve a subscription here (createCustomer would otherwise throw and
   // surface as a 500). Point the caller at the Marketplace claim flow instead.
-  if (config.billingProvider === 'aws-marketplace') {
-    sendError(
-      res, 409,
-      'Subscriptions are provisioned through AWS Marketplace. Complete setup from your AWS Marketplace subscription (see /marketplace/register).',
-      ErrorCode.CONFLICT,
-    );
+  if (refuseMarketplaceManaged(res, 'Subscriptions are provisioned through AWS Marketplace. Complete setup from your AWS Marketplace subscription (see /marketplace/register).')) {
     return null;
   }
-  const plan = await Plan.findOne({ _id: validation.value.planId, isActive: true });
+  const plan = await Plan.findOne({ _id: validation.value.planId, ...SELLABLE_PLAN_FILTER });
   if (!plan) {
     sendError(res, 404, 'Plan not found', ErrorCode.NOT_FOUND);
     return null;
@@ -423,6 +436,7 @@ export function createSubscriptionRoutes(): Router {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     }
     const { planId, interval } = validation.value;
+    if (refuseMarketplaceManaged(res)) return;
 
     if (!planId && !interval) {
       return sendError(res, 400, 'At least planId or interval is required', ErrorCode.VALIDATION_ERROR);
@@ -445,7 +459,7 @@ export function createSubscriptionRoutes(): Router {
     // If changing plan, verify the new plan exists and gate the downgrade.
     let plan;
     if (planChanged && planId) {
-      plan = await Plan.findOne({ _id: planId, isActive: true });
+      plan = await Plan.findOne({ _id: planId, ...SELLABLE_PLAN_FILTER });
       if (!plan) {
         return sendError(res, 404, 'Plan not found', ErrorCode.NOT_FOUND);
       }
@@ -636,6 +650,7 @@ export function createSubscriptionRoutes(): Router {
   // POST /billing/subscriptions/:id/cancel  cancel at period end
 
   router.post('/subscriptions/:id/cancel', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:manage') as RequestHandler, ADMIN_MFA, ROOT_ONLY, requireStepUp as RequestHandler, audited('billing.subscription.cancel'), withRoute(async ({ req, res, orgId, userId }) => {
+    if (refuseMarketplaceManaged(res)) return;
     const subscriptionId = getParam(req.params, 'id');
 
     const subscription = await findManageableSubscription(subscriptionId, orgId);
@@ -726,6 +741,7 @@ export function createSubscriptionRoutes(): Router {
   // POST /billing/subscriptions/:id/reactivate  undo cancellation
 
   router.post('/subscriptions/:id/reactivate', requireAuth(AUTH_OPTS) as RequestHandler, requirePermission('billing:manage') as RequestHandler, ADMIN_MFA, ROOT_ONLY, audited('billing.subscription.reactivate'), withRoute(async ({ req, res, orgId, userId }) => {
+    if (refuseMarketplaceManaged(res)) return;
     const subscriptionId = getParam(req.params, 'id');
 
     const subscription = await findManageableSubscription(subscriptionId, orgId, { cancelAtPeriodEnd: true });

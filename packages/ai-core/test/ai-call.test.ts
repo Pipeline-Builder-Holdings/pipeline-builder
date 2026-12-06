@@ -104,11 +104,24 @@ describe('runWithFailover', () => {
     expect(bad).toHaveBeenCalledTimes(1);
   });
 
-  it('classifies retryable failures by status, timeout and connection code', () => {
+  it('does NOT fail over once the call budget timed out — the next provider would get a fresh full budget', async () => {
+    // aiCallSettings' TimeoutError is the WHOLE call's budget (retries included);
+    // each attempt builds its own signal, so a failover restarted the clock.
+    for (const error of [
+      Object.assign(new Error('budget'), { name: 'TimeoutError' }),
+      Object.assign(new Error('budget'), { cause: { name: 'TimeoutError' } }),
+    ]) {
+      const attempt = jest.fn(async () => { throw error; });
+      await expect(runWithFailover(platformSel, attempt, { chain: ['openai'] })).rejects.toThrow('budget');
+      expect(attempt).toHaveBeenCalledTimes(1);
+      expect(isRetryableAIError(error)).toBe(false);
+    }
+  });
+
+  it('classifies retryable failures by status and connection code', () => {
     expect(isRetryableAIError(overloaded())).toBe(true);
     expect(isRetryableAIError(Object.assign(new Error(), { statusCode: 503 }))).toBe(true);
     expect(isRetryableAIError(Object.assign(new Error(), { statusCode: 429 }))).toBe(false);
-    expect(isRetryableAIError(Object.assign(new Error(), { name: 'TimeoutError' }))).toBe(true);
     expect(isRetryableAIError(Object.assign(new Error(), { code: 'ECONNRESET' }))).toBe(true);
     expect(isRetryableAIError(new Error('nope'))).toBe(false);
   });
@@ -162,7 +175,6 @@ describe('edge branches', () => {
 
   it('reads the SDK retryable flag when there is no status', () => {
     expect(isRetryableAIError(Object.assign(new Error(), { name: 'AI_APICallError', isRetryable: true }))).toBe(true);
-    expect(isRetryableAIError(Object.assign(new Error(), { cause: { name: 'TimeoutError' } }))).toBe(true);
     expect(isRetryableAIError(null)).toBe(false);
   });
 

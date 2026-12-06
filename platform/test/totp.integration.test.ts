@@ -115,7 +115,10 @@ suite('TOTP enrolment (real Mongo replica set)', () => {
   it('honours a generated code exactly once under CONCURRENT use', async () => {
     const { secret } = await enrol();
     // Activation consumed the current step; the next one is live.
-    const code = utils.totpCodeForStep(secret, utils.timeStepAt() + 1);
+    // Captured once: re-reading the clock at the assertion flaked whenever the
+    // test straddled a 30 s step boundary.
+    const step = utils.timeStepAt() + 1;
+    const code = utils.totpCodeForStep(secret, step);
     const results = await Promise.allSettled([
       totp.verifyCode(userId, code),
       totp.verifyCode(userId, code),
@@ -123,7 +126,7 @@ suite('TOTP enrolment (real Mongo replica set)', () => {
     // The conditional `lastUsedStep` claim is what makes the loser a replay.
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const doc = await m.UserTotp.findOne({ userId }).lean();
-    expect(doc.lastUsedStep).toBe(utils.timeStepAt() + 1);
+    expect(doc.lastUsedStep).toBe(step);
   });
 
   it('refuses a code whose step was already spent', async () => {

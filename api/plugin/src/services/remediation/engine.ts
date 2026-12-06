@@ -22,8 +22,8 @@
  *
  * Stage 2: group by package (purl), choose the smallest fix within the
  * strictest applicable upgrade level (org, per-type, per-plugin), source patch
- * where the context declares the package, else one overlay layer, else the ask
- * agent (always propose-only), else the owner. All packages are tried in one
+ * where the context declares the package, else one overlay layer, else the
+ * owner. All packages are tried in one
  * build; if that fails verification with several packages, each is retried
  * alone and the ones that pass are combined into the one candidate.
  */
@@ -34,6 +34,7 @@ import path from 'path';
 import {
   chooseFixVersion,
   comparePackageVersions,
+  createLogger,
   effectiveLibraryUpgradeLevel,
   errorMessage,
   GRYPE_PACKAGE_TYPE_CATALOG,
@@ -52,7 +53,7 @@ import {
   type RemediationVersionBump,
 } from '@pipeline-builder/api-core';
 
-import { applyPatch, treeDiff } from './diff.js';
+import { treeDiff } from './diff.js';
 import { pinnedArgNames, refreshPinnedBases, rewriteSharedBase, sharedBaseOf } from './dockerfile.js';
 import { overlayDockerfile } from './overlay.js';
 import { overlayCommand, SOURCE_PATCHERS, type FixTarget, type SourcePatch } from './patchers/index.js';
@@ -61,6 +62,8 @@ import type { GatedScan, ImageRef, OpenedSource, RemediationPorts } from './port
 import { scopeCheck, verifyCandidate, type ImageConfigFacts, type PluginContractShape, type ScopeResult, type VerifyResult } from './verify.js';
 import { copyDir, readTree, writeChanged, zipDir } from './workspace.js';
 import type { PluginRecordData } from '../../helpers/plugin-helpers.js';
+
+const logger = createLogger('plugin-remediation-engine');
 
 /** The flagged version, as the engine needs it. */
 export interface FromVersion {
@@ -112,7 +115,6 @@ export interface EngineOutcome {
   /** The largest library move the candidate makes (null for a rebuild only). */
   upgradeLevel: LibraryUpgradeLevel | null;
   majorUpgrade: boolean;
-  askAgentPatch: boolean;
   hasSmokeTest: boolean;
   /** A fail-closed error CODE (SOURCE_CHECKSUM_MISMATCH); the remediation fails with it. */
   error: string | null;
@@ -120,16 +122,14 @@ export interface EngineOutcome {
   sourceMissing: boolean;
 }
 
-type PlanKind = 'source' | 'overlay' | 'agent';
+type PlanKind = 'source' | 'overlay';
 
 interface Plan {
   kind: PlanKind;
-  /** The packages this plan fixes (one, or several for an ask-agent patch). */
+  /** The package this plan fixes. */
   targets: FixTarget[];
   findings: PluginScanFinding[];
   requirement: LibraryUpgradeRequirement;
-  /** ask-agent only. */
-  diff?: string;
 }
 
 interface Attempt {
@@ -172,7 +172,8 @@ export function contractOfRecord(r: PluginRecordData): PluginContractShape {
   };
 }
 
-function remainingOf(f: PluginScanFinding, reason: RemediationRemainingReason, extra: { requiredLevel?: LibraryUpgradeRequirement; detail?: string } = {}): RemediationRemainingFinding {
+/** A targeted finding as the owner request lists it (`extra`: the level a fix needs, a short failure code). */
+export function remainingOf(f: PluginScanFinding, reason: RemediationRemainingReason, extra: { requiredLevel?: LibraryUpgradeRequirement; detail?: string } = {}): RemediationRemainingFinding {
   return {
     id: f.id,
     severity: f.severity,
@@ -218,7 +219,6 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
     versionBump: 'patch',
     upgradeLevel: null,
     majorUpgrade: false,
-    askAgentPatch: false,
     hasSmokeTest: smoke !== '',
     error: null,
     sourceMissing: false,
@@ -330,7 +330,6 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
     // -- Stage 2: library remediation ----------------------------------------------------------
     if (targets.length > 0) await input.onStage?.('libraries');
     const plans: Plan[] = [];
-    const unpatched: Array<{ target: FixTarget; findings: PluginScanFinding[]; requirement: LibraryUpgradeRequirement; reason: RemediationRemainingReason }> = [];
     const choices: PackageFixChoice[] = chooseFixVersion(targets);
     const baseTree = baseDir ? readTree(baseDir) : null;
     const dockerfileRel = source?.dockerfile ?? 'Dockerfile';
@@ -354,29 +353,10 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
         plans.push({ kind: 'overlay', targets: [target], findings, requirement });
       } else {
         const reason: RemediationRemainingReason = spec.compiled ? (source ? 'compiled_binary' : 'no_source') : (!source && !baseImage ? 'no_source' : 'no_patcher');
-        unpatched.push({ target, findings, requirement, reason });
+        for (const f of findings) out.remaining.push(remainingOf(f, reason));
       }
     }
 
-    // The ask agent drafts one patch for what no patcher fits (verified like any patch; propose-only).
-    const askable = unpatched.filter((u) => u.reason === 'no_patcher' || u.reason === 'compiled_binary');
-    if (askable.length > 0 && baseDir) {
-      const drafted = await ports.askAgent({
-        remediationId: input.remediationId,
-        orgId,
-        workdir: baseDir,
-        findings: askable.flatMap((u) => u.findings.map((f) => remainingOf(f, u.reason))),
-      }).catch(() => null);
-      if (drafted?.diff) {
-        try {
-          applyPatch(baseTree ?? new Map(), drafted.diff);
-          const req = askable.map((u) => u.requirement).reduce((a, b) => (RANK[b as LibraryUpgradeLevel] > RANK[a as LibraryUpgradeLevel] ? b : a));
-          plans.push({ kind: 'agent', targets: askable.map((u) => u.target), findings: askable.flatMap((u) => u.findings), requirement: req, diff: drafted.diff });
-          for (const u of askable) unpatched.splice(unpatched.indexOf(u), 1);
-        } catch { /* the draft does not apply: the findings stay with the owner */ }
-      }
-    }
-    for (const u of unpatched) for (const f of u.findings) out.remaining.push(remainingOf(f, u.reason));
 
     /** Build, gate and verify one set of plans as one candidate. */
     const attempt = async (set: Plan[]): Promise<Attempt> => {
@@ -402,11 +382,10 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
         if (sourcePlans.length > 0) {
           if (!baseDir || !baseTree || !source) return fail('no_source', 'NO_SOURCE');
           dir = copyDir(baseDir, scratch('patch'));
-          let tree = new Map(baseTree);
+          const tree = new Map(baseTree);
           const lockfiles: string[] = [];
           const runs: SourcePatch['regenerate'] = [];
           for (const p of sourcePlans) {
-            if (p.kind === 'agent') { tree = applyPatch(tree, p.diff!); continue; }
             const patch = SOURCE_PATCHERS[p.targets[0]!.packageType]!(tree, p.targets[0]!, { dockerfile: dockerfileRel });
             if (!patch) return fail('no_patcher', 'PATCHER_DID_NOT_APPLY');
             for (const [k, v] of patch.files) tree.set(k, v);
@@ -416,9 +395,7 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
           writeChanged(dir, baseTree, tree);
           for (const r of runs) await ports.runTool(r, dir);
           const after = readTree(dir);
-          scope = set.some((p) => p.kind === 'agent')
-            ? { ok: true } // the ask-agent draft was scope-checked by its own pre-check; it is propose-only
-            : scopeCheck({ before: baseTree, after, mentions: mentionsOf(set.flatMap((p) => p.targets)), lockfiles });
+          scope = scopeCheck({ before: baseTree, after, mentions: mentionsOf(set.flatMap((p) => p.targets)), lockfiles });
           if (!scope.ok) return fail('patch_out_of_scope', scope.detail ?? 'DIFF_SCOPE');
           dockerfile = after.get(dockerfileRel) ?? null;
           const digest = await ports.build({ orgId, name: plugin.name, version, contextDir: dir, dockerfile: dockerfileRel, buildArgs: source.buildArgs });
@@ -476,7 +453,7 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
       selected = final.ref;
       const methodOf = new Map<string, { method: RemediationFixMethod; to: string | null }>();
       for (const p of final.plans) {
-        const method: RemediationFixMethod = p.kind === 'source' ? 'source_patch' : p.kind === 'overlay' ? 'overlay' : 'ask_agent';
+        const method: RemediationFixMethod = p.kind === 'source' ? 'source_patch' : 'overlay';
         for (const t of p.targets) methodOf.set(t.purl, { method, to: t.fixVersion });
       }
       for (const f of final.verify.cleared) {
@@ -489,7 +466,6 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
       out.upgradeLevel = reqs.reduce<LibraryUpgradeLevel | null>((a, b) => (a === null || RANK[b] > RANK[a] ? b : a), null);
       out.majorUpgrade = reqs.includes('major');
       out.versionBump = remediationVersionBump(final.plans);
-      out.askAgentPatch = final.plans.some((p) => p.kind === 'agent');
       const tree = final.dir ? readTree(final.dir) : new Map<string, string>();
       out.candidate = {
         ref: final.ref!,
@@ -520,7 +496,7 @@ export async function runRemediationEngine(input: EngineInput, ports: Remediatio
   } finally {
     for (const ref of pushed) {
       if (selected && ref.digest === selected.digest) continue;
-      await ports.discardImage(ref).catch((err) => void errorMessage(err));
+      await ports.discardImage(ref).catch((err: unknown) => logger.warn('Remediation candidate image not discarded', { remediationId: input.remediationId, digest: ref.digest, error: errorMessage(err) }));
     }
     fs.rmSync(work, { recursive: true, force: true });
   }

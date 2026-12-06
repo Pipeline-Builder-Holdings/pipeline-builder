@@ -40,8 +40,8 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { incCounter, setGauge } from '../observability/metrics.js';
+import { claimCooldown, COOLDOWN_UNAVAILABLE } from '../utils/cooldown.js';
 import { k8sRequest } from '../utils/k8s-client.js';
-import { getRedisClient } from '../utils/redis-client.js';
 
 const logger = createLogger('postgres-rung');
 
@@ -214,21 +214,18 @@ export async function scaleRung(
   // Cooldown FIRST — cheaper than a round trip, and the point is to not act
   // twice inside a window where the previous change is still settling. A rung
   // change restarts the container; on the primary that is a write interruption.
-  const redis = await getRedisClient();
-  const key = `postgres:rung:${namespace}/${workload}`;
-  if (!redis) {
-    // Fail CLOSED, as pvc-autoexpand does. Without Redis there is no cooldown
-    // and no cross-replica mutual exclusion, so two platform replicas receiving
-    // the same Alertmanager fan-out would both patch — restarting the primary
-    // twice. Not scaling is strictly better.
-    incCounter('postgres_rung_total', { ...labels, result: 'error' });
-    logger.error('Postgres rung change skipped: no Redis, so no cooldown or cross-replica lock');
-    return { ...base, detail: 'Redis unavailable; refusing to scale without a cooldown' };
-  }
-  const won = await redis.set(key, String(Date.now()), 'EX', cfg.cooldownSeconds, 'NX');
-  if (won !== 'OK') {
+  // Fail CLOSED without it, as pvc-autoexpand does: no cooldown means no
+  // cross-replica mutual exclusion, so two replicas receiving the same
+  // Alertmanager fan-out would both patch — restarting the primary twice.
+  const cooldown = await claimCooldown(`postgres:rung:${namespace}/${workload}`, cfg.cooldownSeconds);
+  if (cooldown.status === 'held') {
     incCounter('postgres_rung_total', { ...labels, result: 'cooldown' });
     return { ...base, outcome: 'cooldown', detail: `within ${cfg.cooldownSeconds}s of the last decision` };
+  }
+  if (cooldown.status === 'unavailable') {
+    incCounter('postgres_rung_total', { ...labels, result: 'error' });
+    logger.error('Postgres rung change skipped: no cooldown or cross-replica lock');
+    return { ...base, detail: COOLDOWN_UNAVAILABLE };
   }
 
   try {
@@ -239,6 +236,7 @@ export async function scaleRung(
     const from = currentRung(container.resources?.limits?.cpu);
     if (from === null) {
       incCounter('postgres_rung_total', { ...labels, result: 'error' });
+      await cooldown.release();
       return { ...base, detail: `unreadable cpu limit: ${container.resources?.limits?.cpu}` };
     }
     setGauge('postgres_rung_current', { workload }, from);
@@ -254,7 +252,7 @@ export async function scaleRung(
       const live = body.status?.replicas ?? body.spec?.replicas ?? 0;
       if (live < cfg.replicaMax) {
         incCounter('postgres_rung_total', { ...labels, result: 'not-at-replica-max' });
-        await redis.del(key).catch(() => undefined);
+        await cooldown.release();
         return {
           ...base,
           outcome: 'not-at-replica-max',
@@ -393,7 +391,7 @@ export async function scaleRung(
     // Release the cooldown: it exists to space out real changes, and nothing
     // changed. Holding it would blind us for the whole window after a transient
     // API error.
-    await redis.del(key).catch(() => undefined);
+    await cooldown.release();
     return { ...base, detail: errorMessage(err) };
   }
 }

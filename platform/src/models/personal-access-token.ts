@@ -133,7 +133,7 @@ const personalAccessTokenSchema = new Schema<PersonalAccessTokenData>(
  * with its creation IP and user agent. 30 days matches the privacy policy's
  * window for deleted items and keeps a recent revocation visible on the page.
  */
-export const DEAD_KEY_RETENTION_SECONDS = 30 * 86_400;
+const DEAD_KEY_RETENTION_SECONDS = 30 * 86_400;
 personalAccessTokenSchema.index({ revokedAt: 1 }, { expireAfterSeconds: DEAD_KEY_RETENTION_SECONDS });
 personalAccessTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: DEAD_KEY_RETENTION_SECONDS });
 

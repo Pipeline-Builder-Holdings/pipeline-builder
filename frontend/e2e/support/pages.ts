@@ -51,9 +51,21 @@ export const SYSADMIN_NAV_PAGES: NavPage[] = (() => {
 export async function settle(page: Page): Promise<void> {
   await expect(page.locator('main').first()).toBeVisible();
   await expect(page.locator('main h1, main [role="heading"][aria-level="1"]').first()).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  // Late reads, then any running CSS/WAAPI transition (reduced motion makes them instant).
-  await page.waitForTimeout(300);
+  // Settled means the page says so — not that the network went quiet (a dev
+  // server's HMR socket, an SSE stream or a poll can keep it busy forever, and
+  // a quiet network says nothing about a render still in progress). Nothing in
+  // <main> may still be a skeleton, busy, spinning or saying "Loading…". A
+  // spinner inside `[data-live-progress]` shows work that is genuinely running
+  // (a deploy in flight) — it never stops by design, so it is not "loading".
+  await expect.poll(
+    () => page.locator('main').first().evaluate((main) => {
+      if (main.querySelector('.skeleton, [aria-busy="true"]')) return false;
+      if ([...main.querySelectorAll('.animate-spin')].some((el) => !el.closest('[data-live-progress]'))) return false;
+      return !/Loading(…|\.\.\.)/.test(main.textContent ?? '');
+    }),
+    { message: 'main is still loading' },
+  ).toBe(true);
+  // Then any running CSS/WAAPI transition (reduced motion makes them instant).
   await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity));
 }
 

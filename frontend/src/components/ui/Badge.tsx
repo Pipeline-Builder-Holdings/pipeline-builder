@@ -48,3 +48,14 @@ export function Badge({ children, color, className = '' }: BadgeProps) {
     </span>
   );
 }
+
+/** A status's words and badge colour, declared together so they cannot drift. */
+export interface BadgeSpec {
+  label: string;
+  color: BadgeColor;
+}
+
+/** A {@link Badge} for one entry of a `Record<Status, BadgeSpec>` catalog. */
+export function SpecBadge({ spec, className }: { spec: BadgeSpec; className?: string }) {
+  return <Badge color={spec.color} className={className}>{spec.label}</Badge>;
+}

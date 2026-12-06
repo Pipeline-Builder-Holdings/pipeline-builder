@@ -48,6 +48,12 @@ export interface PipelineServiceConfig {
     /** Extra attempts after the first on a network error, timeout or 5xx. */
     readonly retries: number;
   };
+  deploySession: {
+    /** Calls one deploy's job may make per minute (a job makes a handful, plus one lookup per plugin). */
+    readonly rateLimitPerMin: number;
+    /** The per-IP backstop on deploy-job calls (CodeBuild shares AWS egress addresses). */
+    readonly ipRateLimitPerMin: number;
+  };
   execution: {
     /** Server-side double-submit window (seconds) for the CodePipeline trigger. */
     readonly idempotencyWindowSeconds: number;
@@ -90,6 +96,10 @@ export const config: PipelineServiceConfig = {
   gitAnalysis: {
     get timeoutMs() { return envInt('PIPELINE_GIT_HTTP_TIMEOUT_MS', 5000, { min: 500 }); },
     get retries() { return envInt('PIPELINE_GIT_HTTP_RETRIES', 2, { min: 0, max: 5 }); },
+  },
+  deploySession: {
+    get rateLimitPerMin() { return envInt('DEPLOY_SESSION_RATE_LIMIT_PER_MIN', 120, { min: 1 }); },
+    get ipRateLimitPerMin() { return envInt('DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN', 1200, { min: 1 }); },
   },
   execution: {
     // Below 1 is the default rather than a clamp to 1: a window of 0 (or a

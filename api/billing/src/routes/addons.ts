@@ -125,10 +125,12 @@ async function commitAddonChange(args: {
   // `planId` + `interval` ride the guard too: a plan change that prunes nothing
   // saves only `planId`, which does not bump `__v`, so a version-only guard let
   // this commit and push the tier the caller READ over the one the row now holds.
+  // `status` likewise: a cancel landing between the read and this commit would
+  // otherwise have its downgrade overridden by the sync below.
   const committed = await Subscription.findOneAndUpdate(
     // ...and not while a floored discount apply holds the row: its floor was
     // judged on this composition and is committed after a provider round-trip.
-    { _id: subscription._id, __v: subscription.__v, planId: subscription.planId, interval: subscription.interval, ...noLiveApplyClaim() },
+    { _id: subscription._id, __v: subscription.__v, planId: subscription.planId, interval: subscription.interval, status: subscription.status, ...noLiveApplyClaim() },
     {
       $set: { addons: next, ...(subscription.externalId ? { 'metadata.providerAddonSyncPending': true } : {}) },
       $inc: { __v: 1 },

@@ -60,6 +60,14 @@ describe('admin offers — first read', () => {
     expect(screen.queryByText(/Loading offer decisions/)).not.toBeInTheDocument();
   });
 
+  it('an answer with no data is an error with Retry, not a skeleton forever', async () => {
+    listAdminOffers.mockResolvedValue({ success: true });
+    const { container } = render(<AdminOffersPage />);
+    expect(await screen.findByText(/Could not load offer decisions/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument();
+    expect(container.querySelector('.skeleton')).toBeNull();
+  });
+
   it('an empty answer reads as empty once it arrives', async () => {
     listAdminOffers.mockResolvedValue({ success: true, data: SUMMARY });
     render(<AdminOffersPage />);

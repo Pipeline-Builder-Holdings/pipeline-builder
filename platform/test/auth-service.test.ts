@@ -118,6 +118,11 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   },
 }));
 
+const mockBcryptCompare = jest.fn(async (..._a: unknown[]) => false);
+jest.unstable_mockModule('bcryptjs', () => ({
+  default: { compare: (...a: unknown[]) => mockBcryptCompare(...a), hash: async () => '$2a$12$dummy' },
+}));
+
 const { authService } = await import('../src/services/auth-service.js');
 const { DUPLICATE_CREDENTIALS, RESERVED_ORG_NAME } = await import('../src/services/auth-errors.js');
 
@@ -723,6 +728,29 @@ describe('AuthService.completeOnboarding', () => {
     expect(orgSave).not.toHaveBeenCalled();
     expect(user.needsOnboarding).toBe(false);
     expect(result.organizationName).toBe('u');
+  });
+});
+
+describe('AuthService.findByCredentials — no account-existence timing signal', () => {
+  it('runs a bcrypt compare even when the identifier names no account', async () => {
+    mockUserFindOne.mockReturnValue({ select: () => Promise.resolve(null) });
+    await expect(authService.findByCredentials('nobody@example.com', 'guess')).resolves.toBeNull();
+    expect(mockBcryptCompare).toHaveBeenCalledTimes(1);
+    expect(mockBcryptCompare.mock.calls[0][0]).toBe('guess');
+  });
+
+  it('runs a bcrypt compare for a password-less (social/SSO) account', async () => {
+    const comparePassword = jest.fn(async () => false);
+    mockUserFindOne.mockReturnValue({ select: () => Promise.resolve({ password: undefined, comparePassword }) });
+    await expect(authService.findByCredentials('social@example.com', 'guess')).resolves.toBeNull();
+    expect(mockBcryptCompare).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a real password account against its own hash', async () => {
+    const user = { password: '$2a$12$real', comparePassword: jest.fn(async () => true) };
+    mockUserFindOne.mockReturnValue({ select: () => Promise.resolve(user) });
+    await expect(authService.findByCredentials('a@example.com', 'right')).resolves.toBe(user);
+    expect(mockBcryptCompare).not.toHaveBeenCalled();
   });
 });
 

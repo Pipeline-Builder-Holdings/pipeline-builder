@@ -11,6 +11,7 @@ import { expandOrgScope, findOrgWithHierarchy, resolveRootOrgId } from '../helpe
 import { toOrgId } from '../helpers/org-id.js';
 import {
   atRiskPercent,
+  isAtRisk,
   buildOrgQuotaResponse,
   buildDefaultOrgQuotaResponse,
   buildReserveResult,
@@ -390,7 +391,7 @@ export class QuotaService {
         const status = pooledStatusFromRows(group, rootOrgId, type);
         if (!status || status.unlimited) continue;
         const percent = atRiskPercent(status);
-        if (percent >= threshold) {
+        if (isAtRisk(status, threshold)) {
           computed.push({
             orgId: rootOrgId,
             name: root.name ?? '',

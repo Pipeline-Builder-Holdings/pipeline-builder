@@ -1215,6 +1215,71 @@ groups:
           summary: "A provider subscription exists with no local record and could not be cancelled"
           description: "{{ $value | humanize }} provider subscription(s) in the last hour were created at the payment provider, could not be bound locally, and the compensating cancel also failed. The customer may be billed for a subscription this install does not know about. Find the externalId in billing's logs ('FAILED to cancel unbound provider subscription'), then cancel and refund it at the provider."
 
+      # ---- A compensation that did not compensate ----
+      # Each counter below is a best-effort UNDO inside an error path that failed in
+      # turn, leaving a balance, a budget or a cap wrong with nothing to retry it.
+      # Same `increase(...[1h]) > 0` / `for: 0m` shape as the money alerts above (one
+      # affected customer is already worth a look), warning like them. The series are
+      # created at 0 at billing boot (helpers/failure-metrics.ts), so a replica's
+      # first failure still counts as an increase.
+      - alert: BillingCreditReversalFailed
+        expr: sum (increase(billing_credit_reversal_failed_total[1h])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: billing
+          tenancy: platform
+        annotations:
+          summary: "A provider credit with no ledger row could not be reversed"
+          description: "{{ $value | humanize }} discount credit reversal(s) failed in the last hour: the credit was posted to the customer's provider balance, the local ledger commit did not land, and the compensating debit failed too (or the provider has no debit). The provider will apply a credit the ledger does not know about to the next invoice. Find the org and cents in billing's logs ('Could not reverse an unledgered provider credit' / 'Cannot reverse an unledgered provider credit') and debit the customer balance at the provider by hand."
+
+      - alert: BillingMarketplacePeriodClaimUndoFailed
+        expr: sum (increase(billing_marketplace_period_claim_undo_failed_total[1h])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: billing
+          tenancy: platform
+        annotations:
+          summary: "A Marketplace subscription's period credits were not granted and will not re-grant"
+          description: "{{ $value | humanize }} time(s) in the last hour a Marketplace period's credit grant failed AND clearing the period marker (metadata.lastCreditPeriod) failed too, so no later metering cycle re-grants that period: the customer is short its credits. Find the org and periodKey in billing's logs ('Could not undo the period re-grant claim'), unset metadata.lastCreditPeriod on that subscription, and the next cycle grants it (grants that did land dedupe on their period key)."
+
+      - alert: BillingDiscountReservationReleaseFailed
+        expr: sum (increase(billing_discount_reservation_release_failed_total[1h])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: billing
+          tenancy: platform
+        annotations:
+          summary: "A discount code redemption was reserved and never given back"
+          description: "{{ $value | humanize }} redemption reservation release(s) failed in the last hour, so a limited discount code counts a redemption that never happened and runs out early. Find the discountId in billing's logs ('Could not release a discount redemption reservation') and decrement that discount's timesRedeemed by one."
+
+      - alert: BillingCampaignBudgetReleaseFailed
+        expr: sum (increase(billing_campaign_budget_release_failed_total[1h])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: billing
+          tenancy: platform
+        annotations:
+          summary: "A campaign budget claim was never released"
+          description: "{{ $value | humanize }} campaign budget release(s) failed in the last hour, so the campaign's spentCents is over-counted and it stops granting before its real budget is spent. Find the campaignId and cents in billing's logs ('Could not release a campaign budget claim') and reduce that campaign's spentCents and grantsCount accordingly."
+
+      # Not a money error by itself: an unreleased idempotency claim expires on its
+      # lease, and the provider's retries short-circuit until then. Repeated failures
+      # mean the dedupe store is failing and lifecycle events are being delayed.
+      - alert: BillingWebhookClaimReleaseFailing
+        expr: sum by (provider) (increase(billing_webhook_claim_release_failed_total[1h])) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: billing
+          tenancy: platform
+        annotations:
+          summary: "Billing could not release {{ $labels.provider }} webhook idempotency claims"
+          description: "{{ $value | humanize }} {{ $labels.provider }} webhook claim release(s) failed in the last hour after the handler itself failed. Each one blocks that event's retries until its lease expires, so subscription and payment changes reconcile late. Check billing's Mongo connectivity and the log line 'Failed to release webhook idempotency claim'."
+
       # ---- A provider that was never fully configured ----
       # validate-provider-config.ts checks these at boot and used to only warn. Several
       # of them leave the provider NON-FUNCTIONAL — no Stripe webhook secret means no

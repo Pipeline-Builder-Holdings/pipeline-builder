@@ -7,7 +7,7 @@
  * card-preview builder the publish form uses.
  */
 
-import type { BadgeColor } from '@/components/ui/Badge';
+import type { BadgeSpec } from '@/components/ui/Badge';
 import { PLUGIN_ICONS } from '@/generated/plugin-icons';
 import { PROJECT_REPO_URL } from '@/lib/public-directory/links';
 import type { ListingCard } from '@/lib/public-directory/types';
@@ -35,34 +35,19 @@ export const REQUEST_KIND_LABELS: Record<PublishRequestKind, string> = {
   submission: 'Community submission',
 };
 
-export const REQUEST_STATUS_LABELS: Record<PublishRequestStatus, string> = {
-  pending: 'Pending',
-  pending_second_approval: 'Awaiting second approval',
-  approved: 'Approved',
-  rejected: 'Rejected',
-  withdrawn: 'Withdrawn',
+export const REQUEST_STATUS: Record<PublishRequestStatus, BadgeSpec> = {
+  pending: { label: 'Pending', color: 'yellow' },
+  pending_second_approval: { label: 'Awaiting second approval', color: 'indigo' },
+  approved: { label: 'Approved', color: 'green' },
+  rejected: { label: 'Rejected', color: 'red' },
+  withdrawn: { label: 'Withdrawn', color: 'gray' },
 };
 
-export const REQUEST_STATUS_COLORS: Record<PublishRequestStatus, BadgeColor> = {
-  pending: 'yellow',
-  pending_second_approval: 'indigo',
-  approved: 'green',
-  rejected: 'red',
-  withdrawn: 'gray',
-};
-
-export const LISTING_STATE_LABELS: Record<ListingState, string> = {
-  listed: 'Listed',
-  unmaintained: 'Unmaintained',
-  suspended: 'Suspended',
-  transferred: 'Transferred',
-};
-
-export const LISTING_STATE_COLORS: Record<ListingState, BadgeColor> = {
-  listed: 'green',
-  unmaintained: 'yellow',
-  suspended: 'red',
-  transferred: 'gray',
+export const LISTING_STATE: Record<ListingState, BadgeSpec> = {
+  listed: { label: 'Listed', color: 'green' },
+  unmaintained: { label: 'Unmaintained', color: 'yellow' },
+  suspended: { label: 'Suspended', color: 'red' },
+  transferred: { label: 'Transferred', color: 'gray' },
 };
 
 /** Moderation actions a system-org `moderation` request carries (two-person). */

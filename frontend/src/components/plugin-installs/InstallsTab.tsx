@@ -8,7 +8,7 @@ import { FilterSelect } from '@/components/ui/FilterSelect';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RetryError } from '@/components/ui/RetryError';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { Badge } from '@/components/ui/Badge';
 import { TrustTierBadge } from '@/components/public-directory/TrustTierBadge';
 import { useFetch } from '@/hooks/useFetch';
@@ -54,7 +54,7 @@ export function InstallsTab({ canInstall, usage }: { canInstall: boolean; usage:
       {list.error && !list.data ? (
         <RetryError message={formatError(list.error, 'Could not load installs')} onRetry={list.refetch} />
       ) : list.loading && !list.data ? (
-        <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading installs…</div>
+        <InlineLoading className="py-6 text-sm text-fg-muted">Loading installs…</InlineLoading>
       ) : installs.length === 0 ? (
         <EmptyState
           icon={PackageCheck}

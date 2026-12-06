@@ -22,6 +22,7 @@ import { Package } from 'lucide-react';
 import { PLUGIN_ICONS } from '@/generated/plugin-icons';
 import { CATEGORY_ICONS } from '@/lib/plugin-category-icons';
 import { isPluginCategory } from '@/lib/plugin-categories';
+import { sameOriginPath } from '@/lib/same-origin';
 import { iconFills, monogramColor, monogramLetters } from '@/lib/public-directory/icon-colors';
 import type { ListingCard } from '@/lib/public-directory/types';
 import { TrustTierBadge } from './TrustTierBadge';
@@ -42,11 +43,6 @@ type IconFields = Pick<ListingCard, 'name' | 'category' | 'iconKind' | 'iconKey'
 /** The lucide glyph for a category id (Package for an unknown one). */
 export function categoryGlyph(category: string) {
   return isPluginCategory(category) ? CATEGORY_ICONS[category] : Package;
-}
-
-/** A same-origin relative URL, or null. Uploaded icons are served by us; anything else is refused. */
-function sameOriginPath(url: string | null): string | null {
-  return url && url.startsWith('/') && !url.startsWith('//') ? url : null;
 }
 
 /** A curated SVG drawn as a brand-coloured mask. */

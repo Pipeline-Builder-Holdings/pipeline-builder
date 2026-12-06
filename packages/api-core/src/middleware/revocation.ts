@@ -55,7 +55,7 @@ export interface CredentialRevocationRefs {
  * carries `parentKeyId`; a session-minted token carries `sid`. Returns `null`
  * when the token names none of them.
  */
-export function credentialRevocationRefs(
+function credentialRevocationRefs(
   claims: Pick<JwtPayload, 'sid' | 'parentKeyId' | 'jti' | 'token_use'>,
 ): CredentialRevocationRefs | null {
   const keyIds = new Set<string>();

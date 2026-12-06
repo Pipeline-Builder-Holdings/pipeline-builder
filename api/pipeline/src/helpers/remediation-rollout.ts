@@ -134,7 +134,7 @@ const redeployAttempts = (error: string | null): number => {
 };
 
 /** The system principal every rollout move, redeploy and audit runs as. */
-export const REMEDIATION_ACTOR: ApplyActor = { userId: SYSTEM_PLUGIN_REMEDIATION, requestedBy: SYSTEM_PLUGIN_REMEDIATION };
+const REMEDIATION_ACTOR: ApplyActor = { userId: SYSTEM_PLUGIN_REMEDIATION, requestedBy: SYSTEM_PLUGIN_REMEDIATION };
 
 /** A pipeline step / install's view of a remediation: move `plugin` (by `publisher`) from `fromVersion` to `toVersion`. */
 export interface RemediationRef {
@@ -247,7 +247,7 @@ const OPEN_STATES = ['proposed', 'queued', 'change_requested', 'skipped_runner',
 /** Rows a wave may move. */
 const MOVABLE_STATES = ['queued', 'skipped_runner'] as const satisfies readonly PipelineRemediationUpgradeState[];
 /** The `error` that marks a move refused because its install has another change pending. */
-export const INSTALL_CHANGE_PENDING = 'install_change_pending';
+const INSTALL_CHANGE_PENDING = 'install_change_pending';
 
 const stateList = (states: readonly PipelineRemediationUpgradeState[]): SQL => sql.join(states.map((s) => sql`${s}`), sql`, `);
 
@@ -350,7 +350,7 @@ const CANDIDATE_ORG_BATCH = 500;
  * passes the scope org and its LIVE descendants — never matched on the root
  * a resolution row recorded, which goes stale when a team moves).
  */
-export async function rolloutCandidates(
+async function rolloutCandidates(
   input: Pick<StartRolloutInput, 'plugin' | 'publisher' | 'fromVersion'>,
   orgIds: string[] | null,
 ): Promise<Array<{ orgId: string; pipelineId: string; rootOrgId: string | null }>> {
@@ -426,7 +426,7 @@ export async function rowOrgAdmits(
  * root, which goes stale when a team moves to another root. Throws (logged)
  * when the hierarchy cannot be read, failing the start whole.
  */
-export async function liveRootOrg(orgId: string, ancestors: (orgId: string) => Promise<string[]>): Promise<string | null> {
+async function liveRootOrg(orgId: string, ancestors: (orgId: string) => Promise<string[]>): Promise<string | null> {
   let chain: string[];
   try {
     chain = await ancestors(orgId);
@@ -472,7 +472,7 @@ export async function runnerHealthy(pipelineId: string, orgId: string, rootOrgId
 }
 
 /** Of `pipelineIds`, the ones with a successful run in the last {@link REMEDIATION_CANARY_RECENT_DAYS} days. */
-export async function recentlySucceeded(pipelineIds: readonly string[], now: Date): Promise<Set<string>> {
+async function recentlySucceeded(pipelineIds: readonly string[], now: Date): Promise<Set<string>> {
   if (pipelineIds.length === 0) return new Set();
   const since = new Date(now.getTime() - REMEDIATION_CANARY_RECENT_DAYS * 86_400_000).toISOString();
   const res = await asSystem((tx) => tx.execute(sql`
@@ -521,7 +521,7 @@ export async function runStates(remediationId: string): Promise<Map<string, RunS
  * request's `result_execution_id`) — any failed event of the pipeline only
  * when the move started no run.
  */
-export async function failedOnNewVersion(row: UpgradeRow): Promise<boolean> {
+async function failedOnNewVersion(row: UpgradeRow): Promise<boolean> {
   if (!row.movedAt) return false;
   const from = row.movedAt.toISOString();
   const until = new Date(row.movedAt.getTime() + REMEDIATION_ROLLBACK_WINDOW_MS).toISOString();
@@ -556,7 +556,7 @@ export async function failedOnNewVersion(row: UpgradeRow): Promise<boolean> {
  * (an expired one is failed by the tick), moves waiting on a change request or
  * a redeploy, or moves still in their rollback window.
  */
-export async function activeRemediationIds(now: Date): Promise<string[]> {
+async function activeRemediationIds(now: Date): Promise<string[]> {
   const windowStart = new Date(now.getTime() - REMEDIATION_ROLLBACK_WINDOW_MS).toISOString();
   const res = await asSystem((tx) => tx.execute(sql`
     SELECT DISTINCT remediation_id::text AS id FROM pipeline_remediation_upgrades
@@ -568,18 +568,18 @@ export async function activeRemediationIds(now: Date): Promise<string[]> {
 // -- Summary -------------------------------------------------------------------------
 
 /** Zero for every state. */
-export function emptyCounts(): StateCounts {
+function emptyCounts(): StateCounts {
   return Object.fromEntries(PIPELINE_REMEDIATION_UPGRADE_STATES.map((s) => [s, 0])) as StateCounts;
 }
 
-export function countStates(rows: readonly UpgradeRow[]): StateCounts {
+function countStates(rows: readonly UpgradeRow[]): StateCounts {
   const counts = emptyCounts();
   for (const r of rows) counts[r.state] += 1;
   return counts;
 }
 
 /** The `error` a cancel stamps on the rows it supersedes (other supersedes — a deleted pipeline, a stale plan — keep their own). */
-export const CANCELLED_ERROR = 'cancelled';
+const CANCELLED_ERROR = 'cancelled';
 
 /** Why the rollout is paused, or null. */
 export function pauseReason(rows: readonly UpgradeRow[]): RemediationRolloutPauseReason | null {
@@ -665,7 +665,7 @@ export function summarize(rows: readonly UpgradeRow[], toVersion: string, runs: 
 }
 
 /** The rollback events of the last day (the plugin side dedups them). */
-export function recentEvents(rows: readonly UpgradeRow[], now: Date): RolloutEvent[] {
+function recentEvents(rows: readonly UpgradeRow[], now: Date): RolloutEvent[] {
   const since = now.getTime() - REMEDIATION_ROLLBACK_WINDOW_MS - ROLLBACK_EVENT_SLACK_MS;
   return rows
     .filter((r) => (r.state === 'rolled_back' || r.state === 'rollback_blocked') && r.rolledBackAt && r.rolledBackAt.getTime() >= since)

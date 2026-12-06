@@ -6,7 +6,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { Callout } from '@/components/ui/Callout';
 import { FormField } from '@/components/ui/FormField';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Textarea } from '@/components/ui/Textarea';
 import { useToast } from '@/components/ui/Toast';
@@ -107,7 +107,7 @@ export function SetPlatformDefaultFlow({ releaseVersion, action, canaryGate, ove
           )}
         </Callout>
       )}
-      {!p && preview.loading && <div className="flex items-center gap-2 text-fg-muted"><LoadingSpinner size="sm" /> Loading the preview…</div>}
+      {!p && preview.loading && <InlineLoading className="text-fg-muted">Loading the preview…</InlineLoading>}
       {!p && !preview.loading && (
         <RetryError message={formatError(preview.error, 'Could not load the preview')} onRetry={preview.refetch} />
       )}

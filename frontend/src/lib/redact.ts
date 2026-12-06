@@ -20,18 +20,19 @@
  * avoid putting secrets in `details` server-side.
  */
 
+import { SENSITIVE_KEY_PATTERN as SERVER_SENSITIVE_KEY_PATTERN } from '@pipeline-builder/api-core/sensitive-keys';
+
 const REDACTED = '[REDACTED]';
 
 /**
- * Keys whose values must be masked. Mirrors the server-side
- * `SENSITIVE_KEY_PATTERN` in `packages/api-core/src/utils/sensitive-patterns.ts`
- * (kept in sync manually — the frontend must NOT import api-core server
- * code). Extended here with `account` / `accountId` so AWS-account-bearing
- * keys are masked by name as well as by value shape.
- * Case-insensitive, anchored-substring match.
+ * Keys whose values must be masked: the services' own key denylist
+ * (`@pipeline-builder/api-core/sensitive-keys`, the one the loggers use),
+ * widened for this client-side layer with `token` ANYWHERE in the key (the
+ * server only masks it as a suffix, so a count like `inputTokens` stays
+ * readable in logs) and `account` / `accountId`, so AWS-account-bearing keys
+ * are masked by name as well as by value shape. Case-insensitive.
  */
-const SENSITIVE_KEY_PATTERN =
-  /password|secret|bearer|api[_-]?key|cookie|token|^auth(orization|_header)?$|stripe[_-]?(key|secret)|mongo(db)?[_-]?uri|account/i;
+const SENSITIVE_KEY_PATTERN = new RegExp(`${SERVER_SENSITIVE_KEY_PATTERN.source}|token|account`, 'i');
 
 /**
  * Matches a run of exactly 12 digits that is NOT part of a longer digit run.

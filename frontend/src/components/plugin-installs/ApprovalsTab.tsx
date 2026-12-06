@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { RetryError } from '@/components/ui/RetryError';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
@@ -89,7 +89,7 @@ export function ApprovalsTab({ onDecided }: { onDecided?: () => void }) {
         {list.error && !list.data ? (
           <RetryError message={formatError(list.error, 'Could not load install requests')} onRetry={list.refetch} />
         ) : list.loading && !list.data ? (
-          <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading requests…</div>
+          <InlineLoading className="py-6 text-sm text-fg-muted">Loading requests…</InlineLoading>
         ) : pending.length === 0 ? (
           <EmptyState icon={Inbox} title="No pending install requests" description="Requests appear here when a member asks to install a plugin your policy requires approval for." />
         ) : (
@@ -180,7 +180,7 @@ function ChangeRequests({ onDecided }: { onDecided?: () => void }) {
       {list.error && !list.data ? (
         <RetryError message={formatError(list.error, 'Could not load change requests')} onRetry={list.refetch} />
       ) : list.loading && !list.data ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading change requests…</div>
+        <InlineLoading className="py-4 text-sm text-fg-muted">Loading change requests…</InlineLoading>
       ) : rows.length === 0 ? (
         <p className="text-sm text-fg-muted">No install changes are waiting for approval.</p>
       ) : (

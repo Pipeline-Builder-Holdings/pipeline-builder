@@ -74,7 +74,7 @@ import { schema, type Plugin, type PluginRemediation } from '@pipeline-builder/p
 import AdmZip from 'adm-zip';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 
-import { runRemediationEngine, type EngineOutcome } from './engine.js';
+import { remainingOf, runRemediationEngine, type EngineOutcome } from './engine.js';
 import { advisoryIds, countCleared, countStage, sendOwnerRequest } from './lifecycle.js';
 import type { ImageRef, RemediationPorts } from './ports.js';
 import { recordFromRow } from './publish.js';
@@ -157,19 +157,6 @@ async function takenReleases(): Promise<string[]> {
   return [...plugins, ...releases].map((r) => r.v);
 }
 
-const remainingOf = (f: PluginScanFinding, reason: RemediationRemainingReason, detail?: string): RemediationRemainingFinding => ({
-  id: f.id,
-  severity: f.severity,
-  purl: f.purl,
-  packageName: f.packageName,
-  packageType: f.packageType,
-  packageVersion: f.packageVersion,
-  fixedIn: f.fixedIn,
-  ...(f.kev ? { kev: true } : {}),
-  reason,
-  ...(detail ? { detail } : {}),
-});
-
 /** The remaining-finding reason a refusal is reported with. */
 const REFUSAL_REASON: Readonly<Record<ToolchainFixRefusal, RemediationRemainingReason>> = {
   TOOLCHAIN_INPUTS_MISSING: 'no_source',
@@ -236,8 +223,13 @@ interface HalfRun {
   patched: Map<string, string>;
 }
 
-async function discardRebuilt(ports: RemediationPorts, runs: readonly HalfRun[]): Promise<void> {
-  for (const r of runs) if (r.rebuilt) await ports.discardImage(r.ref).catch(() => undefined);
+/** Discard a candidate half's image (best-effort; a failure is logged, never thrown). */
+async function discardHalf(ports: Pick<RemediationPorts, 'discardImage'>, ref: ImageRef, remediationId: string): Promise<void> {
+  await ports.discardImage(ref).catch((err: unknown) => logger.warn('Toolchain candidate image not discarded', { remediationId, name: ref.name, digest: ref.digest, error: errorMessage(err) }));
+}
+
+async function discardRebuilt(ports: RemediationPorts, runs: readonly HalfRun[], remediationId: string): Promise<void> {
+  for (const r of runs) if (r.rebuilt) await discardHalf(ports, r.ref, remediationId);
 }
 
 async function toNeedsOwner(row: PluginRemediation, remaining: RemediationRemainingFinding[], refusal: ToolchainFixRefusal | null, extra: Partial<PluginRemediation> = {}): Promise<'needs_owner'> {
@@ -274,7 +266,7 @@ export async function runToolchainRemediation(row: PluginRemediation, deps: Tool
   const expected = toolchainFromMetadata(halves['pipeline-bootstrap'].metadata);
   const kept = { 'pipeline-bootstrap': await store.read(release, 'pipeline-bootstrap'), 'cdk-synth': await store.read(release, 'cdk-synth') };
   if (!kept['pipeline-bootstrap']?.Dockerfile || !kept['cdk-synth']?.Dockerfile || !expected) {
-    return toNeedsOwner(row, targeted.map((f) => remainingOf(f, 'no_source', 'TOOLCHAIN_INPUTS_MISSING')), 'TOOLCHAIN_INPUTS_MISSING');
+    return toNeedsOwner(row, targeted.map((f) => remainingOf(f, 'no_source', { detail: 'TOOLCHAIN_INPUTS_MISSING' })), 'TOOLCHAIN_INPUTS_MISSING');
   }
 
   const toRelease = nextRemediationVersion(release, await takenReleases(), 'patch');
@@ -340,7 +332,7 @@ export async function runToolchainRemediation(row: PluginRemediation, deps: Tool
     const synthOutcome = await engineFor('cdk-synth', synthInputs, { BOOTSTRAP_IMAGE: ports.imageReference(runs[0]!.ref) }, synthTargets);
     if (synthOutcome.error) throw Object.assign(new Error(synthOutcome.error), { code: synthOutcome.error });
     if (!synthOutcome.candidate) {
-      await discardRebuilt(ports, runs);
+      await discardRebuilt(ports, runs, row.id);
       return await toNeedsOwner(row, synthOutcome.remaining, 'NO_CANDIDATE', { cleared: [], fixMethods: [] });
     }
     runs.push({ name: 'cdk-synth', from: synth, ref: synthOutcome.candidate.ref, rebuilt: true, outcome: synthOutcome, targeted: synthTargets, inputs: synthInputs, patched: patchedInputs(synthOutcome.candidate.patched.zip) });
@@ -370,11 +362,11 @@ export async function runToolchainRemediation(row: PluginRemediation, deps: Tool
       synthSmoke: smoke,
     });
     if (!verdict.ok) {
-      await discardRebuilt(ports, runs);
+      await discardRebuilt(ports, runs, row.id);
       const detail = verdict.refusal!;
       const reason = REFUSAL_REASON[detail];
       logger.info('Toolchain candidate refused', { remediationId: row.id, refusal: detail, half: verdict.half, changes: verdict.changes });
-      return await toNeedsOwner(row, targeted.map((f) => remainingOf(f, reason, detail)), detail, { cleared: [], fixMethods: [] });
+      return await toNeedsOwner(row, targeted.map((f) => remainingOf(f, reason, { detail })), detail, { cleared: [], fixMethods: [] });
     }
 
     // -- the release candidate --------------------------------------------------------
@@ -429,7 +421,7 @@ export async function runToolchainRemediation(row: PluginRemediation, deps: Tool
       upgradeLevel: runs.map((r) => r.outcome?.upgradeLevel ?? null).find((l) => l !== null) ?? null,
     }, ACTIVE_BUILD_REMEDIATION_STAGES);
     if (!waiting) {
-      await discardRebuilt(ports, runs);
+      await discardRebuilt(ports, runs, row.id);
       return 'skipped'; // cancelled while it ran
     }
     countStage('awaiting_approval', null);
@@ -451,10 +443,10 @@ export async function runToolchainRemediation(row: PluginRemediation, deps: Tool
       cleared,
       remaining: [],
       proposeReasons: [],
-    }).catch(() => undefined);
+    }).catch((err: unknown) => logger.warn('N36 not sent', { remediationId: row.id, error: errorMessage(err) }));
     return 'awaiting_approval';
   } catch (err) {
-    await discardRebuilt(ports, runs);
+    await discardRebuilt(ports, runs, row.id);
     throw err;
   }
 }
@@ -757,7 +749,7 @@ export async function rejectToolchainFix(row: PluginRemediation, actor: string, 
   }, ['awaiting_approval']);
   if (!done) throw stageConflict('changing');
   for (const half of [c.bootstrap, c.cdkSynth]) {
-    if (half.rebuilt) await deps.ports.discardImage({ orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }).catch(() => undefined);
+    if (half.rebuilt) await discardHalf(deps.ports, { orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, row.id);
   }
   countStage('failed', 'rejected');
   countCandidate('rejected');
@@ -770,7 +762,7 @@ export async function discardToolchainCandidate(row: PluginRemediation, ports: P
   const c = row.toolchainCandidate;
   if (!c) return;
   for (const half of [c.bootstrap, c.cdkSynth]) {
-    if (half.rebuilt) await ports.discardImage({ orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }).catch(() => undefined);
+    if (half.rebuilt) await discardHalf(ports, { orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, row.id);
   }
 }
 

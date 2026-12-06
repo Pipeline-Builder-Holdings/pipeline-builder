@@ -21,7 +21,7 @@ import type {
 
 
 /** Severities each `blockOnAdvisory` setting blocks. */
-export const ADVISORY_BLOCK_SEVERITIES: Readonly<Record<BlockOnAdvisory, readonly AdvisorySeverity[]>> = {
+const ADVISORY_BLOCK_SEVERITIES: Readonly<Record<BlockOnAdvisory, readonly AdvisorySeverity[]>> = {
   critical: ['critical'],
   high: ['critical', 'high'],
   never: [],

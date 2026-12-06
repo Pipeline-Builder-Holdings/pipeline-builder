@@ -8,6 +8,13 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 import { seatsMock } from './helpers/seats-mock.js';
 
 const mockDomainFindOne = jest.fn<AnyFn>();
+/** The conditional write setDomainMode / setDomainSharing make: it matches the
+ *  doc `findOne` served unless the filter requires `verified` and it is not. */
+const mockDomainFindOneAndUpdate = jest.fn<AnyFn>(async (filter: any, update: any) => {
+  const doc = await mockDomainFindOne.mock.results.at(-1)?.value;
+  if (!doc || (filter.verified === true && !doc.verified)) return null;
+  return { ...doc, ...update.$set };
+});
 const mockDomainFind = jest.fn<AnyFn>();
 const mockDomainCreate = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockDomainDeleteOne = jest.fn<(...a: unknown[]) => Promise<unknown>>();
@@ -37,6 +44,7 @@ jest.unstable_mockModule('dns', () => ({ promises: { resolveTxt: (...a: unknown[
 jest.unstable_mockModule('../src/models/index.js', () => ({
   OrgDomain: {
     findOne: (...a: unknown[]) => mockDomainFindOne(...a),
+    findOneAndUpdate: (...a: unknown[]) => mockDomainFindOneAndUpdate(...a),
     find: (...a: unknown[]) => mockDomainFind(...a),
     create: (...a: unknown[]) => mockDomainCreate(...a),
     deleteOne: (...a: unknown[]) => mockDomainDeleteOne(...a),
@@ -235,7 +243,9 @@ describe('setDomainSharing', () => {
     mockOrgFindById.mockReturnValue(entitledOrg({ parentOrgId: null }));
     const out: any = await orgDomainService.setDomainSharing('org-1', DID, true);
     expect(out.sharedWithTeams).toBe(true);
-    expect(doc.save).toHaveBeenCalled();
+    expect(mockDomainFindOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: 'd1', verified: true }), { $set: { sharedWithTeams: true } }, expect.anything(),
+    );
   });
 
   it('refuses to share from a TEAM (only the root owns the account\'s domains)', async () => {
@@ -243,7 +253,7 @@ describe('setDomainSharing', () => {
     mockDomainFindOne.mockResolvedValue(doc);
     mockOrgFindById.mockReturnValue(entitledOrg({ parentOrgId: 'root-1' }));
     await expect(orgDomainService.setDomainSharing('org-1', DID, true)).rejects.toThrow(DOMAIN_SHARE_NOT_ROOT);
-    expect(doc.save).not.toHaveBeenCalled();
+    expect(mockDomainFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('refuses to share an unverified domain', async () => {

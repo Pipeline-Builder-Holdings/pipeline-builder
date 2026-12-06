@@ -21,7 +21,7 @@
  * Everything here reads; nothing writes.
  */
 
-import { parseVulnWaivers, pluginVulnFailOn, pluginVulnGateKev, pluginVulnMaxFindings, scanStaleHours, type PluginScanFinding } from '@pipeline-builder/api-core';
+import { parseVulnWaivers, pluginVulnFailOn, pluginVulnGateKev, pluginVulnMaxFindings, scanFindingKey, scanStaleHours, type PluginScanFinding } from '@pipeline-builder/api-core';
 import {
   buildPluginConditions, executeRows, pipelinesOnVersion, runWithTenantContext, schema, versionReferencedPredicate, withTenantTx, withViewerContext,
   type PipelineOnVersion, type PluginFilter,
@@ -253,7 +253,7 @@ function shapeFindings(row: FindingRow & { scan_flagged_at?: unknown }, source: 
     flagged: !!row.scan_flagged_at,
     scanFlaggedAt: iso(row.scan_flagged_at),
     // `waived` holds finding keys in api-core's `scanFindingKey` shape.
-    findings: findings.map((f) => ({ ...f, waived: waived.has(`${f.id}|${f.packageName}|${f.packageVersion}`) })),
+    findings: findings.map((f) => ({ ...f, waived: waived.has(scanFindingKey(f)) })),
   };
 }
 

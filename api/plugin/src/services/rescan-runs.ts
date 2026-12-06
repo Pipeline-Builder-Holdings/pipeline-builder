@@ -30,7 +30,9 @@ export interface RescanRunCounts {
 
 export type RescanRunRow = PluginVulnRescanRun;
 
-const elevated = <R>(fn: (tx: any) => Promise<R>): Promise<R> =>
+type Tx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
+
+const elevated = <R>(fn: (tx: Tx) => Promise<R>): Promise<R> =>
   runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(fn));
 
 export interface RescanRunStore {

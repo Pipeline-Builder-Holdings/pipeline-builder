@@ -28,7 +28,7 @@ import { useGroupedUrlTab } from '@/hooks/useGroupedUrlTab';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { GroupedTabs, type GroupedTabItem } from '@/components/ui/GroupedTabs';
 import { ReleaseSelect } from '@/components/toolchain/ReleaseSelect';
@@ -71,7 +71,12 @@ export default function ToolchainConsolePage() {
 
   const allowed = isReady && isSystemOrgActive(user);
   const releases = useFetch(
-    async (signal) => (await api.listToolchainReleases({ signal })).data ?? null,
+    async (signal) => {
+      const { data } = await api.listToolchainReleases({ signal });
+      // A response without a body is a failed read, not an endless "loading".
+      if (!data) throw new Error('Could not load toolchain releases');
+      return data;
+    },
     [allowed],
     { enabled: allowed },
   );
@@ -105,7 +110,7 @@ export default function ToolchainConsolePage() {
       ) : !view ? (
         releases.error
           ? <RetryError message={formatError(releases.error, 'Could not load toolchain releases')} onRetry={releases.refetch} />
-          : <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>
+          : <InlineLoading className="py-6 text-sm text-fg-muted" />
       ) : (
         <GroupedTabs items={TABS} tab={tab} section={section} onSelect={select} idPrefix={TAB_PREFIX} ariaLabel="Toolchain sections">
           <div className="space-y-4">

@@ -30,7 +30,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 
-import { elevated } from './store.js';
+import { elevated, jsonPathEq } from './store.js';
 import { ACTIVE_LISTING_STATES, first, isUuid } from './util.js';
 
 const P = () => schema.publisher;
@@ -92,14 +92,20 @@ export const installRows = {
   setPendingChange: (id: string, change: InstallChangeRequest): Promise<PluginInstall | null> =>
     elevated(async (tx) => first(await tx.update(I()).set({ pendingChange: change, updatedAt: new Date() })
       .where(and(eq(I().id, id), eq(I().status, 'active'), isNull(I().pendingChange))).returning() as PluginInstall[])),
-  /** Apply a patch only while the install is ACTIVE and still has a pending change (the approve race guard). */
-  updatePending: (id: string, patch: Partial<PluginInstallInsert>): Promise<PluginInstall | null> =>
+  /**
+   * Apply a patch only while the install is ACTIVE and still carries THE pending
+   * change the approver decided (keyed by its `requestedAt`) — the approve race
+   * guard. "Some change is pending" is not enough: one rejected and re-requested
+   * meanwhile is a different change, and approving the old one must not apply
+   * it and silently drop the new one.
+   */
+  updatePending: (id: string, requestedAt: string, patch: Partial<PluginInstallInsert>): Promise<PluginInstall | null> =>
     elevated(async (tx) => first(await tx.update(I()).set({ ...patch, updatedAt: new Date() })
-      .where(and(eq(I().id, id), eq(I().status, 'active'), isNotNull(I().pendingChange))).returning() as PluginInstall[])),
-  /** Drop a pending change (rejected). False when there was none any more. */
-  clearPendingChange: (id: string): Promise<boolean> =>
+      .where(and(eq(I().id, id), eq(I().status, 'active'), jsonPathEq(I().pendingChange, ['requestedAt'], requestedAt))).returning() as PluginInstall[])),
+  /** Drop THE pending change requested at `requestedAt` (rejected). False when it is no longer the pending one. */
+  clearPendingChange: (id: string, requestedAt: string): Promise<boolean> =>
     elevated(async (tx) => (await tx.update(I()).set({ pendingChange: null, updatedAt: new Date() })
-      .where(and(eq(I().id, id), isNotNull(I().pendingChange))).returning()).length > 0),
+      .where(and(eq(I().id, id), jsonPathEq(I().pendingChange, ['requestedAt'], requestedAt))).returning()).length > 0),
   /** The org's installs with a pending change. */
   withPendingChange: (orgId: string): Promise<PluginInstall[]> =>
     elevated(async (tx) => tx.select().from(I()).where(and(eq(I().orgId, orgId), isNotNull(I().pendingChange))) as Promise<PluginInstall[]>),

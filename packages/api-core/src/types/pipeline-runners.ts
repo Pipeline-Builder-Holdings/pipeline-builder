@@ -928,12 +928,12 @@ export type InspectConnectionFailedPhase = (typeof INSPECT_CONNECTION_FAILED_PHA
 export const INSPECT_CONNECTION_POLL_MS = 5_000;
 /** How long the platform waits for an inspect build in all, starting it included. */
 export const INSPECT_CONNECTION_DEADLINE_MS = 6 * 60_000;
-/** The inspect project's build timeout (runner-stack.json): CodeBuild stops a build past it. */
-export const INSPECT_BUILD_TIMEOUT_MINUTES = 10;
 /** The inspect project's name before the runner's name suffix (`pipeline-builder-inspect-<runnerId>`). */
-export const INSPECT_PROJECT_PREFIX = 'pipeline-builder-inspect';
+const INSPECT_PROJECT_PREFIX = 'pipeline-builder-inspect';
 /** One of a runner's inspect builds: `pipeline-builder-inspect<suffix>:<uuid>`. */
-export const INSPECT_BUILD_ID_PATTERN = /^pipeline-builder-inspect[A-Za-z0-9_-]{0,200}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const INSPECT_BUILD_ID_PATTERN = new RegExp(
+  `^${INSPECT_PROJECT_PREFIX}[A-Za-z0-9_-]{0,200}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+);
 
 /**
  * Why the source options could not be listed (the picker falls back to pasting

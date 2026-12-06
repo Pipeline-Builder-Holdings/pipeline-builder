@@ -65,10 +65,15 @@ describe('silence ownership for a non-sysadmin', () => {
     ['a negated org_id matcher (org_id!="org-a" — silences every OTHER tenant)', 's-neg'],
     ['a regex org_id matcher', 's-re'],
     ['another org\'s silence', 's-b'],
-  ])('cannot expire %s', async (_label, id) => {
+  ])('cannot expire %s — answered 404 like an unknown id, so a foreign silence id does not leak', async (_label, id) => {
     const res = makeRes();
     await observabilitySilenceDelete(req({ method: 'DELETE', params: { id } }) as never, res as never);
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(404);
+    expect(res.body).toEqual((await (async () => {
+      const unknown = makeRes();
+      await observabilitySilenceDelete(req({ method: 'DELETE', params: { id: 's-missing' } }) as never, unknown as never);
+      return unknown.body;
+    })()));
     expect(mockDeleteSilence).not.toHaveBeenCalled();
   });
 

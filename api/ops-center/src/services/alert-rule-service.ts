@@ -103,7 +103,8 @@ export function validateRule(orgId: string, rule: RuleCreate | RuleUpdate): Aler
     if (!rule.expr.trim()) return { ok: false, message: 'expr is required' };
     // PromQL-aware tenancy gate (replaces the prior substring check).
     // Walks the expression, finds every metric selector, and verifies each
-    // one already carries `org_id="<orgId>"` (or the regex form). Catches
+    // one already carries the exact equality `org_id="<orgId>"` (a regex
+    // form is refused — it could match other orgs). Catches
     // expressions that try to reference another org's series even when the
     // attacker has appended a decoy matcher in a comment/string.
     const result = validateOrgIdMatchers(rule.expr, orgId);
@@ -181,19 +182,6 @@ export class AlertRuleService {
       const [{ count }] = await tx.select({ count: sql<number>`count(*)::int` }).from(schema.orgAlertRule).where(live);
       return { rules, total: Number(count) };
     });
-  }
-
-  /** Find a single rule by id within the org's scope. */
-  async findById(orgId: string, id: string): Promise<OrgAlertRule | null> {
-    const rows = await withTenantTx(async (tx) => tx
-      .select()
-      .from(schema.orgAlertRule)
-      .where(and( eq(schema.orgAlertRule.id, id),
-        eq(schema.orgAlertRule.orgId, orgId),
-        isNull(schema.orgAlertRule.deletedAt),
-      ))
-      .limit(1));
-    return rows[0] ?? null;
   }
 
   /** Insert. Caller must have already called `validateRule`. */

@@ -121,7 +121,11 @@ export function createStakeholderSyncRoutes(): Router {
       // discovered by the manager who asks where it went; a pause that names the add-on
       // is a billing conversation somebody can actually have.
       for (const definition of paused) {
-        await notifyPaused(definition, 'entitlement').catch(() => undefined);
+        // A lost notice must not fail a sync whose pause already landed (billing would
+        // retry an applied change) — but it is logged, not swallowed.
+        await notifyPaused(definition, 'entitlement').catch((err: unknown) => {
+          logger.warn('Could not notify a paused report', { orgId: definition.orgId, definitionId: definition.id, error: errorMessage(err) });
+        });
       }
 
       for (const definition of paused) {

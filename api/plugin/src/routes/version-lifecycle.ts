@@ -20,6 +20,7 @@
  *   `plugin.version.unyank`. A listed version is unyanked by the system org.
  *
  * Expects auth + orgId + tenant scope and `plugins:write` from the parent mount.
+ * Another org's version (one the read can see) answers 404 like a missing one.
  */
 
 import {
@@ -30,6 +31,7 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
 
+import { findOwnPlugin } from './own-plugin.js';
 import { onPluginDeprecated } from '../helpers/deprecation-notice.js';
 import { assertNotManaged } from '../helpers/managed-toolchain.js';
 import { shapePlugin } from '../helpers/plugin-helpers.js';
@@ -59,7 +61,7 @@ export function createVersionLifecycleRoutes(): Router {
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
     const deprecated = body.value.deprecated ?? true;
 
-    const existing = await pluginService.findById(id, orgId);
+    const existing = await findOwnPlugin(id, orgId);
     if (!existing) return sendEntityNotFound(res, 'Plugin');
     // Managed toolchain releases are deprecated in the Toolchain console (both halves at once).
     assertNotManaged(existing.name);
@@ -93,7 +95,7 @@ export function createVersionLifecycleRoutes(): Router {
     const body = validateBody(req, YankBodySchema);
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
 
-    const existing = await pluginService.findById(id, orgId);
+    const existing = await findOwnPlugin(id, orgId);
     if (!existing) return sendEntityNotFound(res, 'Plugin');
     // Managed toolchain releases are yanked in the Toolchain console, which
     // restores the previous platform default; never promoteNextDefault.
@@ -139,7 +141,7 @@ export function createVersionLifecycleRoutes(): Router {
     const body = validateBody(req, UnyankBodySchema);
     if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
 
-    const existing = await pluginService.findById(id, orgId);
+    const existing = await findOwnPlugin(id, orgId);
     if (!existing) return sendEntityNotFound(res, 'Plugin');
     // Managed toolchain releases: a yank there is permanent (Toolchain console).
     assertNotManaged(existing.name);

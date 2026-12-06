@@ -76,6 +76,14 @@ describe('relayWebhook', () => {
     expect(deliver.mock.calls[1]![0]).toMatchObject({ title: 'NoAnn', summary: '' });
   });
 
+  it('treats a non-string org_id label as absent — never a lookup keyed on an object', async () => {
+    const odd = alert({ alertname: 'Odd' });
+    (odd.labels as Record<string, unknown>).org_id = { $ne: null };
+    const res = await relayWebhook(payload(odd));
+    expect(res).toEqual({ delivered: 0, skipped: 1, failed: 0 });
+    expect(findForDelivery).not.toHaveBeenCalled();
+  });
+
   it('routes critical to the critical tier and anything else to warning', async () => {
     await relayWebhook(payload(alert({ org_id: 'org-a', severity: 'critical' }), alert({ org_id: 'org-a', severity: 'info' })));
     expect(findForDelivery.mock.calls.map((c) => c[1])).toEqual(['critical', 'warning']);

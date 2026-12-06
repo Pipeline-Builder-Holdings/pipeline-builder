@@ -52,8 +52,6 @@ jest.unstable_mockModule('../src/helpers/base-image.js', () => ({
 }));
 const fetchPluginSource = jest.fn<AnyFn>(async () => 'ok');
 jest.unstable_mockModule('../src/services/plugin-sources.js', () => ({ fetchPluginSource }));
-const draftAskAgentPatch = jest.fn<AnyFn>(async () => null);
-jest.unstable_mockModule('../src/services/remediation/ask-agent-patch.js', () => ({ draftAskAgentPatch }));
 const ensureSharedBaseRebuilt = jest.fn<AnyFn>(async () => D('9'));
 jest.unstable_mockModule('../src/services/remediation/base-pass.js', () => ({ ensureSharedBaseRebuilt }));
 
@@ -219,13 +217,11 @@ describe('sources, contract and the rest', () => {
     });
   });
 
-  it('discards through the shared image discard, names the reference, and delegates the agent and base pass', async () => {
+  it('discards through the shared image discard, names the reference, and delegates the base pass', async () => {
     const p = liveRemediationPorts();
     await p.discardImage(REF);
     expect(discardPluginImage).toHaveBeenCalledWith(expect.objectContaining({ repository: 'reg:5000/org-1/lint', digest: D('a'), context: { refusalCode: 'REMEDIATION_CANDIDATE' } }));
     expect(p.imageReference(REF)).toBe(`reg:5000/org-1/lint@${D('a')}`);
-    await p.askAgent({ remediationId: 'r', orgId: 'o', workdir: '/w', findings: [] });
-    expect(draftAskAgentPatch).toHaveBeenCalledWith({ remediationId: 'r', orgId: 'o', workdir: '/w', findings: [] });
     expect(await p.ensureSharedBase({ image: 'plugin-base:26.10' } as never, [])).toBe(D('9'));
   });
 });

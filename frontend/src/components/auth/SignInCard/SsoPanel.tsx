@@ -26,7 +26,7 @@ export function SsoPanel({ flow }: { flow: SignInFlow }) {
       </p>
       <Button type="submit" fullWidth disabled={ssoBusy} className="text-sm">
         {ssoBusy
-          ? <><LoadingSpinner size="sm" className="mr-2" /> Redirecting…</>
+          ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
           : <><LogIn className="w-4 h-4 mr-1.5" /> Continue with {ssoProviderName}</>}
       </Button>
       {/* Owners are exempt from their org's "SSO required" policy, but discovery

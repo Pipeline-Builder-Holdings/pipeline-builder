@@ -133,6 +133,11 @@ function reasonOf(body: Record<string, unknown>, key: 'reason' | 'note', require
   return parsed.data;
 }
 
+/** Another moderator (or a report's auto-hold, or the author) changed the review between the read and the write. */
+function decidedMeanwhile(): EcosystemError {
+  return new EcosystemError(ErrorCode.CONFLICT, 'The review changed meanwhile; reload it and decide again.');
+}
+
 async function viewOf(id: string): Promise<{ review: ModerationReviewView }> {
   const row = await reviews.byId(id);
   return { review: (await views([row!]))[0]! };
@@ -143,7 +148,7 @@ export async function holdReview(moderator: Caller, id: string, body: Record<str
   const reason = reasonOf(body, 'reason', true)!;
   const { review, listing, publisher } = await loadReview(id);
   if (review.status !== 'published') throw new EcosystemError(ErrorCode.CONFLICT, `The review is ${review.status}, not published.`);
-  await reviews.update(review.id, { status: 'held', holdReason: 'moderator', moderationReason: reason });
+  if (!await reviews.transition(review.id, 'published', { status: 'held', holdReason: 'moderator', moderationReason: reason })) throw decidedMeanwhile();
   ecosystemAudit({ action: 'plugin.review.hold', actor: actorId({ userId: moderator.userId }), affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, reason: 'moderator' } });
   await refreshListingRating(listing.id);
   return viewOf(review.id);
@@ -159,7 +164,8 @@ export async function releaseReview(moderator: Caller, id: string, body: Record<
   const { review, listing, publisher } = await loadReview(id);
   if (review.status === 'removed') throw new EcosystemError(ErrorCode.CONFLICT, 'A removed review can\'t be released.');
   const wasHeld = review.status === 'held';
-  const updated = (await reviews.update(review.id, { status: 'published', holdReason: null, moderationReason: null }))!;
+  const updated = await reviews.transition(review.id, review.status, { status: 'published', holdReason: null, moderationReason: null });
+  if (!updated) throw decidedMeanwhile();
   await reports.resolve(review.id);
   ecosystemAudit({ action: 'plugin.review.release', actor: actorId({ userId: moderator.userId }), affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, from: review.status, heldFor: review.holdReason, ...(note ? { note } : {}) } });
   if (wasHeld) {
@@ -174,7 +180,7 @@ export async function removeReview(moderator: Caller, id: string, body: Record<s
   const reason = reasonOf(body, 'reason', true)!;
   const { review, listing, publisher } = await loadReview(id);
   if (review.status === 'removed') throw new EcosystemError(ErrorCode.CONFLICT, 'The review is already removed.');
-  await reviews.update(review.id, { status: 'removed', holdReason: null, moderationReason: reason });
+  if (!await reviews.transition(review.id, review.status, { status: 'removed', holdReason: null, moderationReason: reason })) throw decidedMeanwhile();
   await reports.resolve(review.id);
   ecosystemAudit({ action: 'plugin.review.remove', actor: actorId({ userId: moderator.userId }), affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, from: review.status } });
   await refreshListingRating(listing.id);

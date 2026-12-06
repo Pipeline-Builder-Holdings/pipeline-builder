@@ -15,14 +15,14 @@ import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { MailCheck } from 'lucide-react';
 import { PublicLayout } from '@/components/public-directory/PublicLayout';
-import { Badge } from '@/components/ui/Badge';
+import { SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { ApiError } from '@/lib/api/errors';
 import { verifySubmission } from '@/lib/api/domains/plugin-submissions';
 import {
-  SUBMISSION_STATUS_COLORS, SUBMISSION_STATUS_LABELS, SUBMISSION_STATUS_NEXT, submissionStatusPath, tokenFromQuery,
+  SUBMISSION_STATUS, SUBMISSION_STATUS_NEXT, submissionStatusPath, tokenFromQuery,
 } from '@/lib/plugin-submissions/status';
 import type { SubmissionVerified } from '@/types/plugin-submissions';
 import { Card } from '@/components/ui/Card';
@@ -94,7 +94,7 @@ export default function VerifySubmissionPage() {
           <Card className="space-y-3 p-6" data-testid="verify-result" role="status">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-lg font-semibold text-fg">Submission confirmed</h2>
-              <Badge color={SUBMISSION_STATUS_COLORS[result.status]}>{SUBMISSION_STATUS_LABELS[result.status]}</Badge>
+              <SpecBadge spec={SUBMISSION_STATUS[result.status]} />
             </div>
             <p className="text-sm text-fg-muted">{SUBMISSION_STATUS_NEXT[result.status]}</p>
             {statusPath && statusUrl ? (

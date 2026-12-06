@@ -316,11 +316,6 @@ export interface QuotaService {
   /** Check if quota is available (fail-open on error). */
   check(orgId: string, quotaType: QuotaType, authHeader: string, requestId?: string): Promise<QuotaCheckResult>;
   /**
-   * Increment quota usage. Returns a promise so callers can optionally handle
-   * errors. `attribution` defaults to the ambient request context.
-   */
-  increment(orgId: string, quotaType: QuotaType, authHeader: string, amount?: number, attribution?: QuotaUsageAttribution): Promise<void>;
-  /**
    * METERED increment of a pre-aggregated batch (the per-pod batcher's flush,
    * see `quota-increment-batcher.ts`): the sum of `groups` is applied with
    * PARTIAL admission — the counter moves by as much as fits under the cap and
@@ -385,7 +380,7 @@ export interface QuotaServiceConfig {
   host?: string;
   /** Quota service port (default: env QUOTA_SERVICE_PORT or 3000) */
   port?: number;
-  /** Request timeout in milliseconds (default: 5000) */
+  /** Request timeout in milliseconds (default: `QUOTA_SERVICE_TIMEOUT_MS`, 5000) */
   timeout?: number;
 }
 
@@ -452,15 +447,15 @@ function buildHeaders(orgId: string, authHeader?: string, requestId?: string): R
  * return res.status(429).json({ error: 'Quota exceeded' });
  * }
  *
- * // Increment quota after success
- * quotaService.increment(orgId, 'apiCalls', authHeader).catch(err => logger.warn('Quota increment failed', { error: err }));
+ * // Meter the request after success (buffered, flushed per pod)
+ * incrementQuota(quotaService, orgId, 'apiCalls', logger.warn);
  * ```
  */
 export function createQuotaService(config: QuotaServiceConfig = {}): QuotaService {
   const serviceConfig: ServiceConfig = {
     host: config.host ?? serviceEndpoint('quota').host,
     port: config.port ?? serviceEndpoint('quota').port,
-    timeout: config.timeout ?? 5000,
+    timeout: config.timeout ?? apiCoreConfig.quota.requestTimeoutMs,
   };
 
   const client = createSafeClient(serviceConfig);
@@ -506,31 +501,6 @@ export function createQuotaService(config: QuotaServiceConfig = {}): QuotaServic
       }
 
       return response.body.data.status;
-    },
-
-    async increment(orgId: string, quotaType: QuotaType, authHeader: string, amount: number = 1, attribution?: QuotaUsageAttribution): Promise<void> {
-      const path = `/quotas/${encodeURIComponent(orgId)}/increment`;
-      const attr = resolveAttribution(attribution);
-
-      const response = await client
-        .post(path, { quotaType, amount, ...(attr && { attribution: attr }) }, { headers: buildHeaders(orgId, authHeader, attr?.requestId), ...QUOTA_REQUEST_OPTIONS });
-
-      if (response?.statusCode === 429) {
-        // Over the limit: the quota service refused AND recorded the denial in
-        // its ledger. Not a failure of metering — the counter is exactly where
-        // it should be.
-        logger.debug('Quota increment refused (over limit)', { orgId, quotaType, amount });
-      } else if (!response || response.statusCode !== 200) {
-        logger.warn('Failed to increment quota', {
-          orgId, quotaType, amount, statusCode: response?.statusCode,
-        });
-        // A lost metering increment is a unit the org consumed and never paid
-        // for. Counted (labelled by the emitting `service`) so a sustained rate
-        // pages instead of silently under-billing — see QuotaIncrementFailures.
-        emitCounter('quota_increment_failures_total', { reason: response ? 'non-ok' : 'unreachable', quotaType });
-      } else {
-        logger.debug('Quota incremented', { orgId, quotaType, amount });
-      }
     },
 
     async incrementMetered(orgId: string, quotaType: QuotaType, authHeader: string, groups: MeteredIncrementGroup[]): Promise<{ counted: number; overshoot: number } | null> {

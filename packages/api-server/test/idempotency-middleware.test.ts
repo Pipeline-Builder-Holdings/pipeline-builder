@@ -22,6 +22,8 @@ const {
   setIdempotencyStore,
   createMemoryStore,
   isIdempotentReplay,
+  markRequestTimedOut,
+  extendIdempotencyReservation,
 } = await import('../src/api/idempotency-middleware.js');
 
 function mockReq(overrides: Record<string, unknown> = {}): any {
@@ -747,5 +749,81 @@ describe('idempotencyMiddleware — a throw after the hand-off', () => {
     await new Promise((r) => setImmediate(r));
     expect(next).toHaveBeenCalledTimes(1);
     expect(next).toHaveBeenCalledWith();
+  });
+});
+
+describe('idempotency across the server request timeout', () => {
+  beforeEach(() => {
+    setIdempotencyStore(createMemoryStore());
+  });
+
+  const reqFor = (key: string) => mockReq({
+    headers: { 'idempotency-key': key },
+    user: { organizationId: 'org-1', sub: 'user-a' },
+    body: { n: 1 },
+  });
+
+  /** A res whose json/end flip headersSent, as Express's do. */
+  function sendingRes(): any {
+    const res = mockRes();
+    res.locals = {};
+    res.json = jest.fn(() => {
+      if (res.headersSent) throw new Error('ERR_HTTP_HEADERS_SENT');
+      res.headersSent = true;
+      return res;
+    });
+    return res;
+  }
+
+  it('the 503 timeout answer does NOT release the key while the handler still runs, and its late result is replayed', async () => {
+    const res = sendingRes();
+    idempotencyMiddleware()(reqFor('timeout-key'), res, jest.fn());
+    await new Promise((r) => setImmediate(r));
+
+    // The server-wide deadline fires: the request is answered 503 …
+    markRequestTimedOut(res);
+    res.status(503).json({ success: false, message: 'Request timeout' });
+    res.emit('finish');
+    await new Promise((r) => setImmediate(r));
+
+    // … a retry meanwhile is refused, not run a second time …
+    const early = mockRes();
+    const earlyNext = jest.fn();
+    idempotencyMiddleware()(reqFor('timeout-key'), early, earlyNext);
+    await new Promise((r) => setImmediate(r));
+    expect(earlyNext).not.toHaveBeenCalled();
+    expect(early.status).toHaveBeenCalledWith(409);
+
+    // … the handler commits late (its own send fails: headers already went) …
+    res.status(201);
+    expect(() => res.json({ id: 'created-once' })).toThrow('ERR_HTTP_HEADERS_SENT');
+    await new Promise((r) => setImmediate(r));
+
+    // … and the retry replays that result.
+    const retry = mockRes();
+    const retryNext = jest.fn();
+    idempotencyMiddleware()(reqFor('timeout-key'), retry, retryNext);
+    await new Promise((r) => setImmediate(r));
+    expect(retryNext).not.toHaveBeenCalled();
+    expect(retry.headers['X-Idempotent-Replayed']).toBe('true');
+    expect(retry.json).toHaveBeenCalledWith({ id: 'created-once' });
+  });
+
+  it('a route that extends its deadline extends the pending reservation to match', async () => {
+    const calls: Array<{ op: string; ttl: number; pending?: boolean }> = [];
+    const inner = createMemoryStore();
+    const store = {
+      get: inner.get,
+      delete: inner.delete,
+      reserve: async (k: string, e: any, ttl: number) => { calls.push({ op: 'reserve', ttl }); return inner.reserve(k, e, ttl); },
+      set: async (k: string, e: any, ttl: number) => { calls.push({ op: 'set', ttl, pending: e.pending }); return inner.set(k, e, ttl); },
+    };
+    const res = sendingRes();
+    idempotencyMiddleware({ store })(reqFor('long-route'), res, jest.fn());
+    await new Promise((r) => setImmediate(r));
+
+    extendIdempotencyReservation(res, 135_000);
+    await new Promise((r) => setImmediate(r));
+    expect(calls).toEqual([{ op: 'reserve', ttl: 30 }, { op: 'set', ttl: 135, pending: true }]);
   });
 });

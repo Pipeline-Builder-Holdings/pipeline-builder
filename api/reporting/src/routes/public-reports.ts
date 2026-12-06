@@ -43,11 +43,12 @@
  */
 
 import { createHash } from 'node:crypto';
-import { ANONYMOUS_ACTOR_ID, audited, createLogger, emitCounter, ErrorCode, recordAudit, sendError, sendSuccess, validateBody } from '@pipeline-builder/api-core';
+import { ANONYMOUS_ACTOR_ID, audited, createLogger, emitCounter, ErrorCode, errorMessage, recordAudit, sendError, sendSuccess, validateBody } from '@pipeline-builder/api-core';
 import { rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
 import { renderReportHtml, reportFileName, stakeholderReportStore, type ResolvedShareLink } from '@pipeline-builder/pipeline-data';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { sendPdf, sendPdfRefusal } from '../helpers/report-helpers.js';
 import { reportIdentity } from '../services/report-identity.js';
 import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
@@ -87,7 +88,7 @@ export function isPreviewFetch(req: Request): boolean {
 }
 
 /** What a redacted share link shows in place of an error message. */
-export const REDACTED_ERROR_TEXT = 'Error (redacted)';
+const REDACTED_ERROR_TEXT = 'Error (redacted)';
 
 /**
  * Keys whose value is free-form ERROR TEXT, in every spelling a section answers.
@@ -102,7 +103,7 @@ export const REDACTED_ERROR_TEXT = 'Error (redacted)';
  * failure (`failure_pct`, `failures`, `lastFailureStage`) is untouched. Both camel and
  * snake case, because raw-SQL sections answer snake_case.
  */
-export const ERROR_TEXT_KEYS: ReadonlySet<string> = new Set([
+const ERROR_TEXT_KEYS: ReadonlySet<string> = new Set([
   'error', 'errorMessage', 'error_message', 'errorPattern', 'error_pattern',
   'errorText', 'error_text', 'errorDetail', 'error_detail',
   'failureMessage', 'failure_message', 'failureReason', 'failure_reason',
@@ -259,17 +260,17 @@ export function createPublicReportRoutes(): Router {
   const reads = rateLimitByOrg({
     name: 'public-report-read',
     keyBy: 'ip',
-    max: 60,
+    max: config.publicLinks.readsPerMin,
     windowMs: 60_000,
     message: 'Too many requests. Wait a minute and reload.',
   }) as RequestHandler;
   // A PDF costs a browser launch where a page view costs a row read, so it gets its own,
-  // much tighter bucket. Sharing the read limiter would turn one link into 60 Chromium
-  // launches a minute.
+  // much tighter bucket. Sharing the read limiter would turn one link into a Chromium
+  // launch per page read.
   const pdfReads = rateLimitByOrg({
     name: 'public-report-pdf',
     keyBy: 'ip',
-    max: 6,
+    max: config.publicLinks.pdfPerMin,
     windowMs: 60_000,
     message: 'Too many PDF downloads. Wait a minute and try again.',
   }) as RequestHandler;
@@ -305,8 +306,7 @@ export function createPublicReportRoutes(): Router {
 
     const preview = isPreviewFetch(req);
     if (!preview) {
-      // Best-effort: a counter write must never cost the reader their report.
-      await stakeholderReportStore.recordShareView(link).catch(() => undefined);
+      await countView(link);
       // LAUNCH METRIC: link views. Fleet-wide and BOT-EXCLUDED for the same reason the
       // per-link count is — a Slack unfurl is not somebody reading the report, and an
       // adoption number that counts unfurls says the feature is working when it is not.
@@ -384,7 +384,7 @@ export function createPublicReportRoutes(): Router {
     // has read the report, and a scanner fetching it has not.
     const preview = isPreviewFetch(req);
     if (!preview) {
-      await stakeholderReportStore.recordShareView(link).catch(() => undefined);
+      await countView(link);
       emitCounter('report_pdf_downloaded_total', { source: 'share_link' });
     }
     logger.info('Shared report PDF accessed', {
@@ -513,6 +513,17 @@ export function createPublicReportRoutes(): Router {
  */
 function recipientHash(email: string): string {
   return createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
+}
+
+/**
+ * Count one human view of a share link. Best-effort — a counter write must never
+ * cost the reader their report — but logged, because a counter that quietly stops
+ * counting tells the lead nobody read it.
+ */
+async function countView(link: ResolvedShareLink['link']): Promise<void> {
+  await stakeholderReportStore.recordShareView(link).catch((err: unknown) => {
+    logger.warn('Share-link view not counted', { linkId: link.id, orgId: link.orgId, error: errorMessage(err) });
+  });
 }
 
 function notFound(res: Response): void {

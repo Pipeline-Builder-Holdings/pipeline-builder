@@ -85,6 +85,11 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@p
   Config: { get: mockConfigGet, getAny: mockConfigGet },
 }));
 
+const mockObserve = jest.fn();
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
+  observe: mockObserve,
+}));
+
 const {
   attachSupplyChain,
   discardPluginImage,
@@ -122,6 +127,11 @@ describe('attachSupplyChain', () => {
     orgId: 'acme',
     dockerConfigDir: '/tmp/pb-dockercfg-x',
   };
+
+  it('meters the SBOM size WITHOUT a per-repository label (one histogram series per org x plugin x bucket otherwise)', async () => {
+    await attachSupplyChain(params);
+    expect(mockObserve).toHaveBeenCalledWith('plugin_sbom_bytes', {}, expect.any(Number));
+  });
 
   it('scans the pushed digest with syft, then asks image-registry to sign + attest it', async () => {
     await attachSupplyChain({ ...params, platform: 'linux/amd64' });

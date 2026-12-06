@@ -481,7 +481,7 @@ export interface UnassignActorOpts {
  *     Role whose permissions are all within their own (`RL_ASSIGN_EXCEEDS_CEILING`).
  * Pure — no reads.
  */
-export function assertActorMayUnassignRole(
+function assertActorMayUnassignRole(
   role: RolePermissionSource,
   opts: UnassignActorOpts,
 ): void {

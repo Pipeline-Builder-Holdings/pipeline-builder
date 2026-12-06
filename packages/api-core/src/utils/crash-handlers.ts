@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Logger } from 'winston';
+import { envStr } from './env.js';
 import { createLogger } from './logger.js';
 
 let installed = false;
@@ -23,7 +24,7 @@ let installed = false;
  * under NODE_ENV=test so it never competes with the test runner's own handlers.
  */
 export function installCrashHandlers(log: Logger = createLogger('process')): void {
-  if (installed || process.env.NODE_ENV === 'test') return;
+  if (installed || envStr('NODE_ENV', '') === 'test') return;
   installed = true;
 
   const fatal = (kind: string, error: Error, extra: Record<string, unknown> = {}): void => {

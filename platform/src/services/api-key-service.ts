@@ -31,6 +31,7 @@ import {
 import { Types } from 'mongoose';
 import { MFA_REQUIRED_FOR_ORG } from './auth-errors.js';
 import { PROFILE_PAT_LIMIT, PROFILE_USER_NOT_FOUND } from './user-errors.js';
+import { config } from '../config/index.js';
 import type { ClientInfo } from '../helpers/client-info.js';
 import { publishAccessKeyRevocation } from '../helpers/session-revocation.js';
 import { PersonalAccessToken, User, type PersonalAccessTokenData } from '../models/index.js';
@@ -40,11 +41,8 @@ import type { CredentialStatus } from '../constants/vocabulary.js';
 
 const logger = createLogger('api-key-service');
 
-/** Max active (non-revoked, non-expired) keys a single user may hold. */
-const MAX_ACTIVE_KEYS = 50;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** A key is flagged "expiring soon" in the UI within this window. */
-const EXPIRING_SOON_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** The key metadata the API returns — never the secret. */
 export interface AccessKeyView {
@@ -243,7 +241,7 @@ function toView(
     revoked: doc.revoked,
     status,
     neverUsed: !doc.lastUsedAt,
-    expiringSoon: status === 'active' && expiresAt.getTime() - now <= EXPIRING_SOON_MS,
+    expiringSoon: status === 'active' && expiresAt.getTime() - now <= config.auth.accessKeys.expiringSoonDays * DAY_MS,
   };
 }
 
@@ -281,7 +279,7 @@ class ApiKeyService {
     const activeCount = await PersonalAccessToken.countDocuments({
       userId: user._id, revoked: false, expiresAt: { $gt: new Date() },
     });
-    if (activeCount >= MAX_ACTIVE_KEYS) throw new Error(PROFILE_PAT_LIMIT);
+    if (activeCount >= config.auth.accessKeys.maxActivePerUser) throw new Error(PROFILE_PAT_LIMIT);
 
     const prefix: ApiKeyPrefix = input.prefix ?? 'pb_pat';
     const key = generateApiKey(prefix);
@@ -631,7 +629,7 @@ class ApiKeyService {
     const record = await this.resolveRotationRecord(rawKey);
     if (!record.ok) return record;
 
-    const { resolveServiceAccountExchange, MAX_ACTIVE_KEYS_PER_ACCOUNT, MAX_KEY_EXPIRES_IN_SECONDS } =
+    const { resolveServiceAccountExchange, MAX_KEY_EXPIRES_IN_SECONDS } =
       await import('./service-account-service.js');
     const resolved = await resolveServiceAccountExchange(
       String(record.doc.serviceAccountId), presentedIp, record.doc.ipAllowlist,
@@ -663,7 +661,7 @@ class ApiKeyService {
       const active = await PersonalAccessToken.find({
         serviceAccountId: new Types.ObjectId(accountId), revoked: false, expiresAt: { $gt: new Date() },
       }).sort({ createdAt: 1 }).lean();
-      if (active.length < MAX_ACTIVE_KEYS_PER_ACCOUNT) break;
+      if (active.length < config.organization.serviceAccountMaxActiveKeys) break;
       // Only a PREDECESSOR of the presented key may be retired — the same rule as
       // `revokeSiblingKey`, so a stale key can't clear out its newer siblings.
       const presentedAt = new Date(record.doc.createdAt).getTime();

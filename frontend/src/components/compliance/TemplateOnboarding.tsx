@@ -1,18 +1,20 @@
 'use client';
 
 import type { BadgeColor } from '@/components/ui/Badge';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { Sparkles, Check } from 'lucide-react';
 import api from '@/lib/api';
+import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import type { RuleTemplate } from '@/types/compliance';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
+import { TextEmptyState } from '@/components/ui/EmptyState';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { LoadingSpinner } from '@/components/ui/Loading';
+import { RetryError } from '@/components/ui/RetryError';
 import { formatError } from '@/lib/constants';
-
 
 const CATEGORY_COLORS: Record<string, BadgeColor> = {
   security: 'red',
@@ -31,24 +33,19 @@ interface TemplateOnboardingProps {
 }
 
 export default function TemplateOnboarding({ readOnly = false }: TemplateOnboardingProps) {
-  const [templates, setTemplates] = useState<RuleTemplate[]>([]);
+  // Opt-in by default: an org admin explicitly ticks what they want before
+  // Apply enrolls them — pre-selecting every template would make it easy to
+  // accept the entire system catalog with one click.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ created: number; skipped: Array<{ id: string; reason: string }> } | null>(null);
 
-  useEffect(() => {
-    api.getRuleTemplates().then(res => {
-      if (res.success && res.data) {
-        setTemplates(res.data.templates);
-        // Opt-in by default: org admin must explicitly tick what they want before
-        // Apply enrolls them — pre-selecting every template would make it easy
-        // to accept the entire system catalog with one click.
-      } else {
-        setError(res.message || 'Failed to load rule templates');
-      }
-    }).catch((err) => setError(formatError(err, 'Failed to load rule templates'))).finally(() => setLoading(false));
+  const read = useFetch(async (): Promise<RuleTemplate[]> => {
+    const res = await api.getRuleTemplates();
+    if (!res.success || !res.data) throw new Error(res.message || 'Failed to load rule templates');
+    return res.data.templates;
   }, []);
+  const templates = read.data ?? [];
 
   const toggleTemplate = (id: string) => {
     setSelectedIds(prev => {
@@ -79,8 +76,13 @@ export default function TemplateOnboarding({ readOnly = false }: TemplateOnboard
     await apply.run([...selectedIds]);
   };
 
-  if (loading) {
-    return <div className="flex items-center justify-center py-12"><LoadingSpinner label="Loading rule templates" /></div>;
+  if (!read.data) {
+    return read.error
+      ? <RetryError message={formatError(read.error, 'Failed to load rule templates')} onRetry={read.refetch} />
+      : <div className="flex items-center justify-center py-12"><LoadingSpinner label="Loading rule templates" /></div>;
+  }
+  if (templates.length === 0) {
+    return <TextEmptyState>No starter templates are available yet.</TextEmptyState>;
   }
 
   if (result) {

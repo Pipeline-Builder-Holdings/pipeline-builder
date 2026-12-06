@@ -25,7 +25,7 @@
  *     operational "the queue is not being worked" guard it has to be today,
  *     because a wall-clock quantile cannot express a business-day target at all
  *     (a priority case raised at 17:01 on a Friday is not late until Monday
- *     evening, about 79 wall-clock hours later).
+ *     evening, about 72 wall-clock hours later).
  *
  * ONE PLATFORM CALENDAR, not the tenant's. With per-tenant timezones the same
  * case raised at the same instant has a different deadline per customer, and the
@@ -35,29 +35,9 @@
  * customer, which is a cleaner upsell than silently running two dozen clocks.
  */
 
+import { SUPPORT_TARGET_MEASURES } from '../types/feature-flags.js';
 import { addDays, civilIn, instantOfCivil, isoDateOf, isUsableTimeZone, weekdayOf, type CivilDate } from '../utils/calendar.js';
 import { envInt, envStr } from '../utils/env.js';
-
-/** How a level's target is measured. */
-export type SupportTargetKind =
-  /** N working days, ending at the close of the Nth. */
-  | { kind: 'business-days'; days: number }
-  /** N hours of wall clock, with no calendar applied at all. */
-  | { kind: 'elapsed-hours'; hours: number };
-
-/**
- * The measure behind each level's published target.
- *
- * Premium is `elapsed-hours` on purpose, and that is the whole of its 24×7
- * claim: its clock does not stop for nights, weekends or holidays, so no
- * calendar is consulted. It is also why premium is the one level whose target
- * the wall-clock histogram can check directly.
- */
-export const SUPPORT_TARGET_MEASURES: Readonly<Record<string, SupportTargetKind>> = {
-  support_standard: { kind: 'business-days', days: 2 },
-  support_priority: { kind: 'business-days', days: 1 },
-  support_premium: { kind: 'elapsed-hours', hours: 8 },
-};
 
 /** The resolved business calendar. */
 export interface BusinessCalendar {
@@ -94,8 +74,9 @@ export function responseDueAt(
   level: string,
   cal: BusinessCalendar = businessCalendar(),
 ): Date | null {
+  // Own keys only: an inherited name (`constructor`) is not a level.
+  if (!Object.hasOwn(SUPPORT_TARGET_MEASURES, level)) return null;
   const measure = SUPPORT_TARGET_MEASURES[level];
-  if (!measure) return null;
   if (measure.kind === 'elapsed-hours') {
     return new Date(openedAt.getTime() + measure.hours * 3600_000);
   }

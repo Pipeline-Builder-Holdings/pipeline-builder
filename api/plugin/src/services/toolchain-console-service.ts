@@ -5,7 +5,7 @@
  * The Toolchain CONSOLE service: the system org's view of every managed
  * toolchain release across every org, and the operator actions on it.
  *
- * It wraps, never re-implements, the Phase 2-4 services:
+ * It wraps, never re-implements, the toolchain services:
  *  - the platform default moves ONLY through `setPlatformDefault` (the promotion guards);
  *    the default-preview reads the same guard evaluation without writing;
  *  - deprecate / yank / delete are `toolchain-release-service`'s;

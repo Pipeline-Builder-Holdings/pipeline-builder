@@ -221,9 +221,6 @@ export interface ObservabilityConfig {
  * at the construct boundary.
  */
 export interface AWSConfig {
-  readonly logging: {
-    readonly groupName: string;
-  };
   readonly codeBuild: {
     /** CodeBuild compute type name, e.g. `'SMALL'` (env: `CODEBUILD_COMPUTE_TYPE`). */
     readonly computeType: ComputeType;

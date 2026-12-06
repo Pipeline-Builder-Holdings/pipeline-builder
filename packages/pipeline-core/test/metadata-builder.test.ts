@@ -182,6 +182,13 @@ describe('roleConfigFromMetadata', () => {
   it('returns undefined with no role metadata', () => {
     expect(roleConfigFromMetadata({})).toBeUndefined();
   });
+
+  // The pipeline role is assumed by CodePipeline; a role trusting only
+  // codebuild.amazonaws.com (the removed `codeBuildDefault` type) failed
+  // CreatePipeline at deploy. It is not a role type at all any more.
+  it('does not build a codeBuildDefault role', () => {
+    expect(roleConfigFromMetadata({ [MetadataKeys.ROLE_TYPE]: 'codeBuildDefault', [MetadataKeys.ROLE_NAME]: 'Build' })).toBeUndefined();
+  });
 });
 
 describe('securityGroupConfigFromMetadata', () => {

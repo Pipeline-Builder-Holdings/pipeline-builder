@@ -1499,7 +1499,7 @@ describe('pipeline-generate burst limiter', () => {
 });
 
 // The AI-free analysis behind the Ask agent's propose_plugin_from_repo: no model
-// call, no aiCalls slot (it used to run a whole generation to keep `analysis`).
+// call, no aiCalls slot.
 describe('POST /analyze/from-url (analysis only)', () => {
   const handler = getHandler('post', '/analyze/from-url');
 

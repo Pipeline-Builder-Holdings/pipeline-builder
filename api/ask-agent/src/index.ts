@@ -10,7 +10,7 @@ import { getDocsIndex } from './services/docs-index.js';
 const logger = createLogger('ask-agent');
 const quotaService = createQuotaService();
 
-// The ask-agent service has no database — v1 conversation state is client-held and the
+// The ask-agent service has no database — conversation state is client-held and the
 // grounding corpus is read from the filesystem — so it needs no dependency health
 // check beyond the app's own liveness.
 const { app, sseManager } = createApp();

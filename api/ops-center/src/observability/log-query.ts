@@ -21,6 +21,7 @@
 import { looksSensitive } from '@pipeline-builder/api-core';
 import { config } from '../config/index.js';
 import { REQUEST_LIMITS } from '../config/request-limits.js';
+import { isValidOrgId } from '../utils/org-id.js';
 
 /** The tenant holding lines with no org: startup, workers, nginx/postgres. Sysadmin-only. */
 export const INFRA_TENANT = '_infra';
@@ -88,7 +89,7 @@ export function resolveTenants(
 ): string {
   if (!scope.isSuperAdmin) {
     const org = scope.orgId?.trim();
-    if (!org || !SAFE_VALUE.test(org)) {
+    if (!isValidOrgId(org)) {
       throw new LogQueryError('No organization on the caller; cannot scope a log query');
     }
     return org;
@@ -101,7 +102,7 @@ export function resolveTenants(
     );
   }
   for (const t of wanted) {
-    if (!SAFE_VALUE.test(t)) throw new LogQueryError(`Invalid organization id: ${t}`);
+    if (!isValidOrgId(t)) throw new LogQueryError(`Invalid organization id: ${t}`);
   }
   return [...new Set(wanted)].join('|');
 }

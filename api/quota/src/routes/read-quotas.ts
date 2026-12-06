@@ -23,9 +23,9 @@ import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { config } from '../config.js';
-import { atRiskPercent } from '../helpers/quota-helpers.js';
+import { atRiskPercent, isAtRisk } from '../helpers/quota-helpers.js';
 import { authorizeOrg } from '../middleware/authorize-org.js';
-import { QuotaNoticeSettings } from '../models/quota-notice.js';
+import { QUOTA_NOTICE_THRESHOLDS, QuotaNoticeSettings } from '../models/quota-notice.js';
 import { type AtRiskEntry, FIND_ALL_MAX_LIMIT, type QuotaService, quotaService as defaultQuotaService } from '../services/quota-service.js';
 
 interface AtRiskCacheEntry {
@@ -33,10 +33,16 @@ interface AtRiskCacheEntry {
   entries: AtRiskEntry[];
 }
 
-/** `?threshold=` for both at-risk reads: an integer percent clamped to 1–100, default 80. */
+/**
+ * The at-risk default: the FIRST threshold notice, so "at risk" on the
+ * operations dashboard means exactly what the account's own notice means.
+ */
+const DEFAULT_AT_RISK_THRESHOLD = QUOTA_NOTICE_THRESHOLDS[0];
+
+/** `?threshold=` for both at-risk reads: an integer percent clamped to 1–100, default {@link DEFAULT_AT_RISK_THRESHOLD}. */
 function parseThreshold(raw: unknown): number {
-  const n = parseInt(String(raw ?? '80'), 10);
-  return Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 80;
+  const n = parseInt(String(raw ?? DEFAULT_AT_RISK_THRESHOLD), 10);
+  return Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : DEFAULT_AT_RISK_THRESHOLD;
 }
 
 export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): Router {
@@ -187,7 +193,7 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
     }),
   );
 
-  // GET /quotas/at-risk — orgs at >=80% on any quota. `orgs:read`, as /all is.
+  // GET /quotas/at-risk — orgs at or past the first notice threshold (80%) on any quota. `orgs:read`, as /all is.
   // Powers the operations dashboard "orgs about to hit limits" panel and
   // is suitable for an alerting cron (call this hourly, page if response
   // non-empty for tier=Pro/Team/Enterprise).
@@ -199,7 +205,7 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
   // the dashboard can hammer it without re-scanning every call.
   //
   // Query params:
-  //   - threshold (number, default 80): percent threshold (1-100) above which
+  //   - threshold (number, default QUOTA_NOTICE_THRESHOLDS[0]): percent threshold (1-100) above which
   //     an org is considered at-risk. Use threshold=100 to find already-
   //     exhausted orgs.
 
@@ -263,7 +269,7 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
   // as a quota type.
   //
   // Query params:
-  //   - threshold (number, default 80): percent threshold (1-100) at/above
+  //   - threshold (number, default QUOTA_NOTICE_THRESHOLDS[0]): percent threshold (1-100) at/above
   //     which a dimension is considered at-risk (100 finds exhausted dims).
 
   router.get(
@@ -291,7 +297,7 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
         const status = summary.quotas[type];
         if (!status || status.unlimited) continue;
         const percent = atRiskPercent(status);
-        if (percent >= threshold) {
+        if (isAtRisk(status, threshold)) {
           entries.push({
             orgId: summary.orgId,
             name: summary.name,

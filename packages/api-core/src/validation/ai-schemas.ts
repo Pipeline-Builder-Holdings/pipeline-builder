@@ -8,6 +8,7 @@ import { apiCoreConfig } from '../config.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
 import { AWS_REGION_PATTERN } from '../types/pipeline-runners.js';
 import { CONNECTION_ARN_MESSAGE, GIT_URL_CREDENTIALS_MESSAGE, gitBranchProblem, gitUrlCredentialProblem, isConnectionArn, subdirectoryProblem } from '../types/pipeline-source.js';
+import { PLUGIN_COMPUTE_TYPES, STEP_PLUGIN_TYPES } from '../types/plugin-catalog.js';
 
 const MAX_PROMPT_LENGTH = apiCoreConfig.limits.maxPromptLength;
 
@@ -80,10 +81,10 @@ export const PluginDeployGeneratedSchema = z.object({
     .regex(PLUGIN_VERSION_PATTERN, 'Version must be semver (e.g. "1.0.0")'),
 
   /** Plugin execution type. */
-  pluginType: z.enum(['CodeBuildStep', 'ShellStep', 'ManualApprovalStep']).default('CodeBuildStep'),
+  pluginType: z.enum(STEP_PLUGIN_TYPES).default('CodeBuildStep'),
 
   /** AWS CodeBuild compute size. */
-  computeType: z.enum(['SMALL', 'MEDIUM', 'LARGE', 'X2_LARGE']).default('MEDIUM'),
+  computeType: z.enum(PLUGIN_COMPUTE_TYPES).default('MEDIUM'),
 
   /** Keywords for categorization. */
   keywords: z.array(z.string()).optional().default([]),

@@ -302,6 +302,23 @@ export function parseReportInterval(query: Record<string, unknown>): ReportInter
 }
 
 /**
+ * An ISO 8601 date or date-time: `YYYY-MM-DD`, optionally `T`/space + `hh:mm`,
+ * seconds, fraction and a `Z` / `±hh:mm` zone. `Date.parse` alone also takes
+ * `"1"`, `"foo 1"` and `"March 3 2026"`, which Postgres then rejects.
+ */
+const ISO_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+/** Epoch ms of an ISO 8601 timestamp on a real calendar day, else `NaN`. */
+function parseIsoTimestamp(value: string): number {
+  const m = ISO_TIMESTAMP.exec(value);
+  if (!m) return Number.NaN;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  // Date.parse rolls `2026-02-30` over to March; refuse a day the month lacks.
+  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return Number.NaN;
+  return Date.parse(value);
+}
+
+/**
  * Parse a `?from=&to=` date range with defaults of "30 days ago → now".
  * Rejects non-string inputs (Express's parser can produce string[] for
  * repeated keys), invalid ISO timestamps, and inverted ranges.
@@ -333,8 +350,8 @@ export function parseDateRange(
   const fromStr = rawFrom ?? new Date(now - defaultDaysBack * 24 * 60 * 60 * 1000).toISOString();
   const toStr = rawTo ?? new Date(now).toISOString();
 
-  const fromMs = Date.parse(fromStr);
-  const toMs = Date.parse(toStr);
+  const fromMs = parseIsoTimestamp(fromStr);
+  const toMs = parseIsoTimestamp(toStr);
   if (!Number.isFinite(fromMs)) return { error: '"from" is not a valid ISO timestamp' };
   if (!Number.isFinite(toMs)) return { error: '"to" is not a valid ISO timestamp' };
   if (fromMs > toMs) return { error: '"from" must be earlier than "to"' };

@@ -17,6 +17,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import { seatsMock } from './helpers/seats-mock.js';
 
+const mockUserFindOneAndUpdate = jest.fn((..._a: unknown[]) => ({ lean: async () => ({ claimsVersion: 2 }) }));
 const mockUserFindById = jest.fn<(...a: unknown[]) => unknown>();
 const mockSave = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => undefined);
 const mockPublishUser = jest.fn<(...a: unknown[]) => Promise<void>>(async () => undefined);
@@ -76,7 +77,10 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   // Linking stubs: user-profile/auth SUTs import these from the models barrel.
   PersonalAccessToken: {},
   UserPreferences: {},
-  User: { findById: (...a: unknown[]) => mockUserFindById(...a) },
+  User: {
+    findById: (...a: unknown[]) => mockUserFindById(...a),
+    findOneAndUpdate: (...a: unknown[]) => mockUserFindOneAndUpdate(...a),
+  },
   Organization: {},
   UserOrganization: {},
   Role: {},
@@ -123,6 +127,12 @@ describe('UserAdminService.updateFeatures → session invalidation', () => {
     expect(user.claimsVersion).toBe(2);
     expect(user.tokenVersion).toBe(3);
     expect(mockSave).toHaveBeenCalledTimes(1);
+    // The bump is a query-level `$inc` AFTER the save, never a read-plus-one
+    // the save writes back over a concurrent bump.
+    expect(mockUserFindOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'user1' }, { $inc: { claimsVersion: 1 } }, expect.anything(),
+    );
+    expect(mockSave.mock.invocationCallOrder[0]).toBeLessThan(mockUserFindOneAndUpdate.mock.invocationCallOrder[0]);
     // ...and the new version was published to the stateless services.
     expect(mockPublishUser).toHaveBeenCalledTimes(1);
     expect(mockPublishUser).toHaveBeenCalledWith('user1');

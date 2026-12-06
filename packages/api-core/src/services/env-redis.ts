@@ -24,11 +24,9 @@ const logger = createLogger('env-redis');
  * Neither set → Redis is off, and each caller degrades to its documented
  * no-Redis behavior.
  *
- * `REDIS_HOST` / `REDIS_PORT` are not read. `REDIS_HOST` is refused outright so a
- * stale config fails at startup instead of silently running without Redis.
- * `REDIS_PORT` can't be refused: Kubernetes injects `REDIS_PORT=tcp://<ip>:6379`
- * into every pod in a namespace with a Service named `redis`, which is exactly
- * why a host/port pair was unsafe to parse.
+ * There is no host/port form: Kubernetes injects `REDIS_PORT=tcp://<ip>:6379`
+ * into every pod in a namespace with a Service named `redis`, so a `REDIS_PORT`
+ * read would pick up that value. `REDIS_PORT` is ignored.
  *
  * Misconfiguration throws {@link RedisConfigError}. Writers and readers of the
  * same keys (revocation, step-up, leader locks) must resolve Redis identically;
@@ -83,12 +81,6 @@ export function parseSentinels(raw: string | undefined): Array<{ host: string; p
  * configured. Throws {@link RedisConfigError} for an unusable configuration.
  */
 export function resolveRedisConnection(env: NodeJS.ProcessEnv = process.env): RedisConnection | null {
-  if (env.REDIS_HOST) {
-    throw new RedisConfigError(
-      'REDIS_HOST is not supported. Set REDIS_URL=redis://<host>:<port> (or REDIS_SENTINELS for HA) and remove REDIS_HOST/REDIS_PORT.',
-    );
-  }
-
   const sentinels = parseSentinels(env.REDIS_SENTINELS);
   const url = env.REDIS_URL?.trim();
   const password = env.REDIS_PASSWORD || undefined;

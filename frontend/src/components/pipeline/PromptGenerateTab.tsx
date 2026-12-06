@@ -210,7 +210,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
             >
               {generating ? (
                 <>
-                  <LoadingSpinner size="sm" className="mr-2" />
+                  <LoadingSpinner size="sm" className="mr-2" label={null} />
                   Generating...
                 </>
               ) : (

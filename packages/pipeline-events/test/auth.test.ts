@@ -188,3 +188,21 @@ describe('invalidateCredential', () => {
     delete process.env.PLATFORM_SECRET_NAME;
   });
 });
+
+describe('concurrent callers on a cold container', () => {
+  it('share ONE exchange instead of each trading the key (platform rate-limits the exchange per key)', async () => {
+    const spy = exchangeReturns({ data: { accessToken: 'shared', expiresIn: 300 } });
+    const tokens = await Promise.all(Array.from({ length: 10 }, () => getAuthToken()));
+    expect(tokens).toEqual(Array(10).fill('shared'));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the next call retry after a shared exchange failed', async () => {
+    exchangeReturns({}, { ok: false, status: 503 });
+    const results = await Promise.allSettled([getAuthToken(), getAuthToken()]);
+    expect(results.every((r) => r.status === 'rejected')).toBe(true);
+    const spy = exchangeReturns({ data: { accessToken: 'second', expiresIn: 300 } });
+    await expect(getAuthToken()).resolves.toBe('second');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});

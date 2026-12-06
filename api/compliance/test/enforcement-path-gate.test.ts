@@ -20,8 +20,8 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { type AnyFn, drizzleMock, stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
-const findPublishedByIdMock = jest.fn<(id: string) => Promise<unknown>>(async () => null);
-const findManyByIdsMock = jest.fn<(ids: string[]) => Promise<unknown[]>>(async () => []);
+const findPublishedByIdMock = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => null);
+const findManyByIdsMock = jest.fn<(...a: unknown[]) => Promise<unknown[]>>(async () => []);
 const cloneRuleMock = jest.fn(async () => ({ id: 'clone-1' }));
 const findOrgEntitiesMock = jest.fn(async () => []);
 const setActiveMock = jest.fn(async (..._args: unknown[]) => ({ id: 'sub-1', isActive: true }));
@@ -73,14 +73,15 @@ jest.unstable_mockModule('drizzle-orm', () => drizzleMock({
   and: jest.fn<AnyFn>(), eq: jest.fn<AnyFn>(), isNull: jest.fn<AnyFn>(), inArray: jest.fn<AnyFn>(), sql: jest.fn<AnyFn>(),
 }));
 
+const evaluateRulesMock = jest.fn<AnyFn>(() => ({ blocked: false, violations: [], warnings: [] }));
 jest.unstable_mockModule('../src/engine/rule-engine.js', () => ({
-  evaluateRules: jest.fn(() => ({ blocked: false, violations: [], warnings: [] })),
+  evaluateRules: (...a: unknown[]) => evaluateRulesMock(...a),
 }));
 
 jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({
   complianceRuleService: {
-    findPublishedById: (...a: unknown[]) => findPublishedByIdMock(...(a as [string])),
-    findManyByIds: (...a: unknown[]) => findManyByIdsMock(...(a as [string[]])),
+    findPublishedById: (...a: unknown[]) => findPublishedByIdMock(...a),
+    findManyByIds: (...a: unknown[]) => findManyByIdsMock(...a),
     cloneRule: (...a: unknown[]) => cloneRuleMock(...(a as [])),
     findOrgEntitiesForTarget: (...a: unknown[]) => findOrgEntitiesMock(...(a as [])),
   },
@@ -197,7 +198,7 @@ describe('POST /bulk activate — entitlement gate', () => {
     ]);
     const { status } = await bulk({ sub: 'u-1', features: ['compliance_standard', 'compliance_advanced'] });
     expect(status).toHaveBeenCalledWith(200);
-    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', IDS, true, 'u-1');
+    expect(bulkSetActiveMock).toHaveBeenCalledWith('org-a', IDS, true);
   });
 
   it('does not gate bulk DEACTIVATE', async () => {
@@ -288,9 +289,65 @@ describe('POST /preview sampleAttributes dry run — entitlement gate', () => {
     expect(status).toHaveBeenCalledWith(200);
   });
 
+  it('400s sampleAttributes nested deeper than validate allows (same bound as /validate)', async () => {
+    findPublishedByIdMock.mockResolvedValue({ id: RULE_ID, target: 'plugin', tags: [] });
+    let deep: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i < 50; i++) deep = { n: deep };
+    const { status } = await dryRun({ sub: 'u-1', features: [] }, { ruleId: RULE_ID, sampleAttributes: deep });
+    expect(status).toHaveBeenCalledWith(400);
+    expect(evaluateRulesMock).not.toHaveBeenCalled();
+  });
+
+  it('evaluates the way enforcement does: a pipeline vuln-fact rule is a warning, not a block', async () => {
+    findPublishedByIdMock.mockResolvedValue({ id: RULE_ID, target: 'pipeline', tags: [], severity: 'error', field: 'stepFacts.kevSteps', operator: 'eq', value: 0 });
+    const { status } = await dryRun({ sub: 'u-1', features: [] }, { ruleId: RULE_ID, sampleAttributes: { project: 'p' } });
+    expect(status).toHaveBeenCalledWith(200);
+    const rules = evaluateRulesMock.mock.calls[0]![0] as Array<{ severity: string }>;
+    expect(rules[0]!.severity).toBe('warning');
+  });
+
   it('leaves the plain rule read (no sampleAttributes) open — the catalog already lists it', async () => {
     findPublishedByIdMock.mockResolvedValue({ id: RULE_ID, target: 'plugin', tags: ['set:standard'] });
     const { status } = await dryRun({ sub: 'u-1', features: [] }, { ruleId: RULE_ID });
     expect(status).toHaveBeenCalledWith(200);
+  });
+});
+
+/**
+ * A sysadmin can switch a published curated rule off. The gate's rule lookup
+ * must still see it: a lookup that hides inactive rules answers "no set tag",
+ * lets any org subscribe + activate it ungated, and the org then enforces paid
+ * content the moment the rule is switched back on.
+ */
+describe('an INACTIVE published set:* rule stays gated', () => {
+  const INACTIVE = { id: RULE_ID, tags: ['set:advanced'], isActive: false };
+  const user = { sub: 'u-1', features: [] };
+
+  beforeEach(() => {
+    // Model the DB: the inactive rule is only visible when the lookup asks for inactive rows.
+    findPublishedByIdMock.mockImplementation(async (...a: unknown[]) =>
+      ((a[1] as { includeInactive?: boolean } | undefined)?.includeInactive ? INACTIVE : null));
+    findManyByIdsMock.mockImplementation(async (...a: unknown[]) =>
+      ((a[1] as { includeInactive?: boolean } | undefined)?.includeInactive ? [INACTIVE] : []));
+  });
+
+  async function call(method: 'patch' | 'post', path: string, extra: Record<string, unknown>) {
+    const { res, status } = makeRes();
+    await handlerFor(method, path)({ __orgId: 'org-a', method: method.toUpperCase(), originalUrl: '/compliance/subscriptions', user, ...extra } as any, res);
+    return status;
+  }
+
+  it('POST / (subscribe) 403s', async () => {
+    expect(await call('post', '/', { body: { ruleId: RULE_ID } })).toHaveBeenCalledWith(403);
+  });
+
+  it('PATCH /:ruleId activate 403s', async () => {
+    expect(await call('patch', '/:ruleId', { params: { ruleId: RULE_ID }, body: { isActive: true } })).toHaveBeenCalledWith(403);
+    expect(setActiveMock).not.toHaveBeenCalled();
+  });
+
+  it('POST /bulk activate 403s', async () => {
+    expect(await call('post', '/bulk', { body: { ruleIds: [RULE_ID], isActive: true } })).toHaveBeenCalledWith(403);
+    expect(bulkSetActiveMock).not.toHaveBeenCalled();
   });
 });

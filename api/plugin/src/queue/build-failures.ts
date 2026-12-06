@@ -41,13 +41,23 @@ export function summarizeBuildFailure(error: Error, isTimeout: boolean): { messa
 }
 
 /**
+ * Whether BullMQ treats `error` as unrecoverable. It checks the class OR the
+ * name (`err.name == 'UnrecoverableError'`), and the name form is used on
+ * purpose (helpers/plugin-name-lock.ts keeps its error an AppError so a route
+ * still answers 409), so the check here must match both.
+ */
+function isUnrecoverable(error: Error): boolean {
+  return error instanceof UnrecoverableError || error?.name === 'UnrecoverableError';
+}
+
+/**
  * Whether this failure ends the job's run in its queue. Normally that is the
  * last configured attempt, but BullMQ fails an {@link UnrecoverableError}
  * immediately regardless of the attempts left — treating that as non-final
  * would skip the terminal release/cleanup and leak the org's quota slot.
  */
 export function isFinalAttempt(job: Pick<Job, 'attemptsMade' | 'opts'>, error: Error): boolean {
-  return error instanceof UnrecoverableError || job.attemptsMade >= (job.opts.attempts ?? 1);
+  return isUnrecoverable(error) || job.attemptsMade >= (job.opts.attempts ?? 1);
 }
 
 export function classifyFailure(error: Error): FailureCategory {
@@ -56,7 +66,7 @@ export function classifyFailure(error: Error): FailureCategory {
 
   // BullMQ never retries an UnrecoverableError (e.g. a vanished build context),
   // so it can only ever be terminal.
-  if (error instanceof UnrecoverableError) return 'permanent';
+  if (isUnrecoverable(error)) return 'permanent';
 
   // A typed client refusal (e.g. deployVersion's 403/409 overwrite gate) will
   // refuse identically on every retry — don't burn the rebuild budget on it.

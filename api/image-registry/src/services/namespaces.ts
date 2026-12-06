@@ -21,9 +21,9 @@ import { REGISTRY_ORG_ID_RE, REGISTRY_ORG_ID_SOURCE, REGISTRY_TAG_RE, SYSTEM_ORG
 export const ORG_PREFIX = 'org-';
 export const PUBLIC_PREFIX = 'public/';
 export const QUARANTINE_PREFIX = 'quarantine/';
-export const REGISTRY_META_PREFIX = 'registry-meta/';
-export const SYSTEM_PREFIX = 'system/';
-export const LIBRARY_PREFIX = 'library/';
+const REGISTRY_META_PREFIX = 'registry-meta/';
+const SYSTEM_PREFIX = 'system/';
+const LIBRARY_PREFIX = 'library/';
 
 /** In the `public/*` namespace (by prefix; see {@link isPublicRepository} for the full shape). */
 export const inPublicNamespace = (repo: string): boolean => repo.startsWith(PUBLIC_PREFIX);

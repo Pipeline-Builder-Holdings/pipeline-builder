@@ -221,8 +221,17 @@ export function createCampaignRoutes(): Router {
     const ops: Record<string, unknown> = {};
     if (Object.keys(update).length > 0) ops.$set = update;
     if (Object.keys(cleared).length > 0) ops.$unset = cleared;
-    const campaign = await Campaign.findByIdAndUpdate(id, ops, { new: true });
-    if (!campaign) return sendError(res, 404, 'Campaign not found', ErrorCode.NOT_FOUND);
+    // The budget commitment rides the WRITE too: a redemption landing between
+    // the check above and this write would otherwise leave the budget below spend.
+    const campaign = await Campaign.findOneAndUpdate(
+      { _id: id, ...(typeof body.budgetCents === 'number' ? { spentCents: { $lte: body.budgetCents } } : {}) },
+      ops,
+      { new: true },
+    );
+    if (!campaign) {
+      if (!(await Campaign.findById(id))) return sendError(res, 404, 'Campaign not found', ErrorCode.NOT_FOUND);
+      return sendError(res, 409, 'The campaign changed while it was being edited (a redemption landed) — reload and try again', ErrorCode.CONFLICT);
+    }
 
     recordAudit({
       action: 'billing.campaign.update',

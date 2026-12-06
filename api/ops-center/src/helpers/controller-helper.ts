@@ -15,8 +15,8 @@ const logger = createLogger('ops-center');
 
 /**
  * Wrap a controller handler with unified error handling: a thrown error is
- * mapped through `errorMap` (or answered 500) by `handleControllerError`, so
- * handlers need no try/catch of their own.
+ * answered by `handleControllerError` (a malformed typed value → 400, anything
+ * else → a logged 500), so handlers need no try/catch of their own.
  *
  * @example
  * ```typescript
@@ -26,19 +26,12 @@ const logger = createLogger('ops-center');
 export function withController(
   label: string,
   handler: (req: Request, res: Response) => Promise<void>,
-  errorMap?: ErrorMap,
 ): (req: Request, res: Response) => Promise<void> {
   return async (req: Request, res: Response) => {
     try {
       await handler(req, res);
     } catch (err) {
-      if (!res.headersSent) {
-        // A thrown refusal the map answers 403 is an authorization denial like
-        // any gate's — record it on the same trail, named by its error code.
-        const code = err instanceof Error ? err.message : undefined;
-        if (code && errorMap?.[code]?.status === 403) recordAuthzDenial(req, code);
-        handleControllerError(res, err, `[${label}] Error`, errorMap);
-      }
+      if (!res.headersSent) handleControllerError(res, err, `[${label}] Error`);
     }
   };
 }
@@ -160,40 +153,12 @@ export function getAdminContext(req: Request): AdminContext {
 }
 
 /**
- * Thrown-error message → HTTP response. `code` is optional and only needed when
- * a CLIENT must branch on the refusal (e.g. `MFA_REQUIRED`, which sends the
- * person to enrolment rather than to a sign-out); most refusals are read by a
- * human and need only the message.
+ * Unified controller error handler: a malformed typed value is the caller's
+ * 400; anything else is a logged 500. Controllers answer their own refusals
+ * inline (sendError / forbid), so nothing else reaches here as a 4xx.
  */
-export type ErrorMap = Record<string, { status: number; message: string; code?: string }>;
-
-/**
- * Unified controller error handler.
- * Checks the error map, ServiceError, then falls back to 500.
- */
-export function handleControllerError(
-  res: Response,
-  err: unknown,
-  fallbackMessage: string,
-  errorMap?: ErrorMap,
-): void {
-  const errObj = (err && typeof err === 'object') ? err as Record<string, unknown> : null;
-
-  // 1. A mapped domain refusal. It is an answer, not a failure: a 4xx is the
-  // caller's problem (debug), a mapped 5xx is still worth a warning.
-  if (errorMap && errObj?.message && typeof errObj.message === 'string' && errorMap[errObj.message]) {
-    const mapped = errorMap[errObj.message];
-    if (mapped.status >= 500) logger.warn(fallbackMessage, { code: errObj.message, status: mapped.status });
-    else logger.debug(fallbackMessage, { code: errObj.message, status: mapped.status });
-    return sendError(res, mapped.status, mapped.message, mapped.code);
-  }
-
-  // 2. Check ServiceError (from plugin/pipeline service clients)
-  if (errObj && typeof errObj.statusCode === 'number' && typeof errObj.name === 'string' && errObj.name.includes('ServiceError')) {
-    return sendError(res, errObj.statusCode, errObj.message as string, errObj.code as string);
-  }
-
-  // 3. Database failures. Same two rules as api-server's `withRoute`:
+export function handleControllerError(res: Response, err: unknown, fallbackMessage: string): void {
+  // Database failures. Same two rules as api-server's `withRoute`:
   // 22P02 (a caller-supplied value Postgres could not cast — a malformed uuid
   // path param) is the client's input, so 400; and the error object is never
   // logged as-is, because a DrizzleQueryError's message carries the SQL and
@@ -204,7 +169,7 @@ export function handleControllerError(
     return sendError(res, 400, 'Invalid identifier or value format', ErrorCode.VALIDATION_ERROR);
   }
 
-  // 4. Fallback
+  // Fallback
   logger.error(fallbackMessage, { error: safeErrorForLog(err), ...(Object.keys(db).length ? { db } : {}) });
   sendError(res, 500, fallbackMessage);
 }

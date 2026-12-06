@@ -1,9 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, COMPLIANCE_CONTENT_SETS, createLogger, ForbiddenError, isSystemOrgId, ValidationError, logFields } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, COMPLIANCE_CONTENT_SETS, createLogger, ForbiddenError, isSystemOrgId, NotFoundError, ValidationError, logFields } from '@pipeline-builder/api-core';
 import { schema, withTenantTx, drizzleCount, runWithTenantContext } from '@pipeline-builder/pipeline-data';
-import type { RuleScope } from '@pipeline-builder/pipeline-data';
+import type { CrudTx, RuleScope } from '@pipeline-builder/pipeline-data';
 import { eq, and, isNull, inArray, ne, sql } from 'drizzle-orm';
 import { complianceRuleService } from './compliance-rule-service.js';
 import { entitlementWatermarkStore } from './entitlement-watermark-store.js';
@@ -11,12 +11,9 @@ import { hasSetTag, setNamesFromTags, setTagFor } from '../helpers/content-set-t
 
 const logger = createLogger('subscription-service');
 
-/** A transaction handle from `withTenantTx` (the entitlement reconcile runs its
- *  primitives on ONE such tx so check + apply + record commit together). */
-export type SubscriptionTx = Parameters<Parameters<typeof withTenantTx>[0]>[0];
-
-/** Run `fn` on `tx` when given, else in a fresh tenant transaction. */
-function onTx<T>(tx: SubscriptionTx | undefined, fn: (t: SubscriptionTx) => Promise<T>): Promise<T> {
+/** Run `fn` on `tx` when given (the entitlement reconcile runs its primitives on
+ *  ONE tx so check + apply + record commit together), else in a fresh tenant transaction. */
+function onTx<T>(tx: CrudTx | undefined, fn: (t: CrudTx) => Promise<T>): Promise<T> {
   return tx ? fn(tx) : withTenantTx(fn);
 }
 
@@ -25,14 +22,14 @@ function onTx<T>(tx: SubscriptionTx | undefined, fn: (t: SubscriptionTx) => Prom
  * answers each with its own status + message and a reworded message can never
  * degrade a 4xx into a 500.
  */
-export class SubscriptionRuleNotFoundError extends ValidationError {
+export class SubscriptionRuleNotFoundError extends NotFoundError {
   constructor() {
     super('Rule not found');
     this.name = 'SubscriptionRuleNotFoundError';
   }
 }
 
-export class SubscriptionNotFoundError extends ValidationError {
+export class SubscriptionNotFoundError extends NotFoundError {
   constructor() {
     super('Subscription not found');
     this.name = 'SubscriptionNotFoundError';
@@ -223,7 +220,7 @@ export class ComplianceRuleSubscriptionService {
     });
   }
 
-  /** List all orgs subscribed to a specific rule (system org admin view). */
+  /** Every org subscribed to a rule: the published-rule delete notice and cache invalidation fan out to them. */
   async findSubscribers(ruleId: string): Promise<ComplianceRuleSubscription[]> {
     return withTenantTx(async (tx) => tx
       .select()
@@ -293,7 +290,7 @@ export class ComplianceRuleSubscriptionService {
    * callers auditing per-rule posture changes (see routes/subscriptions.ts) must
    * iterate the returned ids so events are emitted only for rules that changed.
    */
-  async bulkSetActive(orgId: string, ruleIds: string[], isActive: boolean, _userId: string, inTx?: SubscriptionTx): Promise<string[]> {
+  async bulkSetActive(orgId: string, ruleIds: string[], isActive: boolean, inTx?: CrudTx): Promise<string[]> {
     if (isSystemOrgId(orgId)) {
       throw new SystemOrgSubscriptionError();
     }
@@ -369,6 +366,10 @@ export class ComplianceRuleSubscriptionService {
 
   /** Unpin a subscription (use latest rule version). */
   async unpinVersion(orgId: string, ruleId: string): Promise<ComplianceRuleSubscription> {
+    if (isSystemOrgId(orgId)) {
+      throw new SystemOrgSubscriptionError();
+    }
+
     const [updated] = await withTenantTx(async (tx) => tx
       .update(schema.complianceRuleSubscription)
       .set({ pinnedVersion: null })
@@ -385,7 +386,7 @@ export class ComplianceRuleSubscriptionService {
   }
 
   /** Get enforced (active) subscription rule IDs for an org. */
-  async getSubscribedRuleIds(orgId: string, inTx?: SubscriptionTx): Promise<string[]> {
+  async getSubscribedRuleIds(orgId: string, inTx?: CrudTx): Promise<string[]> {
     const subs = await onTx(inTx, async (tx) => tx
       .select({ ruleId: schema.complianceRuleSubscription.ruleId })
       .from(schema.complianceRuleSubscription)
@@ -438,7 +439,7 @@ export class ComplianceRuleSubscriptionService {
    * prior manual unsubscribe is resurrected (unsubscribedAt cleared) exactly as
    * `subscribe` would, and the rules cache is invalidated once for the batch.
    */
-  async bulkSubscribeActive(orgId: string, ruleIds: string[], userId: string, inTx?: SubscriptionTx): Promise<void> {
+  async bulkSubscribeActive(orgId: string, ruleIds: string[], userId: string, inTx?: CrudTx): Promise<void> {
     if (isSystemOrgId(orgId)) throw new SystemOrgSubscriptionError();
     if (ruleIds.length === 0) return;
 
@@ -470,8 +471,8 @@ export class ComplianceRuleSubscriptionService {
    * Runs under sysadmin scope because published rules do not share the caller's
    * orgId (same pattern as `findPublishedById` / `listPublishedCatalog`).
    */
-  async findPublishedRuleIdsBySetTag(setTag: string, inTx?: SubscriptionTx): Promise<string[]> {
-    const query = (tx: SubscriptionTx) => tx
+  async findPublishedRuleIdsBySetTag(setTag: string, inTx?: CrudTx): Promise<string[]> {
+    const query = (tx: CrudTx) => tx
       .select({ id: schema.complianceRule.id })
       .from(schema.complianceRule)
       .where(and(
@@ -573,7 +574,7 @@ export class ComplianceRuleSubscriptionService {
           if (toRevoke.length === 0) continue;
           // Only existing (non-unsubscribed) rows are matched/returned; filter to
           // the ones that were actually active so we report true deactivations.
-          const affected = await this.bulkSetActive(orgId, toRevoke, false, userId, tx);
+          const affected = await this.bulkSetActive(orgId, toRevoke, false, tx);
           for (const ruleId of affected) {
             if (currentlyActive.has(ruleId)) deactivated.push(ruleId);
           }

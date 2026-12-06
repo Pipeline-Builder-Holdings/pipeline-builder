@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9829febd956d34304a7338a38f4e6ded7c2c75e20858959f46c590746dca22f8
+// SOURCE-SHA256: 301c5381f5ff2f2dc144aaf8450f0fc9bd654229ad995050fd593809052a5cca
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -119,7 +119,7 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "list",
           "items": [
             "A flagged version gets a fix. After each completed rescan, a remediation is queued for every flagged version (and every version with fixable High findings) whose organization has remediation on. It rebuilds the version on a freshly pulled base image, then upgrades the named Critical and High libraries to their fixed versions within your allowed upgrade level, and verifies the result through the full build gate, the contract check and the plugin's smokeTest. See Automatic remediation.",
-            "Fixes are proposed by default. Organizations start in propose mode: a fix waits as Awaiting approval on the plugin until someone with plugins:write approves it with a step-up. In apply mode fixes publish on their own, except major library upgrades, plugins without a smokeTest, and ask-agent patches, which are always proposed.",
+            "Fixes are proposed by default. Organizations start in propose mode: a fix waits as Awaiting approval on the plugin until someone with plugins:write approves it with a step-up. In apply mode fixes publish on their own, except major library upgrades and plugins without a smokeTest, which are always proposed.",
             "Pipelines move onto the fix. Pinned pipelines get an upgrade proposal by default, or are moved in waves (a canary of 5, then batches of 50) with rollback on failure within 24 hours. Each pipeline can follow its organization, opt out, or choose its own mode. See Remediation upgrades.",
             "What can't be fixed goes to the owner. Findings with no fixed version, beyond the upgrade level or inside a compiled binary are listed in a remediation request (N39). Third-party listings are never changed; their publisher gets a fix request (N40).",
             "Build sources are kept. A version's build context is now kept in the plugin-sources bucket for the version's life, so it can be rebuilt later. Kept sources count toward your storage quota. Prebuilt-image uploads have no source and are fixed with an overlay layer only.",

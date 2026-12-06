@@ -96,7 +96,7 @@ export function createReportPreviewRoutes(): Router {
       const validation = validate(req.body ?? {}, PreviewBodySchema);
       if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
 
-      const features = (req.user as { features?: string[] } | undefined)?.features ?? [];
+      const features = req.user?.features ?? [];
 
       // An entitled org has the real thing, so the preview is refused WITHOUT spending
       // it. Burning somebody's one-off sample on a request they did not need is the kind
@@ -120,6 +120,15 @@ export function createReportPreviewRoutes(): Router {
         );
       }
 
+      // Looked up BEFORE the once-ever claim: unreachable unless the template registry
+      // changed under us, and a free, side-effect-free read — so a registry problem
+      // answers 500 without burning the org's one sample on a request that got nothing.
+      const template = getReportTemplate(PREVIEW_TEMPLATE);
+      if (!template) {
+        logger.error('Preview template missing', { template: PREVIEW_TEMPLATE });
+        return sendError(res, 500, 'The preview template is unavailable.', ErrorCode.INTERNAL_ERROR);
+      }
+
       const claimed = await stakeholderReportStore.claimReportPreview(orgId);
       if (!claimed) {
         return sendError(
@@ -127,14 +136,6 @@ export function createReportPreviewRoutes(): Router {
           'This organization has already used its free preview. Add Stakeholder Reports to keep producing them.',
           ErrorCode.CONFLICT,
         );
-      }
-
-      const template = getReportTemplate(PREVIEW_TEMPLATE);
-      if (!template) {
-        // Unreachable unless the template registry changed under us; a 500 is right
-        // because the preview WAS claimed and the caller got nothing.
-        logger.error('Preview template missing', { template: PREVIEW_TEMPLATE });
-        return sendError(res, 500, 'The preview template is unavailable.', ErrorCode.INTERNAL_ERROR);
       }
 
       const period = resolvePeriod('weekly', 'UTC', 'monday');

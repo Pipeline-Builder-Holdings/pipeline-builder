@@ -16,6 +16,7 @@
  * is off; callers check {@link isPublicReaderConfigured} and answer 404.
  */
 
+import { createLogger } from '@pipeline-builder/api-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 
@@ -26,6 +27,8 @@ import { getSslConfig } from './postgres-connection.js';
 
 /** The reader role's fixed name (postgres-init.sql creates exactly this role). */
 export const PUBLIC_READER_ROLE = 'ecosystem_public_reader';
+
+const logger = createLogger('database-public-reader');
 
 let pool: Pool | null = null;
 let readerDb: ReturnType<typeof drizzle<typeof schema>> | null = null;
@@ -61,6 +64,12 @@ export function getPublicReaderDb(): ReturnType<typeof drizzle<typeof schema>> {
     query_timeout: cfg.queryTimeoutMs,
     ssl: getSslConfig(),
     allowExitOnIdle: true,
+  });
+  // An idle client's error (pgbouncer restart, network drop) is emitted on the
+  // pool; with no listener Node throws it and the process dies. Log it — the
+  // pool drops the client and the next query reconnects.
+  pool.on('error', (err) => {
+    logger.error('Public-reader pool error', err);
   });
   readerDb = drizzle(pool, { schema });
   return readerDb;

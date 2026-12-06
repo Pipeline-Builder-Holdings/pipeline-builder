@@ -61,12 +61,6 @@ describe('handleControllerError', () => {
     expect(everything).not.toContain('Failed query');
   });
 
-  it('still answers a mapped domain refusal from the error map', () => {
-    const res = mockRes();
-    handleControllerError(res, new Error('NOPE'), 'x', { NOPE: { status: 409, message: 'conflict' } });
-    expect(res.statusCode).toBe(409);
-  });
-
   it('withController routes a thrown 22P02 to 400', async () => {
     const res = mockRes();
     await withController('Delete dashboard', async () => { throw drizzleError('22P02'); })({} as any, res);

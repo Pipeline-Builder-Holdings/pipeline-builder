@@ -9,7 +9,7 @@ import { Callout } from '@/components/ui/Callout';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { useToast } from '@/components/ui/Toast';
@@ -129,9 +129,7 @@ export function AuthenticatorPolicySettings({ orgId, readOnly }: { orgId: string
       {read.error && !policy ? (
         <RetryError message={formatError(read.error, 'Could not load the authenticator policy')} onRetry={read.refetch} />
       ) : !policy ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-fg-muted">
-          <LoadingSpinner size="sm" /> Loading…
-        </div>
+        <InlineLoading className="py-4 text-sm text-fg-muted" />
       ) : (
         <div className="space-y-4">
           {policy.inheritedFrom.length > 0 && (

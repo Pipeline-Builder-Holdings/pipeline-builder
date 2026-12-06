@@ -36,11 +36,11 @@ describe('checkExemptionRules', () => {
   it('refuses the parent\'s propagated rule with a 403', async () => {
     findManyByIds.mockResolvedValue([{ ...RULE, orgId: 'org-parent', propagateToChildren: true }]);
     expect(await checkExemptionRules([{ ruleId: 'r-1', entityType: 'plugin' }], 'org-a', 'org-parent'))
-      .toEqual({ status: 403, message: INHERITED_RULE_EXEMPTION_MESSAGE });
+      .toEqual({ status: 403, code: 'INSUFFICIENT_PERMISSIONS', message: INHERITED_RULE_EXEMPTION_MESSAGE });
   });
 
   it('treats a rule the lookup did not return (another tenant\'s private rule) as unknown', async () => {
     expect(await checkExemptionRules([{ ruleId: 'r-9', entityType: 'plugin' }], 'org-a', undefined))
-      .toEqual({ status: 400, message: 'Unknown or inactive compliance rule: r-9' });
+      .toEqual({ status: 400, code: 'VALIDATION_ERROR', message: 'Unknown or inactive compliance rule: r-9' });
   });
 });

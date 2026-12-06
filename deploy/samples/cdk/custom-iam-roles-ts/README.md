@@ -20,10 +20,9 @@ const pipelineRole: RoleConfig = {
 };
 ```
 
-Four `RoleConfig` variants are available:
+Three `RoleConfig` variants are available:
 - `roleArn` — import an existing role by ARN (static)
 - `roleName` — import an existing role by name (static)
-- `codeBuildDefault` — auto-create a role (uses `codebuild.amazonaws.com` trust, not for pipeline-level)
 - `oidc` — create a role with an OIDC federated trust (dynamic, no static ARN needed)
 
 ### OIDC: Federated Role (`type: 'oidc'`)
@@ -135,7 +134,6 @@ CodePipeline
 |----------|------------|-------------|
 | Static ARN | `roleArn` | Pre-existing roles managed by Terraform/CloudFormation |
 | Static Name | `roleName` | Pre-existing roles referenced by name |
-| CodeBuild Default | `codeBuildDefault` | Auto-created roles for CodeBuild steps |
 | OIDC (dynamic) | `oidc` | CI/CD providers with OIDC support (GitHub Actions, GitLab CI) |
 
 ## When to Use This Pattern

@@ -3,7 +3,7 @@
 
 import { createLogger } from '@pipeline-builder/api-core';
 import { PIPELINE_ID_TAG } from '@pipeline-builder/api-core/pipeline-runners';
-import { ArnFormat, Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
+import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import { BuildSpec, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { PipelineNotificationEvents, PipelineType, Variable } from 'aws-cdk-lib/aws-codepipeline';
@@ -47,6 +47,7 @@ import type { ResolvedBootstrap, ResolvedPlugin } from '../core/plugin-lookup-en
 import type { RoleConfig } from '../core/role-types.js';
 import { resolveRole } from '../core/role.js';
 import { isRuntimeVulnCheckEnabled, RUNTIME_VULN_CHECK_KEY } from '../core/runtime-check.js';
+import { secretArnForName } from '../core/secret-arn.js';
 import { resolveSecurityGroup } from '../core/security-group.js';
 import { selfMutationPartialBuildSpec } from '../core/self-mutation.js';
 import type { StepManifestEntry } from '../core/step-manifest.js';
@@ -399,18 +400,11 @@ export class PipelineBuilder extends Construct {
         ? CoreConstants.secretPath(props.orgId, PIPELINE_REGISTRATION_SECRET_LEAF)
         : undefined;
 
-      const codeBuildDefaults = this.resolveDefaults(this.config.defaults, uniqueId, props.pipelineId, platformSecretName, serverConfig.platformUrl, props.orgId, defaultBuildImage);
+      const codeBuildDefaults = this.resolveDefaults(this.config.defaults, uniqueId, props.pipelineId, platformSecretName, registrationSecretName, serverConfig.platformUrl, defaultBuildImage);
 
       // Resolve IAM role: explicit prop wins, else `iam:role` metadata, else let
       // CDK auto-create the pipeline role (codepipeline.amazonaws.com principal).
       const roleConfig = props.role ?? roleConfigFromMetadata(this.config.metadata.merged);
-      if (roleConfig?.type === 'codeBuildDefault') {
-        createLogger('pipeline-builder').warn(
-          'codeBuildDefault role type uses codebuild.amazonaws.com trust principal — ' +
-        'this is not suitable as the pipeline-level role. Consider using roleArn/roleName ' +
-        'or omitting the role to let CDK auto-create one with codepipeline.amazonaws.com.',
-        );
-      }
       const role = roleConfig
         ? resolveRole(this, uniqueId, roleConfig)
         : undefined;
@@ -538,22 +532,14 @@ export class PipelineBuilder extends Construct {
       // AccessDeniedException on GetSecretValue, and the pipeline role has to be
       // patched by hand in each account.
       //
-      // Scoped to this org's platform secret, with the `-*` suffix — Secrets
-      // Manager appends six random characters to every ARN. Partition, region
-      // and account are the pipeline stack's: the synth reads the secret with a
-      // region-less SDK client (CodeBuild's own region) by NAME, which only ever
-      // resolves in the build's own account and region.
-      const secretArnPattern = (secretName: string): string => Stack.of(this).formatArn({
-        service: 'secretsmanager',
-        resource: 'secret',
-        resourceName: `${secretName}-*`,
-        arnFormat: ArnFormat.COLON_RESOURCE_NAME,
-      });
+      // Scoped to exactly this org's platform secret (core/secret-arn.ts). The
+      // synth reads it with a region-less SDK client (CodeBuild's own region)
+      // by NAME, which only ever resolves in the build's own account and region.
       if (platformSecretName) {
         this.pipeline.synthProject.addToRolePolicy(new PolicyStatement({
           effect: Effect.ALLOW,
           actions: ['secretsmanager:GetSecretValue'],
-          resources: [secretArnPattern(platformSecretName)],
+          resources: [secretArnForName(platformSecretName)],
         }));
       }
       // Same grant for the registration key, and on the SYNTH project only: it
@@ -566,7 +552,7 @@ export class PipelineBuilder extends Construct {
         this.pipeline.synthProject.addToRolePolicy(new PolicyStatement({
           effect: Effect.ALLOW,
           actions: ['secretsmanager:GetSecretValue'],
-          resources: [secretArnPattern(registrationSecretName)],
+          resources: [secretArnForName(registrationSecretName)],
         }));
       }
 
@@ -689,8 +675,8 @@ export class PipelineBuilder extends Construct {
     id: UniqueId,
     pipelineId: string | undefined,
     platformSecretName: string | undefined,
+    registrationSecretName: string | undefined,
     platformUrl: string,
-    orgId: string | undefined,
     defaultBuildImage: IBuildImage,
   ): CodeBuildOptions | undefined {
     // Per-pipeline network config wins; otherwise fall back to an env-driven
@@ -719,7 +705,7 @@ export class PipelineBuilder extends Construct {
       ...(pipelineId && { PIPELINE_ID: { value: pipelineId } }),
       ...(platformSecretName && { PLATFORM_SECRET_NAME: { value: platformSecretName } }),
       // The registration key's secret NAME (only the synth role may read it).
-      ...(orgId && { [PIPELINE_REGISTRATION_SECRET_ENV]: { value: CoreConstants.secretPath(orgId, PIPELINE_REGISTRATION_SECRET_LEAF) } }),
+      ...(registrationSecretName && { [PIPELINE_REGISTRATION_SECRET_ENV]: { value: registrationSecretName } }),
       // PLATFORM_TLS_VERIFY=false (dev self-signed platform): every CodeBuild
       // step reaches the platform unverified. See core/platform-tls.ts.
       ...(!platformTlsVerify() && {

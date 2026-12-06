@@ -31,14 +31,26 @@ export const ALERTMANAGER_AUTH_FAILURES = {
   'no-instance-header': { status: 401, message: 'X-Alertmanager-Instance header required' },
   'unknown-instance': { status: 401, message: 'Unauthorized' },
   'bad-token': { status: 401, message: 'Unauthorized' },
-} as const satisfies Record<string, { status: 401 | 503; message: string }>;
+  'tenant-scoped-instance': { status: 403, message: 'This Alertmanager instance is limited to specific orgs' },
+} as const satisfies Record<string, { status: 401 | 403 | 503; message: string }>;
 
 /** Why {@link authenticateAlertmanager} refused. */
 export type AlertmanagerAuthFailureReason = keyof typeof ALERTMANAGER_AUTH_FAILURES;
 
 export type AlertmanagerAuthResult =
   | { ok: true; instance: AlertWebhookInstance }
-  | { ok: false; status: 401 | 503; message: string; reason: AlertmanagerAuthFailureReason };
+  | { ok: false; status: 401 | 403 | 503; message: string; reason: AlertmanagerAuthFailureReason };
+
+/**
+ * What the endpoint acts on. `tenant` (the alert relay) fans one org's alerts
+ * out to that org's destinations, and enforces an instance's `allowedOrgIds`
+ * per alert itself. `platform` endpoints (on-call paging, Postgres rung, PVC and
+ * node-disk expansion) act on shared infrastructure that belongs to no org, so
+ * an instance restricted to some orgs must never reach them — otherwise
+ * `allowedOrgIds`, which exists to bound a stolen token's blast radius, would
+ * still let that token restart the database or page on-call.
+ */
+export type AlertmanagerEndpointScope = 'tenant' | 'platform';
 
 function refuse(reason: AlertmanagerAuthFailureReason): AlertmanagerAuthResult {
   return { ok: false, ...ALERTMANAGER_AUTH_FAILURES[reason], reason };
@@ -51,7 +63,7 @@ function refuse(reason: AlertmanagerAuthFailureReason): AlertmanagerAuthResult {
  * own response shape and logging, without any of them being able to skip the
  * check by forgetting a try/catch.
  */
-export function authenticateAlertmanager(req: Request): AlertmanagerAuthResult {
+export function authenticateAlertmanager(scope: AlertmanagerEndpointScope, req: Request): AlertmanagerAuthResult {
   const provided = req.headers.authorization?.replace(/^Bearer\s+/, '') || '';
   const instanceHeader = (req.headers['x-alertmanager-instance'] || '').toString();
 
@@ -64,5 +76,6 @@ export function authenticateAlertmanager(req: Request): AlertmanagerAuthResult {
   const matchesCurrent = safeEqual(provided, instance.token);
   const matchesPrevious = instance.previousToken ? safeEqual(provided, instance.previousToken) : false;
   if (!matchesCurrent && !matchesPrevious) return refuse('bad-token');
+  if (scope === 'platform' && instance.allowedOrgIds && instance.allowedOrgIds.length > 0) return refuse('tenant-scoped-instance');
   return { ok: true, instance };
 }

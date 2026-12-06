@@ -44,7 +44,7 @@ export const RUNNER_NOT_ELIGIBLE = 'RUNNER_NOT_ELIGIBLE' satisfies RunnerErrorCo
 /** Push delivery's per-attempt timeout. */
 export const DELIVERY_TIMEOUT_MS = 10_000;
 /** Retry backoff cap (1, 2, 4, … 30 s). */
-export const MAX_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_MS = 30_000;
 /** NOT_YET_VISIBLE: retry this often … */
 export const NOT_YET_VISIBLE_RETRY_MS = 15_000;
 /** … for at most this long after the request was made. */

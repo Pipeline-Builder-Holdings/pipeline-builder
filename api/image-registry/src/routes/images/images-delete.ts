@@ -21,7 +21,7 @@ import { canWriteRepo } from './repo-access.js';
 import { denyRepoNotOwned, logger, recordRegistryAudit, RegistryMetrics } from './shared.js';
 import { deleteCosignCompanions } from '../../services/cosign-tags.js';
 import { COPY_PARALLEL_BLOBS } from '../../services/manifest-copy.js';
-import { repoOwnerOrgId } from '../../services/namespaces.js';
+import { repoOwnerOrgId, repoTenant } from '../../services/namespaces.js';
 import { pipelinesReferencingImages, type ImagePipelineReference } from '../../services/plugin-image-references.js';
 import {
   listTags,
@@ -72,12 +72,17 @@ async function refuseIfInUse(
   return true;
 }
 
-/** The storage figures a delete in `name` made stale: its namespace rollup and the owner's rollup + breakdown. */
+/**
+ * The storage figures a delete in `name` made stale: its namespace rollup and
+ * the owner's rollup + breakdown. An org namespace's invalidation already
+ * covers its org, so the owner is invalidated separately only outside one
+ * (`system/…`) — twice would re-measure the org twice.
+ */
 function invalidateStorageAfterDelete(name: string): void {
   const slash = name.indexOf('/');
   if (slash > 0) invalidateStorageCache(name.slice(0, slash + 1));
   const owner = repoOwnerOrgId(name);
-  if (owner) invalidateOrgStorageCache(owner);
+  if (owner && repoTenant(name) === null) invalidateOrgStorageCache(owner);
 }
 
 /**

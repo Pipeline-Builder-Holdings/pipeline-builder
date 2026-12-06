@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { ReadOnlyNotice } from '@/components/ui/ReadOnlyNotice';
 import { useToast } from '@/components/ui/Toast';
@@ -161,9 +161,7 @@ export function SsoGroupMappings({
           {(form.error || loadError) && <div className="mb-3"><ErrorAlert message={form.error ?? formatError(loadError)} /></div>}
 
           {loading ? (
-            <div className="flex items-center gap-2 text-sm text-fg-muted py-4">
-              <LoadingSpinner size="sm" /> Loading group mappings…
-            </div>
+            <InlineLoading className="text-sm text-fg-muted py-4">Loading group mappings…</InlineLoading>
           ) : (
             <>
               <div className="space-y-2 mb-4">

@@ -243,6 +243,17 @@ describe('Toolchain console: access', () => {
   });
 });
 
+describe('Toolchain console: an answer with no data', () => {
+  it('is an error with Retry, not a spinner forever', async () => {
+    fns.listToolchainReleases.mockImplementationOnce(() => ok(undefined));
+    render(<ToolchainConsolePage />);
+    expect(await screen.findByText(/Could not load toolchain releases/)).toBeInTheDocument();
+    expect(screen.queryByText(/Loading/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByTestId('toolchain-releases')).toBeInTheDocument();
+  });
+});
+
 describe('Toolchain console: Toolchain fixes', () => {
   it('shows the Toolchain fixes card on the Releases tab to a system-org plugins:write holder', async () => {
     asOperator({

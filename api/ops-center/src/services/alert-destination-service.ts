@@ -159,7 +159,7 @@ export class AlertDestinationService {
     });
   }
 
-  async findById(id: string, orgId: string): Promise<OrgAlertDestination | null> {
+  async findById(orgId: string, id: string): Promise<OrgAlertDestination | null> {
     return withTenantTx(async (tx) => {
       const rows = await tx
         .select()
@@ -197,7 +197,7 @@ export class AlertDestinationService {
     destinationId: string,
     actor: { userId: string; email?: string },
   ): Promise<TestNotificationResult> {
-    const dest = await this.findById(destinationId, orgId);
+    const dest = await this.findById(orgId, destinationId);
     if (!dest) throw new DestinationNotFoundError(destinationId);
 
     const channel = getNotificationChannel(dest.channel);
@@ -343,7 +343,7 @@ export class AlertDestinationService {
 
   /** Find a soft-deleted destination by id within the org — the tombstone
    *  lookup the purge route gates on (and takes the audit `label` from). */
-  async findDeletedById(id: string, orgId: string): Promise<OrgAlertDestination | null> {
+  async findDeletedById(orgId: string, id: string): Promise<OrgAlertDestination | null> {
     return withTenantTx(async (tx) => {
       const rows = await tx
         .select()
@@ -361,7 +361,7 @@ export class AlertDestinationService {
   /** Hard-delete one TOMBSTONE, finalizing what the retention sweep would do at
    *  `purge_after`. Matches only `deleted_at IS NOT NULL`, so a live destination
    *  can never be destroyed here — it must be soft-deleted first. */
-  async purgeById(id: string, orgId: string): Promise<boolean> {
+  async purgeById(orgId: string, id: string): Promise<boolean> {
     return withTenantTx(async (tx) => {
       const [purged] = await tx
         .delete(schema.orgAlertDestination)

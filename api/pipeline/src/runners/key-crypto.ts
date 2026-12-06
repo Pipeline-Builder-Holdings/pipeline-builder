@@ -43,7 +43,7 @@ import { isRunnerKeyServiceUnavailable, RunnerKeyServiceUnavailableError } from 
 const logger = createLogger('runner-key-crypto');
 
 /** How long one org's KMS config answer is reused. */
-export const KMS_CONFIG_CACHE_MS = 60_000;
+const KMS_CONFIG_CACHE_MS = 60_000;
 
 /** Encrypt / decrypt one signing key's PKCS#8 PEM, bound to the key's owning org. */
 export interface KeySecrets {
@@ -118,7 +118,7 @@ export function keySecrets(provider?: () => KeyProvider): KeySecrets {
 export type KmsConfigFetch = (orgId: string) => Promise<PerOrgKmsConfig | null>;
 
 /** platform's `GET /internal/kms-config/:orgId`, as a system-org service call. Throws when it can't answer (fail closed). */
-export const fetchOrgKmsConfig: KmsConfigFetch = async (orgId) => {
+const fetchOrgKmsConfig: KmsConfigFetch = async (orgId) => {
   const client = new InternalHttpClient(serviceEndpoint('platform'));
   const res = await callInternal(client, PLATFORM_INTERNAL.orgKmsConfig, {
     params: { orgId },

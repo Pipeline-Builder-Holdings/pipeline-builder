@@ -417,7 +417,7 @@ suite('service accounts (real Mongo)', () => {
   it('self-heals past the active-key cap by retiring the oldest sibling — never the presented key', async () => {
     const account = await createAccount();
     const issued = [];
-    for (let i = 0; i < sa.MAX_ACTIVE_KEYS_PER_ACCOUNT; i++) {
+    for (let i = 0; i < (await import('../src/config/index.js')).config.organization.serviceAccountMaxActiveKeys; i++) {
       issued.push(await sa.createServiceAccountKey(orgId, account.id, { name: `k${i}`, expiresInSeconds: 86400 }, SUPER));
       // Distinct createdAt so "oldest" is unambiguous.
       await new Promise((r) => setTimeout(r, 5));

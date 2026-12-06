@@ -67,7 +67,7 @@ export type DeliveryBucket = SecurityBucket;
 export type RunRequestOutcome = 'started' | 'failed' | 'expired' | 'refused' | 'pending';
 
 /** Runner refusals: the runner-category answers that mean "I will not do this for you". */
-export const RUNNER_REFUSAL_CODES = (Object.keys(RUNNER_ERRORS) as Array<keyof typeof RUNNER_ERRORS>)
+const RUNNER_REFUSAL_CODES = (Object.keys(RUNNER_ERRORS) as Array<keyof typeof RUNNER_ERRORS>)
   .filter((k) => RUNNER_ERRORS[k].category === 'runner' && (RUNNER_ERRORS[k].httpStatus === 401 || RUNNER_ERRORS[k].httpStatus === 403));
 
 /** Outcome counts for a set of run requests. */

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildWorkerConcurrencyFor, createKeyedConcurrencyGate, createLogger, VALID_TIERS } from '@pipeline-builder/api-core';
+import { createKeyedConcurrencyGate, createLogger, VALID_TIERS } from '@pipeline-builder/api-core';
 import type { PlanTier } from '@pipeline-builder/api-core';
 import { incCounter, observe, setGauge } from '@pipeline-builder/api-server';
 import { config } from '../config.js';
@@ -74,9 +74,13 @@ export function buildBorrowMax(): number {
   return config.build.borrowMax;
 }
 
-/** A tier's GUARANTEED floor on this replica — the ladder row, unchanged. */
+/**
+ * A tier's GUARANTEED floor on this replica: its EFFECTIVE worker concurrency
+ * (the ladder row plus any `PLUGIN_BUILD_CONCURRENCY_<TIER>` override) — the
+ * same figure the tier's Worker fetches with, so a raised row is admitted.
+ */
 function floorFor(tier: string): number {
-  return buildWorkerConcurrencyFor(tier as PlanTier);
+  return config.build.tierConcurrency(tier as PlanTier);
 }
 
 /** Slots currently held ABOVE their tier's floor. */

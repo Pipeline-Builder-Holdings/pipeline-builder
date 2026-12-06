@@ -51,7 +51,7 @@ describe('pipeline config knobs', () => {
     resetEnvProblems();
   });
 
-  it('defaults every knob to the value the code used to hard-code', () => {
+  it('defaults every knob to its documented value', () => {
     expect(config.scorecard.cacheSeconds).toBe(300);
     expect(config.gitAnalysis).toMatchObject({ timeoutMs: 5000, retries: 2 });
     expect(config.remediation.rollout).toMatchObject({

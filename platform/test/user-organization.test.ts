@@ -75,7 +75,7 @@ describe('UserOrganization model', () => {
       organizationId: new mongoose.Types.ObjectId(),
       role: 'superadmin',
     });
-    const err = doc.validateSync();
+    const err = await doc.validate().then(() => undefined, (e: mongoose.Error.ValidationError) => e);
     expect(err).toBeDefined();
     expect(err!.errors.role).toBeDefined();
   });
@@ -84,7 +84,7 @@ describe('UserOrganization model', () => {
     const doc = new UserOrganization({
       organizationId: new mongoose.Types.ObjectId(),
     });
-    const err = doc.validateSync();
+    const err = await doc.validate().then(() => undefined, (e: mongoose.Error.ValidationError) => e);
     expect(err).toBeDefined();
     expect(err!.errors.userId).toBeDefined();
   });
@@ -93,7 +93,7 @@ describe('UserOrganization model', () => {
     const doc = new UserOrganization({
       userId: new mongoose.Types.ObjectId(),
     });
-    const err = doc.validateSync();
+    const err = await doc.validate().then(() => undefined, (e: mongoose.Error.ValidationError) => e);
     expect(err).toBeDefined();
     expect(err!.errors.organizationId).toBeDefined();
   });

@@ -4886,3 +4886,127 @@ tests:
       - eval_time: 30m
         alertname: BillingReconcileStuck
         exp_alerts: []
+
+  # --- Billing compensations that did not compensate ----------------------
+  # Each fires on a single failed undo (for: 0m, one affected customer is worth
+  # a look) and stays quiet on a seeded-at-0 counter that never moves.
+  - interval: 1m
+    input_series:
+      - series: 'billing_credit_reversal_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingCreditReversalFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: billing
+              tenancy: platform
+            exp_annotations:
+              summary: "A provider credit with no ledger row could not be reversed"
+              description: "1 discount credit reversal(s) failed in the last hour: the credit was posted to the customer's provider balance, the local ledger commit did not land, and the compensating debit failed too (or the provider has no debit). The provider will apply a credit the ledger does not know about to the next invoice. Find the org and cents in billing's logs ('Could not reverse an unledgered provider credit' / 'Cannot reverse an unledgered provider credit') and debit the customer balance at the provider by hand."
+  - interval: 1m
+    input_series:
+      - series: 'billing_credit_reversal_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingCreditReversalFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'billing_marketplace_period_claim_undo_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingMarketplacePeriodClaimUndoFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: billing
+              tenancy: platform
+            exp_annotations:
+              summary: "A Marketplace subscription's period credits were not granted and will not re-grant"
+              description: "1 time(s) in the last hour a Marketplace period's credit grant failed AND clearing the period marker (metadata.lastCreditPeriod) failed too, so no later metering cycle re-grants that period: the customer is short its credits. Find the org and periodKey in billing's logs ('Could not undo the period re-grant claim'), unset metadata.lastCreditPeriod on that subscription, and the next cycle grants it (grants that did land dedupe on their period key)."
+  - interval: 1m
+    input_series:
+      - series: 'billing_marketplace_period_claim_undo_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingMarketplacePeriodClaimUndoFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'billing_discount_reservation_release_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingDiscountReservationReleaseFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: billing
+              tenancy: platform
+            exp_annotations:
+              summary: "A discount code redemption was reserved and never given back"
+              description: "1 redemption reservation release(s) failed in the last hour, so a limited discount code counts a redemption that never happened and runs out early. Find the discountId in billing's logs ('Could not release a discount redemption reservation') and decrement that discount's timesRedeemed by one."
+  - interval: 1m
+    input_series:
+      - series: 'billing_discount_reservation_release_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingDiscountReservationReleaseFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'billing_campaign_budget_release_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingCampaignBudgetReleaseFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: billing
+              tenancy: platform
+            exp_annotations:
+              summary: "A campaign budget claim was never released"
+              description: "1 campaign budget release(s) failed in the last hour, so the campaign's spentCents is over-counted and it stops granting before its real budget is spent. Find the campaignId and cents in billing's logs ('Could not release a campaign budget claim') and reduce that campaign's spentCents and grantsCount accordingly."
+  - interval: 1m
+    input_series:
+      - series: 'billing_campaign_budget_release_failed_total{service="billing",pod="billing-aaa"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingCampaignBudgetReleaseFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'billing_webhook_claim_release_failed_total{provider="stripe",service="billing",pod="billing-aaa"}'
+        values: '0x10 1x30'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingWebhookClaimReleaseFailing
+        exp_alerts:
+          - exp_labels:
+              provider: stripe
+              severity: warning
+              component: billing
+              tenancy: platform
+            exp_annotations:
+              summary: "Billing could not release stripe webhook idempotency claims"
+              description: "1 stripe webhook claim release(s) failed in the last hour after the handler itself failed. Each one blocks that event's retries until its lease expires, so subscription and payment changes reconcile late. Check billing's Mongo connectivity and the log line 'Failed to release webhook idempotency claim'."
+  - interval: 1m
+    input_series:
+      - series: 'billing_webhook_claim_release_failed_total{provider="stripe",service="billing",pod="billing-aaa"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BillingWebhookClaimReleaseFailing
+        exp_alerts: []

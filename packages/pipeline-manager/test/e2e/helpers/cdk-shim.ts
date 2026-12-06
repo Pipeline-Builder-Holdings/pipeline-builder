@@ -66,7 +66,8 @@ if (args[0] !== 'synth') { console.error('cdk shim: only "synth" is emulated'); 
 const value = (flag) => { const a = args.find((x) => x.startsWith(flag + '=')); return a && a.slice(flag.length + 1); };
 const app = value('--app');
 const output = value('--output') || 'cdk.out';
-if (!app || !/^node \\S*boilerplate\\.js$/.test(app)) { console.error('cdk shim: unexpected --app ' + app); process.exit(2); }
+// The app path arrives shell-quoted (cdk runs --app through a shell): node '<…>/boilerplate.js'.
+if (!app || !/^node '[^']*boilerplate\\.js'$/.test(app)) { console.error('cdk shim: unexpected --app ' + app); process.exit(2); }
 const r = spawnSync(process.execPath, [${JSON.stringify(bundle)}], {
   stdio: 'inherit',
   env: { ...process.env, CDK_OUTDIR: output, NODE_OPTIONS: '' },

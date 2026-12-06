@@ -11,8 +11,8 @@ import { envInt, envStr } from '@pipeline-builder/api-core';
  * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Plain values
  * resolve once at import time. The members declared as getters re-read the
  * environment on every access, deliberately: the schedule window and the
- * self-hosted model address were always read per call (and their tests change
- * them between cases), so they keep that timing.
+ * self-hosted model address are read per call (and their tests change them
+ * between cases).
  */
 interface AppConfig {
   rateLimits: {
@@ -36,6 +36,8 @@ interface AppConfig {
     maxOutputTokens: number;
     /** Charged generations one agent turn may start. */
     maxTurnGenerations: number;
+    /** Model steps (tool-calling rounds) one agent turn may take. */
+    maxAgentSteps: number;
   };
   modelProbe: {
     /** Upper bound (ms) on one live probe of the self-hosted model. */
@@ -76,6 +78,7 @@ export const config: AppConfig = {
   model: {
     maxOutputTokens: envInt('ASK_MAX_OUTPUT_TOKENS', 2048, { min: 64 }),
     maxTurnGenerations: envInt('ASK_MAX_TURN_GENERATIONS', 2, { min: 1, max: 10 }),
+    maxAgentSteps: envInt('ASK_AGENT_MAX_STEPS', 6, { min: 1, max: 20 }),
   },
   modelProbe: {
     timeoutMs: envInt('ASK_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200 }),
@@ -90,7 +93,7 @@ export const config: AppConfig = {
   docsDir: envStr('ASK_DOCS_DIR', join(process.cwd(), 'docs')),
   schedule: {
     get enabled() {
-      // Exact match, as before: the deploy scripts write the literal `true`.
+      // Exact match: the deploy scripts write the literal `true`.
       return envStr('ASK_SCHEDULE_ENABLED', '') === 'true';
     },
     get up() {

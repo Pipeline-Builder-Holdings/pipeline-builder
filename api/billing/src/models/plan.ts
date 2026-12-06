@@ -49,6 +49,15 @@ const planSchema = new Schema<PlanDocument>(
   },
 );
 
+/**
+ * The filter for a plan a CUSTOMER may choose: active, and never the internal
+ * `unlimited` tier (the free everything-uncapped default seeded for
+ * billing-disabled deployments). `/plans` already hid it, but create and
+ * plan-change looked a plan up by id alone, so naming it bought everything for
+ * nothing. Operator overrides use their own lookup.
+ */
+export const SELLABLE_PLAN_FILTER = { isActive: true, tier: { $ne: 'unlimited' } } as const;
+
 // Model (safe for re-registration in tests)
 
 export const Plan =

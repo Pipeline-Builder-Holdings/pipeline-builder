@@ -7,4 +7,4 @@
  * one this service's `/metrics` serves. Metric names are unchanged by the move
  * (only the scrape job / `service` label is now `ops-center`).
  */
-export { incCounter, observe, setGauge } from '@pipeline-builder/api-server';
+export { incCounter, observe, resetGauge, setGauge } from '@pipeline-builder/api-server';

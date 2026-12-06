@@ -88,6 +88,34 @@ export const SUPPORT_FEATURE_FLAGS: readonly FeatureFlag[] = SUPPORT_LEVELS;
  */
 export const OPERATOR_GRANTED_FEATURE_FLAGS: readonly FeatureFlag[] = [];
 
+/** How a support level's first-response target is measured. */
+export type SupportTargetKind =
+  /** N working days, ending at the close of the Nth. */
+  | { kind: 'business-days'; days: number }
+  /** N hours of wall clock, with no calendar applied at all. */
+  | { kind: 'elapsed-hours'; hours: number };
+
+/**
+ * The measure behind each level's published target — the one table both the
+ * deadline arithmetic (`responseDueAt`) and the published text below read.
+ *
+ * Premium is `elapsed-hours` on purpose, and that is the whole of its 24×7
+ * claim: its clock does not stop for nights, weekends or holidays, so no
+ * calendar is consulted. It is also why premium is the one level whose target
+ * the wall-clock histogram can check directly.
+ */
+export const SUPPORT_TARGET_MEASURES: Readonly<Record<string, SupportTargetKind>> = Object.freeze({
+  support_standard: { kind: 'business-days', days: 2 },
+  support_priority: { kind: 'business-days', days: 1 },
+  support_premium: { kind: 'elapsed-hours', hours: 8 },
+} satisfies Record<SupportFeatureFlag, SupportTargetKind>);
+
+/** The customer-facing wording of a target. */
+function describeSupportTarget(measure: SupportTargetKind): string {
+  if (measure.kind === 'elapsed-hours') return `${measure.hours} hours, any day`;
+  return measure.days === 1 ? 'next business day' : `${measure.days} business days`;
+}
+
 /**
  * The FIRST-RESPONSE TARGET sold at each support level — the canonical wording.
  *
@@ -114,11 +142,9 @@ export const OPERATOR_GRANTED_FEATURE_FLAGS: readonly FeatureFlag[] = [];
  * read the case and answer it. An hour-scale commitment would spend that margin
  * before anyone picked up the phone.
  */
-export const SUPPORT_RESPONSE_TARGETS: Readonly<Record<string, string>> = {
-  support_standard: '2 business days',
-  support_priority: 'next business day',
-  support_premium: '8 hours, any day',
-};
+export const SUPPORT_RESPONSE_TARGETS: Readonly<Record<string, string>> = Object.freeze(
+  Object.fromEntries(SUPPORT_LEVELS.map((level) => [level, describeSupportTarget(SUPPORT_TARGET_MEASURES[level])])),
+);
 
 /**
  * Support levels whose contacts may declare `urgent` severity when opening.

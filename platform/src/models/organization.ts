@@ -302,7 +302,7 @@ export interface OrganizationData {
    * but which the lock's own no-Redis fallback used to allow across every replica.
    * The claim makes the guarantee the sweep's own, independent of Redis.
    *
-   * A claim older than {@link PURGE_CLAIM_STALE_MS} is reclaimable: the claimant
+   * A claim older than `ORG_PURGE_CLAIM_STALE_MS` is reclaimable: the claimant
    * died mid-cascade, and the cascade is safe to resume (that is the sequential
    * idempotency the sweep always had).
    */
@@ -310,13 +310,6 @@ export interface OrganizationData {
   createdAt: Date;
   updatedAt: Date;
 }
-
-/**
- * How long a purge claim is honoured before another sweep may take it over. Long
- * enough that a slow-but-live cascade is never stolen, short enough that a pod
- * dying mid-cascade does not park the org for a whole retention window.
- */
-export const PURGE_CLAIM_STALE_MS = 30 * 60 * 1000;
 
 export type OrganizationDocument = HydratedDocument<OrganizationData>;
 

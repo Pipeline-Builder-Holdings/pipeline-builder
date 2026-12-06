@@ -635,19 +635,36 @@ class OrganizationService {
    * encrypted-only — there is no clear-text fallback.
    */
   async updateAIConfig(orgId: string, body: Record<string, unknown>): Promise<OrgAIConfigView | null> {
-    const org = await Organization.findById(toOrgId(orgId));
-    // Refuse writes against a soft-deleted org (treat as not-found).
-    if (!org || org.deletedAt) return null;
+    const id = toOrgId(orgId);
+    // Refuse writes against a soft-deleted org (treat as not-found) — here and,
+    // atomically, in the write's own filter.
+    const live = { _id: id, deletedAt: null };
+    if (!await Organization.exists(live)) return null;
 
-    if (!org.aiProviderKeys) org.aiProviderKeys = {};
+    // Only the provider slots this body names, each written as its OWN path: a
+    // whole-object save let two admins saving different providers at once drop
+    // one another's key.
+    const changed: Record<string, string | undefined> = {};
+    await applyAIProviderKeyUpdates(changed, body, String(id));
+    const $set: Record<string, unknown> = {};
+    const $unset: Record<string, ''> = {};
+    for (const [provider, blob] of Object.entries(changed)) {
+      if (blob === undefined) $unset[`aiProviderKeys.${provider}`] = '';
+      else $set[`aiProviderKeys.${provider}`] = blob;
+    }
+    if (typeof body.aiEnabled === 'boolean') $set.aiEnabled = body.aiEnabled;
 
-    await applyAIProviderKeyUpdates(org.aiProviderKeys, body, String(org._id));
-    if (typeof body.aiEnabled === 'boolean') org.aiEnabled = body.aiEnabled;
+    const projection = { aiProviderKeys: 1, aiEnabled: 1 };
+    const org = Object.keys($set).length + Object.keys($unset).length > 0
+      ? await Organization.findOneAndUpdate(
+        live,
+        { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) },
+        { returnDocument: 'after', projection },
+      ).lean()
+      : await Organization.findOne(live).select(projection).lean();
+    if (!org) return null;
 
-    org.markModified('aiProviderKeys');
-    await org.save();
-
-    return { providers: buildProvidersMap(org.aiProviderKeys), aiEnabled: org.aiEnabled !== false };
+    return { providers: buildProvidersMap(org.aiProviderKeys || {}), aiEnabled: org.aiEnabled !== false };
   }
 
   /**

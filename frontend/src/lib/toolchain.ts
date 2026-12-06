@@ -7,7 +7,7 @@
  */
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import type { BadgeColor } from '@/components/ui/Badge';
+import type { BadgeSpec } from '@/components/ui/Badge';
 import type {
   ToolchainOrgDefaultView, ToolchainRelease, ToolchainReleaseStatus, ToolchainResolvedVia, ToolchainWarning,
 } from '@/types/toolchain';
@@ -15,20 +15,12 @@ import type {
 /** An org default this many releases (or more) behind the platform default is flagged (K=3). */
 const TOOLCHAIN_BEHIND_WARN_AFTER = 3;
 
-export const RELEASE_STATUS_LABEL: Record<ToolchainReleaseStatus, string> = {
-  default: 'Platform default',
-  canary: 'Canary',
-  available: 'Available',
-  deprecated: 'Deprecated',
-  yanked: 'Yanked',
-};
-
-export const RELEASE_STATUS_COLOR: Record<ToolchainReleaseStatus, BadgeColor> = {
-  default: 'green',
-  canary: 'purple',
-  available: 'blue',
-  deprecated: 'yellow',
-  yanked: 'red',
+export const RELEASE_STATUS: Record<ToolchainReleaseStatus, BadgeSpec> = {
+  default: { label: 'Platform default', color: 'green' },
+  canary: { label: 'Canary', color: 'purple' },
+  available: { label: 'Available', color: 'blue' },
+  deprecated: { label: 'Deprecated', color: 'yellow' },
+  yanked: { label: 'Yanked', color: 'red' },
 };
 
 /** Why the effective release applies, in words. */

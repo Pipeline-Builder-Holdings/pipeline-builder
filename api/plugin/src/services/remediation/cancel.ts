@@ -8,6 +8,9 @@
  * `to_plugin_id`) — ends `failed` / `cancelled`. Its queued job is removed, a
  * running one sees the stage change and stops before publishing, and a rollout
  * in progress is cancelled on the pipeline side (moved pipelines stay put).
+ * A rollout cancel the pipeline service does not take leaves the row live in its
+ * rollout stage: the nightly sweep (queueing.ts) finds its version gone and
+ * retries the cancel until it is taken, and only then ends the row.
  * Deleting a fix version leaves the version it fixed flagged, and the reverse.
  *
  * Not separately audited: the delete that caused it is (plugin.delete / plugin.delete-all).
@@ -42,12 +45,17 @@ export async function cancelRemediationsFor(input: { orgId: string; pluginIds: s
   const rows = await liveRemediationsTouching(input.orgId, input.pluginIds);
   let n = 0;
   for (const row of rows) {
+    // Cancel the rollout FIRST: a terminal row is never swept again, so a cancel
+    // that failed after it went terminal could never be retried.
+    if (isRolloutStage(row.stage) && !(await cancelRollout(row, input.reason))) {
+      logger.warn('Remediation rollout cancel not taken; the sweep retries it', { remediationId: row.id });
+      continue;
+    }
     const done = await updateRemediation(row.id, { stage: 'failed', outcome: 'cancelled', error: input.reason.toUpperCase(), finishedAt: new Date() }, LIVE_REMEDIATION_STAGES);
     if (!done) continue;
     n++;
     countStage('failed', 'cancelled');
     await removeQueuedRemediationJobs(row.id);
-    if (isRolloutStage(row.stage)) await cancelRollout(row, input.reason);
   }
   return n;
 }

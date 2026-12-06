@@ -9,11 +9,11 @@ import { compliancePolicyService } from '../services/policy-service.js';
 
 const CompliancePolicyCreateSchema = z.object({
   name: z.string().min(1).max(255),
-  description: z.string().optional(),
+  description: z.string().max(2000).optional(),
   version: z.string().max(50).default('1.0.0'),
   isTemplate: z.boolean().default(false),
   isActive: z.boolean().default(true),
-  rules: z.array(z.string()).optional(),
+  rules: z.array(z.string().min(1).max(255)).max(500).optional(),
 });
 
 export function createCreatePolicyRoutes(): Router {

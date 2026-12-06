@@ -128,11 +128,21 @@ export async function sweepDefinitions(): Promise<SweepDefinition[]> {
 /**
  * Build and start every applicable sweep. Returns the started schedulers so the
  * caller can stop them on shutdown. A sweep that fails to build is logged and
- * skipped — one broken sweep must not keep the rest (or the service) down.
+ * skipped — one broken sweep must not keep the rest (or the service) down. Never
+ * rejects: boot starts this unawaited, so a failure to even assemble the list is
+ * logged and answered with no sweeps rather than surfacing as an unhandled
+ * rejection.
  */
 export async function registerBackgroundSweeps(): Promise<Scheduler[]> {
+  let defs: SweepDefinition[];
+  try {
+    defs = await sweepDefinitions();
+  } catch (err) {
+    logger.error('Background sweeps could not be listed; none started', { error: errorMessage(err) });
+    return [];
+  }
   const started: Scheduler[] = [];
-  for (const def of await sweepDefinitions()) {
+  for (const def of defs) {
     try {
       const sweep = buildSweep(def);
       if (!sweep) continue;

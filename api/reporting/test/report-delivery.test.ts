@@ -34,6 +34,7 @@ const mockGetRecipients = jest.fn<AnyFn>();
 const mockRecordBounce = jest.fn<AnyFn>();
 const mockDeliverability = jest.fn<AnyFn>();
 const mockRecordDelivery = jest.fn<AnyFn>();
+const mockClaimDelivery = jest.fn<AnyFn>();
 
 const mockWarn = jest.fn<AnyFn>();
 const mockReaders = jest.fn<AnyFn>();
@@ -62,6 +63,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
     recordBounce: (...a: unknown[]) => mockRecordBounce(...a),
     deliverability: (...a: unknown[]) => mockDeliverability(...a),
     recordDelivery: (...a: unknown[]) => mockRecordDelivery(...a),
+    claimDelivery: (...a: unknown[]) => mockClaimDelivery(...a),
   },
 }));
 
@@ -114,6 +116,7 @@ beforeEach(() => {
   mockDeliverability.mockReturnValue({ deliverable: true });
   mockWebhookDeliver.mockResolvedValue({ ok: true, code: 200 });
   mockRecordDelivery.mockResolvedValue(undefined);
+  mockClaimDelivery.mockResolvedValue(true);
 });
 
 describe('emailAvailable', () => {
@@ -413,12 +416,61 @@ describe('deliverPublishedRun', () => {
 });
 
 describe('deliverAndRecord', () => {
-  it('records `delivering` BEFORE the fan-out and the outcome after it', async () => {
+  it('CLAIMS the run with a `delivering` record BEFORE the fan-out and records the outcome after it', async () => {
     const outcome = await delivery.deliverAndRecord(definition(), run());
-    expect(mockRecordDelivery).toHaveBeenCalledTimes(2);
-    expect(mockRecordDelivery.mock.calls[0]?.[2]).toMatchObject({ state: 'delivering', attempts: 1 });
-    expect(mockRecordDelivery.mock.calls[1]?.[2]).toEqual(outcome);
-    expect(outcome.state).toBe('delivered');
+    // A first delivery claims a run with no record yet (expected attempt: null).
+    expect(mockClaimDelivery).toHaveBeenCalledWith('acme', 'run-1', null, expect.objectContaining({ state: 'delivering', attempts: 1 }));
+    expect(mockRecordDelivery).toHaveBeenCalledTimes(1);
+    expect(mockRecordDelivery.mock.calls[0]?.[2]).toEqual(outcome);
+    expect(outcome?.state).toBe('delivered');
+  });
+
+  /**
+   * Two attempts racing for one run — a double click on redeliver, or a redeliver
+   * landing before the publish's own attempt wrote its record — each read "not
+   * delivering" and each fanned out, so every manager got the report twice. The
+   * claim is a compare-and-set; the loser sends nothing.
+   */
+  it('sends NOTHING when another attempt already claimed the run', async () => {
+    mockClaimDelivery.mockResolvedValue(false);
+    const outcome = await delivery.deliverAndRecord(definition(), run());
+    expect(outcome).toBeNull();
+    expect(mockSystemNotification).not.toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockRecordDelivery).not.toHaveBeenCalled();
+  });
+
+  it('a redelivery claims against the attempt it saw', async () => {
+    const previous = {
+      state: 'failed' as const,
+      attempts: 1,
+      attemptedAt: '2026-09-01T00:00:00.000Z',
+      inApp: 1,
+      email: { sent: 0, failed: 1, skipped: 0 },
+      destinations: { delivered: 0, failed: 0 },
+      emailAvailable: true,
+      relayFailed: true,
+      delivered: { recipientIds: [], destinationIds: [] },
+      notes: [],
+    };
+    await delivery.deliverAndRecord(definition(), run(), previous);
+    expect(mockClaimDelivery).toHaveBeenCalledWith('acme', 'run-1', '2026-09-01T00:00:00.000Z', expect.objectContaining({ state: 'delivering', attempts: 2 }));
+  });
+
+  it('startDelivery answers null (and starts nothing) when the claim is lost', async () => {
+    mockClaimDelivery.mockResolvedValue(false);
+    await expect(delivery.startDelivery(definition(), run())).resolves.toBeNull();
+    expect(mockSystemNotification).not.toHaveBeenCalled();
+  });
+
+  it('NEVER throws when the claim itself fails: recorded as failed and the lead is told', async () => {
+    mockClaimDelivery.mockRejectedValue(new Error('db down'));
+    const outcome = await delivery.deliverAndRecord(definition(), run());
+    expect(outcome?.state).toBe('failed');
+    // Nothing reached a reader: no in-app fan-out, no report email — only the lead's notice.
+    expect(mockReaders).not.toHaveBeenCalled();
+    expect(mockPost.mock.calls.some((c) => (c[1] as { reportRecipients?: unknown }).reportRecipients)).toBe(false);
+    expect(mockSystemNotification).toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: 'user-lead' }));
   });
 
   it('notifies the LEAD when the delivery left someone out', async () => {
@@ -441,8 +493,8 @@ describe('deliverAndRecord', () => {
   it('NEVER throws: a crash mid-delivery is recorded as failed and the lead is told', async () => {
     mockGetRecipients.mockRejectedValue(new Error('db down'));
     const outcome = await delivery.deliverAndRecord(definition(), run());
-    expect(outcome.state).toBe('failed');
-    expect(outcome.notes[0]).toContain('Delivery stopped before it finished: db down');
+    expect(outcome?.state).toBe('failed');
+    expect(outcome?.notes[0]).toContain('Delivery stopped before it finished: db down');
     expect(mockRecordDelivery.mock.calls.at(-1)?.[2]).toMatchObject({ state: 'failed' });
     expect(mockSystemNotification).toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: 'user-lead' }));
   });
@@ -455,11 +507,11 @@ describe('deliverAndRecord', () => {
   it('a crash after the email went out still records who HAS it, so a redelivery skips them', async () => {
     mockDestinations.mockRejectedValue(new Error('db down'));
     const outcome = await delivery.deliverAndRecord(definition(), run());
-    expect(outcome.state).toBe('failed');
-    expect(outcome.inApp).toBe(1);
-    expect(outcome.delivered.recipientIds).toEqual(['rec-1']);
-    expect(outcome.email.sent).toBe(1);
-    expect(outcome.notes[0]).toContain('Delivery stopped before it finished: db down');
+    expect(outcome?.state).toBe('failed');
+    expect(outcome?.inApp).toBe(1);
+    expect(outcome?.delivered.recipientIds).toEqual(['rec-1']);
+    expect(outcome?.email.sent).toBe(1);
+    expect(outcome?.notes[0]).toContain('Delivery stopped before it finished: db down');
     expect(mockRecordDelivery.mock.calls.at(-1)?.[2]).toMatchObject({ state: 'failed', inApp: 1, delivered: { recipientIds: ['rec-1'] } });
   });
 });

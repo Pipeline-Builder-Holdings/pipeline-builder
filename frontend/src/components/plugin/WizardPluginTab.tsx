@@ -1,6 +1,6 @@
 import { useState, useEffect, useEffectEvent, useRef, useCallback } from 'react';
 import { Rocket, Save, CheckCircle } from 'lucide-react';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingSpinner } from '@/components/ui/Loading';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -9,6 +9,7 @@ import { BuildShapeFields } from './BuildShapeFields';
 import { BuildCostHint, buildCreditsBlocked } from '@/components/ui/BuildCostHint';
 import { useOwnQuota } from '@/hooks/useOwnQuota';
 import type { BuildClass, BuildSize } from '@pipeline-builder/api-core/build-catalog';
+import { PLUGIN_COMPUTE_TYPES, PLUGIN_FAILURE_BEHAVIORS, STEP_PLUGIN_TYPES } from '@pipeline-builder/api-core/plugin-catalog';
 import { Textarea } from '@/components/ui/Textarea';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Button } from '@/components/ui/Button';
@@ -46,9 +47,8 @@ type Mode = 'create' | 'edit';
 
 // Build-image plugin types the create path supports (it builds a Docker image
 // from the supplied Dockerfile). ManualApprovalStep needs no build → use Upload.
-const PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep'] as const;
-const COMPUTE_TYPES = ['SMALL', 'MEDIUM', 'LARGE', 'X2_LARGE'] as const;
-const FAILURE_BEHAVIORS = ['fail', 'warn', 'ignore'] as const;
+type BuildablePluginType = Exclude<(typeof STEP_PLUGIN_TYPES)[number], 'ManualApprovalStep'>;
+const PLUGIN_TYPES = STEP_PLUGIN_TYPES.filter((t): t is BuildablePluginType => t !== 'ManualApprovalStep');
 
 // Mirror the server / CLI `plugin validate` checks so a wizard-built plugin
 // can't fail once it reaches the build.
@@ -368,7 +368,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
               }`}>{event.message}</div>
             ))}
             {isBuilding && (
-              <div className="flex items-center gap-2 mt-1 text-xs text-brand"><LoadingSpinner size="sm" /> Building Docker image...</div>
+              <InlineLoading className="mt-1 text-xs text-brand">Building Docker image...</InlineLoading>
             )}
           </div>
         )}
@@ -450,12 +450,12 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
               <Select value={pluginType} onChange={(e) => setPluginType(e.target.value)} disabled={disabled || isWorking || editing}>
                 {PLUGIN_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 {/* Preserve an existing plugin's type even if it isn't a build type we create. */}
-                {editing && !PLUGIN_TYPES.includes(pluginType as (typeof PLUGIN_TYPES)[number]) && <option value={pluginType}>{pluginType}</option>}
+                {editing && !PLUGIN_TYPES.includes(pluginType as BuildablePluginType) && <option value={pluginType}>{pluginType}</option>}
               </Select>
             </FormField>
             <FormField label="Compute type">
               <Select value={computeType} onChange={(e) => setComputeType(e.target.value)} disabled={disabled || isWorking || editing}>
-                {COMPUTE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                {PLUGIN_COMPUTE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </Select>
             </FormField>
           </div>
@@ -496,7 +496,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
               </FormField>
               <FormField label="Failure behavior">
                 <Select value={failureBehavior} onChange={(e) => setFailureBehavior(e.target.value)} disabled>
-                  {FAILURE_BEHAVIORS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  {PLUGIN_FAILURE_BEHAVIORS.map((b) => <option key={b} value={b}>{b}</option>)}
                 </Select>
               </FormField>
               <label className="flex items-center gap-2 text-sm text-fg-muted">
@@ -534,11 +534,11 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
 
             {editing ? (
               <Button onClick={handleSave} disabled={disabled || isWorking || !selectedId}>
-                {saving ? <><LoadingSpinner size="sm" className="mr-2" />Saving…</> : <><Save className="w-4 h-4 mr-2" />Save changes</>}
+                {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Saving…</> : <><Save className="w-4 h-4 mr-2" />Save changes</>}
               </Button>
             ) : (
               <Button onClick={handleCreate} disabled={disabled || isWorking || buildCreditsBlocked(creditQuota?.summary)}>
-                {saving ? <><LoadingSpinner size="sm" className="mr-2" />Queueing build…</> : <><Rocket className="w-4 h-4 mr-2" />Create plugin</>}
+                {saving ? <><LoadingSpinner size="sm" className="mr-2" label={null} />Queueing build…</> : <><Rocket className="w-4 h-4 mr-2" />Create plugin</>}
               </Button>
             )}
           </div>

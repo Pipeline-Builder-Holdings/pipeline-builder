@@ -24,10 +24,11 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 
 const noticeCreate = jest.fn<AnyFn>();
+const noticeDeleteOne = jest.fn<AnyFn>();
 const settingsFindOne = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/quota-notice.js', () => ({
   QUOTA_NOTICE_THRESHOLDS: [80, 100],
-  QuotaNotice: { create: noticeCreate },
+  QuotaNotice: { create: noticeCreate, deleteOne: noticeDeleteOne },
   QuotaNoticeSettings: { findOne: (...a: unknown[]) => ({ lean: () => settingsFindOne(...a) }) },
 }));
 
@@ -44,6 +45,7 @@ beforeEach(() => {
   clearThresholdMemos();
   cfg.quota.thresholdNoticesEnabled = true;
   noticeCreate.mockResolvedValue({});
+  noticeDeleteOne.mockResolvedValue({ deletedCount: 1 });
   settingsFindOne.mockResolvedValue(null);
   sendSystemNotification.mockResolvedValue(true);
   deliver.mockResolvedValue({ ok: true, code: 200 });
@@ -169,6 +171,19 @@ describe('notifyThresholds', () => {
     sendSystemNotification.mockResolvedValue(false);
     await notifyThresholds({ ...base, used: 80, amount: 1 });
     expect(emitCounter).toHaveBeenCalledWith('quota_threshold_notices_total', { type: 'apiCalls', threshold: '80', outcome: 'failed' });
+  });
+
+  it('RELEASES the claim when the inbox delivery fails, so the next crossing or refusal retries it this period', async () => {
+    sendSystemNotification.mockResolvedValueOnce(false);
+    await notifyThresholds({ ...base, used: 100, amount: 0 });
+    expect(noticeDeleteOne).toHaveBeenCalledWith({ rootOrgId: 'root', quotaType: 'apiCalls', periodResetAt: RESET, threshold: 100 });
+    // The other legs wait for the retry, so it does not send them twice.
+    expect(relayPost).not.toHaveBeenCalled();
+
+    // The next refusal at the cap re-claims and delivers.
+    await notifyThresholds({ ...base, used: 100, amount: 0 });
+    expect(sendSystemNotification).toHaveBeenCalledTimes(2);
+    expect(noticeCreate.mock.calls.filter((c) => (c[0] as { threshold: number }).threshold === 100)).toHaveLength(2);
   });
 });
 

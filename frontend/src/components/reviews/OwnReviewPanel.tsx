@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from 'react';
-import { Badge } from '@/components/ui/Badge';
+import { SpecBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -10,7 +10,7 @@ import { formatDay } from '@/components/public-directory/ListingCardView';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
-import { REVIEW_STATUS_COLORS, REVIEW_STATUS_LABELS, reviewErrorMessage } from '@/lib/plugin-reviews';
+import { REVIEW_STATUS, reviewErrorMessage } from '@/lib/plugin-reviews';
 import type { OwnReview } from '@/types/plugin-reviews';
 import { ReviewForm } from './ReviewForm';
 import { SanitizedHtml } from '@/components/ui/SanitizedHtml';
@@ -72,7 +72,7 @@ export function OwnReviewPanel({ review, versions, verifiedUse, readOnly = false
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-semibold text-fg">Your review</h3>
-          <Badge color={REVIEW_STATUS_COLORS[review.status]}>{REVIEW_STATUS_LABELS[review.status]}</Badge>
+          <SpecBadge spec={REVIEW_STATUS[review.status]} />
           {review.verifiedUse && <VerifiedUseBadge />}
         </div>
         <div className="flex gap-2">

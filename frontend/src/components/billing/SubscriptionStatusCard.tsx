@@ -11,6 +11,8 @@ import { formatDateLong } from '@/lib/format';
 interface SubscriptionStatusCardProps {
   subscription: Subscription;
   canChangePlan: boolean;
+  /** False when the plan is managed in AWS Marketplace: billing refuses in-app cancel/reactivate there. */
+  selfService: boolean;
   actionLoading: boolean;
   /** Spinner state for the billing-portal redirect (shared across CTAs). */
   portalLoading: boolean;
@@ -40,6 +42,7 @@ export function dunningMessage(subscription: Subscription): string {
 export function SubscriptionStatusCard({
   subscription,
   canChangePlan,
+  selfService,
   actionLoading,
   portalLoading,
   onReactivate,
@@ -49,7 +52,8 @@ export function SubscriptionStatusCard({
   // Dunning: a failed payment (past_due) puts the subscription at risk. Reserve
   // the alarm styling for it. (The provider's `unpaid` maps to `canceled`.)
   const needsPayment = subscription.status === 'past_due';
-  return (    <Card>
+  return (
+    <Card>
       {/* Dunning banner — a clear path back to good standing before access lapses. */}
       {needsPayment && (
         <div className="mb-4 rounded-lg border border-danger-border bg-danger-bg p-4">
@@ -90,7 +94,8 @@ export function SubscriptionStatusCard({
           <p className="text-sm text-fg-muted">Status</p>
           <p className="text-lg font-medium text-fg">
             {subscriptionStatusLabel(subscription.status)}
-            {subscription.cancelAtPeriodEnd && (                    <span className="ml-2 inline-flex items-center text-xs text-warning">
+            {subscription.cancelAtPeriodEnd && (
+              <span className="ml-2 inline-flex items-center text-xs text-warning">
                 <AlertCircle className="w-3 h-3 mr-1" />
                 Cancels at period end
               </span>
@@ -106,21 +111,24 @@ export function SubscriptionStatusCard({
           <p className="text-sm text-fg">{formatDateLong(subscription.currentPeriodEnd)}</p>
         </div>
       </div>
-      {canChangePlan && (              <div className="mt-4 flex gap-3">
-          {subscription.cancelAtPeriodEnd ? (                  <Button
+      {canChangePlan && selfService && (
+        <div className="mt-4 flex gap-3">
+          {subscription.cancelAtPeriodEnd ? (
+            <Button
               onClick={onReactivate}
               loading={actionLoading}
             >
               Reactivate Subscription
             </Button>
-          ): subscription.planId !== 'developer' ? (                  <Button
+          ) : subscription.planId !== 'developer' ? (
+            <Button
               variant="danger-outline"
               onClick={onCancel}
               disabled={actionLoading}
             >
               Cancel Subscription
             </Button>
-          ): null}
+          ) : null}
         </div>
       )}
     </Card>

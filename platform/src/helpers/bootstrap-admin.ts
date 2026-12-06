@@ -54,7 +54,7 @@ function meter(name: string, labels?: Record<string, string>): void {
 }
 
 /** A bootstrap session older than this since the install is worth alerting on. */
-export const BOOTSTRAP_ALERT_AFTER_MS = 24 * 60 * 60 * 1000;
+const BOOTSTRAP_ALERT_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
  * How long after the install the `bootstrap-setup` assurance exemption stays
@@ -174,7 +174,7 @@ export async function closeBootstrapExceptionOnEnrolment(req: Request, userId: s
 /** When this install came up — the system org's creation time. Used to decide
  *  whether a bootstrap session is suspiciously late. `null` when the system org
  *  doesn't exist yet (the register step itself). */
-export async function installedAt(): Promise<Date | null> {
+async function installedAt(): Promise<Date | null> {
   const { Organization } = await import('../models/index.js');
   const org = await Organization.findById(SYSTEM_ORG_ID).select('createdAt').lean();
   return (org as { createdAt?: Date } | null)?.createdAt ?? null;

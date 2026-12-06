@@ -92,7 +92,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => {
     // pipeline-data's viewer-context tests.
     withViewerContext: (f: unknown) => mockWithViewerContext(f),
     currentViewerUserId: () => mockCurrentViewerUserId(),
-    // message-service.{markAsRead,markThreadAsRead,getUnreadCount,deleteThread}
+    // message-service.{markAsRead,markThreadAsRead,getUnreadCount,cascadeThreadInTx}
     // were migrated to withTenantTx — pass through the same spies the test
     // already tracks (mockDbUpdate / mockDbSelect).
     withTenantTx: (fn: (tx: unknown) => unknown) => fn({
@@ -521,18 +521,20 @@ describe('MessageService', () => {
     });
   });
 
-  // deleteThread cascades soft-delete to all replies in a thread. Tenancy
+  // cascadeThreadInTx cascades soft-delete to all replies in a thread, inside the
+  // root delete's own transaction. Tenancy
   // matters: replies can be authored by either party, so the WHERE clause
   // must scope by `orgId == caller OR recipientOrgId == caller`. Without
   // that filter, a delete-thread call on a guessed UUID could cross tenants.
-  describe('deleteThread', () => {
+  describe('cascadeThreadInTx', () => {
+    const tx = () => ({ update: mockDbUpdate }) as never;
     it('soft-deletes thread replies scoped to the caller org', async () => {
-      // deleteThread doesn't call .returning() — the .where() resolves directly.
+      // The cascade doesn't call .returning() — the .where() resolves directly.
       const whereFn = jest.fn<() => Promise<unknown>>().mockResolvedValue(undefined);
       const setFn = jest.fn<AnyFn>().mockReturnValue({ where: whereFn });
       mockDbUpdate.mockReturnValue({ set: setFn });
 
-      await service.deleteThread('thread-root-1', 'user-1', 'org-1');
+      await service.cascadeThreadInTx(tx(), 'thread-root-1', 'user-1', 'org-1');
 
       expect(mockDbUpdate).toHaveBeenCalled();
       expect(setFn).toHaveBeenCalledWith(expect.objectContaining({
@@ -550,7 +552,7 @@ describe('MessageService', () => {
       const setFn = jest.fn<AnyFn>().mockReturnValue({ where: whereFn });
       mockDbUpdate.mockReturnValue({ set: setFn });
 
-      await service.deleteThread('thread-root-1', 'user-1', 'org-1');
+      await service.cascadeThreadInTx(tx(), 'thread-root-1', 'user-1', 'org-1');
 
       expect(setFn).toHaveBeenCalledTimes(2);
       const [rootSet] = setFn.mock.calls[0] as [Record<string, unknown>];
@@ -567,14 +569,14 @@ describe('MessageService', () => {
 
       // A second thread delete gets a fresh batch id.
       setFn.mockClear();
-      await service.deleteThread('thread-root-2', 'user-1', 'org-1');
+      await service.cascadeThreadInTx(tx(), 'thread-root-2', 'user-1', 'org-1');
       expect((setFn.mock.calls[0] as [Record<string, unknown>])[0].deleteBatchId).not.toBe(rootSet.deleteBatchId);
     });
 
     it('sysadmin (allOrgs) drops the org pin on the root stamp too', async () => {
       const whereFn = jest.fn<AnyFn>().mockResolvedValue(undefined);
       mockDbUpdate.mockReturnValue({ set: jest.fn<AnyFn>().mockReturnValue({ where: whereFn }) });
-      await service.deleteThread('thread-root-1', 'admin', 'sys-org', true);
+      await service.cascadeThreadInTx(tx(), 'thread-root-1', 'admin', 'sys-org', true);
       expect(JSON.stringify(whereFn.mock.calls[0])).not.toContain('"col":"orgId"');
     });
   });
@@ -847,6 +849,28 @@ describe('MessageService', () => {
       mockAttachmentDeleteReturning.mockResolvedValue([]);
       await service.purgeById('msg-1');
       expect(mockDeleteAttachments.mock.calls[1][0]).toEqual([]);
+    });
+
+    it('drops a rolled-back stash that no later purge consumes (no per-process leak)', async () => {
+      const now = jest.spyOn(Date, 'now');
+      try {
+        now.mockReturnValue(1_000_000);
+        mockParentDelete.mockRejectedValueOnce(new Error('commit failed'));
+        await expect(service.purgeById('msg-1')).rejects.toThrow('commit failed');
+        const stash = (service as unknown as { purgedBlobKeys: Map<string, unknown> }).purgedBlobKeys;
+        expect(stash.has('msg-1')).toBe(true);
+
+        // msg-1 is restored and never purged; an unrelated purge an hour later
+        // sweeps its stale entry (a rollback resurrected the attachment rows, so
+        // any later purge of msg-1 re-stashes them).
+        now.mockReturnValue(1_000_000 + 60 * 60 * 1000);
+        mockAttachmentDeleteReturning.mockResolvedValue([{ messageId: 'msg-2', storageKey: 'org-1/att-9/z.png' }]);
+        await service.purgeById('msg-2');
+        expect(stash.has('msg-1')).toBe(false);
+        expect(mockDeleteAttachments).toHaveBeenLastCalledWith(['org-1/att-9/z.png']);
+      } finally {
+        now.mockRestore();
+      }
     });
   });
 });

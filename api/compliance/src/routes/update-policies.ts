@@ -1,11 +1,12 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendEntityNotFound, ErrorCode, audited, getParam, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, sendEntityNotFound, ErrorCode, audited, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
 import { auditedChanges } from '../helpers/audit-changes.js';
+import { uuidParam } from '../helpers/uuid-param.js';
 import { compliancePolicyService } from '../services/policy-service.js';
 
 const CompliancePolicyUpdateSchema = z.object({
@@ -21,8 +22,8 @@ export function createUpdatePolicyRoutes(): Router {
   const router = Router();
 
   router.put('/:id', requirePermission('compliance:write'), audited('compliance.policy.update'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
-    const id = getParam(req.params, 'id');
-    if (!id) return sendBadRequest(res, 'Policy ID is required', ErrorCode.MISSING_REQUIRED_FIELD);
+    const id = uuidParam(req, res, 'id');
+    if (!id) return;
 
     const validation = validateBody(req, CompliancePolicyUpdateSchema);
     if (!validation.ok) {

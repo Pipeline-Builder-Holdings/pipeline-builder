@@ -31,7 +31,6 @@
 import {
   createLogger,
   createScheduler,
-  DEFAULT_LEADER_LOCK_TTL_MS,
   leaderLockKey,
   recordAudit,
   SYSTEM_ACTOR_ID,
@@ -169,7 +168,7 @@ export function startExemptionExpiryScheduler(opts: { intervalMs?: number; start
     // Daily by default — enough at day-granularity warnings.
     intervalMs: opts.intervalMs ?? config.exemptionExpiry.intervalMs,
     startupDelayMs: opts.startupDelayMs ?? config.exemptionExpiry.startupDelayMs,
-    lock: { key: leaderLockKey('compliance', 'exemption-expiry'), ttlMs: DEFAULT_LEADER_LOCK_TTL_MS },
+    lock: { key: leaderLockKey('compliance', 'exemption-expiry'), ttlMs: config.exemptionExpiry.lockTtlMs },
     run: async () => {
       await runWithTenantContext({ isSuperAdmin: true }, async () => {
         const now = new Date();

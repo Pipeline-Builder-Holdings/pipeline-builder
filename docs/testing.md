@@ -282,7 +282,7 @@ Found by looking, and recorded as `no-ui` dispositions. None is reachable from t
 | `platform POST /auth/device/code`, `POST /auth/device/token` | The CLI's device-authorization grant. The dashboard drives only the human half (`/auth/device/authorize`, approve, deny). |
 | `platform POST /auth/token/exchange` | Service-account token exchange. |
 | `platform POST /auth/key/rotate`, `POST /auth/key/revoke` | Unattended service-account key self-rotation/revocation — the audit-event text says explicitly that no person is present. |
-| `compliance POST /compliance/validate/pipeline`, `POST /compliance/validate/plugin` | The enforcing (non dry-run) validation, called by the CDK at deploy time. The client layer only has the `/dry-run` variants. |
+| `compliance POST /compliance/validate/pipeline`, `POST /compliance/validate/plugin` | The enforcing (non dry-run) validation — service-principal only, called by api/plugin and api/pipeline while they create or update the entity. The client layer only has the `/dry-run` variants. |
 | `plugin POST /plugins/runtime-check` | `pipeline-manager plugin verify`, the report-only run-time grade of a pipeline's plugin images. |
 | `pipeline POST /pipelines/:id/security-reports` | A pipeline run uploading its scanner report (`pipeline-manager security-report upload`, or a plugin step). |
 | `pipeline POST /pipelines/runners` | `pipeline-manager infra setup-account`, registering a pending runner before it deploys the runner stack. |

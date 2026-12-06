@@ -37,7 +37,24 @@ const {
   buildOrgQuotaResponse,
   buildDefaultOrgQuotaResponse,
   buildReserveResult,
+  isAtRisk,
 } = await import('../src/helpers/quota-helpers.js');
+
+describe('isAtRisk — the exact threshold test (the notices\' own rule)', () => {
+  it('does NOT round 79.5% up into the 80% band', () => {
+    expect(isAtRisk({ used: 795, limit: 1000 }, 80)).toBe(false);
+    expect(isAtRisk({ used: 800, limit: 1000 }, 80)).toBe(true);
+  });
+
+  it('does NOT report 99.5% as exhausted at threshold 100', () => {
+    expect(isAtRisk({ used: 995, limit: 1000 }, 100)).toBe(false);
+    expect(isAtRisk({ used: 1000, limit: 1000 }, 100)).toBe(true);
+  });
+
+  it('treats a 0 limit as permanently at risk', () => {
+    expect(isAtRisk({ used: 0, limit: 0 }, 100)).toBe(true);
+  });
+});
 
 // Tests
 

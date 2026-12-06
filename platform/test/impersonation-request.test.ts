@@ -36,9 +36,11 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   IMPERSONATION_REASON_MAX: 500,
 }));
 
-const { impersonationService, decideInitialApproval, effectiveStatus, BREAKGLASS_CAP } = await import(
+const { impersonationService, decideInitialApproval, effectiveStatus } = await import(
   '../src/services/impersonation-service.js'
 );
+const { envLite } = await import('../src/config/env-lite.js');
+const BREAKGLASS_CAP = envLite.breakglassCap;
 const { IMP_NOT_APPROVED, IMP_EXPIRED, IMP_ALREADY_DECIDED, IMP_NOT_LIVE } = await import('../src/services/impersonation-errors.js');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */

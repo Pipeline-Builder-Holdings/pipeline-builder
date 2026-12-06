@@ -1,13 +1,14 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { PIPELINE_SOURCE_TRIGGERS, PLUGIN_FAILURE_BEHAVIORS, VisibilitySchema } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /** Structured-output schema for AI pipeline generation — the BuilderProps shape the model must produce. */
 
 const PluginFilterSchema = z.object({
   version: z.string().optional().describe('Semantic version of the plugin'),
-  visibility: z.enum(['public', 'private']).optional().describe('Plugin visibility'),
+  visibility: VisibilitySchema.optional().describe('Plugin visibility'),
   isActive: z.boolean().optional().describe('Whether the plugin is active'),
   isDefault: z.boolean().optional().describe('Whether to use the default version of this plugin'),
 }).optional().describe('Optional filter criteria for plugin resolution');
@@ -33,7 +34,7 @@ const SourceSchema = z.discriminatedUnion('type', [
     options: z.object({
       repo: z.string().describe('GitHub repository in format "owner/repo"'),
       branch: z.string().optional().describe('Branch name, defaults to "main"'),
-      trigger: z.enum(['NONE', 'AUTO', 'SCHEDULE']).optional().describe('Trigger behavior'),
+      trigger: z.enum(PIPELINE_SOURCE_TRIGGERS).optional().describe('Trigger behavior'),
     }),
   }),
   z.object({
@@ -41,7 +42,7 @@ const SourceSchema = z.discriminatedUnion('type', [
     options: z.object({
       bucketName: z.string().describe('S3 bucket name'),
       objectKey: z.string().optional().describe('Object key, defaults to "source.zip"'),
-      trigger: z.enum(['NONE', 'AUTO', 'SCHEDULE']).optional(),
+      trigger: z.enum(PIPELINE_SOURCE_TRIGGERS).optional(),
     }),
   }),
   z.object({
@@ -50,7 +51,7 @@ const SourceSchema = z.discriminatedUnion('type', [
       repo: z.string().describe('Repository in format "owner/repo"'),
       branch: z.string().optional().describe('Branch name, defaults to "main"'),
       connectionArn: z.string().describe('CodeStar connection ARN'),
-      trigger: z.enum(['NONE', 'AUTO', 'SCHEDULE']).optional(),
+      trigger: z.enum(PIPELINE_SOURCE_TRIGGERS).optional(),
       codeBuildCloneOutput: z.boolean().optional(),
     }),
   }),
@@ -59,7 +60,7 @@ const SourceSchema = z.discriminatedUnion('type', [
     options: z.object({
       repositoryName: z.string().describe('CodeCommit repository name'),
       branch: z.string().optional().describe('Branch name, defaults to "main"'),
-      trigger: z.enum(['NONE', 'AUTO', 'SCHEDULE']).optional(),
+      trigger: z.enum(PIPELINE_SOURCE_TRIGGERS).optional(),
     }),
   }),
 ]);
@@ -69,7 +70,7 @@ const StageStepSchema = StepCustomizationSchema.extend({
   metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
   position: z.enum(['pre', 'post']).optional().describe('Step position: "pre" (before deploy) or "post" (after deploy)'),
   timeout: z.number().optional().describe('CodeBuild timeout in minutes'),
-  failureBehavior: z.enum(['fail', 'warn', 'ignore']).optional().describe('What happens when this step fails: fail (stop), warn (log and continue), ignore (silent continue)'),
+  failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).optional().describe('What happens when this step fails: fail (stop), warn (log and continue), ignore (silent continue)'),
   inputArtifact: z.string().optional().describe('Name of a previous stage step to use as input artifact for cross-stage file passing'),
 });
 

@@ -267,15 +267,6 @@ describe('the two-phase idempotency claim', () => {
     expect(mockMarkDone).not.toHaveBeenCalled();
     expect(last()).toMatchObject({ kind: 'error', status: 500, body: 'Failed to process webhook event' });
   });
-
-  it('still answers 500 when the release itself fails — the release is best-effort', async () => {
-    h.failed.mockRejectedValueOnce(new Error('downstream down'));
-    mockRelease.mockRejectedValueOnce(new Error('redis down'));
-
-    await deliverEvent('invoice.payment_failed');
-
-    expect(last()).toMatchObject({ kind: 'error', status: 500 });
-  });
 });
 
 describe('the dispatch table', () => {

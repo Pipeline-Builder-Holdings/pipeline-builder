@@ -8,7 +8,7 @@
  * A key is a high-entropy random string with a human-readable prefix:
  *
  *     pb_pat_<43 base64url chars>     personal access key (a person's credential)
- *     pb_sa_<43 base64url chars>      service-account key (reserved; not minted yet)
+ *     pb_sa_<43 base64url chars>      service-account key (an org service account's credential)
  *
  * The key itself is NEVER stored — platform keeps only `sha256(key)` plus the
  * prefix and last four characters, which is all the UI needs to name one. It is
@@ -26,7 +26,7 @@ import { createHash, randomBytes } from 'crypto';
 /** Prefixes that name what kind of principal a key speaks for. */
 export const API_KEY_PREFIXES = ['pb_pat', 'pb_sa'] as const;
 
-/** One of {@link API_KEY_PREFIXES}. `pb_sa` is reserved for service accounts. */
+/** One of {@link API_KEY_PREFIXES}. `pb_sa` keys belong to org service accounts. */
 export type ApiKeyPrefix = (typeof API_KEY_PREFIXES)[number];
 
 /** Random bytes behind each key — 256 bits, base64url-encoded to 43 chars. */

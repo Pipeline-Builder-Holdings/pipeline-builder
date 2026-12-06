@@ -1,15 +1,13 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { BILLING_INTERVALS, createLogger } from '@pipeline-builder/api-core';
 import { setGauge } from '@pipeline-builder/api-server';
 import { getBillingConfig } from '../config/billing-config.js';
 import { config } from '../config.js';
 import { isUsablePrice } from './marketplace-credit.js';
 
 const logger = createLogger('billing-config-validate');
-
-const INTERVALS = ['monthly', 'annual'] as const;
 
 /**
  * Every reason this check can report, per provider. Published as 0 OR 1 — see `report`.
@@ -73,7 +71,7 @@ function validateStripe(): void {
   // Every chargeable plan × interval needs a Stripe Price, or subscribe fails fast.
   for (const plan of billing.plans) {
     if (plan.tier === 'unlimited') continue; // billing-disabled default, never sold
-    for (const iv of INTERVALS) {
+    for (const iv of BILLING_INTERVALS) {
       if ((plan.prices?.[iv] ?? 0) > 0 && !priceMap[`${plan.id}_${iv}`]) missing.push(`${plan.id}_${iv}`);
     }
   }
@@ -84,7 +82,7 @@ function validateStripe(): void {
   // raises a false price_map_incomplete warning.
   for (const bundle of billing.bundles ?? []) {
     if (!bundle.isActive) continue;
-    for (const iv of INTERVALS) {
+    for (const iv of BILLING_INTERVALS) {
       if ((bundle.prices?.[iv] ?? 0) > 0 && !priceMap[`${bundle.id}_${iv}`]) missing.push(`${bundle.id}_${iv}`);
     }
   }

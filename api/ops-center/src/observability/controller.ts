@@ -24,7 +24,7 @@
  *   - Valid query returning empty result        → 200 with `{samples: []}` / `{series: []}` / `{entries: []}`
  */
 
-import { parsePage, parseQueryString, sendError, sendSuccess, isSystemAdmin, isReasonableString } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, parsePage, parseQueryString, recordAuthzDenial, sendError, sendSuccess, isSystemAdmin, isReasonableString } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import * as am from './alertmanager-client.js';
 import {
@@ -44,6 +44,8 @@ import { REQUEST_LIMITS } from '../config/request-limits.js';
 import { audit } from '../helpers/audit.js';
 import { ensureAuthenticated, forbid, getAdminContext, withController } from '../helpers/controller-helper.js';
 import { queryAuditActivity } from '../services/platform-client.js';
+
+const logger = createLogger('observability-controller');
 
 /** The fixed input bounds this controller enforces (see config/request-limits.ts). */
 const { auditPanel: AUDIT, queryBatch: BATCH, silence: SILENCE } = REQUEST_LIMITS;
@@ -255,8 +257,10 @@ export const observabilityQueryBatch = withController('Observability batch query
         actor: q.actor,
         requestId: q.requestId,
       }, caller);
-    } catch {
-      // An audit-trail read that throws (Mongo down) fails only its own slot.
+    } catch (err) {
+      // An audit-trail read that throws (platform down) or an unexpected error
+      // fails only its own slot — but is logged, never swallowed.
+      logger.warn('Catalog query failed', { key: typeof q.key === 'string' ? q.key : undefined, error: errorMessage(err) });
       outcome = fail(500, 'Observability query failed');
     }
     return [q.id as string, outcome] as const;
@@ -478,13 +482,13 @@ export const observabilitySilenceDelete = withController('Observability silence 
     try {
       const silences = await am.listSilences();
       const target = silences.find(s => s.id === id);
-      if (!target) {
-        sendError(res, 404, 'Silence not found');
-        return;
-      }
-      const ownsIt = silenceOwnedBy(target.matchers, orgId);
+      // Another org's silence answers exactly like an unknown id: the list
+      // hides it, so a 403 here would confirm that it exists. The denial is
+      // still recorded on the authz trail.
+      const ownsIt = target !== undefined && silenceOwnedBy(target.matchers, orgId);
+      if (target && !ownsIt) recordAuthzDenial(req, 'org-scope');
       if (!ownsIt) {
-        forbid(req, res, 'org-scope', 'You can only delete silences in your own organization');
+        sendError(res, 404, 'Silence not found');
         return;
       }
     } catch (err) {

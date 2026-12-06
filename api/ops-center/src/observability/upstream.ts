@@ -120,6 +120,7 @@ export type UpstreamFailureResult =
  * unreachable backend yields `{ ...degradeTo, degraded: true }` (a success) so a
  * dashboard renders a clean empty state; without it (writes) it is a 502. A
  * rejection is always a 500, since only our own query building can produce one.
+ * A non-backend error is rethrown.
  *
  * Separate from {@link sendUpstreamFailure} so a batch can place each failure
  * in its own result slot instead of answering the whole request with it.
@@ -129,9 +130,12 @@ export function upstreamFailureResult(
   messages: UpstreamFailureMessages,
   degradeTo?: Record<string, unknown>,
 ): UpstreamFailureResult {
-  const kind = isUpstreamError(err) ? err.kind : undefined;
-  if (kind === 'unreachable' && degradeTo) return { ok: true, body: { ...degradeTo, degraded: true } };
-  if (kind === 'upstream-4xx') return { ok: false, status: 500, message: messages.rejected };
+  // Anything that is not a backend failure — a platform outage while resolving
+  // tenants, a bug in our own code — is not "backend unreachable": rethrow it so
+  // the controller wrapper logs it and answers 500.
+  if (!isUpstreamError(err)) throw err;
+  if (err.kind === 'unreachable' && degradeTo) return { ok: true, body: { ...degradeTo, degraded: true } };
+  if (err.kind === 'upstream-4xx') return { ok: false, status: 500, message: messages.rejected };
   return { ok: false, status: 502, message: messages.unreachable };
 }
 

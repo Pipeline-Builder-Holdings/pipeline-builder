@@ -21,14 +21,16 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 const incCounter = jest.fn();
 const setGauge = jest.fn();
+const resetGauge = jest.fn();
 jest.unstable_mockModule('../src/observability/metrics.js', () => ({
   incCounter: (...a: unknown[]) => incCounter(...a),
   setGauge: (...a: unknown[]) => setGauge(...a),
+  resetGauge: (...a: unknown[]) => resetGauge(...a),
 }));
 
 const { publishRotaCoverage } = await import('../src/services/oncall-rota.js');
 
-beforeEach(() => { incCounter.mockClear(); setGauge.mockClear(); });
+beforeEach(() => { incCounter.mockClear(); setGauge.mockClear(); resetGauge.mockClear(); });
 
 describe('publishRotaCoverage', () => {
   it('writes NO gauge when coverage is unknown, and counts the unknown read', async () => {
@@ -36,6 +38,12 @@ describe('publishRotaCoverage', () => {
     await publishRotaCoverage();
     expect(setGauge).not.toHaveBeenCalled();
     expect(incCounter).toHaveBeenCalledWith('oncall_rota_reads_total', { outcome: 'unknown' });
+  });
+
+  it('DROPS a previously published value when the answer becomes unknown (a stale 0 reads as "covered")', async () => {
+    coverage = { known: false };
+    await publishRotaCoverage();
+    expect(resetGauge).toHaveBeenCalledWith('oncall_schedule_uncovered_seconds');
   });
 
   it('publishes the uncovered seconds of a rota with a gap', async () => {

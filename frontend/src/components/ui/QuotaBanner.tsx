@@ -11,8 +11,9 @@ import { useNotificationPrefs } from '@/lib/notification-prefs';
 import { highestPressure, QUOTA_TYPE_LABEL, type QuotaPressure, type QuotaPressureLevel } from '@/lib/quota-pressure';
 import type { OrgQuotaResponse } from '@/types';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
+import { config } from '@/lib/config';
+import { sameOriginPath } from '@/lib/same-origin';
 
-const REFRESH_MS = 60_000; // 60s freshness window
 const DISMISS_KEY = 'quotaBannerDismissed';
 
 interface BannerStyle {
@@ -102,7 +103,7 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
   }, [unmountedRef]);
   // Background tabs skip the poll (the data would be stale anyway) and catch up
   // as soon as the tab is visible again.
-  usePolling(refresh, REFRESH_MS, { pauseWhenHidden: true });
+  usePolling(refresh, config.dashboardRefreshMs, { pauseWhenHidden: true });
 
   const { user } = useAuth();
   const { muteQuotaWarnings } = useNotificationPrefs(user?.id, user?.organizationId);
@@ -172,9 +173,7 @@ export function QuotaExceededNotice({ className = '' }: { className?: string } =
 
   const resetMs = detail.resetAt ? Date.parse(detail.resetAt) : NaN;
   // Same-origin paths only: the body is server data, and a link is a link.
-  const upgradeHref = detail.upgradeUrl?.startsWith('/') && !detail.upgradeUrl.startsWith('//')
-    ? detail.upgradeUrl
-    : STYLES.critical.href;
+  const upgradeHref = sameOriginPath(detail.upgradeUrl) ?? STYLES.critical.href;
   const label = detail.quotaType && detail.quotaType in QUOTA_TYPE_LABEL
     ? QUOTA_TYPE_LABEL[detail.quotaType as keyof typeof QUOTA_TYPE_LABEL]
     : detail.quotaType;

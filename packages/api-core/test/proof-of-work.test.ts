@@ -37,6 +37,16 @@ describe('createProofOfWorkChallenge / parseProofOfWorkChallenge', () => {
     expect(typeof body!.nonce).toBe('string');
   });
 
+  it('accepts only the exact signature string, so one challenge cannot be respelled into many single-use keys', () => {
+    const c = createProofOfWorkChallenge(SECRET, { difficulty: 8 });
+    // base64url decoding ignores padding and stray characters; each variant
+    // would hash to a fresh replay-store key.
+    for (const variant of [`${c.challenge}=`, `${c.challenge}==`, `${c.challenge}!!`]) {
+      expect(parseProofOfWorkChallenge(variant, SECRET)).toBeNull();
+    }
+    expect(parseProofOfWorkChallenge(c.challenge, SECRET)).not.toBeNull();
+  });
+
   it('issues a different challenge every time', () => {
     expect(createProofOfWorkChallenge(SECRET).challenge).not.toBe(createProofOfWorkChallenge(SECRET).challenge);
   });

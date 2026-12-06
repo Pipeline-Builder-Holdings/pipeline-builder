@@ -108,7 +108,7 @@ export function getReportTemplate(id: string): ReportTemplateSpec | undefined {
  * load so a template referencing a removed section fails the BUILD rather than
  * producing a report full of "Unknown report section" panels in production.
  */
-export function assertTemplatesResolve(): void {
+function assertTemplatesResolve(): void {
   for (const template of REPORT_TEMPLATE_SPECS) {
     for (const id of template.sections) {
       if (!getReportSection(id)) {

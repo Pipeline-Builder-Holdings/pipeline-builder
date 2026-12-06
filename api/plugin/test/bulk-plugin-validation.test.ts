@@ -387,8 +387,8 @@ describe('PUT /plugins/bulk/update — exact ids, visibility ladder, singular de
 
   it('403s (listing the ids) when a member without plugins:publish targets a PUBLIC plugin', async () => {
     mockFindByIds.mockResolvedValue([
-      { id: P1, visibility: 'org', createdBy: 'x' },
-      { id: P2, visibility: 'public', createdBy: 'u-1' },
+      { id: P1, orgId: 'org-1', visibility: 'org', createdBy: 'x' },
+      { id: P2, orgId: 'org-1', visibility: 'public', createdBy: 'u-1' },
     ]);
     const { res, status, json } = makeRes();
     await getUpdateHandler()({ body: { ids: [P1, P2], data: { isActive: false } }, user: { permissions: [] } }, res);
@@ -400,7 +400,7 @@ describe('PUT /plugins/bulk/update — exact ids, visibility ladder, singular de
   });
 
   it("403s on another author's PRIVATE plugin", async () => {
-    mockFindByIds.mockResolvedValue([{ id: P1, visibility: 'private', createdBy: 'someone-else' }]);
+    mockFindByIds.mockResolvedValue([{ id: P1, orgId: 'org-1', visibility: 'private', createdBy: 'someone-else' }]);
     const { res, status } = makeRes();
     await getUpdateHandler()({ body: { ids: [P1], data: { isActive: false } }, user: { permissions: [] } }, res);
     expect(status).toHaveBeenCalledWith(403);
@@ -408,7 +408,7 @@ describe('PUT /plugins/bulk/update — exact ids, visibility ladder, singular de
   });
 
   it('lets a plugins:publish holder update a PUBLIC plugin, with exact ids', async () => {
-    mockFindByIds.mockResolvedValue([{ id: P2, visibility: 'public', createdBy: 'x' }]);
+    mockFindByIds.mockResolvedValue([{ id: P2, orgId: 'org-1', visibility: 'public', createdBy: 'x' }]);
     const { res } = makeRes();
     await getUpdateHandler()({ body: { ids: [P2], data: { isActive: false } }, user: { permissions: ['plugins:publish'] } }, res);
     expect(mockFindByIds).toHaveBeenCalledWith([P2], 'org-1');

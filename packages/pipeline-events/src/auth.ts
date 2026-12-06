@@ -35,6 +35,12 @@ const credential = createPlatformCredential({
 
 let cachedToken: string | null = null;
 let cachedTokenExpiresAt = 0;
+/**
+ * The exchange in flight, shared by every concurrent caller: a cold container
+ * resolves each record of a batch in parallel, and platform rate-limits the
+ * exchange per key, so N callers must not make N exchanges.
+ */
+let inflight: Promise<string> | null = null;
 
 /**
  * Trade the stored key for a short-lived platform token, cached per warm
@@ -43,7 +49,17 @@ let cachedTokenExpiresAt = 0;
  */
 export async function getAuthToken(): Promise<string> {
   if (cachedToken && Date.now() < cachedTokenExpiresAt) return cachedToken;
+  if (!inflight) {
+    const exchange = exchangeKey();
+    inflight = exchange;
+    // Cleared on settle either way, so a failed exchange is retried by the next call.
+    void exchange.finally(() => { if (inflight === exchange) inflight = null; }).catch(() => undefined);
+  }
+  return inflight;
+}
 
+/** One exchange of the stored key for a token; caches the result. */
+async function exchangeKey(): Promise<string> {
   const baseUrl = loadEventsConfig().platformBaseUrl;
   if (!baseUrl) throw new Error('PLATFORM_BASE_URL environment variable is required');
   const key = await credential.getKey();
@@ -93,6 +109,7 @@ export async function getAuthToken(): Promise<string> {
  * a new container, so it is kept.
  */
 export function invalidateCredential(): void {
+  inflight = null;
   cachedToken = null;
   cachedTokenExpiresAt = 0;
   credential.invalidate();
@@ -100,6 +117,7 @@ export function invalidateCredential(): void {
 
 /** @internal Test-only: forget every cached credential. */
 export function _resetAuthForTests(): void {
+  inflight = null;
   cachedToken = null;
   cachedTokenExpiresAt = 0;
   credential.reset();

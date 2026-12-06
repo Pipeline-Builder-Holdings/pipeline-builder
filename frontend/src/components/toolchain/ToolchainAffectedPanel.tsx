@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
@@ -56,7 +56,7 @@ export function ToolchainAffectedPanel({ releaseVersion, canWrite }: { releaseVe
   if (!data) {
     return read.error
       ? <RetryError message={formatError(read.error, 'Could not load affected pipelines')} onRetry={read.refetch} />
-      : <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+      : <InlineLoading className="py-4 text-sm text-fg-muted" />;
   }
 
   const pipelines = data.orgs.reduce((n, o) => n + o.pipelineCount, 0);

@@ -25,7 +25,7 @@ import { envInt, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from '@pipeline-builde
  */
 
 /** Parse a positive-int env day-count, clamped to [MIN, MAX], else `fallback`. */
-export function retentionEnvDays(name: string, fallback: number): number {
+function retentionEnvDays(name: string, fallback: number): number {
   const days = envInt(name, fallback);
   return days < RETENTION_MIN_DAYS ? fallback : Math.min(days, RETENTION_MAX_DAYS);
 }

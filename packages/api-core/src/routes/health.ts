@@ -26,7 +26,6 @@ export interface HealthCheckOptions {
 async function buildHealthResponse(options: HealthCheckOptions): Promise<{
   response: HealthCheckResponse;
   hasDisconnected: boolean;
-  checkFailed: boolean;
 }> {
   const { serviceName, version, checkDependencies } = options;
   const response: HealthCheckResponse = {
@@ -38,7 +37,7 @@ async function buildHealthResponse(options: HealthCheckOptions): Promise<{
   if (version) response.version = version;
 
   if (!checkDependencies) {
-    return { response, hasDisconnected: false, checkFailed: false };
+    return { response, hasDisconnected: false };
   }
 
   try {
@@ -46,10 +45,10 @@ async function buildHealthResponse(options: HealthCheckOptions): Promise<{
     const hasDisconnected = Object.values(response.dependencies).some(
       (status) => status === 'disconnected',
     );
-    return { response, hasDisconnected, checkFailed: false };
+    return { response, hasDisconnected };
   } catch {
     response.dependencies = { check: 'disconnected' };
-    return { response, hasDisconnected: true, checkFailed: true };
+    return { response, hasDisconnected: true };
   }
 }
 

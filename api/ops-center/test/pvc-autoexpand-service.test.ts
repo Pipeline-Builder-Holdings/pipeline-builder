@@ -15,6 +15,7 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { K8sHttpError } from '../src/utils/k8s-error.js';
 
 const k8s = jest.fn<(path: string, init?: { method?: string; contentType?: string; body?: string }) => Promise<unknown>>();
 jest.unstable_mockModule('../src/utils/k8s-client.js', () => ({ k8sRequest: (p: string, i?: never) => k8s(p, i) }));
@@ -68,6 +69,12 @@ describe('refusals before the API is touched', () => {
 
   it('no Redis: fails CLOSED', async () => {
     redisAvailable = false;
+    expect(await expandClaim('pb', 'c', CFG)).toMatchObject({ outcome: 'error', detail: expect.stringMatching(/Redis unavailable/) });
+    expect(k8s).not.toHaveBeenCalled();
+  });
+
+  it('a Redis ERROR on the cooldown claim fails closed as an outcome, never a thrown 500', async () => {
+    redis.set.mockRejectedValue(new Error('READONLY'));
     expect(await expandClaim('pb', 'c', CFG)).toMatchObject({ outcome: 'error', detail: expect.stringMatching(/Redis unavailable/) });
     expect(k8s).not.toHaveBeenCalled();
   });
@@ -185,7 +192,7 @@ describe('reconcileTemplateDrift (gauge derived from the cluster)', () => {
   const sts = (replicas: number, template: string, storage: string) => ({
     spec: { replicas, volumeClaimTemplates: [{ metadata: { name: template }, spec: { resources: { requests: { storage } } } }] },
   });
-  const notFound = (path: string) => new Error(`k8s GET ${path} -> 404 {"kind":"Status"}`);
+  const notFound = (path: string) => new K8sHttpError(404, 'GET', path, '{"kind":"Status"}');
   /** Route GETs by path; anything unlisted is a 404. */
   const cluster = (objects: Record<string, unknown>) => k8s.mockImplementation(async (path: string) => {
     for (const [suffix, body] of Object.entries(objects)) if (path.endsWith(suffix)) return body;

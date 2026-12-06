@@ -53,9 +53,11 @@ jest.unstable_mockModule('../src/helpers/campaign.js', () => ({
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const store = new Map<string, Row>();
 const mockCreate = jest.fn(async (doc: Row) => { const row = { ...doc, createdAt: new Date(), updatedAt: new Date() }; store.set(doc._id, row); return row; });
-const mockFindByIdAndUpdate = jest.fn(async (id: string, u: { $set?: Row; $unset?: Row }, _opts?: unknown) => {
-  const row = store.get(id);
+const mockFindOneAndUpdate = jest.fn(async (filter: { _id: string; spentCents?: { $lte: number } }, u: { $set?: Row; $unset?: Row }, _opts?: unknown) => {
+  const row = store.get(filter._id);
   if (!row) return null;
+  // The budget guard rides the write: honoured, or the mock hides the race.
+  if (filter.spentCents && !((row.spentCents as number ?? 0) <= filter.spentCents.$lte)) return null;
   Object.assign(row, u.$set ?? {});
   for (const k of Object.keys(u.$unset ?? {})) delete row[k];
   return row;
@@ -67,7 +69,7 @@ jest.unstable_mockModule('../src/models/campaign.js', () => ({
     create: mockCreate,
     exists: async (q: { _id: string }) => (store.has(q._id) ? { _id: q._id } : null),
     findById: async (id: string) => store.get(id) ?? null,
-    findByIdAndUpdate: mockFindByIdAndUpdate,
+    findOneAndUpdate: mockFindOneAndUpdate,
     find: mockFind,
     countDocuments: jest.fn(async () => listed.length),
   },
@@ -197,7 +199,7 @@ describe('PUT /admin/campaigns/:id', () => {
   it('updates only the provided fields and audits them', async () => {
     seed();
     await put({ name: 'Summer sale', exclusive: true });
-    expect(mockFindByIdAndUpdate).toHaveBeenCalledWith('summer26', { $set: { name: 'Summer sale', exclusive: true } }, { new: true });
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: 'summer26' }), { $set: { name: 'Summer sale', exclusive: true } }, { new: true });
     expect(mockRecordAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.campaign.update', details: { campaign: 'summer26', name: 'Summer sale', exclusive: true } }));
   });
 
@@ -210,20 +212,36 @@ describe('PUT /admin/campaigns/:id', () => {
     seed({ spentCents: 2_500 });
     await put({ budgetCents: 2_000 });
     expect(mockSendBadRequest).toHaveBeenCalledWith({}, 'Budget cannot be set below the 2500c already committed', 'VALIDATION_ERROR');
-    expect(mockFindByIdAndUpdate).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('refuses (409) a budget that a concurrent redemption overtook between the check and the write', async () => {
+    seed({ spentCents: 4_000 });
+    const { Campaign } = await import('../src/models/campaign.js') as unknown as { Campaign: { findById: (id: string) => Promise<unknown> } };
+    const realFindById = Campaign.findById;
+    // The check reads 4000c spent; a redemption lands before the write and spends 6000c.
+    Campaign.findById = async (id: string) => { const snap = { ...store.get(id) }; store.get(id)!.spentCents = 6_000; return snap; };
+    try {
+      await put({ budgetCents: 5_000 });
+    } finally {
+      Campaign.findById = realFindById;
+    }
+    expect(mockSendError).toHaveBeenCalledWith({}, 409, expect.stringContaining('changed'), 'CONFLICT');
+    expect(store.get('summer26')!.budgetCents).toBe(10_000);
+    expect(mockRecordAudit).not.toHaveBeenCalled();
   });
 
   it('allows a budget exactly at the committed spend', async () => {
     seed({ spentCents: 2_500 });
     await put({ budgetCents: 2_500 });
-    expect(mockFindByIdAndUpdate).toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).toHaveBeenCalled();
   });
 
   it('refuses an edit that INVERTS the stored window (regression: edit skipped the create rule)', async () => {
     seed({ startsAt: new Date('2026-12-01T00:00:00Z') });
     await put({ endsAt: '2026-11-01T00:00:00Z' });
     expect(mockSendBadRequest).toHaveBeenCalledWith({}, 'startsAt must be before endsAt', 'VALIDATION_ERROR');
-    expect(mockFindByIdAndUpdate).not.toHaveBeenCalled();
+    expect(mockFindOneAndUpdate).not.toHaveBeenCalled();
   });
 
   it('404s a budget or window edit of an unknown campaign', async () => {
@@ -234,8 +252,7 @@ describe('PUT /admin/campaigns/:id', () => {
   it('CLEARS budget, start and end with null ($unset) and audits them as null', async () => {
     seed({ budgetCents: 5_000, spentCents: 4_000, startsAt: new Date('2026-12-01T00:00:00Z'), endsAt: new Date('2027-01-01T00:00:00Z') });
     await put({ budgetCents: null, startsAt: null, endsAt: null });
-    expect(mockFindByIdAndUpdate).toHaveBeenCalledWith(
-      'summer26', { $unset: { budgetCents: '', startsAt: '', endsAt: '' } }, { new: true },
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: 'summer26' }), { $unset: { budgetCents: '', startsAt: '', endsAt: '' } }, { new: true },
     );
     expect(mockRecordAudit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'billing.campaign.update',
@@ -253,8 +270,7 @@ describe('PUT /admin/campaigns/:id', () => {
     seed({ startsAt: new Date('2026-12-01T00:00:00Z') });
     await put({ startsAt: null, endsAt: '2026-11-01T00:00:00Z', name: 'Renamed' });
     expect(mockSendBadRequest).not.toHaveBeenCalled();
-    expect(mockFindByIdAndUpdate).toHaveBeenCalledWith(
-      'summer26',
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: 'summer26' }),
       { $set: { name: 'Renamed', endsAt: new Date('2026-11-01T00:00:00Z') }, $unset: { startsAt: '' } },
       { new: true },
     );
@@ -263,7 +279,7 @@ describe('PUT /admin/campaigns/:id', () => {
   it('a clear alone needs no read of the stored campaign (nothing to check against)', async () => {
     seed();
     await put({ budgetCents: null });
-    expect(mockFindByIdAndUpdate).toHaveBeenCalledWith('summer26', { $unset: { budgetCents: '' } }, { new: true });
+    expect(mockFindOneAndUpdate).toHaveBeenCalledWith(expect.objectContaining({ _id: 'summer26' }), { $unset: { budgetCents: '' } }, { new: true });
   });
 
   it('404s a plain edit when the row vanished', async () => {

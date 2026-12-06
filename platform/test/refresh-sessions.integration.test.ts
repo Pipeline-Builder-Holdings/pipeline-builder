@@ -45,6 +45,8 @@ suite('refresh-session slots (real Mongo)', () => {
   let mongoose: any, User: any, RefreshSession: any, Organization: any, UserOrganization: any, token: any, authMw: any, authCtl: any, credsCtl: any, jwt: any;
   /** Let the refresh-rotation grace lapse (it lives in the pending-state store). */
   let endRotationGrace: () => void;
+  /** The per-user slot caps (config.auth.session). */
+  let MAX_INTERACTIVE: number, MAX_MACHINE: number;
 
   beforeAll(async () => {
     const { MongoMemoryServer } = await import('mongodb-memory-server');
@@ -62,6 +64,9 @@ suite('refresh-session slots (real Mongo)', () => {
       ...(await import('../src/services/session/refresh-sessions.js')),
       ...(await import('../src/utils/token.js')),
     };
+    const { config } = await import('../src/config/index.js');
+    MAX_INTERACTIVE = config.auth.session.maxInteractivePerUser;
+    MAX_MACHINE = config.auth.session.maxMachinePerUser;
     authMw = await import('../src/middleware/auth.js');
     authCtl = await import('../src/controllers/auth.js');
     // Session + credential handlers live in user-credentials.ts; user-profile.ts
@@ -162,9 +167,9 @@ suite('refresh-session slots (real Mongo)', () => {
 
   it('opens one slot per sign-in and evicts the oldest past the cap', async () => {
     const issued = [];
-    for (let i = 0; i < token.MAX_REFRESH_SESSIONS + 1; i += 1) issued.push(await signIn());
+    for (let i = 0; i < MAX_INTERACTIVE + 1; i += 1) issued.push(await signIn());
     const ids = (await slots()).map((s) => s.id);
-    expect(ids).toHaveLength(token.MAX_REFRESH_SESSIONS);
+    expect(ids).toHaveLength(MAX_INTERACTIVE);
     expect(ids).not.toContain(sidOf(issued[0].refreshToken));
     expect(ids).toContain(sidOf(issued.at(-1).refreshToken));
     // The access token names the same slot as its refresh token.
@@ -396,10 +401,10 @@ suite('refresh-session slots (real Mongo)', () => {
     const machine = await generateToken(token.verifyAccessToken((await signIn()).accessToken));
     const machineSid = sidOf(machine.body.data.accessToken);
 
-    for (let i = 0; i < token.MAX_REFRESH_SESSIONS + 1; i += 1) await signIn();
+    for (let i = 0; i < MAX_INTERACTIVE + 1; i += 1) await signIn();
 
     const all = await slots();
-    expect(all.filter((sl) => sl.kind === 'interactive')).toHaveLength(token.MAX_REFRESH_SESSIONS);
+    expect(all.filter((sl) => sl.kind === 'interactive')).toHaveLength(MAX_INTERACTIVE);
     expect(all.find((sl) => sl.id === machineSid)?.kind).toBe('machine');
     // … and it still renews.
     expect((await generateToken(token.verifyAccessToken(machine.body.data.accessToken))).status).toBe(200);
@@ -458,7 +463,7 @@ suite('refresh-session slots (real Mongo)', () => {
   it('machine slots have their own cap, dropping the LEAST RECENTLY USED', async () => {
     const operator = token.verifyAccessToken((await signIn()).accessToken);
     const minted = [];
-    for (let i = 0; i < token.MAX_MACHINE_SESSIONS; i += 1) minted.push(await generateToken(operator));
+    for (let i = 0; i < MAX_MACHINE; i += 1) minted.push(await generateToken(operator));
 
     // Renew the FIRST credential so it becomes the most recently used …
     await generateToken(token.verifyAccessToken(minted[0].body.data.accessToken));
@@ -466,7 +471,7 @@ suite('refresh-session slots (real Mongo)', () => {
     await generateToken(operator);
 
     const ids = (await slots()).filter((sl) => sl.kind === 'machine').map((sl) => sl.id);
-    expect(ids).toHaveLength(token.MAX_MACHINE_SESSIONS);
+    expect(ids).toHaveLength(MAX_MACHINE);
     expect(ids).toContain(sidOf(minted[0].body.data.accessToken));
     expect(ids).not.toContain(sidOf(minted[1].body.data.accessToken));
   });

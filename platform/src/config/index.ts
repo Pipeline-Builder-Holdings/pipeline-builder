@@ -32,7 +32,7 @@ function envHttpUrl(name: string, def: string, opts: { base?: boolean } = {}): s
 const FRONTEND_URL = envHttpUrl('PLATFORM_FRONTEND_URL', DEFAULT_PLATFORM_URL, { base: true });
 
 /** The targets the deploy trees set as `DEPLOY_TARGET`; `local` is the dev default. */
-export const DEPLOY_TARGETS = ['local', 'docker', 'minikube', 'aws-ec2', 'aws-eks'] as const;
+const DEPLOY_TARGETS = ['local', 'docker', 'minikube', 'aws-ec2', 'aws-eks'] as const;
 export type DeployTarget = (typeof DEPLOY_TARGETS)[number];
 
 /**
@@ -353,10 +353,9 @@ export const config = {
       ) as Record<PlanTier, number | undefined>,
     },
     refreshToken: {
-      // No secret of its own any more: a refresh token is a user token, so it is
-      // signed with the SAME ES256 key (and rotated by the same `kid`) as every
-      // other credential that speaks for a person. `REFRESH_TOKEN_SECRET` and
-      // `REFRESH_TOKEN_SECRET_PREVIOUS` are gone.
+      // No secret of its own: a refresh token is a user token, so it is signed
+      // with the SAME ES256 key (and rotated by the same `kid`) as every other
+      // credential that speaks for a person.
       //
       // Also the Max-Age of the browser's refresh cookie, which reads this same
       // variable directly — see helpers/session-cookie.ts.
@@ -374,6 +373,21 @@ export const config = {
     session: {
       maxAgeDays: envInt('SESSION_MAX_AGE_DAYS', 30, { min: 1 }),
       idleTimeoutMinutes: envInt('SESSION_IDLE_TIMEOUT_MINUTES', 15, { min: 5 }),
+      /** Most INTERACTIVE refresh-session slots (signed-in devices) one user
+       *  keeps; a sign-in beyond it evicts the OLDEST interactive slot. */
+      maxInteractivePerUser: envInt('SESSION_MAX_INTERACTIVE_PER_USER', 10, { min: 1 }),
+      /** Most MACHINE slots (stored credentials from generate-token) one user
+       *  keeps; a new one beyond it evicts the LEAST RECENTLY USED machine slot. */
+      maxMachinePerUser: envInt('SESSION_MAX_MACHINE_PER_USER', 10, { min: 1 }),
+    },
+    /**
+     * Personal access keys (services/api-key-service.ts): the most ACTIVE keys
+     * one user may hold, and how close to expiry a key is flagged "expiring
+     * soon" in the console.
+     */
+    accessKeys: {
+      maxActivePerUser: envInt('ACCESS_KEY_MAX_ACTIVE_PER_USER', 50, { min: 1 }),
+      expiringSoonDays: envInt('ACCESS_KEY_EXPIRING_SOON_DAYS', 14, { min: 0 }),
     },
     /**
      * Email-verification token lifetime (ms). 24 h default; tokens are
@@ -650,6 +664,8 @@ export const config = {
     // as one JSON object, so it truncates newest-first and says so).
     purgeAuditArchiveBatchSize: envInt('ORG_PURGE_AUDIT_ARCHIVE_BATCH_SIZE', 1000, { min: 1 }),
     exportAuditCap: envInt('ORG_EXPORT_AUDIT_CAP', 50_000, { min: 1 }),
+    // The same cap for one person's own data export (GET /user/export).
+    userExportAuditCap: envInt('USER_EXPORT_AUDIT_CAP', 10_000, { min: 1 }),
     // The durable cascade outbox (services/cascade-outbox.ts): every downstream
     // leg of an org purge / user erasure, delivered by one leader-locked
     // dispatcher with exponential backoff until a 2xx or the attempt ceiling.
@@ -672,6 +688,16 @@ export const config = {
     // Bounds the blast radius of a compromised admin session and the per-org
     // listing cost; reported to the console as `maxAccounts`.
     maxServiceAccounts: envInt('ORG_MAX_SERVICE_ACCOUNTS', 50, { min: 1 }),
+    // Most ACTIVE keys one service account may hold — enough to rotate without
+    // downtime across a few consumers — and a new key's lifetime when the
+    // caller names none (never past the fixed 365-day key ceiling).
+    serviceAccountMaxActiveKeys: envInt('SERVICE_ACCOUNT_MAX_ACTIVE_KEYS', 5, { min: 1 }),
+    serviceAccountKeyDefaultExpiresDays: envInt('SERVICE_ACCOUNT_KEY_DEFAULT_EXPIRES_DAYS', 90, { min: 1, max: 365 }),
+    // How long a purge claim is honoured before another sweep may take it over:
+    // long enough that a slow-but-live cascade is never stolen, short enough
+    // that a pod dying mid-cascade does not park the org for a retention window.
+    purgeClaimStaleMs: envInt('ORG_PURGE_CLAIM_STALE_MS', 30 * 60 * 1000, { min: 60_000 }),
+
     // The post-change per-org KMS verification (services/kms-config-verify.ts):
     // sweep cadence, orgs checked per pass (oldest due first; a backlog drains
     // over passes), and the claim lease — a claimer that dies leaves a marker
@@ -736,8 +762,7 @@ export const config = {
 
   observability: {
     /** How often each replica samples the org/user count gauges. Anything under
-     *  30s isn't useful since Prometheus polls every 15s. (The Prometheus / Loki /
-     *  Alertmanager proxy and the alerting/on-call settings moved to ops-center.) */
+     *  30s isn't useful since Prometheus polls every 15s. */
     scraperIntervalMs: envInt('PLATFORM_SCRAPER_INTERVAL_MS', 60_000),
   },
   audit: {
@@ -769,9 +794,8 @@ export const config = {
       intervalMs: envInt('AUDIT_HEAD_EXPORT_INTERVAL_MS', 300_000, { min: 10_000 }),
       // Deadline for one chain-head PUT/GET (utils/s3-sigv4.ts). The export runs
       // in a leader-locked job, where an untimed request would hold the lock and
-      // silently stop the anchor being published. 0 (or a negative) means the
-      // default, as the original `Number(...) || 10_000` read did.
-      s3TimeoutMs: envInt('AUDIT_HEAD_EXPORT_S3_TIMEOUT_MS', 10_000, { min: 0 }) || 10_000,
+      // silently stop the anchor being published.
+      s3TimeoutMs: envInt('AUDIT_HEAD_EXPORT_S3_TIMEOUT_MS', 10_000, { min: 1 }),
     },
   },
 

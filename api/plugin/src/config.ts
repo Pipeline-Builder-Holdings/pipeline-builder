@@ -249,6 +249,8 @@ export const config = {
     get lockTtlMs(): number { return envInt('PLUGIN_RESCAN_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1 }); },
     /** Versions read per page of the pass (each one's SBOM is then rescanned). */
     get pageSize(): number { return envInt('PLUGIN_RESCAN_PAGE_SIZE', 100, { min: 1, max: 1000 }); },
+    /** Days a finished rescan run's record is kept. */
+    get runRetentionDays(): number { return envInt('PLUGIN_RESCAN_RUN_RETENTION_DAYS', 365, { min: 1 }); },
   },
 
   vulnScan: {
@@ -312,6 +314,14 @@ export const config = {
 
   rateLimits: {
     get generatePerMin(): number { return envInt('PLUGIN_GENERATE_RATE_LIMIT_PER_MIN', 20, { min: 1 }); },
+    /** Per-org plugin ZIP uploads (each starts a build) per minute. */
+    get uploadPerMin(): number { return envInt('PLUGIN_UPLOAD_RATE_LIMIT_PER_MIN', 30, { min: 1 }); },
+    /** Per-org dry-run plugin inspections per minute. */
+    get inspectPerMin(): number { return envInt('PLUGIN_INSPECT_RATE_LIMIT_PER_MIN', 30, { min: 1 }); },
+    /** Per-IP anonymous submission reads (challenge, status) per minute. */
+    get submissionReadsPerMin(): number { return envInt('PLUGIN_SUBMISSION_READ_RATE_LIMIT_PER_MIN', 60, { min: 1 }); },
+    /** Per-IP anonymous submission writes (inspect, submit, verify) per minute. */
+    get submissionWritesPerMin(): number { return envInt('PLUGIN_SUBMISSION_WRITE_RATE_LIMIT_PER_MIN', 10, { min: 1 }); },
     get publicDirectoryPerMin(): number { return envInt('PUBLIC_DIRECTORY_RATE_LIMIT_PER_MIN', 120, { min: 1 }); },
     get reviewWritePerUserPerMin(): number { return envInt('REVIEW_WRITE_RATE_LIMIT_PER_MIN', 30, { min: 1 }); },
     get reviewWritePerOrgPerMin(): number { return envInt('REVIEW_ORG_WRITE_RATE_LIMIT_PER_MIN', 120, { min: 1 }); },
@@ -345,6 +355,16 @@ export const config = {
     get executionIntervalMs(): number { return envInt('ECOSYSTEM_EXECUTION_INTERVAL_MS', 30_000, { min: 5_000 }); },
     /** How often (ms) the ecosystem gauges are sampled. */
     get metricsIntervalMs(): number { return envInt('ECOSYSTEM_METRICS_INTERVAL_MS', 60_000, { min: 5_000 }); },
+    /** Anonymous submissions per rolling 24 h, per verified email and per client IP. */
+    get submissionsPerDay(): number { return envInt('PLUGIN_SUBMISSIONS_PER_DAY', 3, { min: 1 }); },
+    /** Anonymous dry-run inspections per rolling 24 h, per client IP. */
+    get submissionInspectsPerDay(): number { return envInt('PLUGIN_SUBMISSION_INSPECTS_PER_DAY', 10, { min: 1 }); },
+    /** Days an undecided anonymous submission (and its quarantine artifacts) lives. */
+    get submissionTtlDays(): number { return envInt('PLUGIN_SUBMISSION_TTL_DAYS', 30, { min: 1 }); },
+    /** Days a yanked version's public image is kept at least before image GC may collect it. */
+    get publicImageGcDays(): number { return envInt('ECOSYSTEM_PUBLIC_IMAGE_GC_DAYS', 180, { min: 1 }); },
+    /** The Verified grace period (days) after a publisher's plan drops below Team. */
+    get verifiedGraceDays(): number { return envInt('ECOSYSTEM_VERIFIED_GRACE_DAYS', 30, { min: 1 }); },
     /** Delivery timeout (ms) of an org's plugin security webhook. */
     get securityWebhookTimeoutMs(): number { return envInt('PLUGIN_SECURITY_WEBHOOK_TIMEOUT_MS', 10_000, { min: 1_000, max: 60_000 }); },
   },

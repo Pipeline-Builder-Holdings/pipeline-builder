@@ -46,6 +46,8 @@ export function createEnvFile(cwd: string, dir: string): number {
     values.add(value);
     return value;
   });
-  writeFileSync(path.join(cwd, dir, '.env'), filled);
+  // Owner-only (it holds the generated secrets), and exclusive-create so a `.env`
+  // that appeared since envFileMissing() is never clobbered.
+  writeFileSync(path.join(cwd, dir, '.env'), filled, { mode: 0o600, flag: 'wx' });
   return values.size;
 }

@@ -86,7 +86,6 @@ export {
 } from './deferred-quota-check.js';
 export {
   ON_BEHALF_HEADER,
-  ON_BEHALF_CALLERS,
   onBehalfHeaders,
   onBehalfCaller,
   type OnBehalfSubject,
@@ -100,6 +99,5 @@ export {
   clientVersionGate,
   CLIENT_VERSION_HEADER,
   MIN_CLIENT_VERSION_HEADER,
-  CI_CALLER_HEADER,
   clientVersionOf,
 } from './client-version.js';

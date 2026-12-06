@@ -63,12 +63,8 @@ async function deleteOne(
     : await messageService.delete(id, orgId, userId);
   if (!deleted) return { kind: 'not_found' };
 
-  // Cascade soft-delete to all replies if this is a root message.
-  // Sysadmin deletes drop the tenant scope so replies from both
-  // participants are swept.
-  if (!deleted.threadId) {
-    await messageService.deleteThread(id, userId, orgId, sysadmin);
-  }
+  // A root's replies were tombstoned in the same transaction (the service's
+  // delete cascades; a sysadmin delete sweeps both participants' replies).
 
   ctx.log('COMPLETED', 'Message deleted', { id });
 
@@ -157,7 +153,8 @@ export function createDeleteMessageRoutes(sseManager: SSEManager): Router {
    * non-admin's selection may only contain their own root messages. A row that
    * fails the rule is REPORTED, not fatal — the rest still go — and the
    * response says exactly which ids were refused or not found, so the UI can
-   * tell the person what was left behind. One request is one apiCalls unit.
+   * tell the person what was left behind (`failed` lists rows a database error
+ * stopped). One request is one apiCalls unit.
    *
    * Sequential, not parallel: each delete cascades its thread in its own
    * transaction, and a 200-row burst of concurrent cascades would contend on
@@ -172,16 +169,25 @@ export function createDeleteMessageRoutes(sseManager: SSEManager): Router {
     const deleted: string[] = [];
     const notFound: string[] = [];
     const refused: string[] = [];
+    // A row whose delete THREW (a database error). Reported, not fatal: the rows
+    // before it are already deleted, audited and pushed over SSE, and a 500 would
+    // tell the person none of that happened.
+    const failed: string[] = [];
     for (const id of ids) {
-      const outcome = await deleteOne(sseManager, ctx, id, orgId, userId, sysadmin);
-      if (outcome.kind === 'deleted') deleted.push(id);
-      else if (outcome.kind === 'not_found') notFound.push(id);
-      else refused.push(id);
+      try {
+        const outcome = await deleteOne(sseManager, ctx, id, orgId, userId, sysadmin);
+        if (outcome.kind === 'deleted') deleted.push(id);
+        else if (outcome.kind === 'not_found') notFound.push(id);
+        else refused.push(id);
+      } catch (err) {
+        ctx.log('ERROR', 'Bulk delete failed for one message', { id, error: errorMessage(err) });
+        failed.push(id);
+      }
     }
 
     if (deleted.length > 0) signalUnreadCountChanged(sseManager, orgId, ctx.log);
     return sendSuccess(
-      res, 200, { deleted, notFound, refused },
+      res, 200, { deleted, notFound, refused, failed },
       `Deleted ${deleted.length} message${deleted.length === 1 ? '' : 's'}`,
     );
   }));

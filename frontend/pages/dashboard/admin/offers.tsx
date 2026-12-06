@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Ban, Megaphone, Play, ShieldAlert, Undo2 } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
-import { LoadingPage, LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading, LoadingPage } from '@/components/ui/Loading';
 import { DashboardLayout } from '@/components/ui/DashboardLayout';
 import { BillingAdminTabs } from '@/components/billing/BillingAdminTabs';
 import { Badge } from '@/components/ui/Badge';
@@ -65,7 +65,9 @@ export default function AdminOffersPage() {
     if (!isAuthenticated || !canRead) return;
     try {
       const [offers, list] = await Promise.all([api.listAdminOffers({ limit: 50 }), api.listOfferExclusions()]);
-      setSummary(offers.data ?? null);
+      // A response without a body is a failed read, not an endless "loading".
+      if (!offers.data) throw new Error('Could not load offer decisions');
+      setSummary(offers.data);
       setExclusions(list.data?.exclusions ?? []);
       setExclusionsTotal(list.data?.total ?? 0);
       setError(null);
@@ -238,7 +240,7 @@ export default function AdminOffersPage() {
           </Card>
         </>
       ) : !loaded && (
-        <div className="mt-4 flex items-center gap-2 text-sm text-fg-muted"><LoadingSpinner size="sm" label={null} /> Loading offer decisions…</div>
+        <InlineLoading className="mt-4 text-sm text-fg-muted">Loading offer decisions…</InlineLoading>
       )}
 
       {canManage && (
@@ -333,7 +335,8 @@ export default function AdminOffersPage() {
           <DataTable
             columns={columns}
             data={summary?.offers ?? []}
-            isLoading={summary === null && error === null}
+            isLoading={!loaded}
+            loadFailed={summary === null}
             getRowKey={(r) => r.id}
             emptyState={{
               icon: Megaphone,

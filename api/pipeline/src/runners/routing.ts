@@ -239,7 +239,7 @@ export async function linkedRunner(deps: RunnerDeps, link: RegistryLink | null, 
 }
 
 /** The message NO_RUNNER answers with: the expected first-run state, pointing at the install. */
-export const NO_RUNNER_MESSAGE = 'This pipeline needs a runner. Install one in the pipeline\'s AWS account (one per account per organization) from Settings → Pipeline runners, then run it again.';
+const NO_RUNNER_MESSAGE = 'This pipeline needs a runner. Install one in the pipeline\'s AWS account (one per account per organization) from Settings → Pipeline runners, then run it again.';
 
 /**
  * The platform refusals a probe can come back with (deliverPush refused before

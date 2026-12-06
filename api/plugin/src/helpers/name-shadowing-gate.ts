@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { ErrorCode, actorId, createLogger, recordAudit, sendError } from '@pipeline-builder/api-core';
+import { ErrorCode, actorId, createLogger, errorMessage, recordAudit, sendError } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { callerFromRequest } from '../services/ecosystem/context.js';
 import { shadowingDecision } from '../services/ecosystem/installs.js';
@@ -44,7 +44,11 @@ export async function enforceNameShadowingPolicy(
   let decision: Awaited<ReturnType<typeof shadowingDecision>> | null;
   try {
     decision = await shadowingDecision(callerFromRequest(req), opts.name);
-  } catch {
+  } catch (err) {
+    // Fail open, but never silently: a `deny` policy skipped by an outage must leave a trace.
+    logger.warn('Name-shadowing policy unreadable; upload proceeds unchecked', {
+      orgId: opts.orgId, pluginName: opts.name, error: errorMessage(err),
+    });
     decision = null;
   }
   if (!decision) return { refused: false, shadows: undefined };

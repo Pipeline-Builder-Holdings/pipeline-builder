@@ -31,6 +31,7 @@ import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { MAX_MANIFEST_STEPS, StepManifestEntrySchema } from './registry.js';
+import { config } from '../config.js';
 import { authenticateDeploySession, exchangeDeployGrant } from '../runners/deploy-grants.js';
 import { recordDeployProgress, recordDeployResult } from '../runners/deploys.js';
 import { runnerDeps } from '../runners/deps.js';
@@ -40,11 +41,6 @@ import { PR_PIPELINE_NOT_OWNED, PR_REGISTRY_OWNED_BY_OTHER_ORG } from '../servic
 import { pipelineService } from '../services/pipeline-service.js';
 
 const logger = createLogger('deploy-session-routes');
-
-/** Calls one deploy's job may make per minute (a job makes a handful, plus one lookup per plugin). */
-const DEPLOY_SESSION_REQUESTS_PER_MINUTE = 120;
-/** The per-IP backstop (CodeBuild shares AWS egress addresses). */
-const DEPLOY_SESSION_IP_REQUESTS_PER_MINUTE = 1200;
 
 const SessionBody = z.object({ grant: z.string().min(1).max(200) }).strict();
 const ProgressBody = z.object({ stage: z.enum(DEPLOY_STAGES) }).strict();
@@ -75,8 +71,8 @@ function limited(perId: string): RequestHandler {
   return async (req, res, next) => {
     const deps = runnerDeps();
     const id = (getParam(req.params, 'requestId') ?? '').toLowerCase().slice(0, 64);
-    const ok = await deps.limiter.hit(`deploy-session-ip:${req.ip ?? 'unknown'}`, DEPLOY_SESSION_IP_REQUESTS_PER_MINUTE, 60_000)
-      && await deps.limiter.hit(`${perId}:${id}`, DEPLOY_SESSION_REQUESTS_PER_MINUTE, 60_000);
+    const ok = await deps.limiter.hit(`deploy-session-ip:${req.ip ?? 'unknown'}`, config.deploySession.ipRateLimitPerMin, 60_000)
+      && await deps.limiter.hit(`${perId}:${id}`, config.deploySession.rateLimitPerMin, 60_000);
     if (!ok) {
       res.setHeader('Retry-After', '60');
       return sendError(res, 429, 'Too many deploy job requests; retry in a minute.', ErrorCode.RATE_LIMIT_EXCEEDED);

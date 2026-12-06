@@ -84,7 +84,7 @@ import type { Pipeline } from '../types/index.js';
 import type { PlatformReadClient } from '../utils/api-client.js';
 import { envAwsRegion } from '../utils/aws-env.js';
 import { cdkBootstrapRoleArn, readBootstrapVersion } from '../utils/cdk-bootstrap.js';
-import { executeCdkShellCommand, resolveBoilerplatePath } from '../utils/cdk-utils.js';
+import { executeCdkShellCommand, boilerplateAppArg } from '../utils/cdk-utils.js';
 import { assemblyStack, dockerImageAssetCount, templateSecretNames } from '../utils/deploy-assembly.js';
 import { runDeploy, type RunDeployInput } from '../utils/deploy-runner.js';
 import {
@@ -579,7 +579,7 @@ export function realDeployJobDeps(platformBaseUrl: string): DeployJobDeps {
     fetchPipeline: (client, id) => fetchPipelineProps(client, id),
     async synth({ propsWithIds, output, region, accountId, platformBaseUrl: baseUrl }) {
       assertShellSafe(output, 'output');
-      const command = `cdk synth --quiet --notices=false --output=${shellQuote(output)} --app="node ${resolveBoilerplatePath(__dirname)}"`;
+      const command = `cdk synth --quiet --notices=false --output=${shellQuote(output)} ${boilerplateAppArg(__dirname)}`;
       withPropsFile(propsWithIds, (propsEnv) => executeCdkShellCommand(command, {
         showOutput: true,
         env: {

@@ -6,7 +6,7 @@ import { incCounter } from '@pipeline-builder/api-server';
 import { ORG_PREFIX } from './namespaces.js';
 import { listRepositoriesUnderPrefix } from './registry-client.js';
 import { GC_FAILED_COUNTER, runQuarantineGc, runRegistryGc } from './registry-gc.js';
-import { computeStorageUsage, invalidateStorageCache } from './storage-usage.js';
+import { computeStorageUsage } from './storage-usage.js';
 import { tunables } from '../config/tunables.js';
 
 const logger = createLogger('gc-scheduler');
@@ -126,9 +126,8 @@ async function sweepOnce(maxAgeDays: number): Promise<void> {
     }
   }
 
-  // Force the storage cache to recompute on the next dashboard refresh —
-  // the registry's blob-bytes are now stale relative to what we deleted.
-  for (const prefix of orgPrefixes) invalidateStorageCache(prefix);
+  // Storage invalidation is runRegistryGc's: it invalidates exactly the
+  // namespaces and owners it deleted from.
 
   logger.info('GC sweep complete', {
     namespaces: orgPrefixes.size,
@@ -206,19 +205,18 @@ export function stopGcScheduler(): void {
  */
 export function startQuarantineGcScheduler(): void {
   if (quarantineScheduler) return;
-  const cfg = readConfig();
   const lockClient = createEnvRedisLock();
   quarantineScheduler = createScheduler({
     name: 'quarantine-gc',
     // Default a quarter of a day; capped at a day so the 30-day bound stays tight.
     intervalMs: tunables.quarantineGc.intervalMs,
-    startupDelayMs: cfg.startupDelayMs,
+    startupDelayMs: tunables.quarantineGc.startupDelayMs,
     // Not caught here: a throw is what keeps the scheduler from stamping a
     // success, so SchedulerJobStale can see a sweep that keeps failing.
     run: async () => {
       await runQuarantineGc();
     },
-    ...(lockClient ? { lock: { redis: () => lockClient, key: QUARANTINE_LOCK_KEY, ttlMs: cfg.lockTtlMs } } : {}),
+    ...(lockClient ? { lock: { redis: () => lockClient, key: QUARANTINE_LOCK_KEY, ttlMs: tunables.quarantineGc.lockTtlMs } } : {}),
   });
   quarantineScheduler.start();
 }

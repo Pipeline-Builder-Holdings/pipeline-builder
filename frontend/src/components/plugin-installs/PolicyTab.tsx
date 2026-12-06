@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
 import { Select } from '@/components/ui/Select';
@@ -117,7 +117,7 @@ export function PolicyTab({ canManage }: { canManage: boolean }) {
     return <RetryError message={formatError(read.error, 'Could not load the plugin policy')} onRetry={read.refetch} />;
   }
   if (!data || !draft) {
-    return <div className="flex items-center gap-2 py-6 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading the policy…</div>;
+    return <InlineLoading className="py-6 text-sm text-fg-muted">Loading the policy…</InlineLoading>;
   }
 
   return (

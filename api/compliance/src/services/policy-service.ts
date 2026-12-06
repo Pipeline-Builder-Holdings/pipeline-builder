@@ -1,15 +1,18 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, ConflictError } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, ConflictError, createLogger, logFields } from '@pipeline-builder/api-core';
 import { CrudService, buildCompliancePolicyConditions, schema, withTenantTx, type CompliancePolicyFilter } from '@pipeline-builder/pipeline-data';
-import { SQL, and, eq, inArray } from 'drizzle-orm';
+import { SQL, and, eq, inArray, isNull } from 'drizzle-orm';
 import type { AnyColumn } from 'drizzle-orm/column';
 import type { PgTable } from 'drizzle-orm/pg-core';
+import { complianceRuleService } from './compliance-rule-service.js';
+
+const logger = createLogger('policy-service');
 
 export type CompliancePolicy = typeof schema.compliancePolicy.$inferSelect;
 export type CompliancePolicyInsert = typeof schema.compliancePolicy.$inferInsert;
-export type CompliancePolicyUpdate = Partial<Omit<CompliancePolicy, 'id' | 'createdAt' | 'createdBy'>>;
+type CompliancePolicyUpdate = Partial<Omit<CompliancePolicy, 'id' | 'createdAt' | 'createdBy'>>;
 
 export class CompliancePolicyService extends CrudService<
   CompliancePolicy,
@@ -60,7 +63,8 @@ export class CompliancePolicyService extends CrudService<
   async createWithRules(data: CompliancePolicyInsert, ruleNames: string[] | undefined, userId: string): Promise<CompliancePolicy> {
     const safeData = this.enforceOrgId(data, /* isCreate */ true);
     const actor = userId || SYSTEM_ACTOR_ID;
-    return withTenantTx(async (tx) => {
+    let linkedAny = false;
+    const policy = await withTenantTx(async (tx) => {
       const [created] = await tx
         .insert(schema.compliancePolicy)
         .values({ ...safeData, createdBy: actor, updatedBy: actor })
@@ -72,18 +76,37 @@ export class CompliancePolicyService extends CrudService<
         throw new ConflictError(`A policy named "${safeData.name}" (version ${safeData.version ?? '1.0.0'}) already exists. If it was deleted, restore it instead.`);
       }
 
-      // Link existing rules by name in a single batched UPDATE on the same tx.
+      // Link the org's LIVE rules by name on the same tx. Like every other rule
+      // mutation, each re-parented rule gets an in-tx `updated` history row
+      // carrying its prior state; a tombstone is never re-parented.
       if (ruleNames && ruleNames.length > 0) {
-        await tx
-          .update(schema.complianceRule)
-          .set({ policyId: created.id, updatedBy: actor, updatedAt: new Date() })
-          .where(and(
-            eq(schema.complianceRule.orgId, created.orgId),
-            inArray(schema.complianceRule.name, ruleNames),
-          ));
+        const rule = schema.complianceRule;
+        const prior = await tx.select().from(rule)
+          .where(and(eq(rule.orgId, created.orgId), inArray(rule.name, ruleNames), isNull(rule.deletedAt)))
+          .for('update');
+        if (prior.length > 0) {
+          await tx.update(rule)
+            .set({ policyId: created.id, updatedBy: actor, updatedAt: new Date() })
+            .where(inArray(rule.id, prior.map((r) => r.id)));
+          await tx.insert(schema.complianceRuleHistory).values(prior.map((r) => ({
+            ruleId: r.id,
+            orgId: r.orgId,
+            changeType: 'updated',
+            previousState: r as unknown as Record<string, unknown>,
+            changedBy: actor,
+          })));
+          linkedAny = true;
+        }
       }
       return created as CompliancePolicy;
     });
+    // Cached rule sets carry `policyId` into violations: drop them so
+    // enforcement reports the new policy at once, not at TTL.
+    if (linkedAny) {
+      await complianceRuleService.invalidateRulesCache(policy.orgId).catch((err) =>
+        logger.warn('Failed to invalidate rules cache after policy create', { orgId: policy.orgId, ...logFields.failure(err) }));
+    }
+    return policy;
   }
 }
 

@@ -9,7 +9,7 @@ import { Callout } from '@/components/ui/Callout';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { OrgPicker } from '@/components/ui/OrgPicker';
 import { RetryError } from '@/components/ui/RetryError';
 import { useToast } from '@/components/ui/Toast';
@@ -60,7 +60,7 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
   if (!data) {
     return read.error
       ? <RetryError message={formatError(read.error, 'Could not load the canary')} onRetry={read.refetch} />
-      : <div className="flex items-center gap-2 py-4 text-sm text-fg-muted"><LoadingSpinner size="sm" /> Loading…</div>;
+      : <InlineLoading className="py-4 text-sm text-fg-muted" />;
   }
 
   const { members, gate } = data;

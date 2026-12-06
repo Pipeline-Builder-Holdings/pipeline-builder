@@ -22,7 +22,7 @@ import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
-const createMock = jest.fn(async (..._args: unknown[]) => ({ id: 'scan-1', target: 'all' }));
+const createMock = jest.fn(async (..._args: unknown[]) => ({ scan: { id: 'scan-1', target: 'all' }, created: true }));
 const cancelMock = jest.fn(async (..._args: unknown[]) => ({ id: 'scan-1', status: 'cancelled' }));
 const recordAuditMock = jest.fn<AnyFn>();
 

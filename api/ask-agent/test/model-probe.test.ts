@@ -54,6 +54,13 @@ describe('probeSelfHostedModel', () => {
     expect(await probeSelfHostedModel(fetchImpl as unknown as typeof fetch)).toEqual({ reachable: false });
   });
 
+  it('releases the connection of a non-2xx answer by discarding its unread body', async () => {
+    const cancel = jest.fn(async () => undefined);
+    const fetchImpl = jest.fn(async () => ({ ok: false, body: { cancel }, json: async () => ({}) }) as unknown as Response);
+    expect(await probeSelfHostedModel(fetchImpl as unknown as typeof fetch)).toEqual({ reachable: false });
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it('is unreachable without contacting anything when no local endpoint is configured', async () => {
     delete process.env.OPENAI_COMPATIBLE_BASE_URL;
     const fetchImpl = jest.fn(async () => served('qwen2.5:7b-instruct-ctx8k'));

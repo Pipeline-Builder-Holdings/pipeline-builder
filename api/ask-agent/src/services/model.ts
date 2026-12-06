@@ -29,3 +29,11 @@ export const ASK_TEMPERATURE = 0.2;
  * starts, whether or not its generation then succeeds.
  */
 export const ASK_MAX_TURN_GENERATIONS = config.model.maxTurnGenerations;
+
+/**
+ * Model steps (tool-calling rounds) one agent turn may take (default 6). With
+ * {@link ASK_MAX_OUTPUT_TOKENS} per step, this bounds what the turn's OWN
+ * `aiCalls` slot can cost; the generating tools are capped separately by
+ * {@link ASK_MAX_TURN_GENERATIONS}.
+ */
+export const ASK_MAX_AGENT_STEPS = config.model.maxAgentSteps;

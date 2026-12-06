@@ -49,7 +49,7 @@ export function PasswordChangeStep({ flow, minLength }: { flow: PasswordChangeFl
       />
       <Button type="submit" fullWidth disabled={pwChangeBusy || !newPassword || !confirmNewPassword} className="text-sm">
         {pwChangeBusy
-          ? <><LoadingSpinner size="sm" className="mr-2" /> Saving...</>
+          ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Saving...</>
           : <><LogIn className="w-4 h-4 mr-1.5" /> Change password and sign in</>
         }
       </Button>

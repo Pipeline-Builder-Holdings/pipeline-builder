@@ -274,7 +274,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
           </Button>
         ) : (
           <Button onClick={handleSave} disabled={loading || loadingRecord}>
-            {loading ? (<><LoadingSpinner size="sm" className="mr-2" />Saving...</>) : 'Save Changes'}
+            {loading ? (<><LoadingSpinner size="sm" className="mr-2" label={null} />Saving...</>) : 'Save Changes'}
           </Button>
         )}
       </div>

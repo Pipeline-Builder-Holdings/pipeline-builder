@@ -20,11 +20,11 @@ import type { Request, Response } from 'express';
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Shared message + code for a blocked write under read-only impersonation. */
-export const IMPERSONATION_READ_ONLY_MESSAGE =
+const IMPERSONATION_READ_ONLY_MESSAGE =
   'Write requests are disabled during read-only impersonation. Stop impersonating to make changes.';
-export const IMPERSONATION_READ_ONLY_CODE = 'IMPERSONATION_READ_ONLY';
+const IMPERSONATION_READ_ONLY_CODE = 'IMPERSONATION_READ_ONLY';
 /** The `required` an `authz.denied` row carries for this refusal. */
-export const IMPERSONATION_READ_ONLY_REQUIRED = 'impersonation-read-only';
+const IMPERSONATION_READ_ONLY_REQUIRED = 'impersonation-read-only';
 
 /**
  * Pure decision shared by BOTH read-only-impersonation gates: the global guard

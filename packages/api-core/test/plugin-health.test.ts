@@ -9,12 +9,11 @@
 
 import { describe, it, expect } from '@jest/globals';
 
+import { HEALTH_COMPONENTS, healthBand } from '../src/types/plugin-catalog.js';
 import {
   ageScore,
   computeHealthScore,
-  HEALTH_COMPONENTS,
   HEALTH_WEIGHTS,
-  healthBand,
   publisherHealthScore,
   publisherSuccessRate,
   vulnScore,

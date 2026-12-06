@@ -18,7 +18,7 @@
  * pulls to pick up operator-authored rules at runtime.
  */
 
-import { createLogger, getParam, paginationMeta, sendError, sendSuccess, isSystemAdmin, listPage } from '@pipeline-builder/api-core';
+import { createLogger, getParam, paginationMeta, sendError, sendSuccess, listPage } from '@pipeline-builder/api-core';
 import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
 import { audit } from '../helpers/audit.js';
 import { requireAuthContext, requireOrgMembership, withController } from '../helpers/controller-helper.js';
@@ -256,15 +256,13 @@ export const purgeAlertRule = withController('Purge alert rule', async (req, res
  * GET /api/observability/alert-rules/materialized.yml  render every enabled
  * rule across all orgs into a Prometheus rule_files YAML document.
  *
- * Access: sysadmin only by default. A config-reloader sidecar pulls this
- * with a service token; operator may also `curl` it for debugging. The
+ * Access: gated at the route by `requireSystemOrgPermission('platform:read')`
+ * (system org + the permission + aal2), so a Role-staffed operator may fetch it
+ * as well as a superadmin — a second superadmin check here refused them. The
  * endpoint runs a cross-org scan under sysadmin tenant context (service
  * code, not user code) so RLS doesn't filter to a single org.
  */
-export const materializeAlertRules = withController('Materialize alert rules', async (req, res) => {
-  if (!isSystemAdmin(req)) {
-    return sendError(res, 403, 'System admin required to fetch materialized rules');
-  }
+export const materializeAlertRules = withController('Materialize alert rules', async (_req, res) => {
   const rules = await alertRuleService.listAllEnabledForMaterializer();
   const yaml = renderRulesYaml(rules);
   logger.debug('Materialized alert rules', { count: rules.length, bytes: yaml.length });

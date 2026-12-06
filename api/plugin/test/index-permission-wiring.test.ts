@@ -177,7 +177,7 @@ jest.unstable_mockModule('../src/services/ecosystem/stats.js', () => ({
 jest.unstable_mockModule('../src/routes/retention.js', () => ({ createRetentionRoutes: () => (_req: unknown, _res: unknown, next: () => void) => next() }));
 // The superseded-version retention pass — index.ts builds its scheduler when enabled; not under test here.
 // The stuck toolchain-publish resume scheduler — index.ts builds + starts it at boot.
-const toolchainResume = { started: 0, start() { this.started += 1; }, stop() { /* shutdown only */ } };
+const toolchainResume = { started: 0, stopped: 0, start() { this.started += 1; }, stop() { this.stopped += 1; } };
 jest.unstable_mockModule('../src/services/remediation/toolchain-resume.js', () => ({ createToolchainResumeScheduler: () => toolchainResume }));
 jest.unstable_mockModule('../src/services/retention/retire.js', () => ({
   runRetentionPass: jest.fn(),
@@ -185,6 +185,9 @@ jest.unstable_mockModule('../src/services/retention/retire.js', () => ({
 }));
 
 await import('../src/index.js');
+/** What index.ts handed `runServer`, captured before any per-test mock reset. */
+const { runServer: mockRunServer } = await import('@pipeline-builder/api-server');
+const runServerOptions = (mockRunServer as jest.Mock<any>).mock.calls[0]![1] as { onShutdown: () => Promise<void> };
 
 /** Find the app.use(...) call that mounts the given router marker. */
 function mountFor(marker: unknown): unknown[] {
@@ -314,6 +317,17 @@ describe('src/index.ts — plugin ecosystem', () => {
 
   it('starts the stuck toolchain-publish resume scheduler at boot', () => {
     expect(toolchainResume.started).toBe(1);
+  });
+
+  it('stops every scheduler on shutdown even when closing a build queue fails, and still reports that failure', async () => {
+    const { shutdownQueue } = await import('../src/queue/plugin-build-queue.js');
+    const { shutdownSubmissionQueue } = await import('../src/queue/submission-build-queue.js');
+    (shutdownQueue as unknown as jest.Mock<() => Promise<void>>).mockRejectedValueOnce(new Error('redis gone'));
+    const { onShutdown } = runServerOptions;
+    const before = toolchainResume.stopped;
+    await expect(onShutdown()).rejects.toThrow('redis gone');
+    expect(toolchainResume.stopped).toBe(before + 1);
+    expect(shutdownSubmissionQueue).toHaveBeenCalled();
   });
 
   it('puts no mount-level gate on the ecosystem routers (every route owns its own)', () => {

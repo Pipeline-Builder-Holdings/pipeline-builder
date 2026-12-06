@@ -385,6 +385,13 @@ describe('live by-id paths exclude tombstones', () => {
     expect(w.sql()).toContain('"t"."deleted_at" is null');
   });
 
+  it('updateMany (bulk PUT isActive=true over ids) matches only non-deleted rows', async () => {
+    const svc = new RealService(realTable as unknown as PgTable);
+    const w = captureWhere('update');
+    expect(await svc.updateMany({ id: '00000000-0000-0000-0000-000000000001' }, { name: 'x' }, 'org1', 'u')).toEqual([]);
+    expect(w.sql()).toContain('"t"."deleted_at" is null');
+  });
+
   it('entities without a deletedAt column get no tombstone predicate', async () => {
     const svc = new RealService(barePgTable as unknown as PgTable);
     const w = captureWhere('update');

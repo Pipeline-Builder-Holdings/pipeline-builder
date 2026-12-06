@@ -104,7 +104,7 @@ const THUMB_MAX_SOURCE_PIXELS = 40_000_000;
  * else or a truncated header. The decoder sniffs the bytes too, so a BMP or TIFF
  * labelled `image/png` would otherwise be decoded with no size check at all.
  */
-export function imageDimensions(buf: Buffer): { width: number; height: number } | null {
+function imageDimensions(buf: Buffer): { width: number; height: number } | null {
   // PNG: signature, then the IHDR chunk's width/height.
   if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
     return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };

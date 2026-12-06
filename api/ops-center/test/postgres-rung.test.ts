@@ -205,6 +205,13 @@ describe('scaleRung — the guards', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 
+  it('a Redis ERROR on the cooldown claim fails closed as an outcome, never a thrown 500', async () => {
+    mockRedis.set.mockRejectedValue(new Error('READONLY'));
+    const r = await scaleRung('ns', 'primary', 'up', cfg);
+    expect(r).toMatchObject({ outcome: 'error', detail: expect.stringMatching(/Redis unavailable/) });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   it('declines inside the cooldown window', async () => {
     mockRedis.set.mockResolvedValue(null); // NX lost
     const r = await scaleRung('ns', 'primary', 'up', cfg);
@@ -326,6 +333,8 @@ describe('scaleRung — the guards', () => {
     const r = await scaleRung('ns', 'primary', 'up', cfg);
     expect(r.outcome).toBe('error');
     expect(r.detail).toMatch(/unreadable cpu limit/);
+    // Nothing changed, so the cooldown window is released.
+    expect(mockRedis.del).toHaveBeenCalled();
   });
 });
 

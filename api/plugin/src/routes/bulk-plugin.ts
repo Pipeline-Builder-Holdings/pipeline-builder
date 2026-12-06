@@ -7,6 +7,7 @@ import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 import { z } from 'zod';
 import { cancelRemediationsOfDeleted } from './delete-plugin.js';
+import { isOwnRow } from './own-plugin.js';
 import { catalogEditColumns } from './update-plugin.js';
 import { refundPluginSlot } from '../helpers/quota-refund.js';
 import { checkUpdateCompliance, needsComplianceRecheck } from '../helpers/update-compliance.js';
@@ -87,7 +88,7 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     // failing the batch.
     const skipped: Array<{ id: string; reason: 'frozen' | 'listed' | 'in_use' | 'managed_toolchain' }> = [];
     for (const row of await pluginService.findByIds(ids, orgId)) {
-      if (row.orgId !== orgId) continue; // not the caller's row — bulkDelete skips it
+      if (!isOwnRow(row, orgId)) continue; // not the caller's row — bulkDelete skips it
       // A managed toolchain release is deleted only in the Toolchain console.
       if (isManagedToolchainPlugin(row.name)) {
         skipped.push({ id: row.id, reason: 'managed_toolchain' });
@@ -191,7 +192,11 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     const catalogEdited = PLUGIN_CATALOG_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(updateData, f))
       || updateData.visibility !== undefined;
     // Always loaded: the managed-toolchain skip below reads every row's name.
-    const matched = await pluginService.findByIds(ids, orgId);
+    // Only the caller's OWN rows: another org's version the read can see (a
+    // public one, a parent's shared one) is never updated (updateMany pins the
+    // org), so it must neither refuse the batch through the visibility ladder
+    // nor be gated, re-checked or reported here.
+    const matched = (await pluginService.findByIds(ids, orgId)).filter((row) => isOwnRow(row, orgId));
     if (!isSystemAdmin(req) && rejectForbiddenBulkRows(
       req, res, matched, userId, 'plugins:publish',
       'Bulk update rejected: you cannot modify one or more of these plugins',
@@ -208,7 +213,6 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     }
     if (catalogEdited) {
       for (const row of matched) {
-        if (row.orgId !== orgId) continue; // not the caller's row — updateMany won't touch it
         if (isManagedToolchainPlugin(row.name)) continue; // already skipped above
         const onlyVisibility = !PLUGIN_CATALOG_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(updateData, f));
         if (onlyVisibility && row.visibility === updateData.visibility) continue; // no change to a frozen field
@@ -223,13 +227,12 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     // edit (e.g. flipping visibility) must not turn a compliant plugin
     // non-compliant. Any block rejects the whole batch (mirrors the visibility
     // gate above); an unreachable compliance service rejects it with 503.
-    // Judged over exactly the rows the update will APPLY to: another org's row
-    // (updateMany pins the org), a managed toolchain release or a frozen /
-    // listed version is skipped, so its verdict must not block (or 503) the
-    // rows that do change.
+    // Judged over exactly the rows the update will APPLY to: a managed
+    // toolchain release or a frozen / listed version is skipped, so its verdict
+    // must not block (or 503) the rows that do change.
     if (recheck) {
       const toUpdateIds = new Set(toUpdate.map((id) => id.toLowerCase()));
-      const applied = matched.filter((row) => row.orgId === orgId && toUpdateIds.has(row.id.toLowerCase()));
+      const applied = matched.filter((row) => toUpdateIds.has(row.id.toLowerCase()));
       const blocked: Array<{ id: string; violations: unknown[] }> = [];
       for (const plugin of applied) {
         const verdict = await checkUpdateCompliance(orgId, plugin, updateData);

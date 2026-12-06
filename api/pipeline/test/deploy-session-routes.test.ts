@@ -183,3 +183,25 @@ describe('every facade route answers 401 once the session is gone (the job stops
   });
 });
 
+
+describe('the deploy-session rate limits', () => {
+  afterEach(() => {
+    delete process.env.DEPLOY_SESSION_RATE_LIMIT_PER_MIN;
+    delete process.env.DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN;
+  });
+
+  it('are read from env: DEPLOY_SESSION_RATE_LIMIT_PER_MIN per deploy, DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN per IP', async () => {
+    process.env.DEPLOY_SESSION_RATE_LIMIT_PER_MIN = '2';
+    const req = { params: { requestId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }, body: { grant: 'x' } };
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) statuses.push((await call('post', '/deploys/:requestId/session', req)).statusCode);
+    expect(statuses.slice(0, 2)).not.toContain(429);
+    expect(statuses[2]).toBe(429);
+
+    process.env.DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN = '1';
+    process.env.DEPLOY_SESSION_RATE_LIMIT_PER_MIN = '100';
+    const other = { ip: '10.9.9.9', params: { requestId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' }, body: { grant: 'x' } };
+    expect((await call('post', '/deploys/:requestId/session', other)).statusCode).not.toBe(429);
+    expect((await call('post', '/deploys/:requestId/session', { ...other, params: { requestId: 'ffffffff-ffff-4fff-8fff-ffffffffffff' } })).statusCode).toBe(429);
+  });
+});

@@ -31,7 +31,7 @@ const logger = createLogger('node-disk-autoexpand');
 const ACTIONABLE = new Set(['NodeDiskFillingUp', 'NodeDiskCriticallyFull']);
 
 export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand', async (req, res) => {
-  const auth = authenticateAlertmanager(req);
+  const auth = authenticateAlertmanager('platform', req);
   if (!auth.ok) {
     if (auth.reason !== 'no-instances') logger.warn('Node-disk auto-expand rejected', { reason: auth.reason });
     return sendError(res, auth.status, auth.message);

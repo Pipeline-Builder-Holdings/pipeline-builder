@@ -257,8 +257,6 @@ describe('props.role (RoleConfigSchema)', () => {
   it.each([
     ['roleArn', { type: 'roleArn', options: { roleArn: 'arn:aws:iam::123456789012:role/Deploy', mutable: false } }],
     ['roleName', { type: 'roleName', options: { roleName: 'Deploy', mutable: true } }],
-    ['codeBuildDefault (no name)', { type: 'codeBuildDefault', options: {} }],
-    ['codeBuildDefault (named)', { type: 'codeBuildDefault', options: { roleName: 'Build' } }],
     ['oidc by issuer', { type: 'oidc', options: { issuer: 'https://token.actions.githubusercontent.com', clientIds: ['sts.amazonaws.com'], conditions: SUB, roleName: 'Gh', description: 'd' } }],
     ['oidc by provider', { type: 'oidc', options: { providerArn: 'arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com', conditions: SUB } }],
   ])('accepts %s', (_name, role) => {
@@ -278,6 +276,8 @@ describe('props.role (RoleConfigSchema)', () => {
 
   it('rejects an unknown role type and a free-form object', () => {
     expect(parse({ type: 'admin', options: {} }).success).toBe(false);
+    // A codebuild.amazonaws.com-trust role cannot be the pipeline role (CodePipeline assumes it).
+    expect(parse({ type: 'codeBuildDefault', options: {} }).success).toBe(false);
     expect(parse({ arn: 'x' }).success).toBe(false);
   });
 

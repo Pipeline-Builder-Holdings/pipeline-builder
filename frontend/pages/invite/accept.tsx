@@ -222,7 +222,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
           <Card className="p-5 mt-4">
             {(loading || !isInitialized) && (
               <div className="py-6 text-center" role="status" aria-live="polite">
-                <LoadingSpinner size="md" className="mx-auto mb-2" />
+                <LoadingSpinner size="md" className="mx-auto mb-2" label={null} />
                 <p className="text-sm text-fg-muted">Loading invitation…</p>
               </div>
             )}
@@ -274,7 +274,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
                       className="text-sm"
                     >
                       {submitting
-                        ? <><LoadingSpinner size="sm" className="mr-2" /> Accepting…</>
+                        ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Accepting…</>
                         : <><CheckCircle className="w-4 h-4 mr-1.5" /> Accept invitation</>}
                     </Button>
                   </>
@@ -326,7 +326,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
                     />
                     <Button type="submit" disabled={submitting} fullWidth className="text-sm">
                       {submitting
-                        ? <><LoadingSpinner size="sm" className="mr-2" /> Creating account…</>
+                        ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Creating account…</>
                         : <><UserPlus className="w-4 h-4 mr-1.5" /> Create account &amp; accept</>}
                     </Button>
                   </form>
@@ -349,7 +349,7 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
                           className="text-sm"
                         >
                           {oauthBusy === p
-                            ? <><LoadingSpinner size="sm" className="mr-2" /> Redirecting…</>
+                            ? <><LoadingSpinner size="sm" className="mr-2" label={null} /> Redirecting…</>
                             : <><LogIn className="w-4 h-4 mr-1.5" /> Continue with {providerLabel(p)}</>}
                         </Button>
                       ))}

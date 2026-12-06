@@ -21,13 +21,15 @@ import {
   recordAudit,
   RULE_SEVERITIES,
   RULE_TARGETS,
+  type RuleTarget,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { evaluateRules, type EvaluableRule } from '../engine/rule-engine.js';
+import { type EvaluableRule } from '../engine/rule-engine.js';
 import { isFieldPresent } from '../engine/rule-operators.js';
+import { attributesSchema } from '../helpers/attributes-schema.js';
 import { setForFeature } from '../helpers/content-set-tags.js';
 import { evaluateEntity } from '../helpers/evaluate-entity.js';
 import { withInheritedSource } from '../helpers/inherited-source.js';
@@ -123,7 +125,7 @@ const EnforcedQuerySchema = z.object({
 
 const PreviewSchema = z.object({
   ruleId: z.string().uuid(),
-  sampleAttributes: z.record(z.string(), z.unknown()).optional(),
+  sampleAttributes: attributesSchema.optional(),
 });
 
 /**
@@ -245,7 +247,7 @@ export function createSubscriptionRoutes(): Router {
     // stays open (weakens posture, gated by compliance:write above). A rule that
     // isn't a published set-tagged rule (miss / baseline) falls through ungated.
     if (validation.value.isActive) {
-      const rule = await complianceRuleService.findPublishedById(ruleId);
+      const rule = await complianceRuleService.findPublishedById(ruleId, { includeInactive: true });
       if (denyIfUnentitled(req, res, complianceFeatureForTags(rule?.tags))) return;
     }
 
@@ -280,7 +282,7 @@ export function createSubscriptionRoutes(): Router {
     // free — only the curated libraries are gated. The rule is looked up here
     // (before subscribe) to read its `set:` tag; a miss falls through to
     // `subscribe`, which answers with the canonical rule-not-found error.
-    const publishedRule = await complianceRuleService.findPublishedById(ruleId);
+    const publishedRule = await complianceRuleService.findPublishedById(ruleId, { includeInactive: true });
     const requiredFeature = complianceFeatureForTags(publishedRule?.tags);
     if (denyIfUnentitled(req, res, requiredFeature)) return;
 
@@ -323,13 +325,13 @@ export function createSubscriptionRoutes(): Router {
     // the batch's published rules once (baseline/org/missing rules carry no
     // set tag and don't gate). Bulk deactivate stays open (governance-gated).
     if (isActive) {
-      const rules = await complianceRuleService.findManyByIds(ruleIds);
+      const rules = await complianceRuleService.findManyByIds(ruleIds, { includeInactive: true });
       for (const rule of rules) {
         if (denyIfUnentitled(req, res, complianceFeatureForTags(rule.tags))) return;
       }
     }
 
-    const affectedIds = await subscriptionService.bulkSetActive(orgId, ruleIds, isActive, userId);
+    const affectedIds = await subscriptionService.bulkSetActive(orgId, ruleIds, isActive);
     const updated = affectedIds.length;
     ctx.log('COMPLETED', `Bulk ${isActive ? 'activated' : 'deactivated'} subscriptions`, { requested: ruleIds.length, updated });
 
@@ -398,7 +400,7 @@ export function createSubscriptionRoutes(): Router {
     const { target } = q.value;
     // Include the parent's `propagateToChildren` rules for a team, matching what
     // actually blocks at upload/validate time (validate.ts reads the same claim).
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
     const enforced = await complianceRuleService.findAllEnforced(orgId, target, parentOrgId);
 
     // Inherited rules carry `inherited` + `sourceOrgId` from the service; the
@@ -440,7 +442,7 @@ export function createSubscriptionRoutes(): Router {
     const fetched = await complianceRuleService.findOrgEntitiesForTarget(target, orgId, entityCap + 1);
     const truncated = fetched.length > entityCap;
     const entities = truncated ? fetched.slice(0, entityCap) : fetched;
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
     const evaluable = rule as unknown as EvaluableRule;
     const ruleFields = [evaluable.field, ...(evaluable.conditions ?? []).map((c) => c.field)]
       .filter((f): f is string => typeof f === 'string' && f !== '');
@@ -494,7 +496,7 @@ export function createSubscriptionRoutes(): Router {
 
   // POST /preview — the rule itself, or (with `sampleAttributes`) a dry run of it
   // against caller-supplied attributes.
-  router.post('/preview', requireComplianceRead, withRoute(async ({ req, res, ctx }) => {
+  router.post('/preview', requireComplianceRead, withRoute(async ({ req, res, ctx, orgId }) => {
     const validation = validateBody(req, PreviewSchema);
     if (!validation.ok) {
       return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
@@ -513,7 +515,15 @@ export function createSubscriptionRoutes(): Router {
       // posting each entity's attributes here. The plain rule read below stays
       // open — the published catalog already lists every rule's body.
       if (denyIfUnentitled(req, res, complianceFeatureForTags(rule.tags))) return;
-      const result = evaluateRules([rule as unknown as Parameters<typeof evaluateRules>[0][0]], sampleAttributes, []);
+      // Through evaluateEntity, so the dry run derives the same facts and
+      // applies the same severity handling as enforcement.
+      const { result } = await evaluateEntity({
+        target: rule.target as RuleTarget,
+        rules: [rule as unknown as EvaluableRule],
+        attributes: sampleAttributes,
+        orgId,
+        parentOrgId: req.user?.parentOrganizationId,
+      });
       ctx.log('COMPLETED', 'Subscription activation preview', { ruleId, blocked: result.blocked });
       return sendSuccess(res, 200, { preview: result });
     }

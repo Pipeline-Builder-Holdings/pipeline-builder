@@ -3,6 +3,7 @@
 
 import { BILLING_INTERVALS, SUBSCRIPTION_STATUSES, validate } from '@pipeline-builder/api-core';
 import { z } from 'zod';
+import { PROMOTION_EVENTS, PROMOTION_KINDS, PROMOTION_UNITS } from '../models/promotion-vocabulary.js';
 
 const BillingIntervalSchema = z.enum(BILLING_INTERVALS);
 
@@ -151,7 +152,7 @@ export const CampaignUpdateSchema = z.object({
 
 const PromotionConditionsSchema = z.object({
   tiers: z.array(z.string().min(1)).max(10).optional(),
-  intervals: z.array(z.enum(['monthly', 'annual'])).max(2).optional(),
+  intervals: z.array(BillingIntervalSchema).max(BILLING_INTERVALS.length).optional(),
   firstSubscriptionOnly: z.boolean().optional(),
 });
 
@@ -160,12 +161,12 @@ export const PromotionMintSchema = z.object({
   name: z.string().min(1).max(120),
   campaign: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   value: z.number().int().min(1),
-  unit: z.enum(['dollar', 'percent']),
-  kind: z.enum(['onetime', 'recurring']).optional().default('onetime'),
+  unit: z.enum(PROMOTION_UNITS),
+  kind: z.enum(PROMOTION_KINDS).optional().default('onetime'),
   /** For a `referral` promotion: the referrer's grant magnitude (referee uses `value`). */
   referrerValue: z.number().int().min(1).optional(),
   trigger: z.object({
-    event: z.enum(['subscription_created', 'plan_change', 'manual', 'referral']),
+    event: z.enum(PROMOTION_EVENTS),
     conditions: PromotionConditionsSchema.optional(),
   }),
   startsAt: z.string().datetime().optional(),

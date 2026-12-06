@@ -29,7 +29,7 @@ import Link from 'next/link';
 import { NoDeployableRunner } from '@/components/pipeline/NoDeployableRunner';
 import { Callout } from '@/components/ui/Callout';
 import { FormField } from '@/components/ui/FormField';
-import { LoadingSpinner } from '@/components/ui/Loading';
+import { InlineLoading } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Select } from '@/components/ui/Select';
 import { useDebounce } from '@/hooks/useDebounce';
@@ -131,7 +131,7 @@ export function DeployWithField({ draft, onChange, onBlockedReason, disabled = f
     body = <RetryError message={formatError(targets.error, 'Could not check which pipeline runners can deploy it')} onRetry={targets.refetch} />;
   } else if (!current || !t) {
     blocked = 'Checking which pipeline runners can deploy it…';
-    body = <p className="text-xs text-fg-muted flex items-center gap-2"><LoadingSpinner size="sm" label={null} /> Checking which pipeline runners can deploy it…</p>;
+    body = <InlineLoading className="text-xs text-fg-muted">Checking which pipeline runners can deploy it…</InlineLoading>;
   } else if (!t.available) {
     const c = RUNNERS_UNAVAILABLE_COPY[t.unavailableReason ?? 'paused'];
     blocked = c.title.replace(/\.$/, '');

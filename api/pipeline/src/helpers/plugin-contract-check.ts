@@ -133,7 +133,7 @@ export interface StepContractViolation {
  * A managed `cdk-synth` step carrying its own version (or row id): refused —
  * the toolchain is pinned as a whole release with `toolchain.release`.
  */
-export function pinViaReleaseViolation(step: { path: string; label: string; name: string; publisher?: string | null }, version: string): StepContractViolation {
+function pinViaReleaseViolation(step: { path: string; label: string; name: string; publisher?: string | null }, version: string): StepContractViolation {
   return {
     path: step.path,
     step: step.label,

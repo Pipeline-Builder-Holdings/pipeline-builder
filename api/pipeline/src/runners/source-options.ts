@@ -87,7 +87,7 @@ export function runnerChoiceText(read: { noRunner: string }): Record<RunnerChoic
 }
 
 /** Why a runner can't do `action` for the org (null: it can). */
-export function listingBlocker(entry: EligibleRunner): RunnerChoiceUnavailable | null {
+function listingBlocker(entry: EligibleRunner): RunnerChoiceUnavailable | null {
   const { runner } = entry;
   if (entry.depth > 0 && !runner.shareDeploysWithTeams) return { available: false, reason: 'team_deploys_not_shared' };
   if (runner.health !== 'healthy' || !runner.functionUrl) return { available: false, reason: 'runner_unreachable' };
@@ -112,7 +112,7 @@ export interface ListingChoice {
 }
 
 /** The runner (and its default region) an account-level read goes through, or why there is none. */
-export async function chooseListingRunner(
+async function chooseListingRunner(
   deps: RunnerDeps, q: RunnerChoiceQuery,
 ): Promise<ListingChoice | RunnerChoiceUnavailable> {
   const eligible = await eligibleRunners(deps, q.orgId, q.parentOrgId);
@@ -215,7 +215,7 @@ export async function listSourceOptions(deps: RunnerDeps, q: SourceOptionsQuery)
 }
 
 /** The source a deploy pre-check asks about, from a pipeline's `synth.source` (null: nothing to check). */
-export function sourceToCheck(source: unknown): { check: RunSourceCheck; repository?: { host: string; owner: string } } | null {
+function sourceToCheck(source: unknown): { check: RunSourceCheck; repository?: { host: string; owner: string } } | null {
   if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
   const { type, options } = source as { type?: unknown; options?: Record<string, unknown> };
   const opts = options && typeof options === 'object' ? options : {};
