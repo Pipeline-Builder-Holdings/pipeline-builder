@@ -147,7 +147,7 @@ The row shows the record's `message`. Expand it (the `›` chevron) for the reco
 
 - **Copy line** (the whole stored record) / **Copy as JSON**
 - **Show context** — the lines either side of it in the same stream
-- **View trace** — the logger stamps `trace_id` into the record, so you can jump straight to the distributed trace
+- **Trace** — the record's `trace_id` (the logger stamps it from the active span), with a copy button. Traces live in the operator's tracing backend (Jaeger, through Grafana), not in a tenant page, so paste the id there
 
 **View as text** renders the current selection as a plain-text extract.
 

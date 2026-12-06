@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { ChevronRight, ChevronDown, Activity } from 'lucide-react';
-import Link from 'next/link';
+import { CopyableId } from '@/components/ui/CopyableId';
 import { Button } from '@/components/ui/Button';
 import { CopyButton } from '@/components/ui/CopyButton';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
@@ -112,14 +112,13 @@ export function LogEntryRow({ entry, wrap, showOrg, onShowContext }: LogEntryRow
               </button>
             )}
             {traceId && (
-              // The logger stamps `trace_id` from the active OTel span into the
-              // record, so the jump to the trace is free.
-              <Link
-                href={`/dashboard/observability/traces?traceId=${encodeURIComponent(traceId)}`}
-                className="inline-flex items-center gap-1 text-xs text-info hover:underline"
-              >
-                <Activity className="h-3 w-3" /> View trace
-              </Link>
+              // The logger stamps `trace_id` from the active OTel span. Traces
+              // live in the operator's tracing backend (Jaeger via Grafana), not
+              // in a tenant page, so the id is offered to copy, not linked.
+              <span role="group" aria-label="Trace id" className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                <Activity className="h-3 w-3" aria-hidden /> Trace
+                <CopyableId value={traceId} size="sm" label="Copy trace id" />
+              </span>
             )}
           </div>
 
