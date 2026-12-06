@@ -1643,6 +1643,31 @@
                   ]
                 },
                 {
+                  "Sid": "EventDlqRedriveSource",
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "EventDeadLetterQueue",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Sid": "EventDlqRedriveDestination",
+                  "Effect": "Allow",
+                  "Action": "sqs:SendMessage",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "EventQueue",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
                   "Effect": "Allow",
                   "Action": "cloudwatch:GetMetricStatistics",
                   "Resource": "*"

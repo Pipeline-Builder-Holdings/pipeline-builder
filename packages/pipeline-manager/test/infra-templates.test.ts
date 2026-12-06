@@ -157,6 +157,21 @@ describe('reporting: ingestion grants', () => {
     expect(resources(grant('ssm:PutParameter')!)).toEqual(['arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/pipeline-builder/events${NameSuffix}/last-event']);
   });
 
+  it('can run its own DLQ redrive: receive+delete on the DLQ (source), send on the queue (destination)', () => {
+    // A message-move task acts with the caller's permissions on BOTH queues.
+    // StartMessageMoveTask alone answered AccessDenied, so a backlog that
+    // reached the DLQ (2026-12-05: a dead ingest key) stayed there until an
+    // operator ran `infra redrive-events`.
+    const dlq = { 'Fn::GetAtt': ['EventDeadLetterQueue', 'Arn'] };
+    const queue = { 'Fn::GetAtt': ['EventQueue', 'Arn'] };
+    const on = (target: unknown) => statements(tpl).filter((s) => JSON.stringify(s.Resource).includes(JSON.stringify(target)));
+    const actionsOn = (target: unknown) => new Set(on(target).flatMap((s) => actionsOf(s)));
+    for (const a of ['sqs:StartMessageMoveTask', 'sqs:ReceiveMessage', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes']) expect(actionsOn(dlq)).toContain(a);
+    expect(actionsOn(queue)).toContain('sqs:SendMessage');
+    // ...and nothing broader: SendMessage is granted on the main queue only.
+    expect(statements(tpl).filter((s) => actionsOf(s).includes('sqs:SendMessage')).map((s) => s.Resource)).toEqual([queue]);
+  });
+
   it('reads pipeline tags and (DORA) commits only in this region/account', () => {
     expect(resources(grant('codepipeline:ListTagsForResource')!)).toEqual(['arn:${AWS::Partition}:codepipeline:${AWS::Region}:${AWS::AccountId}:*']);
     expect(resources(grant('codecommit:GetCommit')!)).toEqual(['arn:${AWS::Partition}:codecommit:${AWS::Region}:${AWS::AccountId}:*']);
