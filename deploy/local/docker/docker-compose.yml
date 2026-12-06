@@ -964,9 +964,9 @@ services:
   # Application Services
   # ---------------------------------------------------------------------------
   frontend:
-    image: 'ghcr.io/mwashburn160/frontend:6.9.9@sha256:117299d1e26e9531a6ccc0234f953697807f5c331702f58c302002752882a6c7'
+    image: 'ghcr.io/mwashburn160/frontend:6.9.10@sha256:b943baaca591753be4c8f0b95b4bfeaddde10019140cc095e4f1289d31295743'
     labels:
-      version: "6.9.9"
+      version: "6.9.10"
       track: stable
     container_name: frontend
     restart: always
@@ -1205,9 +1205,9 @@ services:
     deploy: *api-deploy
 
   plugin:
-    image: 'ghcr.io/mwashburn160/plugin:6.5.3@sha256:75b9430d463f38368eb2c79ef6838d505f9be8d93b36d2fa3622e1830775938f'
+    image: 'ghcr.io/mwashburn160/plugin:6.5.4@sha256:5e0dec268da4f8634179f146b6a362fc35c0487265c0da7f79dddfefc06c5687'
     labels:
-      version: "6.5.3"
+      version: "6.5.4"
       track: stable
     container_name: plugin
     restart: always

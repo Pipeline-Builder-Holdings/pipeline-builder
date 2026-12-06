@@ -47,7 +47,7 @@ spec:
       labels:
         app: plugin
         app.kubernetes.io/component: backend
-        version: "6.5.3"
+        version: "6.5.4"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -215,7 +215,7 @@ spec:
             failureThreshold: 3
       containers:
         - name: plugin
-          image: ghcr.io/mwashburn160/plugin:6.5.3@sha256:75b9430d463f38368eb2c79ef6838d505f9be8d93b36d2fa3622e1830775938f
+          image: ghcr.io/mwashburn160/plugin:6.5.4@sha256:5e0dec268da4f8634179f146b6a362fc35c0487265c0da7f79dddfefc06c5687
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
