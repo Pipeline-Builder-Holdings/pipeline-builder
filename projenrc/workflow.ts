@@ -160,6 +160,16 @@ export class Workflow extends Component {
         });
         // projen types `default` as a string; a boolean input wants a boolean.
         workflow.file!.addOverride('on.workflow_dispatch.inputs.rebuild_all.default', false);
+        // ONE release at a time; a dispatch during a release queues behind it
+        // (never cancels it — a half-run release has already published to npm
+        // and pushed tags). Two overlapping runs read the same tags, compute
+        // the same version bumps, and the second one's version commit is
+        // dropped by its rebase as already applied, failing its tag push
+        // ("rebase changed the number of unpushed commits"). GitHub keeps
+        // only the NEWEST pending run in a group; that is fine here, since it
+        // checks out main's tip and so releases everything the dropped
+        // dispatch would have.
+        workflow.file!.addOverride('concurrency', { 'group': 'release', 'cancel-in-progress': false });
 
         // Define the release workflow stages
         workflow.addJobs({
@@ -502,6 +512,7 @@ export class Workflow extends Component {
             },
             steps: [
                 ...this.bootstrapSteps(),
+                this.pruneTagsStep(),
                 {
                     id: 'nx_base',
                     name: 'Set NX_BASE',
@@ -1778,8 +1789,8 @@ export class Workflow extends Component {
      * 5. **Install deps**: `pnpm install --frozen-lockfile` — a release builds
      *    exactly the dependency set the lockfile pins, or fails
      * 6. **Set git user**: Configures git for version commits
-     * 7. **Prune tags**: Deletes git tags older than 15 days, always keeping
-     *    each project's newest release/* tag (nx release reads it)
+     *
+     * Tag pruning is NOT here: it runs once, in `init` ({@link pruneTagsStep}).
      *
      * Cache Strategy:
      * - Uses the PNPM content-addressable store (setup-node cache). There is no
@@ -1867,39 +1878,54 @@ export class Workflow extends Component {
                 name: 'Set git user',
                 run: 'git config user.name "ci" && git config user.email "mwashburn160@gmail.com"',
             },
-            {
-                // Prune old tags, but NEVER a project's newest release tag.
-                // `nx release` derives each project's current version from its
-                // latest `release/{projectName}/{version}` tag; deleting every
-                // tag older than 15 days removed that tag for any project not
-                // released in the window, and the next release mis-detected
-                // its version. So: release/* tags are grouped by project (the
-                // tag minus its last `/version` segment) and the newest one
-                // per project is always kept; only OLDER release tags and
-                // other tags past the cutoff are deleted.
-                name: 'Prune tags older than 15 days',
-                run: [
-                    'set -euo pipefail',
-                    'CUTOFF_DATE="$(date -d "15 days ago" +%s)"',
-                    'SEEN="|"',
-                    'PRUNED=0',
-                    'while read -r TAG DATE; do',
-                    '  case "$TAG" in',
-                    '    release/*)',
-                    '      PROJECT="${TAG%/*}"',
-                    '      case "$SEEN" in *"|$PROJECT|"*) ;; *) SEEN="$SEEN$PROJECT|"; continue ;; esac',
-                    '      ;;',
-                    '  esac',
-                    '  if [ "$DATE" -lt "$CUTOFF_DATE" ]; then',
-                    '    echo "Deleting tag $TAG created on $(date -d "@$DATE")"',
-                    '    git tag -d "$TAG"',
-                    '    PRUNED=$((PRUNED + 1))',
-                    '  fi',
-                    // Newest first, so the first release/* tag seen per project is its latest.
-                    'done < <(git for-each-ref --sort=-creatordate --format="%(refname:short) %(creatordate:unix)" refs/tags)',
-                    'if [ "$PRUNED" -gt 0 ]; then git push origin --tags --prune; fi',
-                ].join('\n'),
-            },
         ];
+    }
+
+    /**
+     * Prune old tags — run ONCE per release, in `init`, before anything builds
+     * or tags. It used to be part of {@link bootstrapSteps}, so it also ran in
+     * `build` and in every parallel `publish` matrix job: two image jobs would
+     * prune the same tags and race on the remote delete ("cannot lock ref …
+     * unable to resolve reference"), failing an image publish for nothing.
+     *
+     * The remote delete names exactly the tags pruned here. It used to be
+     * `git push origin --tags --prune`, which deletes EVERY remote tag this
+     * clone doesn't have — including release tags another run pushed after
+     * this job checked out.
+     */
+    private pruneTagsStep(): JobStep {
+        return {
+            // Prune old tags, but NEVER a project's newest release tag.
+            // `nx release` derives each project's current version from its
+            // latest `release/{projectName}/{version}` tag; deleting every
+            // tag older than 15 days removed that tag for any project not
+            // released in the window, and the next release mis-detected
+            // its version. So: release/* tags are grouped by project (the
+            // tag minus its last `/version` segment) and the newest one
+            // per project is always kept; only OLDER release tags and
+            // other tags past the cutoff are deleted.
+            name: 'Prune tags older than 15 days',
+            run: [
+                'set -euo pipefail',
+                'CUTOFF_DATE="$(date -d "15 days ago" +%s)"',
+                'SEEN="|"',
+                'PRUNED=()',
+                'while read -r TAG DATE; do',
+                '  case "$TAG" in',
+                '    release/*)',
+                '      PROJECT="${TAG%/*}"',
+                '      case "$SEEN" in *"|$PROJECT|"*) ;; *) SEEN="$SEEN$PROJECT|"; continue ;; esac',
+                '      ;;',
+                '  esac',
+                '  if [ "$DATE" -lt "$CUTOFF_DATE" ]; then',
+                '    echo "Deleting tag $TAG created on $(date -d "@$DATE")"',
+                '    git tag -d "$TAG"',
+                '    PRUNED+=("$TAG")',
+                '  fi',
+                // Newest first, so the first release/* tag seen per project is its latest.
+                'done < <(git for-each-ref --sort=-creatordate --format="%(refname:short) %(creatordate:unix)" refs/tags)',
+                'if [ "${#PRUNED[@]}" -gt 0 ]; then git push origin --delete "${PRUNED[@]}"; fi',
+            ].join('\n'),
+        };
     }
 }
