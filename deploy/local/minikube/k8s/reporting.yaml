@@ -87,7 +87,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: reporting
-          image: ghcr.io/mwashburn160/reporting:6.4.19@sha256:732a2d581c6c38800507812ad37125ad7474dc20458ac885c525f4ccf93e9e2f
+          image: ghcr.io/mwashburn160/reporting:6.4.19@sha256:57f605963f5e464d05a3f8d85b7e2b0bf2857f45482bc750c82ab7cc3fbcbfc3
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

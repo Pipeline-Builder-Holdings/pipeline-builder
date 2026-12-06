@@ -89,7 +89,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: compliance
-          image: ghcr.io/mwashburn160/compliance:6.3.19@sha256:68fa491e3f6f53f4e283a5a552f046ca0d07dd738dd5dcb76b1f9174fc2741e3
+          image: ghcr.io/mwashburn160/compliance:6.3.19@sha256:bad98bb9d72b8c770f8921abf831a768e53a9be96f8219fead7624b7228ca502
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

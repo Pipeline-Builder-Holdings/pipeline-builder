@@ -87,7 +87,7 @@ spec:
               echo "MongoDB ready"
       containers:
         - name: quota
-          image: ghcr.io/mwashburn160/quota:6.3.19@sha256:8508ea4fe77d7c2f1cf9e965e5c36708cee227cfab7a049e3e7bfbad0b242a89
+          image: ghcr.io/mwashburn160/quota:6.3.19@sha256:c507792a3d84cecd2e32b82e87d95f3a2c293b2e32f1c12fed875c129f841e8c
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

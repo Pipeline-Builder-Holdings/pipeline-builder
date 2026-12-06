@@ -81,7 +81,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: pipeline
-          image: ghcr.io/mwashburn160/pipeline:7.6.8@sha256:6bfb046f386d359bf4bd140f2731148f851b6ed33fdcfff3400068a4631bbac8
+          image: ghcr.io/mwashburn160/pipeline:7.6.8@sha256:3a4387daa3b36028dcfc939d12ee36b5e19e2552174aa633b19ec772d11c14e5
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

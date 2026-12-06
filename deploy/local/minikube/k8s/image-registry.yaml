@@ -107,7 +107,7 @@ spec:
               echo "Registry ready"
       containers:
         - name: image-registry
-          image: ghcr.io/mwashburn160/image-registry:6.4.19@sha256:b46ac443b23c5faaf9a239ba5e89146aba4f730cd529bf7018839e5edab3d51c
+          image: ghcr.io/mwashburn160/image-registry:6.4.19@sha256:da062fc71263dc2c2aeb94e14dcd7d589cb2ebe4340b44940c51dc10d79010a6
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

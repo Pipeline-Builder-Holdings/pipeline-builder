@@ -89,7 +89,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: message
-          image: ghcr.io/mwashburn160/message:6.3.19@sha256:47f4366fb0e7ab85ba68ca8e6970245a6e051a9a7a1e8840a64a49077c38cfa6
+          image: ghcr.io/mwashburn160/message:6.3.19@sha256:3d088159790c25ccfdcfa2f1dd2d690b55e6c2083f87e3f0781ec9db89b61415
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
