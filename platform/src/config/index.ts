@@ -456,7 +456,7 @@ export const config = {
      */
     webauthn: {
       ...resolveWebAuthnConfig(process.env, FRONTEND_URL),
-      challengeTtlMs: envInt('WEBAUTHN_CHALLENGE_TTL_MS', 120_000), // 2 min
+      challengeTtlMs: envInt('WEBAUTHN_CHALLENGE_TTL_MS', 120_000, { min: 1000 }), // 2 min
       /**
        * Lifetime of the sign-in page's EXPLICIT-button challenge ("Sign in with
        * a passkey"). Longer than the default because the button is the path to
@@ -473,7 +473,7 @@ export const config = {
        */
       autofillEnabled: envBool('WEBAUTHN_AUTOFILL_ENABLED', true),
       /** Cap on the in-memory challenge fallback (Redis-less deployments). */
-      maxPendingCeremonies: envInt('WEBAUTHN_MAX_PENDING_CEREMONIES', 1000),
+      maxPendingCeremonies: envInt('WEBAUTHN_MAX_PENDING_CEREMONIES', 1000, { min: 1 }),
       /**
        * FIDO Metadata Service (MDS3) — only consulted when an org sets an
        * authenticator (AAGUID) allowlist. Registration into such an org requests

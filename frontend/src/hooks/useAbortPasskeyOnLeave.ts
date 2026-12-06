@@ -7,7 +7,8 @@ import { cancelPasskeyCeremony } from '@/lib/passkeys';
 
 /**
  * Abort the passkey ceremony a component started when the component goes away
- * — unmounted, or the page navigating elsewhere — while it is still `pending`.
+ * — unmounted, or the page navigating elsewhere (not a shallow query update) —
+ * while it is still `pending`.
  *
  * Only one WebAuthn request may be outstanding per page, and the browser's
  * sheet is not tied to any React tree: a request that outlives the dialog or
@@ -35,9 +36,13 @@ export function useAbortPasskeyOnLeave(pending: boolean): { readonly current: bo
       abortedRef.current = true;
       void cancelPasskeyCeremony();
     };
-    Router.events.on('routeChangeStart', abort);
+    // A shallow change is the same page updating its query: nothing is leaving.
+    const onRouteChangeStart = (_url: string, opts?: { shallow?: boolean }) => {
+      if (!opts?.shallow) abort();
+    };
+    Router.events.on('routeChangeStart', onRouteChangeStart);
     return () => {
-      Router.events.off('routeChangeStart', abort);
+      Router.events.off('routeChangeStart', onRouteChangeStart);
       abort();
     };
   }, []);

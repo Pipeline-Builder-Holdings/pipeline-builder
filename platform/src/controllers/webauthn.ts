@@ -42,6 +42,7 @@ import { clearMfaNudgeOnEnrolment, clearResetGraceOnEnrolment } from '../service
 import { issueRecoveryCodesIfAbsent, removeRecoveryCodesIfNoFactor } from '../services/recovery-codes-service.js';
 import { issueStepUpToken, signInAuth } from '../services/session/access-tokens.js';
 import {
+  assertionOwner,
   WEBAUTHN_ATTESTATION_UNVERIFIABLE,
   WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED,
   WEBAUTHN_COUNTER_REGRESSION,
@@ -59,31 +60,39 @@ function meter(type: 'register' | 'login' | 'stepup', outcome: 'success' | 'fail
 }
 
 /**
+ * The passkey sentinel `err` carries, or `null` for anything else — an
+ * infrastructure fault (Mongo / Redis down), which is not a refusal: it is not
+ * audited as a failed attempt, and its raw message never lands in the trail.
+ */
+function refusalCode(err: unknown): string | null {
+  return err instanceof Error && Object.hasOwn(WEBAUTHN_ERROR_MAP, err.message) ? err.message : null;
+}
+
+/**
  * Audit a refused assertion. A counter regression is its own action (a clone
  * signal an operator should see); everything else is an ordinary failed
- * verification recorded on the sign-in/step-up trail.
+ * verification recorded on the sign-in/step-up trail. `userId` is the caller on
+ * step-up and, on sign-in, the credential's owner once the service resolved it.
  */
 function auditAssertionFailure(
   req: Parameters<typeof audit>[0],
-  err: unknown,
-  ctx: { userId?: string; targetType: 'step-up' | 'user'; credentialId?: string },
+  reason: string,
+  ctx: { userId?: string; targetType: 'step-up' | 'user'; credentialId: string },
 ): void {
-  const reason = err instanceof Error ? err.message : 'unknown';
+  const { userId, credentialId } = ctx;
   if (reason === WEBAUTHN_COUNTER_REGRESSION) {
     audit(req, 'user.passkey.clone_suspected', {
       targetType: 'user',
-      ...(ctx.userId && { targetId: ctx.userId }),
+      ...(userId && { targetId: userId }),
       outcome: 'failure',
-      details: { ...(ctx.credentialId && { credentialId: ctx.credentialId }) },
+      details: { credentialId },
     });
-    logger.warn('Passkey counter regression — possible cloned credential', {
-      userId: ctx.userId, credentialId: ctx.credentialId,
-    });
+    logger.warn('Passkey counter regression — possible cloned credential', { userId, credentialId });
     return;
   }
   audit(req, 'user.login.failed', {
     targetType: ctx.targetType,
-    ...(ctx.userId && { targetId: ctx.userId }),
+    ...(userId && { targetId: userId }),
     outcome: 'failure',
     details: { method: 'webauthn', reason },
   });
@@ -206,7 +215,8 @@ export const removePasskey = withController('Remove passkey', async (req, res) =
 
 /** POST /auth/step-up/webauthn/options — begin a passkey step-up. */
 export const stepUpOptions = withController('Passkey step-up options', async (req, res) => {
-  const { ceremonyId, options } = await webauthn.stepUpOptions(req.user!.sub);
+  // Offers only the passkeys the ACTIVE org's authenticator allowlist accepts.
+  const { ceremonyId, options } = await webauthn.stepUpOptions(req.user!.sub, req.user!.organizationId);
   sendSuccess(res, 200, { ceremonyId, options });
 }, WEBAUTHN_ERROR_MAP);
 
@@ -222,15 +232,22 @@ export const stepUpVerifyWebAuthn = withController('Passkey step-up verify', asy
       userId,
       body.ceremonyId,
       body.response as unknown as Parameters<typeof webauthn.verifyStepUp>[2],
+      // The token this mints is used in the ACTIVE org, so that org's
+      // authenticator allowlist decides whether the passkey counts.
+      req.user!.organizationId,
     );
   } catch (err) {
-    auditAssertionFailure(req, err, { userId, targetType: 'step-up', credentialId: body.response.id });
+    const reason = refusalCode(err);
+    if (reason) {
+      auditAssertionFailure(req, reason, { userId, targetType: 'step-up', credentialId: body.response.id });
+      if (reason === WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED) incCounter('platform_authenticator_policy_refusals_total', { reason });
+    }
     incCounter('platform_step_up_total', { method: 'webauthn', outcome: 'failure' });
     meter('stepup', 'failure');
     throw err;
   }
 
-  const { token, expiresAt } = await issueStepUpToken(userId, 'webauthn');
+  const { token, expiresAt } = await issueStepUpToken(userId, req.user!.organizationId, 'webauthn');
   audit(req, 'user.step-up', {
     targetType: 'user',
     targetId: userId,
@@ -279,12 +296,7 @@ export const loginVerify = withController('Passkey login verify', async (req, re
   if (!body) return;
 
   const deny = (reason: string, userId?: string): void => {
-    audit(req, 'user.login.failed', {
-      targetType: 'user',
-      ...(userId && { targetId: userId }),
-      outcome: 'failure',
-      details: { method: 'webauthn', reason },
-    });
+    auditAssertionFailure(req, reason, { ...(userId && { userId }), targetType: 'user', credentialId: body.response.id });
     incCounter('platform_logins_failed_total');
     meter('login', 'failure');
     sendError(res, 401, 'Invalid credentials', ErrorCode.INVALID_CREDENTIALS);
@@ -297,13 +309,13 @@ export const loginVerify = withController('Passkey login verify', async (req, re
       body.response as unknown as Parameters<typeof webauthn.verifyLogin>[1],
     );
   } catch (err) {
-    if (err instanceof Error && err.message === WEBAUTHN_COUNTER_REGRESSION) {
-      auditAssertionFailure(req, err, { targetType: 'user', credentialId: body.response.id });
-      incCounter('platform_logins_failed_total');
+    const reason = refusalCode(err);
+    // A fault is a 500 (withController), not a wrong credential.
+    if (!reason) {
       meter('login', 'failure');
-      return sendError(res, 401, 'Invalid credentials', ErrorCode.INVALID_CREDENTIALS);
+      throw err;
     }
-    return deny(err instanceof Error ? err.message : 'unknown');
+    return deny(reason, assertionOwner(err));
   }
 
   const user = await authService.findForTokenIssue(assertion.userId);

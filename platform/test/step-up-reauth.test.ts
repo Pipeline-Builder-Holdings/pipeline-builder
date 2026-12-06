@@ -143,7 +143,7 @@ const call = async (handler: unknown, req: unknown) => {
   return res;
 };
 
-const asUser = (body: unknown) => ({ body, user: { sub: 'u1' } });
+const asUser = (body: unknown) => ({ body, user: { sub: 'u1', organizationId: 'org-1' } });
 
 beforeEach(() => {
   userDoc = {
@@ -276,7 +276,7 @@ describe('POST /auth/step-up/reauth/callback', () => {
     const res = await call(completeStepUpReauth, asUser({ code: 'c1', state }));
     expect(res.code).toBe(200);
     expect(res.body.data).toMatchObject({ ok: true, stepUpToken: 'stepup.jwt', method: 'reauth' });
-    expect(mockIssueStepUpToken).toHaveBeenCalledWith('u1', 'reauth');
+    expect(mockIssueStepUpToken).toHaveBeenCalledWith('u1', 'org-1', 'reauth');
     expect(mockAudit).toHaveBeenCalledWith(
       expect.anything(),
       'user.step-up',

@@ -4023,7 +4023,9 @@ const CLIENT_CALLS: Map<string, string[]> = (() => {
       const streamed = /streamRequest\s*\(\s*$/.test(before);
       // The ecosystem client's `post<T>(path, body, stepUpToken)` helper always POSTs.
       const viaPost = /\bpost\s*(?:<[^\n]*>)?\(\s*$/.test(before);
-      const method = streamed || viaPost ? 'POST' : (/method:\s*'(\w+)'/.exec(src.slice(from, to))?.[1] ?? 'GET');
+      // `anonymousBeacon(path, json)` (browser telemetry) always POSTs too.
+      const beacon = /\banonymousBeacon\s*\(\s*$/.test(before);
+      const method = streamed || viaPost || beacon ? 'POST' : (/method:\s*'(\w+)'/.exec(src.slice(from, to))?.[1] ?? 'GET');
       const key = `${method} ${normaliseEndpoint(at(m, 1))}`;
       index.set(key, [...new Set([...(index.get(key) ?? []), file])]);
     });

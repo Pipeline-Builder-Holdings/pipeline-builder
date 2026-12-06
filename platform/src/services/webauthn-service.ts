@@ -15,14 +15,19 @@
  *   - The relying party (`rpID`, `origins`) comes from config, never from the
  *     request — a `Host:`-derived RP would let a caller pick its own domain.
  *   - Every ceremony is a random id + a challenge held in the SHARED Redis
- *     pending-state store, consumed exactly once, with a ~2-minute TTL. A
- *     registration/step-up ceremony is additionally bound to the user who
- *     started it; a sign-in ceremony can only be bound to the browser holding
- *     the ceremony id, because nobody knows who the user is yet.
+ *     pending-state store, consumed exactly once, with a short TTL
+ *     (`WEBAUTHN_CHALLENGE_TTL_MS`; the sign-in button's is
+ *     `WEBAUTHN_LOGIN_BUTTON_TTL_MS`). A registration/step-up ceremony is
+ *     additionally bound to the user who started it; a sign-in ceremony can
+ *     only be bound to the browser holding the ceremony id, because nobody
+ *     knows who the user is yet.
  *   - User verification is REQUIRED everywhere: a passkey that only proves
  *     presence is not a factor we would accept for step-up.
  *   - A signature counter that goes backwards is refused and audited
  *     ({@link assertCounterProgressed}).
+ *   - The active org's authenticator (AAGUID) allowlist applies to step-up as
+ *     well as registration: a model that counts as `aal: 1` in an org at
+ *     sign-in must not earn the strong step-up token there either.
  *
  * The controller stays thin: this module throws the string sentinels in
  * `webauthn-errors.ts`, which `controllers/webauthn.ts` maps to HTTP.
@@ -41,7 +46,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import type { Types } from 'mongoose';
+import { isValidObjectId, type Types } from 'mongoose';
 import {
   WEBAUTHN_ATTESTATION_UNVERIFIABLE,
   WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED,
@@ -52,6 +57,7 @@ import {
   WEBAUTHN_LAST_SIGN_IN_METHOD,
   WEBAUTHN_NO_CREDENTIALS,
   WEBAUTHN_VERIFICATION_FAILED,
+  withAssertionOwner,
 } from './webauthn-errors.js';
 import { config } from '../config/index.js';
 import { aaguidPermitted, resolveEffectiveAuthenticatorPolicy } from '../helpers/authenticator-policy.js';
@@ -396,29 +402,65 @@ export interface VerifiedAssertion {
   backedUp: boolean;
 }
 
+/** The stored credential as an assertion is checked against it. */
+interface StoredCredential {
+  _id: Types.ObjectId;
+  userId: Types.ObjectId;
+  credentialId: string;
+  publicKey: StoredBinary;
+  counter: number;
+  transports?: string[];
+  aaguid?: string;
+  name: string;
+}
+
 /**
  * Verify an assertion against the stored credential and advance its counter.
  * Shared by sign-in and step-up; `expectedUserId` is `null` only for sign-in,
  * where the credential itself names the account.
  *
  * `precheck` runs once the credential is resolved but BEFORE anything is
- * verified or written — sign-in uses it for the user-handle binding, so a
- * refusal there leaves the stored counter exactly as it was.
+ * verified or written — sign-in uses it for the user-handle binding, step-up
+ * for the org's authenticator allowlist — so a refusal there leaves the stored
+ * counter exactly as it was.
+ *
+ * Every refusal after the credential resolves carries its owner
+ * ({@link withAssertionOwner}) for the controller's audit row.
  */
 async function verifyAssertion(
   expectedUserId: string | null,
   pending: PendingCeremony,
   response: AuthenticationResponseJSON,
-  precheck?: (ownerId: string) => Promise<void>,
+  precheck?: (stored: StoredCredential) => Promise<void> | void,
 ): Promise<VerifiedAssertion> {
-  const stored = await WebAuthnCredential.findOne({ credentialId: response.id }).lean();
+  // The body is only shape-checked down to `id` (utils/validation.ts); without
+  // the authenticator's response there is nothing to verify, and reading into
+  // it would be a TypeError rather than a refusal.
+  if (typeof response.response !== 'object' || response.response === null) {
+    throw new Error(WEBAUTHN_VERIFICATION_FAILED);
+  }
+  const stored: StoredCredential | null = await WebAuthnCredential.findOne({ credentialId: response.id }).lean();
   if (!stored) throw new Error(WEBAUTHN_VERIFICATION_FAILED);
   // Owner binding: a valid assertion for SOMEONE ELSE'S passkey must never
   // satisfy this user's step-up.
   if (expectedUserId !== null && stored.userId.toString() !== expectedUserId) {
     throw new Error(WEBAUTHN_VERIFICATION_FAILED);
   }
-  if (precheck) await precheck(stored.userId.toString());
+  try {
+    return await verifyOwnedAssertion(stored, pending, response, precheck);
+  } catch (err) {
+    if (err instanceof Error) withAssertionOwner(err, stored.userId.toString());
+    throw err;
+  }
+}
+
+async function verifyOwnedAssertion(
+  stored: StoredCredential,
+  pending: PendingCeremony,
+  response: AuthenticationResponseJSON,
+  precheck?: (stored: StoredCredential) => Promise<void> | void,
+): Promise<VerifiedAssertion> {
+  if (precheck) await precheck(stored);
 
   let verification;
   try {
@@ -461,7 +503,12 @@ async function verifyAssertion(
       },
     },
   );
-  if (advanced.matchedCount === 0) throw new Error(WEBAUTHN_COUNTER_REGRESSION);
+  if (advanced.matchedCount === 0) {
+    // ...unless the passkey is simply gone: removed while this assertion was in
+    // flight. That is a refusal, not a clone signal worth an operator's time.
+    const stillStored = await WebAuthnCredential.exists({ _id: stored._id });
+    throw new Error(stillStored ? WEBAUTHN_COUNTER_REGRESSION : WEBAUTHN_VERIFICATION_FAILED);
+  }
 
   return {
     userId: stored.userId.toString(),
@@ -473,18 +520,34 @@ async function verifyAssertion(
   };
 }
 
-/** Start a passkey step-up for a signed-in user. */
+/**
+ * The models `orgId`'s authenticator policy accepts for step-up (`null` = any).
+ * A read failure propagates — the step-up fails closed rather than minting a
+ * strong token the policy might have refused.
+ */
+async function stepUpAllowlist(orgId: string | undefined): Promise<string[] | null> {
+  return orgId ? (await resolveEffectiveAuthenticatorPolicy(orgId)).allowed : null;
+}
+
+/**
+ * Start a passkey step-up for a signed-in user, in their active org `orgId`.
+ * Only the passkeys that org's authenticator allowlist accepts are offered.
+ */
 export async function stepUpOptions(
   userId: string,
+  orgId?: string,
 ): Promise<{ ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON }> {
-  const credentials = await WebAuthnCredential.find({ userId }).select('credentialId transports').lean();
+  const credentials = await WebAuthnCredential.find({ userId }).select('credentialId transports aaguid').lean();
   if (credentials.length === 0) throw new Error(WEBAUTHN_NO_CREDENTIALS);
+  const allowed = await stepUpAllowlist(orgId);
+  const usable = credentials.filter((c) => aaguidPermitted({ allowed }, c.aaguid));
+  if (usable.length === 0) throw new Error(WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
 
   const options = await generateAuthenticationOptions({
     rpID: rp.rpID,
     userVerification: 'required',
     timeout: rp.challengeTtlMs,
-    allowCredentials: credentials.map((c) => ({
+    allowCredentials: usable.map((c) => ({
       id: c.credentialId,
       transports: c.transports ?? [],
     })),
@@ -495,15 +558,25 @@ export async function stepUpOptions(
   return { ceremonyId, options };
 }
 
-/** Finish a passkey step-up. The caller issues the step-up token. */
+/**
+ * Finish a passkey step-up. The caller issues the step-up token.
+ *
+ * The allowlist is re-checked against the credential actually asserted: the
+ * options' `allowCredentials` only steers the browser, and any of the account's
+ * passkeys would verify.
+ */
 export async function verifyStepUp(
   userId: string,
   ceremonyId: string,
   response: AuthenticationResponseJSON,
+  orgId?: string,
 ): Promise<VerifiedAssertion> {
   const pending = await stepUpCeremonies.consume(ceremonyId);
   if (!pending || pending.userId !== userId) throw new Error(WEBAUTHN_INVALID_CEREMONY);
-  return verifyAssertion(userId, pending, response);
+  const allowed = await stepUpAllowlist(orgId);
+  return verifyAssertion(userId, pending, response, (stored) => {
+    if (!aaguidPermitted({ allowed }, stored.aaguid)) throw new Error(WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
+  });
 }
 
 /**
@@ -543,9 +616,9 @@ export async function verifyLogin(
   const pending = await loginCeremonies.consume(ceremonyId);
   if (!pending) throw new Error(WEBAUTHN_INVALID_CEREMONY);
 
-  return verifyAssertion(null, pending, response, async (ownerId) => {
+  return verifyAssertion(null, pending, response, async (stored) => {
     const handle = response.response.userHandle;
-    const user = await User.findById(ownerId).select('+webauthnUserId').lean();
+    const user = await User.findById(stored.userId).select('+webauthnUserId').lean();
     if (!handle || !user?.webauthnUserId || user.webauthnUserId !== handle) {
       throw new Error(WEBAUTHN_VERIFICATION_FAILED);
     }
@@ -554,6 +627,8 @@ export async function verifyLogin(
 
 /** Rename one of the caller's own passkeys. */
 export async function renameCredential(userId: string, id: string, name: string): Promise<PasskeySummary> {
+  // A malformed id is one the caller does not own — not a CastError (400 INVALID_ID echoing the input).
+  if (!isValidObjectId(id)) throw new Error(WEBAUTHN_CREDENTIAL_NOT_FOUND);
   const updated = await WebAuthnCredential.findOneAndUpdate(
     { _id: id, userId },
     { $set: { name } },
@@ -574,6 +649,7 @@ export async function renameCredential(userId: string, id: string, name: string)
  * concurrent removals can't both pass the check.
  */
 export async function removeCredential(userId: string, id: string): Promise<PasskeySummary> {
+  if (!isValidObjectId(id)) throw new Error(WEBAUTHN_CREDENTIAL_NOT_FOUND);
   const existing = await WebAuthnCredential.findOne({ _id: id, userId }).lean();
   if (!existing) throw new Error(WEBAUTHN_CREDENTIAL_NOT_FOUND);
   const removed = await removeUnlessLastSignInMethod(userId, 'passkey', WEBAUTHN_LAST_SIGN_IN_METHOD, async (session) =>

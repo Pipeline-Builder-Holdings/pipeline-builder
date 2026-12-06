@@ -1317,7 +1317,7 @@ so the `requireStepUp` gate on every service is identical.
 
 | Factor | Endpoint | Who has it |
 |--------|----------|------------|
-| **Passkey** | `POST /auth/step-up/webauthn/options` → `/verify` | Anyone who has added one. Offered first — it is the strongest of the four and takes a touch rather than a typed secret. |
+| **Passkey** | `POST /auth/step-up/webauthn/options` → `/verify` | Anyone who has added one — in an org with an [approved-authenticator list](#approved-authenticators-aaguid-allowlist), one of an approved model. Offered first — it is the strongest of the four and takes a touch rather than a typed secret. |
 | **Authenticator app** | `POST /auth/step-up/totp` `{ code }` | Anyone with a TOTP enrolment. Offered second: it proves possession of a device, and it is the one factor that works on a machine with no passkey. A recovery code satisfies it too. |
 | **Password** | `POST /auth/step-up` `{ password }` | Accounts created with email + password. |
 | **Provider re-auth** | `POST /auth/step-up/reauth` → `POST /auth/step-up/reauth/callback` | Accounts with a linked social provider or org SSO — including the Google/GitHub/SSO accounts that have **no password at all**. |
@@ -1445,7 +1445,9 @@ paths end at the same endpoint and open the same session as a password sign-in
 
 Passkey sign-in obeys the same rules as password sign-in: **refused for
 SSO-enforced domains** (those users must go through their IdP), the same
-rate-limit posture, and one opaque `401 INVALID_CREDENTIALS` for every failure. Passkey *step-up* is
+rate-limit posture, and one opaque `401 INVALID_CREDENTIALS` for every refusal (an
+outage mid-verify is a `500`, not a refusal: it is neither audited nor counted as a
+failed sign-in). Passkey *step-up* is
 still allowed for an SSO-enforced account — that person is already inside a
 session their IdP admitted.
 
@@ -1500,6 +1502,18 @@ set one, only models on **every** list apply (strictest wins).
   outright was rejected: passkeys that predate the list would lock passkey-only
   accounts out of *every* org, including ones with no list, and leave them no
   way in to register a compliant model.
+- **Step-up — it doesn't count there either.** Passkey step-up offers only the
+  passkeys the active org's list accepts, and refuses an assertion from any
+  other (`403 WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED`, counted in
+  `platform_authenticator_policy_refusals_total`): a passkey that is `aal: 1` in
+  the org must not earn the strong step-up token that unlocks impersonation, KMS
+  and IdP settings there. The person confirms with an approved passkey, an
+  authenticator app, or (where the route accepts it) a password instead. When
+  the list cannot be read the step-up fails closed. Every step-up token also
+  carries the org the session was in when it was earned (`org`, `null` for no
+  org), and `requireStepUp` refuses it in a session for any other org
+  (`401 STEP_UP_MISMATCH`, not consumed), so a token earned under one org's
+  rules can't be spent after switching into an org whose list is stricter.
 - **Lockout guard.** Saving a list that would leave the saving admin without an
   accepted factor in an org that enforces MFA is refused
   (`AUTHENTICATOR_POLICY_LOCKOUT`).
@@ -1519,7 +1533,9 @@ policy refusal is the same action with `outcome: failure` and the reason),
 `user.passkey.rename`, `user.passkey.remove`, `user.passkey.clone_suspected` and
 `org.authenticator_policy.update` (models added / removed); sign-in and step-up
 carry `details.method: 'webauthn'`, and failures are `user.login.failed` with the
-refusal reason the caller is deliberately not told. A passkey counted as `aal: 1`
+refusal reason the caller is deliberately not told — on sign-in, targeted at the
+account whose credential was presented once the service has resolved it (so is
+`clone_suspected`). A passkey counted as `aal: 1`
 by a list increments `platform_authenticator_policy_demotions_total`.
 
 ---

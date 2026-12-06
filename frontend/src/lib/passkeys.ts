@@ -17,6 +17,11 @@
  * is made. Safari leaves a request started on top of a still-unwinding one
  * waiting with no sheet, which looked like an endless spinner.
  *
+ * NOTHING WAITS FOREVER, NOTHING OUTLIVES ITS CHALLENGE. Each browser request
+ * is told what is left of its challenge's life, a modal one has a watchdog of
+ * our own past that, and the autofill request — which waits indefinitely — is
+ * re-armed on a new challenge before its old one expires.
+ *
  * Errors are left as the browser threw them, tagged with how the ceremony went
  * ({@link passkeyOutcomeOf}). `webauthnErrorMessage` (lib/webauthn.ts) decides
  * what a person sees for most callers; the sign-in button reads the outcome to
@@ -32,8 +37,6 @@ import type { PasskeyMode, PasskeyOutcome } from './telemetry/passkey';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import type { Passkey } from '@/types';
 
-export type { PasskeyOutcome } from './telemetry/passkey';
-
 export {
   browserSupportsWebAuthn,
   browserSupportsWebAuthnAutofill,
@@ -47,9 +50,14 @@ const SETTLE_CAP_MS = 2_000;
  * that carry none.
  */
 const DEFAULT_CHALLENGE_TTL_MS = 120_000;
-/** A pre-fetched challenge is used only while at least this much of its life remains. */
-export const PREFETCH_SAFETY_MARGIN_MS = 30_000;
-/** The button's watchdog fires this long after its challenge expires — past the browser's own timeout. */
+/**
+ * A challenge is handed to the browser only while at least this much of its
+ * life remains (capped at half its lifetime, for a deployment that runs short
+ * ones): a pre-fetched one older than that is replaced, a waiting autofill
+ * request is re-armed on a new one, and an enrolment refuses to start.
+ */
+export const CHALLENGE_SAFETY_MARGIN_MS = 30_000;
+/** A modal request's watchdog fires this long after its challenge expires — past the browser's own timeout. */
 export const WATCHDOG_GRACE_MS = 2_000;
 /**
  * A NotAllowedError this soon after the browser was asked came before any sheet
@@ -67,7 +75,7 @@ type StopReason = 'user' | 'superseded' | 'timeout';
  * actually settled, even after its caller stopped waiting for it, because the
  * next request must not start on top of it.
  */
-let inFlight: Promise<unknown> | null = null;
+let inFlight: { request: Promise<unknown>; mode: PasskeyMode } | null = null;
 /** The caller-side wait for that request: stopping it ends the wait at once. */
 let active: { stop: (reason: StopReason) => void } | null = null;
 /**
@@ -75,15 +83,33 @@ let active: { stop: (reason: StopReason) => void } | null = null;
  * moved while it was fetching or waiting has been superseded, and stands down.
  */
 let generation = 0;
-/** Why the generation last moved through a cancel — what a stood-down ceremony reports. */
+/** Which ceremony started the current generation (`null` once it was cancelled). */
+let owner: PasskeyMode | null = null;
+/** Why the generation last moved — what a stood-down ceremony reports. */
 let lastStop: StopReason = 'superseded';
 
 /** How each thrown ceremony error went. A WeakMap: the browser's errors are left untouched. */
 const outcomes = new WeakMap<object, PasskeyOutcome>();
 
-/** How the ceremony behind `err` went, when it came from this module. */
+/**
+ * How the ceremony behind `err` went, when it came from this module: set once
+ * the browser was asked (or the ceremony stood down). A failure to fetch the
+ * challenge — before any of that — has none.
+ */
 export function passkeyOutcomeOf(err: unknown): PasskeyOutcome | undefined {
   return typeof err === 'object' && err !== null ? outcomes.get(err) : undefined;
+}
+
+/** Errors from fetching a challenge: the ceremony failed before there was anything to ask the browser. */
+const unstarted = new WeakSet<object>();
+
+/**
+ * Whether `err` ended a ceremony before it began — its challenge could not be
+ * fetched (network, rate limit, a busy server). For a request nobody asked for
+ * (the autofill one) that is nothing to tell anyone about.
+ */
+export function passkeyNeverStarted(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && unstarted.has(err);
 }
 
 function tagged<E>(err: E, outcome: PasskeyOutcome): E {
@@ -93,7 +119,7 @@ function tagged<E>(err: E, outcome: PasskeyOutcome): E {
 
 function stopError(reason: StopReason): Error {
   if (reason === 'timeout') {
-    return Object.assign(new Error('Passkey sign-in timed out — try again.'), { name: 'TimeoutError' });
+    return Object.assign(new Error('The passkey request timed out — try again.'), { name: 'TimeoutError' });
   }
   return Object.assign(
     new Error(reason === 'user' ? 'The passkey request was cancelled' : 'The passkey request was replaced by another one'),
@@ -112,8 +138,84 @@ function stoodDown(): Error {
   return tagged(stopError(lastStop), stopOutcome[lastStop]);
 }
 
+/** Thrown by {@link finishPasskeyRegistration} when the challenge is too close to expiry to start on. */
+class ChallengeExpiredError extends Error {
+  override name = 'ChallengeExpiredError';
+}
+
+/** Whether `err` is an enrolment refused because its challenge had (nearly) expired — start again. */
+export function isPasskeyChallengeExpired(err: unknown): boolean {
+  return err instanceof ChallengeExpiredError;
+}
+
+/** A challenge from the server, and when it arrived. */
+interface Challenge<O extends { timeout?: number }> {
+  ceremonyId: string;
+  options: O;
+  fetchedAt: number;
+}
+
+/** How long the server will accept `c`, from when it was issued. */
+function lifetime(c: Challenge<{ timeout?: number }>): number {
+  return c.options.timeout ?? DEFAULT_CHALLENGE_TTL_MS;
+}
+
+/** What is left of `c`'s life now. */
+function remaining(c: Challenge<{ timeout?: number }>): number {
+  return Math.max(0, lifetime(c) - (Date.now() - c.fetchedAt));
+}
+
+function safetyMargin(c: Challenge<{ timeout?: number }>): number {
+  return Math.min(CHALLENGE_SAFETY_MARGIN_MS, lifetime(c) / 2);
+}
+
+/** Whether enough of `c`'s life remains to hand it to the browser. */
+function usable(c: Challenge<{ timeout?: number }>): boolean {
+  return remaining(c) > safetyMargin(c);
+}
+
+/**
+ * `c`'s options as the browser gets them: its timeout is what is LEFT of the
+ * challenge, so the browser gives up when the server would — never creating a
+ * passkey, or signing a challenge, the server will refuse.
+ */
+function forBrowser<O extends { timeout?: number }>(c: Challenge<O>): O {
+  return { ...c.options, timeout: remaining(c) };
+}
+
+/** Wakes an autofill re-arm parked until the page is visible ({@link untilVisible}). */
+let wakeParked: (() => void) | null = null;
+
+/** Make `mode` the current ceremony: anything still fetching (or parked) for an older one stands down. */
+function claim(mode: PasskeyMode): number {
+  generation += 1;
+  lastStop = 'superseded';
+  owner = mode;
+  wakeParked?.();
+  return generation;
+}
+
+/**
+ * Resolve once the page is visible — or once anything claims the page or
+ * cancels, so a parked re-arm stands down at once instead of waiting for a tab
+ * that may never be shown again.
+ */
+function untilVisible(): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return Promise.resolve();
+  return new Promise((resolve) => {
+    const onChange = () => { if (document.visibilityState !== 'hidden') done(); };
+    const done = () => {
+      document.removeEventListener('visibilitychange', onChange);
+      if (wakeParked === done) wakeParked = null;
+      resolve();
+    };
+    document.addEventListener('visibilitychange', onChange);
+    wakeParked = done;
+  });
+}
+
 /** Resolve once `p` has settled (either way) — `false` — or after `SETTLE_CAP_MS` — `true`. */
-function settled(p: Promise<unknown> | null): Promise<boolean> {
+function settled(p: Promise<unknown> | undefined): Promise<boolean> {
   if (!p) return Promise.resolve(false);
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(true), SETTLE_CAP_MS);
@@ -121,13 +223,11 @@ function settled(p: Promise<unknown> | null): Promise<boolean> {
   });
 }
 
-/** End whatever is in flight, resolving once it has unwound (`true` if the cap cut the wait short). */
-function endInFlight(reason: StopReason): Promise<boolean> {
-  generation += 1;
-  lastStop = reason;
+/** Abort the outstanding request, resolving once it has unwound (`true` if the cap cut the wait short). */
+function stopInFlight(reason: StopReason): Promise<boolean> {
   active?.stop(reason);
   WebAuthnAbortService.cancelCeremony();
-  return settled(inFlight);
+  return settled(inFlight?.request);
 }
 
 /**
@@ -140,33 +240,48 @@ function endInFlight(reason: StopReason): Promise<boolean> {
  * silent, rather than as superseded.
  */
 export function cancelPasskeyCeremony(opts: { byUser?: boolean } = {}): Promise<void> {
-  return endInFlight(opts.byUser ? 'user' : 'superseded').then(() => undefined);
+  const reason: StopReason = opts.byUser ? 'user' : 'superseded';
+  generation += 1;
+  lastStop = reason;
+  owner = null;
+  wakeParked?.();
+  return stopInFlight(reason).then(() => undefined);
 }
 
 /**
- * Make way for a new request: supersede anything in flight (or merely fetching)
- * and wait for it to unwind. `mine` is the new ceremony's generation; `ready`
- * resolves to whether the settle cap was hit.
+ * Cancel the autofill request — and only that: when the current ceremony is
+ * anything else (the button, a step-up), this touches nothing. For the
+ * sign-in page turning autofill off while one is armed.
  */
-function makeWay(): { mine: number; ready: Promise<boolean> } {
-  if (!inFlight) {
-    generation += 1;
-    lastStop = 'superseded';
-    return { mine: generation, ready: Promise.resolve(false) };
-  }
-  const ready = endInFlight('superseded');
-  return { mine: generation, ready };
+export function cancelPasskeyAutofill(): Promise<void> {
+  return owner === 'autofill' ? cancelPasskeyCeremony() : Promise.resolve();
+}
+
+/** How {@link run} may end the wait from this side, besides Cancel and a newer ceremony. */
+interface RunLimits {
+  /**
+   * The timeout handed to the browser. A watchdog ends the wait a grace after
+   * it (a browser that never answers must not leave the page waiting forever),
+   * and a NotAllowedError arriving once it has run out is `timed_out`.
+   */
+  timeoutMs?: number;
+  /**
+   * End the request after this long — the autofill request, which waits
+   * indefinitely, before its challenge expires. The caller sees an
+   * `aborted_superseded` ending it caused itself, and arms a new one.
+   */
+  refreshInMs?: number;
 }
 
 /**
  * Ask the browser, as THE outstanding request, and classify how it went.
  *
  * Reports `started`, then on failure the outcome. The caller's wait can be
- * ended from this side — Cancel, a newer ceremony, or the watchdog at
- * `deadlineMs` — without waiting for the browser to unwind; the request itself
- * stays tracked until it settles, so the next one still waits for it.
+ * ended from this side — Cancel, a newer ceremony, the watchdog or the refresh
+ * ({@link RunLimits}) — without waiting for the browser to unwind; the request
+ * itself stays tracked until it settles, so the next one still waits for it.
  */
-async function run<T>(mode: PasskeyMode, start: () => Promise<T>, deadlineMs?: number): Promise<T> {
+async function run<T>(mode: PasskeyMode, start: () => Promise<T>, limits: RunLimits = {}): Promise<T> {
   reportPasskeyOutcome(mode, 'started');
   const startedAt = Date.now();
   let request: Promise<T>;
@@ -175,8 +290,9 @@ async function run<T>(mode: PasskeyMode, start: () => Promise<T>, deadlineMs?: n
   } catch (err) {
     request = Promise.reject(err);
   }
-  inFlight = request;
-  const clear = () => { if (inFlight === request) inFlight = null; };
+  const entry = { request, mode };
+  inFlight = entry;
+  const clear = () => { if (inFlight === entry) inFlight = null; };
   void request.then(clear, clear);
 
   let stopReason: StopReason | null = null;
@@ -191,46 +307,52 @@ async function run<T>(mode: PasskeyMode, start: () => Promise<T>, deadlineMs?: n
   stopped.catch(() => undefined);
   const me = { stop };
   active = me;
-  const watchdog = deadlineMs === undefined ? null : setTimeout(() => {
-    stop('timeout');
+  const end = (reason: StopReason) => {
+    stop(reason);
     WebAuthnAbortService.cancelCeremony();
-  }, deadlineMs);
+  };
+
+  const { timeoutMs, refreshInMs } = limits;
+  const watchdog = timeoutMs === undefined ? null : setTimeout(() => end('timeout'), timeoutMs + WATCHDOG_GRACE_MS);
+  const refresh = refreshInMs === undefined ? null : setTimeout(() => end('superseded'), refreshInMs);
 
   try {
     return await Promise.race([request, stopped]);
   } catch (err) {
     const name = (err as { name?: string } | null)?.name;
+    const elapsed = Date.now() - startedAt;
     const outcome: PasskeyOutcome = stopReason
       ? stopOutcome[stopReason]
       : name === 'NotAllowedError' || name === 'AbortError'
-        ? (Date.now() - startedAt < FAST_FAILURE_MS ? 'not_allowed_fast' : 'not_allowed')
+        ? (timeoutMs !== undefined && elapsed >= timeoutMs ? 'timed_out'
+          : elapsed < FAST_FAILURE_MS ? 'not_allowed_fast' : 'not_allowed')
         : 'error';
     reportPasskeyOutcome(mode, outcome);
     throw tagged(err, outcome);
   } finally {
     if (watchdog !== null) clearTimeout(watchdog);
+    if (refresh !== null) clearTimeout(refresh);
     if (active === me) active = null;
   }
 }
 
-/** One ceremony from the top: make way, then {@link run}. Asks the browser synchronously when nothing is in flight. */
-function begin<T>(mode: PasskeyMode, start: () => Promise<T>): Promise<T> {
-  if (!inFlight) {
-    // Nothing to wait for — and enrolment must stay inside the click that
-    // started it, so no await may come before the browser call.
-    generation += 1;
-    lastStop = 'superseded';
-    return run(mode, start);
-  }
-  const { mine, ready } = makeWay();
-  return ready.then((capped) => {
+/**
+ * Hand-off for a modal ceremony claimed as `mine`: replace whatever is in
+ * flight and wait for it to unwind, then {@link run}. Asks the browser
+ * synchronously when nothing is in flight — enrolment must stay inside the
+ * click that started it, so no await may come before the browser call.
+ */
+function begin<T>(mode: PasskeyMode, mine: number, start: () => Promise<T>, timeoutMs: number): Promise<T> {
+  if (mine !== generation) return Promise.reject(stoodDown());
+  if (!inFlight) return run(mode, start, { timeoutMs });
+  return stopInFlight('superseded').then((capped) => {
     if (mine !== generation) throw stoodDown();
     if (capped) reportPasskeyOutcome(mode, 'settle_cap');
-    return run(mode, start);
+    return run(mode, start, { timeoutMs });
   });
 }
 
-/** The server half: report `succeeded` once it confirms, `error` if it refuses. */
+/** The server half: report `succeeded` once it confirms, `error` (tagged too) if it refuses. */
 async function confirm<T>(mode: PasskeyMode, call: () => Promise<T>): Promise<T> {
   try {
     const result = await call();
@@ -238,15 +360,12 @@ async function confirm<T>(mode: PasskeyMode, call: () => Promise<T>): Promise<T>
     return result;
   } catch (err) {
     reportPasskeyOutcome(mode, 'error');
-    throw err;
+    throw tagged(err, 'error');
   }
 }
 
 /** A registration challenge, fetched and waiting for the browser ceremony. */
-export interface PendingPasskeyRegistration {
-  ceremonyId: string;
-  options: PublicKeyCredentialCreationOptionsJSON;
-}
+export type PendingPasskeyRegistration = Challenge<PublicKeyCredentialCreationOptionsJSON>;
 
 /**
  * Enrolment, step 1: fetch the registration challenge. `stepUpToken` comes from
@@ -263,16 +382,28 @@ export async function beginPasskeyRegistration(stepUpToken?: string): Promise<Pe
   const optionsRes = await api.getPasskeyRegistrationOptions(stepUpToken);
   const pending = optionsRes.data;
   if (!pending) throw new Error(optionsRes.message || 'Could not start passkey registration');
-  return pending;
+  return { ...pending, fetchedAt: Date.now() };
 }
 
-/** Enrolment, step 2 — call it from a click handler: the browser ceremony, then
- *  storing the new credential. */
+/**
+ * Enrolment, step 2 — call it from a click handler: the browser ceremony, then
+ * storing the new credential. Refused ({@link isPasskeyChallengeExpired}) when
+ * the challenge from step 1 is too close to expiry: the browser would create a
+ * passkey on the device that the server then refuses to record.
+ */
 export async function finishPasskeyRegistration(
   pending: PendingPasskeyRegistration,
   name: string,
 ): Promise<{ passkey: Passkey; recoveryCodes?: string[] }> {
-  const response = await begin('register', () => startRegistration({ optionsJSON: pending.options }));
+  if (!usable(pending)) {
+    throw new ChallengeExpiredError('This confirmation expired before the passkey was created. Press “Add passkey” to start again.');
+  }
+  const response = await begin(
+    'register',
+    claim('register'),
+    () => startRegistration({ optionsJSON: forBrowser(pending) }),
+    remaining(pending),
+  );
 
   const verified = await confirm('register', async () => {
     const res = await api.verifyPasskeyRegistration({ ceremonyId: pending.ceremonyId, response, name });
@@ -284,53 +415,54 @@ export async function finishPasskeyRegistration(
   return { passkey: verified.passkey, ...(verified.recoveryCodes?.length ? { recoveryCodes: verified.recoveryCodes } : {}) };
 }
 
-/** Earn a step-up token with a passkey. Same token the password path issues. */
+/**
+ * Earn a step-up token with a passkey. Same token the password path issues.
+ * Claimed before its challenge is fetched, so a dialog closed (or a page left)
+ * during that fetch never opens a sheet afterwards.
+ */
 export async function stepUpWithPasskey(): Promise<string> {
+  const mine = claim('stepup');
   const optionsRes = await api.getPasskeyStepUpOptions();
-  const pending = optionsRes.data;
-  if (!pending) throw new Error(optionsRes.message || 'Could not start passkey confirmation');
+  if (!optionsRes.data) throw new Error(optionsRes.message || 'Could not start passkey confirmation');
+  const challenge = { ...optionsRes.data, fetchedAt: Date.now() };
 
-  const response = await begin('stepup', () => startAuthentication({ optionsJSON: pending.options }));
+  const response = await begin(
+    'stepup',
+    mine,
+    () => startAuthentication({ optionsJSON: forBrowser(challenge) }),
+    remaining(challenge),
+  );
 
   return confirm('stepup', async () => {
-    const verified = await api.verifyPasskeyStepUp({ ceremonyId: pending.ceremonyId, response });
+    const verified = await api.verifyPasskeyStepUp({ ceremonyId: challenge.ceremonyId, response });
     if (!verified.data?.stepUpToken) throw new Error(verified.message || 'Could not confirm with that passkey');
     return verified.data.stepUpToken;
   });
 }
 
-/** A sign-in challenge and when it was issued. */
-interface LoginChallenge {
-  ceremonyId: string;
-  options: PublicKeyCredentialRequestOptionsJSON;
-  fetchedAt: number;
-}
+type LoginChallenge = Challenge<PublicKeyCredentialRequestOptionsJSON>;
 
 /** The button's challenge, fetched before the tap. Single-use: taking it clears it. */
 let prefetched: LoginChallenge | null = null;
 let prefetching: Promise<void> | null = null;
 
-/** How long the server will accept `c`, from when it was issued. */
-function lifetime(c: LoginChallenge): number {
-  return c.options.timeout ?? DEFAULT_CHALLENGE_TTL_MS;
-}
-
-function fresh(c: LoginChallenge): boolean {
-  return Date.now() - c.fetchedAt < lifetime(c) - PREFETCH_SAFETY_MARGIN_MS;
-}
-
-async function fetchLoginChallenge(): Promise<LoginChallenge> {
-  const optionsRes = await api.getPasskeyLoginOptions('button');
-  const pending = optionsRes.data;
-  if (!pending) throw new Error(optionsRes.message || 'Passkey sign-in is unavailable');
-  return { ...pending, fetchedAt: Date.now() };
+async function fetchLoginChallenge(mode: 'autofill' | 'button'): Promise<LoginChallenge> {
+  try {
+    const optionsRes = await api.getPasskeyLoginOptions(mode);
+    const pending = optionsRes.data;
+    if (!pending) throw new Error(optionsRes.message || 'Passkey sign-in is unavailable');
+    return { ...pending, fetchedAt: Date.now() };
+  } catch (err) {
+    if (typeof err === 'object' && err !== null) unstarted.add(err);
+    throw err;
+  }
 }
 
 /** Take the pre-fetched challenge if it is still good for a sign-in; it is never handed out twice. */
 function takePrefetched(): LoginChallenge | null {
   const held = prefetched;
   prefetched = null;
-  return held && fresh(held) ? held : null;
+  return held && usable(held) ? held : null;
 }
 
 /**
@@ -341,7 +473,7 @@ function takePrefetched(): LoginChallenge | null {
  * prefetch of its own.
  */
 function refreshStalePrefetch(): void {
-  if (!prefetched || fresh(prefetched)) return;
+  if (!prefetched || usable(prefetched)) return;
   prefetched = null;
   void prefetchPasskeySignIn();
 }
@@ -361,16 +493,15 @@ function bindLifecycle(): void {
  * straight to the browser (waiting, at most, for the autofill request's
  * teardown — never for the network). The sign-in page calls it when the button
  * is about to be used (hovered, focused, pressed, or on screen once the browser
- * is idle) and again after each attempt; it costs a request only when nothing
- * fresh and unused is held. Never throws: without a challenge the tap simply
- * fetches one.
+ * is idle); it costs a request only when nothing usable and unused is held.
+ * Never throws: without a challenge the tap simply fetches one.
  */
 export function prefetchPasskeySignIn(): Promise<void> {
   bindLifecycle();
   if (prefetching) return prefetching;
-  if (prefetched && fresh(prefetched)) return Promise.resolve();
+  if (prefetched && usable(prefetched)) return Promise.resolve();
   prefetched = null;
-  const request = fetchLoginChallenge().then(
+  const request = fetchLoginChallenge('button').then(
     (c) => { prefetched = c; },
     () => undefined,
   ).finally(() => { if (prefetching === request) prefetching = null; });
@@ -387,48 +518,67 @@ async function buttonChallenge(): Promise<LoginChallenge> {
     const arrived = takePrefetched();
     if (arrived) return arrived;
   }
-  return fetchLoginChallenge();
+  return fetchLoginChallenge('button');
 }
 
+/**
+ * The autofill request: waits silently in the dropdown for as long as the page
+ * is open, re-armed on a new challenge before each one expires (a pick on an
+ * expired one would be refused) — or, in a hidden tab, ended then and re-armed
+ * once the tab is shown. Anything started meanwhile replaces it.
+ */
 async function autofillSignIn(): Promise<void> {
-  // Waits silently in the dropdown; anything started meanwhile replaces it.
-  const mine = ++generation;
-  const optionsRes = await api.getPasskeyLoginOptions('autofill');
-  const pending = optionsRes.data;
-  if (!pending) throw new Error(optionsRes.message || 'Passkey sign-in is unavailable');
-  // Superseded while fetching (the button was pressed, or the page cancelled):
-  // starting now would abort the request that replaced this one.
-  if (mine !== generation) throw stoodDown();
-  // A re-arm follows an attempt whose request may still be unwinding.
-  if (inFlight) {
-    const capped = await settled(inFlight);
+  const mine = claim('autofill');
+  for (let rearm = false; ; rearm = true) {
+    if (rearm) {
+      await untilVisible();
+      if (mine !== generation) throw stoodDown();
+    }
+    const challenge = await fetchLoginChallenge('autofill');
+    // Superseded while fetching (the button was pressed, or the page cancelled):
+    // starting now would abort the request that replaced this one.
     if (mine !== generation) throw stoodDown();
-    if (capped) reportPasskeyOutcome('autofill', 'settle_cap');
-  }
+    // An older autofill request still waiting is replaced; any other request
+    // (an attempt that just ended) is left to unwind.
+    if (inFlight) {
+      const capped = await (inFlight.mode === 'autofill' ? stopInFlight('superseded') : settled(inFlight.request));
+      if (mine !== generation) throw stoodDown();
+      if (capped) reportPasskeyOutcome('autofill', 'settle_cap');
+    }
 
-  const response = await run('autofill', () => startAuthentication({ optionsJSON: pending.options, useBrowserAutofill: true }));
-  await confirm('autofill', async () => {
-    const result = await api.completePasskeyLogin({ ceremonyId: pending.ceremonyId, response });
-    if (!result.success) throw new Error(result.message || 'Passkey sign-in failed');
-  });
+    let response: Awaited<ReturnType<typeof startAuthentication>>;
+    try {
+      response = await run(
+        'autofill',
+        () => startAuthentication({ optionsJSON: forBrowser(challenge), useBrowserAutofill: true }),
+        { refreshInMs: remaining(challenge) - safetyMargin(challenge) },
+      );
+    } catch (err) {
+      // Replaced by its own refresh (nothing newer claimed the page): go again.
+      if (mine === generation && passkeyOutcomeOf(err) === 'aborted_superseded') continue;
+      throw err;
+    }
+    await confirm('autofill', async () => {
+      const result = await api.completePasskeyLogin({ ceremonyId: challenge.ceremonyId, response });
+      if (!result.success) throw new Error(result.message || 'Passkey sign-in failed');
+    });
+    return;
+  }
 }
 
 async function buttonSignIn(): Promise<void> {
   // The button replaces any waiting autofill request: abort it and get the
   // challenge together, then start only once that request has ended.
-  const { mine, ready } = makeWay();
+  const mine = claim('button');
+  const ready = inFlight ? stopInFlight('superseded') : Promise.resolve(false);
   const [challenge, capped] = await Promise.all([buttonChallenge(), ready]);
   if (mine !== generation) throw stoodDown();
   if (capped) reportPasskeyOutcome('button', 'settle_cap');
 
-  // Our own watchdog: a browser that never answers (no sheet, no error) must
-  // not leave the page waiting forever. The challenge dies `lifetime` after it
-  // was issued, so the wait is what is left of that, plus a grace.
-  const remaining = Math.max(0, lifetime(challenge) - (Date.now() - challenge.fetchedAt));
   const response = await run(
     'button',
-    () => startAuthentication({ optionsJSON: challenge.options, useBrowserAutofill: false }),
-    remaining + WATCHDOG_GRACE_MS,
+    () => startAuthentication({ optionsJSON: forBrowser(challenge), useBrowserAutofill: false }),
+    { timeoutMs: remaining(challenge) },
   );
   await confirm('button', async () => {
     const result = await api.completePasskeyLogin({ ceremonyId: challenge.ceremonyId, response });
@@ -453,7 +603,9 @@ export function __resetPasskeysForTests(): void {
   inFlight = null;
   active = null;
   generation = 0;
+  owner = null;
   lastStop = 'superseded';
   prefetched = null;
   prefetching = null;
+  wakeParked = null;
 }

@@ -38,7 +38,7 @@ describe('issueStepUpToken', () => {
   it.each(['totp', 'webauthn'] as const)('adds `mfa` to amr for a %s step-up', async (method) => {
     // The two SECOND FACTORS — the ones `STRONG_STEP_UP_METHODS` admits on
     // the most dangerous routes. `mfa` in amr is what says so.
-    await issueStepUpToken(USER, method);
+    await issueStepUpToken(USER, undefined, method);
     expect(signed[0]).toMatchObject({ type: 'step-up', sub: USER, method, amr: ['stepup', 'mfa'] });
     expect(typeof signed[0].jti).toBe('string');
   });
@@ -46,7 +46,7 @@ describe('issueStepUpToken', () => {
   it.each(['password', 'reauth'] as const)('leaves amr alone for a %s step-up', async (method) => {
     // Re-entering the password, or re-running the provider sign-in, proves the
     // SAME factor the session was opened with — not a second one.
-    await issueStepUpToken(USER, method);
+    await issueStepUpToken(USER, undefined, method);
     expect(signed[0]).toMatchObject({ method, amr: ['stepup'] });
   });
 });

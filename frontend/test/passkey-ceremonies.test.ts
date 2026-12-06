@@ -58,14 +58,17 @@ jest.mock('../src/lib/telemetry/passkey', () => ({
 }));
 
 import {
+  cancelPasskeyAutofill,
   cancelPasskeyCeremony,
   finishPasskeyRegistration,
+  isPasskeyChallengeExpired,
+  passkeyNeverStarted,
   passkeyOutcomeOf,
   prefetchPasskeySignIn,
   signInWithPasskey,
   stepUpWithPasskey,
+  CHALLENGE_SAFETY_MARGIN_MS,
   FAST_FAILURE_MS,
-  PREFETCH_SAFETY_MARGIN_MS,
   WATCHDOG_GRACE_MS,
   __resetPasskeysForTests,
 } from '../src/lib/passkeys';
@@ -225,7 +228,7 @@ describe('the pre-fetched button challenge', () => {
     getPasskeyLoginOptions.mockResolvedValueOnce(options('old', 60_000)).mockResolvedValueOnce(options('fresh'));
     startAuthentication.mockResolvedValue({ id: 'cred' });
     await prefetchPasskeySignIn();
-    now += 60_000 - PREFETCH_SAFETY_MARGIN_MS + 1;
+    now += 60_000 - CHALLENGE_SAFETY_MARGIN_MS + 1;
     await signInWithPasskey();
     expect(startAuthentication.mock.calls[0]?.[0]).toMatchObject({ optionsJSON: { challenge: 'fresh' } });
   });
@@ -371,7 +374,7 @@ describe('step-up and enrolment share the one-request-at-a-time hand-off', () =>
   it('enrolment asks the browser synchronously when nothing is in flight (it must stay inside the click), and reports', async () => {
     startRegistration.mockResolvedValue({ id: 'new' });
     verifyPasskeyRegistration.mockResolvedValue({ success: true, data: { passkey: { id: 'p1' } } });
-    const done = finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never }, 'Laptop');
+    const done = finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() }, 'Laptop');
     // No await has happened yet: the browser was asked inside the caller's own tick.
     expect(startRegistration).toHaveBeenCalledTimes(1);
     await expect(done).resolves.toEqual({ passkey: { id: 'p1' } });
@@ -380,7 +383,7 @@ describe('step-up and enrolment share the one-request-at-a-time hand-off', () =>
 
   it('a dismissed enrolment sheet is classified and reported like any other', async () => {
     startRegistration.mockRejectedValue(notAllowed());
-    const err = await finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never }, 'Laptop').catch((e) => e);
+    const err = await finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() }, 'Laptop').catch((e) => e);
     expect((err as Error).name).toBe('NotAllowedError');
     expect(passkeyOutcomeOf(err)).toBe('not_allowed_fast');
     expect(reported()).toEqual(['register:started', 'register:not_allowed_fast']);
@@ -433,7 +436,7 @@ describe('a pre-fetched challenge that went stale while the page was away', () =
     jest.spyOn(Date, 'now').mockImplementation(() => now);
     getPasskeyLoginOptions.mockResolvedValueOnce(options('old', 60_000)).mockResolvedValueOnce(options('new', 60_000));
     await prefetchPasskeySignIn();
-    now += 60_000 - PREFETCH_SAFETY_MARGIN_MS + 1;
+    now += 60_000 - CHALLENGE_SAFETY_MARGIN_MS + 1;
     visible();
     await flush();
     expect(getPasskeyLoginOptions).toHaveBeenCalledTimes(2);
@@ -451,5 +454,175 @@ describe('a pre-fetched challenge that went stale while the page was away', () =
     visible();
     await flush();
     expect(getPasskeyLoginOptions).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('review fixes: cancelling, timing out and refreshing every ceremony', () => {
+  const setVisibility = (state: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+
+  it('a step-up cancelled while its challenge is being fetched never asks the browser', async () => {
+    const stepOptions = deferred<unknown>();
+    getPasskeyStepUpOptions.mockImplementationOnce(() => stepOptions.promise);
+    const stepUp = stepUpWithPasskey().catch((e) => e);
+    await flush();
+    void cancelPasskeyCeremony({ byUser: true });
+    stepOptions.resolve(options('step'));
+    const err = await stepUp;
+    expect((err as Error).name).toBe('AbortError');
+    expect(passkeyOutcomeOf(err)).toBe('cancelled_by_user');
+    expect(startAuthentication).not.toHaveBeenCalled();
+    expect(reported()).toEqual([]);
+  });
+
+  it('a step-up the browser never answers ends at its challenge timeout plus grace, as timed_out', async () => {
+    jest.useFakeTimers();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step', 60_000));
+    startAuthentication.mockImplementation(() => new Promise(() => undefined));
+    const stepUp = stepUpWithPasskey().catch((e) => e);
+    await jest.advanceTimersByTimeAsync(60_000 + WATCHDOG_GRACE_MS + 10);
+    expect(passkeyOutcomeOf(await stepUp)).toBe('timed_out');
+    expect(reported()).toEqual(['stepup:started', 'stepup:timed_out']);
+  });
+
+  it('tells the browser how long the challenge has left, so it gives up when the server would', async () => {
+    let now = 2_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('pre', 120_000));
+    startAuthentication.mockResolvedValue({ id: 'cred' });
+    await prefetchPasskeySignIn();
+    now += 40_000;
+    await signInWithPasskey();
+    expect(startAuthentication.mock.calls[0]?.[0]).toMatchObject({ optionsJSON: { challenge: 'pre', timeout: 80_000 } });
+
+    startRegistration.mockResolvedValue({ id: 'new' });
+    verifyPasskeyRegistration.mockResolvedValue({ success: true, data: { passkey: { id: 'p1' } } });
+    await finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg', timeout: 120_000 } as never, fetchedAt: now - 30_000 }, 'Laptop');
+    expect(startRegistration.mock.calls[0]?.[0]).toMatchObject({ optionsJSON: { challenge: 'reg', timeout: 90_000 } });
+  });
+
+  it('a NotAllowedError once the browser\'s timeout has run out is timed_out, not "no passkey was used"', async () => {
+    let now = 3_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    getPasskeyLoginOptions.mockResolvedValue(options('x', 60_000));
+    startAuthentication.mockImplementationOnce(async () => { now += 60_000; throw notAllowed(); });
+    expect(passkeyOutcomeOf(await signInWithPasskey().catch((e) => e))).toBe('timed_out');
+  });
+
+  it('an enrolment whose challenge is (nearly) expired is refused before the browser can create an orphan passkey', async () => {
+    const pending = { ceremonyId: 'reg', options: { challenge: 'reg', timeout: 120_000 } as never, fetchedAt: Date.now() - 120_000 + CHALLENGE_SAFETY_MARGIN_MS - 1 };
+    const err = await finishPasskeyRegistration(pending, 'Laptop').catch((e) => e);
+    expect(isPasskeyChallengeExpired(err)).toBe(true);
+    expect(startRegistration).not.toHaveBeenCalled();
+    expect(reported()).toEqual([]);
+  });
+
+  it('replaces a waiting autofill request before its challenge expires, without ending the sign-in', async () => {
+    jest.useFakeTimers();
+    setVisibility('visible');
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('a1', 60_000)).mockResolvedValueOnce(options('a2', 60_000));
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    startAuthentication.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => second.promise);
+    cancelCeremony.mockImplementation(() => { first.reject(abortError()); });
+    let done = false;
+    const autofill = signInWithPasskey({ autofill: true }).then(() => { done = true; });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(startAuthentication).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(60_000 - CHALLENGE_SAFETY_MARGIN_MS - 10);
+    expect(startAuthentication).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(20);
+    expect(startAuthentication).toHaveBeenCalledTimes(2);
+    expect(startAuthentication.mock.calls[1]?.[0]).toMatchObject({ optionsJSON: { challenge: 'a2' }, useBrowserAutofill: true });
+    expect(done).toBe(false);
+    second.resolve({ id: 'cred' });
+    await autofill;
+    expect(completePasskeyLogin).toHaveBeenCalledWith({ ceremonyId: 'a2', response: { id: 'cred' } });
+    expect(reported()).toEqual(['autofill:started', 'autofill:aborted_superseded', 'autofill:started', 'autofill:succeeded']);
+  });
+
+  it('a hidden tab ends the expiring autofill request on time, and re-arms only once it is visible again', async () => {
+    jest.useFakeTimers();
+    setVisibility('hidden');
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('a1', 60_000)).mockResolvedValueOnce(options('a2', 60_000));
+    const first = deferred<unknown>();
+    startAuthentication.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => new Promise(() => undefined));
+    cancelCeremony.mockImplementation(() => { first.reject(abortError()); });
+    void signInWithPasskey({ autofill: true }).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(60_000 - CHALLENGE_SAFETY_MARGIN_MS + 10);
+    // Ended before the browser's own timeout could end it unnoticed…
+    expect(cancelCeremony).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(120_000);
+    // …but nothing new is fetched for a tab nobody is looking at.
+    expect(getPasskeyLoginOptions).toHaveBeenCalledTimes(1);
+    setVisibility('visible');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(getPasskeyLoginOptions).toHaveBeenCalledTimes(2);
+    expect(startAuthentication).toHaveBeenCalledTimes(2);
+  });
+
+  it('a parked autofill re-arm stands down at once when the page cancels — it does not wait for the tab to show', async () => {
+    jest.useFakeTimers();
+    setVisibility('hidden');
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('a1', 60_000));
+    const first = deferred<unknown>();
+    startAuthentication.mockImplementationOnce(() => first.promise);
+    cancelCeremony.mockImplementation(() => { first.reject(abortError()); });
+    const autofill = signInWithPasskey({ autofill: true }).catch((e) => e);
+    await jest.advanceTimersByTimeAsync(60_000);
+    void cancelPasskeyCeremony();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(passkeyOutcomeOf(await autofill)).toBe('aborted_superseded');
+    expect(getPasskeyLoginOptions).toHaveBeenCalledTimes(1);
+    setVisibility('visible');
+  });
+
+  it('arming autofill again while one waits replaces it cleanly: no settle-cap wait, no misclassified ending', async () => {
+    jest.useFakeTimers();
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('a1')).mockResolvedValueOnce(options('a2'));
+    const first = deferred<unknown>();
+    startAuthentication.mockImplementationOnce(() => first.promise).mockImplementationOnce(() => new Promise(() => undefined));
+    cancelCeremony.mockImplementation(() => { setTimeout(() => first.reject(abortError()), 5); });
+    const one = signInWithPasskey({ autofill: true }).catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+    void signInWithPasskey({ autofill: true }).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(50);
+    expect(startAuthentication).toHaveBeenCalledTimes(2);
+    expect(passkeyOutcomeOf(await one)).toBe('aborted_superseded');
+    expect(reported()).toEqual(['autofill:started', 'autofill:aborted_superseded', 'autofill:started']);
+  });
+
+  it('cancelPasskeyAutofill ends only an autofill request — never the button\'s', async () => {
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('a1')).mockResolvedValueOnce(options('b1'));
+    const auto = deferred<unknown>();
+    startAuthentication.mockImplementationOnce(() => auto.promise).mockImplementationOnce(() => new Promise(() => undefined));
+    cancelCeremony.mockImplementation(() => { auto.reject(abortError()); });
+    const autofill = signInWithPasskey({ autofill: true }).catch((e) => e);
+    await flush();
+    await cancelPasskeyAutofill();
+    expect(passkeyOutcomeOf(await autofill)).toBe('aborted_superseded');
+
+    void signInWithPasskey().catch(() => undefined);
+    await flush();
+    await flush();
+    expect(startAuthentication).toHaveBeenCalledTimes(2);
+    cancelCeremony.mockClear();
+    await cancelPasskeyAutofill();
+    expect(cancelCeremony).not.toHaveBeenCalled();
+    expect(reported()).toEqual(['autofill:started', 'autofill:aborted_superseded', 'button:started']);
+  });
+
+  it('a refusal by the server after the browser answered is tagged error; a failed challenge fetch is not tagged', async () => {
+    getPasskeyLoginOptions.mockResolvedValueOnce(options('x')).mockRejectedValueOnce(new Error('network'));
+    startAuthentication.mockResolvedValue({ id: 'cred' });
+    completePasskeyLogin.mockResolvedValue({ success: false, message: 'Invalid credentials' });
+    const refused = await signInWithPasskey({ autofill: true }).catch((e) => e);
+    expect(passkeyOutcomeOf(refused)).toBe('error');
+    expect(passkeyNeverStarted(refused)).toBe(false);
+    const unfetched = await signInWithPasskey({ autofill: true }).catch((e) => e);
+    expect(passkeyOutcomeOf(unfetched)).toBeUndefined();
+    expect(passkeyNeverStarted(unfetched)).toBe(true);
   });
 });

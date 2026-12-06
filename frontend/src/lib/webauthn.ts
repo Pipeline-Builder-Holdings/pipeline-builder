@@ -17,22 +17,36 @@
 
 import { formatError } from './constants';
 
-/** The DOM error names a ceremony can realistically end with. */
-const MESSAGES: Record<string, string> = {
-  // The same authenticator is already enrolled — `excludeCredentials` is what
-  // produced this, so it is a duplicate, not a fault.
-  InvalidStateError: 'This passkey is already registered',
-  // The RP ID doesn't match the page's origin. Almost always a deployment
-  // mismatch rather than anything the person did.
-  SecurityError: 'Passkeys aren\'t available on this domain. Contact your administrator.',
-  // No authenticator could satisfy the request (no platform authenticator, or an
-  // algorithm/transport nothing on the device supports).
-  NotSupportedError: 'This device can\'t create a passkey',
-  ConstraintError: 'This device can\'t create a passkey that meets the security requirements',
-};
-
 /** What a sign-in with a PIN-less security key is told (the platform requires user verification). */
 export const SECURITY_KEY_PIN_MESSAGE = 'This security key needs a PIN set up to sign in.';
+
+type Ceremony = 'authenticate' | 'register';
+
+/** The DOM error names a ceremony can realistically end with, by ceremony. */
+const MESSAGES: Record<Ceremony, Record<string, string>> = {
+  register: {
+    // The same authenticator is already enrolled — `excludeCredentials` is what
+    // produced this, so it is a duplicate, not a fault.
+    InvalidStateError: 'This passkey is already registered',
+    // The RP ID doesn't match the page's origin. Almost always a deployment
+    // mismatch rather than anything the person did.
+    SecurityError: 'Passkeys aren\'t available on this domain. Contact your administrator.',
+    // No authenticator could satisfy the request (no platform authenticator, or an
+    // algorithm/transport nothing on the device supports).
+    NotSupportedError: 'This device can\'t create a passkey',
+    ConstraintError: 'This device can\'t create a passkey that meets the security requirements',
+  },
+  authenticate: {
+    // On a sign-in or step-up there is nothing to be "already registered": the
+    // browser still holds another passkey request open.
+    InvalidStateError: 'Another passkey request is still open. Close it and try again.',
+    SecurityError: 'Passkeys aren\'t available on this domain. Contact your administrator.',
+    NotSupportedError: 'This device can\'t use a passkey here',
+    // The authenticator cannot do the user verification the platform requires:
+    // a security key with no PIN.
+    ConstraintError: SECURITY_KEY_PIN_MESSAGE,
+  },
+};
 
 /** User verification or a PIN, named in a browser's error text. */
 const NEEDS_UV = /\buser verification\b|\bPIN\b/i;
@@ -56,20 +70,21 @@ export function needsSecurityKeyPin(err: unknown): boolean {
  * The message to show for a failed ceremony, or `null` when the person simply
  * cancelled (or let it time out) and nothing should be shown.
  *
- * `ceremony` matters for one error: a ConstraintError on a SIGN-IN means the
- * authenticator cannot do the user verification the platform requires (a
- * security key with no PIN), while on an ENROLMENT it is the broader "can't
- * create a passkey that meets the requirements".
+ * `ceremony` matters because the same DOM error means different things: a
+ * ConstraintError on a SIGN-IN is a security key with no PIN, on an ENROLMENT
+ * the broader "can't create a passkey that meets the requirements"; an
+ * InvalidStateError is a duplicate enrolment, but on a sign-in another request
+ * still open.
  */
 export function webauthnErrorMessage(
   err: unknown,
   fallback = 'Passkey request failed',
-  ceremony: 'authenticate' | 'register' = 'register',
+  ceremony: Ceremony = 'register',
 ): string | null {
   const name = (err as { name?: string } | null)?.name;
   if (needsSecurityKeyPin(err)) return SECURITY_KEY_PIN_MESSAGE;
-  if (name === 'ConstraintError' && ceremony === 'authenticate') return SECURITY_KEY_PIN_MESSAGE;
   if (name === 'NotAllowedError' || name === 'AbortError') return null;
-  if (name && MESSAGES[name]) return MESSAGES[name];
+  const known = name ? MESSAGES[ceremony][name] : undefined;
+  if (known) return known;
   return formatError(err, fallback);
 }

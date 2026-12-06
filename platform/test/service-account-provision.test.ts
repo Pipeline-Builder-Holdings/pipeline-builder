@@ -100,7 +100,7 @@ async function provision(body: unknown, opts: { token?: string; user?: Record<st
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-const stepUp = async () => (await issueStepUpToken(USER.sub, 'password')).token;
+const stepUp = async () => (await issueStepUpToken(USER.sub, ORG, 'password')).token;
 
 const BODY = {
   accountName: 'pipeline-automation',
@@ -291,7 +291,7 @@ describe('provision-key — gates', () => {
   });
 
   it('accepts the `reauth` step-up token the device-authorization flow hands the CLI', async () => {
-    const res = await provision(BODY, { token: (await issueStepUpToken(USER.sub, 'reauth')).token });
+    const res = await provision(BODY, { token: (await issueStepUpToken(USER.sub, ORG, 'reauth')).token });
     expect(res.statusCode).toBe(201);
   });
 

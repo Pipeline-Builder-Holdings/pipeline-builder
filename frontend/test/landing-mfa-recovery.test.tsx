@@ -39,6 +39,7 @@ jest.mock('@/lib/passkeys', () => ({
   browserSupportsWebAuthn: () => true,
   browserSupportsWebAuthnAutofill: async () => false,
   cancelPasskeyCeremony: jest.fn<AnyFn>(),
+  cancelPasskeyAutofill: jest.fn<AnyFn>(),
   prefetchPasskeySignIn: async () => undefined,
   passkeyOutcomeOf: () => undefined,
 }));

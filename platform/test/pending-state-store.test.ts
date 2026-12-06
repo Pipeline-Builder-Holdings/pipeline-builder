@@ -164,3 +164,47 @@ describe('a full in-memory fallback', () => {
     s._stopSweepForTests();
   });
 });
+
+/**
+ * `consume` is what makes a ceremony / CSRF state single-use, so two
+ * concurrent redemptions of the same key must yield exactly ONE value — on a
+ * client with atomic GETDEL and on one without it (where GET then DEL is two
+ * round trips, and only the caller whose DEL removed the key may have it).
+ */
+describe('consume — exactly once under concurrency', () => {
+  /** A Redis fake whose GETs both land before either DEL (the race window). */
+  function racingRedis(withGetdel: boolean) {
+    const data = new Map<string, string>([['t:k', JSON.stringify({ n: 1 })]]);
+    let gets = 0;
+    let release!: () => void;
+    const bothRead = new Promise<void>((r) => { release = r; });
+    return {
+      set: jest.fn(),
+      get: async (k: string) => {
+        const v = data.get(k) ?? null;
+        gets += 1;
+        if (gets === 2) release();
+        await bothRead;
+        return v;
+      },
+      del: async (k: string) => (data.delete(k) ? 1 : 0),
+      ...(withGetdel ? { getdel: async (k: string) => { const v = data.get(k) ?? null; data.delete(k); return v; } } : {}),
+    };
+  }
+
+  it.each([['with GETDEL', true], ['without GETDEL (GET then DEL)', false]])('%s', async (_label, withGetdel) => {
+    redis = racingRedis(withGetdel) as never;
+    const s = store();
+    const results = await Promise.all([s.consume('k'), s.consume('k')]);
+    expect(results.filter((r) => r !== null)).toEqual([{ n: 1 }]);
+    s._stopSweepForTests();
+  });
+
+  it('in the local map', async () => {
+    const s = store();
+    await s.put('k', { n: 1 });
+    const results = await Promise.all([s.consume('k'), s.consume('k')]);
+    expect(results.filter((r) => r !== null)).toEqual([{ n: 1 }]);
+    s._stopSweepForTests();
+  });
+});

@@ -167,7 +167,7 @@ export const deviceToken = withController('Device authorization token', async (r
   // Minted as `reauth` because it was earned by a re-verification in the browser
   // (which factor that was is recorded on the approve audit event).
   const stepUpFresh = Date.now() - approval.stepUpVerifiedAt <= config.auth.device.approvalGraceMs;
-  const stepUp = record.stepUpRequested && stepUpFresh ? await issueStepUpToken(approval.userId, 'reauth') : undefined;
+  const stepUp = record.stepUpRequested && stepUpFresh ? await issueStepUpToken(approval.userId, approval.orgId, 'reauth') : undefined;
 
   // The device's sign-in IS a sign-in: the approve event records the browser's
   // consent, this records the session actually opening on the device.

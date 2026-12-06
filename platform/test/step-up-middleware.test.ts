@@ -70,18 +70,20 @@ afterAll(() => {
 
 describe('issueStepUpToken', () => {
   it('records how the step-up was earned', async () => {
-    expect(jwt.decode((await issueStepUpToken('u1', 'reauth')).token)).toMatchObject({ type: 'step-up', method: 'reauth' });
+    expect(jwt.decode((await issueStepUpToken('u1', undefined, 'reauth')).token)).toMatchObject({ type: 'step-up', method: 'reauth' });
+    expect(jwt.decode((await issueStepUpToken('u1', 'org-1', 'totp')).token)).toMatchObject({ org: 'org-1' });
+    expect(jwt.decode((await issueStepUpToken('u1', undefined, 'totp')).token)).toMatchObject({ org: null });
   });
 
   it('signs with ES256 and names the signing key', async () => {
-    const [header] = (await issueStepUpToken('u1', 'password')).token.split('.');
+    const [header] = (await issueStepUpToken('u1', undefined, 'password')).token.split('.');
     expect(JSON.parse(Buffer.from(header, 'base64url').toString('utf-8')))
       .toMatchObject({ alg: 'ES256', typ: 'JWT', kid: expect.any(String) });
   });
 
   it('binds the token to the user with a fresh jti and the requested TTL', async () => {
-    const a = jwt.decode((await issueStepUpToken('u1', 'password', 5)).token) as { type: string; sub: string; jti: string; exp: number; iat: number };
-    const b = jwt.decode((await issueStepUpToken('u1', 'password')).token) as { jti: string };
+    const a = jwt.decode((await issueStepUpToken('u1', undefined, 'password', 5)).token) as { type: string; sub: string; jti: string; exp: number; iat: number };
+    const b = jwt.decode((await issueStepUpToken('u1', undefined, 'password')).token) as { jti: string };
     expect(a).toMatchObject({ type: 'step-up', sub: 'u1', method: 'password' });
     expect(a.exp - a.iat).toBe(5);
     expect(a.jti).not.toBe(b.jti);
@@ -90,14 +92,14 @@ describe('issueStepUpToken', () => {
 
 describe('platform step-up tokens under api-core requireStepUp', () => {
   it('accepts a platform-issued token for the same caller', async () => {
-    const { next, res } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u1', 'password')).token }));
+    const { next, res } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u1', undefined, 'password')).token }));
     expect(next).toHaveBeenCalledTimes(1);
     expect(res.status).not.toHaveBeenCalled();
   });
 
   it('accepts it with issuer/audience pinned on both sides', async () => {
     configure({ issuer: 'pipeline-builder', audience: 'pb-api' });
-    const { next } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u1', 'password')).token }));
+    const { next } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u1', undefined, 'password')).token }));
     expect(next).toHaveBeenCalledTimes(1);
   });
 
@@ -108,13 +110,13 @@ describe('platform step-up tokens under api-core requireStepUp', () => {
   });
 
   it('rejects a token issued to a different user', async () => {
-    const { next, code } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u-other', 'reauth')).token }));
+    const { next, code } = await run(mockReq({ sub: 'u1', token: (await issueStepUpToken('u-other', undefined, 'reauth')).token }));
     expect(next).not.toHaveBeenCalled();
     expect(code).toBe('STEP_UP_MISMATCH');
   });
 
   it('rejects a replay of the same token', async () => {
-    const { token } = await issueStepUpToken('u1', 'reauth');
+    const { token } = await issueStepUpToken('u1', undefined, 'reauth');
     expect((await run(mockReq({ sub: 'u1', token }))).next).toHaveBeenCalled();
     const replay = await run(mockReq({ sub: 'u1', token }));
     expect(replay.next).not.toHaveBeenCalled();

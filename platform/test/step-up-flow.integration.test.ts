@@ -210,8 +210,14 @@ suite('step-up flow (real routes, real Mongo)', () => {
       expect(strong.body.code).toBe('STEP_UP_METHOD_REQUIRED');
       expect(await m.ImpersonationRequest.countDocuments({})).toBe(0);
 
+      // Not in another org's session: the token is bound to the org it was earned in.
       const acmeAccess = await harness.mintAccessToken(operatorId, acmeId);
-      const anyFactor = await call('PATCH', policyPath(), { token: acmeAccess, stepUp, body: tighten });
+      const otherOrg = await call('PATCH', policyPath(), { token: acmeAccess, stepUp, body: tighten });
+      expect(otherOrg.status).toBe(401);
+      expect(otherOrg.body.code).toBe('STEP_UP_MISMATCH');
+
+      // Same session (so the same org the token is bound to), a route that accepts any factor.
+      const anyFactor = await call('PATCH', policyPath(), { token: operatorAccess, stepUp, body: tighten });
       expect(anyFactor.status).toBe(200);
     });
 
@@ -251,7 +257,7 @@ suite('step-up flow (real routes, real Mongo)', () => {
 
     it('a weak (aal 1) session is refused before the step-up is even read', async () => {
       const weak = await harness.mintAccessToken(operatorId, SYSTEM_ORG_ID, harness.weakAuth());
-      const stepUp = (await tokens.issueStepUpToken(operatorId, 'totp')).token;
+      const stepUp = (await tokens.issueStepUpToken(operatorId, SYSTEM_ORG_ID, 'totp')).token;
       const res = await impersonate(weak, stepUp);
       expect(res.status).toBe(401);
       expect(res.body.code).toBe('MFA_REQUIRED');

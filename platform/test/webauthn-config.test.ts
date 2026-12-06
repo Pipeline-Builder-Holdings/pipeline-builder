@@ -34,6 +34,26 @@ describe('resolveWebAuthnConfig', () => {
     );
     expect(cfg).toEqual({ rpID: 'example.com', rpName: 'Acme', origins: ['https://example.com', 'https://app.example.com'] });
   });
+
+  // SimpleWebAuthn compares the browser's origin to each configured one as an
+  // exact string, and the browser's never has a path or a trailing slash: an
+  // un-normalized `https://example.com/` passed boot validation and the origin
+  // warning, then failed every ceremony with an origin mismatch.
+  it('normalizes each WEBAUTHN_ORIGINS entry to its bare origin', () => {
+    const cfg = resolveWebAuthnConfig(
+      { WEBAUTHN_ORIGINS: 'https://example.com/, https://App.Example.com:8443/login' },
+      'https://example.com',
+    );
+    expect(cfg.origins).toEqual(['https://example.com', 'https://app.example.com:8443']);
+  });
+
+  // The origin side is lowercased by URL parsing, so a mixed-case override
+  // could never sit "under" it and refused to boot with a misleading reason.
+  it('lowercases a WEBAUTHN_RP_ID override, as the browser does the origin host', () => {
+    const cfg = resolveWebAuthnConfig({ WEBAUTHN_RP_ID: ' Example.COM ' }, 'https://example.com');
+    expect(cfg.rpID).toBe('example.com');
+    expect(() => assertWebAuthnConfig(cfg)).not.toThrow();
+  });
 });
 
 describe('assertWebAuthnConfig', () => {

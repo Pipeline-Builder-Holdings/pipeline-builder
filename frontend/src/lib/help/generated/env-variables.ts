@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b3c4ac9b45c1e0767f836b4ad7dbacfb28cd58e5dedf6346e791506c34da7482
+// SOURCE-SHA256: cd65d49f9654385b27725138ce0eab70b7d3fc94042bd23645bb7faf3c724653
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1040,12 +1040,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "WEBAUTHN_RP_ID",
               "hostname of PLATFORM_FRONTEND_URL",
-              "Relying-party id. Override only when the origin people browse to differs from the frontend URL (a CDN alias, a split app/api hostname). Permanent — see the warning above"
+              "Relying-party id, lowercased. Override only when the origin people browse to differs from the frontend URL (a CDN alias, a split app/api hostname). Permanent — see the warning above"
             ],
             [
               "WEBAUTHN_ORIGINS",
               "origin of PLATFORM_FRONTEND_URL",
-              "Comma-separated origins a ceremony may come from (scheme + host + port). Each must be the RP ID or a subdomain of it"
+              "Comma-separated origins a ceremony may come from (scheme + host + port). Each must be the RP ID or a subdomain of it. A path or trailing slash is dropped (https://example.com/ is read as https://example.com), since the browser reports the bare origin"
             ],
             [
               "WEBAUTHN_RP_NAME",
@@ -1055,7 +1055,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "WEBAUTHN_CHALLENGE_TTL_MS",
               "120000",
-              "How long a ceremony may take between /options and /verify (2 min): enrolment, step-up and the sign-in page's autofill request. Challenges are single-use and held in the shared Redis"
+              "How long (ms, at least 1000) a ceremony may take between /options and /verify (2 min): enrolment, step-up and the sign-in page's autofill request. Challenges are single-use and held in the shared Redis"
             ],
             [
               "WEBAUTHN_LOGIN_BUTTON_TTL_MS",
@@ -1070,7 +1070,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "WEBAUTHN_MAX_PENDING_CEREMONIES",
               "1000",
-              "Cap on the in-memory ceremony fallback, used only when no Redis is configured. When it is full of live ceremonies a new one is refused (503 WEBAUTHN_BUSY, \"Passkey sign-in is busy — try again shortly\") rather than evicting one someone is completing"
+              "Cap (at least 1) on the in-memory ceremony fallback, used only when no Redis is configured. When it is full of live ceremonies a new one is refused (503 WEBAUTHN_BUSY, \"Too many passkey requests are in progress. Try again shortly.\") rather than evicting one someone is completing"
             ],
             [
               "FIDO_MDS_BLOB_PATH",

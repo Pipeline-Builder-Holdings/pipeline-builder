@@ -33,12 +33,30 @@ export const WEBAUTHN_LAST_SIGN_IN_METHOD = 'WEBAUTHN_LAST_SIGN_IN_METHOD';
  *  credential signal. Refused and audited. → 403 */
 export const WEBAUTHN_COUNTER_REGRESSION = 'WEBAUTHN_COUNTER_REGRESSION';
 /** The active org allowlists authenticator models and this passkey's model
- *  (AAGUID) is not on the list, or MDS reports the model compromised. → 403 */
+ *  (AAGUID) is not on the list, or MDS reports the model compromised. Raised by
+ *  registration, and by step-up (a model that counts as `aal: 1` in the org
+ *  must not earn a strong step-up token there). → 403 */
 export const WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED = 'WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED';
 /** The active org allowlists authenticator models, but this registration's
  *  attestation could not be verified (no attestation, self attestation, a model
  *  the FIDO Metadata Service does not know, or no metadata loaded). → 403 */
 export const WEBAUTHN_ATTESTATION_UNVERIFIABLE = 'WEBAUTHN_ATTESTATION_UNVERIFIABLE';
+
+/**
+ * Tag a refused assertion with the account its credential belongs to. Sign-in
+ * is anonymous until the credential resolves, so this is how the controller's
+ * audit row (above all `user.passkey.clone_suspected`) can name the account.
+ * Never sent to the caller — the HTTP answer is still the mapped code alone.
+ */
+export function withAssertionOwner(err: Error, userId: string): Error {
+  return Object.assign(err, { assertionOwner: userId });
+}
+
+/** The owner {@link withAssertionOwner} attached, if any. */
+export function assertionOwner(err: unknown): string | undefined {
+  const owner = (err as { assertionOwner?: unknown } | null)?.assertionOwner;
+  return typeof owner === 'string' ? owner : undefined;
+}
 
 /** The HTTP answer for each passkey sentinel above — kept beside the codes,
  *  the same convention as `totp-errors.ts`, so a new sentinel and its refusal

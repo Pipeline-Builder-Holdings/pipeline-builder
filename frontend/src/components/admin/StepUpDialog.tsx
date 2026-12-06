@@ -65,6 +65,9 @@ export interface StepUpModalProps {
  *  most accounts have — the server is the real gate either way. */
 const PASSWORD_ONLY: AuthFactors = { hasPassword: true, passkeyCount: 0, hasTotp: false, providers: [] };
 
+/** The server's refusal of every passkey this account holds, under the org's authenticator allowlist. */
+const PASSKEY_NOT_ALLOWED = 'WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED';
+
 /** What to call a provider option in the button. */
 function optionLabel(option: ReauthProvider): string {
   if (option.type === 'sso') {
@@ -163,11 +166,18 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
     await runPasswordConfirm(password);
   }, [password, runPasswordConfirm, confirmDisabledReason]);
 
+  // The org's approved-authenticator list accepts none of this account's
+  // passkeys (403 WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED): the passkey is no longer
+  // offered in this dialog, and focus moves to the next factor.
+  const [passkeyRefused, setPasskeyRefused] = useState(false);
   const passkeyConfirm = useMutation({
     fn: async () => { await finish(await stepUpWithPasskey()); },
     // A dismissed browser prompt is a cancel, not a failure — say nothing.
     formatError: (err) => webauthnErrorMessage(err, 'Could not confirm with that passkey', 'authenticate') ?? '',
-    onError: (_err, message) => setError(message || null),
+    onError: (err, message) => {
+      if ((err as { code?: string } | null)?.code === PASSKEY_NOT_ALLOWED) setPasskeyRefused(true);
+      setError(message || null);
+    },
   });
   const { run: runPasskeyConfirm, pending: passkeyPending } = passkeyConfirm;
   // The browser's passkey sheet is not tied to this dialog: unmounted or
@@ -227,7 +237,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
   // they can still MINT a step-up token, but the server refuses it, so offering
   // them would only produce a confusing second failure.
   const hasPassword = !requireStrongFactor && (factors?.hasPassword ?? false);
-  const hasPasskeys = (factors?.passkeyCount ?? 0) > 0;
+  const hasPasskeys = (factors?.passkeyCount ?? 0) > 0 && !passkeyRefused;
   const hasTotp = factors?.hasTotp ?? false;
   const providers = requireStrongFactor ? [] : (factors?.providers ?? []);
 
@@ -238,6 +248,13 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
       : hasTotp ? 'totp'
         : hasPassword ? 'password'
           : providers.length > 0 ? 'provider' : null;
+
+  // The passkey was refused and its button is gone: put focus on the factor
+  // that took its place (attached to `focusRef` by this render's ref).
+  useEffect(() => {
+    if (passkeyRefused) focusRef.current?.focus();
+  }, [passkeyRefused]);
+  const noOtherFactor = !hasPasskeys && !hasTotp && !hasPassword && providers.length === 0;
 
   return (
     <Modal
@@ -372,7 +389,19 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </div>
             )}
 
-            {requireStrongFactor && !hasPasskeys && !hasTotp && (
+            {passkeyRefused && noOtherFactor && (
+              <p className="text-xs text-fg-muted" role="status">
+                None of your passkeys is accepted by this organization, and this account has no other
+                way to confirm {requireStrongFactor ? 'this action' : 'it'}. Add an approved passkey or an
+                authenticator app from{' '}
+                <a href={PASSKEY_ENROLMENT_HREF} className="action-link">
+                  Security → Factors
+                </a>
+                , or ask an administrator which authenticators are approved.
+              </p>
+            )}
+
+            {!passkeyRefused && requireStrongFactor && !hasPasskeys && !hasTotp && (
               <p className="text-xs text-fg-muted">
                 This account has neither a passkey nor an authenticator app, so there is no
                 way to confirm this action yet. Add one from{' '}
@@ -383,7 +412,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
               </p>
             )}
 
-            {!requireStrongFactor && !hasPassword && !hasPasskeys && !hasTotp && providers.length === 0 && (
+            {!passkeyRefused && !requireStrongFactor && noOtherFactor && (
               <p className="text-xs text-fg-muted">
                 This account has no way to confirm sensitive actions. Add a passkey
                 from{' '}

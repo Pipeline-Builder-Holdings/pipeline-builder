@@ -17,6 +17,9 @@ import { PasswordStep } from './PasswordStep';
 import { PasskeyTroubleshooting } from './PasskeyTroubleshooting';
 import { useSignInFlow } from './useSignInFlow';
 
+/** Where `requestIdleCallback` is missing, how long after mount the page counts as idle. */
+const IDLE_FALLBACK_MS = 1_000;
+
 /** The landing page's sign-in card: one step at a time, driven by {@link useSignInFlow}. */
 export function SignInCard() {
   const flow = useSignInFlow();
@@ -39,8 +42,9 @@ export function SignInCard() {
 
   // Fetch the button's challenge ahead of a tap only when one looks likely: the
   // button is on screen once the page has gone idle (the hover/focus/press
-  // handlers below cover the rest). Once is enough — the flow refetches after
-  // each attempt. No IntersectionObserver, no guess.
+  // handlers below cover the rest). Once is enough — after an attempt focus
+  // returns to the button, whose focus handler fetches the next one. Without
+  // IntersectionObserver there is no telling, so no fetch.
   useEffect(() => {
     const el = passkeyButtonRef.current;
     if (!passkeySupported || !el || typeof window.IntersectionObserver === 'undefined') return;
@@ -59,7 +63,7 @@ export function SignInCard() {
       const id = window.requestIdleCallback(watch);
       cancelIdle = () => cancelIdleCallback(id);
     } else {
-      const id = window.setTimeout(watch, 1_000);
+      const id = window.setTimeout(watch, IDLE_FALLBACK_MS);
       cancelIdle = () => window.clearTimeout(id);
     }
     return () => { cancelIdle(); observer?.disconnect(); };

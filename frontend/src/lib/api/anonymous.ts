@@ -46,15 +46,15 @@ export async function anonymousRequest<T>(path: string, init: RequestInit & { si
  * goes away outlives it. Never throws, never rejects — the caller has nothing
  * to do with the outcome.
  */
-export function anonymousBeacon(path: string, init: { method: 'POST'; json: unknown }): void {
+export function anonymousBeacon(path: string, json: unknown): void {
   try {
     if (typeof fetch !== 'function') return;
     void fetch(`${API_URL}${path}`, {
-      method: init.method,
+      method: 'POST',
       keepalive: true,
       credentials: 'omit',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(init.json),
+      body: JSON.stringify(json),
     }).catch(() => undefined);
   } catch {
     // Telemetry must never surface to the person using the page.

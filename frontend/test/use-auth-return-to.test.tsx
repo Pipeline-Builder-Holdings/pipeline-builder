@@ -130,3 +130,29 @@ describe('useAuth return-to', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/');
   });
 });
+
+describe('useAuth passkey sign-in — the submitting flag', () => {
+  it('an autofill request the button replaced does not clear the flag the button\'s attempt holds', async () => {
+    const { signInWithPasskey } = jest.requireMock<{ signInWithPasskey: jest.Mock<AnyFn> }>('@/lib/passkeys');
+    let rejectAutofill!: (e: unknown) => void;
+    let resolveButton!: () => void;
+    signInWithPasskey
+      .mockImplementationOnce(() => new Promise((_, rej) => { rejectAutofill = rej; }))
+      .mockImplementationOnce(() => new Promise<void>((res) => { resolveButton = res; }));
+    const result = await mounted();
+
+    let autofill!: Promise<unknown>;
+    let button!: Promise<unknown>;
+    act(() => { autofill = result.current.loginWithPasskey({ autofill: true }).catch(() => undefined); });
+    await act(async () => { await Promise.resolve(); });
+    act(() => { button = result.current.loginWithPasskey(); });
+    await waitFor(() => expect(result.current.isSubmitting).toBe(true));
+
+    // The button's ceremony replaces (aborts) the waiting autofill one.
+    await act(async () => { rejectAutofill(Object.assign(new Error('replaced'), { name: 'AbortError' })); await autofill; });
+    expect(result.current.isSubmitting).toBe(true);
+
+    await act(async () => { resolveButton(); await button; });
+    expect(result.current.isSubmitting).toBe(false);
+  });
+});
