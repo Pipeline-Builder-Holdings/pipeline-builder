@@ -165,7 +165,7 @@ export const stepUpVerifyTotp = withController('TOTP step-up verify', async (req
 
   if (verification.method === 'recovery') auditRecoveryUsed(req, userId, 'step-up', verification.recoveryCodesRemaining);
 
-  const { token, expiresAt } = await issueStepUpToken(userId, 'totp');
+  const { token, expiresAt } = await issueStepUpToken(userId, req.user!.organizationId, 'totp');
   audit(req, 'user.step-up', {
     targetType: 'user',
     targetId: userId,

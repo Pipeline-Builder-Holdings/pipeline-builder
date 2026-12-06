@@ -76,13 +76,13 @@ describe('PATCH /user/profile shape — step-up only when the email changes', ()
   });
 
   it('admits an email change carrying a valid step-up token', async () => {
-    const { token } = await issueStepUpToken('u1', 'password');
+    const { token } = await issueStepUpToken('u1', undefined, 'password');
     const r = await run(mw, mockReq({ user: person(1), token, body: { email: 'new@example.com' } }));
     expect(r.passed).toBe(true);
   });
 
   it('refuses someone else\'s step-up token (401 STEP_UP_MISMATCH)', async () => {
-    const { token } = await issueStepUpToken('someone-else', 'password');
+    const { token } = await issueStepUpToken('someone-else', undefined, 'password');
     const r = await run(mw, mockReq({ user: person(1), token, body: { email: 'new@example.com' } }));
     expect(r).toMatchObject({ passed: false, code: 'STEP_UP_MISMATCH' });
   });
@@ -110,7 +110,7 @@ describe('POST /users shape — a super-admin create needs aal2 AND a second-fac
   const superAdmin = { username: 'ops2', isSuperAdmin: true };
 
   it('refuses a single-factor session before any step-up (401 MFA_REQUIRED)', async () => {
-    const { token } = await issueStepUpToken('u1', 'totp');
+    const { token } = await issueStepUpToken('u1', undefined, 'totp');
     const r = await run(mw, mockReq({ user: person(1), token, body: superAdmin }));
     expect(r).toMatchObject({ passed: false, status: 401, code: 'MFA_REQUIRED' });
   });
@@ -121,13 +121,13 @@ describe('POST /users shape — a super-admin create needs aal2 AND a second-fac
   });
 
   it('refuses a PASSWORD-earned step-up (401 STEP_UP_METHOD_REQUIRED)', async () => {
-    const { token } = await issueStepUpToken('u1', 'password');
+    const { token } = await issueStepUpToken('u1', undefined, 'password');
     const r = await run(mw, mockReq({ user: person(2), token, body: superAdmin }));
     expect(r).toMatchObject({ passed: false, code: 'STEP_UP_METHOD_REQUIRED' });
   });
 
   it.each(['totp', 'webauthn'] as const)('admits an aal2 session with a %s step-up', async (method) => {
-    const { token } = await issueStepUpToken('u1', method);
+    const { token } = await issueStepUpToken('u1', undefined, method);
     const r = await run(mw, mockReq({ user: person(2), token, body: superAdmin }));
     expect(r.passed).toBe(true);
   });

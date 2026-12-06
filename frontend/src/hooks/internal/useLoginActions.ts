@@ -178,18 +178,22 @@ export function useLoginActions({ refreshUser, setIsSubmitting, router }: UseLog
    * waits: it sits in the browser's dropdown for as long as the person takes to
    * notice it, and a sign-in form disabled that whole time would be unusable.
    * It IS set once the ceremony resolves, so the post-sign-in navigation is not
-   * overridden by the landing page's own redirect.
+   * overridden by the landing page's own redirect. Only a call that set it
+   * clears it: an autofill request ended by the button (which replaces it)
+   * must not clear the flag the button's attempt holds.
    */
   const loginWithPasskey = useCallback(async (opts?: { autofill?: boolean; redirect?: boolean }) => {
     const { signInWithPasskey } = await import('@/lib/passkeys');
-    if (!opts?.autofill) setIsSubmitting(true);
+    let holdsSubmitting = false;
+    const hold = () => { holdsSubmitting = true; setIsSubmitting(true); };
+    if (!opts?.autofill) hold();
     try {
       await signInWithPasskey({ autofill: opts?.autofill });
-      if (opts?.autofill) setIsSubmitting(true);
+      if (!holdsSubmitting) hold();
       await refreshUser();
       await go(takeReturnPath(), opts?.redirect);
     } finally {
-      setIsSubmitting(false);
+      if (holdsSubmitting) setIsSubmitting(false);
     }
   }, [go, refreshUser, setIsSubmitting]);
 

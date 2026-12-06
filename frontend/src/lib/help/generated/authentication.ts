@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 857b6f90f699a55c265241e25ddf65a62e71cf8a3951c4603b41f11fd8a79261
+// SOURCE-SHA256: 9252e5adce6cef3fae8019dfcc74b6d3c9ac074fd0ebfdd8b8da9e1b737343ce
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2079,7 +2079,7 @@ export const authenticationTopic: HelpTopic = {
             [
               "Passkey",
               "POST /auth/step-up/webauthn/options → /verify",
-              "Anyone who has added one. Offered first — it is the strongest of the four and takes a touch rather than a typed secret."
+              "Anyone who has added one — in an org with an approved-authenticator list, one of an approved model. Offered first — it is the strongest of the four and takes a touch rather than a typed secret."
             ],
             [
               "Authenticator app",
@@ -2265,7 +2265,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Passkey sign-in obeys the same rules as password sign-in: refused for SSO-enforced domains (those users must go through their IdP), the same rate-limit posture, and one opaque 401 INVALID_CREDENTIALS for every failure. Passkey step-up is still allowed for an SSO-enforced account — that person is already inside a session their IdP admitted."
+          "content": "Passkey sign-in obeys the same rules as password sign-in: refused for SSO-enforced domains (those users must go through their IdP), the same rate-limit posture, and one opaque 401 INVALID_CREDENTIALS for every refusal (an outage mid-verify is a 500, not a refusal: it is neither audited nor counted as a failed sign-in). Passkey step-up is still allowed for an SSO-enforced account — that person is already inside a session their IdP admitted."
         },
         {
           "type": "text",
@@ -2318,6 +2318,16 @@ export const authenticationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
+            "Step-up — it doesn't count there either. Passkey step-up offers only the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "passkeys the active org's list accepts, and refuses an assertion from any other (403 WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED, counted in platform_authenticator_policy_refusals_total): a passkey that is aal: 1 in the org must not earn the strong step-up token that unlocks impersonation, KMS and IdP settings there. The person confirms with an approved passkey, an authenticator app, or (where the route accepts it) a password instead. When the list cannot be read the step-up fails closed. Every step-up token also carries the org the session was in when it was earned (org, null for no org), and requireStepUp refuses it in a session for any other org (401 STEP_UP_MISMATCH, not consumed), so a token earned under one org's rules can't be spent after switching into an org whose list is stricter."
+        },
+        {
+          "type": "list",
+          "items": [
             "Lockout guard. Saving a list that would leave the saving admin without an"
           ]
         },
@@ -2345,7 +2355,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "user.passkey.register (with details.aaguid and attestationVerified; a policy refusal is the same action with outcome: failure and the reason), user.passkey.rename, user.passkey.remove, user.passkey.clone_suspected and org.authenticator_policy.update (models added / removed); sign-in and step-up carry details.method: 'webauthn', and failures are user.login.failed with the refusal reason the caller is deliberately not told. A passkey counted as aal: 1 by a list increments platform_authenticator_policy_demotions_total."
+          "content": "user.passkey.register (with details.aaguid and attestationVerified; a policy refusal is the same action with outcome: failure and the reason), user.passkey.rename, user.passkey.remove, user.passkey.clone_suspected and org.authenticator_policy.update (models added / removed); sign-in and step-up carry details.method: 'webauthn', and failures are user.login.failed with the refusal reason the caller is deliberately not told — on sign-in, targeted at the account whose credential was presented once the service has resolved it (so is clone_suspected). A passkey counted as aal: 1 by a list increments platform_authenticator_policy_demotions_total."
         }
       ]
     },

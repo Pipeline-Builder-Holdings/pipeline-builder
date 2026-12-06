@@ -47,6 +47,7 @@ jest.mock('@/lib/passkeys', () => ({
   beginPasskeyRegistration: (...a: unknown[]) => beginPasskeyRegistration(...a),
   finishPasskeyRegistration: (...a: unknown[]) => finishPasskeyRegistration(...a),
   cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
+  isPasskeyChallengeExpired: (err: unknown) => (err as { name?: string } | null)?.name === 'ChallengeExpiredError',
 }));
 // One toast spy object, shared by every render (the real `useToast` memoizes).
 const toast = { success: toastSuccess, error: toastError, warning: jest.fn<AnyFn>(), info: jest.fn<AnyFn>() };
@@ -154,6 +155,18 @@ describe('PasskeySection', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
     expect(finishPasskeyRegistration).toHaveBeenCalledTimes(2);
     expect(toastSuccess).toHaveBeenCalledWith('Passkey added');
+  });
+
+  it('a confirmation that expired before "Create passkey" was pressed is dropped, and Add passkey offered again', async () => {
+    finishPasskeyRegistration.mockRejectedValueOnce(Object.assign(new Error('This confirmation expired before the passkey was created. Press “Add passkey” to start again.'), { name: 'ChallengeExpiredError' }));
+    await renderSection();
+    fireEvent.change(screen.getByPlaceholderText(/MacBook Touch ID/i), { target: { value: 'Work laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /add passkey/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^create passkey$/i })); });
+    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/expired/));
+    expect(screen.queryByRole('button', { name: /^create passkey$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add passkey/i })).toBeEnabled();
   });
 
   it('explains a duplicate authenticator in the browser\'s own terms', async () => {
@@ -301,6 +314,12 @@ describe('PasskeySection — a pending enrolment prompt does not outlive the pan
     await startCreate();
     act(() => { Router.events.emit('routeChangeStart', '/elsewhere', { shallow: false }); });
     expect(cancelPasskeyCeremony).toHaveBeenCalled();
+  });
+
+  it('a shallow route change (the same page updating its query) leaves it alone', async () => {
+    await startCreate();
+    act(() => { Router.events.emit('routeChangeStart', '/settings?tab=factors', { shallow: true }); });
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
   });
 
   it('touches nothing when no prompt is pending', async () => {

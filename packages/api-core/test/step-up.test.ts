@@ -57,7 +57,7 @@ function stepUpToken(
 ): string {
   jtiSeq += 1;
   return signTestUserToken(
-    { type: 'step-up', sub: 'user-1', method: 'totp', jti: `jti-${jtiSeq}`, ...over },
+    { type: 'step-up', sub: 'user-1', org: null, method: 'totp', jti: `jti-${jtiSeq}`, ...over },
     { key: signOpts.key ?? signingKey, expiresIn: signOpts.expiresIn ?? 60, ...signOpts },
   );
 }

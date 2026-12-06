@@ -115,7 +115,7 @@ suite('impersonation flow (real routes, real Mongo)', () => {
     tenantAdminId = await member('acme-admin', acmeId, 'admin', ['impersonation:approve']);
   });
 
-  const stepUp = async (userId: string, method = 'totp') => (await tokens.issueStepUpToken(userId, method)).token as string;
+  const stepUp = async (userId: string, method = 'totp', orgId: string = SYSTEM_ORG_ID) => (await tokens.issueStepUpToken(userId, orgId, method)).token as string;
   const operatorToken = () => harness.mintAccessToken(operatorId, SYSTEM_ORG_ID);
 
   /** Request → (challenge) → subject approves → requester redeems. Returns the session token + request id. */
@@ -283,7 +283,7 @@ suite('impersonation flow (real routes, real Mongo)', () => {
     it('cannot open a nested impersonation from inside a session', async () => {
       const { accessToken } = await openConsentedSession();
       // POST is refused by the read-only fence before the controller's own check.
-      const res = await call('POST', `/admin/impersonate/${tenantAdminId}`, { token: accessToken, stepUp: await stepUp(targetId) });
+      const res = await call('POST', `/admin/impersonate/${tenantAdminId}`, { token: accessToken, stepUp: await stepUp(targetId, 'totp', acmeId) });
       expect(res.status).toBe(403);
     });
   });
@@ -370,7 +370,7 @@ suite('impersonation flow (real routes, real Mongo)', () => {
     });
 
     const openAsParent = async () => call('POST', `/admin/impersonate/${teamMemberId}`, {
-      token: await harness.mintAccessToken(parentAdminId, parentId), stepUp: await stepUp(parentAdminId), body: { orgId: teamId },
+      token: await harness.mintAccessToken(parentAdminId, parentId), stepUp: await stepUp(parentAdminId, 'totp', parentId), body: { orgId: teamId },
     });
 
     it('opens inline (informed, not asked) and stamps the operator claimsVersion', async () => {

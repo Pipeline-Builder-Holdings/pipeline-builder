@@ -229,7 +229,7 @@ export const completeStepUpReauth = withController('Step-up re-auth callback', a
     recordFailure(req, userId, err, provider);
   }
 
-  const { token, expiresAt } = await issueStepUpToken(userId, 'reauth');
+  const { token, expiresAt } = await issueStepUpToken(userId, req.user!.organizationId, 'reauth');
   audit(req, 'user.step-up', {
     targetType: 'user',
     targetId: userId,

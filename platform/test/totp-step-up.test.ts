@@ -69,7 +69,7 @@ function makeRes() {
   return res;
 }
 const USER = '651111111111111111111111';
-const req = (code: string) => ({ user: { sub: USER }, body: { code }, headers: {} }) as any;
+const req = (code: string) => ({ user: { sub: USER, organizationId: 'org-1' }, body: { code }, headers: {} }) as any;
 
 beforeEach(() => {
   mockAudit.mockClear();
@@ -85,7 +85,7 @@ describe('POST /auth/step-up/totp', () => {
 
     await stepUpVerifyTotp(req('123456'), res);
 
-    expect(mockIssueStepUpToken).toHaveBeenCalledWith(USER, 'totp');
+    expect(mockIssueStepUpToken).toHaveBeenCalledWith(USER, 'org-1', 'totp');
     // Same response shape as password / passkey / re-auth — callers replay
     // `stepUpToken` as `X-Step-Up-Token` without knowing how it was earned.
     expect(res.json.mock.calls[0][0].data).toMatchObject({

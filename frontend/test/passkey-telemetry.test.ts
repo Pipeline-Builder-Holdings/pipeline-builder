@@ -19,7 +19,6 @@ import {
   browserFamily,
   reportPasskeyOutcome,
   flushPasskeyTelemetry,
-  PASSKEY_TELEMETRY_PATH,
   __resetPasskeyTelemetryForTests,
 } from '../src/lib/telemetry/passkey';
 import { at } from './helpers/at';
@@ -77,8 +76,7 @@ describe('reportPasskeyOutcome', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const { url, init, body } = at(sent(), 0);
-    expect(url).toBe(PASSKEY_TELEMETRY_PATH);
-    expect(PASSKEY_TELEMETRY_PATH).toBe('/api/observability/client-vitals/passkey');
+    expect(url).toBe('/api/observability/client-vitals/passkey');
     expect(init).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit' });
     expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
     const family = browserFamily(navigator.userAgent);

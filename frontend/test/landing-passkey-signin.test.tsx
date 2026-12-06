@@ -31,7 +31,10 @@ import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-libra
 
 const login = jest.fn<AnyFn>();
 const loginWithPasskey = jest.fn<AnyFn>();
-jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ login, loginWithPasskey, isSubmitting: false })));
+// What `useAuth` hands out as `loginWithPasskey` — a test swaps in a new
+// identity (as a re-created callback would be) to check nothing re-arms on it.
+let loginWithPasskeyRef: AnyFn = loginWithPasskey;
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ login, loginWithPasskey: loginWithPasskeyRef, isSubmitting: false })));
 jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => ({ query: {}, push: jest.fn<AnyFn>() })));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
@@ -50,15 +53,18 @@ let supportsAutofill = true;
 let passkeyAutofill: boolean | undefined = true;
 jest.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ passkeyAutofill }) }));
 const cancelPasskeyCeremony = jest.fn<AnyFn>();
+const cancelPasskeyAutofill = jest.fn<AnyFn>();
 const prefetchPasskeySignIn = jest.fn<AnyFn>();
 jest.mock('@/lib/passkeys', () => ({
   __esModule: true,
   browserSupportsWebAuthn: () => supportsWebAuthn,
   browserSupportsWebAuthnAutofill: async () => supportsAutofill,
   cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
+  cancelPasskeyAutofill: (...a: unknown[]) => cancelPasskeyAutofill(...a),
   prefetchPasskeySignIn: (...a: unknown[]) => prefetchPasskeySignIn(...a),
   // The real module tags its errors; here a rejection carries `outcome` itself.
   passkeyOutcomeOf: (err: unknown) => (err as { outcome?: string } | null)?.outcome,
+  passkeyNeverStarted: (err: unknown) => (err as { neverStarted?: boolean } | null)?.neverStarted === true,
 }));
 
 /** A ceremony failure the way lib/passkeys.ts throws it: the browser's error, tagged with how it went. */
@@ -87,6 +93,7 @@ beforeEach(() => {
   supportsWebAuthn = true;
   supportsAutofill = true;
   passkeyAutofill = true;
+  loginWithPasskeyRef = loginWithPasskey;
   // `login` now resolves with WHAT happened — a session, or a pending second factor.
   login.mockResolvedValue({ status: 'complete' });
   // Autofill waits for the person to pick a credential; it never resolves on its own.
@@ -336,6 +343,58 @@ describe('landing page — what a failed button sign-in says, and where to get h
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^sign in$/i })); });
     expect(await screen.findByText('Invalid credentials')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Passkey troubleshooting' })).not.toBeInTheDocument();
+  });
+});
+
+describe('landing page — review fixes around the autofill request', () => {
+  it('a failure before the browser was asked (the challenge fetch) is silent — nobody asked for that request', async () => {
+    loginWithPasskey.mockRejectedValueOnce(Object.assign(new Error('Could not reach the server. Check your connection and try again.'), { neverStarted: true }));
+    await renderPage();
+    await waitFor(() => expect(autofillCalls()).toBe(1));
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('a server refusal after a passkey was picked from the dropdown is shown', async () => {
+    loginWithPasskey.mockRejectedValueOnce(Object.assign(new Error('That passkey is not registered'), { outcome: 'error' }));
+    await renderPage();
+    expect(await screen.findByText('That passkey is not registered')).toBeInTheDocument();
+  });
+
+  it('an incomplete password form is refused without touching the autofill request', async () => {
+    await renderPage();
+    await waitFor(() => expect(autofillCalls()).toBe(1));
+    cancelPasskeyCeremony.mockClear();
+    await act(async () => { fireEvent.submit(screen.getByRole('button', { name: /^sign in$/i }).closest('form')!); });
+    expect(await screen.findByText('Enter your email and password')).toBeInTheDocument();
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
+    expect(autofillCalls()).toBe(1);
+  });
+
+  it('does not arm a second autofill request when useAuth hands out a new callback', async () => {
+    const view = render(<LandingPage />);
+    await waitFor(() => expect(autofillCalls()).toBe(1));
+    loginWithPasskeyRef = (...a: unknown[]) => loginWithPasskey(...a);
+    await act(async () => { view.rerender(<LandingPage />); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(autofillCalls()).toBe(1);
+  });
+
+  it('ends an armed autofill request when the deployment turns autofill off', async () => {
+    const view = render(<LandingPage />);
+    await waitFor(() => expect(autofillCalls()).toBe(1));
+    passkeyAutofill = false;
+    await act(async () => { view.rerender(<LandingPage />); });
+    expect(cancelPasskeyAutofill).toHaveBeenCalled();
+  });
+
+  it('re-arms autofill when the page comes back from the back/forward cache', async () => {
+    await renderPage();
+    await waitFor(() => expect(autofillCalls()).toBe(1));
+    const e = new Event('pageshow');
+    Object.defineProperty(e, 'persisted', { value: true });
+    await act(async () => { window.dispatchEvent(e); });
+    await waitFor(() => expect(autofillCalls()).toBe(2));
   });
 });
 

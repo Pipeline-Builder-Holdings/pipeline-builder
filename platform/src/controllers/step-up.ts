@@ -106,7 +106,7 @@ export const stepUpVerify = withController('Step-up password verify', async (req
     return sendError(res, 401, 'Invalid password', ErrorCode.INVALID_CREDENTIALS);
   }
 
-  const { token, expiresAt } = await issueStepUpToken(userId, 'password');
+  const { token, expiresAt } = await issueStepUpToken(userId, req.user?.organizationId, 'password');
   audit(req, 'user.step-up', { targetType: 'user', targetId: userId, details: { method: 'password' } });
   incCounter('platform_step_up_total', { method: 'password', outcome: 'success' });
   // One response shape for every factor: the token plus how it was earned.

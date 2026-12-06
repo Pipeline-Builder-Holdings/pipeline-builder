@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `requireStepUp` — a shared step-up (recent-password-reverify) gate for the
- * stateless api services, mirroring the platform middleware of the same name.
+ * `requireStepUp` — THE step-up (re-verify the person) gate, used by platform
+ * and every api service alike.
  *
- * Flow: the UI hits `POST /api/auth/step-up` (platform) to re-verify the user;
- * platform mints a short-lived (60s) `step-up` JWT with the SAME ES256 signing
- * key it mints access tokens with, so these services verify it through the same
- * JWKS. The UI
+ * Flow: the UI re-verifies the user with platform by any factor — password
+ * (`POST /api/auth/step-up`), passkey (`/api/auth/step-up/webauthn/*`),
+ * authenticator app (`/api/auth/step-up/totp`) or provider re-auth
+ * (`/api/auth/step-up/reauth/*`); platform mints a short-lived (60s) `step-up`
+ * JWT recording that `method`, with the SAME ES256 signing key it mints access
+ * tokens with, so these services verify it through the same JWKS. The UI
  * replays it as the `X-Step-Up-Token` header on the destructive/sensitive call;
  * this middleware verifies it, binds it to the caller (`sub` match), and
  * consumes its `jti` once (Redis-backed cross-instance when configured, else a
@@ -60,6 +62,11 @@ export const STRONG_STEP_UP_METHODS: readonly StepUpMethod[] = ['webauthn', 'tot
 export interface StepUpTokenPayload {
   type: 'step-up';
   sub: string;
+  /** The org the session was in when the token was earned (`null` for a
+   *  session with no org). Required: an approved-authenticator list is a
+   *  per-org rule, so a token earned under one org's rules must not be spent
+   *  in another after an org switch. */
+  org: string | null;
   jti: string;
   /** Which factor earned it. Required: platform always sets it, and a token
    *  without a known method is refused as not proven by every gate. */
@@ -81,8 +88,9 @@ export interface RequireStepUpOptions {
  * `type: 'step-up'` + `jti` claims — a plain access token is signed by the same
  * key and carries the same `sub`, so without asserting the step-up shape it
  * would bypass the gate — and a known `method`: a token that does not say which
- * factor earned it proves nothing, on ANY gate, not only a `{ methods }` one. Throws on any failure (an unfetchable key set included:
- * an unverifiable token is not a step-up). Does NOT bind to a caller —
+ * factor earned it proves nothing, on ANY gate, not only a `{ methods }` one.
+ * Throws on any failure (an unfetchable key set included: an unverifiable
+ * token is not a step-up). Does NOT bind to a caller —
  * `requireStepUp` does the `sub` match and single-use consume.
  *
  * Delegates to `requireAuth`'s own primitive (`verifyUserJwt`), so the step-up
@@ -91,7 +99,11 @@ export interface RequireStepUpOptions {
 export async function verifyStepUpToken(token: string): Promise<StepUpTokenPayload> {
   const payload = await verifyUserJwt<StepUpTokenPayload>(token);
 
-  if (payload.type !== 'step-up' || !payload.jti || !payload.sub || !STEP_UP_METHODS.includes(payload.method)) {
+  if (
+    payload.type !== 'step-up' || !payload.jti || !payload.sub
+    || !STEP_UP_METHODS.includes(payload.method)
+    || !(payload.org === null || (typeof payload.org === 'string' && payload.org !== ''))
+  ) {
     throw new Error('INVALID_STEP_UP_TOKEN');
   }
   return payload;
@@ -210,8 +222,8 @@ tagRouteGate(requireStepUp, { kind: 'stepUp' });
 
 async function _requireStepUp(options: RequireStepUpOptions, req: Request, res: Response, next: NextFunction): Promise<void> {
   // Verified internal service principals are EXEMPT: step-up is a re-verify-the-
-  // HUMAN gate (they replay a password-reverify token), which a service token
-  // structurally cannot produce. Services already bypass `requirePermission` on
+  // HUMAN gate (a person replays a token earned by a factor), which a service
+  // token structurally cannot produce. Services already bypass `requirePermission` on
   // the same trust basis (a signed service JWT), and internal callers of a
   // step-up-gated route — e.g. the billing→quota entitlement sync — would
   // otherwise be hard-blocked.
@@ -235,7 +247,8 @@ async function _requireStepUp(options: RequireStepUpOptions, req: Request, res: 
     return;
   }
 
-  const callerSub = (req as Request & { user?: { sub?: string } }).user?.sub;
+  const caller = (req as Request & { user?: { sub?: string; organizationId?: string } }).user;
+  const callerSub = caller?.sub;
   if (!callerSub) {
     sendError(res, HttpStatus.UNAUTHORIZED, 'Authentication required', ErrorCode.UNAUTHORIZED);
     return;
@@ -262,6 +275,16 @@ async function _requireStepUp(options: RequireStepUpOptions, req: Request, res: 
   if (payload.sub !== callerSub) {
     // Someone else's step-up token replayed on this session — never a UI bug.
     recordAuthzDenial(req, 'step-up (STEP_UP_MISMATCH)');
+    sendError(res, HttpStatus.UNAUTHORIZED, 'Step-up token does not match session', ErrorCode.STEP_UP_MISMATCH);
+    return;
+  }
+
+  // Org binding: the token was earned under the org the session was in then
+  // (whose approved-authenticator list decided which passkeys could earn it).
+  // After an org switch it is not spent here. Checked before the consume, so
+  // switching back still lets the person use it.
+  if (payload.org !== (caller?.organizationId || null)) {
+    recordAuthzDenial(req, 'step-up (STEP_UP_MISMATCH: org)');
     sendError(res, HttpStatus.UNAUTHORIZED, 'Step-up token does not match session', ErrorCode.STEP_UP_MISMATCH);
     return;
   }

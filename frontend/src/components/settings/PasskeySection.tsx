@@ -21,7 +21,9 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { invalidate } from '@/lib/api-cache';
-import { beginPasskeyRegistration, browserSupportsWebAuthn, finishPasskeyRegistration, type PendingPasskeyRegistration } from '@/lib/passkeys';
+import {
+  beginPasskeyRegistration, browserSupportsWebAuthn, finishPasskeyRegistration, isPasskeyChallengeExpired, type PendingPasskeyRegistration,
+} from '@/lib/passkeys';
 import { formatError } from '@/lib/constants';
 import { webauthnErrorMessage } from '@/lib/webauthn';
 import type { Passkey } from '@/types';
@@ -135,6 +137,12 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
     onError: (err) => {
       // The panel was navigated away from mid-prompt and aborted it: nothing to tell anyone.
       if (abortedOnLeave.current) return;
+      // The challenge (and the step-up token it spent) is past use: start over.
+      if (isPasskeyChallengeExpired(err)) {
+        setReadyAdd(null);
+        toast.error(formatError(err, 'This confirmation expired. Press “Add passkey” to start again.'));
+        return;
+      }
       // Here a NotAllowedError is not a silent cancel: it is also what a browser
       // answers when it would not start the ceremony at all, so say so and
       // leave the button to try again.

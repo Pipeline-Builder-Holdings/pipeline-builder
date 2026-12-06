@@ -115,6 +115,21 @@ describe('StepUpModal — the passkey path', () => {
     expect(screen.getByRole('button', { name: /use a passkey/i })).toBeEnabled();
   });
 
+  it('puts focus back on the passkey button when the attempt ends with the dialog still open', async () => {
+    let reject!: (e: unknown) => void;
+    stepUpWithPasskey.mockImplementation(() => new Promise((_, rej) => { reject = rej; }));
+    await renderModal(factors({ passkeyCount: 1 }));
+    const button = screen.getByRole('button', { name: /use a passkey/i });
+    button.focus();
+    await act(async () => { fireEvent.click(button); });
+    // A focused control that becomes disabled loses focus to the body (Chrome).
+    expect(button).toBeDisabled();
+    button.blur();
+    await act(async () => { reject(Object.assign(new Error('The operation was not allowed'), { name: 'NotAllowedError' })); });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toHaveFocus();
+  });
+
   it('shows a real failure', async () => {
     stepUpWithPasskey.mockRejectedValue(new Error('Server said no'));
     await renderModal(factors({ passkeyCount: 1 }));
@@ -128,6 +143,46 @@ describe('StepUpModal — the passkey path', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^confirm$/i })); });
     await waitFor(() => expect(onConfirmed).toHaveBeenCalledWith('pw-token'));
     expect(stepUpWithPasskey).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The org's approved-authenticator list may accept none of the account's
+ * passkeys: the server refuses the passkey step-up with 403
+ * WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED. The dialog says so once, stops offering
+ * the passkey, and moves on to the next factor — or says there is none.
+ */
+describe('StepUpModal — passkeys the organization does not allow', () => {
+  const refusal = () => Object.assign(
+    new Error('Your organization does not allow this kind of passkey.'),
+    { code: 'WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED', statusCode: 403 },
+  );
+
+  it('drops the passkey and moves focus to the authenticator app', async () => {
+    stepUpWithPasskey.mockRejectedValue(refusal());
+    await renderModal(factors({ passkeyCount: 1, hasTotp: true }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    expect(await screen.findByText('Your organization does not allow this kind of passkey.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /use a passkey/i })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Authentication code')).toHaveFocus();
+    expect(screen.getAllByText('Your organization does not allow this kind of passkey.')).toHaveLength(1);
+  });
+
+  it('falls back to the password where the route accepts it', async () => {
+    stepUpWithPasskey.mockRejectedValue(refusal());
+    await renderModal(factors({ passkeyCount: 2, hasPassword: true }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /use a passkey/i })).not.toBeInTheDocument());
+    expect(screen.getByPlaceholderText('Password')).toHaveFocus();
+  });
+
+  it('says clearly when nothing else can confirm, instead of offering the passkey again', async () => {
+    stepUpWithPasskey.mockRejectedValue(refusal());
+    await renderModal(factors({ passkeyCount: 1 }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /use a passkey/i })).not.toBeInTheDocument());
+    expect(screen.getByText(/none of your passkeys is accepted/i)).toBeInTheDocument();
+    expect(stepUpWithPasskey).toHaveBeenCalledTimes(1);
   });
 });
 

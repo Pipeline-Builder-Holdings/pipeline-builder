@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bcd8c001ca85c83fd547fb048a41b601a9e11da8c69e5891af5f84686e047901
+// SOURCE-SHA256: f5520dabea1e23280ff1379d09629f2fe1f7defa4da03d97d8550c7c9747a66c
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -725,7 +725,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "STEP_UP_MISMATCH",
               "401",
-              "The step-up token was issued to a different user than the session's"
+              "The step-up token was issued to a different user, or in a different org, than the session's"
             ],
             [
               "STEP_UP_REPLAY",

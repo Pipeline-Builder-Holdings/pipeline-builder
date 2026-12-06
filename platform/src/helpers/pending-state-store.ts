@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Cross-pod pending-state store for the short-lived CSRF `state` (+ bound
- * metadata) that the OAuth and per-org SSO login flows mint on initiate and
- * consume-once on callback.
+ * Cross-pod pending-state store: short-lived, consume-once records that one
+ * request mints and a later one redeems — the OAuth / SSO / step-up re-auth
+ * CSRF `state`, passkey (WebAuthn) ceremonies, device-authorization state, MFA
+ * challenges, and the SAML replay guards.
  *
  * WHY SHARED: under multiple replicas the initiate (which mints the state) and
  * the callback (which consumes it) routinely land on DIFFERENT pods, so a
@@ -59,10 +60,15 @@ function failClosed(): boolean {
 }
 
 /** ioredis exposes an atomic GETDEL (Redis 6.2+); use it for true consume-once
- *  when present, else fall back to GET+DEL (a negligible, TTL-bounded race). */
+ *  when present. A client without it does GET then DEL, and only the caller
+ *  whose DEL actually removed the key gets the value — still exactly once. */
 interface MaybeGetDel {
   getdel?(key: string): Promise<string | null>;
 }
+
+/** Share of a full `evict` store dropped at once (oldest first), so a burst
+ *  does not evict on every single insert. */
+const EVICT_FRACTION = 0.1;
 
 /** INCR, starting the key's lifetime on its first increment. */
 const INCREMENT_SCRIPT = "local n = redis.call('INCR', KEYS[1]) if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end return n";
@@ -173,7 +179,7 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
 
   function evictOldestIfFull(): void {
     if (mem.size < maxEntries) return;
-    const toEvict = Math.max(1, Math.floor(maxEntries * 0.1));
+    const toEvict = Math.max(1, Math.floor(maxEntries * EVICT_FRACTION));
     const it = mem.keys();
     for (let i = 0; i < toEvict; i++) {
       const oldestKey = it.next().value;
@@ -251,7 +257,9 @@ export function createPendingStateStore<T>(opts: PendingStateStoreOptions): Pend
             raw = await gd.getdel(k);
           } else {
             raw = await redis.get(k);
-            await redis.del(k); // consume-once
+            // consume-once: two racing GETs can both read the value, but only
+            // one DEL removes it — the other caller gets nothing.
+            if ((await redis.del(k)) === 0) raw = null;
           }
           if (raw != null) return JSON.parse(raw) as T;
           // Redis miss: fall through to check the local-map fallback, covering a

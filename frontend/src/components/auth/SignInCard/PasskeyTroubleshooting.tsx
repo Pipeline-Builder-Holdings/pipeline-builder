@@ -19,16 +19,21 @@ export function PasskeyTroubleshooting() {
   const panelId = useId();
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<HelpSection | null>(null);
+  // The help chunk did not load (or no longer has the section): say so rather
+  // than show "Loading…" for good.
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
-    if (!open || section) return;
+    if (!open || section || unavailable) return;
     let current = true;
-    void import('@/lib/help/generated/authentication').then(({ authenticationTopic }) => {
+    import('@/lib/help/generated/authentication').then(({ authenticationTopic }) => {
       const found = authenticationTopic.sections.find((s) => s.id === SECTION_ID);
-      if (current && found) setSection(found);
-    });
+      if (!current) return;
+      if (found) setSection(found);
+      else setUnavailable(true);
+    }, () => { if (current) setUnavailable(true); });
     return () => { current = false; };
-  }, [open, section]);
+  }, [open, section, unavailable]);
 
   return (
     <div className="mb-3 -mt-1">
@@ -42,7 +47,9 @@ export function PasskeyTroubleshooting() {
         Passkey troubleshooting
       </button>
       <div id={panelId} hidden={!open} className="mt-2 rounded-md border border-[var(--pb-border)] p-3">
-        {open && (section ? <HelpSectionCard title={section.title} blocks={section.blocks} /> : <p className="text-xs text-fg-muted">Loading…</p>)}
+        {open && (section
+          ? <HelpSectionCard title={section.title} blocks={section.blocks} />
+          : <p className="text-xs text-fg-muted">{unavailable ? 'Couldn’t load the troubleshooting guide. Reload the page to try again.' : 'Loading…'}</p>)}
       </div>
     </div>
   );

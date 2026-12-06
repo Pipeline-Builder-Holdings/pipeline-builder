@@ -118,7 +118,7 @@ describe('stepUpVerify — durable password lockout', () => {
     // A mintable token, so a route that skipped the lockout would answer 200 here.
     mockIssueStepUpToken.mockReturnValue({ token: 't', expiresAt: 1 });
     const res = mockRes();
-    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'right' }, user: { sub: 'u1' } }, res);
+    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'right' }, user: { sub: 'u1', organizationId: 'org-1' } }, res);
     expect(res.status).toHaveBeenCalledWith(429);
     expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '60');
     expect(user.comparePassword).not.toHaveBeenCalled();
@@ -129,7 +129,7 @@ describe('stepUpVerify — durable password lockout', () => {
     const user = { comparePassword: jest.fn<AnyFn>().mockResolvedValue(false), email: 'a@b' };
     mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue(user) });
     const res = mockRes();
-    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'wrong' }, user: { sub: 'u1' } }, res);
+    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'wrong' }, user: { sub: 'u1', organizationId: 'org-1' } }, res);
     expect(mockRecordFailure).toHaveBeenCalledWith('u1', 'r1');
     expect(res.status).toHaveBeenCalledWith(401);
   });
@@ -139,7 +139,7 @@ describe('stepUpVerify — durable password lockout', () => {
     mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue(user) });
     mockIssueStepUpToken.mockReturnValue({ token: 't', expiresAt: 1 });
     const res = mockRes();
-    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'right' }, user: { sub: 'u1' } }, res);
+    await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)({ body: { password: 'right' }, user: { sub: 'u1', organizationId: 'org-1' } }, res);
     expect(mockComplete).toHaveBeenCalledWith({ userId: 'u1', reservationId: 'r1' });
     expect(res.status).toHaveBeenCalledWith(200);
   });
@@ -201,11 +201,11 @@ describe('stepUpVerify', () => {
     mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue(user) });
     mockIssueStepUpToken.mockReturnValue({ token: 'jwt.token.here', expiresAt: 1700000000 });
 
-    const req: any = { body: { password: 'right' }, user: { sub: 'u1' } };
+    const req: any = { body: { password: 'right' }, user: { sub: 'u1', organizationId: 'org-1' } };
     const res = mockRes();
     await (stepUpVerify as unknown as (req: any, res: any) => Promise<void>)(req, res);
 
-    expect(mockIssueStepUpToken).toHaveBeenCalledWith('u1', 'password');
+    expect(mockIssueStepUpToken).toHaveBeenCalledWith('u1', 'org-1', 'password');
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ ok: true, stepUpToken: 'jwt.token.here', expiresAt: 1700000000, method: 'password' }),

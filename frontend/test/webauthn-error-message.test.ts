@@ -49,3 +49,19 @@ describe('security keys without a PIN', () => {
     expect(SECURITY_KEY_PIN_MESSAGE).toBe('This security key needs a PIN set up to sign in.');
   });
 });
+
+describe('errors whose meaning depends on the ceremony', () => {
+  const named = (name: string) => Object.assign(new Error('x'), { name });
+
+  it('an InvalidStateError on a sign-in or step-up is a request still open, not an already-registered passkey', () => {
+    expect(webauthnErrorMessage(named('InvalidStateError'), 'fallback', 'register')).toBe('This passkey is already registered');
+    const message = webauthnErrorMessage(named('InvalidStateError'), 'fallback', 'authenticate');
+    expect(message).not.toMatch(/already registered/);
+    expect(message).toMatch(/try again/i);
+  });
+
+  it('a NotSupportedError on a sign-in does not talk about creating a passkey', () => {
+    expect(webauthnErrorMessage(named('NotSupportedError'), 'fallback', 'register')).toMatch(/create/);
+    expect(webauthnErrorMessage(named('NotSupportedError'), 'fallback', 'authenticate')).not.toMatch(/create/);
+  });
+});

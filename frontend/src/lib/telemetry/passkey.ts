@@ -19,7 +19,6 @@
  */
 
 import { sendPasskeyOutcomes } from '../api/domains/passkey-telemetry';
-import { API_URL } from '../api/util';
 
 /** Which ceremony: the sign-in page's autofill (conditional UI) or button, a step-up, an enrolment. */
 export type PasskeyMode = 'autofill' | 'button' | 'stepup' | 'register';
@@ -41,9 +40,6 @@ export type PasskeyOutcome =
   | 'error';
 
 export type BrowserFamily = 'safari' | 'chrome' | 'firefox' | 'other';
-
-/** Where the samples go (same origin; nginx proxies `/api/observability` to ops-center) — sent by `sendPasskeyOutcomes` (lib/api/domains/passkey-telemetry.ts). */
-export const PASSKEY_TELEMETRY_PATH = `${API_URL}/api/observability/client-vitals/passkey`;
 
 /** Samples per request — the server's cap. */
 const MAX_BATCH = 20;

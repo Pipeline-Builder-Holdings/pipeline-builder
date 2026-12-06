@@ -50,6 +50,7 @@ jest.mock('@/lib/passkeys', () => ({
   browserSupportsWebAuthn: () => true,
   browserSupportsWebAuthnAutofill: async () => false,
   cancelPasskeyCeremony: jest.fn<AnyFn>(),
+  cancelPasskeyAutofill: jest.fn<AnyFn>(),
   prefetchPasskeySignIn: async () => undefined,
   passkeyOutcomeOf: () => undefined,
 }));
@@ -209,6 +210,16 @@ describe('starting the flow', () => {
     expect(await screen.findByText(/could not load the identity provider configuration/i)).toBeInTheDocument();
     expect(window.location.hash).toBe('');
     expect(ssoButton()).toBeInTheDocument();
+  });
+
+  it('leaves the passkey request alone — the redirect ends it, and a failed start keeps passkeys on offer', async () => {
+    const { cancelPasskeyCeremony } = jest.requireMock<{ cancelPasskeyCeremony: jest.Mock<AnyFn> }>('@/lib/passkeys');
+    mockApi.discoverSso.mockResolvedValue({ data: { sso: true, required: true } });
+    mockApi.startSsoByEmail.mockRejectedValue(new Error('Could not load the identity provider configuration'));
+    await enterIdentifier('ada@corp.example');
+    await act(async () => { fireEvent.click(ssoButton()!); });
+    expect(await screen.findByText(/could not load the identity provider configuration/i)).toBeInTheDocument();
+    expect(cancelPasskeyCeremony).not.toHaveBeenCalled();
   });
 });
 

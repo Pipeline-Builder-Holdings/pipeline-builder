@@ -119,6 +119,18 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   },
 }));
 
+// The org authenticator (AAGUID) allowlist, read through the lineage walk:
+// `lineage[orgId]` is that org's own list (no parents here). A throw stands in
+// for an unreadable policy.
+let lineage: Record<string, string[] | Error> = {};
+jest.unstable_mockModule('../src/helpers/org-policy-lineage.js', () => ({
+  readOrgPolicyLineage: async (orgId: string) => {
+    const list = lineage[orgId];
+    if (list instanceof Error) throw list;
+    return list ? [{ _id: orgId, allowedAuthenticatorAaguids: list }] : [{ _id: orgId }];
+  },
+}));
+
 const { _resetAllPendingStoresForTests } = await import('../src/helpers/pending-state-store.js');
 const svc = await import('../src/services/webauthn-service.js');
 const E = await import('../src/services/webauthn-errors.js');
@@ -164,6 +176,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   _resetAllPendingStoresForTests();
   creds = [];
+  lineage = {};
   users = {
     [ownerId]: { email: 'owner@example.com', username: 'owner', oauth: {} },
     [OTHER.toString()]: { email: 'other@example.com', username: 'other', oauth: {} },
@@ -270,6 +283,112 @@ describe('step-up assertion', () => {
     const { ceremonyId } = await svc.stepUpOptions(ownerId);
     await expect(svc.verifyStepUp(ownerId, ceremonyId, assertionResponse('nope')))
       .rejects.toThrow(E.WEBAUTHN_VERIFICATION_FAILED);
+  });
+
+  it('refuses a malformed assertion (no authenticator response) as a failed verification, not a TypeError', async () => {
+    const c = addCred();
+    users[ownerId].webauthnUserId = 'handle-abc';
+    const { ceremonyId } = await svc.loginOptions('autofill');
+    const malformed = { id: c.credentialId, rawId: c.credentialId, type: 'public-key' } as never;
+    await expect(svc.verifyLogin(ceremonyId, malformed)).rejects.toThrow(E.WEBAUTHN_VERIFICATION_FAILED);
+  });
+
+  it('refuses a passkey REMOVED while its assertion was in flight as a failed verification, not a clone', async () => {
+    const c = addCred({ counter: 4 });
+    mockVerifyAuthentication.mockImplementation(async () => {
+      creds = [];
+      return authInfo(5);
+    });
+    const { ceremonyId } = await svc.stepUpOptions(ownerId);
+    await expect(svc.verifyStepUp(ownerId, ceremonyId, assertionResponse(c.credentialId)))
+      .rejects.toThrow(E.WEBAUTHN_VERIFICATION_FAILED);
+  });
+});
+
+/**
+ * A passkey whose MODEL the active org does not allowlist counts as `aal: 1`
+ * there at sign-in (helpers/authenticator-policy.ts) — so it must not earn the
+ * STRONG step-up token (`method: 'webauthn'`, `amr: mfa`) in that org either,
+ * or the org's own restriction is one dialog away from irrelevant on exactly
+ * the routes it guards hardest (impersonation, KMS, IdP settings).
+ */
+describe('step-up under an org authenticator allowlist', () => {
+  const ORG = new Types.ObjectId().toString();
+  const YUBIKEY = 'cb69481e-8ff7-4039-93ec-0a2729a154a8';
+  const OTHER_MODEL = 'ee882879-721c-4913-9775-3dfcce97072a';
+
+  it('offers only the passkeys the org accepts', async () => {
+    lineage[ORG] = [YUBIKEY];
+    addCred({ credentialId: 'approved', aaguid: YUBIKEY });
+    addCred({ credentialId: 'unapproved', aaguid: OTHER_MODEL });
+    const { options } = await svc.stepUpOptions(ownerId, ORG);
+    expect((options as unknown as { allowCredentials: Array<{ id: string }> }).allowCredentials.map((c) => c.id)).toEqual(['approved']);
+  });
+
+  it('refuses to start when none of the account\'s passkeys is accepted there', async () => {
+    lineage[ORG] = [YUBIKEY];
+    addCred({ aaguid: OTHER_MODEL });
+    await expect(svc.stepUpOptions(ownerId, ORG)).rejects.toThrow(E.WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
+  });
+
+  it('refuses an assertion from a passkey the org does not accept, leaving its counter untouched', async () => {
+    lineage[ORG] = [YUBIKEY];
+    addCred({ credentialId: 'approved', aaguid: YUBIKEY });
+    const unapproved = addCred({ credentialId: 'unapproved', aaguid: OTHER_MODEL, counter: 3 });
+    mockVerifyAuthentication.mockResolvedValue(authInfo(4));
+    const { ceremonyId } = await svc.stepUpOptions(ownerId, ORG);
+    // The browser was offered only `approved`, but nothing stops a client
+    // answering with another credential of the same account.
+    await expect(svc.verifyStepUp(ownerId, ceremonyId, assertionResponse(unapproved.credentialId), ORG))
+      .rejects.toThrow(E.WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
+    expect(mockVerifyAuthentication).not.toHaveBeenCalled();
+    expect(unapproved.counter).toBe(3);
+  });
+
+  it('accepts an allowlisted passkey, and any passkey in an org with no list', async () => {
+    lineage[ORG] = [YUBIKEY];
+    const approved = addCred({ credentialId: 'approved', aaguid: YUBIKEY });
+    const first = await svc.stepUpOptions(ownerId, ORG);
+    await expect(svc.verifyStepUp(ownerId, first.ceremonyId, assertionResponse(approved.credentialId), ORG))
+      .resolves.toMatchObject({ userId: ownerId });
+
+    const open = new Types.ObjectId().toString();
+    const other = addCred({ credentialId: 'other', aaguid: OTHER_MODEL });
+    mockVerifyAuthentication.mockResolvedValue(authInfo(0));
+    const second = await svc.stepUpOptions(ownerId, open);
+    await expect(svc.verifyStepUp(ownerId, second.ceremonyId, assertionResponse(other.credentialId), open))
+      .resolves.toMatchObject({ userId: ownerId });
+  });
+
+  it('fails closed when the policy cannot be read', async () => {
+    lineage[ORG] = new Error('mongo down');
+    addCred({ aaguid: YUBIKEY });
+    await expect(svc.stepUpOptions(ownerId, ORG)).rejects.toThrow('mongo down');
+  });
+});
+
+/**
+ * Once the credential is resolved the service knows whose it is; a refusal from
+ * there on carries that owner, so the sign-in audit (where the caller is
+ * anonymous) can name the account — above all for a suspected clone.
+ */
+describe('refusals name the credential\'s owner once it is known', () => {
+  it('a counter regression on sign-in carries the owner', async () => {
+    const c = addCred({ counter: 9 });
+    users[ownerId].webauthnUserId = 'handle-abc';
+    mockVerifyAuthentication.mockResolvedValue(authInfo(2));
+    const { ceremonyId } = await svc.loginOptions('autofill');
+    const err = await svc.verifyLogin(ceremonyId, assertionResponse(c.credentialId, 'handle-abc')).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe(E.WEBAUTHN_COUNTER_REGRESSION);
+    expect(E.assertionOwner(err)).toBe(ownerId);
+  });
+
+  it('an unknown credential carries no owner', async () => {
+    const { ceremonyId } = await svc.loginOptions('autofill');
+    const err = await svc.verifyLogin(ceremonyId, assertionResponse('nope', 'h')).catch((e: unknown) => e);
+    expect((err as Error).message).toBe(E.WEBAUTHN_VERIFICATION_FAILED);
+    expect(E.assertionOwner(err)).toBeUndefined();
   });
 });
 

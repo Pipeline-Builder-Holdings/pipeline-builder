@@ -221,7 +221,7 @@ The four `TOKEN_*` codes are the only 401s a client answers with a token refresh
 | `REAUTH_REQUIRED` | 401 | The session is MFA-grade, but its sign-in is older than the route allows. The person must sign in again, not merely refresh |
 | `STEP_UP_REQUIRED` | 401 | A step-up-gated route was called without an `X-Step-Up-Token` |
 | `STEP_UP_INVALID` | 401 | The step-up token failed verification (forged, expired or the wrong shape) |
-| `STEP_UP_MISMATCH` | 401 | The step-up token was issued to a different user than the session's |
+| `STEP_UP_MISMATCH` | 401 | The step-up token was issued to a different user, or in a different org, than the session's |
 | `STEP_UP_REPLAY` | 401 | The step-up token was already used; each one is single-use |
 | `STEP_UP_METHOD_REQUIRED` | 401 | The step-up was earned with a factor this route doesn't accept. `details.methods` lists the ones it does |
 | `STEP_UP_NOT_AVAILABLE` | 403 | An organization service account reached a step-up-gated route. There's no person behind it to re-verify, so it can never pass |

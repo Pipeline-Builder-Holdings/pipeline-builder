@@ -490,7 +490,7 @@ export async function issueImpersonationToken(
  * re-auth callback (POST /api/auth/step-up/reauth/callback) once the caller
  * re-verifies, and replayed as `X-Step-Up-Token` on routes behind api-core's
  * `requireStepUp`, which verifies the `type: 'step-up'` + `jti` claims, binds
- * `sub` to the caller and consumes the `jti` once.
+ * `sub` and `org` to the caller's session and consumes the `jti` once.
  *
  * `method` is api-core's `StepUpMethod`: the account password, a passkey
  * assertion with user verification, an authenticator-app code (or recovery
@@ -505,6 +505,9 @@ export async function issueImpersonationToken(
  */
 export async function issueStepUpToken(
   userId: string,
+  /** The session's active org when the step-up was earned; bound into the
+   *  token so `requireStepUp` refuses it after an org switch. */
+  orgId: string | undefined,
   method: StepUpMethod,
   ttlSeconds = 60,
 ): Promise<{ token: string; expiresAt: number }> {
@@ -512,6 +515,7 @@ export async function issueStepUpToken(
   const payload = {
     type: 'step-up' as const,
     sub: userId,
+    org: orgId || null,
     amr: (STRONG_STEP_UP_METHODS.includes(method) ? ['stepup', 'mfa'] : ['stepup']) as AuthMethod[],
     // How the step-up was earned — recorded for audit, and read by
     // `requireStepUp({ methods })` on the routes that admit only some methods.

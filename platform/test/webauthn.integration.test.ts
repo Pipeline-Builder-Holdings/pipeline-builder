@@ -326,6 +326,23 @@ suite('WebAuthn ceremonies (real Mongo, software authenticator)', () => {
       expect((await policy.resolveEffectiveAuthenticatorPolicy(team)).allowed).toEqual([]);
       expect((await policy.applyAuthenticatorPolicy(session, team)).aal).toBe(1);
     });
+
+    it('refuses passkey STEP-UP with a model the active org does not accept (it would mint a strong token)', async () => {
+      const { auth } = await registerPasskey(OTHER_MODEL);
+      const strict = await org('Strict', { allowedAuthenticatorAaguids: [YUBIKEY] });
+      const open = await org('Open');
+
+      await expect(svc.stepUpOptions(userId, strict)).rejects.toThrow(errors.WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
+      // Options minted elsewhere (or before the list): the assertion itself is refused there.
+      const elsewhere = await svc.stepUpOptions(userId, open);
+      await expect(svc.verifyStepUp(userId, elsewhere.ceremonyId, auth.assert(elsewhere.options), strict))
+        .rejects.toThrow(errors.WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED);
+      expect(await storedCounter(auth)).toBe(0);
+
+      // In an org with no list it is an ordinary strong step-up.
+      const ok = await svc.stepUpOptions(userId, open);
+      await expect(svc.verifyStepUp(userId, ok.ceremonyId, auth.assert(ok.options), open)).resolves.toMatchObject({ userId });
+    });
   });
 
   describe('removal', () => {
@@ -335,6 +352,14 @@ suite('WebAuthn ceremonies (real Mongo, software authenticator)', () => {
       expect(await m.WebAuthnCredential.countDocuments({})).toBe(0);
       // And it no longer signs in.
       await expect(signIn(auth)).rejects.toThrow(errors.WEBAUTHN_VERIFICATION_FAILED);
+    });
+
+    // A malformed id is just an id the caller does not own — not a Mongoose
+    // CastError answered 400 INVALID_ID with the input echoed back.
+    it.each(['not-an-object-id', '../../etc'])('answers a malformed id (%s) WEBAUTHN_CREDENTIAL_NOT_FOUND on rename and remove', async (bad) => {
+      await registerPasskey();
+      await expect(svc.renameCredential(userId, bad, 'x')).rejects.toThrow(errors.WEBAUTHN_CREDENTIAL_NOT_FOUND);
+      await expect(svc.removeCredential(userId, bad)).rejects.toThrow(errors.WEBAUTHN_CREDENTIAL_NOT_FOUND);
     });
   });
 });

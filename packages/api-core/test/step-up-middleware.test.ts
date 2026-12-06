@@ -38,7 +38,7 @@ afterAll(() => uninstallTestJwks());
 let jtiSeq = 0;
 /** Sign a step-up token with a unique jti (so single-use tests don't collide). */
 function signStepUp(overrides: Record<string, unknown> = {}, key: TestSigningKey = signingKey): string {
-  return signTestUserToken({ type: 'step-up', sub: 'user-1', method: 'totp', jti: `jti-${jtiSeq++}`, ...overrides }, { key, expiresIn: 60 });
+  return signTestUserToken({ type: 'step-up', sub: 'user-1', org: null, method: 'totp', jti: `jti-${jtiSeq++}`, ...overrides }, { key, expiresIn: 60 });
 }
 
 function mockReq(overrides: Partial<Request> = {}): Request {
@@ -75,6 +75,11 @@ describe('verifyStepUpToken', () => {
   it('rejects a step-up token without a method (platform always sets one)', async () => {
     const noMethod = await signTestUserToken({ type: 'step-up', sub: 'abc', jti: 'j-nomethod' }, { key: signingKey, expiresIn: 60 });
     await expect(verifyStepUpToken(noMethod)).rejects.toThrow('INVALID_STEP_UP_TOKEN');
+  });
+
+  it('rejects a step-up token without an org claim (platform always sets one, null for no org)', async () => {
+    const noOrg = await signTestUserToken({ type: 'step-up', sub: 'abc', method: 'totp', jti: 'j-noorg' }, { key: signingKey, expiresIn: 60 });
+    await expect(verifyStepUpToken(noOrg)).rejects.toThrow('INVALID_STEP_UP_TOKEN');
   });
 
   it('rejects a bad signature', async () => {
@@ -162,6 +167,29 @@ describe('requireStepUp middleware', () => {
     const token = await signStepUp({ sub: 'someone-else' });
     await requireStepUp(mockReq({ user: okUser as never, headers: { 'x-step-up-token': token } }), res, next);
     expect(res._status).toBe(401);
+    expect(res._json.code).toBe('STEP_UP_MISMATCH');
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('401 STEP_UP_MISMATCH when the token was earned in another org, and the token is not burned', async () => {
+    const token = await signStepUp({ sub: 'user-1', org: 'org-a' });
+    const res = mockRes();
+    const next = jest.fn<AnyFn>();
+    await requireStepUp(mockReq({ user: { sub: 'user-1', organizationId: 'org-b' } as never, headers: { 'x-step-up-token': token } }), res, next);
+    expect(res._status).toBe(401);
+    expect(res._json.code).toBe('STEP_UP_MISMATCH');
+    expect(next).not.toHaveBeenCalled();
+
+    const back = jest.fn<AnyFn>();
+    await requireStepUp(mockReq({ user: { sub: 'user-1', organizationId: 'org-a' } as never, headers: { 'x-step-up-token': token } }), mockRes(), back);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it('401 STEP_UP_MISMATCH when a no-org token is presented in an org session', async () => {
+    const res = mockRes();
+    const next = jest.fn<AnyFn>();
+    const token = await signStepUp({ sub: 'user-1', org: null });
+    await requireStepUp(mockReq({ user: { sub: 'user-1', organizationId: 'org-b' } as never, headers: { 'x-step-up-token': token } }), res, next);
     expect(res._json.code).toBe('STEP_UP_MISMATCH');
     expect(next).not.toHaveBeenCalled();
   });

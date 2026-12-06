@@ -84,6 +84,23 @@ export function assertWebAuthnConfig(cfg: WebAuthnRpConfig): void {
 }
 
 /**
+ * `value` as the browser reports an origin — scheme + host + port, lowercase,
+ * no path, no trailing slash — since verification compares it as an exact
+ * string. Left as written when it does not parse, for
+ * {@link assertWebAuthnConfig} to refuse by name.
+ */
+function bareOrigin(value: string): string {
+  try {
+    const { origin } = new URL(value);
+    // An opaque origin (`foo:bar`) serializes as "null"; keep what was written
+    // so the boot refusal names it.
+    return origin === 'null' ? value : origin;
+  } catch {
+    return value;
+  }
+}
+
+/**
  * Derive the RP configuration from the frontend URL, honoring the optional
  * `WEBAUTHN_*` overrides. Split out of `config/index.ts` so the derivation is
  * unit-testable without re-importing the whole config module per case.
@@ -92,7 +109,8 @@ export function assertWebAuthnConfig(cfg: WebAuthnRpConfig): void {
  * domain): a narrower RP ID can always be widened later by re-enrolling, while a
  * too-wide one hands every subdomain the ability to assert the credential.
  * Origins keep the port — `https://localhost:8443` and `https://localhost` are
- * different origins to the browser even though they share an RP ID.
+ * different origins to the browser even though they share an RP ID — and are
+ * normalized to the browser's form ({@link bareOrigin}).
  */
 export function resolveWebAuthnConfig(env: NodeJS.ProcessEnv, frontendUrl: string): WebAuthnRpConfig {
   let host = '';
@@ -105,10 +123,12 @@ export function resolveWebAuthnConfig(env: NodeJS.ProcessEnv, frontendUrl: strin
     // Leave both unset-ish; assertWebAuthnConfig turns it into a boot failure
     // naming PLATFORM_FRONTEND_URL rather than a cryptic URL parse error.
   }
-  const rpID = (env.WEBAUTHN_RP_ID || host).trim();
+  // Lowercase like the origin hosts (URL parsing lowercases those), or a
+  // mixed-case override could never sit "under" them.
+  const rpID = (env.WEBAUTHN_RP_ID || host).trim().toLowerCase();
   const origins = (env.WEBAUTHN_ORIGINS || defaultOrigin)
     .split(',')
-    .map((o) => o.trim())
+    .map((o) => bareOrigin(o.trim()))
     .filter(Boolean);
   return {
     rpID,
@@ -139,9 +159,7 @@ export function webauthnOriginWarnings(cfg: WebAuthnRpConfig, frontendUrl: strin
   } catch {
     return [];
   }
-  const accepted = new Set(cfg.origins.map((o) => {
-    try { return new URL(o).origin; } catch { return o; }
-  }));
+  const accepted = new Set(cfg.origins.map(bareOrigin));
   if (accepted.has(appOrigin)) return [];
   return [
     `WebAuthn origins (${cfg.origins.join(', ')}) do not include ${appOrigin}, the origin of `
