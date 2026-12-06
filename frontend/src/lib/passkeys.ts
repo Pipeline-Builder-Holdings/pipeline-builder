@@ -26,15 +26,52 @@ export {
 } from '@simplewebauthn/browser';
 
 /**
- * Cancel whatever ceremony is in flight.
+ * The WebAuthn request this page has outstanding, if any, and a counter that
+ * moves every time a ceremony is started or cancelled. Only one request may be
+ * outstanding per page, so a sign-in that finds the counter moved while it was
+ * fetching its challenge has been superseded and stands down.
+ */
+let inFlight: Promise<unknown> | null = null;
+let generation = 0;
+
+/** Upper bound on waiting for an aborted request to unwind. */
+const SETTLE_CAP_MS = 2_000;
+
+function abortError(): Error {
+  return Object.assign(new Error('The passkey request was replaced by another one'), { name: 'AbortError' });
+}
+
+/** Resolve once `p` has settled (either way), or after `SETTLE_CAP_MS`. */
+function settled(p: Promise<unknown> | null): Promise<void> {
+  if (!p) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, SETTLE_CAP_MS);
+    void p.then(() => undefined, () => undefined).then(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
+/** Hand `p` to the browser as THE outstanding request, cleared once it settles. */
+function track<T>(p: Promise<T>): Promise<T> {
+  inFlight = p;
+  const clear = () => { if (inFlight === p) inFlight = null; };
+  void p.then(clear, clear);
+  return p;
+}
+
+/**
+ * Cancel whatever ceremony is in flight, resolving once it has actually ended.
  *
  * Only one WebAuthn request can be outstanding per page, so the autofill
  * request the sign-in page starts on mount has to be torn down before anything
  * else — submitting a password, or clicking the explicit passkey button — can
- * start its own.
+ * start its own. The abort lands asynchronously, and Safari leaves a new modal
+ * request started on top of a still-unwinding conditional one waiting with no
+ * sheet, so callers that start a request next must await this.
  */
-export function cancelPasskeyCeremony(): void {
+export function cancelPasskeyCeremony(): Promise<void> {
+  generation += 1;
   WebAuthnAbortService.cancelCeremony();
+  return settled(inFlight);
 }
 
 /** A registration challenge, fetched and waiting for the browser ceremony. */
@@ -98,14 +135,30 @@ export async function stepUpWithPasskey(): Promise<string> {
  * tokens); the caller refreshes the profile and navigates.
  */
 export async function signInWithPasskey(opts: { autofill?: boolean } = {}): Promise<void> {
-  const optionsRes = await api.getPasskeyLoginOptions();
+  const autofill = opts.autofill === true;
+  let optionsRes: Awaited<ReturnType<typeof api.getPasskeyLoginOptions>>;
+  let mine: number;
+  if (autofill) {
+    // Waits silently in the dropdown; anything started meanwhile replaces it.
+    mine = ++generation;
+    optionsRes = await api.getPasskeyLoginOptions();
+  } else {
+    // The button replaces any waiting autofill request: abort it and fetch this
+    // challenge together, then start only once that request has ended — so the
+    // tap is one round trip from the browser's sheet, and the two never overlap.
+    [optionsRes] = await Promise.all([api.getPasskeyLoginOptions(), cancelPasskeyCeremony()]);
+    mine = ++generation;
+  }
   const pending = optionsRes.data;
   if (!pending) throw new Error(optionsRes.message || 'Passkey sign-in is unavailable');
+  // Superseded while fetching (the button was pressed, or the page cancelled):
+  // starting now would abort the request that replaced this one.
+  if (mine !== generation) throw abortError();
 
-  const response = await startAuthentication({
+  const response = await track(startAuthentication({
     optionsJSON: pending.options,
-    useBrowserAutofill: opts.autofill === true,
-  });
+    useBrowserAutofill: autofill,
+  }));
 
   const result = await api.completePasskeyLogin({ ceremonyId: pending.ceremonyId, response });
   if (!result.success) throw new Error(result.message || 'Passkey sign-in failed');
