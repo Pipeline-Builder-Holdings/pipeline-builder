@@ -20,13 +20,13 @@ import api from '@/lib/api';
 import { githubTokenSecretName, githubTokenStoreCommand } from '@pipeline-builder/api-core/pipeline-source';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import type { DeployRequestDto, DeployTargetsDto, QueuedDeployDto } from '@/lib/api/domains/pipelines';
-import { ApiError, MfaRequiredError, stepUpReplayFailed } from '@/lib/api/errors';
+import { ApiError, stepUpReplayFailed } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import {
   DEPLOY_PANEL_ANCHOR, DEPLOY_STATUS_LABEL, DEPLOY_TARGET_REASON_COPY, DORA_HELP_HREF, deployedTriggerCopy, deployFailureCopy, deployStageSteps,
   defaultSkippedCopy, deployTargetLabel, isActiveDeployStatus, preselectTarget, targetLabel, isEndedDeployStatus, logHintGuidance, pipelineRunsHref,
 } from '@/lib/pipeline-deploys';
-import { isRunnerError, PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY, runnerErrorCopy } from '@/lib/pipeline-runners';
+import { PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
 
 type TargetRunner = DeployTargetsDto['runners'][number];
 
@@ -72,21 +72,8 @@ function DeployedCallout({ pipelineId, deploy, sourceProvider }: { pipelineId: s
   );
 }
 
-/**
- * The sentence a refused deploy write shows: a runner / deploy catalog code
- * reads its copy; any other refusal (compliance, validation, a toolchain
- * error) reads the server's own message.
- */
-function deployWriteErrorMessage(e: unknown, fallback: string): string {
-  if (e instanceof MfaRequiredError) return ''; // The shell shows its own dialog.
-  if (isRunnerError(e)) {
-    const c = runnerErrorCopy(e.code, e.details?.reason);
-    return `${c.title} ${c.body}`;
-  }
-  return formatError(e, fallback);
-}
-const startErrorMessage = (e: unknown) => deployWriteErrorMessage(e, 'Could not start the deploy');
-const cancelErrorMessage = (e: unknown) => deployWriteErrorMessage(e, 'Could not cancel the deploy');
+const startErrorMessage = (e: unknown) => runnerWriteErrorMessage(e, 'Could not start the deploy');
+const cancelErrorMessage = (e: unknown) => runnerWriteErrorMessage(e, 'Could not cancel the deploy');
 
 /** Why the page stopped following a deploy: past its deadline, or a refused read of its progress. */
 function lostMessage(lost: unknown): string {

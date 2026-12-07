@@ -94,11 +94,10 @@ Self-references are checked at create and update (parse errors, unknown roots, c
     "options": {
       "repo": "owner/repo",
       "branch": "main",
-      "token": "secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token"
+      "token": "secretsmanager:pipeline-builder/{{ pipeline.orgId }}/github-token"
     }
   }
-},
-"vars": { "orgId": "<your-org-id>" }
+}
 ```
 
 It resolves at synth time to `secretsmanager:pipeline-builder/<your-org-id>/github-token`, which CodePipeline reads as the OAuth secret reference (only the reference — never the token value — lands in the template). A source with no `token` at all reads the same per-org secret, so there is one secret name for the GitHub source and DORA lead time; store it with `pipeline-manager infra store-github-token --region <region>`.
@@ -112,7 +111,8 @@ Plugin templates see a richer scope assembled per-synth from the pipeline invoki
 | Scope root | Available inside |
 |---|---|
 | `pipeline.projectName` / `pipeline.project` | String — the pipeline's project, sanitized (lowercase, non-alphanumerics → `_`) |
-| `pipeline.orgId` / `pipeline.organization` | String — the pipeline's `organization`: your org's identity (its slug; a team's `<root-slug>-<team-slug>`), not the org UUID |
+| `pipeline.orgId` | String — your org's id (UUID), the one in its secret paths (`pipeline-builder/<orgId>/…`) |
+| `pipeline.organization` | String — the pipeline's `organization`: your org's identity (its slug; a team's `<root-slug>-<team-slug>`) |
 | `pipeline.pipelineName` | String — the CodePipeline name (`pipelineName`, else the default derived from organization and project) |
 | `pipeline.metadata.*` | Any key set on the pipeline's `metadata` object |
 | `pipeline.vars.*` | Any key set on the pipeline's `vars` object |
@@ -317,7 +317,7 @@ buildArgs:
   COMMIT_SHA: "$CODEBUILD_RESOLVED_SOURCE_VERSION"   # literal — runtime var
 
 commands:
-  - "aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.orgId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com"
+  - "aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.metadata.accountId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com"
   - "docker build --build-arg BUILD_ENV=$BUILD_ENV -t {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA ."
   - "docker push {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA"
 ```

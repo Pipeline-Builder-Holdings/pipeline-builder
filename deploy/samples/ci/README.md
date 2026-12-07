@@ -5,8 +5,8 @@ into concrete pipeline props, then create the Pipeline Builder pipeline **and**
 deploy it to AWS in a single step:
 
 ```bash
-pipeline-manager template instantiate --name <template> -p <project> -o <org> \
-  --input orgId=<uuid> --output pipeline-props.json
+pipeline-manager template instantiate --name <template> -p <project> \
+  --output pipeline-props.json
 pipeline-manager pipeline create --file pipeline-props.json --deploy --region <region>
 ```
 
@@ -21,8 +21,8 @@ means the pipeline both **exists on the platform** and is **deployed to AWS**.
 | CircleCI | `.circleci/config.yml` | [circleci/config.yml](circleci/config.yml) |
 
 Each sample instantiates the [`react-javascript`](../templates/react-javascript/)
-template by default — set `TEMPLATE_NAME` (plus `PB_PROJECT` / `PB_ORGANIZATION`)
-to any other template in your catalog, such as the ones under
+template by default — set `TEMPLATE_NAME` (plus `PB_PROJECT`) to any other
+template in your catalog, such as the ones under
 [`deploy/samples/templates/`](../templates/). Instantiation runs against the
 platform's live catalog, so the template must already be loaded there
 (`deploy/bin/load-templates.sh` seeds these samples).
@@ -39,7 +39,6 @@ needs nothing extra — it runs through the same CLI.
 |------|-------|
 | `PLATFORM_BASE_URL` | Base URL of your platform, e.g. `https://pipeline.example.com` |
 | `PLATFORM_TOKEN` | An access key (`pb_pat_…`) — create with `pipeline-manager auth pat` or the dashboard. Shown once at creation |
-| `PB_ORG_ID` | Your organization's ID (UUID) — passed as the template's `orgId` input, which selects the GitHub token secret at `pipeline-builder/<orgId>/github-token` |
 
 **AWS auth**: every sample uses the provider's OIDC federation to assume a
 deploy role (no long-lived keys). Store the role ARN as a CI secret/variable

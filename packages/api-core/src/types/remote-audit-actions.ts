@@ -144,6 +144,13 @@ export const REMOTE_AUDIT_ACTIONS = [
   // A runner's health changed (unreachable / offline / recovered), recorded by
   // the dispatcher as the system actor.
   'pipeline.runner.health',
+  // A runner's scope changed outside the platform (setup-account re-run in the
+  // customer's AWS account): a pong reported other pipeline prefixes, regions
+  // or capabilities than stored. `details` holds { field: { before, after } }
+  // per changed field; the actor is the system (health ping, a run) or the
+  // admin whose Test / URL change carried the pong. Recorded once stored; never
+  // on the first pong.
+  'pipeline.runner.scope_change',
   // Per-org runner signing keys (api/pipeline signing-key routes). `targetType`
   // pipeline_runner_signing_key, `targetId` the kid; `details` carry kids,
   // states and dates only — never a private key, its ciphertext or a PEM.

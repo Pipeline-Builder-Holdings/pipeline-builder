@@ -32,14 +32,14 @@
         "true",
         "false"
       ],
-      "Description": "api-gateway entry point only: attach a WAFv2 web ACL with a per-IP rate-based rule to the API stage ('false' = setup-runner --no-waf). Ignored for the Function URL entry point."
+      "Description": "api-gateway entry point only: attach a WAFv2 web ACL with a per-IP rate-based rule to the API stage ('false' = setup-account --no-waf). Ignored for the Function URL entry point."
     },
     "WafRateLimit": {
       "Type": "Number",
       "Default": 1000,
       "MinValue": 10,
       "MaxValue": 2000000000,
-      "Description": "api-gateway entry point with EnableWaf: requests one source IP may send in any 5-minute window before WAF blocks it (WAFv2 rate-based rule; setup-runner --waf-rate-limit)."
+      "Description": "api-gateway entry point with EnableWaf: requests one source IP may send in any 5-minute window before WAF blocks it (WAFv2 rate-based rule; setup-account --waf-rate-limit)."
     },
     "AllowedRegions": {
       "Type": "String",
@@ -47,17 +47,17 @@
     },
     "AllowedPipelinePrefixes": {
       "Type": "String",
-      "Description": "Comma-separated CodePipeline name prefixes the runner may act on ('*' = every pipeline)."
+      "Description": "Comma-separated CodePipeline name prefixes the runner may act on ('*' = every pipeline). Change it only with pipeline-manager infra setup-account --allowed-prefixes: the runner role's IAM grants and the reporting rules (every region's forwarder) are generated from the prefixes, so editing this parameter alone widens the runner's own check but not its permissions."
     },
     "PipelinePrefix": {
       "Type": "String",
       "Default": "pipeline-builder-",
-      "Description": "Single-prefix fallback used only when this template is deployed as-is; setup-runner replaces the PipelineActions resources with every region x prefix."
+      "Description": "Single-prefix fallback used only when this template is deployed as-is; setup-account replaces the PipelineActions resources with every region x prefix."
     },
     "NameSuffix": {
       "Type": "String",
       "Default": "",
-      "Description": "Suffix on the role/function/API names: setup-runner passes '-<RunnerId>', so runners of different organizations never collide in one account (an organization has at most one runner per account)."
+      "Description": "Suffix on the role/function/API names: setup-account passes '-<RunnerId>', so runners of different organizations never collide in one account (an organization has at most one runner per account)."
     },
     "PipelineManagerVersion": {
       "Type": "String",
@@ -71,7 +71,7 @@
         "true",
         "false"
       ],
-      "Description": "Deploys through this runner (setup-runner --enable-deploy): the deploy CodeBuild project, its role, log group and grant key. The runner answers DEPLOY_NOT_ENABLED to a deploy request without it and reports the deploy:1 capability only with it."
+      "Description": "Deploys through this runner (setup-account --deploy): the deploy CodeBuild project, its role, log group and grant key. The runner answers DEPLOY_NOT_ENABLED to a deploy request without it and reports the deploy:1 capability only with it."
     },
     "RegistryPullHost": {
       "Type": "String",
@@ -1211,7 +1211,7 @@
         },
         "Source": {
           "Type": "NO_SOURCE",
-          "BuildSpec": "version: 0.2\nphases:\n  build:\n    commands:\n      - echo 'Deploy this stack with pipeline-manager infra setup-runner, which fills in the inspect buildspec.' && exit 1\n"
+          "BuildSpec": "version: 0.2\nphases:\n  build:\n    commands:\n      - echo 'Deploy this stack with pipeline-manager infra setup-account, which fills in the inspect buildspec.' && exit 1\n"
         },
         "Artifacts": {
           "Type": "NO_ARTIFACTS"

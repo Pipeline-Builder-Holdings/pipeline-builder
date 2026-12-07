@@ -44,7 +44,10 @@ export function Callout({ variant = 'info', icon, title, children, onDismiss, cl
       className={['flex items-start gap-3 rounded-xl border px-4 py-3 text-sm', s.box, className].filter(Boolean).join(' ')}
     >
       {Icon && <Icon className={['mt-0.5 h-4 w-4 shrink-0', s.icon].join(' ')} />}
-      <div className="min-w-0 flex-1">
+      {/* wrap-anywhere: a runner label, id or command with no break opportunity
+          wraps inside the box instead of widening the page (on a phone the
+          layout viewport grows to fit it and every right edge is cut off). */}
+      <div className="min-w-0 flex-1 wrap-anywhere">
         {title && <div className="font-semibold">{title}</div>}
         {children != null && <div className={title ? 'mt-0.5 opacity-90' : ''}>{children}</div>}
       </div>

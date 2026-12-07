@@ -9,15 +9,6 @@
     "web-api"
   ],
   "visibility": "public",
-  "inputs": [
-    {
-      "name": "orgId",
-      "label": "Organization ID",
-      "description": "Your organization's ID (the UUID, not the display name). Selects the GitHub OAuth token secret at pipeline-builder/<orgId>/github-token.",
-      "type": "string",
-      "required": true
-    }
-  ],
   "props": {
     "global": {
       "aws:cdk:pipelines:codepipeline:selfmutation": true,
@@ -34,8 +25,7 @@
         "options": {
           "repo": "lamhotsimamora/Hello-World-Golang-Gin",
           "branch": "main",
-          "trigger": "NONE",
-          "token": "secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token"
+          "trigger": "NONE"
         }
       },
       "plugin": {

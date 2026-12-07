@@ -74,7 +74,7 @@ export const DEPLOY_CONCURRENCY = { min: 1, max: 20, default: 2 } as const;
 
 /**
  * The longest deploy build timeout a runner accepts (account-stack.json's
- * DeployTimeoutMinutes MaxValue, setup-runner --deploy-timeout): api-core's
+ * DeployTimeoutMinutes MaxValue, setup-account --deploy-timeout): api-core's
  * DEPLOY_BUILD_TIMEOUT_MINUTES.max, the platform's deploy deadline
  * (RUNNER_DEPLOY_DEADLINE_MINUTES, default 120). A longer build would only be
  * cancelled by the platform first and fail DEPLOY_TIMED_OUT.

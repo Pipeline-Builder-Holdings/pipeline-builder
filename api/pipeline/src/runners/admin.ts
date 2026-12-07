@@ -17,7 +17,7 @@ import {
 import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
 import { deliverPush, verdictCode } from './delivery.js';
 import type { RunnerDeps } from './deps.js';
-import { finishRequest, recordRunnerFailure, recordRunnerSuccess } from './lifecycle.js';
+import { auditRunnerScopeChange, finishRequest, recordRunnerFailure, recordRunnerSuccess, type RunnerScope } from './lifecycle.js';
 import { eligibleRunners, RunnerRouteError } from './routing.js';
 import { orgDefaultRunner } from './runner-choice.js';
 import type { RunnerRow } from './store.js';
@@ -233,6 +233,8 @@ export async function updateRunner(deps: RunnerDeps, orgId: string, userId: stri
   const runner = await ownLiveRunner(deps, orgId, id);
   const patch: Partial<RunnerRow> = {};
   const changed: string[] = [];
+  /** What the new URL's pong reported, audited once stored. */
+  let scope: RunnerScope | undefined;
   if (input.label !== undefined && input.label !== runner.label) {
     await requireFreeLabel(deps, orgId, input.label, runner.id);
     patch.label = input.label;
@@ -251,15 +253,15 @@ export async function updateRunner(deps: RunnerDeps, orgId: string, userId: stri
     if (url.url !== runner.functionUrl || runner.status === 'pending') {
       // The deployed stack's ping (aud = this runner's id): a pending runner becomes active.
       const pong = await requirePong(deps, { ...runner, functionUrl: url.url }, userId);
+      const regions = pong.regions && runner.regions.length === 0 ? pong.regions : undefined;
+      scope = { ...(regions ? { regions } : {}), capabilities: pong.capabilities ?? [], pipelinePrefixes: pong.pipelinePrefixes ?? [] };
       Object.assign(patch, {
         functionUrl: url.url,
         health: 'healthy',
         consecutiveFailures: 0,
         lastDeliveryAt: new Date(deps.now()),
         ...(pong.runnerVersion ? { version: pong.runnerVersion } : {}),
-        ...(pong.regions && runner.regions.length === 0 ? { regions: pong.regions } : {}),
-        capabilities: pong.capabilities ?? [],
-        pipelinePrefixes: pong.pipelinePrefixes ?? [],
+        ...scope,
         ...(runner.status === 'pending' ? { status: 'active' } : {}),
       });
       changed.push('functionUrl');
@@ -270,6 +272,7 @@ export async function updateRunner(deps: RunnerDeps, orgId: string, userId: stri
   // Un-sharing needs no link cleanup: a team's pipeline linked to this runner
   // no longer finds it eligible, so its next run goes through discovery.
   const updated = (await labelSafe(patch.label ?? runner.label, () => deps.store.updateRunner(runner.id, patch))) ?? runner;
+  if (scope) auditRunnerScopeChange(deps, runner, scope, userId);
   // A team may only default to a parent's connector shared with it for deploys:
   // un-sharing it (or its deploys) removes those teams' defaults on it.
   if (runner.shareDeploysWithTeams && !updated.shareDeploysWithTeams) await deps.store.clearRunnerDefaults(runner.id, { exceptOrgId: orgId });
@@ -313,7 +316,7 @@ export async function testRunner(deps: RunnerDeps, orgId: string, userId: string
   const verdict = await deliverPush(deps, runner, { runnerId: runner.id, requestId: deps.newId(), action: 'ping', requestedBy: userId });
   if (verdict.kind === 'success') {
     // Healthy again: paused requests resume.
-    await recordRunnerSuccess(deps, runner, verdict);
+    await recordRunnerSuccess(deps, runner, verdict, userId);
     return { ok: true, outcome: verdict.outcome };
   }
   if (verdict.kind === 'retry' && verdict.transport) await recordRunnerFailure(deps, runner, verdict.immediate);

@@ -299,6 +299,23 @@ describe('runner health', () => {
     expect(deps.gaugeValues.get('pipeline_runners_unhealthy')).toBe(1);
   });
 
+  it('a health ping whose pong reports a widened prefix allowlist records pipeline.runner.scope_change by the system', async () => {
+    const { deps, runner } = await setup('start', { lastDeliveryAt: new Date(0), regions: ['us-east-1'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-shop'] });
+    deps.fetchMock.mockResolvedValue(reply(200, { outcome: 'pong', regions: ['us-east-1'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-shop', 'acme-'] }));
+    expect(await runSweep(deps)).toMatchObject({ pinged: 1 });
+    expect(deps.store.runners.get(runner.id)!.pipelinePrefixes).toEqual(['acme-shop', 'acme-']);
+    expect(deps.audits).toContainEqual(expect.objectContaining({
+      action: 'pipeline.runner.scope_change',
+      actorId: 'system',
+      targetId: runner.id,
+      details: { pipelinePrefixes: { before: ['acme-shop'], after: ['acme-shop', 'acme-'] } },
+    }));
+    // The next ping reports the same: nothing more.
+    deps.clock.t += 60_000;
+    await runSweep(deps);
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toHaveLength(1);
+  });
+
   it('a success between failed pings resets the count; RUNNER_UNHEALTHY_AFTER_PINGS is configurable', async () => {
     process.env.RUNNER_UNHEALTHY_AFTER_PINGS = '3';
     const { deps, runner } = await setup();

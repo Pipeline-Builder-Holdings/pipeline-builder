@@ -15,9 +15,6 @@
 #                         (e.g. https://pipeline.example.com)
 #   PLATFORM_TOKEN        An access key (pb_pat_…) — create with
 #                         `pipeline-manager auth pat` or the dashboard.
-#   PB_ORG_ID             Your organization's ID (UUID). Supplied as the
-#                         template's `orgId` input; selects the GitHub token
-#                         secret at pipeline-builder/<orgId>/github-token.
 #   AWS_REGION            e.g. us-east-1
 #   AWS_DEPLOY_ROLE_ARN   IAM role to assume via CircleCI OIDC. The role trusts
 #                         CircleCI's OIDC provider (aud = your org id) and
@@ -40,7 +37,6 @@ jobs:
       # seeded by `load-templates.sh`.
       TEMPLATE_NAME: react-javascript
       PB_PROJECT: react
-      PB_ORGANIZATION: AcmeCorp
     steps:
       - checkout
       - run:
@@ -69,8 +65,6 @@ jobs:
             pipeline-manager template instantiate \
               --name "$TEMPLATE_NAME" \
               --project "$PB_PROJECT" \
-              --organization "$PB_ORGANIZATION" \
-              --input "orgId=$PB_ORG_ID" \
               --output pipeline-props.json
       - run:
           name: Create and deploy pipeline

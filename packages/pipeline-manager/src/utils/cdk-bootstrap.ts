@@ -3,7 +3,7 @@
 
 /**
  * The CDK bootstrap a deploy through a runner relies on — shared by
- * `infra setup-runner --enable-deploy` (checks every allowlisted region) and
+ * `infra setup-account --deploy` (checks every allowlisted region) and
  * the runner's deploy job (checks its target region; it never bootstraps). The
  * minimum version and the bootstrap command are api-core's (MIN_CDK_BOOTSTRAP_VERSION,
  * cdkBootstrapCommand), shared with the dashboard's Enable deploys checklist.

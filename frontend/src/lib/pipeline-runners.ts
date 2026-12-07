@@ -17,7 +17,8 @@ import {
 } from '@pipeline-builder/api-core/pipeline-runners';
 import type { BadgeColor } from '@/components/ui/Badge';
 import type { PipelineRunner } from '@/lib/api/domains/pipelines';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, MfaRequiredError } from '@/lib/api/errors';
+import { formatError } from '@/lib/constants';
 import { orgSettingsHref } from '@/lib/org-settings-sections';
 
 /**
@@ -147,7 +148,7 @@ const COPY = {
   },
   RUNNER_REFUSED: {
     title: 'The pipeline runner refused the request.',
-    body: 'The pipeline is outside the runner\'s allowed regions or pipeline prefixes — settings only your AWS account can change. Redeploy the runner stack with a wider allowlist if this pipeline should be covered.',
+    body: 'The pipeline is outside the runner\'s allowed regions or pipeline prefixes — settings only its AWS account can change. If this pipeline should be covered, re-run pipeline-manager infra setup-account there with --regions / --allowed-prefixes that include it.',
     link: 'runners',
   },
   SIGNATURE_INVALID: {
@@ -299,7 +300,7 @@ const COPY = {
   },
   RUNNER_NOT_DEPLOYABLE: {
     title: 'That pipeline runner cannot deploy this pipeline.',
-    body: 'It is not enabled for deploys, needs an update, is not answering, or its regions or pipeline prefixes do not cover this pipeline. Choose another runner, or fix it in its settings.',
+    body: 'It is not enabled for deploys, needs an update, is not answering, or its regions or pipeline prefixes do not cover this pipeline (its owner widens them by re-running pipeline-manager infra setup-account with --regions / --allowed-prefixes). Choose another runner; the deploy panel says what each one needs.',
     link: 'runners',
   },
   ALREADY_DEPLOYED: {
@@ -461,6 +462,21 @@ export function runnerErrorCopy(code: string | null | undefined, reason?: unknow
 /** Whether an error is one of the runner Re-run / Stop refusals. */
 export function isRunnerError(err: unknown): err is ApiError {
   return err instanceof ApiError && !!err.code && CODES_WITH_COPY.has(err.code);
+}
+
+/**
+ * The sentence a refused runner write shows (deploy start / cancel, a settings
+ * write, a Test ping): a runner catalog code reads its copy, any other refusal
+ * the server's own message. Empty for an MFA refusal: the shell shows its own
+ * dialog for that, so the caller shows nothing.
+ */
+export function runnerWriteErrorMessage(e: unknown, fallback: string): string {
+  if (e instanceof MfaRequiredError) return '';
+  if (isRunnerError(e)) {
+    const c = runnerErrorCopy(e.code, e.details?.reason);
+    return `${c.title} ${c.body}`;
+  }
+  return formatError(e, fallback);
 }
 
 /**

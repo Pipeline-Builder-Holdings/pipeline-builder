@@ -143,6 +143,23 @@ describe('PipelineBuilder', () => {
       expect(builder.config.pipelineName).toBe('my-org-checkout-pipeline');
     });
 
+    it('exposes the org UUID as pipeline.orgId and its name as pipeline.organization', () => {
+      // `{{ pipeline.orgId }}` was the org NAME (an alias of `organization`), so a
+      // template building a secret path from it (`pipeline-builder/<orgId>/…`)
+      // named a secret no store command writes.
+      const scope = build(baseProps({ organization: 'My-Org', orgId: 'b2f1c0de-0000-4000-8000-000000000001' })).builder.config.getPipelineScope().pipeline as Record<string, unknown>;
+      expect(scope.orgId).toBe('b2f1c0de-0000-4000-8000-000000000001');
+      expect(scope.organization).toBe('my_org');
+    });
+
+    it('a token built from {{ pipeline.orgId }} names the org UUID\'s secret, and fails the synth without an org id (never a "null" path)', () => {
+      const source = { type: 'github', options: { repo: 'acme/checkout', branch: 'main', token: 'secretsmanager:pipeline-builder/{{ pipeline.orgId }}/github-token' } };
+      const { template } = build(baseProps({ orgId: 'b2f1c0de-0000-4000-8000-000000000001', synth: { source, plugin: { name: 'cdk-synth' } } } as Partial<BuilderProps>));
+      expect(JSON.stringify(template.toJSON())).toContain('pipeline-builder/b2f1c0de-0000-4000-8000-000000000001/github-token');
+      expect(() => build(baseProps({ orgId: undefined, synth: { source, plugin: { name: 'cdk-synth' } } } as Partial<BuilderProps>)))
+        .toThrow(/pipeline\.orgId/);
+    });
+
     it('fails the synth on an unresolved self-reference', () => {
       expect(() => build(baseProps({ global: { env: '{{ vars.missing }}' } } as Partial<BuilderProps>)))
         .toThrow(/Pipeline resolution failed/);

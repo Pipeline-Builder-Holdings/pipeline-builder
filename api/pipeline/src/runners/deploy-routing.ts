@@ -29,9 +29,9 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import {
-  DEPLOY_JOB_PROTOCOL_VERSION, DEPLOY_SETUP_COMMAND, pipelineNameMatchesPrefixes, runnerSupportsAction,
+  DEPLOY_JOB_PROTOCOL_VERSION, DEPLOY_SETUP_COMMAND, pipelineNameMatchesPrefixes, prefixAllowlistFix, runnerStackRegion, runnerSupportsAction,
   type DeployStartBody, type DeployTargetReason, type DeployTargetRunnerDto, type DeployTargetsBaseDto, type DeployTargetsDto,
-  type NewPipelineDeployTargetsDto, type QueuedDeployDto,
+  type NewPipelineDeployTargetsDto, type PrefixAllowlistFixDto, type QueuedDeployDto,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
 import { runnerEnableDeploy } from './admin.js';
@@ -72,9 +72,39 @@ function deployBlocker(entry: EligibleRunner, pipelineName: string): DeployTarge
   return null;
 }
 
+/**
+ * Who reads the targets: whether they may Test-ping a runner (the Test route's
+ * `org_settings:write`), and their organization's pipeline identity (the
+ * pipeline's `organization`: an own pipeline carries the caller's).
+ */
+interface DeployTargetsViewer {
+  canManageRunners: boolean;
+  organization: string;
+}
+
+/**
+ * The caller's own runner whose allowlist misses `pipelineName`: the widening
+ * command only for a viewer who may manage runners (setup-account updates the
+ * runner through org_settings:write routes); why it must not be widened
+ * (`other_organization`) for everyone; else null.
+ */
+function ownPrefixFix(runner: RunnerRow, pipelineName: string, viewer: DeployTargetsViewer): PrefixAllowlistFixDto | null {
+  const fix = prefixAllowlistFix({
+    runnerId: runner.id,
+    awsAccountId: runner.awsAccountId ?? null,
+    homeRegion: runner.awsHomeRegion ?? runnerStackRegion(runner.functionUrl),
+    regions: runner.regions ?? [],
+    prefixes: runner.pipelinePrefixes ?? [],
+    capabilities: runner.capabilities ?? [],
+    pipelineName,
+    runnerOrganization: viewer.organization,
+  });
+  return fix?.kind === 'widen' && !viewer.canManageRunners ? null : fix;
+}
+
 /** The eligible runners for `pipelineName`, each judged, with the caller's last-used one (names of other orgs from the hierarchy client). */
 async function judgeTargets(
-  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string; pipelineId?: string }, userId: string,
+  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string; pipelineId?: string }, userId: string, viewer: DeployTargetsViewer,
 ): Promise<DeployTargetsBaseDto> {
   const base = { setupCommand: DEPLOY_SETUP_COMMAND };
   const avail = await deps.runnersAvailable();
@@ -87,6 +117,7 @@ async function judgeTargets(
   const names = foreign.length > 0 ? await deps.hierarchy.names(foreign) : {};
   const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName) }));
   const runners: DeployTargetRunnerDto[] = judged.map(({ entry: e, reason }) => {
+    const own = e.depth === 0;
     return {
       id: e.runner.id,
       label: e.runner.label,
@@ -97,7 +128,9 @@ async function judgeTargets(
       regions: e.runner.regions ?? [],
       deployable: reason === null,
       reason,
-      enableDeploy: reason === 'deploy_not_enabled' && e.depth === 0 ? runnerEnableDeploy(e.runner, facts.orgId) : null,
+      enableDeploy: reason === 'deploy_not_enabled' && own ? runnerEnableDeploy(e.runner, facts.orgId) : null,
+      prefixFix: reason === 'prefix_mismatch' && own ? ownPrefixFix(e.runner, facts.pipelineName, viewer) : null,
+      testable: own && viewer.canManageRunners && e.runner.status === 'active' && !!e.runner.functionUrl,
       isDefault: e.runner.id === choiceCtx.defaultId,
     };
   });
@@ -113,9 +146,11 @@ async function judgeTargets(
 }
 
 /** The deploy-targets listing for the pipeline. */
-export async function deployTargets(deps: RunnerDeps, facts: Omit<DeployPipelineFacts, 'toolchain'>, userId: string): Promise<DeployTargetsDto> {
+export async function deployTargets(
+  deps: RunnerDeps, facts: Omit<DeployPipelineFacts, 'toolchain'>, userId: string, viewer: DeployTargetsViewer,
+): Promise<DeployTargetsDto> {
   const [judged, active] = await Promise.all([
-    judgeTargets(deps, facts, userId),
+    judgeTargets(deps, facts, userId, viewer),
     deps.store.findActiveDeploy(facts.orgId, facts.pipelineId),
   ]);
   return {
@@ -128,9 +163,9 @@ export async function deployTargets(deps: RunnerDeps, facts: Omit<DeployPipeline
 
 /** The deploy-targets listing for a pipeline not created yet, named `pipelineName`. */
 export async function newPipelineDeployTargets(
-  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string }, userId: string,
+  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string }, userId: string, viewer: DeployTargetsViewer,
 ): Promise<NewPipelineDeployTargetsDto> {
-  return { ...(await judgeTargets(deps, facts, userId)), pipelineName: facts.pipelineName };
+  return { ...(await judgeTargets(deps, facts, userId, viewer)), pipelineName: facts.pipelineName };
 }
 
 /** The reused answer for the pipeline's active deploy. */
@@ -155,7 +190,7 @@ const unsupported = (label: string) => new RunnerRouteError('RUNNER_DEPLOY_UNSUP
 const REASON_TEXT: Record<DeployTargetReason, string> = {
   deploy_not_enabled: `deploys are not enabled on it (${DEPLOY_SETUP_COMMAND})`,
   unhealthy: 'it is unreachable',
-  prefix_mismatch: "its stack's pipeline-name allowlist does not cover this pipeline",
+  prefix_mismatch: `its pipeline-name allowlist does not cover this pipeline — its owning organization widens it by re-running ${DEPLOY_SETUP_COMMAND} --allowed-prefixes in its AWS account (the deploy panel shows the exact command)`,
   team_deploys_not_shared: 'its owner has not shared deploys with teams',
   region: 'it has no allowed region',
 };

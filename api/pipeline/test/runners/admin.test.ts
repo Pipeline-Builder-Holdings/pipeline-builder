@@ -117,6 +117,83 @@ describe('testRunner', () => {
   });
 });
 
+describe('runner scope changes (a re-run setup-account widened or narrowed the connector)', () => {
+  const pong = { outcome: 'pong', runnerVersion: '1.2.3', regions: ['us-east-1', 'eu-west-2'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-shop', 'acme-'] };
+
+  it('a Test whose pong reports other prefixes / regions / capabilities records pipeline.runner.scope_change by the admin, with before/after, and counts it', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: new Date(deps.clock.t - 60_000), regions: ['us-east-1'], capabilities: [], pipelinePrefixes: ['acme-shop'] });
+    deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    expect(await testRunner(deps, ORG, 'admin-1', r.id)).toEqual({ ok: true, outcome: 'pong' });
+    expect(deps.store.runners.get(r.id)).toMatchObject({ pipelinePrefixes: ['acme-shop', 'acme-'], capabilities: ['deploy:1'], regions: ['us-east-1', 'eu-west-2'] });
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([expect.objectContaining({
+      actorId: 'admin-1',
+      orgId: ORG,
+      targetType: 'pipeline_runner',
+      targetId: r.id,
+      details: {
+        pipelinePrefixes: { before: ['acme-shop'], after: ['acme-shop', 'acme-'] },
+        regions: { before: ['us-east-1'], after: ['us-east-1', 'eu-west-2'] },
+        capabilities: { before: [], after: ['deploy:1'] },
+      },
+    })]);
+    expect(deps.counters.filter(([n]) => n === 'pipeline_runner_scope_changes_total').map(([, l]) => l.field).sort())
+      .toEqual(['capabilities', 'pipelinePrefixes', 'regions']);
+  });
+
+  it('the same scope (in another order) records nothing', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: new Date(deps.clock.t - 60_000), regions: ['eu-west-2', 'us-east-1'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-', 'acme-shop'] });
+    deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    await testRunner(deps, ORG, 'admin-1', r.id);
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([]);
+  });
+
+  it('the first pong (nothing reported before) is not a change', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: null }); deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    await testRunner(deps, ORG, 'admin-1', r.id);
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([]);
+  });
+
+  it('a scope the store did not take is not recorded (a Test whose write fails)', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: new Date(deps.clock.t - 60_000), regions: ['us-east-1'], capabilities: [], pipelinePrefixes: ['acme-shop'] });
+    deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    const write = deps.store.updateRunner.bind(deps.store);
+    deps.store.updateRunner = async (id, patch) => (patch.pipelinePrefixes ? Promise.reject(new Error('db down')) : write(id, patch));
+    await expect(testRunner(deps, ORG, 'admin-1', r.id)).rejects.toThrow('db down');
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([]);
+    expect(deps.counters.filter(([n]) => n === 'pipeline_runner_scope_changes_total')).toEqual([]);
+  });
+
+  it('a scope the store did not take is not recorded (a new URL whose write fails)', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: new Date(deps.clock.t - 60_000), regions: ['us-east-1', 'eu-west-2'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-shop'] });
+    deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    const write = deps.store.updateRunner.bind(deps.store);
+    deps.store.updateRunner = async (id, patch) => (patch.functionUrl ? Promise.reject(new Error('db down')) : write(id, patch));
+    await expect(updateRunner(deps, ORG, 'admin-2', r.id, { functionUrl: 'https://zzz999.lambda-url.us-east-1.on.aws/' })).rejects.toThrow('db down');
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([]);
+  });
+
+  it('a new URL whose pong reports another scope is recorded too (by the admin who set it)', async () => {
+    const deps = testDeps();
+    const r = runnerRow({ lastDeliveryAt: new Date(deps.clock.t - 60_000), regions: ['us-east-1', 'eu-west-2'], capabilities: ['deploy:1'], pipelinePrefixes: ['acme-shop'] });
+    deps.store.runners.set(r.id, r);
+    deps.fetchMock.mockResolvedValueOnce(reply(200, pong));
+    await updateRunner(deps, ORG, 'admin-2', r.id, { functionUrl: 'https://zzz999.lambda-url.us-east-1.on.aws/' });
+    expect(deps.audits.filter((a) => a.action === 'pipeline.runner.scope_change')).toEqual([expect.objectContaining({
+      actorId: 'admin-2', details: { pipelinePrefixes: { before: ['acme-shop'], after: ['acme-shop', 'acme-'] } },
+    })]);
+  });
+});
+
 describe('testRunner — a runner that is gone', () => {
   it('an "immediate" transport failure (NXDOMAIN, AWS\'s URL-gone 403) marks it unreachable at once, as delivery does', async () => {
     const deps = testDeps();

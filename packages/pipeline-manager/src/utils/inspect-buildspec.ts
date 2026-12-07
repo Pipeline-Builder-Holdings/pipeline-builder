@@ -213,5 +213,5 @@ export function inspectBuildspec(): string {
   ].join('\n');
 }
 
-/** What the raw template's inspect project runs until setup-runner fills in {@link inspectBuildspec}. */
-export const INSPECT_BUILDSPEC_PLACEHOLDER = "version: 0.2\nphases:\n  build:\n    commands:\n      - echo 'Deploy this stack with pipeline-manager infra setup-runner, which fills in the inspect buildspec.' && exit 1\n";
+/** What the raw template's inspect project runs until setup-account fills in {@link inspectBuildspec}. */
+export const INSPECT_BUILDSPEC_PLACEHOLDER = "version: 0.2\nphases:\n  build:\n    commands:\n      - echo 'Deploy this stack with pipeline-manager infra setup-account, which fills in the inspect buildspec.' && exit 1\n";

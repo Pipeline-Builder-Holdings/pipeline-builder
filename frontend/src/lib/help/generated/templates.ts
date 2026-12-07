@@ -1,6 +1,6 @@
 // GENERATED FROM docs/templates.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ca46b7a3dae5ccc72c1c3f6363088c7352043c42470d98e4294890c7a09f1292
+// SOURCE-SHA256: b4cd617c3dde5480a6aba7325c33dc2e0d45e162c378bb6596315e03a4dccd33
 // SPDX-License-Identifier: Apache-2.0
 import { Braces } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -162,7 +162,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "\"synth\": {\n  \"source\": {\n    \"type\": \"github\",\n    \"options\": {\n      \"repo\": \"owner/repo\",\n      \"branch\": \"main\",\n      \"token\": \"secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token\"\n    }\n  }\n},\n\"vars\": { \"orgId\": \"<your-org-id>\" }",
+          "content": "\"synth\": {\n  \"source\": {\n    \"type\": \"github\",\n    \"options\": {\n      \"repo\": \"owner/repo\",\n      \"branch\": \"main\",\n      \"token\": \"secretsmanager:pipeline-builder/{{ pipeline.orgId }}/github-token\"\n    }\n  }\n}",
           "language": "json"
         },
         {
@@ -193,8 +193,12 @@ export const templatesTopic: HelpTopic = {
               "String — the pipeline's project, sanitized (lowercase, non-alphanumerics → _)"
             ],
             [
-              "pipeline.orgId / pipeline.organization",
-              "String — the pipeline's organization: your org's identity (its slug; a team's <root-slug>-<team-slug>), not the org UUID"
+              "pipeline.orgId",
+              "String — your org's id (UUID), the one in its secret paths (pipeline-builder/<orgId>/…)"
+            ],
+            [
+              "pipeline.organization",
+              "String — the pipeline's organization: your org's identity (its slug; a team's <root-slug>-<team-slug>)"
             ],
             [
               "pipeline.pipelineName",
@@ -373,7 +377,7 @@ export const templatesTopic: HelpTopic = {
       "blocks": [
         {
           "type": "code",
-          "content": "name: docker-build-push\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: MEDIUM\n\nrequiredMetadata: [region, ecrRepoName]\nrequiredVars: []\n\nbuildArgs:\n  BUILD_ENV: \"{{ pipeline.metadata.env | default: 'staging' }}\"\n  COMMIT_SHA: \"$CODEBUILD_RESOLVED_SOURCE_VERSION\"   # literal — runtime var\n\ncommands:\n  - \"aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.orgId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com\"\n  - \"docker build --build-arg BUILD_ENV=$BUILD_ENV -t {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA .\"\n  - \"docker push {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA\"",
+          "content": "name: docker-build-push\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: MEDIUM\n\nrequiredMetadata: [region, ecrRepoName]\nrequiredVars: []\n\nbuildArgs:\n  BUILD_ENV: \"{{ pipeline.metadata.env | default: 'staging' }}\"\n  COMMIT_SHA: \"$CODEBUILD_RESOLVED_SOURCE_VERSION\"   # literal — runtime var\n\ncommands:\n  - \"aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.metadata.accountId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com\"\n  - \"docker build --build-arg BUILD_ENV=$BUILD_ENV -t {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA .\"\n  - \"docker push {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA\"",
           "language": "yaml"
         },
         {

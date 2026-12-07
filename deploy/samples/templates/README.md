@@ -27,9 +27,9 @@ Each folder holds one `template.json` (the body POSTed to
 `props` deliberately omits `project`, `organization`, and `vars` — instantiation
 supplies all three from the request, so there is nothing to hand-edit.
 
-Every sample here declares exactly one input, **`orgId`**, because it is the one
-value the pipeline body genuinely resolves at synth time: the GitHub source
-`token` reads `secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token`.
+The samples declare **no inputs**: the GitHub source sets no `token`, so it reads
+your organization's own `pipeline-builder/<orgId>/github-token` secret (or the
+repository owner's `…/github-token/<owner>`), and the platform fills in the org id.
 The source `repo`/`branch` are **not** synth-templatable (only `token` is), so
 they stay literal — fork a template and edit `props.synth.source.options` to point
 at your own repository.
@@ -51,8 +51,7 @@ HTTP 409 and is reported as `SKIP` — re-running the loader is safe.
 ```bash
 pipeline-manager template instantiate \
   --name react-javascript \
-  --project react --organization AcmeCorp \
-  --input orgId=<your-org-id> \
+  --project react \
   --output pipeline-props.json
 
 pipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1

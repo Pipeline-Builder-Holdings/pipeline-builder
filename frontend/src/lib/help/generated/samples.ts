@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 21091bab9e8e6eb13d1562e6271d16b4dd9e319ec7e77fb72f5df80c941b179e
+// SOURCE-SHA256: f15df8d445143b74e78fe5610575ed0c1e81e0401fad3e19590893474149c111
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -35,7 +35,7 @@ export const samplesTopic: HelpTopic = {
             "A template is not a pipeline. You instantiate it with declared inputs to get concrete pipeline props, then create the pipeline from those.",
             "Instantiation only renders. The returned props go through the normal create path, so compliance and quota still apply.",
             "All seven templates need a GitHub OAuth token in Secrets Manager — even for public repos. Without it the deploy fails at pipeline-creation time. A CodeStar connection avoids the token entirely.",
-            "orgId is the one declared input, because the source token is the only source field that is synth-templatable. Fork a template to point at your own repository.",
+            "The samples declare no inputs. The GitHub source reads your org's own token secret, and the platform fills in the org id. Fork a template to point at your own repository.",
             "The CI samples are idempotent. Re-running upserts the record, updates the CloudFormation stack and refreshes the registry row — no duplicates, no errors.",
             "Templates land in the reserved system org as public, so every logged-in org sees them in the golden-path catalog."
           ]
@@ -133,13 +133,12 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Each template resolves the secret per org via synth-time templating: its declared orgId input feeds the source token as secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token, following the naming standard pipeline-builder/{orgId}/{name}."
+          "content": "Each template's source sets no token, so it reads your organization's own secret, pipeline-builder/<orgId>/github-token (or the repository owner's …/github-token/<owner> when one is stored). The platform fills in the org id; instantiating a sample asks for nothing."
         },
         {
           "type": "list",
           "items": [
-            "Pass your org's UUID as the orgId input when you instantiate.",
-            "Store the matching secret once per account/region (it resolves your org id, checks the token with GitHub, and never echoes it):"
+            "Store the secret once per account/region (it resolves your org id, checks the token with GitHub, and never echoes it):"
           ]
         },
         {
@@ -148,18 +147,11 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Use a PAT with repo + admin:repo_hook scopes (public repos: public_repo + admin:repo_hook). <orgId> must match the orgId input you pass."
+          "content": "Use a PAT with repo + admin:repo_hook scopes (public repos: public_repo + admin:repo_hook). store-github-token resolves your org id for you."
         },
         {
           "type": "text",
-          "content": "Two alternatives:"
-        },
-        {
-          "type": "list",
-          "items": [
-            "Simpler — drop the token line from props.synth.source.options: a GitHub source without a token reads the same per-org pipeline-builder/<orgId>/github-token secret (there is no bare github-token fallback), which DORA lead time reads too.",
-            "Recommended — use a CodeStar/CodeConnections source and skip the token entirely."
-          ]
+          "content": "Alternative: use a CodeStar/CodeConnections source and skip the token entirely."
         },
         {
           "type": "text",
@@ -171,7 +163,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager template instantiate \\\n  --name react-javascript \\\n  --project react --organization AcmeCorp \\\n  --input orgId=<your-org-id> \\\n  --output pipeline-props.json\n\npipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1",
+          "content": "pipeline-manager template instantiate \\\n  --name react-javascript \\\n  --project react \\\n  --output pipeline-props.json\n\npipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1",
           "language": "bash"
         },
         {
@@ -189,7 +181,7 @@ export const samplesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Platform auth: PLATFORM_BASE_URL, PLATFORM_TOKEN (an access key from pipeline-manager auth pat or the dashboard), and PB_ORG_ID (your org's UUID, passed as the template's orgId input).",
+            "Platform auth: PLATFORM_BASE_URL, PLATFORM_TOKEN (an access key from pipeline-manager auth pat or the dashboard) — no org id: the platform fills it in.",
             "AWS auth: each platform's OIDC federation assumes a deploy role whose ARN is stored as a CI secret (AWS_DEPLOY_ROLE_ARN), never committed. Each sample notes the one-line swap to static access keys.",
             "Region: AWS_REGION (or --region); otherwise resolves AWS_REGION → CDK_DEFAULT_REGION → us-east-1.",
             "Toolchain (every sample installs it): Node 26.14+ (what pipeline-manager requires), plus pipeline-manager and aws-cdk on PATH — --deploy shells out to cdk deploy. The instantiate step needs nothing extra."
@@ -456,7 +448,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Each sample instantiates the react-javascript template by default — set TEMPLATE_NAME (plus PB_PROJECT / PB_ORGANIZATION) to any other template in your catalog. Instantiation reads the platform's live catalog, so the template must already be loaded there."
+          "content": "Each sample instantiates the react-javascript template by default — set TEMPLATE_NAME (plus PB_PROJECT) to any other template in your catalog. Instantiation reads the platform's live catalog, so the template must already be loaded there."
         },
         {
           "type": "text",

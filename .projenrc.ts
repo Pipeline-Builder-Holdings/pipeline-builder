@@ -973,7 +973,7 @@ const manager = new ManagerProject({
     // finds a pipeline by its `pb.pipeline-id` tag through the tagging API.
     `@aws-sdk/client-codepipeline@${awsSdkVersion}`,
     `@aws-sdk/client-resource-groups-tagging-api@${awsSdkVersion}`,
-    // Deploys through a runner (`infra setup-runner --enable-deploy`): the runner
+    // Deploys through a runner (`infra setup-account --deploy`): the runner
     // Lambda starts / reads / stops the runner stack's deploy CodeBuild project and
     // KMS-wraps the job grant; the deploy job (`pipeline deploy-job`, in that
     // project) unwraps it and reads the region's CDK bootstrap version from SSM.

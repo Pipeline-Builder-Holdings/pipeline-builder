@@ -185,10 +185,56 @@ async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: Ru
 
 // -- Health ---------------------------------------------------------------------
 
-/** A reachable runner: reset failures, stamp delivery, learn its version; recover if unhealthy. */
+/** Each scope change is counted per field (no runner or org in a label). */
+const RUNNER_SCOPE_CHANGES_METRIC = 'pipeline_runner_scope_changes_total';
+
+/** What a pong says the runner may act on: the fields a re-run setup-account changes outside the platform. */
+export type RunnerScope = Partial<Pick<RunnerRow, 'pipelinePrefixes' | 'regions' | 'capabilities'>>;
+
+const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
+  const x = new Set(a);
+  const y = new Set(b);
+  return x.size === y.size && [...x].every((v) => y.has(v));
+};
+
+/**
+ * Record a runner's scope change: `next` (what a pong reported, just stored)
+ * against the row as it was before, per field, as `pipeline.runner.scope_change`
+ * with { field: { before, after } } and a counter per field. A connector's
+ * scope is widened in the customer's AWS account (setup-account), not through
+ * the platform, so this is the platform's only record of it. Nothing for a
+ * runner that never answered before (its first pong has no prior value).
+ */
+export function auditRunnerScopeChange(deps: RunnerDeps, runner: RunnerRow, next: RunnerScope, actorId: string): void {
+  if (!runner.lastDeliveryAt) return;
+  const details: Record<string, { before: string[]; after: string[] }> = {};
+  for (const field of ['pipelinePrefixes', 'regions', 'capabilities'] as const) {
+    const after = next[field];
+    const before = (runner[field] ?? []) as string[];
+    if (after && !sameSet(before, after)) details[field] = { before: [...before], after: [...after] };
+  }
+  const fields = Object.keys(details);
+  if (fields.length === 0) return;
+  for (const field of fields) deps.metrics.inc(RUNNER_SCOPE_CHANGES_METRIC, { field });
+  deps.audit({
+    action: 'pipeline.runner.scope_change',
+    actorId,
+    orgId: runner.orgId,
+    targetType: 'pipeline_runner',
+    targetId: runner.id,
+    details,
+  });
+}
+
+/**
+ * A reachable runner: reset failures, stamp delivery, learn its version and
+ * scope (a scope change is audited, by `actorId`: the admin whose Test carried
+ * the pong, else the system); recover if unhealthy.
+ */
 export async function recordRunnerSuccess(
   deps: RunnerDeps, runner: RunnerRow,
   info: { runnerVersion?: string; regions?: string[]; capabilities?: RunnerCapability[]; pipelinePrefixes?: string[]; reporting?: RunnerReportingHealth },
+  actorId: string = SYSTEM_ACTOR_ID,
 ): Promise<void> {
   const now = new Date(deps.now());
   const wasUnhealthy = runner.health !== 'healthy';
@@ -207,6 +253,12 @@ export async function recordRunnerSuccess(
       reportingLastEventAt: info.reporting?.lastEventAt ? new Date(info.reporting.lastEventAt) : null,
     } : {}),
   });
+  // Recorded once the store holds it: a failed write is no change.
+  auditRunnerScopeChange(deps, runner, {
+    ...(info.regions ? { regions: info.regions } : {}),
+    ...(info.capabilities ? { capabilities: info.capabilities } : {}),
+    ...(info.pipelinePrefixes ? { pipelinePrefixes: info.pipelinePrefixes } : {}),
+  }, actorId);
   if (wasUnhealthy) {
     healthAudit(deps, runner, 'healthy');
     const resumed = await resumeRunner(deps, runner.id);

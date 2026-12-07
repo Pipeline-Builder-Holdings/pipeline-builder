@@ -4,7 +4,7 @@
 /**
  * The CROSS-ACCOUNT PIPELINE RUNNER — a Lambda in a customer AWS account that
  * starts and stops that account's pipelines with its OWN role, on signed
- * requests from the platform. Deployed by `pipeline-manager infra setup-runner`
+ * requests from the platform. Deployed by `pipeline-manager infra setup-account`
  * (stack template: src/templates/runner-stack.json, completed by
  * utils/runner-template.ts). The platform holds no AWS access, no role and no
  * account number for this account; all it ever learns back is an outcome, an

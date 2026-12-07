@@ -52,6 +52,14 @@ describe('account-stack.json', () => {
     });
   });
 
+  it('AllowedPipelinePrefixes says a console edit of it alone does not widen the runner (the IAM grants and reporting rules are generated from it)', () => {
+    const d = base().Parameters.AllowedPipelinePrefixes.Description as string;
+    expect(d).toContain('setup-account --allowed-prefixes');
+    expect(d).toMatch(/IAM/);
+    // CloudFormation caps a parameter description at 4000 characters.
+    expect(d.length).toBeLessThanOrEqual(4000);
+  });
+
   it('has no hard-coded partition', () => {
     expect(rawBase).not.toMatch(/arn:aws:/);
   });

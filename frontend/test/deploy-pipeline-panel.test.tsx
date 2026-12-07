@@ -22,7 +22,7 @@ import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { DEPLOY_SETUP_COMMAND } from '@pipeline-builder/api-core/pipeline-runners';
-import { ApiError, StepUpRequiredError } from '../src/lib/api/errors';
+import { ApiError, MfaRequiredError, StepUpRequiredError } from '../src/lib/api/errors';
 import { PIPELINE_RUNNERS_HREF } from '../src/lib/pipeline-runners';
 import { DEPLOY_ERROR_COPY } from '../src/lib/pipeline-deploys';
 import { at } from './helpers/at';
@@ -46,6 +46,7 @@ const api = {
   getLatestPipelineDeploy: jest.fn<AnyFn>(),
   cancelPipelineDeploy: jest.fn<AnyFn>(),
   getPipelineById: jest.fn<AnyFn>(),
+  testPipelineRunner: jest.fn<AnyFn>(),
 };
 jest.mock('@/lib/api', () => ({
   __esModule: true,
@@ -55,7 +56,7 @@ jest.mock('@/lib/api', () => ({
 import { DeployPipelinePanel } from '../src/components/pipeline/DeployPipelinePanel';
 
 const runner = (over: Record<string, unknown> = {}) => ({
-  id: 'r1', label: 'prod', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, isDefault: false, ...over,
+  id: 'r1', label: 'prod', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, prefixFix: null, testable: false, isDefault: false, ...over,
 });
 /** The server's targets; with one deployable runner and no `preferred` given, it is the preferred one (as the server answers). */
 const targets = (runners: Array<ReturnType<typeof runner>>, over: Record<string, unknown> = {}) => {
@@ -107,20 +108,48 @@ describe('no deployable runner', () => {
     expect(within(why).getByText(/prod/)).toBeInTheDocument();
     expect(why).toHaveTextContent(/deploys are not enabled/i);
     expect(why).toHaveTextContent(/staging/);
-    expect(why).toHaveTextContent(/prefix/i);
+    expect(why).toHaveTextContent(/allowlist does not cover/i);
     // One runner has deploys off, so the setup command still helps.
     expect(screen.getByText(/Turn deploys on for a runner/)).toBeInTheDocument();
   });
 
-  it('only a prefix mismatch: no "turn deploys on" command (deploys are already on); the reason says how to fix it', async () => {
+  it('only a prefix mismatch on an own runner (a runner admin): no "turn deploys on" command; the exact widening command, the account to run it in, and why it is a CLI step', async () => {
     api.getDeployTargets.mockResolvedValue(targets([
-      runner({ deployable: false, reason: 'prefix_mismatch' }),
+      runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true }),
     ]));
     render(<DeployPipelinePanel pipelineId="p1" />);
     const why = await screen.findByTestId('deploy-no-runner-reasons');
-    expect(why).toHaveTextContent(/set the pipeline's organization/i);
-    expect(why).toHaveTextContent(/--pipeline-prefix/);
+    expect(why).toHaveTextContent(/allowlist does not cover this pipeline/i);
+    expect(why).not.toHaveTextContent(/set the pipeline's organization|--pipeline-prefix|</);
+    const fix = screen.getByTestId('prefix-fix-r1');
+    expect(within(fix).getByText(WIDEN.command)).toBeInTheDocument();
+    expect(fix).toHaveTextContent('123456789012');
+    expect(fix).toHaveTextContent(/IAM permissions and event forwarding/);
+    // The other way: a name the allowlist already covers (the organization itself is fixed).
+    expect(fix).toHaveTextContent(/rename the pipeline/i);
+    expect(fix).toHaveTextContent('acme-shop');
     expect(screen.queryByText(/Turn deploys on for a runner/)).not.toBeInTheDocument();
+  });
+
+  it('a parent\'s runner with a prefix mismatch: its owner must widen it — no command', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([
+      runner({ isOwn: false, ownerOrgName: 'Acme Corp', deployable: false, reason: 'prefix_mismatch' }),
+    ]));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const why = await screen.findByTestId('deploy-no-runner-reasons');
+    expect(why).toHaveTextContent(/only its owner, Acme Corp, can widen it/);
+    expect(screen.queryByText(/--allowed-prefixes/)).not.toBeInTheDocument();
+  });
+
+  it('a pipeline named like another organization\'s: no widening offered, says whose runner it is', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([
+      runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: { kind: 'other_organization', pipelineOrganization: 'globex', runnerOrganization: 'acme' } }),
+    ]));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const why = await screen.findByTestId('deploy-no-runner-reasons');
+    expect(why).toHaveTextContent(/belongs to acme and can't be widened to another organization's pipelines/);
+    expect(why).toHaveTextContent(/globex/);
+    expect(screen.queryByText(/--allowed-prefixes/)).not.toBeInTheDocument();
   });
 
   it('runners unavailable on the platform: says so', async () => {
@@ -472,6 +501,11 @@ describe('round 8 regressions', () => {
   });
 });
 
+const WIDEN = {
+  kind: 'widen', addPrefix: 'acme-', prefixes: ['acme-shop', 'acme-'], awsAccountId: '123456789012', region: 'us-east-1',
+  command: 'pipeline-manager infra setup-account --deploy --region us-east-1 --account r1 --allowed-prefixes acme-shop,acme-',
+};
+
 const ENABLE = {
   consoleUrl: 'https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/update/template?stackId=pipeline-builder-runner-r1',
   stackName: 'pipeline-builder-runner-r1', region: 'us-east-1',
@@ -514,6 +548,133 @@ describe('turning deploys on without the CLI', () => {
     expect(api.getDeployTargets).toHaveBeenCalledTimes(reads + 1);
     await act(async () => { await jest.advanceTimersByTimeAsync(ENABLE_DEPLOY_RECHECK_MS); });
     expect(api.getDeployTargets).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it('"Check again" (a runner admin): a signed test ping refreshes what the runner reports, then the targets are re-read', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    api.testPipelineRunner.mockResolvedValue({ success: true, data: { ok: true, outcome: 'pong' } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    await waitFor(() => expect(api.testPipelineRunner).toHaveBeenCalledWith('r1', 'tok'));
+    expect(await screen.findByRole('button', { name: 'Deploy to prod (us-east-1)' })).toBeInTheDocument();
+  });
+
+  it('"Check again" whose ping fails says why', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'deploy_not_enabled', testable: true })]));
+    api.testPipelineRunner.mockResolvedValue({ success: true, data: { ok: false, errorCode: 'timeout' } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    expect(await screen.findByTestId('runner-check-failed')).toHaveTextContent(/prod did not answer/);
+    // It keeps checking (a stack update may still be finishing), and says so.
+    expect(screen.getByTestId('runner-recheck-status')).toHaveTextContent(/Checking every 30 seconds/);
+  });
+
+  it('no "Check again" for a runner the caller may not test (not a runner admin, or not their own)', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([
+      runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: false }),
+      runner({ id: 'r2', label: 'parent', isOwn: false, ownerOrgName: 'Acme', deployable: false, reason: 'deploy_not_enabled' }),
+    ]));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    await screen.findByTestId('deploy-no-runner-reasons');
+    expect(screen.queryByRole('button', { name: /Check .* again/ })).not.toBeInTheDocument();
+  });
+
+  it('"Check again" whose ping answers: the live status line names the runner that answered and says the wait goes on', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    api.testPipelineRunner.mockResolvedValue({ success: true, data: { ok: true, outcome: 'pong' } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    // The polite live region is on the page before the check, so its text is announced when it changes.
+    const status = screen.getByTestId('runner-recheck-status');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(status).toHaveTextContent('');
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    await waitFor(() => expect(status).toHaveTextContent(/prod answered the test.*Checking every 30 seconds/));
+    expect(screen.queryByTestId('runner-check-failed')).not.toBeInTheDocument();
+  });
+
+  it('"Check again" refused (no permission, rate limit): says why, and does not claim to keep checking', async () => {
+    jest.useFakeTimers();
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    api.testPipelineRunner.mockRejectedValue(new ApiError('You do not have permission to do that', 403, 'FORBIDDEN'));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up')); });
+    expect(await screen.findByTestId('runner-check-failed')).toHaveTextContent('You do not have permission to do that');
+    expect(screen.getByTestId('runner-recheck-status')).not.toHaveTextContent(/Checking every/);
+    const reads = api.getDeployTargets.mock.calls.length;
+    await act(async () => { await jest.advanceTimersByTimeAsync(ENABLE_DEPLOY_RECHECK_MS * 3); });
+    expect(api.getDeployTargets).toHaveBeenCalledTimes(reads);
+  });
+
+  it('"Check again" refused with a runner code reads that code\'s copy', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    api.testPipelineRunner.mockRejectedValue(new ApiError('runner revoked', 409, 'RUNNER_REVOKED'));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    expect(await screen.findByTestId('runner-check-failed')).toHaveTextContent('The pipeline runner was revoked.');
+  });
+
+  it('"Check again" refused for MFA: the shell\'s dialog says so — no second error here', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    api.testPipelineRunner.mockRejectedValue(new MfaRequiredError('Two-factor authentication required', 'MFA_REQUIRED'));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up')); });
+    await waitFor(() => expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('runner-check-failed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert', { name: /Two-factor/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Two-factor authentication required/)).not.toBeInTheDocument();
+  });
+
+  it('"Check again" whose token the global step-up dialog re-prompts for: no error, and the replayed ping is followed', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true })]));
+    const refusal = new StepUpRequiredError('Step-up required', 'STEP_UP_REQUIRED');
+    refusal.attachResume(Promise.resolve({ success: true, data: { ok: true, outcome: 'pong' } }));
+    api.testPipelineRunner.mockRejectedValue(refusal);
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    const reads = api.getDeployTargets.mock.calls.length;
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    await waitFor(() => expect(screen.getByTestId('runner-recheck-status')).toHaveTextContent(/prod answered the test/));
+    expect(api.getDeployTargets.mock.calls.length).toBeGreaterThan(reads);
+    expect(screen.queryByTestId('runner-check-failed')).not.toBeInTheDocument();
+  });
+
+  it('"Check again" on one runner does not tell the other runner\'s console card it is waiting for deploys', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([
+      runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: true }),
+      runner({ id: 'r2', label: 'staging', deployable: false, reason: 'deploy_not_enabled', enableDeploy: ENABLE, testable: true }),
+    ]));
+    api.testPipelineRunner.mockResolvedValue({ success: true, data: { ok: true, outcome: 'pong' } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    await waitFor(() => expect(screen.getByTestId('runner-recheck-status')).toHaveTextContent(/prod answered the test/));
+    expect(screen.queryByTestId('enable-deploy-waiting')).not.toBeInTheDocument();
+  });
+
+  it('an own runner the caller may not manage: no widening command (setup-account needs a runner admin), who can widen it instead', async () => {
+    // The server sends a widening fix only to a runner admin: a non-admin gets none.
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: null, testable: false })]));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const why = await screen.findByTestId('deploy-no-runner-reasons');
+    expect(why).toHaveTextContent(/an administrator of your organization can widen it/);
+    expect(screen.queryByTestId('prefix-fix-r1')).not.toBeInTheDocument();
+    expect(screen.queryByText(/--allowed-prefixes/)).not.toBeInTheDocument();
+  });
+
+  it('a runner admin whose runner cannot be tested (no function URL yet) still gets the widening command', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'prefix_mismatch', prefixFix: WIDEN, testable: false })]));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const why = await screen.findByTestId('deploy-no-runner-reasons');
+    expect(why).toHaveTextContent(/widen it with the command below/);
+    expect(screen.getByTestId('prefix-fix-r1')).toHaveTextContent(/--allowed-prefixes acme-shop,acme-/);
+    expect(screen.queryByRole('button', { name: /Check .* again/ })).not.toBeInTheDocument();
   });
 
   it('a parent\'s runner with deploys off (no enableDeploy) offers no button', async () => {
