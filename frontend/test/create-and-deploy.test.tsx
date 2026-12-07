@@ -232,16 +232,21 @@ describe('Create and deploy / Create only', () => {
 describe('a create that fails', () => {
   it('scrolls its error into view and moves focus to it', async () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    // jsdom has no scrollIntoView: stand one in for this test only.
     const scrolled = jest.fn();
     Element.prototype.scrollIntoView = scrolled as unknown as Element['scrollIntoView'];
-    const onSubmit = jest.fn<AnyFn>().mockRejectedValue(new Error('The project name is taken'));
-    render(<Harness onSubmit={onSubmit} />);
-    await uploadDraft();
-    fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
-    const error = await screen.findByTestId('create-error');
-    expect(error).toHaveTextContent('The project name is taken');
-    await waitFor(() => expect(error).toHaveFocus());
-    expect(scrolled).toHaveBeenCalled();
+    try {
+      const onSubmit = jest.fn<AnyFn>().mockRejectedValue(new Error('The project name is taken'));
+      render(<Harness onSubmit={onSubmit} />);
+      await uploadDraft();
+      fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
+      const error = await screen.findByTestId('create-error');
+      expect(error).toHaveTextContent('The project name is taken');
+      await waitFor(() => expect(error).toHaveFocus());
+      expect(scrolled).toHaveBeenCalled();
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
   });
 });
 
@@ -254,6 +259,18 @@ describe('"Deploy with" per tab', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'From prompt' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
     expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r2');
+  });
+
+  it('a pick does not outlive the dialog: reopened, the server\'s preference stands again', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r1', region: null, via: 'last_used' } }));
+    const props = { onClose: () => undefined, onSubmit: jest.fn<AnyFn>(), createLoading: false, createError: null, createSuccess: null, canPublish: false } as const;
+    const { rerender } = render(<CreatePipelineModal isOpen {...props} />);
+    await uploadDraft();
+    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' }), { target: { value: 'r2' } });
+    rerender(<CreatePipelineModal isOpen={false} {...props} />);
+    rerender(<CreatePipelineModal isOpen {...props} />);
+    await uploadDraft();
+    expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r1');
   });
 });
 

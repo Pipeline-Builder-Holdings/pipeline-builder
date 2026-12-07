@@ -112,7 +112,6 @@ interface Flight<TResult> {
   scope: unknown;
 }
 
-
 function applyInvalidations(targets: ReadonlyArray<InvalidateTarget> | undefined): void {
   for (const t of targets ?? []) {
     try { invalidate[t](); } catch { /* a cache must never break a write's outcome */ }

@@ -195,9 +195,9 @@ export default function CreatePipelineModal({
   const [deployRunners, setDeployRunners] = useState<Partial<Record<CreatePipelineTab, { runnerId: string; region: string } | null>>>({});
   // Why "Deploy with" has no choice yet (Create and deploy's reason in the split button's menu).
   const [deployBlocked, setDeployBlocked] = useState<string | null>(null);
-  const [deployIntent, setDeployIntent] = useState<DeployWithChoice | null>(null);
-  // Create only: the runner and region "Deploy with" showed, preselected (not started) on the next step.
-  const [deployPick, setDeployPick] = useState<DeployWithChoice | null>(null);
+  // What the last submit asked for, and the "Deploy with" choice it saw: the next
+  // step starts the deploy there (Create and deploy) or preselects it (Create only).
+  const [submitted, setSubmitted] = useState<{ intent: 'create' | 'deploy'; choice: DeployWithChoice | null } | null>(null);
   // The created view's deploy phase (closing mid-deploy says it continues).
   const [deployPhase, setDeployPhase] = useState<DeployPanelPhase | null>(null);
   const toast = useOptionalToast();
@@ -220,7 +220,11 @@ export default function CreatePipelineModal({
       setVisibility('org');
       resetWizard();
       setPreviewError(null);
-      setDeployIntent(null);
+      // A new session: nothing chosen, submitted or deploying from the last one carries over.
+      setSubmitted(null);
+      setDeployPicks({});
+      setDeployRunners({});
+      setDeployPhase(null);
     }
   }, [isOpen, resetWizard, initialTab]);
 
@@ -247,8 +251,7 @@ export default function CreatePipelineModal({
   // a second click in that window from creating the pipeline twice.
   const submitM = useMutation({
     fn: async (intent: 'create' | 'deploy', choice: DeployWithChoice | null, create: () => Promise<void>) => {
-      setDeployIntent(intent === 'deploy' ? choice : null);
-      setDeployPick(choice);
+      setSubmitted({ intent, choice });
       setSubmitIntent(intent);
       setCreatedProvider(activeTab === 'ai' ? gitProvider : null);
       try {
@@ -488,7 +491,11 @@ export default function CreatePipelineModal({
         )}
       >
         <SuccessAlert message={createSuccess} className="mb-4" />
-        <DeployNextStep pipelineId={createdPipelineId} autoStart={deployIntent ?? undefined} preselect={deployIntent ? undefined : deployPick ?? undefined} onPhase={setDeployPhase} onDeployed={onDeployed} sourceProvider={createdProvider ?? undefined} />
+        <DeployNextStep
+          pipelineId={createdPipelineId}
+          autoStart={submitted?.intent === 'deploy' ? submitted.choice ?? undefined : undefined}
+          preselect={submitted?.intent === 'create' ? submitted.choice ?? undefined : undefined}
+          onPhase={setDeployPhase} onDeployed={onDeployed} sourceProvider={createdProvider ?? undefined} />
       </Modal>
     );
   }

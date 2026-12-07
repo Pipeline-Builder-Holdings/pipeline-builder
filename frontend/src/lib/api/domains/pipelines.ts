@@ -238,6 +238,11 @@ const DRAIN_PAGE_SIZE = 1000;
 /** Runaway guard for the drain — 50 × 1000 rows is far past any real org. */
 const DRAIN_MAX_PAGES = 50;
 
+/** A source-options query string: `fresh` (skip the server's cached listing) is sent only when true. */
+function sourceOptionsQuery({ fresh, ...q }: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }): string {
+  return buildQuery({ ...q, ...(fresh ? { fresh: true } : {}) });
+}
+
 export function pipelinesApi(core: ApiCore) {
   return {
     // ============================================
@@ -579,8 +584,7 @@ export function pipelinesApi(core: ApiCore) {
      * handshake was finished in the AWS console); sent only when true.
      */
     getSourceOptions: async (q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
-      const { fresh, ...rest } = q;
-      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${buildQuery({ ...rest, ...(fresh ? { fresh: true } : {}) })}`, { signal: opts?.signal });
+      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${sourceOptionsQuery(q)}`, { signal: opts?.signal });
     },
 
     /**
@@ -588,9 +592,8 @@ export function pipelinesApi(core: ApiCore) {
      * runner in its source connection's account and region, else the runner it last deployed through. `fresh`: as above.
      */
     getPipelineSourceOptions: async (pipelineId: string, q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
-      const { fresh, ...rest } = q;
       return core.request<ApiResponse<SourceOptionsDto>>(
-        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${buildQuery({ ...rest, ...(fresh ? { fresh: true } : {}) })}`,
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${sourceOptionsQuery(q)}`,
         { signal: opts?.signal },
       );
     },
