@@ -14,7 +14,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError, providerLabel } from '@/lib/constants';
 import { PASSKEY_ENROLMENT_HREF } from '@/lib/security-links';
-import { cancelPasskeyCeremony, stepUpWithPasskey } from '@/lib/passkeys';
+import { cancelPasskeyCeremony, dropPrefetchedStepUp, passkeyOutcomeOf, prefetchPasskeyStepUp, stepUpWithPasskey } from '@/lib/passkeys';
 import { useAbortPasskeyOnLeave } from '@/hooks/useAbortPasskeyOnLeave';
 import { runProviderReauth } from '@/lib/step-up-reauth';
 import { webauthnErrorMessage } from '@/lib/webauthn';
@@ -67,6 +67,9 @@ const PASSWORD_ONLY: AuthFactors = { hasPassword: true, passkeyCount: 0, hasTotp
 
 /** The server's refusal of every passkey this account holds, under the org's authenticator allowlist. */
 const PASSKEY_NOT_ALLOWED = 'WEBAUTHN_AUTHENTICATOR_NOT_ALLOWED';
+
+/** How a passkey attempt ends in the browser, before the server saw anything: another tap is likely. */
+const BROWSER_ENDED: ReadonlySet<string | undefined> = new Set(['not_allowed', 'not_allowed_fast', 'timed_out']);
 
 /** What to call a provider option in the button. */
 function optionLabel(option: ReauthProvider): string {
@@ -176,6 +179,11 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
     formatError: (err) => webauthnErrorMessage(err, 'Could not confirm with that passkey', 'authenticate') ?? '',
     onError: (err, message) => {
       if ((err as { code?: string } | null)?.code === PASSKEY_NOT_ALLOWED) setPasskeyRefused(true);
+      // The sheet was dismissed or never answered: the tap spent its challenge,
+      // so fetch the next now — another tap must not wait on the network. Not
+      // after a server's answer (a refusal, a rate limit): that would only
+      // spend more of the step-up budget.
+      if (BROWSER_ENDED.has(passkeyOutcomeOf(err))) void prefetchPasskeyStepUp();
       setError(message || null);
     },
   });
@@ -238,6 +246,17 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
   // them would only produce a confusing second failure.
   const hasPassword = !requireStrongFactor && (factors?.hasPassword ?? false);
   const hasPasskeys = (factors?.passkeyCount ?? 0) > 0 && !passkeyRefused;
+
+  // The passkey's challenge is fetched while the dialog is open, so a tap asks
+  // the browser inside its own click — after a network round trip Safari may
+  // refuse it, or show nothing. It spends one of the per-user step-up budget's
+  // requests (5/min, every factor), as the tap's own fetch would. Let go of
+  // when the dialog closes.
+  useEffect(() => {
+    if (!hasPasskeys) return undefined;
+    void prefetchPasskeyStepUp();
+    return () => dropPrefetchedStepUp();
+  }, [hasPasskeys]);
   const hasTotp = factors?.hasTotp ?? false;
   const providers = requireStrongFactor ? [] : (factors?.providers ?? []);
 

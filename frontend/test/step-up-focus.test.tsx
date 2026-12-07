@@ -36,7 +36,7 @@ jest.mock('../src/lib/api', () => ({
   },
 }));
 jest.mock('../src/lib/step-up-reauth', () => ({ __esModule: true, runProviderReauth: jest.fn<AnyFn>() }));
-jest.mock('../src/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>() }));
+jest.mock('../src/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>(), prefetchPasskeyStepUp: jest.fn<AnyFn>(async () => undefined), dropPrefetchedStepUp: jest.fn<AnyFn>(), passkeyOutcomeOf: jest.fn<AnyFn>() }));
 
 const factors = (over: Partial<AuthFactors> = {}): AuthFactors => ({
   hasPassword: true, passkeyCount: 0, hasTotp: false, providers: [], ...over,

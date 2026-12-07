@@ -141,10 +141,12 @@ export const PASSKEY_MODES = ['autofill', 'button', 'stepup', 'register'] as con
  * How a passkey ceremony went, as the browser saw it (frontend lib/passkeys.ts
  * classifies). `started` once per browser request; then one terminal outcome —
  * except `settle_cap`, an extra mark on a request that started before the one
- * it replaced had finished unwinding.
+ * it replaced had finished unwinding. `retry_tap` stands alone (no `started`):
+ * an enrolment tap that found an earlier request open and closed it instead of
+ * asking the browser.
  */
 export const PASSKEY_OUTCOMES = [
-  'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'error',
+  'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'retry_tap', 'error',
 ] as const;
 /** A coarse browser family — never the user agent itself. */
 export const PASSKEY_BROWSERS = ['safari', 'chrome', 'firefox', 'other'] as const;

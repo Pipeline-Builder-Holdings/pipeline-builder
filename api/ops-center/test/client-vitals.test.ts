@@ -188,7 +188,7 @@ describe('passkey ceremony outcomes', () => {
   it('pins the closed label sets', () => {
     expect([...PASSKEY_MODES]).toEqual(['autofill', 'button', 'stepup', 'register']);
     expect([...PASSKEY_OUTCOMES]).toEqual([
-      'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'error',
+      'started', 'succeeded', 'cancelled_by_user', 'not_allowed_fast', 'not_allowed', 'timed_out', 'settle_cap', 'aborted_superseded', 'retry_tap', 'error',
     ]);
     expect([...PASSKEY_BROWSERS]).toEqual(['safari', 'chrome', 'firefox', 'other']);
   });
@@ -225,6 +225,12 @@ describe('passkey ceremony outcomes', () => {
     expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'button', outcome: 'started', browser: 'safari' });
     expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'button', outcome: 'not_allowed_fast', browser: 'safari' });
     expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'autofill', outcome: 'settle_cap', browser: 'chrome' });
+  });
+
+  it('counts an enrolment tap that closed an earlier prompt instead of starting (retry_tap)', async () => {
+    const res = await runPasskey({ samples: [sample({ mode: 'register', outcome: 'retry_tap' })] });
+    expect(res.statusCode).toBe(204);
+    expect(incCounter).toHaveBeenCalledWith('client_passkey_ceremonies_total', { mode: 'register', outcome: 'retry_tap', browser: 'safari' });
   });
 
   it('answers 400 and records nothing for an invalid body', async () => {

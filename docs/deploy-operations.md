@@ -811,19 +811,23 @@ In `alert-rules.yml` on **all four targets**, from the billing service's `/metri
 
 These series are created at 0 when billing starts (`helpers/failure-metrics.ts`), so the first failure on a replica counts as an increase.
 
-### Passkey sign-in alerts
+### Passkey alerts
 
 In `alert-rules.yml` on **all four targets**, from ops-center's `/metrics`; the promtool cases are in the minikube suite and in `deploy/local/docker/config/prometheus/alert-rules.test.yml`.
 
 | Alert | Fires when | Severity |
 |-------|-----------|----------|
 | `PasskeySignInsFailing` | over half of one `(mode, browser)`'s passkey sign-in requests in 30 min died in the browser, over at least 20 attempts (15 min) | warning |
+| `PasskeyPromptsFailing` | over half of one `(mode, browser)`'s enrolment or step-up attempts in 6 h died in the browser, over at least 5 attempts (15 min) | warning |
 
-**What it reads.** The sign-in page reports how every passkey request went to ops-center (`POST /api/observability/client-vitals/passkey`, anonymous — a failed sign-in has no session), counted on `client_passkey_ceremonies_total{mode,outcome,browser}`. `mode` is `autofill` (the email field's suggestions), `button` ("Sign in with a passkey"), `stepup` or `register`; `browser` is the engine family (`safari` covers every iOS browser); `outcome` is one of `started`, `succeeded`, `cancelled_by_user`, `not_allowed_fast`, `not_allowed`, `timed_out`, `settle_cap`, `aborted_superseded`, `error`. All three are closed sets checked by ops-center, so the counter has at most 144 series. The alert divides `not_allowed_fast + timed_out + settle_cap` by `started`, for `button` and `autofill`:
+**What it reads.** The sign-in page reports how every passkey request went to ops-center (`POST /api/observability/client-vitals/passkey`, anonymous — a failed sign-in has no session), counted on `client_passkey_ceremonies_total{mode,outcome,browser}`. `mode` is `autofill` (the email field's suggestions), `button` ("Sign in with a passkey"), `stepup` or `register`; `browser` is the engine family (`safari` covers every iOS browser); `outcome` is one of `started`, `succeeded`, `cancelled_by_user`, `not_allowed_fast`, `not_allowed`, `timed_out`, `settle_cap`, `aborted_superseded`, `retry_tap`, `error`. All three are closed sets checked by ops-center, so the counter has at most 160 series. `PasskeySignInsFailing` divides `not_allowed_fast + timed_out + settle_cap` by `started`, for `button` and `autofill`:
 
 - **`not_allowed_fast`** — the browser refused the request within a second, before any sheet could have shown. The person saw "Couldn't open the passkey prompt — tap again."
 - **`timed_out`** — the browser never answered, and the page's own watchdog ended the wait at the challenge's timeout plus 2 s: `WEBAUTHN_LOGIN_BUTTON_TTL_MS` (5 min) for the button, `WEBAUTHN_CHALLENGE_TTL_MS` for the others.
 - **`settle_cap`** — a request started before the one it replaced had finished unwinding (the page waits up to 2 s). This is the Safari hang the serialization in `frontend/src/lib/passkeys.ts` exists to avoid.
+- **`retry_tap`** — enrolment only, and with no `started` before it: the **Create passkey** tap found an earlier request still open, closed it, and asked for another tap instead of asking the browser late (Safari shows no sheet for a request that does not come straight from the tap). The person saw "Press Create passkey again", or "Reload the page" when the earlier request never let go (and every tap after it, until it does).
+
+`PasskeyPromptsFailing` is the same signal for `register` and `stepup`, which are far too rare for a floor of 20 in 30 minutes: it divides `not_allowed_fast + timed_out + retry_tap` by `started + retry_tap` over 6 hours, with a floor of 5 attempts. It leaves `settle_cap` out: that marks a request which also ends with an outcome of its own (a late start that never answers is `settle_cap` *and* `timed_out`), so counting it would count one attempt twice — enrolment never reports it at all, since it asks for another tap instead of starting late.
 
 A dismissed sheet (`not_allowed`), the person's own Cancel (`cancelled_by_user`) and an autofill request replaced by the button or a password (`aborted_superseded`, the normal case) are not failures and are not counted.
 
@@ -834,7 +838,15 @@ A dismissed sheet (`not_allowed`), the person's own Cancel (`cancelled_by_user`)
 3. **Mostly `timed_out` or `settle_cap`.** The browser accepted the request and never answered. This is usually a browser regression (check the `browser` label against a recent OS or browser release), or a change to the ceremony hand-off in `frontend/src/lib/passkeys.ts`.
 4. **Compare with the server.** `platform_webauthn_ceremonies_total{type="login"}` counts what reached platform (`outcome="success"` or `"failure"`). If those failures rise too, the problem is server-side (credential or challenge verification), not in the browser. The server's options count is not a useful denominator: the page fetches options for the autofill request on every load, and for the button whenever it looks about to be used (hovered, focused, or on screen once the page is idle), so most are never used. A sudden `503 WEBAUTHN_BUSY` from `POST /api/auth/webauthn/login/options` means platform's pending-ceremony store is full (`WEBAUTHN_MAX_PENDING_CEREMONIES`); the sign-in page then says "Passkey sign-in is busy".
 
-The anonymous endpoint is bounded by two per-IP buckets: client-vitals' own (`CLIENT_VITALS_LIMITER_IP_MAX`, shared with the signed-in leg) and a tighter one of its own (`CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX`). A forged burst can therefore move the ratio for a while but cannot add series. Because of that, the alert is a warning and never pages.
+The anonymous endpoint is bounded by two per-IP buckets: client-vitals' own (`CLIENT_VITALS_LIMITER_IP_MAX`, shared with the signed-in leg) and a tighter one of its own (`CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX`). A forged burst can therefore move the ratio for a while but cannot add series. Because of that, both alerts are warnings and never pages.
+
+**Runbook — Passkey enrolments or step-ups failing.** Nobody is locked out: a step-up can use another factor, and a passkey can be added later. But for that browser, people cannot add a passkey (`register`) or confirm with one (`stepup`).
+
+1. Break it down: `sum by (outcome) (increase(client_passkey_ceremonies_total{mode="<mode>",browser="<browser>"}[6h]))`.
+2. **Mostly `timed_out`.** The browser was asked and never answered. A person saw the **Create passkey** spinner (or the step-up's) run until the challenge expired (`WEBAUTHN_CHALLENGE_TTL_MS`), unless they pressed Cancel. Look for a change that put an `await` between the tap and the browser call in `frontend/src/lib/passkeys.ts`, or in `PasskeySection` / `StepUpDialog`: enrolment and step-up must ask the browser inside the tap (the step-up challenge is fetched when the dialog opens, and again after a dismissed sheet, for that reason). For `stepup`, a high `settle_cap` alongside points at the same thing: requests starting late, after waiting for an earlier one.
+3. **Mostly `retry_tap`.** Something on the page leaves a WebAuthn request open when the panel is reached. Find which: the request is usually a step-up or a sign-in page's autofill request that the browser never unwound.
+4. **Mostly `not_allowed_fast`.** As for sign-in: RP ID or origin, or a lost user gesture.
+5. **`started` with no ending, or many `cancelled_by_user`.** A cancel is not counted, so a sheet that never opened and that people cancelled out of shows only here: compare `cancelled_by_user` with `succeeded` for the same browser against another browser. For one person's report (for example "Create passkey never stops"), the same query over the hour they tried tells a browser that never answered (`started`, then `timed_out` or `cancelled_by_user`) from a server that refused the result (`started`, then `error`; check `platform_webauthn_ceremonies_total{type="register"}` (`type="stepup"` for a step-up)).
 
 ### The monitoring stack itself
 
@@ -872,7 +884,7 @@ accepts writes at all, because RustFS exposes no Prometheus endpoint of its own.
 
 #### Inhibition: suppressing consequences, and what cannot be suppressed
 
-At 265 rules one root cause is a pager flood, and a flood is functionally the same
+At 266 rules one root cause is a pager flood, and a flood is functionally the same
 as no alert. The inhibition tree in `alertmanager.yml` suppresses the consequences
 of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service
 being down.

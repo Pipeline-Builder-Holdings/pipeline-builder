@@ -41,6 +41,7 @@ const completePasskeyLogin = jest.fn<AnyFn>();
 const getPasskeyStepUpOptions = jest.fn<AnyFn>();
 const verifyPasskeyStepUp = jest.fn<AnyFn>();
 const verifyPasskeyRegistration = jest.fn<AnyFn>();
+const getPasskeyRegistrationOptions = jest.fn<AnyFn>();
 jest.mock('../src/lib/api', () => ({
   __esModule: true,
   default: {
@@ -49,6 +50,7 @@ jest.mock('../src/lib/api', () => ({
     getPasskeyStepUpOptions: (...a: unknown[]) => getPasskeyStepUpOptions(...a),
     verifyPasskeyStepUp: (...a: unknown[]) => verifyPasskeyStepUp(...a),
     verifyPasskeyRegistration: (...a: unknown[]) => verifyPasskeyRegistration(...a),
+    getPasskeyRegistrationOptions: (...a: unknown[]) => getPasskeyRegistrationOptions(...a),
   },
 }));
 
@@ -58,13 +60,18 @@ jest.mock('../src/lib/telemetry/passkey', () => ({
 }));
 
 import {
+  beginPasskeyRegistration,
   cancelPasskeyAutofill,
   cancelPasskeyCeremony,
   finishPasskeyRegistration,
   isPasskeyChallengeExpired,
+  isPasskeyPromptStuck,
+  isPasskeyRetryTap,
   passkeyNeverStarted,
   passkeyOutcomeOf,
+  dropPrefetchedStepUp,
   prefetchPasskeySignIn,
+  prefetchPasskeyStepUp,
   signInWithPasskey,
   stepUpWithPasskey,
   CHALLENGE_SAFETY_MARGIN_MS,
@@ -91,6 +98,7 @@ beforeEach(() => {
   jest.useRealTimers();
   __resetPasskeysForTests();
   getPasskeyLoginOptions.mockReset();
+  getPasskeyStepUpOptions.mockReset();
   startAuthentication.mockReset();
   startRegistration.mockReset();
   cancelCeremony.mockReset();
@@ -381,12 +389,232 @@ describe('step-up and enrolment share the one-request-at-a-time hand-off', () =>
     expect(reported()).toEqual(['register:started', 'register:succeeded']);
   });
 
+  // iPad: "Create passkey" spun forever. An earlier request was still open
+  // (one Safari never unwinds), so the tap waited out the settle cap and only
+  // then asked for the passkey — outside the click, and on top of the stuck
+  // request: no sheet, and nothing to end the wait for minutes.
+  it('enrolment never asks the browser after a wait: with a request still open, the tap ends it and asks for another tap', async () => {
+    jest.useFakeTimers();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step'));
+    startAuthentication.mockImplementationOnce(() => new Promise(() => undefined));
+    const stuck = stepUpWithPasskey().catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(startAuthentication).toHaveBeenCalledTimes(1);
+
+    startRegistration.mockResolvedValue({ id: 'new' });
+    verifyPasskeyRegistration.mockResolvedValue({ success: true, data: { passkey: { id: 'p1' } } });
+    const pending = () => ({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() });
+    const first = finishPasskeyRegistration(pending(), 'Laptop').catch((e) => e);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(startRegistration).not.toHaveBeenCalled();
+    const err = await first;
+    expect(isPasskeyRetryTap(err)).toBe(true);
+    // It never unwound: Safari keeps it, so another tap would sit on top of it — reload.
+    expect(isPasskeyPromptStuck(err)).toBe(true);
+    // One tap, one outcome: settle_cap marks a request that started, and none did.
+    expect(reported()).toEqual(['stepup:started', 'stepup:aborted_superseded', 'register:retry_tap']);
+
+    // Still stuck, another tap would hang on top of it exactly as before: it is
+    // told so at once — no second settle-cap wait, and no browser request.
+    const second = finishPasskeyRegistration(pending(), 'Laptop').catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+    const again = await second;
+    expect(isPasskeyPromptStuck(again)).toBe(true);
+    expect(startRegistration).not.toHaveBeenCalled();
+    expect(cancelCeremony).toHaveBeenCalledTimes(2);
+    expect(reported()).toEqual(['stepup:started', 'stepup:aborted_superseded', 'register:retry_tap', 'register:retry_tap']);
+    await stuck;
+  });
+
+  it('once a stuck request finally lets go, the next tap asks the browser inside its own click', async () => {
+    jest.useFakeTimers();
+    const earlier = deferred<unknown>();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step'));
+    startAuthentication.mockImplementationOnce(() => earlier.promise);
+    const prior = stepUpWithPasskey().catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+
+    const pending = () => ({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() });
+    const first = finishPasskeyRegistration(pending(), 'Laptop').catch((e) => e);
+    await jest.advanceTimersByTimeAsync(2_500);
+    expect(isPasskeyPromptStuck(await first)).toBe(true);
+
+    earlier.reject(abortError());
+    await jest.advanceTimersByTimeAsync(0);
+    startRegistration.mockResolvedValue({ id: 'new' });
+    verifyPasskeyRegistration.mockResolvedValue({ success: true, data: { passkey: { id: 'p1' } } });
+    const second = finishPasskeyRegistration(pending(), 'Laptop');
+    expect(startRegistration).toHaveBeenCalledTimes(1);
+    await expect(second).resolves.toEqual({ passkey: { id: 'p1' } });
+    await prior;
+  });
+
+  it('a request that unwinds promptly asks for one more tap, without calling the prompt stuck', async () => {
+    const earlier = deferred<unknown>();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step'));
+    startAuthentication.mockImplementationOnce(() => earlier.promise);
+    cancelCeremony.mockImplementation(() => { setTimeout(() => earlier.reject(abortError()), 20); });
+    const prior = stepUpWithPasskey().catch((e) => e);
+    await flush();
+
+    const err = await finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() }, 'Laptop').catch((e) => e);
+    expect(startRegistration).not.toHaveBeenCalled();
+    expect(isPasskeyRetryTap(err)).toBe(true);
+    expect(isPasskeyPromptStuck(err)).toBe(false);
+    expect(reported()).toEqual(['stepup:started', 'stepup:aborted_superseded', 'register:retry_tap']);
+    await prior;
+  });
+
+  it('fetching the enrolment challenge ends any request still open, so the Create passkey tap finds none', async () => {
+    const earlier = deferred<unknown>();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step'));
+    startAuthentication.mockImplementationOnce(() => earlier.promise);
+    cancelCeremony.mockImplementation(() => { setTimeout(() => earlier.reject(abortError()), 20); });
+    const prior = stepUpWithPasskey().catch((e) => e);
+    await flush();
+
+    getPasskeyRegistrationOptions.mockResolvedValue(options('reg'));
+    const pending = await beginPasskeyRegistration('tok');
+    expect(cancelCeremony).toHaveBeenCalled();
+
+    startRegistration.mockResolvedValue({ id: 'new' });
+    verifyPasskeyRegistration.mockResolvedValue({ success: true, data: { passkey: { id: 'p1' } } });
+    const done = finishPasskeyRegistration(pending, 'Laptop');
+    expect(startRegistration).toHaveBeenCalledTimes(1);
+    await expect(done).resolves.toEqual({ passkey: { id: 'p1' } });
+    await prior;
+  });
+
+  // The fetch's close could not end it (Safari kept it): the tap must not start
+  // on top of it — that was the endless spinner — but say to reload, at once.
+  it('a request the enrolment fetch could not close: the Create passkey tap says to reload instead of hanging on top of it', async () => {
+    jest.useFakeTimers();
+    getPasskeyStepUpOptions.mockResolvedValue(options('step'));
+    startAuthentication.mockImplementationOnce(() => new Promise(() => undefined));
+    const stuck = stepUpWithPasskey().catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+
+    getPasskeyRegistrationOptions.mockResolvedValue(options('reg'));
+    const ready = beginPasskeyRegistration('tok');
+    await jest.advanceTimersByTimeAsync(2_500);
+    const pending = await ready;
+
+    const tap = finishPasskeyRegistration(pending, 'Laptop').catch((e) => e);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(isPasskeyPromptStuck(await tap)).toBe(true);
+    expect(startRegistration).not.toHaveBeenCalled();
+    await stuck;
+  });
+
   it('a dismissed enrolment sheet is classified and reported like any other', async () => {
     startRegistration.mockRejectedValue(notAllowed());
     const err = await finishPasskeyRegistration({ ceremonyId: 'reg', options: { challenge: 'reg' } as never, fetchedAt: Date.now() }, 'Laptop').catch((e) => e);
     expect((err as Error).name).toBe('NotAllowedError');
     expect(passkeyOutcomeOf(err)).toBe('not_allowed_fast');
     expect(reported()).toEqual(['register:started', 'register:not_allowed_fast']);
+  });
+});
+
+describe('the step-up challenge is fetched before the tap', () => {
+  const stepUpReady = () => {
+    verifyPasskeyStepUp.mockResolvedValue({ success: true, data: { stepUpToken: 'tok' } });
+    startAuthentication.mockResolvedValue({ id: 'cred' });
+  };
+
+  it('with a prefetched challenge the tap asks the browser inside its own click — no request in between', async () => {
+    stepUpReady();
+    getPasskeyStepUpOptions.mockResolvedValue(options('pre'));
+    await prefetchPasskeyStepUp();
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(1);
+    const done = stepUpWithPasskey();
+    expect(startAuthentication).toHaveBeenCalledTimes(1);
+    await expect(done).resolves.toBe('tok');
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(1);
+    expect(verifyPasskeyStepUp).toHaveBeenCalledWith(expect.objectContaining({ ceremonyId: 'pre' }));
+  });
+
+  it('is single-use: the next step-up fetches its own', async () => {
+    stepUpReady();
+    getPasskeyStepUpOptions.mockResolvedValueOnce(options('pre')).mockResolvedValueOnce(options('next'));
+    await prefetchPasskeyStepUp();
+    await stepUpWithPasskey();
+    await stepUpWithPasskey();
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(2);
+    expect(verifyPasskeyStepUp).toHaveBeenLastCalledWith(expect.objectContaining({ ceremonyId: 'next' }));
+  });
+
+  it('prefetching again while one is held costs no request', async () => {
+    getPasskeyStepUpOptions.mockResolvedValue(options('pre'));
+    await prefetchPasskeyStepUp();
+    await prefetchPasskeyStepUp();
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('a held challenge too close to expiry is not used: the tap fetches a fresh one', async () => {
+    jest.useFakeTimers();
+    stepUpReady();
+    getPasskeyStepUpOptions.mockResolvedValueOnce(options('old')).mockResolvedValueOnce(options('fresh'));
+    await prefetchPasskeyStepUp();
+    jest.setSystemTime(Date.now() + 120_000 - CHALLENGE_SAFETY_MARGIN_MS + 1);
+    await stepUpWithPasskey();
+    expect(verifyPasskeyStepUp).toHaveBeenCalledWith(expect.objectContaining({ ceremonyId: 'fresh' }));
+  });
+
+  it('a dropped challenge (the dialog closed) is not used, and a failed prefetch is silent', async () => {
+    stepUpReady();
+    getPasskeyStepUpOptions.mockResolvedValueOnce(options('pre')).mockRejectedValueOnce(new Error('429')).mockResolvedValueOnce(options('tap'));
+    await prefetchPasskeyStepUp();
+    dropPrefetchedStepUp();
+    await expect(prefetchPasskeyStepUp()).resolves.toBeUndefined();
+    await stepUpWithPasskey();
+    expect(verifyPasskeyStepUp).toHaveBeenCalledWith(expect.objectContaining({ ceremonyId: 'tap' }));
+  });
+
+  // Each options request spends the per-user step-up budget (5/min, shared with
+  // every factor): a tap that lands while the prefetch is on its way uses it.
+  it('a tap while the prefetch is still in flight waits for it instead of fetching a second challenge', async () => {
+    stepUpReady();
+    const pre = deferred<unknown>();
+    getPasskeyStepUpOptions.mockImplementationOnce(() => pre.promise).mockResolvedValue(options('extra'));
+    void prefetchPasskeyStepUp();
+    const done = stepUpWithPasskey();
+    await flush();
+    expect(startAuthentication).not.toHaveBeenCalled();
+    pre.resolve(options('pre'));
+    await expect(done).resolves.toBe('tok');
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(1);
+    expect(verifyPasskeyStepUp).toHaveBeenCalledWith(expect.objectContaining({ ceremonyId: 'pre' }));
+  });
+
+  // The dialog closed (perhaps on sign-out) while its prefetch was on its way:
+  // what arrives belongs to nobody, and must not be handed to the next dialog.
+  it('a prefetch still in flight when the dialog closes is disowned: its challenge is never used', async () => {
+    stepUpReady();
+    const pre = deferred<unknown>();
+    getPasskeyStepUpOptions.mockImplementationOnce(() => pre.promise).mockResolvedValue(options('next'));
+    const landed = prefetchPasskeyStepUp();
+    dropPrefetchedStepUp();
+    pre.resolve(options('orphan'));
+    await landed;
+    await prefetchPasskeyStepUp();
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(2);
+    await stepUpWithPasskey();
+    expect(verifyPasskeyStepUp).toHaveBeenCalledWith(expect.objectContaining({ ceremonyId: 'next' }));
+  });
+
+  it('a step-up cancelled while it waits for the prefetch fetches nothing more and never asks the browser', async () => {
+    stepUpReady();
+    const pre = deferred<unknown>();
+    getPasskeyStepUpOptions.mockImplementationOnce(() => pre.promise);
+    void prefetchPasskeyStepUp();
+    const done = stepUpWithPasskey().catch((e) => e);
+    await flush();
+    void cancelPasskeyCeremony({ byUser: true });
+    dropPrefetchedStepUp();
+    pre.resolve(options('pre'));
+    expect(passkeyOutcomeOf(await done)).toBe('cancelled_by_user');
+    expect(getPasskeyStepUpOptions).toHaveBeenCalledTimes(1);
+    expect(startAuthentication).not.toHaveBeenCalled();
   });
 });
 

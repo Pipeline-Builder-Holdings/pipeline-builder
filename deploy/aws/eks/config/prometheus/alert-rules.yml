@@ -4982,3 +4982,38 @@ groups:
         annotations:
           summary: "Most {{ $labels.mode }} passkey sign-ins on {{ $labels.browser }} are failing in the browser"
           description: "Over half of the {{ $labels.mode }} passkey sign-in requests started on {{ $labels.browser }} in the last 30 minutes ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or it started before the previous request unwound), over at least 20 attempts. People can still sign in with a password. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"{{ $labels.mode }}\",browser=\"{{ $labels.browser }}\"}[30m])) and see the runbook in docs/deploy-operations.md (Passkey sign-ins failing)."
+      # ---- Passkey enrolments and step-ups dying in the browser ----
+      # PasskeySignInsFailing watches the sign-in page; its floor of 20 attempts
+      # in 30m never fits enrolment (a person adds a passkey once) or step-up,
+      # so an enrolment whose sheet never opened went unseen. The same signal
+      # over 6h with a floor of 5, per (mode, browser). An attempt is a
+      # `started`, or a `retry_tap` (an enrolment tap that found an earlier
+      # prompt open and closed it instead of starting — no `started` of its
+      # own); it failed when the browser refused at once (not_allowed_fast),
+      # the page's watchdog ended it (timed_out), or it was a retry_tap.
+      # settle_cap is left out: it marks a request that also ends with an
+      # outcome of its own (a late start that never answers is settle_cap AND
+      # timed_out), so counting it would count one attempt twice. A cancel
+      # is the person's own and not counted, even one pressed because no
+      # prompt appeared, so this undercounts that case; the runbook says how
+      # to read cancelled_by_user.
+      #
+      # severity: warning — nobody is locked out: an account confirms with
+      # another factor, and adds its passkey later.
+      - alert: PasskeyPromptsFailing
+        expr: |
+          (
+            sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"register|stepup",outcome=~"not_allowed_fast|timed_out|retry_tap"}[6h]))
+            /
+            sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"register|stepup",outcome=~"started|retry_tap"}[6h]))
+          ) > 0.5
+          and on(mode, browser)
+          sum by (mode, browser) (increase(client_passkey_ceremonies_total{mode=~"register|stepup",outcome=~"started|retry_tap"}[6h])) >= 5
+        for: 15m
+        labels:
+          severity: warning
+          component: auth
+          tenancy: platform
+        annotations:
+          summary: "Most {{ $labels.mode }} passkey prompts on {{ $labels.browser }} are failing in the browser"
+          description: "Over half of the {{ $labels.mode }} passkey attempts on {{ $labels.browser }} in the last 6 hours ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or the tap had to close an earlier prompt first), over at least 5 attempts. register: people cannot add a passkey; stepup: they confirm sensitive actions another way. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"{{ $labels.mode }}\",browser=\"{{ $labels.browser }}\"}[6h])) and see the runbook in docs/deploy-operations.md (Passkey enrolments or step-ups failing)."

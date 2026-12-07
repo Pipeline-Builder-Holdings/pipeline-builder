@@ -29,10 +29,15 @@ jest.mock('@/lib/api', () => ({
 
 const stepUpWithPasskey = jest.fn<AnyFn>();
 const cancelPasskeyCeremony = jest.fn<AnyFn>(async () => undefined);
+const prefetchPasskeyStepUp = jest.fn<AnyFn>(async () => undefined);
+const dropPrefetchedStepUp = jest.fn<AnyFn>();
 jest.mock('@/lib/passkeys', () => ({
   __esModule: true,
   stepUpWithPasskey: (...a: unknown[]) => stepUpWithPasskey(...a),
   cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
+  prefetchPasskeyStepUp: (...a: unknown[]) => prefetchPasskeyStepUp(...a),
+  dropPrefetchedStepUp: (...a: unknown[]) => dropPrefetchedStepUp(...a),
+  passkeyOutcomeOf: (err: unknown) => (err as { outcome?: string } | null)?.outcome,
 }));
 
 const runProviderReauth = jest.fn<AnyFn>();
@@ -94,6 +99,48 @@ describe('StepUpModal — which factors it offers', () => {
     expect(screen.getByText(/no way to confirm sensitive actions/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /security/i }))
       .toHaveAttribute('href', '/dashboard/security?tab=factors#passkeys');
+  });
+});
+
+// The tap must ask the browser inside its own click (Safari may refuse, or show
+// nothing, after a network round trip): the challenge is fetched when the
+// dialog offers a passkey, and let go of when it closes.
+describe('StepUpModal — the passkey challenge is fetched before the tap', () => {
+  it('fetches it once the dialog offers a passkey', async () => {
+    await renderModal(factors({ hasPassword: true, passkeyCount: 1 }));
+    expect(prefetchPasskeyStepUp).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches nothing when no passkey is offered', async () => {
+    await renderModal(factors({ hasPassword: true }));
+    expect(prefetchPasskeyStepUp).not.toHaveBeenCalled();
+  });
+
+  it('lets go of it when the dialog closes', async () => {
+    getProfile.mockResolvedValue({ data: { user: { authFactors: factors({ passkeyCount: 1 }) } } });
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(<StepUpDialog action="Delete the org" onConfirmed={jest.fn<AnyFn>()} onClose={jest.fn<AnyFn>()} />); });
+    expect(dropPrefetchedStepUp).not.toHaveBeenCalled();
+    view.unmount();
+    expect(dropPrefetchedStepUp).toHaveBeenCalled();
+  });
+
+  // The first tap spent the prefetched challenge. Without another, a second tap
+  // after a dismissed (or timed-out) sheet would fetch first — the very wait
+  // Safari holds against the tap.
+  it('fetches the next one when a sheet was dismissed or timed out, ready for another tap', async () => {
+    stepUpWithPasskey.mockRejectedValueOnce(Object.assign(new Error('The operation was not allowed'), { name: 'NotAllowedError', outcome: 'not_allowed' }));
+    await renderModal(factors({ passkeyCount: 1 }));
+    expect(prefetchPasskeyStepUp).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    expect(prefetchPasskeyStepUp).toHaveBeenCalledTimes(2);
+  });
+
+  it('fetches none after a failure the server answered (a refusal, a rate limit): retrying it would only spend the budget', async () => {
+    stepUpWithPasskey.mockRejectedValueOnce(Object.assign(new Error('Too many step-up attempts'), { statusCode: 429, outcome: 'error' }));
+    await renderModal(factors({ passkeyCount: 1 }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /use a passkey/i })); });
+    expect(prefetchPasskeyStepUp).toHaveBeenCalledTimes(1);
   });
 });
 
