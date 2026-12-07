@@ -1638,8 +1638,17 @@ export interface RunnerDeployCancelledReply {
 export const STACK_RETAINED_REASONS = ['no_runner', 'runner_not_deploy_capable', 'toolchain_too_old', 'no_stack', 'undeploy_not_queued'] as const;
 export type StackRetainedReason = (typeof STACK_RETAINED_REASONS)[number];
 
-/** Why an eligible runner cannot deploy a pipeline (`GET …/deploy-targets`, `details.reason` of RUNNER_NOT_DEPLOYABLE). */
-export const DEPLOY_TARGET_REASONS = ['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region'] as const;
+/**
+ * Why an eligible runner cannot deploy a pipeline (`GET …/deploy-targets`, `details.reason` of RUNNER_NOT_DEPLOYABLE).
+ * `source_connection`: an existing pipeline reads its source through a
+ * CodeConnections connection, and the runner is in another AWS account (when
+ * its account is known) or does not allow the connection's region — its
+ * pre-deploy source check would refuse (SOURCE_CONNECTION_WRONG_ACCOUNT /
+ * _WRONG_REGION). It ranks after deploys off, unreachable and team deploys not
+ * shared, and before a prefix mismatch and no region (widening such a runner
+ * would not make it deploy this pipeline).
+ */
+export const DEPLOY_TARGET_REASONS = ['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection'] as const;
 export type DeployTargetReason = (typeof DEPLOY_TARGET_REASONS)[number];
 
 /**
@@ -1982,7 +1991,10 @@ export interface DeployTargetRunnerDto {
   isOwn: boolean;
   /** Set for every runner that is not the caller's own. */
   ownerOrgName: string | null;
-  /** Its allowed regions (a deploy into one of them; required in the body when there are several). */
+  /**
+   * Its allowed regions (a deploy into one of them; required in the body when there are several).
+   * For a pipeline whose source is a connection: only the connection's region when it allows it (connections are regional).
+   */
   regions: string[];
   deployable: boolean;
   /** Null when deployable. */

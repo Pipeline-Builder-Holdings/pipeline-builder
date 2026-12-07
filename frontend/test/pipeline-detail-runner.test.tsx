@@ -260,6 +260,14 @@ describe('Re-run through a pipeline runner', () => {
     expect(pageToast.success).not.toHaveBeenCalled();
   });
 
+  it('an immediate Re-run refusal with a source code links to this pipeline\'s source', async () => {
+    api.triggerPipelineExecution.mockRejectedValue(new ApiError('no connection', 409, 'SOURCE_CONNECTION_NOT_FOUND'));
+    await rerun();
+    const banner = await screen.findByTestId('runner-error');
+    expect(banner).toHaveAttribute('data-code', 'SOURCE_CONNECTION_NOT_FOUND');
+    expect(within(banner).getByRole('link', { name: 'Change the source connection' })).toHaveAttribute('href', pipelineSourceEditHref('p1'));
+  });
+
   it('an allowlist refusal names the setup-account flags that widen it', () => {
     expect(RUNNER_ERROR_COPY.RUNNER_REFUSED!.body).toMatch(/setup-account .*--allowed-prefixes/);
     expect(RUNNER_ERROR_COPY.RUNNER_NOT_DEPLOYABLE!.body).toMatch(/--allowed-prefixes/);

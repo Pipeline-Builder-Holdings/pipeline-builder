@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Circle, CircleDot, Rocket, XCircle } from 'lucide-react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
+import { DeployNeedsMfa } from '@/components/pipeline/DeployNeedsMfa';
 import { NoDeployableRunner } from '@/components/pipeline/NoDeployableRunner';
 import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
@@ -16,6 +17,7 @@ import { TAP_TARGET } from '@/components/ui/responsive';
 import { useFetch } from '@/hooks/useFetch';
 import { useDeployRequestTracker } from '@/hooks/useDeployRequestTracker';
 import { useMutation } from '@/hooks/useMutation';
+import { useSessionAssurance } from '@/hooks/useSessionAssurance';
 import api from '@/lib/api';
 import { githubTokenSecretName, githubTokenStoreCommand } from '@pipeline-builder/api-core/pipeline-source';
 import { CodeBlock } from '@/components/ui/CodeBlock';
@@ -140,6 +142,9 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
   preselect?: DeployStartChoice;
   className?: string;
 }) {
+  // Deploying needs an MFA-grade session: below it no deploy is offered (null until known).
+  const aal = useSessionAssurance(null);
+  const mfaBlocked = aal === 1;
   const targets = useFetch(
     async (signal) => (await api.getDeployTargets(pipelineId, { signal })).data ?? null,
     [pipelineId],
@@ -184,8 +189,10 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
   // The runner Create and deploy chose that can no longer deploy it (said, not silently swapped).
   const [autoStartLost, setAutoStartLost] = useState<string | null>(null);
   useEffect(() => {
-    if (!autoStart || autoStarted.current || !t || !tracker.resumed || tracker.following) return;
+    if (!autoStart || autoStarted.current || !t || !tracker.resumed || tracker.following || aal === null) return;
     autoStarted.current = true;
+    // Below MFA the step-up would only be refused: the panel says what's needed instead.
+    if (mfaBlocked) return;
     if (deploy || !t.available || t.alreadyDeployed || t.activeRequestId) return;
     const r = deployable.find((x) => x.id === autoStart.runnerId);
     if (!r || !r.regions.includes(autoStart.region)) {
@@ -195,7 +202,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
     setPicked(r.id);
     setPickedRegion(autoStart.region);
     setConfirm({ runnerId: r.id, region: autoStart.region, label: deployTargetLabel(r, autoStart.region) });
-  }, [autoStart, t, tracker.resumed, tracker.following, deploy, deployable]);
+  }, [autoStart, t, tracker.resumed, tracker.following, deploy, deployable, aal, mfaBlocked]);
 
   // A refusal of the start that names the deploy already running: follow it instead. True when handled.
   const followRunning = (e: unknown): boolean => {
@@ -303,8 +310,9 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
         </Callout>
         <StageSteps deploy={deploy} />
         {startError && <Callout variant="danger">{startError}</Callout>}
+        {mfaBlocked && <DeployNeedsMfa />}
         <div className="flex flex-wrap gap-2">
-          {retryable && retryRunner && (
+          {retryable && retryRunner && !mfaBlocked && (
             <Button type="button" size="sm" className={`max-sm:flex-1 ${TAP_TARGET}`} onClick={() => setConfirm({ runnerId: retryRunner.id, region: deploy.region, label: deployTargetLabel(retryRunner, deploy.region) })}>
               Retry on {deploy.runnerLabel}
             </Button>
@@ -365,7 +373,8 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
           </p>
         )}
         {startError && <Callout variant="danger">{startError}</Callout>}
-        {selected && region && label && (
+        {mfaBlocked && <DeployNeedsMfa />}
+        {selected && region && label && !mfaBlocked && (
           <Button type="button" size="sm" className={`max-sm:w-full ${TAP_TARGET}`} onClick={() => setConfirm({ runnerId: selected.id, region, label: deployTargetLabel(selected, region) })}>
             <Rocket className="w-4 h-4 mr-1 shrink-0" aria-hidden="true" />
             Deploy to {label}

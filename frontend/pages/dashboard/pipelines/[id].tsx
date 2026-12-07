@@ -12,7 +12,7 @@
  * filtered out of the org-wide aggregate).
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { useUrlTab } from '@/hooks/useUrlTab';
@@ -88,9 +88,17 @@ function PipelineDetail({ id }: { id: string }) {
   } = actions;
 
   const [showEdit, setShowEdit] = useState(false);
-  // `?edit=source` handled once (see editFromSourceLink below).
+  // `?edit=source` (see editFromSourceLink below): done once its editor closes,
+  // until the close's replace lands — a later link on this page (another source
+  // failure) then opens the editor again.
   const router = useRouter();
+  const sourceLinkQuery = router.query.edit === EDIT_SOURCE_QUERY.edit;
   const [sourceLinkDone, setSourceLinkDone] = useState(false);
+  const sourceLinkClosing = useRef(false);
+  if (sourceLinkDone && !sourceLinkQuery) {
+    sourceLinkClosing.current = false;
+    setSourceLinkDone(false);
+  }
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   // What the deploy panel last read about THIS pipeline: a runner can deploy it (the banner then just says "Deploy").
   const [deployability, setDeployability] = useState<{ pipelineId: string; canDeploy: boolean } | null>(null);
@@ -111,10 +119,12 @@ function PipelineDetail({ id }: { id: string }) {
   // `?edit=source` (a deploy that failed on its source connection links here):
   // the editor opens on the source until it is closed, then the query goes so
   // Back / a reload don't open it again.
-  const editFromSourceLink = router.query.edit === EDIT_SOURCE_QUERY.edit && canEdit && !sourceLinkDone;
+  const editFromSourceLink = sourceLinkQuery && canEdit && !sourceLinkDone;
+  // A save that closes calls this twice in one tick (onSaved, then onClose): the ref drops the query once.
   const closeEdit = () => {
     setShowEdit(false);
-    if (!editFromSourceLink) return;
+    if (!editFromSourceLink || sourceLinkClosing.current) return;
+    sourceLinkClosing.current = true;
     setSourceLinkDone(true);
     const { edit: _edit, ...query } = router.query;
     void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });

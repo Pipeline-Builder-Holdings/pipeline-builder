@@ -138,10 +138,21 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
     const { entries: catalog } = usePluginCatalog();
     // The step it opens on counts as visited (an editor opened on the source starts there).
     const [visitedSteps, setVisitedSteps] = useState<Set<number>>(() => new Set([0, currentStep]));
+    const goToStep = (step: number) => {
+      setVisitedSteps((prev) => new Set([...prev, step]));
+      onStepChange?.(step);
+    };
 
     useImperativeHandle(ref, () => ({
       getProps: (): BuilderProps | null => {
-        return assembleBuilderProps();
+        const props = assembleBuilderProps();
+        // A step never passed through (an editor opened on the source skips the
+        // first) can still hold an error: go to the first step with one, where it shows.
+        if (!props) {
+          const invalid = WIZARD_STEPS.findIndex((_, i) => Object.keys(validateStep(state, i)).length > 0);
+          if (invalid >= 0 && invalid !== currentStep) goToStep(invalid);
+        }
+        return props;
       },
       getPropsPreview: (): BuilderProps | null => {
         return assembleBuilderPropsForPreview();
@@ -157,10 +168,7 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
         setValidationErrors({});
         return true;
       },
-      goToStep: (step: number) => {
-        setVisitedSteps((prev) => new Set([...prev, step]));
-        onStepChange?.(step);
-      },
+      goToStep,
       loadFromProps: (props: unknown): string | null => {
         if (!props || typeof props !== 'object' || Array.isArray(props)) {
           return 'JSON must be an object (the pipeline `props`).';
