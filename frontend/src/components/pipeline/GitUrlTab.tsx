@@ -4,6 +4,7 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { AiProviderModelPicker } from '@/components/ui/AiProviderModelPicker';
 import { useRepoAnalysis } from '@/hooks/internal/useRepoAnalysis';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -24,6 +25,7 @@ import { PipelineNamesModal, repoNameFromGitUrl } from '@/components/pipeline/Pi
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { IDLE_PIPELINE_CHECK, useReportCheckDraft, type CheckDraft, type PipelineCheckState } from '@/hooks/usePipelineCheck';
 import { gitBranchProblem, repositoryLocation, subdirectoryProblem } from '@pipeline-builder/api-core/pipeline-source';
+import { normalizeGitUrlInput } from '@/lib/git-url-input';
 import { FormField } from '@/components/ui/FormField';
 import { Switch } from '@/components/ui/Switch';
 import { asGeneratedStages, asGeneratedSynth, type BuilderProps } from '@/types';
@@ -35,6 +37,27 @@ const INSPECT_STATE_TEXT: Readonly<Record<string, string>> = {
   running: 'cloning and reading the build files',
   succeeded: 'done',
 };
+
+/** After this long a run's progress says it is still working, and for how long. */
+const STILL_WORKING_AFTER_S = 20;
+
+/** Whole seconds since `running` last turned true (0 while it is false). */
+function useElapsedSeconds(running: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    if (!running) return undefined;
+    const startedAt = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return seconds;
+}
+
+/** `m:ss`. */
+function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 
 /** Methods exposed to the parent modal via ref. */
 export interface GitUrlTabRef {
@@ -114,7 +137,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
       readConnections, readConnectionArn, setReadConnectionArn, connectionProblem, inspectState, cancel,
       target, updateTarget,
       generate: runGenerate,
-      refine,
+      refine, keptPrevious, canUndoRefine, undoRefine,
     } = useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed, deployTarget });
     const {
       generatedProps, setGeneratedProps, stageCount, generatedDescription, generatedKeywords,
@@ -127,8 +150,16 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     // An automatic start waits for the quota read, and never spends a used-up quota.
     const gateOpen = quotaLoaded && !quotaBlocked;
     useEffect(() => { setAutoGenerateAllowed(gateOpen); }, [gateOpen]);
-    const handleGenerate = () => { void runGenerate(); };
     const canGenerate = !disabled && !generating && !ai.aiDisabled && !quotaBlocked && !!gitUrl.trim() && !urlProblem;
+    // A regeneration replaces the draft — and with it whatever the review changed.
+    // Edited since the generator answered: ask first.
+    const [confirmRegenerate, setConfirmRegenerate] = useState<(() => void) | null>(null);
+    const replaceDraft = (run: () => void) => {
+      if (generated.edited) setConfirmRegenerate(() => run);
+      else run();
+    };
+    const handleGenerate = () => replaceDraft(() => { void runGenerate(); });
+    const elapsed = useElapsedSeconds(generating);
 
     // How the source reads the repository: the review's connection (target.connectionArn,
     // also sent to a regeneration) or the org's stored GitHub token.
@@ -143,6 +174,11 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     // says nothing about this one), and the picker remounts with nothing touched.
     const draftLocation = repositoryLocation(draftGitUrl);
     const draftRepoKey = draftLocation ? `${draftLocation.host}/${draftLocation.path}` : '';
+    // The URL field edited away from the draft's repository: the draft (and Create) is still for that one.
+    const fieldLocation = repositoryLocation(normalizeGitUrlInput(gitUrl));
+    const fieldRepoKey = fieldLocation ? `${fieldLocation.host}/${fieldLocation.path}` : '';
+    const draftIsForAnotherRepo = !!generatedProps && !generating && !!draftRepoKey && fieldRepoKey !== draftRepoKey;
+    const draftRepoName = draftLocation && fieldLocation?.host === draftLocation.host ? draftLocation.path : draftRepoKey;
     useEffect(() => {
       setReadsWithToken(false);
       updateTarget({ connectionArn: '' });
@@ -170,7 +206,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     const subdirProblem = subdirectoryProblem(target.subdirectory.trim());
     const analyzedTarget = analysis ? { branch: analysis.branch ?? analysis.defaultBranch, subdirectory: analysis.subdirectory ?? '' } : null;
     const targetChanged = !!analyzedTarget && (target.subdirectory.trim() !== analyzedTarget.subdirectory || (!!target.branch.trim() && target.branch.trim() !== analyzedTarget.branch));
-    const regenerateWithTarget = () => { void runGenerate(target); };
+    const regenerateWithTarget = () => replaceDraft(() => { void runGenerate(target); });
     const editJson = () => {
       const current = withOverrides();
       if (current) onEditJson?.(generated.editJson(current));
@@ -248,11 +284,18 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
             type="text"
             value={gitUrl}
             onChange={(e) => setGitUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && canGenerate) { e.preventDefault(); handleGenerate(); } }}
             placeholder="https://github.com/owner/repo"
             className="text-sm"
             disabled={disabled || generating}
           />
         </FormField>
+
+        {draftIsForAnotherRepo && (
+          <p role="status" className="rounded-lg bg-info-bg border border-info-border p-3 text-xs text-info-strong">
+            This draft is for {draftRepoName}. Generate to replace it with one for the URL above — until then, Create creates the draft below.
+          </p>
+        )}
 
         <RepoReadPrompt
           block={readBlock}
@@ -276,6 +319,9 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
             than squeezing its label onto two lines beside it. */}
         <div className="flex flex-wrap items-center justify-end gap-3">
           {!ai.aiDisabled && <AIQuotaHint quota={quota} keySource={keySource} className="mr-auto" />}
+          {generating && (
+            <Button variant="secondary" onClick={cancel} aria-label="Cancel generation">Cancel</Button>
+          )}
           <Button
             onClick={handleGenerate}
             disabled={!canGenerate}
@@ -294,17 +340,18 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           </Button>
         </div>
 
+        {generating && elapsed >= STILL_WORKING_AFTER_S && (
+          <p className="text-xs text-fg-muted text-right">
+            Still working — {clock(elapsed)}. Cancel stops it.
+          </p>
+        )}
+
         {generating && !previewJson && (inspectState ? (
-          // A read through a connection: the runner's clone, about a minute — and the person can stop it.
-          <div className="space-y-2">
-            <GenerationProgress
-              title="Reading the repository through the connection… (about a minute)"
-              detail={`Cloning in your AWS account — ${INSPECT_STATE_TEXT[inspectState] ?? inspectState}`}
-            />
-            <div className="flex justify-end">
-              <Button variant="secondary" size="sm" onClick={cancel}>Cancel</Button>
-            </div>
-          </div>
+          // A read through a connection: the runner's clone, about a minute (Cancel is beside Generate).
+          <GenerationProgress
+            title="Reading the repository through the connection… (about a minute)"
+            detail={`Cloning in your AWS account — ${INSPECT_STATE_TEXT[inspectState] ?? inspectState}`}
+          />
         ) : (
           <GenerationProgress
             title={analyzing ? 'Analyzing repository structure...' : 'Generating pipeline configuration...'}
@@ -379,6 +426,8 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           generatorWarnings={validationWarnings}
           tabProblems={tabProblems}
           incomplete={incomplete}
+          keptPrevious={keptPrevious}
+          onUndoRefine={canUndoRefine ? undoRefine : undefined}
           onRegenerate={handleGenerate}
           onEditJson={editJson}
           onRefine={(instruction) => { const current = withOverrides(); if (current) void refine(instruction, current); }}
@@ -404,6 +453,19 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           {pluginStatus && <PluginStatusPanel status={pluginStatus} />}
         </GeneratedConfigReview>
         {generatedProps && <AIServedBy servedBy={servedBy} usage={usage} />}
+        {confirmRegenerate && (
+          <ConfirmDialog
+            title="Replace your edited draft?"
+            confirmLabel="Regenerate"
+            cancelLabel="Keep my draft"
+            onConfirm={() => { const run = confirmRegenerate; setConfirmRegenerate(null); run(); }}
+            onCancel={() => setConfirmRegenerate(null)}
+          >
+            <p className="text-sm text-fg-muted">
+              Regenerating replaces this draft with a new one, and the changes you made to it here — plugins swapped, steps removed, the project name — go with it.
+            </p>
+          </ConfirmDialog>
+        )}
         {namesPrompt && (
           <PipelineNamesModal
             initialProject={namesPrompt.initialProject}

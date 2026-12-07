@@ -128,6 +128,19 @@ describe('dashboard home — member', () => {
     expect(screen.queryByText(/Remove the credentials from the URL/)).not.toBeInTheDocument();
   });
 
+  it('a URL that is not a repository URL is refused inline; a known host typed without https:// is completed', async () => {
+    render(<DashboardPage />);
+    const hero = await screen.findByPlaceholderText('https://github.com/owner/repo');
+    fireEvent.change(hero, { target: { value: 'acme web' } });
+    expect(screen.getByText(/full URL/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Generate/ })).toBeDisabled();
+    expect(hero).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(hero, { target: { value: 'github.com/acme/web' } });
+    expect(screen.queryByText(/full URL/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Generate/ }));
+    expect(await screen.findByLabelText('Git repository URL')).toHaveValue('https://github.com/acme/web');
+  });
+
   it('"Upload config" opens on the Upload tab and "Create manually" on the Wizard', async () => {
     render(<DashboardPage />);
     fireEvent.click(await screen.findByRole('button', { name: /Upload config/ }));

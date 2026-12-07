@@ -167,3 +167,20 @@ test('Git URL tab at 390 px, the review: the generated draft and the footer fit'
   await footerOneRow(dialog);
   expect(api.pageErrors).toEqual([]);
 });
+
+test('Git URL tab at 390 px, while generating: Cancel sits beside the busy Generate button, and both fit', async ({ page }) => {
+  const { api, dialog } = await openGitUrlTab(page);
+  // The generation never answers: the run stays in progress.
+  await page.route('**/api/pipelines/generate/from-url/stream', () => undefined);
+  await generate(dialog);
+  const cancel = dialog.getByRole('button', { name: 'Cancel generation' });
+  await expect(cancel).toBeVisible();
+  await noHorizontalScroll(page, dialog);
+  await fitsWidth(cancel);
+  await oneLine(cancel);
+  await fitsWidth(dialog.getByRole('button', { name: /Analyzing repository|Generating/ }));
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: /Generate from URL/ })).toBeEnabled();
+  expect(api.pageErrors).toEqual([]);
+});

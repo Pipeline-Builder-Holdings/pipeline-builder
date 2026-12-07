@@ -58,7 +58,11 @@ export function useAiDraftOutcome() {
 
   const offered = useCallback((feature: AiDraftFeature, draft: unknown, draftId?: string) => {
     const prev = pending.current;
-    if (prev && !(draftId && prev.draftId === draftId)) send(prev.feature, 'discarded', prev.draftId);
+    // The same draft offered again (put back after a run that produced nothing,
+    // or an undone refinement): it keeps the snapshot it was first offered with,
+    // so edits made since still count as edits.
+    if (prev && draftId && prev.draftId === draftId) return;
+    if (prev) send(prev.feature, 'discarded', prev.draftId);
     pending.current = { feature, snapshot: stableJson(draft), ...(draftId ? { draftId } : {}) };
   }, []);
 
