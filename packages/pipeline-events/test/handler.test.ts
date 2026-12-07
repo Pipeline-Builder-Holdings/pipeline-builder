@@ -1117,7 +1117,7 @@ describe('pipeline-events handler', () => {
     const SHA = '0418137c29717790e39357641359ad0bd429ad0d';
     const githubOk = () => mockFetch.mockImplementation((url: string) => {
       if (url.includes('/auth/token/exchange')) return exchangeResponse();
-      if (url.includes('api.github.com')) {
+      if (new URL(url).hostname === 'api.github.com') {
         return Promise.resolve({ ok: true, json: () => Promise.resolve({ commit: { committer: { date: '2026-12-07T18:00:00Z' } } }) });
       }
       if (url.includes('/api/reports/events')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: {} }) });
@@ -1176,7 +1176,7 @@ describe('pipeline-events handler', () => {
         ...sourceAction,
         detail: {
           ...sourceAction.detail,
-          type: { owner: 'AWS', version: '1', category: 'Build', provider: 'CodeBuild' },
+          'type': { owner: 'AWS', version: '1', category: 'Build', provider: 'CodeBuild' },
           'execution-result': { 'external-execution-id': 'build-project:0b7e3c2a-1111-2222-3333-444455556666' },
         },
       }]));
@@ -1204,7 +1204,8 @@ describe('pipeline-events handler', () => {
       }]);
       await handler(createSQSEvent([deployStage('SUCCEEDED')]));
       expect(lastEventsBody().events[0]).toMatchObject({ commitSha: sha, commitTimestamp: '2026-12-07T18:00:00.000Z' });
-      expect(mockFetch.mock.calls.some((c: any[]) => String(c[0]).includes(`api.github.com/repos/kgumbs/shinto-samples-v2/`))).toBe(true);
+      const githubPaths = mockFetch.mock.calls.map((c: any[]) => new URL(String(c[0]))).filter((u) => u.hostname === 'api.github.com').map((u) => u.pathname);
+      expect(githubPaths.some((p) => p.startsWith('/repos/kgumbs/shinto-samples-v2/'))).toBe(true);
     });
 
     it('asks only for a deploy stage that ended — not a STARTED one, not a non-deploy stage', async () => {
