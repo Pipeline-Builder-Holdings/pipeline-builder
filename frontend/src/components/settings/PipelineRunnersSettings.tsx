@@ -34,18 +34,17 @@ import type {
   PipelineRunnerTestResult,
   PipelineRunnerUpdate,
 } from '@/lib/api/domains/pipelines';
-import { ApiError, MfaRequiredError } from '@/lib/api/errors';
+import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import { connectorSecondary,
   ONE_RUNNER_PER_ACCOUNT_COPY,
   PIPELINE_RUNNERS_ANCHOR,
   asCidr,
   isLiveRunner,
-  isRunnerError,
   runnerBadge,
-  runnerErrorCopy,
   runnerLabelProblem,
   runnerTestFailureCopy,
+  runnerWriteErrorMessage,
   setupAccountCommand,
 } from '@/lib/pipeline-runners';
 import { DEFAULT_SETUP_REGION, isAwsRegion } from '@/lib/setup-guide';
@@ -189,13 +188,8 @@ export const KEY_WRITE_RATE_LIMIT_COPY = 'Signing key changes are limited to 5 a
 
 /** The error line for a refused write: a runner code's copy, the key-write limit, or the server's sentence. */
 function writeErrorMessage(e: unknown, keyWrite: boolean): string {
-  if (e instanceof MfaRequiredError) return ''; // The shell already shows the "two-factor authentication required" dialog.
   if (keyWrite && e instanceof ApiError && e.statusCode === 429) return KEY_WRITE_RATE_LIMIT_COPY;
-  if (isRunnerError(e)) {
-    const c = runnerErrorCopy(e.code, e.details?.reason);
-    return `${c.title} ${c.body}`;
-  }
-  return formatError(e, keyWrite ? 'Could not change the signing key' : 'Could not save the pipeline runner');
+  return runnerWriteErrorMessage(e, keyWrite ? 'Could not change the signing key' : 'Could not save the pipeline runner');
 }
 
 function RunnerHealthBadge({ runner }: { runner: Pick<PipelineRunner, 'health' | 'status' | 'capabilities'> }) {

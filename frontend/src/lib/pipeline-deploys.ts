@@ -195,7 +195,7 @@ export const DEPLOY_STATUS_LABEL: Readonly<Record<DeployRequestStatus, string>> 
 export const DEPLOY_TARGET_REASON_COPY: Readonly<Record<DeployTargetReason, string>> = {
   deploy_not_enabled: `Deploys are not enabled on it — update it with ${DEPLOY_SETUP_COMMAND}`,
   unhealthy: 'It is not answering the platform',
-  prefix_mismatch: `Its pipeline prefix allowlist does not cover this pipeline's name (the name starts with its organization) — set the pipeline's organization to one the allowlist covers, or widen the allowlist: ${DEPLOY_SETUP_COMMAND} --pipeline-prefix <current prefixes>,<this pipeline's prefix>`,
+  prefix_mismatch: "Its pipeline-name allowlist does not cover this pipeline's name",
   team_deploys_not_shared: 'Its owner has not let teams deploy through it',
   region: 'None of its allowed regions can be used for this pipeline',
 };

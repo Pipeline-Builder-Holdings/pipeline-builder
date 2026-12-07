@@ -26,9 +26,9 @@ export const PIPELINE = {
 export const TARGETS = {
   pipelineId: PIPELINE_ID, available: true, unavailableReason: null, alreadyDeployed: false, activeRequestId: null,
   runners: [
-    { id: RUNNER_DEFAULT, label: 'default', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, isDefault: false },
-    { id: RUNNER_PROD, label: 'prod', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, isDefault: false },
-    { id: RUNNER_OFFLINE, label: 'offline', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: false, reason: 'unhealthy', enableDeploy: null, isDefault: false },
+    { id: RUNNER_DEFAULT, label: 'default', awsAccountId: null, awsHomeRegion: null, isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, prefixFix: null, testable: false, isDefault: false },
+    { id: RUNNER_PROD, label: 'prod', awsAccountId: null, awsHomeRegion: null, isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, prefixFix: null, testable: false, isDefault: false },
+    { id: RUNNER_OFFLINE, label: 'offline', awsAccountId: null, awsHomeRegion: null, isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: false, reason: 'unhealthy', enableDeploy: null, prefixFix: null, testable: false, isDefault: false },
   ],
   preferred: null,
   defaultSkipped: null,

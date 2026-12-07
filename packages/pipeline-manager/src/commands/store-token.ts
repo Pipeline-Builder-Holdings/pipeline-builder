@@ -157,7 +157,7 @@ export function chooseStepUp(opts: {
 
 /**
  * The {@link StepUpProvider} for a chosen method — shared by every command whose
- * platform writes are step-up gated (`store-token`, `setup-runner`).
+ * platform writes are step-up gated (`store-token`, `setup-account`).
  */
 export function buildStepUpProvider(
   method: StepUpMethod,

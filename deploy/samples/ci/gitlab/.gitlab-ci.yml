@@ -14,9 +14,6 @@
 #                         (e.g. https://pipeline.example.com)
 #   PLATFORM_TOKEN        An access key (pb_pat_…) — create with
 #                         `pipeline-manager auth pat` or the dashboard.
-#   PB_ORG_ID             Your organization's ID (UUID). Supplied as the
-#                         template's `orgId` input; selects the GitHub token
-#                         secret at pipeline-builder/<orgId>/github-token.
 #   AWS_DEPLOY_ROLE_ARN   IAM role to assume via GitLab OIDC (ID token). The role
 #                         trusts GitLab's OIDC provider and carries CDK deploy
 #                         permissions. (Kept in a variable, never committed — the
@@ -40,7 +37,6 @@ deploy_pipeline:
     # seeded by `load-templates.sh`.
     TEMPLATE_NAME: react-javascript
     PB_PROJECT: react
-    PB_ORGANIZATION: AcmeCorp
   id_tokens:
     GITLAB_OIDC_TOKEN:
       aud: https://gitlab.com # set to your instance URL if self-managed
@@ -70,8 +66,6 @@ deploy_pipeline:
       pipeline-manager template instantiate
       --name "$TEMPLATE_NAME"
       --project "$PB_PROJECT"
-      --organization "$PB_ORGANIZATION"
-      --input "orgId=$PB_ORG_ID"
       --output pipeline-props.json
     - >
       pipeline-manager pipeline create

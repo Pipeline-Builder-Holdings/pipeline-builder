@@ -49,9 +49,12 @@ export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, run
             </div>
             <Link href="/dashboard/deployments" className="action-link text-xs">All deployments →</Link>
           </div>
-          <dl className="text-sm space-y-2">
+          {/* Each row is a label beside a value: the label keeps its width
+              (shrink-0) and the value wraps (wrap-anywhere), so a long stack
+              name never squeezes "Stack" into "Sta / ck". */}
+          <dl className="text-sm space-y-2 wrap-anywhere">
             <div className="flex justify-between">
-              <dt className="text-fg-muted">Region</dt>
+              <dt className="shrink-0 text-fg-muted">Region</dt>
               <dd>{deployment.region || '—'}</dd>
             </div>
             {/* The pipeline runner every run goes through, by LABEL — the
@@ -60,7 +63,7 @@ export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, run
               <RunnerLinkRow link={runnerLink.link} stalled={runnerLink.stalled} canRefresh={canEdit} onFindAgain={onFindRunnerAgain} />
             )}
             <div className="flex justify-between gap-2">
-              <dt className="text-fg-muted">Stack</dt>
+              <dt className="shrink-0 text-fg-muted">Stack</dt>
               {/* Wraps, with a copy button: a stack name is what an operator pastes
                 into the AWS console, and truncated it could not be read on a phone. */}
               <dd className="min-w-0 text-right">
@@ -69,7 +72,7 @@ export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, run
             </div>
             {deployment.lastDeployed && (
               <div className="flex justify-between">
-                <dt className="text-fg-muted">Deployed</dt>
+                <dt className="shrink-0 text-fg-muted">Deployed</dt>
                 <dd><RelativeTime value={deployment.lastDeployed} /></dd>
               </div>
             )}
@@ -86,7 +89,9 @@ export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, run
           )}
         </Card>
       )}
-      {/* Identity card */}
+      {/* Identity card. Its values are names an organization picks (pipeline,
+          project, organization) and may have no break opportunity: they wrap
+          (wrap-anywhere) rather than widen the page on a phone. */}
       <Card className="min-w-0">
         <div className="flex items-start justify-between mb-3">
           <div className="flex items-center gap-2">
@@ -99,7 +104,7 @@ export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, run
             {pipeline.isDefault && <Badge color="blue">Default</Badge>}
           </div>
         </div>
-        <dl className="text-sm space-y-2">
+        <dl className="text-sm space-y-2 wrap-anywhere">
           <div>
             <dt className="text-fg-muted">Pipeline id</dt>
             <dd><CopyableId value={pipeline.id} size="sm" /></dd>

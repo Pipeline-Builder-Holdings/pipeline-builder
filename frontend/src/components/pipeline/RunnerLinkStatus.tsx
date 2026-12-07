@@ -156,7 +156,7 @@ export function RunnerLinkRow({ link, stalled = false, canRefresh, onFindAgain }
   const view = Object.hasOwn(LINK_STATUS_VIEWS, link.status) ? LINK_STATUS_VIEWS[link.status] : null;
   return (
     <div className="flex justify-between gap-2" data-testid="runner-link">
-      <dt className="text-fg-muted">Runs via</dt>
+      <dt className="shrink-0 text-fg-muted">Runs via</dt>
       <dd className="min-w-0 break-words text-right space-y-0.5" data-testid="runner-link-status" data-status={link.status}>
         {view?.({ link, stalled })}
         {kept && <div className="text-xs text-fg-muted" data-testid="runner-link-kept">Still linked to {kept.label}.</div>}

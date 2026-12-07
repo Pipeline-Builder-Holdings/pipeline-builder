@@ -215,7 +215,7 @@ Examples:
   $ ${APP_NAME} pipeline list --project my-app
   $ ${APP_NAME} pipeline get --id pipe-123 --format json
   $ ${APP_NAME} pipeline create -f props.json --deploy --profile production
-  $ ${APP_NAME} template instantiate -n react-javascript -p react -o acme --input orgId=<uuid> --output props.json
+  $ ${APP_NAME} template instantiate -n react-javascript -p react --output props.json
   $ ${APP_NAME} plugin upload --file plugin.zip
   $ ${APP_NAME} infra store-token --expires-days 30 --region us-east-1
   $ ${APP_NAME} infra bootstrap --account 123456789012 --region us-east-1

@@ -60,7 +60,7 @@ import { LambdaClient, UpdateFunctionCodeCommand, waitUntilFunctionUpdatedV2 } f
 import { DescribeSecretCommand, GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import {
-  AWS_REGION_PATTERN, cdkBootstrapCommand, DEPLOY_BUILD_TIMEOUT_MINUTES, MIN_CDK_BOOTSTRAP_VERSION, normalizeRunnerLabel, PIPELINE_PREFIX_PATTERN, registryPullCredentialCommand, reportingStackName,
+  AWS_REGION_PATTERN, cdkBootstrapCommand, DEPLOY_BUILD_TIMEOUT_MINUTES, derivedPipelineIdentity, MIN_CDK_BOOTSTRAP_VERSION, normalizeRunnerLabel, PIPELINE_PREFIX_PATTERN, registryPullCredentialCommand, reportingStackName,
   RUNNER_ERRORS, runnerJwksPath, runnerLabelError, RUNNER_STACK_PREFIX, runnerStackName,
   type RunnerErrorCode, type RunnerHealth, type RunnerOutcome, type RunnerSigningKeyDto, type RunnersUnavailableReason, type RunnerStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
@@ -174,7 +174,7 @@ export interface AccountPlan {
   generateKey: boolean;
   /** --default: make the connector the org's default once it is set up. */
   makeDefault: boolean;
-  /** --yes: confirms '*' prefixes and installing beside a parent organization's shared runner. */
+  /** --yes: confirms '*' prefixes, installing beside a parent organization's shared runner, and an update changing settings it does not name. */
   yes: boolean;
   /** '' = none. */
   permissionsBoundaryArn: string;
@@ -313,16 +313,6 @@ function planDeploy(input: AccountPlanInput, qualifier: string): RunnerDeployPla
 }
 
 /**
- * A DERIVED CodePipeline name, `<identity>-<project segment>-pipeline[-<8 hex>]`,
- * capturing the identity and how many slugs it has. Org slugs are
- * `[a-z][a-z0-9]{1,19}` (api-core ORG_SLUG_PATTERN — no hyphens), so an identity
- * is `<root>` or `<root>-<team>`, and the project segment (`[a-z0-9_]`) holds no
- * `-`: the name splits one way.
- */
-const SLUG = '[a-z][a-z0-9]{1,19}';
-const DERIVED_PIPELINE_NAME = new RegExp(`^(${SLUG}(?:-${SLUG})?)-[a-z0-9_]+-pipeline(?:-[0-9a-f]{8})?$`);
-
-/**
  * The org's default pipeline-name prefix, from its registered pipeline names:
  * its pipeline ORGANIZATION IDENTITY + `-`.
  *  - A top-level org's runner gets `<root>-`, which every team identity
@@ -337,13 +327,13 @@ const DERIVED_PIPELINE_NAME = new RegExp(`^(${SLUG}(?:-${SLUG})?)-[a-z0-9_]+-pip
  * prefix (a team's custom `acme-x-pipeline` does not turn its runner into the
  * root's). When names of a team and of its root both appear, the team's (more
  * specific) wins, for the same reason. Two different identities at the same
- * level cannot both be one org's: refused, asking for `--pipeline-prefix`.
+ * level cannot both be one org's: refused, asking for `--allowed-prefixes`.
  * Returns [] when no registered name is a derived one.
  */
 export function prefixesFromPipelineNames(names: string[]): string[] {
   const identities = new Set<string>();
   for (const n of names) {
-    const identity = DERIVED_PIPELINE_NAME.exec(n)?.[1];
+    const identity = derivedPipelineIdentity(n);
     if (identity) identities.add(identity);
   }
   if (identities.size === 0) return [];
@@ -470,7 +460,7 @@ export interface InheritedRunnerDto extends RunnerDto {
   fromOrgName?: string;
 }
 
-/** What `GET /pipelines/runners` tells setup-runner. */
+/** What `GET /pipelines/runners` tells setup-account. */
 export interface RunnerList {
   own: RunnerDto[];
   inherited: InheritedRunnerDto[];
@@ -485,6 +475,8 @@ export interface RunnerStackInfo {
   runnerId?: string;
   /** Its AllowedPipelinePrefixes parameter. */
   prefixes: string[];
+  /** Every parameter as the last run left it (key → value). */
+  parameters?: Record<string, string>;
 }
 
 export interface AccountDeps {
@@ -565,7 +557,7 @@ export function refusalUnavailableReason(err: unknown): RunnersUnavailableReason
 
 /** The org has no effective signing key and none will be created by this run. */
 export const NO_ORG_KEY_MESSAGE = 'Your organization has no runner signing key yet, so the platform cannot sign requests to a runner. '
-  + `Re-run with --generate-key, or generate one under ${RUNNERS_PANEL} (Signing key), then run setup-runner again.`;
+  + `Re-run with --generate-key, or generate one under ${RUNNERS_PANEL} (Signing key), then run setup-account again.`;
 
 export const KEY_UNREADABLE_MESSAGE = 'Your organization\'s runner signing key can\'t be read, so runs through your runners are paused until your platform operator fixes it (RUNNER_KEY_UNREADABLE).';
 
@@ -575,12 +567,12 @@ export function inheritedNoKeyMessage(parentName: string | undefined): string {
     + `Ask that organization's admins to generate one, or switch to your own key (Use our own key) under ${RUNNERS_PANEL}.`;
 }
 
-/** What the operator should do about each runner-specific refusal setup-runner can meet. */
+/** What the operator should do about each runner-specific refusal setup-account can meet. */
 const RUNNER_REFUSALS = {
   RUNNER_PING_FAILED: 'The platform could not get a pong from the runner at its endpoint (RUNNER_PING_FAILED). The stack is deployed and the runner stays pending: '
     + 'check the runner\'s CloudWatch logs (/aws/lambda/pipeline-builder-runner-<runnerId>) — a wrong PLATFORM_BASE_URL or RUNNER_ID, or an endpoint the platform cannot reach, shows there — '
-    + 'then re-run setup-runner to retry. The platform removes a runner still pending after 24 h.',
-  RUNNER_PENDING: 'The runner is still pending: its endpoint has not answered the platform\'s ping yet. Re-run setup-runner to send the endpoint again.',
+    + 'then re-run setup-account to retry. The platform removes a runner still pending after 24 h.',
+  RUNNER_PENDING: 'The runner is still pending: its endpoint has not answered the platform\'s ping yet. Re-run setup-account to send the endpoint again.',
   RUNNER_KEY_MISSING: NO_ORG_KEY_MESSAGE,
   RUNNER_KEY_UNREADABLE: KEY_UNREADABLE_MESSAGE,
   RUNNER_KEY_INHERITED: inheritedNoKeyMessage(undefined),
@@ -675,7 +667,7 @@ export interface AccountResult {
   retained?: string[];
 }
 
-/** A region's CDK bootstrap as --enable-deploy found (or left) it. */
+/** A region's CDK bootstrap as --deploy found (or left) it. */
 export type RegionBootstrap = 'ok' | 'missing' | 'outdated' | 'bootstrapped';
 
 // ─── One runner per AWS account per organization ─────────────────────────────
@@ -817,6 +809,47 @@ async function checkAccount(plan: AccountPlan, deps: AccountDeps, account: Accou
     );
   }
   return undefined;
+}
+
+/**
+ * The connector-stack settings a re-run changes when it does not name them
+ * (setup-account re-states the connector from its flags), each with the flag
+ * that keeps it. Regions and prefixes are not here: they are what a re-run is
+ * for, and the deploy panel's command names them.
+ */
+const RESTATED_SETTINGS: ReadonlyArray<readonly [parameter: string, flag: string]> = [
+  ['EntryPoint', '--api-gateway'], ['AllowedIps', '--allow-ip'], ['EnableWaf', '--no-waf'], ['WafRateLimit', '--waf-rate-limit'],
+  ['EnableReporting', '--no-reporting'], ['DoraEnabled', '--dora'], ['PermissionsBoundaryArn', '--permissions-boundary'],
+  ['EnableDeploy', '--deploy'], ['CdkQualifier', '--cdk-qualifier'], ['DeployTimeoutMinutes', '--deploy-timeout'],
+  ['DeployConcurrency', '--deploy-concurrency'], ['RegistryPullHost', '--registry-pull-host'],
+];
+
+/**
+ * Each restated setting `next` (`Key=value` stack parameters) changes on the
+ * stack as `current` holds it. A parameter either side lacks is not compared:
+ * it is absent from that configuration (a Function URL has no WAF), and the
+ * setting that decides it (EntryPoint, EnableDeploy) is.
+ */
+function settingChanges(current: Readonly<Record<string, string>>, next: readonly string[]): string[] {
+  const after = Object.fromEntries(next.map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
+  const shown = (v: string) => v || '(none)';
+  return RESTATED_SETTINGS.flatMap(([key, flag]) => (key in current && key in after && current[key] !== after[key]
+    ? [`${key}: ${shown(current[key]!)} → ${shown(after[key]!)} (${flag})`] : []));
+}
+
+/**
+ * Updating this organization's connector: a setting this run does not name
+ * would change (an operator re-running only to widen prefixes would otherwise
+ * drop a permissions boundary or move off API Gateway). Said, then confirmed
+ * (--yes, or the prompt); refused otherwise, before anything is written.
+ */
+async function confirmSettingChanges(plan: AccountPlan, deps: AccountDeps, existing: { stack: RunnerStackInfo; runner: RunnerDto }, next: string[]): Promise<void> {
+  const changes = settingChanges(existing.stack.parameters ?? {}, next);
+  if (changes.length === 0 || plan.yes) return;
+  deps.warn(`This run changes settings of connector "${existing.runner.label}" (${where(existing.stack)}) that it does not keep:\n  ${changes.join('\n  ')}`);
+  if (await deps.confirm('Apply these changes?')) return;
+  throw new ValidationError(
+    'Not updated: re-run with the flags that keep those settings (shown beside each), or with --yes to apply the changes.', 'yes');
 }
 
 // ─── Signing key ─────────────────────────────────────────────────────────────
@@ -984,8 +1017,38 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   const list = plan.runner ? await listRunners(deps) : undefined;
   const prefixes = await resolvePrefixes(plan, deps);
   const existing = list ? await checkAccount(plan, deps, classifyAccountRunners((await accountRunnerStacks(plan, deps)).stacks, list), prefixes) : undefined;
-  const deploySetup = plan.deploy ? await checkDeploySetup(plan, plan.deploy, deps) : undefined;
   const reportingSecret = orgSecret(orgId, 'reporting-ingest');
+  /** The connector stack's parameters this run deploys. */
+  const stackParameters = (runnerId: string | undefined, renewSecretNames: string[], registryCredentialSecretName: string): string[] => accountStackParameters({
+    regions: plan.regions,
+    prefixes,
+    apiGateway: plan.apiGateway,
+    allowIps: plan.allowIps,
+    waf: plan.waf,
+    ...(plan.waf ? { wafRateLimit: plan.wafRateLimit } : {}),
+    ...(runnerId ? { runnerId } : {}),
+    orgId,
+    platformBaseUrl: deps.platformBaseUrl,
+    version: APP_VERSION,
+    runner: plan.runner,
+    reporting: plan.reporting,
+    reportingSecretName: reportingSecret,
+    dora: plan.dora,
+    renewSecretNames,
+    permissionsBoundaryArn: plan.permissionsBoundaryArn,
+    ...(plan.deploy ? {
+      deploy: {
+        registryPullHost: deployPullHost(plan.deploy, deps.platformBaseUrl),
+        registryCredentialSecretName,
+        cdkQualifier: plan.deploy.qualifier,
+        timeoutMinutes: plan.deploy.timeoutMinutes,
+        concurrency: plan.deploy.concurrency,
+      },
+    } : {}),
+  });
+  // Before anything is written: a re-run re-states the connector, so a setting it does not name would change.
+  if (existing) await confirmSettingChanges(plan, deps, existing, stackParameters(existing.runner.id, [], ''));
+  const deploySetup = plan.deploy ? await checkDeploySetup(plan, plan.deploy, deps) : undefined;
   if (plan.reporting && !(await deps.secretExists(reportingSecret, plan.region))) {
     throw new ValidationError(
       `Reporting needs your organization's reporting-ingest credential in ${plan.region} (${reportingSecret}). Store it first: `
@@ -1025,33 +1088,7 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   await deps.deployStack({
     stackName,
     template: buildAccountTemplate({ regions: plan.regions, prefixes, apiGateway: plan.apiGateway, allowIps: plan.allowIps }),
-    parameters: accountStackParameters({
-      regions: plan.regions,
-      prefixes,
-      apiGateway: plan.apiGateway,
-      allowIps: plan.allowIps,
-      waf: plan.waf,
-      ...(plan.waf ? { wafRateLimit: plan.wafRateLimit } : {}),
-      ...(runner ? { runnerId: runner.id } : {}),
-      orgId,
-      platformBaseUrl: deps.platformBaseUrl,
-      version: APP_VERSION,
-      runner: plan.runner,
-      reporting: plan.reporting,
-      reportingSecretName: reportingSecret,
-      dora: plan.dora,
-      renewSecretNames: renewed,
-      permissionsBoundaryArn: plan.permissionsBoundaryArn,
-      ...(plan.deploy && deploySetup ? {
-        deploy: {
-          registryPullHost: deployPullHost(plan.deploy, deps.platformBaseUrl),
-          registryCredentialSecretName: deploySetup.secretName,
-          cdkQualifier: plan.deploy.qualifier,
-          timeoutMinutes: plan.deploy.timeoutMinutes,
-          concurrency: plan.deploy.concurrency,
-        },
-      } : {}),
-    }),
+    parameters: stackParameters(runner?.id, renewed, deploySetup?.secretName ?? ''),
     region: plan.region,
     s3Bucket: bucket,
   });
@@ -1243,6 +1280,7 @@ export function runnerStackInfo(s: Stack, region: string): RunnerStackInfo | und
     region,
     ...(params.RunnerId ? { runnerId: params.RunnerId } : {}),
     prefixes: csv(params.AllowedPipelinePrefixes),
+    parameters: params,
   };
 }
 
@@ -1497,7 +1535,7 @@ function withConnectorOptions(cmd: Command): Command {
     .option('-p, --password <password>', 'Password for the step-up the connector writes require (prefer PLATFORM_PASSWORD)')
     .option('--step-up <method>', 'auto, password, totp or browser', 'auto')
     .option('--no-browser', 'With browser step-up: print the approval URL instead of opening a browser')
-    .option('-y, --yes', "Confirm --allowed-prefixes '*', and installing beside a parent organization's shared connector", false)
+    .option('-y, --yes', "Confirm --allowed-prefixes '*', installing beside a parent organization's shared connector, and an update changing settings it does not name", false)
     .option('--json', 'Output result as JSON', false)));
 }
 

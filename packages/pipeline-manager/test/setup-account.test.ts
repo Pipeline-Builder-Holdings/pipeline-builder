@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `infra setup-runner`: flag validation; the ORDER of every flow — list the
+ * `infra setup-account`: flag validation; the ORDER of every flow — list the
  * account's runner stacks, register a pending runner, deploy ONCE with its id
  * (stack pipeline-builder-runner-<runnerId>, label as a tag), PATCH the endpoint
  * (the platform pings), update in place, delete; one runner per AWS account per
@@ -351,6 +351,50 @@ describe('setup-account: updating this organization\'s connector', () => {
     await expect(setupAccountFlow(basePlan({ account: 'run-1' }), fakeDeps(mine).deps)).resolves.toMatchObject({ action: 'updated' });
   });
 
+  describe('a re-run that would change a setting it does not name (setup-account re-states the connector)', () => {
+    // The stack as an earlier run left it: API Gateway behind WAF, a permissions
+    // boundary, reporting off, deploys off.
+    const set = {
+      EntryPoint: 'api-gateway',
+      AllowedIps: '203.0.113.0/24',
+      EnableWaf: 'true',
+      WafRateLimit: '1000',
+      EnableReporting: 'false',
+      DoraEnabled: 'false',
+      PermissionsBoundaryArn: 'arn:aws:iam::123456789012:policy/boundary',
+      EnableDeploy: 'false',
+    };
+    const configured = { ...mine, stacks: [stack('run-1', { parameters: set })] };
+
+    it('asks before applying, naming each setting before → after; nothing changes when declined', async () => {
+      const f = fakeDeps(configured);
+      await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/Not updated.*--yes/s);
+      const warned = f.warnings.join('\n');
+      expect(warned).toMatch(/EntryPoint: api-gateway → function-url \(--api-gateway\)/);
+      expect(warned).toMatch(/PermissionsBoundaryArn: arn:aws:iam::123456789012:policy\/boundary → \(none\) \(--permissions-boundary\)/);
+      expect(warned).toMatch(/EnableReporting: false → true \(--no-reporting\)/);
+      expect(f.questions).toHaveLength(1);
+      expect(f.calls).not.toContain('deployStack');
+      expect(f.calls.some((c) => c.startsWith('PATCH') || c.startsWith('POST'))).toBe(false);
+    });
+
+    it('applies when confirmed, or with --yes', async () => {
+      await expect(setupAccountFlow(basePlan(), fakeDeps({ ...configured, confirm: true }).deps)).resolves.toMatchObject({ action: 'updated' });
+      const f = fakeDeps(configured);
+      await expect(setupAccountFlow(basePlan({ yes: true }), f.deps)).resolves.toMatchObject({ action: 'updated' });
+      expect(f.questions).toEqual([]);
+    });
+
+    it('a run that re-states every setting asks nothing', async () => {
+      const f = fakeDeps(configured);
+      await setupAccountFlow(basePlan({
+        apiGateway: true, allowIp: ['203.0.113.0/24'], reporting: false, permissionsBoundary: 'arn:aws:iam::123456789012:policy/boundary',
+      }), f.deps);
+      expect(f.questions).toEqual([]);
+      expect(f.calls).toContain('deployStack');
+    });
+  });
+
   it('a connector that lives in another region of the account is updated there', async () => {
     const f = fakeDeps({ stacks: [stack('run-1', { region: 'eu-west-2' })], own: mine.own, enabledRegions: ['us-east-1', 'eu-west-2'] });
     await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/lives in stack pipeline-builder-runner-run-1 in eu-west-2/);
@@ -446,7 +490,9 @@ describe('helpers', () => {
     expect(prefixesOverlap(['acme-'], ['acme-web-'])).toBe(true);
     expect(prefixesOverlap(['acme-'], ['ops-'])).toBe(false);
     expect(runnerStackInfo({ StackName: 'pipeline-builder-runner-r', StackStatus: 'CREATE_COMPLETE', CreationTime: new Date(), Parameters: [{ ParameterKey: 'RunnerId', ParameterValue: 'r' }, { ParameterKey: 'AllowedPipelinePrefixes', ParameterValue: 'acme-' }] } as any, 'us-east-1'))
-      .toEqual({ stackName: 'pipeline-builder-runner-r', region: 'us-east-1', runnerId: 'r', prefixes: ['acme-'] });
+      .toEqual({
+        stackName: 'pipeline-builder-runner-r', region: 'us-east-1', runnerId: 'r', prefixes: ['acme-'], parameters: { RunnerId: 'r', AllowedPipelinePrefixes: 'acme-' },
+      });
     expect(prefixesFromPipelineNames(['acme-app-pipeline'])).toEqual(['acme-']);
   });
 
@@ -600,7 +646,7 @@ describe('platform refusals', () => {
 
   it('422 RUNNER_PING_FAILED on the PATCH → the runner stays pending; check its logs and re-run', async () => {
     const f = fakeDeps({ patchError: refused(422, { message: 'no pong', error: { code: 'RUNNER_PING_FAILED' } }) });
-    await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/RUNNER_PING_FAILED.*stays pending.*pipeline-builder-runner-<runnerId>.*re-run setup-runner/s);
+    await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/RUNNER_PING_FAILED.*stays pending.*pipeline-builder-runner-<runnerId>.*re-run setup-account/s);
     expect((f.detail.deployStack as any[])).toHaveLength(1);
   });
 
@@ -662,5 +708,37 @@ describe('the CLI', () => {
     for (const f of ['--name', '--account', '--no-runner', '--no-reporting', '--deploy', '--permissions-boundary', '--allowed-prefixes', '--regions', '--region']) {expect(flags).toContain(f);}
     for (const f of ['--label', '--with-events', '--enable-deploy', '--pipeline-prefix', '--delete', '--deploy-permissions-boundary']) expect(flags).not.toContain(f);
     expect(infra.commands.map((c) => c.name())).toEqual(['setup-account', 'remove-account']);
+  });
+
+  it('nothing tells an operator to run a command or flag that does not exist (setup-runner, --enable-deploy, --pipeline-prefix)', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join, dirname } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const src = join(dirname(fileURLToPath(import.meta.url)), '..', 'src');
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => /\.(ts|json)$/.test(f));
+    const stale = files.flatMap((f) => (/setup-runner|--enable-deploy|--pipeline-prefix/.test(readFileSync(join(src, f), 'utf-8')) ? [f] : []));
+    expect(stale).toEqual([]);
+  });
+
+  it("the deploy panel's widening command (prefix_mismatch) is one setup-account accepts: known flags, --deploy kept, the connector and every region named", async () => {
+    const { Command } = await import('commander');
+    const { DEPLOY_SETUP_COMMAND, prefixAllowlistFix } = await import('@pipeline-builder/api-core/pipeline-runners');
+    const runnerId = '3f0e2b1c-8d4a-4f6e-9a7b-1c2d3e4f5a6b';
+    const fix = prefixAllowlistFix({
+      runnerId, awsAccountId: null, homeRegion: 'eu-west-2', regions: ['us-east-1', 'eu-west-2'], prefixes: ['acme-shop'], capabilities: ['deploy:1'], pipelineName: 'acme-web-pipeline', runnerOrganization: 'acme',
+    });
+    if (fix?.kind !== 'widen') throw new Error('expected a widening command');
+    const program = new Command();
+    setupAccount(program.command('infra'));
+    const setup = program.commands[0]!.commands.find((c) => c.name() === 'setup-account')!;
+    const words = fix.command.split(' ');
+    expect(words.slice(0, 3).join(' ')).toBe(DEPLOY_SETUP_COMMAND.split(' ').slice(0, 3).join(' '));
+    const parsed = setup.parseOptions(words.slice(3));
+    expect(parsed).toEqual({ operands: [], unknown: [] });
+    const opts = setup.opts();
+    expect(opts).toMatchObject({ deploy: true, region: 'eu-west-2', regions: 'eu-west-2,us-east-1', account: runnerId, allowedPrefixes: 'acme-shop,acme-', reporting: false });
+    const plan = planAccount({ region: opts.region, regions: opts.regions, account: opts.account, allowedPrefixes: opts.allowedPrefixes, deploy: opts.deploy, reporting: opts.reporting });
+    expect(plan).toMatchObject({ region: 'eu-west-2', regions: ['eu-west-2', 'us-east-1'], prefixes: ['acme-shop', 'acme-'], account: runnerId, reporting: false });
+    expect(plan.deploy).toBeTruthy();
   });
 });

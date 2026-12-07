@@ -21,6 +21,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   getParam: (p: Record<string, string>, k: string) => p[k],
   requireStepUp: (_req: unknown, _res: unknown, next: () => void) => next(),
   requireAssurance: () => (_req: unknown, _res: unknown, next: () => void) => next(),
+  userHasPermission: (req: { user?: { permissions?: string[] } }, p: string) => !!req.user?.permissions?.includes(p),
 }));
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   createAuthenticatedWithOrgRoute: () => [],
@@ -98,5 +99,20 @@ describe('GET /deploy-targets (a pipeline not created yet)', () => {
     expect(r.body.data).toMatchObject({ pipelineId: PIPE, preferred: { runnerId: a.id, via: 'last_used' } });
     const fresh = await get('/deploy-targets', { query: { project: 'shop' } });
     expect(fresh.body.data.preferred).toMatchObject({ runnerId: a.id, via: 'last_used' });
+  });
+
+  it('an own runner missing the pipeline: the widening command and testable only with org_settings:write', async () => {
+    const narrow = add({ label: 'narrow', capabilities: ['deploy:1'], pipelinePrefixes: ['acme-other-'], regions: ['us-east-1'], awsHomeRegion: 'us-east-1' });
+    mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG, project: 'shop', organization: 'acme', pipelineName: null, props: {} });
+    const member = await get('/:pipelineId/deploy-targets', { params: { pipelineId: PIPE } });
+    expect(member.body.data.runners[0]).toMatchObject({ reason: 'prefix_mismatch', testable: false, prefixFix: null });
+    const owner = await get('/:pipelineId/deploy-targets', { params: { pipelineId: PIPE }, user: { permissions: ['org_settings:write'] } });
+    expect(owner.body.data.runners[0]).toMatchObject({
+      reason: 'prefix_mismatch',
+      testable: true,
+      prefixFix: { kind: 'widen', addPrefix: 'acme-', command: `pipeline-manager infra setup-account --deploy --region us-east-1 --no-reporting --account ${narrow.id} --allowed-prefixes acme-other-,acme-` },
+    });
+    const admin = await get('/deploy-targets', { query: { project: 'shop' }, user: { permissions: ['org_settings:write'] } });
+    expect(admin.body.data.runners[0]).toMatchObject({ reason: 'prefix_mismatch', testable: true, prefixFix: { kind: 'widen' } });
   });
 });

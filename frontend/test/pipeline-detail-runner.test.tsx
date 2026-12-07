@@ -258,6 +258,11 @@ describe('Re-run through a pipeline runner', () => {
     expect(pageToast.success).not.toHaveBeenCalled();
   });
 
+  it('an allowlist refusal names the setup-account flags that widen it', () => {
+    expect(RUNNER_ERROR_COPY.RUNNER_REFUSED!.body).toMatch(/setup-account .*--allowed-prefixes/);
+    expect(RUNNER_ERROR_COPY.RUNNER_NOT_DEPLOYABLE!.body).toMatch(/--allowed-prefixes/);
+  });
+
   it('has copy for every code the spec names', () => {
     expect(Object.keys(RUNNER_ERROR_COPY).sort()).toEqual([
       'AMBIGUOUS_PIPELINE', 'AMBIGUOUS_RUNNER', 'NOT_YET_VISIBLE', 'NO_MATCH', 'NO_RUNNER', 'PIPELINE_IDENTITY_MISMATCH', 'PIPELINE_NOT_FOUND',

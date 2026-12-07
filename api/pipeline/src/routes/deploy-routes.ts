@@ -22,7 +22,7 @@
  * connections are chosen BY their ARN in that account (runners/source-options.ts).
  */
 
-import { actorId, audited, ErrorCode, getParam, recordAudit, requireAssurance, requirePermission, requireStepUp, sendBadRequest, sendError, sendSuccess, toolchainReleasePin } from '@pipeline-builder/api-core';
+import { actorId, audited, ErrorCode, getParam, recordAudit, requireAssurance, requirePermission, requireStepUp, sendBadRequest, sendError, sendSuccess, toolchainReleasePin, userHasPermission } from '@pipeline-builder/api-core';
 import { pipelineNameError, projectNameError } from '@pipeline-builder/api-core/pipeline-naming';
 import { AWS_REGION_PATTERN, type DeployTargetsDto, type NewPipelineDeployTargetsDto } from '@pipeline-builder/api-core/pipeline-runners';
 import type { SourceOptionsDto } from '@pipeline-builder/api-core/pipeline-source';
@@ -103,7 +103,7 @@ export function createDeployRoutes(): Router {
     const { pipelineName } = deployedPipelineNames({ pipelineName: q.data.pipelineName ?? '', project: q.data.project, organization, props: {} });
     const dto: NewPipelineDeployTargetsDto = await newPipelineDeployTargets(runnerDeps(), {
       orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), pipelineName,
-    }, userId);
+    }, userId, { canManageRunners: userHasPermission(req, 'org_settings:write'), organization });
     res.setHeader('Cache-Control', 'no-store');
     return sendSuccess(res, 200, dto);
   }));
@@ -148,7 +148,7 @@ export function createDeployRoutes(): Router {
     const registered = (await pipelineRegistryService.deploymentOf(row.id)) !== null;
     const dto: DeployTargetsDto = await deployTargets(runnerDeps(), {
       pipelineId: row.id, orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), ...names, registered,
-    }, userId);
+    }, userId, { canManageRunners: userHasPermission(req, 'org_settings:write'), organization: row.organization });
     return sendSuccess(res, 200, dto);
   }));
 

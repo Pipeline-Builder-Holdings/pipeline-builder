@@ -39,6 +39,9 @@ function facts(over: Partial<DeployPipelineFacts> = {}): DeployPipelineFacts {
   };
 }
 
+/** The caller: may manage runners (org_settings:write); its organization identity is `acme`. */
+const VIEWER = { canManageRunners: true, organization: 'acme' };
+
 const deployable = (over: Partial<ReturnType<typeof runnerRow>> = {}) => runnerRow({ capabilities: ['deploy:1'], pipelinePrefixes: ['*'], regions: ['us-east-1'], ...over });
 
 function withRunners(...rows: Array<ReturnType<typeof runnerRow>>): TestDeps {
@@ -123,7 +126,7 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     const narrow = deployable({ label: 'narrow', pipelinePrefixes: ['other-'] });
     const down = deployable({ label: 'down', health: 'unreachable' });
     const deps = withRunners(good, old, narrow, down);
-    const targets = await deployTargets(deps, facts(), 'user-1');
+    const targets = await deployTargets(deps, facts(), 'user-1', VIEWER);
     expect(targets.preferred).toEqual({ runnerId: good.id, region: 'us-east-1', via: 'only_usable' });
     expect(targets.defaultSkipped).toBeNull();
     expect(Object.fromEntries(targets.runners.map((r) => [r.label, r.reason]))).toEqual({ prod: null, old: 'deploy_not_enabled', narrow: 'prefix_mismatch', down: 'unhealthy' });
@@ -141,7 +144,7 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
       const good = deployable({ label: 'prod' });
       const deps = withRunners(old, parentOld, good);
       deps.ancestors.push(PARENT);
-      const byLabel = Object.fromEntries((await deployTargets(deps, facts(), 'user-1')).runners.map((r) => [r.label, r]));
+      const byLabel = Object.fromEntries((await deployTargets(deps, facts(), 'user-1', VIEWER)).runners.map((r) => [r.label, r]));
       expect(byLabel.old!.enableDeploy).toEqual({
         consoleUrl: expect.stringMatching(/^https:\/\/eu-west-1\.console\.aws\.amazon\.com\/cloudformation\/home\?region=eu-west-1#\/stacks\/update\/template\?/),
         stackName: `pipeline-builder-runner-${old.id}`,
@@ -160,18 +163,66 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     }
   });
 
+  it('an own runner whose allowlist misses the pipeline carries the concrete widening command; a parent\'s runner does not', async () => {
+    const narrow = deployable({ label: 'narrow', pipelinePrefixes: ['acme-shop-x'], awsAccountId: '123456789012', awsHomeRegion: 'us-east-1', regions: ['us-east-1', 'eu-west-1'] });
+    const parentNarrow = deployable({ orgId: PARENT, label: 'parent-narrow', shareWithTeams: true, shareDeploysWithTeams: true, pipelinePrefixes: ['other-'] });
+    const good = deployable({ label: 'prod' });
+    const deps = withRunners(narrow, parentNarrow, good);
+    deps.ancestors.push(PARENT);
+    const byLabel = Object.fromEntries((await deployTargets(deps, facts(), 'user-1', VIEWER)).runners.map((r) => [r.label, r]));
+    expect(byLabel.narrow!.reason).toBe('prefix_mismatch');
+    expect(byLabel.narrow!.prefixFix).toEqual({
+      kind: 'widen',
+      addPrefix: 'acme-',
+      prefixes: ['acme-shop-x', 'acme-'],
+      awsAccountId: '123456789012',
+      region: 'us-east-1',
+      command: `pipeline-manager infra setup-account --deploy --region us-east-1 --regions us-east-1,eu-west-1 --no-reporting --account ${narrow.id} --allowed-prefixes acme-shop-x,acme-`,
+    });
+    expect(byLabel['parent-narrow']!.reason).toBe('prefix_mismatch');
+    expect(byLabel['parent-narrow']!.prefixFix).toBeNull();
+    expect(byLabel.prod!.prefixFix).toBeNull();
+  });
+
+  it('a pipeline named like another organization\'s: the own runner is never widened to it', async () => {
+    const narrow = deployable({ label: 'narrow', pipelinePrefixes: ['acme-'], awsHomeRegion: 'us-east-1' });
+    const deps = withRunners(narrow);
+    const t = await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'globex-shop-pipeline' }, 'user-1', VIEWER);
+    expect(t.runners[0]!.prefixFix).toEqual({ kind: 'other_organization', pipelineOrganization: 'globex', runnerOrganization: 'acme' });
+  });
+
+  it('the widening command only for a caller who may manage runners; why-not (another organization) for everyone', async () => {
+    const narrow = deployable({ label: 'narrow', pipelinePrefixes: ['acme-shop-x'], awsHomeRegion: 'us-east-1' });
+    const deps = withRunners(narrow);
+    const member = { ...VIEWER, canManageRunners: false };
+    expect((await deployTargets(deps, facts(), 'user-1', member)).runners[0]!).toMatchObject({ reason: 'prefix_mismatch', prefixFix: null });
+    const foreign = await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'globex-shop-pipeline' }, 'user-1', member);
+    expect(foreign.runners[0]!.prefixFix).toEqual({ kind: 'other_organization', pipelineOrganization: 'globex', runnerOrganization: 'acme' });
+  });
+
+  it('testable: own active runners, only for a caller who may manage runners (the Test route\'s permission)', async () => {
+    const own = runnerRow({ label: 'own' });
+    const parentOld = runnerRow({ orgId: PARENT, label: 'parent-old', shareWithTeams: true });
+    const deps = withRunners(own, parentOld);
+    deps.ancestors.push(PARENT);
+    const t = await deployTargets(deps, facts(), 'user-1', VIEWER);
+    expect(Object.fromEntries(t.runners.map((r) => [r.label, r.testable]))).toEqual({ 'own': true, 'parent-old': false });
+    const member = await deployTargets(deps, facts(), 'user-1', { ...VIEWER, canManageRunners: false });
+    expect(member.runners.every((r) => !r.testable)).toBe(true);
+  });
+
   it('last used: the runner the caller last deployed through, while it can still deploy this pipeline', async () => {
     const a = deployable({ label: 'a' });
     const b = deployable({ label: 'b' });
     const deps = withRunners(a, b);
-    expect((await deployTargets(deps, facts(), 'user-1')).preferred).toBeNull();
+    expect((await deployTargets(deps, facts(), 'user-1', VIEWER)).preferred).toBeNull();
     await startDeploy(deps, facts({ pipelineId: '11111111-1111-4111-8111-111111111111' }), { runnerId: b.id }, 'user-1');
     await startDeploy(deps, facts({ pipelineId: '22222222-2222-4222-8222-222222222222' }), { runnerId: a.id }, 'user-2');
-    expect((await deployTargets(deps, facts(), 'user-1')).preferred).toMatchObject({ runnerId: b.id, via: 'last_used' });
-    expect((await deployTargets(deps, facts(), 'user-2')).preferred).toMatchObject({ runnerId: a.id, via: 'last_used' });
+    expect((await deployTargets(deps, facts(), 'user-1', VIEWER)).preferred).toMatchObject({ runnerId: b.id, via: 'last_used' });
+    expect((await deployTargets(deps, facts(), 'user-2', VIEWER)).preferred).toMatchObject({ runnerId: a.id, via: 'last_used' });
     // No longer able to deploy it (here: its allowlist no longer covers the name) → the only one left that can.
     deps.store.runners.set(b.id, { ...b, pipelinePrefixes: ['other-'] });
-    expect((await deployTargets(deps, facts(), 'user-1')).preferred).toMatchObject({ runnerId: a.id, via: 'only_usable' });
+    expect((await deployTargets(deps, facts(), 'user-1', VIEWER)).preferred).toMatchObject({ runnerId: a.id, via: 'only_usable' });
   });
 
   it('the org default is used when no runner is named — in its home region — instead of asking to choose', async () => {
@@ -180,7 +231,7 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     const deps = withRunners(a, b);
     expect((await refusal(startDeploy(deps, facts({ pipelineId: '33333333-3333-4333-8333-333333333333' }), {}, 'user-1'))).code).toBe('DEPLOY_RUNNER_REQUIRED');
     await deps.store.setRunnerDefault(ORG, b.id, 'admin');
-    const t = await deployTargets(deps, facts(), 'user-1');
+    const t = await deployTargets(deps, facts(), 'user-1', VIEWER);
     expect(t.preferred).toEqual({ runnerId: b.id, region: 'eu-west-1', via: 'org_default' });
     expect(Object.fromEntries(t.runners.map((r) => [r.label, r.isDefault]))).toEqual({ a: false, b: true });
     expect(await startDeploy(deps, facts(), {}, 'user-1')).toMatchObject({ runnerLabel: 'b', region: 'eu-west-1' });
@@ -191,7 +242,7 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     const b = deployable({ label: 'b', pipelinePrefixes: ['other-'] });
     const deps = withRunners(a, b);
     await deps.store.setRunnerDefault(ORG, b.id, 'admin');
-    const t = await deployTargets(deps, facts(), 'user-1');
+    const t = await deployTargets(deps, facts(), 'user-1', VIEWER);
     expect(t.preferred).toMatchObject({ runnerId: a.id, via: 'only_usable' });
     expect(t.defaultSkipped).toEqual({ runnerId: b.id, label: 'b', reason: 'prefix_mismatch' });
   });
@@ -203,13 +254,13 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     await startDeploy(deps, facts(), { runnerId: a.id }, 'user-1');
     for (const r of deps.store.requests.values()) deps.store.requests.set(r.id, { ...r, status: 'failed' });
     await deps.store.setRunnerDefault(ORG, b.id, 'admin');
-    expect((await deployTargets(deps, facts(), 'user-2')).preferred).toMatchObject({ runnerId: a.id, via: 'pipeline_last_deploy', region: 'us-east-1' });
+    expect((await deployTargets(deps, facts(), 'user-2', VIEWER)).preferred).toMatchObject({ runnerId: a.id, via: 'pipeline_last_deploy', region: 'us-east-1' });
   });
 
   it('an org with one connector has it as its default, implicitly', async () => {
     const only = deployable({ label: 'only' });
     const deps = withRunners(only);
-    const t = await deployTargets(deps, facts(), 'user-1');
+    const t = await deployTargets(deps, facts(), 'user-1', VIEWER);
     expect(t.runners[0]!.isDefault).toBe(true);
     expect(t.preferred).toMatchObject({ runnerId: only.id, via: 'org_default' });
   });
@@ -218,14 +269,14 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     const a = deployable({ label: 'a', pipelinePrefixes: ['acme-'] });
     const b = deployable({ label: 'b', pipelinePrefixes: ['other-'] });
     const deps = withRunners(a, b);
-    const t = await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'acme-shop-pipeline' }, 'user-1');
+    const t = await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'acme-shop-pipeline' }, 'user-1', VIEWER);
     expect(t).toMatchObject({ available: true, pipelineName: 'acme-shop-pipeline', preferred: { runnerId: a.id, via: 'only_usable' }, defaultSkipped: null });
     expect(Object.fromEntries(t.runners.map((r) => [r.label, r.reason]))).toEqual({ a: null, b: 'prefix_mismatch' });
     expect(t).not.toHaveProperty('pipelineId');
     expect(t).not.toHaveProperty('activeRequestId');
     deps.availability.available = false;
     deps.availability.reason = 'paused';
-    expect(await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'acme-shop-pipeline' }, 'user-1'))
+    expect(await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'acme-shop-pipeline' }, 'user-1', VIEWER))
       .toMatchObject({ available: false, unavailableReason: 'paused', runners: [], preferred: null, defaultSkipped: null });
   });
 
@@ -246,6 +297,8 @@ describe('runner selection (deploy-targets and POST deploys)', () => {
     expect(old.message).toContain('--deploy');
     const narrow = await refusal(startDeploy(withRunners(deployable({ pipelinePrefixes: ['x-'] })), facts(), {}, 'u'));
     expect([narrow.code, narrow.details?.reason]).toEqual(['RUNNER_NOT_DEPLOYABLE', 'prefix_mismatch']);
+    // How to widen it: the real flag (setup-account has no --pipeline-prefix).
+    expect(narrow.message).toContain(`${'pipeline-manager infra setup-account --deploy'} --allowed-prefixes`);
     const named = await refusal(startDeploy(withRunners(deployable()), facts(), { runnerId: '00000000-0000-4000-8000-999999999999' }, 'u'));
     expect(named.code).toBe('RUNNER_NOT_DEPLOYABLE');
   });

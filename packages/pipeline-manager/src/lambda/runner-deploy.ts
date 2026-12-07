@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The runner's DEPLOY actions — opt-in (`infra setup-runner --enable-deploy`,
+ * The runner's DEPLOY actions — opt-in (`infra setup-account --deploy`,
  * stack parameter EnableDeploy). The Lambda cannot run `cdk`, so a deploy
  * starts the runner stack's own CodeBuild project
  * (`pipeline-builder-runner-deploy-<runnerId>`), which runs

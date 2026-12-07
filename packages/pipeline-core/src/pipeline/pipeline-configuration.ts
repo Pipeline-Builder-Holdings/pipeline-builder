@@ -32,6 +32,8 @@ import { pipelineScopeMetadata } from '../core/plugin-contract.js';
 export class PipelineConfiguration {
   public readonly project: string;
   public readonly organization: string;
+  /** The org's id (UUID) — `{{ pipeline.orgId }}`; null on a synth without one. */
+  public readonly orgId: string | null;
   public readonly pipelineName: string;
   /**
    * Short stable hash of the RAW (project, organization) when either holds a
@@ -57,6 +59,7 @@ export class PipelineConfiguration {
     // Sanitize project and organization names
     this.project = replaceNonAlphanumeric(props.project, '_').toLowerCase();
     this.organization = replaceNonAlphanumeric(props.organization, '_').toLowerCase();
+    this.orgId = props.orgId ?? null;
 
     // A pair with characters outside the clean set carries a hash of the raw pair.
     this.identityHash = pipelineIdentityHash(props.project, props.organization);
@@ -94,7 +97,10 @@ export class PipelineConfiguration {
       pipeline: {
         projectName: this.project,
         project: this.project,
-        orgId: this.organization,
+        // The id, not the name: `organization` carries the name. (Was an alias
+        // of the name, so `pipeline-builder/{{ pipeline.orgId }}/…` named a
+        // secret no store command writes.)
+        orgId: this.orgId,
         organization: this.organization,
         pipelineName: this.pipelineName,
         metadata: this.metadata.merged,

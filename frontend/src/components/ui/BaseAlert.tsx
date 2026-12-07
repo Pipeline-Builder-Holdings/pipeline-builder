@@ -36,7 +36,8 @@ export function BaseAlert({ variant, message, onDismiss, onRetry, retryLabel = '
   const v = VARIANTS[variant];
   return (
     <div className={[v.cls, className].filter(Boolean).join(' ')} role={v.role}>
-      <p>{message}</p>
+      {/* wrap-anywhere: see Callout — a long id or command wraps in the banner, never widens the page. */}
+      <p className="wrap-anywhere">{message}</p>
       {(onRetry || onDismiss) && (
         <div className="mt-2 flex items-center gap-3">
           {onRetry && (

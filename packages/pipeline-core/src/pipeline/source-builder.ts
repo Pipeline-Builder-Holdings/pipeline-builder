@@ -151,7 +151,7 @@ export class SourceBuilder {
     if (typeof token !== 'string') return token;
 
     // Synth-time templating: resolve `{{ pipeline.* }}` in the token against the
-    // pipeline scope (e.g. `secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/
+    // pipeline scope (e.g. `secretsmanager:pipeline-builder/{{ pipeline.orgId }}/
     // github-token`) so the secret reference can be parameterized by pipeline vars —
     // the only source field that is templatable. No-op when the token carries no
     // template (a plain ARN, `secretsmanager:` ref, or plaintext resolves to itself).

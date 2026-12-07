@@ -43,7 +43,7 @@ function parseInputPairs(pairs: string[]): Record<string, string> {
     if (eq < 1) {
       throw new ValidationError(
         `Invalid --input "${pair}" — expected KEY=VALUE`,
-        'input', pair, 'key=value', 'e.g. --input orgId=1234abcd-...',
+        'input', pair, 'key=value', 'e.g. --input branch=main',
       );
     }
     out[pair.slice(0, eq)] = pair.slice(eq + 1);
@@ -127,7 +127,7 @@ async function resolveTemplateByName(
  * ```bash
  * pipeline-manager template instantiate --name react-javascript \
  *   --project react \
- *   --input orgId=1234abcd-... --output pipeline-props.json
+ *   --input branch=main --output pipeline-props.json
  *
  * pipeline-manager pipeline create --file pipeline-props.json --deploy
  * ```
@@ -141,7 +141,7 @@ export function instantiateTemplate(program: Command): void {
       .option('-i, --id <id>', 'Template ID (skips the name lookup)')
       .requiredOption('-p, --project <project>', 'Project name for the pipeline this template will produce')
       .option('--pipeline-name <name>', 'Pipeline name (defaults to <organization>-<project>-pipeline, the organization being your org\'s identity)')
-      .option('--input <key=value>', 'Template input, repeatable (e.g. --input orgId=1234abcd-...)', collectInput, [])
+      .option('--input <key=value>', 'Template input, repeatable (e.g. --input branch=main)', collectInput, [])
       .option('--inputs-file <file>', 'JSON file of { "inputName": value } — merged UNDER any --input flags')
       .option('--output <file>', 'Write the rendered props to a file (default: stdout)')
       .option('-f, --format <format>', 'Output format (json, yaml)', 'json'),

@@ -217,6 +217,100 @@ export function pipelineNameMatchesPrefixes(pipelineName: string, prefixes: read
   return prefixes.some((p) => p === '*' || pipelineName.startsWith(p));
 }
 
+/** One organization slug as a derived pipeline name carries it: pipeline-naming's ORG_SLUG_PATTERN (no `-`; this module imports nothing). */
+const ORG_SLUG = '[a-z][a-z0-9]{1,19}';
+/**
+ * A DERIVED CodePipeline name (`defaultPipelineName`):
+ * `<org identity>-<project>-pipeline[-<hash>]`, where the identity is
+ * `<root>` or `<root>-<team>`. The project segment holds no `-`, so the name
+ * splits one way; group 1 is the identity.
+ */
+const DERIVED_PIPELINE_NAME = new RegExp(`^(${ORG_SLUG}(?:-${ORG_SLUG})?)-[a-z0-9_]+-pipeline(?:-[0-9a-f]{8})?$`);
+
+/**
+ * The organization identity a DERIVED pipeline name carries, or null for a
+ * custom name (`pipelineName` set by hand), which says nothing reliable about
+ * the organization. setup-account derives its default prefix (`<identity>-`)
+ * from this, and the deploy panel the prefix a runner needs for a pipeline.
+ */
+export function derivedPipelineIdentity(pipelineName: string): string | null {
+  return DERIVED_PIPELINE_NAME.exec(pipelineName)?.[1] ?? null;
+}
+
+/**
+ * How the caller's OWN runner (`prefix_mismatch`) can admit a pipeline: widen
+ * its allowlist by re-running setup-account in its AWS account — the only
+ * correct way, because setup-account also scopes the runner's IAM grants and
+ * the reporting rules (every region's forwarder) to the prefixes and checks
+ * them against other organizations' connectors in the account; a stack
+ * parameter edit would widen only the runner's own check. `other_organization`:
+ * the name carries another organization's identity — a runner is never widened
+ * to another organization's pipelines.
+ */
+export type PrefixAllowlistFixDto =
+  | {
+    kind: 'widen';
+    /** The prefix that admits the pipeline: `<identity>-` for a name derived from the runner organization's identity, else the name itself. */
+    addPrefix: string;
+    /** The full allowlist after widening: the current prefixes plus {@link addPrefix}, deduplicated, never `*`. */
+    prefixes: string[];
+    /** The AWS account to run it with credentials for (null until the connector's first identity reply). */
+    awsAccountId: string | null;
+    /** The connector's home region (its stack's). */
+    region: string;
+    /**
+     * The setup-account command, every value the platform knows filled in
+     * (regions, prefixes, deploys, reporting). setup-account re-states the
+     * connector and asks before changing any other setting of its stack.
+     */
+    command: string;
+  }
+  | { kind: 'other_organization'; pipelineOrganization: string; runnerOrganization: string };
+
+/**
+ * {@link PrefixAllowlistFixDto} for one of the caller's own runners whose
+ * allowlist does not cover `pipelineName` (always a pipeline of the caller).
+ * `runnerOrganization` is the owning (= the caller's) organization identity.
+ * Null when no correct command can be given: the home region can't be told,
+ * the added prefix is not a valid CodePipeline prefix, a stored value is not a
+ * plain token (every value lands in a copy-pasted shell command), or the list
+ * would exceed the {@link MAX_PIPELINE_PREFIXES} a pong reports (the runner
+ * would never be seen as widened).
+ */
+export function prefixAllowlistFix(a: {
+  runnerId: string;
+  awsAccountId: string | null;
+  homeRegion: string | null;
+  regions: readonly string[];
+  prefixes: readonly string[];
+  /** What its last pong reported: without `events:1` it was set up with --no-reporting. */
+  capabilities: readonly string[];
+  pipelineName: string;
+  runnerOrganization: string;
+}): PrefixAllowlistFixDto | null {
+  const identity = derivedPipelineIdentity(a.pipelineName);
+  const own = a.runnerOrganization.toLowerCase();
+  if (identity && identity !== own && !identity.startsWith(`${own}-`)) {
+    return { kind: 'other_organization', pipelineOrganization: identity, runnerOrganization: a.runnerOrganization };
+  }
+  // The caller's own pipeline: derived from its identity → that namespace; any
+  // other name (custom, or one carrying a team's identity) → that name alone.
+  const addPrefix = identity === own ? `${identity}-` : a.pipelineName;
+  if (addPrefix === '*' || !PIPELINE_PREFIX_PATTERN.test(addPrefix)) return null;
+  const kept = a.prefixes.filter((p) => p !== '*');
+  if (!UUID_PATTERN.test(a.runnerId) || !kept.every((p) => PIPELINE_PREFIX_PATTERN.test(p)) || !a.regions.every((r) => AWS_REGION_PATTERN.test(r))) return null;
+  const prefixes = [...new Set([...kept, addPrefix])];
+  if (prefixes.length > MAX_PIPELINE_PREFIXES) return null;
+  const region = a.homeRegion ?? (a.regions.length === 1 ? a.regions[0]! : null);
+  if (!region || !AWS_REGION_PATTERN.test(region)) return null;
+  // setup-account re-states the connector: without --regions it narrows to the
+  // home region, without --no-reporting it turns reporting on.
+  const regions = [region, ...a.regions.filter((r) => r !== region)];
+  const command = `${DEPLOY_SETUP_COMMAND} --region ${region}${regions.length > 1 ? ` --regions ${regions.join(',')}` : ''}`
+    + `${a.capabilities.includes('events:1') ? '' : ' --no-reporting'} --account ${a.runnerId} --allowed-prefixes ${prefixes.join(',')}`;
+  return { kind: 'widen', addPrefix, prefixes, awsAccountId: a.awsAccountId, region, command };
+}
+
 /** An AWS region name (`us-east-1`, `us-gov-west-1`). */
 export const AWS_REGION_PATTERN = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 
@@ -1874,7 +1968,7 @@ export interface RegisterRunnersDto {
 
 // ---- Deploy DTOs ----
 
-/** One eligible runner on `GET /pipelines/:pipelineId/deploy-targets`. Never an account id or a URL. */
+/** One eligible runner on `GET /pipelines/:pipelineId/deploy-targets`. Never a runner URL. */
 export interface DeployTargetRunnerDto {
   id: string;
   label: string;
@@ -1892,6 +1986,14 @@ export interface DeployTargetRunnerDto {
   reason: DeployTargetReason | null;
   /** The caller's own runner with deploys off (`deploy_not_enabled`): turn them on in the AWS console. */
   enableDeploy: EnableDeployLinkDto | null;
+  /**
+   * The caller's own runner whose allowlist misses the pipeline (`prefix_mismatch`):
+   * how to widen it (`widen`, only for a caller with `org_settings:write`), or why
+   * it must not be (`other_organization`, for every caller); else null.
+   */
+  prefixFix: PrefixAllowlistFixDto | null;
+  /** The caller may send it a Test ping (own active runner, `org_settings:write`): "Check again" re-reads its scope at once. */
+  testable: boolean;
   /** The org's default connector (explicitly, or as its only eligible one). */
   isDefault: boolean;
 }

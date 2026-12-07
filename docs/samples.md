@@ -19,7 +19,7 @@ Everything indexed here lives in [`deploy/samples/`](https://github.com/Pipeline
 - **A template is not a pipeline.** You *instantiate* it with declared inputs to get concrete pipeline `props`, then create the pipeline from those.
 - **Instantiation only renders.** The returned props go through the normal create path, so compliance and quota still apply.
 - **All seven templates need a GitHub OAuth token in Secrets Manager — even for public repos.** Without it the deploy fails at pipeline-creation time. A [CodeStar connection](cdk-usage.md#codestar-connection-github-bitbucket-gitlab) avoids the token entirely.
-- **`orgId` is the one declared input**, because the source `token` is the only source field that is synth-templatable. Fork a template to point at your own repository.
+- **The samples declare no inputs.** The GitHub source reads your org's own token secret, and the platform fills in the org id. Fork a template to point at your own repository.
 - **The CI samples are idempotent.** Re-running upserts the record, updates the CloudFormation stack and refreshes the registry row — no duplicates, no errors.
 - **Templates land in the reserved `system` org as `public`**, so every logged-in org sees them in the golden-path catalog.
 
@@ -71,21 +71,17 @@ All seven templates use a **GitHub (v1/OAuth) source**, which CodePipeline authe
 Secrets Manager can't find the specified secret. (ResourceNotFoundException)
 ```
 
-Each template resolves the secret **per org** via [synth-time templating](templates.md): its declared `orgId` input feeds the source `token` as `secretsmanager:pipeline-builder/{{ pipeline.vars.orgId }}/github-token`, following the naming standard `pipeline-builder/{orgId}/{name}`.
+Each template's source sets **no `token`**, so it reads your organization's own secret, `pipeline-builder/<orgId>/github-token` (or the repository owner's `…/github-token/<owner>` when one is stored). The platform fills in the org id; instantiating a sample asks for nothing.
 
-1. **Pass your org's UUID as the `orgId` input** when you instantiate.
-2. **Store the matching secret** once per account/region (it resolves your org id, checks the token with GitHub, and never echoes it):
+1. **Store the secret** once per account/region (it resolves your org id, checks the token with GitHub, and never echoes it):
 
    ```bash
    gh auth token | pipeline-manager infra store-github-token --region <your-region>
    ```
 
-Use a PAT with `repo` + `admin:repo_hook` scopes (public repos: `public_repo` + `admin:repo_hook`). `<orgId>` must match the `orgId` input you pass.
+Use a PAT with `repo` + `admin:repo_hook` scopes (public repos: `public_repo` + `admin:repo_hook`). `store-github-token` resolves your org id for you.
 
-Two alternatives:
-
-- **Simpler** — drop the `token` line from `props.synth.source.options`: a GitHub source without a token reads the same per-org `pipeline-builder/<orgId>/github-token` secret (there is no bare `github-token` fallback), which DORA lead time reads too.
-- **Recommended** — use a [CodeStar/CodeConnections](cdk-usage.md#codestar-connection-github-bitbucket-gitlab) source and skip the token entirely.
+Alternative: use a [CodeStar/CodeConnections](cdk-usage.md#codestar-connection-github-bitbucket-gitlab) source and skip the token entirely.
 
 **Per-owner tokens.** A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: `pipeline-manager infra store-github-token --region <region> --owner <github-owner>` writes `pipeline-builder/<orgId>/github-token/<owner>` (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default `pipeline-builder/<orgId>/github-token`. The runner deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy.
 
@@ -94,8 +90,7 @@ Two alternatives:
 ```bash
 pipeline-manager template instantiate \
   --name react-javascript \
-  --project react --organization AcmeCorp \
-  --input orgId=<your-org-id> \
+  --project react \
   --output pipeline-props.json
 
 pipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1
@@ -107,7 +102,7 @@ Or pick the template from the dashboard's golden-path catalog and fill in the in
 
 ### 4. For a CI run, set the secrets
 
-- **Platform auth:** `PLATFORM_BASE_URL`, `PLATFORM_TOKEN` (an access key from `pipeline-manager auth pat` or the dashboard), and `PB_ORG_ID` (your org's UUID, passed as the template's `orgId` input).
+- **Platform auth:** `PLATFORM_BASE_URL`, `PLATFORM_TOKEN` (an access key from `pipeline-manager auth pat` or the dashboard) — no org id: the platform fills it in.
 - **AWS auth:** each platform's OIDC federation assumes a deploy role whose ARN is stored as a CI secret (`AWS_DEPLOY_ROLE_ARN`), never committed. Each sample notes the one-line swap to static access keys.
 - **Region:** `AWS_REGION` (or `--region`); otherwise resolves `AWS_REGION` → `CDK_DEFAULT_REGION` → `us-east-1`.
 - **Toolchain** (every sample installs it): Node 26.14+ (what `pipeline-manager` requires), plus `pipeline-manager` and `aws-cdk` on `PATH` — `--deploy` shells out to `cdk deploy`. The instantiate step needs nothing extra.
@@ -191,7 +186,7 @@ Ready-to-copy configurations that instantiate a pipeline template, then create *
 | [gitlab](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/gitlab/.gitlab-ci.yml) | GitLab CI/CD | `.gitlab-ci.yml` | OIDC ID token → STS | `id_tokens` + `assume-role-with-web-identity` |
 | [circleci](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/circleci/config.yml) | CircleCI | `.circleci/config.yml` | OIDC token → STS | Context-scoped secrets, `$CIRCLE_OIDC_TOKEN` |
 
-Each sample instantiates the [`react-javascript`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/react-javascript) template by default — set `TEMPLATE_NAME` (plus `PB_PROJECT` / `PB_ORGANIZATION`) to any other [template](#pipeline-template-samples) in your catalog. Instantiation reads the platform's live catalog, so the template must already be loaded there.
+Each sample instantiates the [`react-javascript`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/react-javascript) template by default — set `TEMPLATE_NAME` (plus `PB_PROJECT`) to any other [template](#pipeline-template-samples) in your catalog. Instantiation reads the platform's live catalog, so the template must already be loaded there.
 
 All three are **idempotent**: re-running with the same config upserts the record (keyed on `project + organization + orgId`), updates the CloudFormation stack and refreshes the registry row.
 
