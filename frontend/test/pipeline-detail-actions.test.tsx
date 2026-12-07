@@ -29,8 +29,13 @@ jest.mock('@/components/pipeline/PipelineContextCard', () => ({ __esModule: true
 // The editor itself has its own tests: here, only which section it opens on.
 jest.mock('@/components/pipeline/EditPipelineModal', () => ({
   __esModule: true,
-  default: (props: { initialSection?: string; onClose: () => void }) => (
-    <div data-testid="edit-modal">edit:{props.initialSection ?? 'start'}<button type="button" onClick={props.onClose}>Close editor</button></div>
+  default: (props: { initialSection?: string; onClose: () => void; onSaved: () => void }) => (
+    <div data-testid="edit-modal">
+      edit:{props.initialSection ?? 'start'}
+      <button type="button" onClick={props.onClose}>Close editor</button>
+      {/* The editor's dismiss after a save that waited on plugin warnings: onSaved, then onClose. */}
+      <button type="button" onClick={() => { props.onSaved(); props.onClose(); }}>Save and close editor</button>
+    </div>
   ),
 }));
 
@@ -253,6 +258,30 @@ describe('opening the editor on the source (?edit=source)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close editor' }));
     expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
     expect(mockRouter.replace).toHaveBeenCalledWith({ pathname: '/dashboard/pipelines/[id]', query: { id: 'p1' } }, undefined, { shallow: true });
+  });
+
+  it('a save that also closes drops the query once', async () => {
+    mockRouter.query = { id: 'p1', edit: 'source' };
+    render(<PipelineDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save and close editor' }));
+    expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
+    expect(mockRouter.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second source link on the same page (a later deploy failed again) opens the editor again', async () => {
+    mockRouter.query = { id: 'p1', edit: 'source' };
+    const { rerender } = render(<PipelineDetailPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Close editor' }));
+    // The close's replace lands: the query is gone.
+    mockRouter.query = { id: 'p1' };
+    rerender(<PipelineDetailPage />);
+    expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
+    // The banner's "Change the source connection" link: same page, the query back.
+    mockRouter.query = { id: 'p1', edit: 'source' };
+    rerender(<PipelineDetailPage />);
+    expect(await screen.findByTestId('edit-modal')).toHaveTextContent('edit:source');
+    fireEvent.click(screen.getByRole('button', { name: 'Close editor' }));
+    expect(mockRouter.replace).toHaveBeenCalledTimes(2);
   });
 
   it('without the query the editor stays closed', async () => {

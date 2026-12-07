@@ -27,9 +27,11 @@ jest.mock('@/components/pipeline/GitUrlTab', () => {
   const { forwardRef } = jest.requireActual<typeof import('react')>('react');
   return { __esModule: true, default: forwardRef(() => <div>git-url-tab</div>) };
 });
+// Every render's props, to pin the modal's per-tab callbacks as stable (the tab's effects list them as deps).
+const mockPromptTabProps: Array<Record<string, unknown>> = [];
 jest.mock('@/components/pipeline/PromptGenerateTab', () => {
   const { forwardRef } = jest.requireActual<typeof import('react')>('react');
-  return { __esModule: true, default: forwardRef(() => <div>prompt-tab</div>) };
+  return { __esModule: true, default: forwardRef((p: Record<string, unknown>) => { mockPromptTabProps.push(p); return <div>prompt-tab</div>; }) };
 });
 // An MFA-grade session: below it "Deploy with" offers no runner (deploy-with-field.test.tsx).
 jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAssurance: () => 2 }));
@@ -99,6 +101,7 @@ function openMore() {
 beforeEach(() => {
   jest.clearAllMocks();
   panelProps.length = 0;
+  mockPromptTabProps.length = 0;
   api.getPipelineIdentity.mockResolvedValue({ success: true, data: { organization: 'acme' } });
 });
 
@@ -272,6 +275,32 @@ describe('"Deploy with" per tab', () => {
     await uploadDraft();
     expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r1');
   });
+
+  it('hands a tab the same report callbacks every render (its effects depend on them)', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    render(<Harness onSubmit={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'From prompt' }));
+    // Re-render the modal: another tab, then back.
+    fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'From prompt' }));
+    expect(mockPromptTabProps.length).toBeGreaterThan(1);
+    for (const key of ['onDraftChange', 'onCheckDraft', 'onDirtyChange', 'onSourceSummaryChange']) {
+      expect(new Set(mockPromptTabProps.map((p) => p[key])).size).toBe(1);
+    }
+  });
+
+  it('a draft left on a tab last session does not make the reopened dialog ask before closing', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    const onClose = jest.fn<AnyFn>();
+    const props = { onClose, onSubmit: jest.fn<AnyFn>(), createLoading: false, createError: null, createSuccess: null, canPublish: false } as const;
+    const { rerender } = render(<CreatePipelineModal isOpen {...props} />);
+    await uploadDraft();
+    rerender(<CreatePipelineModal isOpen={false} {...props} />);
+    rerender(<CreatePipelineModal isOpen {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog', { name: 'Discard changes?' })).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 /**
@@ -292,14 +321,38 @@ describe('closing while the deploy runs', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   };
 
-  it.each(['confirming', 'deploying'])('%s: says the deploy continues, with a way to its page', async (phase) => {
-    await created(phase);
+  it('deploying: says the deploy continues, with a way to its page', async () => {
+    await created('deploying');
     expect(pageToast.info).toHaveBeenCalledWith('Deploy continues — follow it on the pipeline page.', expect.any(Number), expect.objectContaining({ label: 'Open pipeline' }));
+  });
+
+  it('confirming (the step-up still open): nothing started — says it is not deployed, with the way to its page', async () => {
+    await created('confirming');
+    expect(pageToast.info).not.toHaveBeenCalled();
+    expect(pageToast.warning).toHaveBeenCalledWith('Not deployed — deploy it from its page.', expect.any(Number), expect.objectContaining({ label: 'Open pipeline' }));
+  });
+
+  it('Create and deploy closed before its step-up opened: not deployed, said so', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    const onSubmit = jest.fn<AnyFn>().mockResolvedValue(true);
+    const onClose = jest.fn<AnyFn>();
+    const base = { isOpen: true, onClose, onSubmit, createLoading: false, createError: null, canPublish: false } as const;
+    const { rerender } = render(<CreatePipelineModal {...base} createSuccess={null} />);
+    await uploadDraft();
+    await waitFor(() => expect(deployEnabled()).toBe(true));
+    fireEvent.click(deployItem());
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    rerender(<CreatePipelineModal {...base} createSuccess="Pipeline created successfully!" createdPipelineId="p-new" />);
+    await screen.findByTestId('deploy-panel');
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(pageToast.warning).toHaveBeenCalledWith('Not deployed — deploy it from its page.', expect.any(Number), expect.objectContaining({ label: 'Open pipeline' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it.each(['choosing', 'deployed', 'failed'])('%s: closes quietly', async (phase) => {
     await created(phase);
     expect(pageToast.info).not.toHaveBeenCalled();
+    expect(pageToast.warning).not.toHaveBeenCalled();
   });
 });
 

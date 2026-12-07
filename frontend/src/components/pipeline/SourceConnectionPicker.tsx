@@ -6,8 +6,8 @@
  * from what the deploy account actually has (`GET /pipelines/source-options`,
  * answered by the pipeline runner in that account):
  *  - a CodeConnections connection that matches the repository's host (a
- *    PENDING or ERROR one is shown but can't be chosen; a pending one links to
- *    its own console page, where its handshake is finished);
+ *    PENDING or ERROR one is shown but can't be chosen, and links to its own
+ *    console page, where its handshake is finished or its error fixed);
  *  - on github.com, the org's stored GitHub token (a token-less `github`
  *    source) — offered when the runner found the secret, else shown with the
  *    command that stores it for the repository's owner;
@@ -117,8 +117,8 @@ export function SourceConnectionPicker({
     freshNext.current = true;
     void read.refetch();
   });
-  // A handshake is finished in the AWS console, in another tab: coming back re-reads, while one is pending.
-  const hasPending = !!options?.connections.some((c) => c.status === 'PENDING');
+  // A handshake is finished (an error fixed) in the AWS console, in another tab: coming back re-reads, while one is.
+  const hasPending = !!options?.connections.some((c) => c.status !== 'AVAILABLE');
   useEffect(() => {
     if (!hasPending) return undefined;
     const onVisible = () => { if (document.visibilityState === 'visible') checkAgain(); };
@@ -165,9 +165,8 @@ export function SourceConnectionPicker({
   // falls back to choosing — never a github source for a repository it can't read.
   const tokenUnusable = value.type === 'github'
     && (!location || (!!answer && !(answer.available && isGitHub && answer.githubToken)));
-  useEffect(() => {
-    if (tokenUnusable) onChange({ type: 'codestar', connectionArn: '' });
-  }, [tokenUnusable, onChange]);
+  const dropToken = useEffectEvent(() => onChange({ type: 'codestar', connectionArn: '' }));
+  useEffect(() => { if (tokenUnusable) dropToken(); }, [tokenUnusable]);
 
   const select = (next: string) => {
     setTouched(true);
@@ -247,7 +246,7 @@ export function SourceConnectionPicker({
   }
 
   const listing = answer;
-  const pending = listing.connections.filter((c) => c.status === 'PENDING');
+  const pending = listing.connections.filter((c) => c.status !== 'AVAILABLE');
   const token = isGitHub ? listing.githubToken : null;
   const owner = location.owner;
   const storeCommand = githubTokenStoreCommand(githubOwnerProblem(owner) === null ? owner : undefined, listing.region);
@@ -311,9 +310,9 @@ export function SourceConnectionPicker({
         <ul className="text-xs text-fg-subtle space-y-1" data-testid="pending-connections">
           {pending.map((c) => (
             <li key={c.arn}>
-              {c.name} is waiting for its handshake —{' '}
+              {c.name} {c.status === 'ERROR' ? 'is in error' : 'is waiting for its handshake'} —{' '}
               <a href={connectionConsoleUrl(c.arn)} target="_blank" rel="noopener noreferrer" className="action-link inline-flex items-center gap-1">
-                finish it in the AWS console<ExternalLink className="w-3 h-3" aria-hidden />
+                {c.status === 'ERROR' ? 'fix it' : 'finish it'} in the AWS console<ExternalLink className="w-3 h-3" aria-hidden />
               </a>
               , then choose it here.
             </li>

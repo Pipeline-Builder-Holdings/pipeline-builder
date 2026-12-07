@@ -39,6 +39,10 @@ jest.mock('@/components/admin/StepUpModal', () => ({
   ),
 }));
 
+// The session's assurance: deploying needs 2 (MFA); a test lowers it.
+let mockAal: 1 | 2 | null = 2;
+jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAssurance: () => mockAal }));
+
 const api = {
   getDeployTargets: jest.fn<AnyFn>(),
   startPipelineDeploy: jest.fn<AnyFn>(),
@@ -78,6 +82,7 @@ const deploy = (over: Record<string, unknown> = {}) => ({
 const QUEUED = { success: true, data: { requestId: 'd1', status: 'queued', runnerLabel: 'prod', region: 'us-east-1', reused: false } };
 
 beforeEach(() => {
+  mockAal = 2;
   for (const fn of Object.values(api)) fn.mockReset();
   api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: null });
   api.getPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'delivering' }) });
@@ -86,6 +91,41 @@ beforeEach(() => {
   api.cancelPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'cancelled', errorCode: 'DEPLOY_CANCELLED', failureClass: 'cancelled', retryable: true }) });
 });
 afterEach(() => { jest.useRealTimers(); });
+
+/**
+ * Deploying runs behind an MFA-grade session (the route requires assurance 2):
+ * below it the panel says so up front, with the way to set it up — never a
+ * password step-up that the server then refuses.
+ */
+describe('below MFA', () => {
+  it('shows "Deploying needs MFA" instead of Deploy (the runner choice stays)', async () => {
+    mockAal = 1;
+    api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r1', region: 'us-east-1', via: 'org_default' } }));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    expect(await screen.findByText(/Deploying needs MFA/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /set it up/i })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /pipeline runner/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Deploy to/ })).not.toBeInTheDocument();
+  });
+
+  it('a failed deploy offers no Retry below MFA — the explanation and Change runner stay', async () => {
+    mockAal = 1;
+    api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'failed', stage: 'deploying', errorCode: 'DEPLOY_TIMED_OUT', failureClass: 'timeout', retryable: true }) });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const failure = await screen.findByTestId('deploy-failure');
+    expect(within(failure).getByText(/Deploying needs MFA/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Retry/ })).not.toBeInTheDocument();
+  });
+
+  it('Create and deploy\'s autoStart opens no step-up below MFA', async () => {
+    mockAal = 1;
+    api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    render(<DeployPipelinePanel pipelineId="p1" autoStart={{ runnerId: 'r1', region: 'us-east-1' }} />);
+    expect(await screen.findByText(/Deploying needs MFA/)).toBeInTheDocument();
+    expect(screen.queryByTestId('stepup-modal')).not.toBeInTheDocument();
+  });
+});
 
 describe('no deployable runner', () => {
   it('no runner at all: says why, shows the setup command and links to the runners settings', async () => {

@@ -7,7 +7,10 @@
  * DEPLOYABLE = the org's eligible runners (its own, and each ancestor's shared
  * with teams — {@link eligibleRunners}) that are active, healthy, list
  * `deploy:1`, allow the pipeline's name by their prefix allowlist and have a region — and, for an ancestor's runner, whose
- * owner turned on `shareDeploysWithTeams`. Every eligible runner is listed by
+ * owner turned on `shareDeploysWithTeams`; for an existing pipeline reading its
+ * source through a CodeConnections connection, that are in the connection's AWS
+ * account (when known) and allow its region (`source_connection`), offered only
+ * that region. Every eligible runner is listed by
  * `GET …/deploy-targets` with its reason when it is not deployable.
  *
  * `POST …/deploys`: no runnerId → the runner-choice order (runner-choice.ts:
@@ -17,7 +20,9 @@
  * RUNNER_DEPLOY_UNSUPPORTED when every runner just lacks `deploy:1`, else
  * RUNNER_NOT_DEPLOYABLE (details.reason). The region is the body's, else the
  * order's preselection (last deploy region, the default's home region, the
- * runner's only one) — DEPLOY_REGION_NOT_ALLOWED outside the runner's. The runner
+ * runner's only one) — DEPLOY_REGION_NOT_ALLOWED outside the runner's;
+ * SOURCE_CONNECTION_WRONG_REGION for a region other than the source
+ * connection's (checked first, a connection source defaulting to it). The runner
  * then pre-checks the pipeline's source (a SOURCE_* /
  * GITHUB_TOKEN_MISSING refusal fails the request before anything is queued).
  *
@@ -38,7 +43,7 @@ import { runnerEnableDeploy } from './admin.js';
 import { newDeployRow } from './deploys.js';
 import type { RunnerDeps } from './deps.js';
 import { eligibleRunners, RunnerRouteError, runnersUnavailable, type EligibleRunner } from './routing.js';
-import { chooseByPrecedence, loadChoiceContext } from './runner-choice.js';
+import { chooseByPrecedence, loadChoiceContext, sourceConnectionOf, type RunnerChoiceContext } from './runner-choice.js';
 import { checkDeploySource } from './source-options.js';
 import type { RunRequestRow, RunnerRow } from './store.js';
 import { RUN_REQUEST_TTL_MS, runnerSettings } from './vocabulary.js';
@@ -61,15 +66,43 @@ export interface DeployPipelineFacts {
   source?: unknown;
 }
 
-/** Why `runner` cannot deploy a pipeline named `pipelineName` (null: it can). */
-function deployBlocker(entry: EligibleRunner, pipelineName: string): DeployTargetReason | null {
+type SourceConnection = RunnerChoiceContext['sourceConnection'];
+
+/**
+ * The runner can't read the pipeline's source connection: it is in another
+ * AWS account, or does not allow the connection's region. A runner whose
+ * account is not known yet is judged by its regions only (its account can't be
+ * told; the runner's own pre-check still refuses a wrong one). A runner with
+ * no region at all is left to the `region` reason.
+ */
+function outsideConnection(runner: RunnerRow, conn: SourceConnection): boolean {
+  if (!conn) return false;
+  if (runner.awsAccountId && runner.awsAccountId !== conn.accountId) return true;
+  const regions = runner.regions ?? [];
+  return regions.length > 0 && !regions.includes(conn.region);
+}
+
+/**
+ * Why `runner` cannot deploy a pipeline named `pipelineName` reading through
+ * source connection `conn` (null: it can). The order is the reason shown: the
+ * runner's own state first, then the pipeline's connection (a runner that
+ * can't read it is not worth widening), then its allowlist and regions.
+ */
+function deployBlocker(entry: EligibleRunner, pipelineName: string, conn: SourceConnection): DeployTargetReason | null {
   const { runner } = entry;
   if (!runnerSupportsAction(runner.capabilities ?? [], 'deploy')) return 'deploy_not_enabled';
   if (runner.health !== 'healthy') return 'unhealthy';
   if (entry.depth > 0 && !runner.shareDeploysWithTeams) return 'team_deploys_not_shared';
+  if (outsideConnection(runner, conn)) return 'source_connection';
   if (!pipelineNameMatchesPrefixes(pipelineName, runner.pipelinePrefixes ?? [])) return 'prefix_mismatch';
   if ((runner.regions ?? []).length === 0) return 'region';
   return null;
+}
+
+/** The regions a runner is offered for the pipeline: only the source connection's when it allows it (connections are regional), else its own. */
+function offeredRegions(runner: RunnerRow, conn: SourceConnection): string[] {
+  const regions = runner.regions ?? [];
+  return conn && regions.includes(conn.region) ? [conn.region] : regions;
 }
 
 /**
@@ -115,7 +148,8 @@ async function judgeTargets(
   const choiceCtx = await loadChoiceContext(deps, { orgId: facts.orgId, userId, pipelineId: facts.pipelineId, source: facts.source }, eligible);
   const foreign = [...new Set(eligible.filter((e) => e.depth > 0).map((e) => e.runner.orgId))];
   const names = foreign.length > 0 ? await deps.hierarchy.names(foreign) : {};
-  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName) }));
+  const conn = sourceConnectionOf(facts.source);
+  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn) }));
   const runners: DeployTargetRunnerDto[] = judged.map(({ entry: e, reason }) => {
     const own = e.depth === 0;
     return {
@@ -125,7 +159,7 @@ async function judgeTargets(
       awsHomeRegion: e.runner.awsHomeRegion ?? null,
       isOwn: e.depth === 0,
       ownerOrgName: e.depth === 0 ? null : (names[e.runner.orgId.toLowerCase()] ?? e.runner.orgId),
-      regions: e.runner.regions ?? [],
+      regions: offeredRegions(e.runner, conn),
       deployable: reason === null,
       reason,
       enableDeploy: reason === 'deploy_not_enabled' && own ? runnerEnableDeploy(e.runner, facts.orgId) : null,
@@ -193,6 +227,7 @@ const REASON_TEXT: Record<DeployTargetReason, string> = {
   prefix_mismatch: `its pipeline-name allowlist does not cover this pipeline — its owning organization widens it by re-running ${DEPLOY_SETUP_COMMAND} --allowed-prefixes in its AWS account (the deploy panel shows the exact command)`,
   team_deploys_not_shared: 'its owner has not shared deploys with teams',
   region: 'it has no allowed region',
+  source_connection: 'it is in another AWS account or region than the pipeline\'s source connection (connections are regional and read only in their own account)',
 };
 
 /** Pick the runner (and region) for a deploy, or refuse. */
@@ -201,7 +236,13 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
   if (eligible.length === 0) {
     throw new RunnerRouteError('NO_RUNNER', `Deploying needs a pipeline runner in the target AWS account, set up with ${DEPLOY_SETUP_COMMAND}.`);
   }
-  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName) }));
+  const conn = sourceConnectionOf(facts.source);
+  if (conn && body.region && body.region !== conn.region) {
+    throw new RunnerRouteError('SOURCE_CONNECTION_WRONG_REGION',
+      `The pipeline's source connection is in ${conn.region}, so it deploys only to ${conn.region} (connections are regional). Deploy to ${conn.region}, or choose a connection in ${body.region}.`,
+      { regions: [conn.region] });
+  }
+  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn) }));
   let chosen: RunnerRow;
   /** The order's preselected region for an automatic pick. */
   let regionHint: string | null = null;
@@ -232,7 +273,9 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
     }
   }
   const regions = chosen.regions ?? [];
-  const region = body.region ?? regionHint ?? (regions.length === 1 ? regions[0]! : undefined);
+  // A connection source deploys only to the connection's region (the chosen runner allows it: deployBlocker),
+  // whatever the order preselected (a last deploy elsewhere).
+  const region = body.region ?? conn?.region ?? regionHint ?? (regions.length === 1 ? regions[0]! : undefined);
   if (!region || !regions.includes(region)) {
     throw new RunnerRouteError('DEPLOY_REGION_NOT_ALLOWED', body.region
       ? `Pipeline runner "${chosen.label}" deploys only to ${regions.join(', ')}.`

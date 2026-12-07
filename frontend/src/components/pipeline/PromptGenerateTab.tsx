@@ -24,7 +24,9 @@ import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { IDLE_PIPELINE_CHECK, useReportCheckDraft, type CheckDraft, type PipelineCheckState } from '@/hooks/usePipelineCheck';
 import { refineStream } from '@/lib/refine-draft';
 import { useGeneratedDraft, type GeneratedDraftResult } from '@/hooks/internal/useGeneratedDraft';
-import { draftSource } from '@/lib/pipeline-source-draft';
+import { codestarRepoGitUrl, draftSource, type SourcePick } from '@/lib/pipeline-source-draft';
+import type { SourceSummary } from '@/lib/source-options';
+import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
 import { ConnectionArnField } from '@/components/pipeline/editors/ConnectionArnField';
 
 /**
@@ -58,6 +60,10 @@ interface PromptGenerateTabProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Move the draft (wrapper JSON) into the Upload tab's editor. */
   onEditJson?: (json: string) => void;
+  /** The create form's "Deploy with" runner and region — whose account the Source connection lists. */
+  deployTarget?: { runnerId: string; region: string } | null;
+  /** The runner's account and how the source reads (the deploy summary, and a pasted ARN's mismatch); null without one. */
+  onSourceSummaryChange?: (summary: SourceSummary | null) => void;
 }
 
 /**
@@ -67,12 +73,12 @@ interface PromptGenerateTabProps {
  * but drives the prompt endpoint instead of repo analysis.
  */
 const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProps>(
-  ({ disabled, onDraftChange, onCheckDraft, check = IDLE_PIPELINE_CHECK, onDirtyChange, onEditJson }, ref) => {
+  ({ disabled, onDraftChange, onCheckDraft, check = IDLE_PIPELINE_CHECK, onDirtyChange, onEditJson, deployTarget, onSourceSummaryChange }, ref) => {
     const uid = useId();
     const [prompt, setPrompt] = useState('');
     const { organization } = usePipelineIdentity();
-    // The review's Source connection, for a codestar draft.
-    const [connectionArn, setConnectionArn] = useState('');
+    // A codestar draft's source: a listed connection, the stored GitHub token, or a pasted ARN (the Git URL tab's picker).
+    const [sourcePick, setSourcePick] = useState<SourcePick>({ type: 'codestar', connectionArn: '' });
 
     const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
     const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, generate } = useAiStreamGeneration();
@@ -89,8 +95,14 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     const { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, draftContent, projectError } = useGeneratedProps({
       generatedProps, setGeneratedProps, setPreviewJson, projectOverride, organization,
       // Only a codestar draft takes a connection (this tab offers no source switch).
-      sourceOverrides: draftSource(generatedProps)?.type === 'codestar' ? { source: { type: 'codestar', connectionArn } } : {},
+      sourceOverrides: draftSource(generatedProps)?.type === 'codestar' ? { source: sourcePick } : {},
     });
+    // The draft's repository as a URL the picker lists connections for ('' — templated or not a repository: the ARN field).
+    const codestarSource = draftSource(generatedProps)?.type === 'codestar' ? draftSource(generatedProps) : null;
+    const pickerGitUrl = codestarSource && typeof codestarSource.options.repo === 'string' ? codestarRepoGitUrl(codestarSource.options.repo) : '';
+    // A draft of another repository starts its source choice over; without a picker there is no summary.
+    useEffect(() => { setSourcePick({ type: 'codestar', connectionArn: '' }); }, [pickerGitUrl]);
+    useEffect(() => { if (!pickerGitUrl) onSourceSummaryChange?.(null); }, [pickerGitUrl, onSourceSummaryChange]);
     const draft = generating ? null : withOverrides();
     useReportDraftName(onDraftChange, draftNameOf(draft, projectError));
     useReportCheckDraft(onCheckDraft, draft ? { props: draft, description: generatedDescription || undefined, generatorWarnings: validationWarnings } : null);
@@ -251,7 +263,24 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           removal={removal}
           onUndoRemoval={undoRemoval}
           sourceConnection={draftSource(generatedProps)?.type === 'codestar' ? (
-            <ConnectionArnField label="Source connection *" value={connectionArn} onChange={setConnectionArn} disabled={disabled || generating} />
+            pickerGitUrl ? (
+              <SourceConnectionPicker
+                key={pickerGitUrl}
+                gitUrl={pickerGitUrl}
+                deployTarget={deployTarget}
+                value={sourcePick}
+                onChange={setSourcePick}
+                onSummaryChange={onSourceSummaryChange}
+                disabled={disabled || generating}
+              />
+            ) : (
+              <ConnectionArnField
+                label="Source connection *"
+                value={sourcePick.type === 'codestar' ? sourcePick.connectionArn : ''}
+                onChange={(connectionArn) => setSourcePick({ type: 'codestar', connectionArn })}
+                disabled={disabled || generating}
+              />
+            )
           ) : undefined}
           check={check}
           generatorWarnings={validationWarnings}

@@ -88,3 +88,15 @@ export function browseUrl(gitUrl: string, branch: string, subdirectory: string):
   const dir = subdirectory.split('/').map((p) => p.trim()).filter(Boolean).map(encodeURIComponent).join('/');
   return `https://${repo.host}/${repo.path}/${marker}/${encodeURIComponent(branch.trim())}${dir ? `/${dir}` : ''}`;
 }
+
+/**
+ * The repository URL the picker matches connections against. A codestar `repo`
+ * is `owner/repo` with no host, so it is read as github.com — the provider most
+ * connections serve; a GitLab / Bitbucket pipeline's stored ARN then shows in the
+ * picker's paste field (it is not among the GitHub connections). A templated or
+ * malformed repo gives '' (the plain ARN field).
+ */
+export function codestarRepoGitUrl(repo: string): string {
+  const value = repo.trim();
+  return /^[^/\s{}]+\/[^\s{}]+$/.test(value) ? `https://github.com/${value}` : '';
+}

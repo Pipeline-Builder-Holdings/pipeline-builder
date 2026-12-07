@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bcce3f93249c896fba6b5366a1e47c731be0bccce5546f786e8d7233eed7aa3c
+// SOURCE-SHA256: ee9410bf6999ae7873b9d35b75212920e4852964f22c9763c6e56545eb27a5c9
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -149,7 +149,7 @@ export const developerGuideTopic: HelpTopic = {
           "type": "list",
           "items": [
             "Source connection — how the pipeline reads the repository, chosen from what the deploy account actually has. The pipeline runner picked under Deploy with (preselected in the runner-choice order: for a pipeline already reading through a connection, a connector in that connection's account and region; then the pipeline's last deploy connector, your organization's default connector, the only one that can, the one you last deployed through) lists that account's AWS CodeConnections connections for the repository's host, in the chosen region (GET /pipelines/source-options):",
-            "a connection — a pending one (handshake not finished) or one in error is shown but can't be chosen; a pending one links to its own page in the AWS console, where its handshake is finished; Check again (or coming back to the tab) re-reads the list past its cache (fresh=true), so it becomes choosable without a reload. A connection reads only the repositories its GitHub App installation (or GitLab / Bitbucket authorization) covers, and AWS can't say which those are, so make sure it covers the repository's owner;",
+            "a connection — a pending one (handshake not finished) or one in error is shown but can't be chosen; each links to its own page in the AWS console, where the handshake is finished or the error fixed; Check again (or coming back to the tab) re-reads the list past its cache (fresh=true), so it becomes choosable without a reload. A connection reads only the repositories its GitHub App installation (or GitLab / Bitbucket authorization) covers, and AWS can't say which those are, so make sure it covers the repository's owner;",
             "Stored GitHub token (github.com only) — a token-less GitHub source that reads the token stored with pipeline-manager infra store-github-token (the owner's secret pipeline-builder/<orgId>/github-token/<owner> when it exists, else the organization's). It is the way to deploy a public repository you don't own, since you can't install a connection's GitHub App on someone else's account. With no token stored, the option is disabled and the command that stores one for the owner is shown;",
             "Paste a connection ARN… — always available (arn:aws:codeconnections:<region>:<account>:connection/<id>), with a warning when the ARN is in another account or region than the runner deploys to."
           ]
@@ -164,6 +164,10 @@ export const developerGuideTopic: HelpTopic = {
             "Branch, Subdirectory and Run on push (on by default: a run starts on every push to the branch). A /tree/<branch>/<dir> URL fills the first two. Branch and Run on push change the draft in place; a new subdirectory or branch offers Regenerate with these, which reads it.",
             "Review Plugins — swap any generated plugin, or drop what you don't want: every step and every stage has a Remove button (the synth plugin has none — every pipeline needs one). Removing a stage's last step removes the stage. A notice names what went (\"Removed step ruff from Quality\") with Undo, which puts the draft back exactly as it was; it lasts 8 seconds, until the next removal, or until the draft changes another way (a plugin swap, Refine, a regeneration). The Check, the preview and what Create submits all follow the removal."
           ]
+        },
+        {
+          "type": "text",
+          "content": "A draft generated from a description (the Prompt tab) that reads a GitHub repository through a connection gets the same Source connection picker, listed through its Deploy with runner, and a pasted ARN in another account or region blocks Create and deploy the same way. A templated repository ({{ vars.repo }}) has nothing to list for, so it keeps the plain ARN field."
         },
         {
           "type": "text",

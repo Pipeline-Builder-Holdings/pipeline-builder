@@ -16,7 +16,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, within, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SOURCE_OPTIONS_UNAVAILABLE_REASONS } from '@pipeline-builder/api-core/pipeline-runners';
 
 const api = { getSourceOptions: jest.fn<AnyFn>(), getPipelineSourceOptions: jest.fn<AnyFn>() };
@@ -253,6 +253,17 @@ describe('SourceConnectionPicker: a pending connection, finished elsewhere', () 
     const calls = api.getSourceOptions.mock.calls.length;
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     expect(api.getSourceOptions.mock.calls.length).toBe(calls);
+  });
+
+  it('a connection in error links to its console page, and Check again / coming back re-read it', async () => {
+    api.getSourceOptions.mockImplementation(async (q: { fresh?: boolean }) => available({ connections: [conn('e', q.fresh ? 'AVAILABLE' : 'ERROR')] }));
+    render(<Harness />);
+    const list = await screen.findByTestId('pending-connections');
+    expect(list).toHaveTextContent(/conn-e is in error — fix it in the AWS console/);
+    expect(within(list).getByRole('link', { name: /fix it in the AWS console/ })).toHaveAttribute('href', expect.stringContaining('console.aws.amazon.com'));
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(screen.getByRole('option', { name: /conn-e/ })).toBeEnabled());
+    expect(api.getSourceOptions).toHaveBeenLastCalledWith(expect.objectContaining({ fresh: true }), expect.anything());
   });
 
   it('a plain read never asks past the cache', async () => {

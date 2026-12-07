@@ -56,6 +56,9 @@ import { at } from './helpers/at';
 // Deliberately uniform, so a control's row supplies only the API payloads and
 // auth-guard fields ITS surface needs and stays a few lines of data.
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
+// An aal2 session: this harness checks permission gating; the MFA gates (a
+// control hidden below aal2, e.g. the deploy panel's Deploy) have their own tests.
+jest.mock('@/hooks/useSessionAssurance', () => ({ ...jest.requireActual<object>('@/hooks/useSessionAssurance'), useSessionAssurance: () => 2 }));
 jest.mock('@/hooks/useOrgHierarchy', () => require('./helpers/pageMocks').orgHierarchyModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());

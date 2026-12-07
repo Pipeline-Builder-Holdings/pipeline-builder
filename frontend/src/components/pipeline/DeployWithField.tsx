@@ -27,7 +27,7 @@
  */
 
 import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { DeployNeedsMfa } from '@/components/pipeline/DeployNeedsMfa';
 import { NoDeployableRunner } from '@/components/pipeline/NoDeployableRunner';
 import { Callout } from '@/components/ui/Callout';
 import { FormField } from '@/components/ui/FormField';
@@ -41,7 +41,6 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { DEPLOY_TARGET_REASON_COPY, defaultSkippedCopy, deployTargetLabel, preselectTarget, targetLabel } from '@/lib/pipeline-deploys';
 import { connectorSecondary, RUNNERS_UNAVAILABLE_COPY } from '@/lib/pipeline-runners';
-import { SECURITY_HREF } from '@/lib/security-links';
 
 /** What decides a draft's CodePipeline name: its project, and an explicit pipeline name when it has one. */
 export interface PipelineDraftName {
@@ -201,12 +200,7 @@ export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReas
     blocked = 'Deploying needs MFA';
     body = (
       <>
-        <Callout variant="warning" title="Deploying needs MFA.">
-          <p>
-            Deploying runs behind a two-factor sign-in. Add a passkey or an authenticator app, then sign in again with it —{' '}
-            <Link href={SECURITY_HREF} className="action-link">set it up</Link>. Create only saves the pipeline meanwhile.
-          </p>
-        </Callout>
+        <DeployNeedsMfa meanwhile="Create only saves the pipeline meanwhile." />
         {picker}
       </>
     );

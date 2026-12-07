@@ -196,6 +196,7 @@ export const DEPLOY_TARGET_REASON_COPY: Readonly<Record<DeployTargetReason, stri
   deploy_not_enabled: `Deploys are not enabled on it — update it with ${DEPLOY_SETUP_COMMAND}`,
   unhealthy: 'It is not answering the platform',
   prefix_mismatch: "Its pipeline-name allowlist does not cover this pipeline's name",
+  source_connection: "It's in another AWS account or region than the pipeline's source connection",
   team_deploys_not_shared: 'Its owner has not let teams deploy through it',
   region: 'None of its allowed regions can be used for this pipeline',
 };
