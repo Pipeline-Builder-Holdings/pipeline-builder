@@ -661,8 +661,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
             title={canReply ? undefined : noReplyReason}
             disabled={!canReply}
             rows={2}
-            // 16px on a phone: iOS zooms the page into any field set smaller.
-            className="flex-1 min-w-0 resize-none max-sm:text-base"
+            className="flex-1 min-w-0 resize-none"
           />
           <button
             onClick={handleSendReply}

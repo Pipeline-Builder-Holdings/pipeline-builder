@@ -343,8 +343,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
                     autoComplete="one-time-code"
                     placeholder="123456"
                     aria-label="Authentication code"
-                    // 16px on a phone: iOS zooms the page into any smaller field.
-                    className="flex-1 min-w-0 max-sm:text-base"
+                    className="flex-1 min-w-0"
                     disabled={inFlight}
                   />
                   <Button
@@ -373,7 +372,7 @@ export function StepUpDialog({ action, title, details, onConfirmed, requireStron
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="current-password"
                   placeholder="Password"
-                  className="w-full max-sm:text-base"
+                  className="w-full"
                   disabled={inFlight}
                 />
               </>

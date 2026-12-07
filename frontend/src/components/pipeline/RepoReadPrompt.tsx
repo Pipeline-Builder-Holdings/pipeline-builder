@@ -149,7 +149,7 @@ export function RepoReadPrompt({
         <div className="pl-6">
           <Select
             aria-label="Connection to read through"
-            className="text-sm max-sm:text-base"
+            className="text-sm"
             value={connectionArn}
             onChange={(e) => onConnectionChange?.(e.target.value)}
             disabled={disabled}

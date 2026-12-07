@@ -171,7 +171,7 @@ export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReas
           </p>
         ) : (
           <FormField label="Pipeline runner">
-            <Select className="max-sm:text-base" value={runnerId ?? ''} disabled={disabled}
+            <Select value={runnerId ?? ''} disabled={disabled}
               onChange={(e) => setPicked(e.target.value || null)}>
               <option value="">Choose a runner…</option>
               {t.runners.map((r) => (
@@ -185,7 +185,7 @@ export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReas
         )}
         {selected && selected.regions.length > 1 && (
           <FormField label="Region">
-            <Select className="max-sm:text-base" value={region ?? ''} disabled={disabled} onChange={(e) => setPickedRegion(e.target.value)}>
+            <Select value={region ?? ''} disabled={disabled} onChange={(e) => setPickedRegion(e.target.value)}>
               {selected.regions.map((r) => <option key={r} value={r}>{r}</option>)}
             </Select>
           </FormField>
