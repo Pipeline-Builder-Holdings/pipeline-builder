@@ -349,7 +349,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
         {t.defaultSkipped && <p className="text-xs text-fg-subtle" data-testid="default-runner-skipped">{defaultSkippedCopy(t.defaultSkipped)}</p>}
         {deployable.length > 1 && (
           <FormField label="Pipeline runner">
-            <Select className="max-sm:text-base" value={runnerId ?? ''} onChange={(e) => { setPicked(e.target.value || null); setPickedRegion(null); }}>
+            <Select value={runnerId ?? ''} onChange={(e) => { setPicked(e.target.value || null); setPickedRegion(null); }}>
               <option value="">Choose a runner…</option>
               {t.runners.map((r) => (
                 <option key={r.id} value={r.id} disabled={!r.deployable}>
@@ -362,7 +362,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
         )}
         {selected && selected.regions.length > 1 && (
           <FormField label="Region">
-            <Select className="max-sm:text-base" value={region ?? ''} onChange={(e) => setPickedRegion(e.target.value)}>
+            <Select value={region ?? ''} onChange={(e) => setPickedRegion(e.target.value)}>
               {selected.regions.map((r) => <option key={r} value={r}>{r}</option>)}
             </Select>
           </FormField>

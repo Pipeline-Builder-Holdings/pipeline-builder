@@ -9,8 +9,8 @@ import type { ChannelFilter, FromFilter, InboxQuery, PriorityFilter, ReadFilter 
 import { MESSAGE_PRIORITY_IDS, MESSAGE_PRIORITY_META } from '@/lib/message-priority';
 import { FILTER_TABS, type MessageFilter } from './messages-tab-shared';
 
-/** 16px and a full tap target on a phone: iOS zooms into any smaller field. */
-const FILTER_SELECT_CLASS = 'text-xs max-sm:text-base max-sm:min-h-11';
+/** A full tap target on a phone (the 16px that keeps iOS from zooming is global: globals.css). */
+const FILTER_SELECT_CLASS = 'text-xs max-sm:min-h-11';
 
 interface InboxFilterBarProps {
   inboxQuery: InboxQuery;
@@ -51,7 +51,7 @@ export function InboxFilterBar({
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search messages"
             aria-label="Search messages"
-            className="w-full pl-8 pr-8 py-1.5 text-xs max-sm:text-base max-sm:py-2 rounded-lg border border-default bg-surface text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand transition-colors"
+            className="w-full pl-8 pr-8 py-1.5 text-xs max-sm:py-2 rounded-lg border border-default bg-surface text-fg placeholder:text-fg-subtle focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand transition-colors"
           />
           {searchInput && (
             <button

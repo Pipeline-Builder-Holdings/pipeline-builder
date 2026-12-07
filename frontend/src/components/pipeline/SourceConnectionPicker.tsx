@@ -257,7 +257,7 @@ export function SourceConnectionPicker({
       <FormField label="Source connection *" error={showPaste ? undefined : error}>
         <Select
           id={`${uid}-source`}
-          className="max-sm:text-base"
+         
           value={selectValue}
           disabled={disabled}
           onChange={(e) => select(e.target.value)}

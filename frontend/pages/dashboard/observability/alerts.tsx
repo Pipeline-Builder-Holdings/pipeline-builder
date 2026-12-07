@@ -356,7 +356,7 @@ function SilenceModal(props: {
         <div>
           <label className="block text-xs font-medium text-fg-muted mb-1" htmlFor={`${uid}-duration`}>Duration</label>
           <Select id={`${uid}-duration`}
-            className="max-sm:text-base"
+           
             value={durationMs}
             onChange={(e) => setDurationMs(parseInt(e.target.value, 10))}
           >
@@ -371,7 +371,7 @@ function SilenceModal(props: {
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             rows={3}
-            className="max-sm:text-base"
+           
             placeholder="Why are you silencing this? (visible to other operators)"
           />
         </div>
