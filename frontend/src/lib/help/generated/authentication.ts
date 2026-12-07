@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9252e5adce6cef3fae8019dfcc74b6d3c9ac074fd0ebfdd8b8da9e1b737343ce
+// SOURCE-SHA256: 13e9bfe1ae76b7794cdd155045b361341f46a7876353ce1822d1a86bc3a7fb00
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2238,6 +2238,10 @@ export const authenticationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Enrolment is step-up gated, and step-up is factor-agnostic — so an account with a password re-enters it, and an account without one re-authenticates with its own provider. Either way the same token unlocks the ceremony, and that is how a first passkey gets added to a passwordless account."
+        },
+        {
+          "type": "text",
+          "content": "In the settings panel it is two steps, because Safari creates a passkey only from a request that comes straight from a tap: after the step-up and the challenge fetch that follows it, the original Add passkey click no longer counts. So the panel fetches the challenge first, then shows Create passkey, whose own tap asks the browser at once — never after a wait. That fetch also closes any passkey request still open on the page (a step-up's, a sign-in page's autofill request), so the tap finds nothing to wait for. If it does find one, it closes it and says \"Press Create passkey again\" — or, when the browser never lets it go, to reload the page (every tap says so until it does, rather than start a request that would hang on top of it). Cancel works while the browser is being asked, and after ten seconds without an answer the panel says how to get out of a prompt that never appeared. The passkey step-up dialog likewise fetches its challenge when it opens, and again after a sheet that was dismissed or timed out, so Use a passkey asks at once. That fetch is on the step-up rate limit (5 a minute per user, shared by every factor), as the tap's own fetch was: opening the dialog spends one request of it even when another factor is then used."
         },
         {
           "type": "text",

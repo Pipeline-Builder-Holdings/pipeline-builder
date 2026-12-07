@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 57c58de822ba1193e21f13b889955c8607a5999d10102fc2b2583ae0df454e7d
+// SOURCE-SHA256: 421903295bdddef6336b8f101403d558bb0de7dd99b75ff94c91fc56e7d407be
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1788,7 +1788,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Passkey sign-in alerts"
+          "content": "Passkey alerts"
         },
         {
           "type": "text",
@@ -1806,20 +1806,30 @@ export const deployOperationsTopic: HelpTopic = {
               "PasskeySignInsFailing",
               "over half of one (mode, browser)'s passkey sign-in requests in 30 min died in the browser, over at least 20 attempts (15 min)",
               "warning"
+            ],
+            [
+              "PasskeyPromptsFailing",
+              "over half of one (mode, browser)'s enrolment or step-up attempts in 6 h died in the browser, over at least 5 attempts (15 min)",
+              "warning"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "What it reads. The sign-in page reports how every passkey request went to ops-center (POST /api/observability/client-vitals/passkey, anonymous — a failed sign-in has no session), counted on client_passkey_ceremonies_total{mode,outcome,browser}. mode is autofill (the email field's suggestions), button (\"Sign in with a passkey\"), stepup or register; browser is the engine family (safari covers every iOS browser); outcome is one of started, succeeded, cancelled_by_user, not_allowed_fast, not_allowed, timed_out, settle_cap, aborted_superseded, error. All three are closed sets checked by ops-center, so the counter has at most 144 series. The alert divides not_allowed_fast + timed_out + settle_cap by started, for button and autofill:"
+          "content": "What it reads. The sign-in page reports how every passkey request went to ops-center (POST /api/observability/client-vitals/passkey, anonymous — a failed sign-in has no session), counted on client_passkey_ceremonies_total{mode,outcome,browser}. mode is autofill (the email field's suggestions), button (\"Sign in with a passkey\"), stepup or register; browser is the engine family (safari covers every iOS browser); outcome is one of started, succeeded, cancelled_by_user, not_allowed_fast, not_allowed, timed_out, settle_cap, aborted_superseded, retry_tap, error. All three are closed sets checked by ops-center, so the counter has at most 160 series. PasskeySignInsFailing divides not_allowed_fast + timed_out + settle_cap by started, for button and autofill:"
         },
         {
           "type": "list",
           "items": [
             "not_allowed_fast — the browser refused the request within a second, before any sheet could have shown. The person saw \"Couldn't open the passkey prompt — tap again.\"",
             "timed_out — the browser never answered, and the page's own watchdog ended the wait at the challenge's timeout plus 2 s: WEBAUTHN_LOGIN_BUTTON_TTL_MS (5 min) for the button, WEBAUTHN_CHALLENGE_TTL_MS for the others.",
-            "settle_cap — a request started before the one it replaced had finished unwinding (the page waits up to 2 s). This is the Safari hang the serialization in frontend/src/lib/passkeys.ts exists to avoid."
+            "settle_cap — a request started before the one it replaced had finished unwinding (the page waits up to 2 s). This is the Safari hang the serialization in frontend/src/lib/passkeys.ts exists to avoid.",
+            "retry_tap — enrolment only, and with no started before it: the Create passkey tap found an earlier request still open, closed it, and asked for another tap instead of asking the browser late (Safari shows no sheet for a request that does not come straight from the tap). The person saw \"Press Create passkey again\", or \"Reload the page\" when the earlier request never let go (and every tap after it, until it does)."
           ]
+        },
+        {
+          "type": "text",
+          "content": "PasskeyPromptsFailing is the same signal for register and stepup, which are far too rare for a floor of 20 in 30 minutes: it divides not_allowed_fast + timed_out + retry_tap by started + retry_tap over 6 hours, with a floor of 5 attempts. It leaves settle_cap out: that marks a request which also ends with an outcome of its own (a late start that never answers is settle_cap and timed_out), so counting it would count one attempt twice — enrolment never reports it at all, since it asks for another tap instead of starting late."
         },
         {
           "type": "text",
@@ -1840,7 +1850,21 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The anonymous endpoint is bounded by two per-IP buckets: client-vitals' own (CLIENT_VITALS_LIMITER_IP_MAX, shared with the signed-in leg) and a tighter one of its own (CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX). A forged burst can therefore move the ratio for a while but cannot add series. Because of that, the alert is a warning and never pages."
+          "content": "The anonymous endpoint is bounded by two per-IP buckets: client-vitals' own (CLIENT_VITALS_LIMITER_IP_MAX, shared with the signed-in leg) and a tighter one of its own (CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX). A forged burst can therefore move the ratio for a while but cannot add series. Because of that, both alerts are warnings and never pages."
+        },
+        {
+          "type": "text",
+          "content": "Runbook — Passkey enrolments or step-ups failing. Nobody is locked out: a step-up can use another factor, and a passkey can be added later. But for that browser, people cannot add a passkey (register) or confirm with one (stepup)."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Break it down: sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"<mode>\",browser=\"<browser>\"}[6h])).",
+            "Mostly timed_out. The browser was asked and never answered. A person saw the Create passkey spinner (or the step-up's) run until the challenge expired (WEBAUTHN_CHALLENGE_TTL_MS), unless they pressed Cancel. Look for a change that put an await between the tap and the browser call in frontend/src/lib/passkeys.ts, or in PasskeySection / StepUpDialog: enrolment and step-up must ask the browser inside the tap (the step-up challenge is fetched when the dialog opens, and again after a dismissed sheet, for that reason). For stepup, a high settle_cap alongside points at the same thing: requests starting late, after waiting for an earlier one.",
+            "Mostly retry_tap. Something on the page leaves a WebAuthn request open when the panel is reached. Find which: the request is usually a step-up or a sign-in page's autofill request that the browser never unwound.",
+            "Mostly not_allowed_fast. As for sign-in: RP ID or origin, or a lost user gesture.",
+            "started with no ending, or many cancelled_by_user. A cancel is not counted, so a sheet that never opened and that people cancelled out of shows only here: compare cancelled_by_user with succeeded for the same browser against another browser. For one person's report (for example \"Create passkey never stops\"), the same query over the hour they tried tells a browser that never answered (started, then timed_out or cancelled_by_user) from a server that refused the result (started, then error; check platform_webauthn_ceremonies_total{type=\"register\"} (type=\"stepup\" for a step-up))."
+          ]
         },
         {
           "type": "text",
@@ -1872,7 +1896,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "At 265 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
+          "content": "At 266 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
         },
         {
           "type": "text",

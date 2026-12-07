@@ -43,7 +43,7 @@ The through-line is that a test which *looks* like it covers something must actu
 - [Tests are type-checked](#tests-are-type-checked)
 - [Mock hygiene](#mock-hygiene)
 - [Traps worth knowing](#traps-worth-knowing)
-- [Manual passkey checks on an iPhone](#manual-passkey-checks-on-an-iphone)
+- [Manual passkey checks on an iPhone or iPad](#manual-passkey-checks-on-an-iphone-or-ipad)
 
 ## How it works
 
@@ -355,13 +355,17 @@ Each of these cost someone real debugging time.
 
 **A spy that reads the value it is about to fake.** `jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60 * 1000)` in a `beforeEach` only advances the clock because the *previous* test's spy was still installed when `Date.now()` was read. Under `restoreMocks` it reads the real clock every time and the fake clock freezes. Hold the fake value in a variable and advance it explicitly.
 
-## Manual passkey checks on an iPhone
+## Manual passkey checks on an iPhone or iPad
 
 The automated suites drive passkeys through Chromium's virtual authenticator
 (`frontend/e2e/passkey-signin.spec.ts`). That authenticator is not Safari, and
-iOS Safari is where the sign-in page's passkey failures have come from. Run
-these checks by hand on an iPhone in Safari before shipping a change to
-`frontend/src/lib/passkeys.ts`, the sign-in card, or the WebAuthn settings. Use
+iOS Safari is where the passkey failures have come from — the sign-in page's,
+and an iPad whose **Create passkey** spun forever. Neither Safari's rule that a
+passkey request must come straight from the tap nor its handling of a request
+left open can be reproduced there, so run these checks by hand on an iPhone or
+iPad in Safari before shipping a change to `frontend/src/lib/passkeys.ts`, the
+sign-in card, the passkey settings panel, the step-up dialog, or the WebAuthn
+settings. Use
 a deployment whose Prometheus you can query. Each step lists the
 `client_passkey_ceremonies_total{mode,outcome,browser="safari"}` series that
 should move (query `increase(...[10m])`; the page batches its reports for about
@@ -403,10 +407,24 @@ a second).
    than 90 seconds, then come back with the back button. Tap the button: the
    sheet opens at once (the stale pre-fetched challenge was replaced when the
    page came back). Expect `button:succeeded`, and no `timed_out` or `error`.
-10. **Nothing failing.** Afterwards,
+10. **Enrolment opens at once.** On an iPad, sign in, open **Settings →
+    Security**, name a passkey and press **Add passkey**. Confirm it's you with
+    a password, then press **Create passkey**: the passkey sheet opens at once.
+    Approve it. Expect `register:started` and `register:succeeded`, and no
+    `retry_tap`.
+11. **Enrolment Cancel.** Repeat, and while **Create passkey** spins, press
+    **Cancel**: the spinner stops with no error, and **Create passkey** is
+    offered again (briefly busy while the prompt closes). Press it: the sheet
+    opens. Expect `register:cancelled_by_user`, then `register:started`. Left
+    spinning for ten seconds, the panel says "No prompt from your device?".
+12. **Step-up with a passkey.** Start any step-up-gated action (for example
+    removing a passkey) and press **Use a passkey**: the sheet opens at once,
+    with no pause first. Expect `stepup:started` and `stepup:succeeded`.
+13. **Nothing failing.** Afterwards,
     `sum by (mode, outcome) (increase(client_passkey_ceremonies_total{browser="safari"}[1h]))`
-    shows no `not_allowed_fast` and no `settle_cap` except where a step above
-    caused them, and `PasskeySignInsFailing` is not firing.
+    shows no `not_allowed_fast`, `settle_cap`, `retry_tap` or `timed_out`
+    except where a step above caused them, and neither `PasskeySignInsFailing`
+    nor `PasskeyPromptsFailing` is firing.
 
 ## Related
 

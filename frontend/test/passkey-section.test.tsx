@@ -48,6 +48,9 @@ jest.mock('@/lib/passkeys', () => ({
   finishPasskeyRegistration: (...a: unknown[]) => finishPasskeyRegistration(...a),
   cancelPasskeyCeremony: (...a: unknown[]) => cancelPasskeyCeremony(...a),
   isPasskeyChallengeExpired: (err: unknown) => (err as { name?: string } | null)?.name === 'ChallengeExpiredError',
+  isPasskeyRetryTap: (err: unknown) => (err as { name?: string } | null)?.name === 'PasskeyRetryTapError',
+  isPasskeyPromptStuck: (err: unknown) => (err as { stuck?: boolean } | null)?.stuck === true,
+  passkeyOutcomeOf: (err: unknown) => (err as { outcome?: string } | null)?.outcome,
 }));
 // One toast spy object, shared by every render (the real `useToast` memoizes).
 const toast = { success: toastSuccess, error: toastError, warning: jest.fn<AnyFn>(), info: jest.fn<AnyFn>() };
@@ -302,6 +305,97 @@ describe('PasskeySection — a pending enrolment prompt does not outlive the pan
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^create passkey$/i })); });
     return view;
   };
+
+  // iPad: the prompt never appeared and the spinner never stopped, with Cancel
+  // greyed out. Cancel must end the wait.
+  it('Cancel stays live while the browser is asked, ends the prompt as the user\'s cancel, and offers Create passkey again', async () => {
+    let fail!: (e: unknown) => void;
+    finishPasskeyRegistration.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+    cancelPasskeyCeremony.mockImplementationOnce(async () => { fail(Object.assign(new Error('The passkey request was cancelled'), { name: 'AbortError', outcome: 'cancelled_by_user' })); });
+    await act(async () => { render(<PasskeySection readOnly={false} />); });
+    fireEvent.change(screen.getByPlaceholderText(/MacBook Touch ID/i), { target: { value: 'Work laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /add passkey/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^create passkey$/i })); });
+    const cancel = screen.getByRole('button', { name: /^cancel$/i });
+    expect(cancel).not.toBeDisabled();
+    await act(async () => { fireEvent.click(cancel); });
+    expect(cancelPasskeyCeremony).toHaveBeenCalledWith({ byUser: true });
+    // A cancel is not a failure to report, and the confirmation is still usable.
+    expect(toastError).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^create passkey$/i })).not.toBeDisabled();
+  });
+
+  it('a tap that had to close an earlier prompt asks to be pressed again, as a hint rather than an error', async () => {
+    finishPasskeyRegistration.mockRejectedValueOnce(Object.assign(new Error('An earlier passkey prompt was still open and has been closed. Press “Create passkey” again.'), { name: 'PasskeyRetryTapError' }));
+    await act(async () => { render(<PasskeySection readOnly={false} />); });
+    fireEvent.change(screen.getByPlaceholderText(/MacBook Touch ID/i), { target: { value: 'Work laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /add passkey/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: /^create passkey$/i })); });
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toast.info).toHaveBeenCalledWith(expect.stringMatching(/press .?create passkey.? again/i));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
+    expect(toastSuccess).toHaveBeenCalledWith('Passkey added');
+  });
+
+  const readyToCreate = async () => {
+    await act(async () => { render(<PasskeySection readOnly={false} />); });
+    fireEvent.change(screen.getByPlaceholderText(/MacBook Touch ID/i), { target: { value: 'Work laptop' } });
+    fireEvent.click(screen.getByRole('button', { name: /add passkey/i }));
+    await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
+    await screen.findByRole('button', { name: /^create passkey$/i });
+  };
+
+  // Cancel pressed once the device had already answered — while the server was
+  // storing the passkey — ends nothing: a failure then is real, and is shown.
+  it('Cancel that came too late to end the prompt does not hide the failure that follows', async () => {
+    let fail!: (e: unknown) => void;
+    finishPasskeyRegistration.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+    await readyToCreate();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^cancel$/i })); });
+    await act(async () => { fail(Object.assign(new Error('Could not register the passkey'), { outcome: 'error' })); });
+    expect(toastError).toHaveBeenCalledWith('Could not register the passkey');
+  });
+
+  it('after Cancel, Create passkey waits until the closed prompt has let go — the next tap then starts cleanly', async () => {
+    let fail!: (e: unknown) => void;
+    let released!: () => void;
+    finishPasskeyRegistration.mockImplementationOnce(() => new Promise((_, rej) => { fail = rej; }));
+    cancelPasskeyCeremony.mockImplementationOnce(() => {
+      fail(Object.assign(new Error('cancelled'), { name: 'AbortError', outcome: 'cancelled_by_user' }));
+      return new Promise<void>((res) => { released = res; });
+    });
+    await readyToCreate();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^cancel$/i })); });
+    expect(screen.getByRole('button', { name: /create passkey/i })).toBeDisabled();
+    await act(async () => { released(); });
+    expect(screen.getByRole('button', { name: /^create passkey$/i })).not.toBeDisabled();
+  });
+
+  it('a prompt the browser never shows: after a while, says how to get out', async () => {
+    jest.useFakeTimers();
+    try {
+      finishPasskeyRegistration.mockImplementationOnce(() => new Promise(() => undefined));
+      await readyToCreate();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
+      expect(screen.queryByText(/no prompt from your device/i)).not.toBeInTheDocument();
+      await act(async () => { jest.advanceTimersByTime(10_000); });
+      expect(screen.getByText(/no prompt from your device/i)).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a prompt stuck in the browser: says to reload, since another tap would hang the same way', async () => {
+    finishPasskeyRegistration.mockRejectedValueOnce(Object.assign(new Error('An earlier passkey prompt is stuck in this browser. Reload the page, then add the passkey again.'), { name: 'PasskeyRetryTapError', stuck: true }));
+    await readyToCreate();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^create passkey$/i })); });
+    expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/reload the page/i));
+    expect(toast.info).not.toHaveBeenCalled();
+  });
 
   it('unmounting aborts it', async () => {
     const view = await startCreate();

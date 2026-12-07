@@ -1419,6 +1419,24 @@ a password re-enters it, and an account without one re-authenticates with its ow
 provider. Either way the same token unlocks the ceremony, and that is how a first
 passkey gets added to a passwordless account.
 
+In the settings panel it is two steps, because Safari creates a passkey only
+from a request that comes straight from a tap: after the step-up and the
+challenge fetch that follows it, the original **Add passkey** click no longer
+counts. So the panel fetches the challenge first, then shows **Create passkey**,
+whose own tap asks the browser at once — never after a wait. That fetch also
+closes any passkey request still open on the page (a step-up's, a sign-in
+page's autofill request), so the tap finds nothing to wait for. If it does find
+one, it closes it and says "Press Create passkey again" — or, when the browser
+never lets it go, to reload the page (every tap says so until it does, rather
+than start a request that would hang on top of it). **Cancel** works while the
+browser is being asked, and after ten seconds without an answer the panel says
+how to get out of a prompt that never appeared. The passkey step-up dialog
+likewise fetches its challenge when it opens, and again after a sheet that was
+dismissed or timed out, so **Use a passkey** asks at once. That fetch is on the
+step-up rate limit (5 a minute per user, shared by every factor), as the tap's
+own fetch was: opening the dialog spends one request of it even when another
+factor is then used.
+
 Enrolment and removal additionally require an **interactive session**: never an
 access key, never a scoped machine credential, and never an impersonated session,
 so an operator viewing an account can't leave a credential behind in it.

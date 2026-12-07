@@ -38,7 +38,7 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 jest.mock('@/lib/step-up-reauth', () => ({ __esModule: true, runProviderReauth: jest.fn<AnyFn>() }));
-jest.mock('@/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>() }));
+jest.mock('@/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>(), prefetchPasskeyStepUp: jest.fn<AnyFn>(async () => undefined), dropPrefetchedStepUp: jest.fn<AnyFn>(), passkeyOutcomeOf: jest.fn<AnyFn>() }));
 jest.mock('@/lib/api-cache', () => ({ __esModule: true, queries: { listPipelines: () => ({}) }, invalidate: {} }));
 jest.mock('@/lib/query-cache', () => ({
   __esModule: true,

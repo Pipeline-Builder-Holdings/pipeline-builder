@@ -6,7 +6,7 @@
  * opened, a sheet the person dismissed, the page's own watchdog — batched to
  * ops-center's `POST /api/observability/client-vitals/passkey` and counted on
  * `client_passkey_ceremonies_total{mode,outcome,browser}` (Prometheus; the
- * `PasskeySignInsFailing` alert reads it).
+ * `PasskeySignInsFailing` and `PasskeyPromptsFailing` alerts read it).
  *
  * ANONYMOUS by design: the sign-in that most needs counting is the one that
  * never produced a session, so these are sent with no bearer and no cookie
@@ -27,6 +27,8 @@ export type PasskeyMode = 'autofill' | 'button' | 'stepup' | 'register';
  * How it went (lib/passkeys.ts classifies). `started` once per browser
  * request, then one terminal outcome; `settle_cap` is an extra mark on a
  * request that started before the one it replaced had finished unwinding.
+ * `retry_tap`, with no `started` before it: an enrolment tap that found an
+ * earlier request open and closed it instead of asking the browser.
  */
 export type PasskeyOutcome =
   | 'started'
@@ -37,6 +39,7 @@ export type PasskeyOutcome =
   | 'timed_out'
   | 'settle_cap'
   | 'aborted_superseded'
+  | 'retry_tap'
   | 'error';
 
 export type BrowserFamily = 'safari' | 'chrome' | 'firefox' | 'other';

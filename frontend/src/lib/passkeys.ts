@@ -15,7 +15,14 @@
  * goes through the same hand-off: whatever is in flight is aborted and allowed
  * to finish unwinding (capped at {@link SETTLE_CAP_MS}) before the next request
  * is made. Safari leaves a request started on top of a still-unwinding one
- * waiting with no sheet, which looked like an endless spinner.
+ * waiting with no sheet, which looked like an endless spinner. Enrolment is the
+ * exception: it must ask inside the click, so it never asks after that wait —
+ * it closes what is open and asks for another tap. Its challenge fetch clears
+ * the way beforehand, so that is rare.
+ *
+ * ASKED INSIDE THE TAP. A challenge fetched after the tap costs a network round
+ * trip before the browser is asked, which Safari may hold against the gesture.
+ * The sign-in button and step-up fetch theirs ahead of the tap.
  *
  * NOTHING WAITS FOREVER, NOTHING OUTLIVES ITS CHALLENGE. Each browser request
  * is told what is left of its challenge's life, a modal one has a watchdog of
@@ -73,9 +80,11 @@ type StopReason = 'user' | 'superseded' | 'timeout';
 /**
  * The browser request this page has outstanding, if any — kept until it has
  * actually settled, even after its caller stopped waiting for it, because the
- * next request must not start on top of it.
+ * next request must not start on top of it. `stuck`: it was aborted and did not
+ * unwind within {@link SETTLE_CAP_MS} — nobody waits for it again, but it is
+ * still open in the browser until it settles.
  */
-let inFlight: { request: Promise<unknown>; mode: PasskeyMode } | null = null;
+let inFlight: { request: Promise<unknown>; mode: PasskeyMode; stuck?: boolean } | null = null;
 /** The caller-side wait for that request: stopping it ends the wait at once. */
 let active: { stop: (reason: StopReason) => void } | null = null;
 /**
@@ -141,6 +150,31 @@ function stoodDown(): Error {
 /** Thrown by {@link finishPasskeyRegistration} when the challenge is too close to expiry to start on. */
 class ChallengeExpiredError extends Error {
   override name = 'ChallengeExpiredError';
+}
+
+/**
+ * Thrown by {@link finishPasskeyRegistration} when its tap found an earlier
+ * request still open, and closed it instead of starting. `stuck`: that request
+ * never unwound — the browser still holds it, and a request started on top of
+ * it gets no sheet (Safari), so only reloading the page clears it.
+ */
+class PasskeyRetryTapError extends Error {
+  override name = 'PasskeyRetryTapError';
+  constructor(readonly stuck: boolean) {
+    super(stuck
+      ? 'An earlier passkey prompt is stuck in this browser. Reload the page, then add the passkey again.'
+      : 'An earlier passkey prompt was still open and has been closed. Press “Create passkey” again.');
+  }
+}
+
+/** Whether `err` is an enrolment that closed an earlier request instead of starting — press again (or reload, {@link isPasskeyPromptStuck}). */
+export function isPasskeyRetryTap(err: unknown): boolean {
+  return err instanceof PasskeyRetryTapError;
+}
+
+/** Whether `err` is a {@link isPasskeyRetryTap} whose earlier request never unwound: only a reload clears it. */
+export function isPasskeyPromptStuck(err: unknown): boolean {
+  return err instanceof PasskeyRetryTapError && err.stuck;
 }
 
 /** Whether `err` is an enrolment refused because its challenge had (nearly) expired — start again. */
@@ -214,12 +248,18 @@ function untilVisible(): Promise<void> {
   });
 }
 
-/** Resolve once `p` has settled (either way) — `false` — or after `SETTLE_CAP_MS` — `true`. */
-function settled(p: Promise<unknown> | undefined): Promise<boolean> {
-  if (!p) return Promise.resolve(false);
+/**
+ * Resolve once the outstanding request has settled (either way) — `false` — or
+ * after `SETTLE_CAP_MS` — `true`, marking it stuck. A request already marked
+ * stuck is not waited for again (`true` at once): Safari can leave an aborted
+ * request hanging for good, and every later ceremony would wait out the cap.
+ */
+function settled(entry: typeof inFlight): Promise<boolean> {
+  if (!entry) return Promise.resolve(false);
+  if (entry.stuck) return Promise.resolve(true);
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(true), SETTLE_CAP_MS);
-    void p.then(() => undefined, () => undefined).then(() => { clearTimeout(timer); resolve(false); });
+    const timer = setTimeout(() => { entry.stuck = true; resolve(true); }, SETTLE_CAP_MS);
+    void entry.request.then(() => undefined, () => undefined).then(() => { clearTimeout(timer); resolve(false); });
   });
 }
 
@@ -227,7 +267,7 @@ function settled(p: Promise<unknown> | undefined): Promise<boolean> {
 function stopInFlight(reason: StopReason): Promise<boolean> {
   active?.stop(reason);
   WebAuthnAbortService.cancelCeremony();
-  return settled(inFlight?.request);
+  return settled(inFlight);
 }
 
 /**
@@ -290,7 +330,7 @@ async function run<T>(mode: PasskeyMode, start: () => Promise<T>, limits: RunLim
   } catch (err) {
     request = Promise.reject(err);
   }
-  const entry = { request, mode };
+  const entry: NonNullable<typeof inFlight> = { request, mode };
   inFlight = entry;
   const clear = () => { if (inFlight === entry) inFlight = null; };
   void request.then(clear, clear);
@@ -339,14 +379,26 @@ async function run<T>(mode: PasskeyMode, start: () => Promise<T>, limits: RunLim
 /**
  * Hand-off for a modal ceremony claimed as `mine`: replace whatever is in
  * flight and wait for it to unwind, then {@link run}. Asks the browser
- * synchronously when nothing is in flight — enrolment must stay inside the
- * click that started it, so no await may come before the browser call.
+ * synchronously when nothing is in flight.
+ *
+ * Enrolment (`register`) must stay inside the click that started it, so it
+ * never asks the browser after a wait: finding a request still open, it closes
+ * it and throws {@link PasskeyRetryTapError} for the next tap, which starts at
+ * once. (Asked after the wait, Safari had lost the click and — with the old
+ * request stuck — showed no sheet, leaving the button spinning for minutes.)
+ * While the old request is stuck ({@link isPasskeyPromptStuck}) every tap is
+ * refused at once, saying to reload: one started on top of it would hang the
+ * same way. Once it does settle, the next tap starts normally.
  */
 function begin<T>(mode: PasskeyMode, mine: number, start: () => Promise<T>, timeoutMs: number): Promise<T> {
   if (mine !== generation) return Promise.reject(stoodDown());
   if (!inFlight) return run(mode, start, { timeoutMs });
   return stopInFlight('superseded').then((capped) => {
     if (mine !== generation) throw stoodDown();
+    if (mode === 'register') {
+      reportPasskeyOutcome(mode, 'retry_tap');
+      throw tagged(new PasskeyRetryTapError(capped), 'retry_tap');
+    }
     if (capped) reportPasskeyOutcome(mode, 'settle_cap');
     return run(mode, start, { timeoutMs });
   });
@@ -379,7 +431,13 @@ export type PendingPasskeyRegistration = Challenge<PublicKeyCredentialCreationOp
  * explicit "Create passkey" button and runs step 2 from ITS click.
  */
 export async function beginPasskeyRegistration(stepUpToken?: string): Promise<PendingPasskeyRegistration> {
-  const optionsRes = await api.getPasskeyRegistrationOptions(stepUpToken);
+  // Close anything still open (a step-up's request, a sign-in page's autofill)
+  // now, while there is time to: the "Create passkey" tap must find nothing
+  // to wait for.
+  const [optionsRes] = await Promise.all([
+    api.getPasskeyRegistrationOptions(stepUpToken),
+    inFlight ? cancelPasskeyCeremony() : undefined,
+  ]);
   const pending = optionsRes.data;
   if (!pending) throw new Error(optionsRes.message || 'Could not start passkey registration');
   return { ...pending, fetchedAt: Date.now() };
@@ -416,15 +474,97 @@ export async function finishPasskeyRegistration(
 }
 
 /**
+ * A challenge fetched ahead of the tap, so the tap can ask the browser inside
+ * its own click. Single-use (taking it clears it), replaced once too close to
+ * expiry, and fetched at most once at a time: each fetch is a server request,
+ * and the step-up one spends the per-user step-up budget.
+ */
+function heldChallenge<C extends Challenge<{ timeout?: number }>>(fetchOne: () => Promise<C>) {
+  let held: C | null = null;
+  let fetching: Promise<void> | null = null;
+  const take = (): C | null => {
+    const c = held;
+    held = null;
+    return c && usable(c) ? c : null;
+  };
+  return {
+    /** Fetch one unless a usable one is held or on its way. Never throws: without one the tap fetches. */
+    prefetch(): Promise<void> {
+      if (fetching) return fetching;
+      if (held && usable(held)) return Promise.resolve();
+      held = null;
+      const request: Promise<void> = fetchOne().then(
+        (c) => { if (fetching === request) held = c; },
+        () => undefined,
+      ).finally(() => { if (fetching === request) fetching = null; });
+      fetching = request;
+      return request;
+    },
+    /** The held challenge if still usable — synchronous, so a tap that has one asks the browser at once. */
+    take,
+    /** The one a prefetch still on its way brings, once it lands (`null` if none was, or it failed). */
+    async landed(): Promise<C | null> {
+      if (!fetching) return null;
+      await fetching;
+      return take();
+    },
+    /** Whether a challenge is held that is too old to use. */
+    stale: (): boolean => held !== null && !usable(held),
+    /** Forget the held challenge, and disown a prefetch still on its way. */
+    drop(): void {
+      held = null;
+      fetching = null;
+    },
+  };
+}
+
+/** A sign-in or step-up challenge. */
+type RequestChallenge = Challenge<PublicKeyCredentialRequestOptionsJSON>;
+
+async function fetchStepUpChallenge(): Promise<RequestChallenge> {
+  const optionsRes = await api.getPasskeyStepUpOptions();
+  if (!optionsRes.data) throw new Error(optionsRes.message || 'Could not start passkey confirmation');
+  return { ...optionsRes.data, fetchedAt: Date.now() };
+}
+
+/** The step-up dialog's challenge ({@link prefetchPasskeyStepUp}). */
+const stepUpHeld = heldChallenge(fetchStepUpChallenge);
+
+/**
+ * Fetch the step-up challenge before the tap, so the tap asks the browser
+ * inside its own click rather than after a network round trip (a browser that
+ * wants a fresh gesture — Safari — would otherwise refuse, or show nothing).
+ * The step-up dialog calls it when it offers a passkey, and again after a
+ * sheet that was dismissed or timed out. Costs a request — one of the per-user
+ * step-up budget's — only when nothing usable is held or on its way.
+ */
+export function prefetchPasskeyStepUp(): Promise<void> {
+  return stepUpHeld.prefetch();
+}
+
+/**
+ * Forget the held step-up challenge — the dialog that fetched it closed. A
+ * prefetch still on its way is disowned too: what it brings is never used (the
+ * session it was fetched for may have ended).
+ */
+export function dropPrefetchedStepUp(): void {
+  stepUpHeld.drop();
+}
+
+/**
  * Earn a step-up token with a passkey. Same token the password path issues.
- * Claimed before its challenge is fetched, so a dialog closed (or a page left)
- * during that fetch never opens a sheet afterwards.
+ * With a prefetched challenge the browser is asked synchronously, inside the
+ * tap. Claimed before any fetch, so a dialog closed (or a page left) during
+ * that fetch never opens a sheet afterwards.
  */
 export async function stepUpWithPasskey(): Promise<string> {
   const mine = claim('stepup');
-  const optionsRes = await api.getPasskeyStepUpOptions();
-  if (!optionsRes.data) throw new Error(optionsRes.message || 'Could not start passkey confirmation');
-  const challenge = { ...optionsRes.data, fetchedAt: Date.now() };
+  let challenge = stepUpHeld.take() ?? await stepUpHeld.landed();
+  if (!challenge) {
+    // Closed while it waited for the prefetch: spend no more of the budget.
+    if (mine !== generation) throw stoodDown();
+    challenge = await fetchStepUpChallenge();
+  }
 
   const response = await begin(
     'stepup',
@@ -440,13 +580,7 @@ export async function stepUpWithPasskey(): Promise<string> {
   });
 }
 
-type LoginChallenge = Challenge<PublicKeyCredentialRequestOptionsJSON>;
-
-/** The button's challenge, fetched before the tap. Single-use: taking it clears it. */
-let prefetched: LoginChallenge | null = null;
-let prefetching: Promise<void> | null = null;
-
-async function fetchLoginChallenge(mode: 'autofill' | 'button'): Promise<LoginChallenge> {
+async function fetchLoginChallenge(mode: 'autofill' | 'button'): Promise<RequestChallenge> {
   try {
     const optionsRes = await api.getPasskeyLoginOptions(mode);
     const pending = optionsRes.data;
@@ -458,12 +592,8 @@ async function fetchLoginChallenge(mode: 'autofill' | 'button'): Promise<LoginCh
   }
 }
 
-/** Take the pre-fetched challenge if it is still good for a sign-in; it is never handed out twice. */
-function takePrefetched(): LoginChallenge | null {
-  const held = prefetched;
-  prefetched = null;
-  return held && usable(held) ? held : null;
-}
+/** The button's challenge, fetched before the tap ({@link prefetchPasskeySignIn}). */
+const buttonHeld = heldChallenge(() => fetchLoginChallenge('button'));
 
 /**
  * A held challenge may have gone stale while the page was away — restored from
@@ -473,9 +603,7 @@ function takePrefetched(): LoginChallenge | null {
  * prefetch of its own.
  */
 function refreshStalePrefetch(): void {
-  if (!prefetched || usable(prefetched)) return;
-  prefetched = null;
-  void prefetchPasskeySignIn();
+  if (buttonHeld.stale()) void prefetchPasskeySignIn();
 }
 
 let lifecycleBound = false;
@@ -498,27 +626,12 @@ function bindLifecycle(): void {
  */
 export function prefetchPasskeySignIn(): Promise<void> {
   bindLifecycle();
-  if (prefetching) return prefetching;
-  if (prefetched && usable(prefetched)) return Promise.resolve();
-  prefetched = null;
-  const request = fetchLoginChallenge('button').then(
-    (c) => { prefetched = c; },
-    () => undefined,
-  ).finally(() => { if (prefetching === request) prefetching = null; });
-  prefetching = request;
-  return request;
+  return buttonHeld.prefetch();
 }
 
 /** The button's challenge at tap time: the pre-fetched one, the one still being pre-fetched, or a new one. */
-async function buttonChallenge(): Promise<LoginChallenge> {
-  const held = takePrefetched();
-  if (held) return held;
-  if (prefetching) {
-    await prefetching;
-    const arrived = takePrefetched();
-    if (arrived) return arrived;
-  }
-  return fetchLoginChallenge('button');
+async function buttonChallenge(): Promise<RequestChallenge> {
+  return buttonHeld.take() ?? await buttonHeld.landed() ?? fetchLoginChallenge('button');
 }
 
 /**
@@ -541,7 +654,7 @@ async function autofillSignIn(): Promise<void> {
     // An older autofill request still waiting is replaced; any other request
     // (an attempt that just ended) is left to unwind.
     if (inFlight) {
-      const capped = await (inFlight.mode === 'autofill' ? stopInFlight('superseded') : settled(inFlight.request));
+      const capped = await (inFlight.mode === 'autofill' ? stopInFlight('superseded') : settled(inFlight));
       if (mine !== generation) throw stoodDown();
       if (capped) reportPasskeyOutcome('autofill', 'settle_cap');
     }
@@ -605,7 +718,7 @@ export function __resetPasskeysForTests(): void {
   generation = 0;
   owner = null;
   lastStop = 'superseded';
-  prefetched = null;
-  prefetching = null;
+  buttonHeld.drop();
+  stepUpHeld.drop();
   wakeParked = null;
 }

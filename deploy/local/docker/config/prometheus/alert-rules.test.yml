@@ -534,6 +534,105 @@ tests:
         alertname: PasskeySignInsFailing
         exp_alerts: []
 
+  # PasskeyPromptsFailing: the enrolment and step-up prompts — too rare for
+  # PasskeySignInsFailing's 20-in-30m floor — over half failing in the browser
+  # over >= 5 attempts in 6h, per (mode, browser). Case 1: iPad Safari
+  # enrolments whose sheet never opens (the page's watchdog ends them) ->
+  # fires for register/safari after `for: 15m`.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+1x40'
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="timed_out",browser="safari",service="ops-center"}'
+        values: '0+0.8x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: PasskeyPromptsFailing
+        exp_alerts: []
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: auth, tenancy: platform, mode: register, browser: safari }
+            exp_annotations:
+              summary: "Most register passkey prompts on safari are failing in the browser"
+              description: "Over half of the register passkey attempts on safari in the last 6 hours ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or the tap had to close an earlier prompt first), over at least 5 attempts. register: people cannot add a passkey; stepup: they confirm sensitive actions another way. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"register\",browser=\"safari\"}[6h])) and see the runbook in docs/deploy-operations.md (Passkey enrolments or step-ups failing)."
+  # Case 2: an enrolment tap that had to close an earlier prompt (retry_tap)
+  # never reports `started`, yet is an attempt and a failure: mostly those ->
+  # fires.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="retry_tap",browser="safari",service="ops-center"}'
+        values: '0+0.6x40'
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+0.4x40'
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="succeeded",browser="safari",service="ops-center"}'
+        values: '0+0.4x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: auth, tenancy: platform, mode: register, browser: safari }
+            exp_annotations:
+              summary: "Most register passkey prompts on safari are failing in the browser"
+              description: "Over half of the register passkey attempts on safari in the last 6 hours ended without a prompt the person could use (the browser refused it within a second, the page's watchdog had to end it, or the tap had to close an earlier prompt first), over at least 5 attempts. register: people cannot add a passkey; stepup: they confirm sensitive actions another way. Break it down with sum by (outcome) (increase(client_passkey_ceremonies_total{mode=\"register\",browser=\"safari\"}[6h])) and see the runbook in docs/deploy-operations.md (Passkey enrolments or step-ups failing)."
+  # Case 3: healthy step-ups — most confirm, some are dismissed or cancelled
+  # (a person's choice, not counted) -> quiet.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="started",browser="chrome",service="ops-center"}'
+        values: '0+1x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="succeeded",browser="chrome",service="ops-center"}'
+        values: '0+0.6x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="not_allowed",browser="chrome",service="ops-center"}'
+        values: '0+0.2x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="cancelled_by_user",browser="chrome",service="ops-center"}'
+        values: '0+0.2x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts: []
+  # Case 4: every attempt failing, but two in 6h is too thin to call -> quiet.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="started",browser="firefox",service="ops-center"}'
+        values: '0+0.05x40'
+      - series: 'client_passkey_ceremonies_total{mode="register",outcome="not_allowed_fast",browser="firefox",service="ops-center"}'
+        values: '0+0.05x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts: []
+  # Case 5: settle_cap is a mark on a request that also ends with its own
+  # outcome — counted as a failure it would count one attempt twice. 40% of
+  # step-ups start late and time out (each reports settle_cap AND timed_out),
+  # the rest confirm -> 40% failing, quiet.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+1x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="settle_cap",browser="safari",service="ops-center"}'
+        values: '0+0.4x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="timed_out",browser="safari",service="ops-center"}'
+        values: '0+0.4x40'
+      - series: 'client_passkey_ceremonies_total{mode="stepup",outcome="succeeded",browser="safari",service="ops-center"}'
+        values: '0+0.6x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts: []
+  # Case 6: the sign-in page failing is PasskeySignInsFailing's, not this
+  # alert's -> quiet here.
+  - interval: 10m
+    input_series:
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="started",browser="safari",service="ops-center"}'
+        values: '0+1x40'
+      - series: 'client_passkey_ceremonies_total{mode="button",outcome="not_allowed_fast",browser="safari",service="ops-center"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: PasskeyPromptsFailing
+        exp_alerts: []
+
   # PluginQueueStalled: a job added with a priority sits in BullMQ's
   # `prioritized` state, not `waiting`, and still counts toward the backlog —
   # 30 waiting + 30 prioritized is 60 > 50 and fires after 15m ...

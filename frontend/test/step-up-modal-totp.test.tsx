@@ -26,7 +26,7 @@ jest.mock('@/lib/api', () => ({
     stepUpWithTotp: (...a: unknown[]) => stepUpWithTotp(...a),
   },
 }));
-jest.mock('@/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>() }));
+jest.mock('@/lib/passkeys', () => ({ __esModule: true, stepUpWithPasskey: jest.fn<AnyFn>(), prefetchPasskeyStepUp: jest.fn<AnyFn>(async () => undefined), dropPrefetchedStepUp: jest.fn<AnyFn>(), passkeyOutcomeOf: jest.fn<AnyFn>() }));
 jest.mock('@/lib/step-up-reauth', () => ({ __esModule: true, runProviderReauth: jest.fn<AnyFn>() }));
 
 import { StepUpDialog } from '../src/components/admin/StepUpDialog';

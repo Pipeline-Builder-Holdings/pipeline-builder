@@ -22,11 +22,15 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { invalidate } from '@/lib/api-cache';
 import {
-  beginPasskeyRegistration, browserSupportsWebAuthn, finishPasskeyRegistration, isPasskeyChallengeExpired, type PendingPasskeyRegistration,
+  beginPasskeyRegistration, browserSupportsWebAuthn, cancelPasskeyCeremony, finishPasskeyRegistration, isPasskeyChallengeExpired,
+  isPasskeyPromptStuck, isPasskeyRetryTap, passkeyOutcomeOf, type PendingPasskeyRegistration,
 } from '@/lib/passkeys';
 import { formatError } from '@/lib/constants';
 import { webauthnErrorMessage } from '@/lib/webauthn';
 import type { Passkey } from '@/types';
+
+/** How long the passkey prompt may be awaited before the panel says how to get out of one that never appeared. */
+const PROMPT_HINT_AFTER_MS = 10_000;
 
 /**
  * Passkey management — where a person adds, relabels and revokes the WebAuthn
@@ -135,8 +139,21 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
       void reloadAll();
     },
     onError: (err) => {
-      // The panel was navigated away from mid-prompt and aborted it: nothing to tell anyone.
-      if (abortedOnLeave.current) return;
+      // The panel was navigated away from mid-prompt and aborted it, or the
+      // person's Cancel ended the prompt: nothing to tell anyone. (A Cancel
+      // pressed once the device had answered ended nothing, and a failure
+      // storing the passkey after it is still shown.)
+      if (abortedOnLeave.current || passkeyOutcomeOf(err) === 'cancelled_by_user') return;
+      // The tap closed an earlier prompt that was still open instead of
+      // starting: the next one starts at once — unless that prompt never let
+      // go, when another tap would hang on top of it and only a reload helps.
+      // The error's own message says which.
+      if (isPasskeyRetryTap(err)) {
+        const message = (err as Error).message;
+        if (isPasskeyPromptStuck(err)) toast.warning(message);
+        else toast.info(message);
+        return;
+      }
       // The challenge (and the step-up token it spent) is past use: start over.
       if (isPasskeyChallengeExpired(err)) {
         setReadyAdd(null);
@@ -159,8 +176,24 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
   // navigated away from mid-prompt, abort it rather than leave it blocking the
   // page's next WebAuthn request.
   const abortedOnLeave = useAbortPasskeyOnLeave(create.pending);
+  /** A cancelled prompt still letting go: a tap now would only find it open, so Create waits. */
+  const [closing, setClosing] = useState(false);
+  /** The prompt has been asked for a while with no answer — perhaps it never appeared. */
+  const [slowPrompt, setSlowPrompt] = useState(false);
+  useEffect(() => {
+    setSlowPrompt(false);
+    if (!create.pending) return undefined;
+    const timer = setTimeout(() => setSlowPrompt(true), PROMPT_HINT_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [create.pending]);
   const createPasskey = async () => {
     if (readyAdd) await create.run(readyAdd);
+  };
+  /** Mid-prompt, Cancel ends the prompt (the confirmation stays, for another try); otherwise it drops the confirmation. */
+  const cancelCreate = () => {
+    if (!create.pending) { setReadyAdd(null); return; }
+    setClosing(true);
+    void cancelPasskeyCeremony({ byUser: true }).finally(() => setClosing(false));
   };
 
   const executeRename = async (passkey: Passkey) => {
@@ -301,8 +334,13 @@ export function PasskeySection({ readOnly }: { readOnly: boolean }) {
             Confirmed. Press <strong>Create passkey</strong> and your browser will ask for the device —
             a fingerprint, face or screen lock — for “{readyAdd.name}”.
           </span>
-          <Button onClick={() => void createPasskey()} loading={create.pending}>Create passkey</Button>
-          <Button variant="ghost" onClick={() => setReadyAdd(null)} disabled={create.pending}>Cancel</Button>
+          <Button onClick={() => void createPasskey()} loading={create.pending || closing}>Create passkey</Button>
+          <Button variant="ghost" onClick={cancelCreate}>Cancel</Button>
+          {slowPrompt && (
+            <p className="w-full text-xs text-fg-muted">
+              No prompt from your device? Press <strong>Cancel</strong> and try again — or reload the page if it still doesn’t appear.
+            </p>
+          )}
         </div>
       )}
 
