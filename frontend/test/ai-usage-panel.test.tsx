@@ -192,6 +192,15 @@ describe('useAiDraftOutcome', () => {
     expect(JSON.stringify(recordAiDraftOutcome.mock.calls)).not.toContain('secret-project');
   });
 
+  it('the same draft offered again (kept after a run that produced nothing) is still compared with the draft as first offered', () => {
+    const { result } = renderHook(() => useAiDraftOutcome());
+    act(() => { result.current.offered('pipeline-generate', { project: 'web' }, ID); });
+    // Edited in the review, then put back under the same id after a failed regeneration.
+    act(() => { result.current.offered('pipeline-generate', { project: 'web-renamed' }, ID); });
+    act(() => { result.current.accepted({ project: 'web-renamed' }); });
+    expect(recordAiDraftOutcome.mock.calls).toEqual([['pipeline-generate', 'edited_accepted', ID]]);
+  });
+
   it('a draft replaced by a new one, or left pending at unmount, is discarded — each under its own id', async () => {
     const { result, unmount } = renderHook(() => useAiDraftOutcome());
     act(() => { result.current.offered('plugin-generate', { v: 1 }, ID); });

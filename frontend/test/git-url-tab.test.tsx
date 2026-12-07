@@ -430,7 +430,7 @@ describe('reading through a CodeConnections connection', () => {
     generateAgain();
     expect(await screen.findByText('Reading the repository through the connection… (about a minute)')).toBeInTheDocument();
     expect(screen.getByText(/Cloning in your AWS account/)).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel generation' })); });
     release();
     await waitFor(() => expect(screen.queryByText('Reading the repository through the connection… (about a minute)')).not.toBeInTheDocument());
   });

@@ -28,7 +28,7 @@ import { dismissKey, isFreshAccount, shouldShowOnboarding, visitedPluginsKey } f
 import { pipelineSaveToasts } from '@/lib/pipeline-security';
 import { revealStyle } from '@/components/ui/RevealOnView';
 import { usableRunnerCount } from '@/lib/pipeline-runners';
-import { gitUrlCredentialProblem } from '@pipeline-builder/api-core/pipeline-source';
+import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
 
 import type { CreatePipelineTab } from '@/components/pipeline/CreatePipelineModal';
 
@@ -235,12 +235,13 @@ export default function DashboardPage() {
   const canCreatePipeline = can('pipelines:write');
   const createBlockedReason = canCreatePipeline ? undefined : (isReadOnly ? READ_ONLY_REASON : 'Requires pipelines:write');
 
-  // A URL with credentials in it never leaves this field (the dialog would carry it).
-  const gitUrlProblem = gitUrlCredentialProblem(gitUrl);
+  // A URL with credentials in it never leaves this field (the dialog would carry
+  // it), and one that isn't a repository URL is refused here rather than by the server.
+  const gitUrlProblem = gitUrlInputProblem(gitUrl);
   const handleGenerateFromUrl = () => {
     if (!canCreatePipeline || !gitUrl.trim() || gitUrlProblem) return;
     setModalTab('ai');
-    setModalGitUrl(gitUrl.trim());
+    setModalGitUrl(normalizeGitUrlInput(gitUrl));
     setCreateError(null);
     setCreateSuccess(null);
     setCreatedPipelineId(null);

@@ -11,11 +11,12 @@ import { routesViaAskAgent } from '@/lib/ai-constants';
 import { streamAgentDraft } from '@/lib/ask-agent-draft';
 import { browseUrl } from '@/lib/pipeline-source-draft';
 import { refineStream } from '@/lib/refine-draft';
-import { gitUrlCredentialProblem, repositoryLocation, type GitProvider, type RepoVisibility, type SourceConnectionDto } from '@pipeline-builder/api-core/pipeline-source';
+import { repositoryLocation, type GitProvider, type RepoVisibility, type SourceConnectionDto } from '@pipeline-builder/api-core/pipeline-source';
+import { gitUrlInputProblem, normalizeGitUrlInput } from '@/lib/git-url-input';
 import { lookupGitUrl, usableConnections } from '@/lib/source-options';
 import { useUnmountedRef } from '../useUnmountedRef';
 import type { ConnectionReadProblem, RepoReadMode, StoredTokenChoice } from '@/components/pipeline/RepoReadPrompt';
-import { useGeneratedDraft, type GeneratedDraftResult } from './useGeneratedDraft';
+import { useGeneratedDraft, type DraftSnapshot, type GeneratedDraftResult } from './useGeneratedDraft';
 
 /** Analysis data returned by the backend analyzing event. */
 export interface RepoAnalysisData {
@@ -134,7 +135,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const [draftGitUrl, setDraftGitUrl] = useState('');
   const [repoToken, setRepoToken] = useState('');
   // The Git host a pasted token was typed for: a token never follows the URL to another host.
-  const tokenHostRef = useRef(repositoryLocation(initialUrl ?? '')?.host ?? null);
+  const tokenHostRef = useRef(repositoryLocation(normalizeGitUrlInput(initialUrl ?? ''))?.host ?? null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<RepoAnalysisData | null>(null);
   const [checkingPlugins, setCheckingPlugins] = useState(false);
@@ -166,7 +167,11 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
   const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, cancel, generate } = useAiStreamGeneration();
   const draft = useGeneratedDraft(setPreviewJson);
-  const { reset: resetDraft, onPartial, accept } = draft;
+  const { reset: resetDraft, onPartial, accept, snapshot: snapshotDraft, restore: restoreDraft } = draft;
+  // The last run produced no draft (failed, cancelled, didn't finish) and the one before it was put back.
+  const [keptPrevious, setKeptPrevious] = useState(false);
+  // The draft as it was before the last refinement (Undo refinement); null when there is nothing to undo.
+  const [beforeRefine, setBeforeRefine] = useState<DraftSnapshot | null>(null);
 
   // Set on unmount (e.g. the create modal closes or the user switches tab
   // mid-generation) so the async SSE loop stops consuming events + stops
@@ -180,7 +185,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
    */
   const changeGitUrl = useCallback((value: string) => {
     setGitUrl(value);
-    const host = repositoryLocation(value)?.host ?? null;
+    const host = repositoryLocation(normalizeGitUrlInput(value))?.host ?? null;
     if (host) {
       if (tokenHostRef.current && host !== tokenHostRef.current) setRepoToken('');
       tokenHostRef.current = host;
@@ -201,8 +206,10 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
    * names the branch / directory to read and the trigger / connection the
    * source gets; without it the URL's own branch and directory are read.
    */
-  // A URL carrying credentials is refused before anything is sent (the field says why).
-  const urlProblem = gitUrlCredentialProblem(gitUrl);
+  // A URL carrying credentials, or that isn't a repository URL, is refused before
+  // anything is sent (the field says why). A known host typed without its scheme is completed.
+  const urlProblem = gitUrlInputProblem(gitUrl);
+  const requestUrl = normalizeGitUrlInput(gitUrl);
   const viaAgent = routesViaAskAgent(ai.selectedProvider);
   // The read the person can actually make: a choice no longer offered (the stored
   // token after it couldn't read, or anything but a pasted token through the Ask
@@ -220,13 +227,13 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const region = deployTarget?.region;
   const askingKind = readBlock?.kind ?? null;
   useEffect(() => {
-    if (!askingKind || viaAgent || !repositoryLocation(gitUrl)) return undefined;
+    if (!askingKind || viaAgent || !repositoryLocation(requestUrl)) return undefined;
     const controller = new AbortController();
     void (async () => {
       let usable: SourceConnectionDto[] = [];
       let lastUsed: string | null = null;
       try {
-        const res = await api.getSourceOptions({ gitUrl: lookupGitUrl(gitUrl), ...(runnerId ? { runnerId } : {}), ...(region ? { region } : {}) }, { signal: controller.signal });
+        const res = await api.getSourceOptions({ gitUrl: lookupGitUrl(requestUrl), ...(runnerId ? { runnerId } : {}), ...(region ? { region } : {}) }, { signal: controller.signal });
         if (res?.data?.available) {
           usable = usableConnections(res.data);
           lastUsed = res.data.lastUsedConnectionArn;
@@ -239,7 +246,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       setReadConnectionArn((arn) => (usable.some((c) => c.arn === arn) ? arn : (usable.find((c) => c.arn === lastUsed) ?? usable[0])?.arn ?? ''));
     })();
     return () => controller.abort();
-  }, [askingKind, viaAgent, gitUrl, runnerId, region]);
+  }, [askingKind, viaAgent, requestUrl, runnerId, region]);
 
   // The first answer is chosen for the person once the connections are known — never over theirs.
   useEffect(() => {
@@ -261,13 +268,19 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       return;
     }
 
+    // What the run replaces, put back if it produces no draft: a failed, cancelled
+    // or unfinished regeneration never costs the person the draft they had.
+    const before = { draft: snapshotDraft(), analysis, draftGitUrl, missingPlugins, pluginStatus, target };
+    let produced = false;
     setAnalyzing(true);
     setAnalysis(null);
     resetDraft();
+    setKeptPrevious(false);
+    setBeforeRefine(null);
     setCheckingPlugins(false);
     setMissingPlugins(null);
     setPluginStatus(null);
-    setDraftGitUrl(gitUrl.trim());
+    setDraftGitUrl(requestUrl);
     if (!choice) setTarget((t) => ({ ...t, branch: '', subdirectory: '' }));
 
     const keyToUse = ai.customApiKey.trim() || undefined;
@@ -292,8 +305,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       // the browse URL the pipeline service parses back out.
       // Neither path creates plugins: the direct one PROPOSES the missing ones.
       stream: (signal) => (viaAgent
-        ? streamAgentDraft('pipeline-from-repo', choice ? browseUrl(gitUrl, choice.branch, choice.subdirectory) : gitUrl.trim(), ai.selectedModel, { repoToken: tokenToUse, signal })
-        : api.streamPipelineFromUrl(gitUrl.trim(), ai.selectedProvider, ai.selectedModel, {
+        ? streamAgentDraft('pipeline-from-repo', choice ? browseUrl(requestUrl, choice.branch, choice.subdirectory) : requestUrl, ai.selectedModel, { repoToken: tokenToUse, signal })
+        : api.streamPipelineFromUrl(requestUrl, ai.selectedProvider, ai.selectedModel, {
           apiKey: keyToUse,
           repoToken: tokenToUse,
           ...(choice ? { branch: choice.branch.trim() || undefined, subdirectory: choice.subdirectory.trim(), runOnPush: choice.runOnPush } : {}),
@@ -304,7 +317,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
         })),
       cancelledRef,
       onPartial,
-      onDone: (data) => accept(data, 'generate'),
+      onDone: (data) => { produced = true; accept(data, 'generate'); },
       onError: (event) => {
         // A read through a connection that didn't happen: the question stays, saying why.
         if (event.code === REPOSITORY_CONNECTION_READ_FAILED) {
@@ -358,9 +371,20 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
             break;
         }
       },
-      onSettled: () => { setAnalyzing(false); setInspectState(null); },
+      onSettled: () => {
+        setAnalyzing(false);
+        setInspectState(null);
+        if (produced || !before.draft) return;
+        restoreDraft(before.draft);
+        setAnalysis(before.analysis);
+        setDraftGitUrl(before.draftGitUrl);
+        setMissingPlugins(before.missingPlugins);
+        setPluginStatus(before.pluginStatus);
+        if (!choice) setTarget(before.target);
+        setKeptPrevious(true);
+      },
     });
-  }, [gitUrl, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, viaAgent, deployTarget, ai.selectedProvider, ai.selectedModel, ai.customApiKey, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
+  }, [gitUrl, requestUrl, analysis, draftGitUrl, missingPlugins, pluginStatus, target, snapshotDraft, restoreDraft, urlProblem, repoToken, repoNotAccessible, effectiveReadMode, readConnectionArn, viaAgent, deployTarget, ai.selectedProvider, ai.selectedModel, ai.customApiKey, generate, setError, resetDraft, onPartial, accept, cancelledRef]);
 
   /**
    * Refine the draft: the instruction plus the current draft as
@@ -370,12 +394,29 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const { selectedProvider, selectedModel, customApiKey } = ai;
   const refine = useCallback(async (instruction: string, current: BuilderProps) => {
     if (!instruction.trim() || !selectedProvider || !selectedModel) return;
+    // The draft before it: put back when the refinement produces nothing, and what Undo refinement restores.
+    const before = snapshotDraft();
+    let produced = false;
+    setKeptPrevious(false);
     await generate<GeneratedDraftResult>({
       stream: (signal) => refineStream({ selectedProvider, selectedModel, customApiKey }, instruction.trim(), current, signal),
       cancelledRef,
-      onDone: (data) => accept(data, 'refine'),
+      onDone: (data) => { produced = true; accept(data, 'refine'); setBeforeRefine(before); },
+      onSettled: () => {
+        if (produced || !before) return;
+        restoreDraft(before);
+        setKeptPrevious(true);
+      },
     });
-  }, [selectedProvider, selectedModel, customApiKey, generate, cancelledRef, accept]);
+  }, [selectedProvider, selectedModel, customApiKey, generate, cancelledRef, accept, snapshotDraft, restoreDraft]);
+
+  /** Put back the draft as it was before the last refinement. */
+  const undoRefine = useCallback(() => {
+    if (!beforeRefine) return;
+    restoreDraft(beforeRefine);
+    setBeforeRefine(null);
+    setKeptPrevious(false);
+  }, [beforeRefine, restoreDraft]);
 
   /**
    * Create the placeholder plugins the user confirmed — only those names, and
@@ -451,5 +492,8 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
     target, updateTarget,
     generate: runGenerate,
     refine,
+    keptPrevious,
+    canUndoRefine: beforeRefine !== null,
+    undoRefine,
   };
 }

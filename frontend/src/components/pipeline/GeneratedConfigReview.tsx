@@ -318,6 +318,10 @@ interface GeneratedConfigReviewProps {
   tabProblems?: readonly string[];
   /** The last run ended with neither a result nor an error: say so and offer a new run (a FAILED run's error, shown by the tab, offers it instead). */
   incomplete: boolean;
+  /** The last run produced no draft, and the one before it was put back. */
+  keptPrevious?: boolean;
+  /** Put back the draft as it was before the last refinement (absent when there is nothing to undo). */
+  onUndoRefine?: () => void;
   onRegenerate: () => void;
   /** Move the draft into the Upload tab's JSON editor. */
   onEditJson: () => void;
@@ -363,7 +367,7 @@ export function GeneratedConfigReview({
   generatedProps, draft, previewJson, generating, disabled,
   projectOverride, setProjectOverride, organization,
   onPluginChange, onRemoveStep, onRemoveStage, removal, onUndoRemoval, sourceConnection, sourceFields,
-  check, generatorWarnings = [], tabProblems = [], incomplete, onRegenerate, onEditJson, onRefine,
+  check, generatorWarnings = [], tabProblems = [], incomplete, keptPrevious = false, onUndoRefine, onRegenerate, onEditJson, onRefine,
   children, regenerateHint,
 }: GeneratedConfigReviewProps) {
   const uid = useId();
@@ -379,9 +383,19 @@ export function GeneratedConfigReview({
     <>
       {incomplete && !generating && (
         <div role="alert" className="rounded-xl bg-warning-bg border border-warning-border p-3 flex items-center justify-between gap-3">
-          <p className="text-sm text-warning-strong">Generation didn&apos;t finish, so nothing was kept from it.</p>
+          <p className="text-sm text-warning-strong">
+            {keptPrevious
+              ? "Generation didn't finish, so nothing was kept from it — we kept the draft you had."
+              : "Generation didn't finish, so nothing was kept from it."}
+          </p>
           <Button variant="secondary" onClick={onRegenerate} disabled={disabled}>Regenerate</Button>
         </div>
+      )}
+
+      {keptPrevious && !incomplete && !generating && generatedProps && (
+        <p role="status" className="rounded-xl bg-info-bg border border-info-border p-3 text-sm text-info-strong">
+          The last run didn&apos;t produce a new draft, so we kept the draft you had.
+        </p>
       )}
 
       {generatedProps && (
@@ -446,6 +460,11 @@ export function GeneratedConfigReview({
       )}
 
       {generatedProps && !generating && <RefineBox onRefine={onRefine} disabled={locked} />}
+      {generatedProps && !generating && onUndoRefine && (
+        <div className="flex justify-end">
+          <Button variant="secondary" size="sm" onClick={onUndoRefine} disabled={locked}>Undo refinement</Button>
+        </div>
+      )}
 
       {shownJson && (
         <div>
