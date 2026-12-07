@@ -184,8 +184,9 @@ export default function PipelinesPage() {
    * review's Check then says "already exists — Open it / Use a different
    * project name". Nothing here overwrites an existing pipeline.
    */
-  const handleCreatePipeline = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]) => {
+  const handleCreatePipeline = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]): Promise<boolean> => {
     setCreateSuccess(null);
+    let created = false;
     await createForm.run(
       async () => api.createPipeline({
         project: props.project,
@@ -200,6 +201,7 @@ export default function PipelinesPage() {
       {
         onSuccess: (result) => {
           if (!result?.success) return;
+          created = true;
           setCreateSuccess('Pipeline created successfully!');
           afterWrite();
           toast.success('Pipeline created');
@@ -213,6 +215,7 @@ export default function PipelinesPage() {
         },
       },
     );
+    return created;
   };
 
   // ── Bulk Operations ──

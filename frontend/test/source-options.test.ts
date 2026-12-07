@@ -113,14 +113,14 @@ describe('SOURCE_OPTIONS_UNAVAILABLE_COPY', () => {
 
 describe('deploySummary', () => {
   it('main line: the connector name, the region and the connection; secondary: "<account> · <home region>"', () => {
-    expect(deploySummary({ runnerLabel: 'Prod — US East', region: 'us-east-1', secondary: '123456789012 · us-east-1', source: { accountId: ACCOUNT, via: { kind: 'connection', name: 'acme-github', providerType: 'GitHub' } } }))
+    expect(deploySummary({ runnerLabel: 'Prod — US East', region: 'us-east-1', secondary: '123456789012 · us-east-1', source: { accountId: ACCOUNT, via: { kind: 'connection', name: 'acme-github', providerType: 'GitHub' }, mismatch: null } }))
       .toEqual({ main: 'Deploys to us-east-1 through Prod — US East, reading GitHub through connection acme-github.', secondary: '123456789012 · us-east-1' });
   });
 
   it('says when the source reads with the stored GitHub token, or through a pasted connection', () => {
-    expect(deploySummary({ runnerLabel: 'r', region: 'us-east-1', secondary: null, source: { accountId: ACCOUNT, via: { kind: 'github-token' } } }).main)
+    expect(deploySummary({ runnerLabel: 'r', region: 'us-east-1', secondary: null, source: { accountId: ACCOUNT, via: { kind: 'github-token' }, mismatch: null } }).main)
       .toBe('Deploys to us-east-1 through r, reading GitHub with the stored GitHub token.');
-    expect(deploySummary({ runnerLabel: 'r', region: 'us-east-1', secondary: null, source: { accountId: null, via: { kind: 'pasted' } } }).main)
+    expect(deploySummary({ runnerLabel: 'r', region: 'us-east-1', secondary: null, source: { accountId: null, via: { kind: 'pasted' }, mismatch: null } }).main)
       .toBe('Deploys to us-east-1 through r, reading the repository through the pasted connection.');
   });
 

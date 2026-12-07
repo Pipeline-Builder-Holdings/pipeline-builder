@@ -10,23 +10,10 @@
  * screenshot set has the Linux render of the same page).
  */
 
-import { test, expect, type Locator } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { fitsWidth } from './support/layout';
 import { signedInPage } from './support/backend';
 import { PIPELINE, PIPELINE_ID, stubDeployablePipeline, TARGETS } from './support/fixtures/deploys';
-
-/** The element's box is inside the viewport and its own content is not clipped. */
-async function fitsWidth(el: Locator, width: number): Promise<void> {
-  const box = await el.boundingBox();
-  expect(box, 'element is laid out').not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-  const clipped = await el.evaluate((node) => {
-    const all = [node, ...node.querySelectorAll('*')] as HTMLElement[];
-    return all.filter((n) => n.scrollWidth > n.clientWidth + 1 && getComputedStyle(n).overflowX !== 'auto' && getComputedStyle(n).overflowX !== 'scroll')
-      .map((n) => `${n.tagName.toLowerCase()}: ${n.textContent?.trim().slice(0, 40)}`);
-  });
-  expect(clipped).toEqual([]);
-}
 
 // Real names have no break opportunity: a runner label, the organization that
 // shares it, a pipeline name and an allowlist of comma-joined prefixes.

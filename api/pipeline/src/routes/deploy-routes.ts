@@ -6,8 +6,8 @@
  *
  * - GET  /pipelines/deploy-targets?project=…[&pipelineName=…]   pipelines:write — the same for a pipeline NOT CREATED YET (the create form's "Deploy with"), by the name it will get.
  * - GET  /pipelines/:pipelineId/deploy-targets                 pipelines:write — every eligible runner, deployable or not (with its reason), the one used when none is named, and the caller's last-used one.
- * - GET  /pipelines/source-options?gitUrl=…[&runnerId=…&region=…]   pipelines:write — the Source connection picker for a pipeline NOT CREATED YET: the connections (and GitHub token secret) a runner's account offers the repository, or why it can't list (SourceOptionsDto).
- * - GET  /pipelines/:pipelineId/source-options?gitUrl=…[&runnerId=…&region=…]   pipelines:write — the same for an existing pipeline (default: the runner and region it last deployed with).
+ * - GET  /pipelines/source-options?gitUrl=…[&runnerId=…&region=…&fresh=true]   pipelines:write — the Source connection picker for a pipeline NOT CREATED YET: the connections (and GitHub token secret) a runner's account offers the repository, or why it can't list (SourceOptionsDto).
+ * - GET  /pipelines/:pipelineId/source-options?gitUrl=…[&runnerId=…&region=…&fresh=true]   pipelines:write — the same for an existing pipeline (default: a runner in its source connection's account and region, else the runner and region it last deployed with). fresh=true skips the cached listing.
  * - POST /pipelines/:pipelineId/deploys                        pipelines:write + MFA-grade + step-up — queue the deploy (202 QueuedDeployDto); DEPLOY_REQUESTS_PER_HOUR per org (fail closed).
  * - GET  /pipelines/:pipelineId/deploys/latest                 pipelines:read — the pipeline's most recent deploy (404 when it has none).
  * - GET  /pipelines/:pipelineId/deploys/:requestId             pipelines:read — one deploy's progress (DeployRequestDto).
@@ -53,6 +53,8 @@ const SourceOptionsQuery = z.object({
   gitUrl: z.string().trim().min(1, 'gitUrl is required').max(2048),
   runnerId: z.string().regex(UUID, 'runnerId must be a runner id').optional(),
   region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region name').optional(),
+  /** `true`: skip the cached listing (a connection's handshake just finished); the read counts against the listing's rate limit. */
+  fresh: z.enum(['true', 'false'], { message: 'fresh must be true or false' }).transform((v) => v === 'true').optional(),
 });
 
 const StartSchema = z.object({
@@ -75,6 +77,9 @@ async function ownPipeline(req: Request, orgId: string) {
 }
 
 type PipelineRow = NonNullable<Awaited<ReturnType<typeof ownPipeline>>>;
+
+/** The pipeline's `synth.source` (the deploy pre-check and the runner choice read it). */
+const sourceOf = (row: PipelineRow): unknown => ((row.props ?? {}) as { synth?: { source?: unknown } }).synth?.source;
 
 /** The names a deploy records (pipeline-core's single naming source), or null when they can't be derived. */
 function namesOf(row: PipelineRow): { pipelineName: string; stackName: string } | null {
@@ -130,7 +135,7 @@ export function createDeployRoutes(): Router {
     if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
     try {
       const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
-        orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), userId, pipelineId: row.id, ...q.data,
+        orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), userId, pipelineId: row.id, source: sourceOf(row), ...q.data,
       });
       res.setHeader('Cache-Control', 'no-store');
       return sendSuccess(res, 200, dto);
@@ -147,7 +152,7 @@ export function createDeployRoutes(): Router {
     if (!names) return sendBadRequest(res, 'The pipeline\'s deployed names can\'t be derived (project and organization are required).', ErrorCode.VALIDATION_ERROR);
     const registered = (await pipelineRegistryService.deploymentOf(row.id)) !== null;
     const dto: DeployTargetsDto = await deployTargets(runnerDeps(), {
-      pipelineId: row.id, orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), ...names, registered,
+      pipelineId: row.id, orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), ...names, registered, source: sourceOf(row),
     }, userId, { canManageRunners: userHasPermission(req, 'org_settings:write'), organization: row.organization });
     return sendSuccess(res, 200, dto);
   }));
@@ -199,7 +204,7 @@ export function createDeployRoutes(): Router {
           ...names,
           registered,
           toolchain,
-          source: ((row.props ?? {}) as { synth?: { source?: unknown } }).synth?.source,
+          source: sourceOf(row),
         }, body.data, userId);
         const { runnerId, ...dto } = queued;
         ctx.log('COMPLETED', 'Deploy queued', { pipelineId: row.id, requestId: dto.requestId, reused: dto.reused });

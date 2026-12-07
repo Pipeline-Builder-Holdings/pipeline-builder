@@ -86,7 +86,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     const keySource = aiKeySource(ai);
     const quotaBlocked = aiQuotaBlocked(quota?.summary, keySource);
 
-    const { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, projectError } = useGeneratedProps({
+    const { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, draftContent, projectError } = useGeneratedProps({
       generatedProps, setGeneratedProps, setPreviewJson, projectOverride, organization,
       // Only a codestar draft takes a connection (this tab offers no source switch).
       sourceOverrides: draftSource(generatedProps)?.type === 'codestar' ? { source: { type: 'codestar', connectionArn } } : {},
@@ -124,7 +124,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
       },
       getDescription: () => generatedDescription,
       getKeywords: () => generatedKeywords,
-      markAccepted: () => draftOutcome.accepted(withOverrides()),
+      markAccepted: () => draftOutcome.accepted(draftContent()),
     }));
 
     // Set on unmount (e.g. the create modal closes mid-generation) so the async

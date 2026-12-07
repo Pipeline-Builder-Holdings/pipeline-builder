@@ -171,6 +171,34 @@ describe('GET /pipelines/source-options (new pipeline)', () => {
     expect(deps.fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('fresh=true skips the cached listing (a finished handshake shows at once) and caches the new one', async () => {
+    add();
+    deps.fetchMock.mockResolvedValueOnce(reply(200, listing([conn('1', { status: 'PENDING' })])));
+    expect((await listNew({ gitUrl: GIT })).body.data.connections[0].status).toBe('PENDING');
+    deps.fetchMock.mockResolvedValue(reply(200, listing([conn('1')])));
+    expect((await listNew({ gitUrl: GIT })).body.data.connections[0].status).toBe('PENDING');
+    expect(deps.fetchMock).toHaveBeenCalledTimes(1);
+    expect((await listNew({ gitUrl: GIT, fresh: 'true' })).body.data.connections[0].status).toBe('AVAILABLE');
+    expect(deps.fetchMock).toHaveBeenCalledTimes(2);
+    expect((await listNew({ gitUrl: GIT })).body.data.connections[0].status).toBe('AVAILABLE');
+    expect((await listNew({ gitUrl: GIT, fresh: 'false' })).body.data.connections[0].status).toBe('AVAILABLE');
+    expect(deps.fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('fresh=true counts against SOURCE_OPTIONS_REQUESTS_PER_MINUTE like any uncached read', async () => {
+    process.env.SOURCE_OPTIONS_REQUESTS_PER_MINUTE = '1';
+    add();
+    deps.fetchMock.mockResolvedValue(reply(200, listing([conn('1')])));
+    expect((await listNew({ gitUrl: GIT })).body.data.available).toBe(true);
+    expect((await listNew({ gitUrl: GIT, fresh: 'true' })).body.data).toEqual({ available: false, reason: 'rate_limited' });
+    expect(deps.fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('fresh must be true or false (400)', async () => {
+    add();
+    expect((await listNew({ gitUrl: GIT, fresh: 'yes' })).statusCode).toBe(400);
+  });
+
   it('above SOURCE_OPTIONS_REQUESTS_PER_MINUTE per org: rate_limited (a cached listing is not counted)', async () => {
     process.env.SOURCE_OPTIONS_REQUESTS_PER_MINUTE = '1';
     add();
@@ -244,6 +272,28 @@ describe('GET /pipelines/:pipelineId/source-options (existing pipeline)', () => 
     deps.fetchMock.mockResolvedValue(reply(200, listing([], { region: 'eu-west-2' })));
     const r = await get('/:pipelineId/source-options', { params: { pipelineId: PIPE }, query: { gitUrl: GIT } });
     expect(r.body.data).toMatchObject({ available: true, runnerId: used.id, region: 'eu-west-2' });
+  });
+
+  it('a pipeline reading its source through a connection: listed through the runner in the connection\'s account and region', async () => {
+    const SOURCE_ARN = `arn:aws:codeconnections:eu-west-2:${ACCOUNT}:connection/abc-123`;
+    mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG, props: { synth: { source: { type: 'codestar', options: { repo: 'acme/app', branch: 'main', connectionArn: SOURCE_ARN } } } } });
+    add({ awsAccountId: '999999999999', regions: ['eu-west-2'] });
+    const inConn = add({ awsAccountId: ACCOUNT, awsHomeRegion: 'us-east-1', regions: ['us-east-1', 'eu-west-2'] });
+    deps.fetchMock.mockResolvedValue(reply(200, listing([], { region: 'eu-west-2' })));
+    const r = await get('/:pipelineId/source-options', { params: { pipelineId: PIPE }, query: { gitUrl: GIT } });
+    expect(r.body.data).toMatchObject({ available: true, runnerId: inConn.id, region: 'eu-west-2' });
+  });
+
+  it('fresh=true works for an existing pipeline too', async () => {
+    mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG, props: {} });
+    add();
+    deps.fetchMock.mockResolvedValue(reply(200, listing([])));
+    const list = (query: Record<string, string>) => get('/:pipelineId/source-options', { params: { pipelineId: PIPE }, query });
+    await list({ gitUrl: GIT });
+    await list({ gitUrl: GIT });
+    expect(deps.fetchMock).toHaveBeenCalledTimes(1);
+    await list({ gitUrl: GIT, fresh: 'true' });
+    expect(deps.fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('404 for a pipeline that is not the caller\'s', async () => {

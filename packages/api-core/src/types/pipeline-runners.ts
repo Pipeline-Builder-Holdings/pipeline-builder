@@ -1644,17 +1644,20 @@ export type DeployTargetReason = (typeof DEPLOY_TARGET_REASONS)[number];
 
 /**
  * How a connector was chosen when the caller named none, in precedence order:
- * the pipeline's last deploy runner, the org's default connector (an explicit
+ * the pipeline's last deploy runner when it is in the account and region of
+ * the pipeline's source connection (or the source is no connection); a runner
+ * in that connection's account and region (`source_connection`); the
+ * pipeline's last deploy runner; the org's default connector (an explicit
  * one, or the only eligible connector), the only usable connector, the
  * caller's last-used one. (`explicit`: the caller named it.)
  */
-export const RUNNER_PICK_SOURCES = ['explicit', 'pipeline_last_deploy', 'org_default', 'only_usable', 'last_used'] as const;
+export const RUNNER_PICK_SOURCES = ['explicit', 'pipeline_last_deploy', 'source_connection', 'org_default', 'only_usable', 'last_used'] as const;
 export type RunnerPickSource = (typeof RUNNER_PICK_SOURCES)[number];
 
 /** The connector (and region) used when the caller names none, and why. */
 export interface RunnerPickDto {
   runnerId: string;
-  /** Its preselected region: the pipeline's last deploy region, the default's home region (when allowed), else its only region; null = choose. */
+  /** Its preselected region: the source connection's region, else the pipeline's last deploy region, the default's home region (when allowed), else its only region; null = choose. */
   region: string | null;
   via: RunnerPickSource;
 }
@@ -2005,9 +2008,11 @@ export interface DeployTargetsBaseDto {
   /** Every eligible runner, deployable or not. */
   runners: DeployTargetRunnerDto[];
   /**
-   * The runner (and region) a deploy that names none uses — the pipeline's
-   * last deploy runner, the org default, the only deployable runner, or the
-   * caller's last-used one, first that can deploy it ({@link RUNNER_PICK_SOURCES});
+   * The runner (and region) a deploy that names none uses — for a pipeline
+   * whose source is a CodeConnections connection, a runner in the connection's
+   * account and region (its last deploy runner when that one is); then the
+   * pipeline's last deploy runner, the org default, the only deployable runner,
+   * or the caller's last-used one, first that can deploy it ({@link RUNNER_PICK_SOURCES});
    * null: several can and none is the obvious one (choose).
    */
   preferred: RunnerPickDto | null;

@@ -47,6 +47,11 @@ interface ModalProps {
   dirty?: boolean;
   /** Body text for the discard prompt. Defaults to a generic warning. */
   discardMessage?: string;
+  /**
+   * A request is in flight (a create): Escape, the backdrop and the X do
+   * nothing (the X shows disabled), so the result isn't lost from under it.
+   */
+  busy?: boolean;
 }
 
 /**
@@ -85,6 +90,7 @@ export function Modal({
   children, footer, subHeader, preFooter, scrollRef,
   dirty = false,
   discardMessage,
+  busy = false,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   // Stable id so the dialog can reference its visible title via
@@ -106,9 +112,10 @@ export function Modal({
   // instead of closing.
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const requestClose = useCallback(() => {
+    if (busy) return;
     if (dirty) setConfirmingDiscard(true);
     else onClose();
-  }, [dirty, onClose]);
+  }, [busy, dirty, onClose]);
 
   // On a phone (below `sm`) every dialog is a full-height sheet: header pinned
   // at the top, footer at the bottom, and only the body scrolls. A centred box
@@ -173,7 +180,7 @@ export function Modal({
             {titleIcon}
             <h2 id={titleId} className="h2 text-lg truncate">{title}</h2>
           </div>
-          <button type="button" onClick={requestClose} aria-label="Close dialog" className={`text-fg-subtle hover:text-fg transition-colors ml-3 shrink-0 max-sm:-mr-2.5 ${TAP_TARGET}`}>
+          <button type="button" onClick={requestClose} disabled={busy} aria-label="Close dialog" className={`disabled:opacity-50 disabled:cursor-not-allowed text-fg-subtle hover:text-fg transition-colors ml-3 shrink-0 max-sm:-mr-2.5 ${TAP_TARGET}`}>
             <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>

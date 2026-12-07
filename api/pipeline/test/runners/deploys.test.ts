@@ -797,6 +797,23 @@ describe('undeploy on purge', () => {
   });
 });
 
+describe('a pipeline reading its source through a connection', () => {
+  const codestar = { type: 'codestar', options: { repo: 'acme/shop', branch: 'main', connectionArn: 'arn:aws:codestar-connections:eu-west-1:111111111111:connection/abc-123' } };
+
+  it('deploys through the runner in the connection\'s account, in its region, ahead of the last deploy and the default', async () => {
+    const other = deployable({ label: 'other', awsAccountId: '222222222222', regions: ['eu-west-1'] });
+    const inConn = deployable({ label: 'in-conn', awsAccountId: '111111111111', regions: ['us-east-1', 'eu-west-1'], awsHomeRegion: 'us-east-1' });
+    const deps = withRunners(other, inConn);
+    await startDeploy(deps, facts(), { runnerId: other.id, region: 'eu-west-1' }, 'user-1');
+    for (const r of deps.store.requests.values()) deps.store.requests.set(r.id, { ...r, status: 'failed' });
+    await deps.store.setRunnerDefault(ORG, other.id, 'admin');
+    expect((await deployTargets(deps, facts({ source: codestar }), 'user-1', VIEWER)).preferred).toEqual({ runnerId: inConn.id, region: 'eu-west-1', via: 'source_connection' });
+    deps.fetchMock.mockResolvedValueOnce(reply(200, { outcome: 'source_ok' }) as never);
+    const queued = await startDeploy(deps, facts({ source: codestar }), {}, 'user-1');
+    expect(queued).toMatchObject({ runnerLabel: 'in-conn', region: 'eu-west-1' });
+  });
+});
+
 describe('startDeploy: the source pre-check', () => {
   const ARN = 'arn:aws:codeconnections:us-east-1:123456789012:connection/0a1b2c3d-1111-2222-3333-444455556666';
   const codestar = { type: 'codestar', options: { repo: 'acme/shop', branch: 'main', connectionArn: ARN } };

@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { formatError } from '@/lib/constants';
 import { continueAfterStepUp } from '@/lib/api/errors';
 import { invalidate, type InvalidateTarget } from '@/lib/api-cache';
-import { useToast } from '@/components/ui/Toast';
+import { useOptionalToast } from '@/hooks/useOptionalToast';
 import { useUnmountedRef } from './useUnmountedRef';
 
 /**
@@ -112,14 +112,6 @@ interface Flight<TResult> {
   scope: unknown;
 }
 
-/** The toast API, when a provider (or a test's mock) supplies one. */
-function useToastIfAvailable(): ReturnType<typeof useToast> | null {
-  try {
-    return useToast();
-  } catch {
-    return null;
-  }
-}
 
 function applyInvalidations(targets: ReadonlyArray<InvalidateTarget> | undefined): void {
   for (const t of targets ?? []) {
@@ -135,7 +127,7 @@ export function useMutation<TResult, TArgs extends unknown[] = []>(
   const scopeRef = useRef<unknown>(options.scopeKey);
   scopeRef.current = options.scopeKey;
   const unmountedRef = useUnmountedRef();
-  const toastApi = useToastIfAvailable();
+  const toastApi = useOptionalToast();
   const toastRef = useRef(toastApi);
   toastRef.current = toastApi;
 

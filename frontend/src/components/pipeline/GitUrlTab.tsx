@@ -14,7 +14,7 @@ import { AIQuotaHint } from '@/components/ui/AIQuotaHint';
 import { useAIQuota } from '@/hooks/useAIQuota';
 import { aiKeySource, aiQuotaBlocked } from '@/lib/ai-quota';
 import { draftNameOf, GeneratedConfigReview, GenerationProgress, stageProgress, useGeneratedProps } from '@/components/pipeline/GeneratedConfigReview';
-import { useReportDraftName, type DeployWithChoice, type PipelineDraftName } from '@/components/pipeline/DeployWithField';
+import { useReportDraftName, type PipelineDraftName } from '@/components/pipeline/DeployWithField';
 import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPicker';
 import type { SourcePick } from '@/lib/pipeline-source-draft';
 import type { SourceSummary } from '@/lib/source-options';
@@ -76,7 +76,7 @@ interface GitUrlTabProps {
   /** The analyzed repository's Git provider (null before an analysis). */
   onGitProviderChange?: (provider: string | null) => void;
   /** The create form's "Deploy with" runner and region — whose account the Source connection lists. */
-  deployTarget?: DeployWithChoice | null;
+  deployTarget?: { runnerId: string; region: string } | null;
   /** The runner's account and how the source reads (the create form's deploy summary); null without a draft. */
   onSourceSummaryChange?: (summary: SourceSummary | null) => void;
 }
@@ -147,7 +147,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
       setReadsWithToken(false);
       updateTarget({ connectionArn: '' });
     }, [draftRepoKey, updateTarget]);
-    const { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, projectError } = useGeneratedProps({
+    const { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, draftContent, projectError } = useGeneratedProps({
       generatedProps, setGeneratedProps, setPreviewJson, projectOverride, organization,
       sourceOverrides: { source: sourcePick, branch: target.branch, runOnPush: target.runOnPush },
     });
@@ -181,7 +181,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     // after that (plugin swaps, overrides) are what `edited_accepted` compares.
     const draftOutcome = useAiDraftOutcome();
     const generationSettled = useEffectEvent(() => {
-      const offered = withOverrides();
+      const offered = draftContent();
       if (offered) draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', offered, draftId);
     });
     useEffect(() => {
@@ -196,7 +196,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
       },
       getDescription: () => generatedDescription,
       getKeywords: () => generatedKeywords,
-      markAccepted: () => draftOutcome.accepted(withOverrides()),
+      markAccepted: () => draftOutcome.accepted(draftContent()),
       getPropsForCreate: async (): Promise<BuilderProps | null> => {
         const props = withOverrides();
         if (!props) {

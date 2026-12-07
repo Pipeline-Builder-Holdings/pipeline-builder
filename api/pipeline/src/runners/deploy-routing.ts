@@ -57,7 +57,7 @@ export interface DeployPipelineFacts {
   registered: boolean;
   /** The pipeline's pinned (or default) managed toolchain release. */
   toolchain: { releaseVersion: string; imageDigest: string | null; deployJobProtocol: number | null };
-  /** The pipeline's `synth.source`, for the pre-check (source-options.ts `checkDeploySource`). */
+  /** The pipeline's `synth.source`, for the pre-check (source-options.ts `checkDeploySource`) and the runner choice (a connection's account and region come first). */
   source?: unknown;
 }
 
@@ -104,7 +104,7 @@ function ownPrefixFix(runner: RunnerRow, pipelineName: string, viewer: DeployTar
 
 /** The eligible runners for `pipelineName`, each judged, with the caller's last-used one (names of other orgs from the hierarchy client). */
 async function judgeTargets(
-  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string; pipelineId?: string }, userId: string, viewer: DeployTargetsViewer,
+  deps: RunnerDeps, facts: { orgId: string; parentOrgId?: string; pipelineName: string; pipelineId?: string; source?: unknown }, userId: string, viewer: DeployTargetsViewer,
 ): Promise<DeployTargetsBaseDto> {
   const base = { setupCommand: DEPLOY_SETUP_COMMAND };
   const avail = await deps.runnersAvailable();
@@ -112,7 +112,7 @@ async function judgeTargets(
     return { ...base, available: false, unavailableReason: avail.reason ?? null, runners: [], preferred: null, defaultSkipped: null };
   }
   const eligible = await eligibleRunners(deps, facts.orgId, facts.parentOrgId);
-  const choiceCtx = await loadChoiceContext(deps, { orgId: facts.orgId, userId, pipelineId: facts.pipelineId }, eligible);
+  const choiceCtx = await loadChoiceContext(deps, { orgId: facts.orgId, userId, pipelineId: facts.pipelineId, source: facts.source }, eligible);
   const foreign = [...new Set(eligible.filter((e) => e.depth > 0).map((e) => e.runner.orgId))];
   const names = foreign.length > 0 ? await deps.hierarchy.names(foreign) : {};
   const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName) }));
@@ -215,7 +215,7 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
     chosen = hit.entry.runner;
   } else {
     const deployable = judged.filter((j) => j.reason === null).map((j) => j.entry.runner);
-    const { pick } = chooseByPrecedence(judged, await loadChoiceContext(deps, { orgId: facts.orgId, userId, pipelineId: facts.pipelineId }, eligible));
+    const { pick } = chooseByPrecedence(judged, await loadChoiceContext(deps, { orgId: facts.orgId, userId, pipelineId: facts.pipelineId, source: facts.source }, eligible));
     if (pick) {
       chosen = pick.entry.runner;
       regionHint = pick.region;

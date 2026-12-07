@@ -4,8 +4,9 @@
 /**
  * DeployWithField on its own (the create review's "Deploy with"):
  *  - a session below assurance 2 cannot deploy (the deploys route requires
- *    MFA + step-up): it says so, links to setting MFA up, reads no targets,
- *    and reports no choice — so Create and deploy stays disabled;
+ *    MFA + step-up): it says so, links to setting MFA up, and reports no
+ *    choice — so Create and deploy stays disabled — but still shows the
+ *    runners, whose pick reads the repository and lists its connections;
  *  - no deployable runner: the same NoDeployableRunner the deploy panel shows,
  *    setup command included.
  * Its runner choice with the modal is pinned in create-and-deploy.test.tsx.
@@ -13,7 +14,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DEPLOY_SETUP_COMMAND } from '@pipeline-builder/api-core/pipeline-runners';
 import { SECURITY_HREF } from '../src/lib/security-links';
 
@@ -51,16 +52,20 @@ beforeEach(() => {
 });
 
 describe('DeployWithField', () => {
-  it('below assurance 2: "Deploying needs MFA — set it up", no targets read, no choice reported', async () => {
+  it('below assurance 2: "Deploying needs MFA — set it up", no deploy choice — but the runner is still chosen, for reading the source', async () => {
     aal = 1;
-    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner({ regions: ['us-east-1', 'eu-west-1'] })], { preferred: { runnerId: 'r1', region: 'us-east-1', via: 'only_usable' } }));
     const onChange = jest.fn<AnyFn>();
-    render(<DeployWithField draft={{ project: 'web' }} onChange={onChange} />);
+    const onRunnerChange = jest.fn<AnyFn>();
+    const reasons = jest.fn<AnyFn>();
+    render(<DeployWithField draft={{ project: 'web' }} onChange={onChange} onRunnerChange={onRunnerChange} onBlockedReason={reasons} />);
     expect(await screen.findByText(/Deploying needs MFA/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /set it up/i })).toHaveAttribute('href', SECURITY_HREF);
-    await new Promise((r) => setTimeout(r, 500));
-    expect(api.getNewPipelineDeployTargets).not.toHaveBeenCalled();
+    await waitFor(() => expect(onRunnerChange).toHaveBeenLastCalledWith({ runnerId: 'r1', region: 'us-east-1' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Region' }), { target: { value: 'eu-west-1' } });
+    await waitFor(() => expect(onRunnerChange).toHaveBeenLastCalledWith({ runnerId: 'r1', region: 'eu-west-1' }));
     expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ runnerId: expect.anything() }));
+    expect(reasons).toHaveBeenLastCalledWith('Deploying needs MFA');
   });
 
   it('an MFA session chooses the runner as before', async () => {

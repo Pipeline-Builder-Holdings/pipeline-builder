@@ -101,7 +101,8 @@ export type ConnectionReadRoute =
 export async function connectionReadRoute(deps: RunnerDeps, q: RunnerChoiceQuery & { connectionArn: string }): Promise<ConnectionReadRoute> {
   const parts = connectionArnParts(q.connectionArn);
   if (!parts) return { available: false, reason: 'connection_unusable' };
-  const chosen = await accountReadRunner(deps, q);
+  // A runner in the connection's account and region comes first in the choice (runner-choice.ts).
+  const chosen = await accountReadRunner(deps, { ...q, source: { type: 'codestar', options: { connectionArn: q.connectionArn } } });
   if ('available' in chosen) return chosen;
   const { runner } = chosen.entry;
   // The connection is regional: it is read where it lives, which the runner must allow.

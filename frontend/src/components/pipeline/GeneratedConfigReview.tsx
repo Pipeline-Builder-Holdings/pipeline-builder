@@ -136,10 +136,17 @@ export function useGeneratedProps({
     }, JSON.parse(overridesKey) as SourceOverrides)
     : null), [generatedProps, projectOverride, organization, overridesKey]);
 
+  // The draft as the AI usage report judges it (offered vs created): the
+  // generated content and the user's edits to it — not the source connection or
+  // the session's organization, which every create fills in.
+  const draftContent = useCallback((): BuilderProps | null => (generatedProps
+    ? { ...generatedProps, project: projectOverride.trim() || generatedProps.project }
+    : null), [generatedProps, projectOverride]);
+
   const project = projectOverride.trim() || generatedProps?.project || '';
   const projectError = generatedProps && project ? projectFieldError(project, organization) : null;
 
-  return { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, projectError };
+  return { onPluginChange, onRemoveStep, onRemoveStage, removal, undoRemoval, withOverrides, draftContent, projectError };
 }
 
 /** A generated draft's name for "Deploy with": its project (when usable) and explicit pipeline name, else null. */

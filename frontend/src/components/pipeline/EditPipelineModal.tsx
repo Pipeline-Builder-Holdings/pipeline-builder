@@ -20,7 +20,7 @@ import FormBuilderTab, { FormBuilderTabRef } from './FormBuilderTab';
 import { JsonPreviewPanel } from './JsonPreviewPanel';
 import { useBuilderWizard } from '@/hooks/useBuilderWizard';
 import CollapsibleSection from './editors/CollapsibleSection';
-import { WIZARD_STEPS } from '@/lib/wizard-validation';
+import { SOURCE_WIZARD_STEP, WIZARD_STEPS } from '@/lib/wizard-validation';
 import { formatError } from '@/lib/constants';
 import { useIsDirty } from '@/hooks/useIsDirty';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
@@ -42,6 +42,8 @@ interface EditPipelineModalProps {
   onClose: () => void;
   /** Callback invoked after a successful save so the parent can refresh its list. */
   onSaved: () => void;
+  /** Open on this section instead of the first step (`source`: where a source-connection failure is fixed). */
+  initialSection?: 'source';
 }
 
 /**
@@ -52,7 +54,7 @@ interface EditPipelineModalProps {
  * read-only System Information section and controls for access modifier,
  * active/default status.
  */
-export default function EditPipelineModal({ pipeline, canPublish, onClose, onSaved }: EditPipelineModalProps) {
+export default function EditPipelineModal({ pipeline, canPublish, onClose, onSaved, initialSection }: EditPipelineModalProps) {
   const [isActive, setIsActive] = useState(pipeline.isActive);
   const [isDefault, setIsDefault] = useState(pipeline.isDefault);
   const [visibility, setVisibility] = useState<Visibility>(pipeline.visibility);
@@ -89,7 +91,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
   }, [onClose, onSaved]);
 
   const formRef = useRef<FormBuilderTabRef>(null);
-  const { currentStep, setCurrentStep, next: handleNext, prev: handlePrevious, reset: resetWizard, scrollRef, preview } = useBuilderWizard(formRef);
+  const { currentStep, setCurrentStep, next: handleNext, prev: handlePrevious, reset: resetWizard, scrollRef, preview } = useBuilderWizard(formRef, initialSection === 'source' ? SOURCE_WIZARD_STEP : 0);
   // The builder owns the bulk of the form, so it reports its own edits; the
   // fields this modal owns are compared here. Together they gate the discard prompt.
   const [formDirty, setFormDirty] = useState(false);

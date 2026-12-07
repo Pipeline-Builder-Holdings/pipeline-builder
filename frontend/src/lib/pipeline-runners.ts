@@ -36,6 +36,14 @@ export const PIPELINE_RUNNERS_ANCHOR = 'pipeline-runners';
  *  also opens the tab and the section (registered in the settings page's `hashTabs`). */
 export const PIPELINE_RUNNERS_HREF = orgSettingsHref('pipelines', PIPELINE_RUNNERS_ANCHOR);
 
+/** The query a pipeline's page opens its editor on the source with (`?edit=source`). */
+export const EDIT_SOURCE_QUERY = { edit: 'source' } as const;
+
+/** A pipeline's page with its editor open on the source — where a `source` error is fixed. */
+export function pipelineSourceEditHref(pipelineId: string): string {
+  return `/dashboard/pipelines/${encodeURIComponent(pipelineId)}?edit=${EDIT_SOURCE_QUERY.edit}`;
+}
+
 type RunnerBadge = { label: string; color: BadgeColor };
 
 /** The badge a runner's status shows INSTEAD of its health (null = show the health). */
@@ -75,15 +83,19 @@ export function usableRunnerCount(
   return dto.own.filter(isLiveRunner).length + dto.inherited.filter(isLiveRunner).length;
 }
 
-/** Where an error's banner points the reader. */
-export type RunnerErrorLink = 'install' | 'test' | 'runners' | null;
+/**
+ * Where an error's banner points the reader: the runners panel (`install`,
+ * `test`, `runners`), or the pipeline's own source (`source` — a connection or
+ * token the pipeline names, fixed in its editor, not on any runner).
+ */
+export type RunnerErrorLink = 'install' | 'test' | 'runners' | 'source' | null;
 
 export interface RunnerErrorCopy {
   /** The headline (bold). */
   title: string;
   /** What to do about it. */
   body: string;
-  /** A link to the runners panel, or none where the fix is elsewhere (a redeploy). */
+  /** Where the fix is: the runners panel, the pipeline's source, or none (a redeploy). */
   link: RunnerErrorLink;
 }
 
@@ -373,32 +385,32 @@ const COPY = {
   SOURCE_CONNECTION_NOT_FOUND: {
     title: 'The pipeline\'s source connection does not exist in the runner\'s AWS account.',
     body: 'It may have been deleted, or created in another account. Choose a connection from the list, or create one in the AWS console and paste its ARN.',
-    link: null,
+    link: 'source',
   },
   SOURCE_CONNECTION_NOT_AVAILABLE: {
     title: 'The pipeline\'s source connection is not available.',
     body: 'Its handshake is still pending, or it is in error. Open it in the AWS console (Developer Tools → Settings → Connections), finish or fix it, then deploy again.',
-    link: null,
+    link: 'source',
   },
   SOURCE_CONNECTION_WRONG_ACCOUNT: {
     title: 'The source connection belongs to another AWS account.',
     body: 'A pipeline can only read its source through a connection in the account it deploys to. Choose one of that account\'s connections.',
-    link: null,
+    link: 'source',
   },
   SOURCE_CONNECTION_WRONG_REGION: {
     title: 'The source connection is in another region.',
     body: 'Connections are regional: choose a connection in the region the pipeline deploys to.',
-    link: null,
+    link: 'source',
   },
   SOURCE_CONNECTION_WRONG_PROVIDER: {
     title: 'The source connection is for another Git provider or server.',
     body: 'Choose a connection to the repository\'s own host (for a self-managed server, one whose host is that server).',
-    link: null,
+    link: 'source',
   },
   GITHUB_TOKEN_MISSING: {
     title: 'No GitHub token is stored for this pipeline\'s source.',
     body: 'Store one in the runner\'s account with pipeline-manager infra store-github-token (add --owner <owner> for one GitHub owner only), or choose a CodeConnections connection instead.',
-    link: null,
+    link: 'source',
   },
   INSPECT_BUILD_NOT_FOUND: {
     title: 'The pipeline runner has no record of that repository read.',

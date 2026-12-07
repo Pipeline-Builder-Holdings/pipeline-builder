@@ -40,6 +40,13 @@ describe('connectionReadRoute', () => {
     expect(await connectionReadRoute(deps, { orgId: ORG, userId: 'u', connectionArn: ARN })).toEqual({ available: false, reason: 'region_unsupported' });
   });
 
+  it('several usable runners: the one in the connection\'s account that allows its region', async () => {
+    add({ awsAccountId: '999999999999' });
+    add({ awsAccountId: '123456789012', regions: ['us-east-1'] });
+    const inConn = add({ awsAccountId: '123456789012' });
+    expect(await connectionReadRoute(deps, { orgId: ORG, userId: 'u', connectionArn: ARN })).toEqual({ available: true, runner: inConn, region: 'eu-west-2' });
+  });
+
   it('says why no runner can: none, or several to choose from', async () => {
     expect(await connectionReadRoute(deps, { orgId: ORG, userId: 'u', connectionArn: ARN })).toEqual({ available: false, reason: 'no_runner' });
     add();

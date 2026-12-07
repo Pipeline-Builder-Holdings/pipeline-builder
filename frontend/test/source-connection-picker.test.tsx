@@ -16,7 +16,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SOURCE_OPTIONS_UNAVAILABLE_REASONS } from '@pipeline-builder/api-core/pipeline-runners';
 
 const api = { getSourceOptions: jest.fn<AnyFn>(), getPipelineSourceOptions: jest.fn<AnyFn>() };
@@ -167,6 +167,17 @@ describe('SourceConnectionPicker', () => {
     expect(screen.getByTestId('pasted-arn-mismatch')).toHaveTextContent(/account 999999999999/);
   });
 
+  it('a pasted ARN in another account or region is reported with the summary (Create and deploy is blocked on it)', async () => {
+    api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
+    const onSummary = jest.fn<AnyFn>();
+    render(<Harness onSummary={onSummary} />);
+    fireEvent.change(await screen.findByRole('combobox', { name: /Source connection/ }), { target: { value: '__paste__' } });
+    fireEvent.change(screen.getByLabelText(/Connection ARN/), { target: { value: arn('x', ACCOUNT, 'eu-west-1') } });
+    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ accountId: ACCOUNT, via: { kind: 'pasted' }, mismatch: expect.stringMatching(/in eu-west-1, but the pipeline deploys to us-east-1/) }));
+    fireEvent.change(screen.getByLabelText(/Connection ARN/), { target: { value: arn('x') } });
+    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ accountId: ACCOUNT, via: { kind: 'pasted' }, mismatch: null }));
+  });
+
   it('an ARN already on the draft that is not listed opens in the paste field', async () => {
     api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
     render(<Harness initial={{ type: 'codestar', connectionArn: arn('z') }} />);
@@ -207,7 +218,48 @@ describe('SourceConnectionPicker', () => {
     api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
     const onSummary = jest.fn<AnyFn>();
     render(<Harness onSummary={onSummary} />);
-    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ accountId: ACCOUNT, via: { kind: 'connection', name: 'conn-a', providerType: 'GitHub' } }));
+    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ accountId: ACCOUNT, via: { kind: 'connection', name: 'conn-a', providerType: 'GitHub' }, mismatch: null }));
+  });
+});
+
+/**
+ * A connection whose handshake is pending is finished in the AWS console, in
+ * another tab: coming back (or Check again) re-reads the listing past the
+ * server's cache, so it becomes choosable without a reload.
+ */
+describe('SourceConnectionPicker: a pending connection, finished elsewhere', () => {
+  const pendingThenAvailable = () => {
+    api.getSourceOptions.mockImplementation(async (q: { fresh?: boolean }) => available({ connections: [conn('p', q.fresh ? 'AVAILABLE' : 'PENDING')] }));
+  };
+  const option = () => screen.getByRole('option', { name: /conn-p/ });
+
+  it('Check again re-reads it fresh, and it can be chosen', async () => {
+    pendingThenAvailable();
+    render(<Harness />);
+    expect(await screen.findByTestId('pending-connections')).toBeInTheDocument();
+    expect(option()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(option()).toBeEnabled());
+    expect(api.getSourceOptions).toHaveBeenLastCalledWith(expect.objectContaining({ fresh: true }), expect.anything());
+    expect(screen.queryByTestId('pending-connections')).not.toBeInTheDocument();
+  });
+
+  it('coming back to the tab re-reads it fresh — only while one is pending', async () => {
+    pendingThenAvailable();
+    render(<Harness />);
+    await screen.findByTestId('pending-connections');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(option()).toBeEnabled());
+    const calls = api.getSourceOptions.mock.calls.length;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(api.getSourceOptions.mock.calls.length).toBe(calls);
+  });
+
+  it('a plain read never asks past the cache', async () => {
+    api.getSourceOptions.mockResolvedValue(available({ connections: [conn('a')] }));
+    render(<Harness />);
+    await waitFor(() => expect(api.getSourceOptions).toHaveBeenCalled());
+    expect(api.getSourceOptions.mock.calls[0]![0]).not.toHaveProperty('fresh');
   });
 });
 

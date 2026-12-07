@@ -40,6 +40,10 @@ jest.mock('@/components/pipeline/DeployPipelinePanel', () => ({
   DeployPipelinePanel: ({ pipelineId, sourceProvider }: { pipelineId: string; sourceProvider?: string }) => <p>deploy-panel:{pipelineId}:{sourceProvider ?? 'none'}</p>,
 }));
 
+// The session's assurance (below MFA, "Deploy with" offers no runner): a test raises it to deploy.
+let mockAal: 1 | 2 = 1;
+jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAssurance: () => mockAal }));
+
 import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
 
 const ARN = 'arn:aws:codeconnections:us-east-1:123456789012:connection/0a1b2c3d-aaaa-bbbb-cccc-111122223333';
@@ -82,6 +86,7 @@ async function generate(events: Array<{ type: string; data?: unknown; message?: 
 beforeEach(() => {
   resetApiMock();
   clearQueryCache();
+  mockAal = 1;
   mockAuthGuard({ can: () => true });
   apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }] } });
   apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
@@ -186,6 +191,28 @@ describe('the Git URL review', () => {
     expect.assertions(1);
     renderModal();
     expect(await screen.findByText(/self-hosted.*not inspected/i)).toBeInTheDocument();
+  });
+});
+
+describe('a pasted connection the runner can\'t use (M1)', () => {
+  it('blocks Create and deploy, saying why — Create only stays open', async () => {
+    mockAal = 2;
+    apiFn('getNewPipelineDeployTargets').mockResolvedValue({ success: true, data: {
+      available: true, unavailableReason: null, preferred: { runnerId: 'r1', region: 'us-east-1', via: 'only_usable' }, defaultSkipped: null, setupCommand: 'x', pipelineName: 'acme-web-pipeline',
+      runners: [{ id: 'r1', label: 'prod', isOwn: true, ownerOrgName: null, regions: ['us-east-1'], deployable: true, reason: null, enableDeploy: null, isDefault: false }],
+    } });
+    apiFn('getSourceOptions').mockResolvedValue({ success: true, data: {
+      available: true, runnerId: 'r1', region: 'us-east-1', runnerAccountId: '123456789012', truncated: false, lastUsedConnectionArn: null,
+      connections: [{ arn: ARN, name: 'acme-github', providerType: 'GitHub', status: 'AVAILABLE' }], githubToken: null, defaultSkipped: null,
+    } });
+    await generate();
+    fireEvent.change(await screen.findByRole('combobox', { name: /Source connection/ }), { target: { value: '__paste__' } });
+    fireEvent.change(screen.getByLabelText(/Connection ARN/), { target: { value: ARN.replace('us-east-1', 'eu-west-1') } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create only' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'More create options' }));
+    const item = screen.getByRole('menuitem', { name: 'Create and deploy' });
+    await waitFor(() => expect(item).toHaveAccessibleDescription(/This connection is in eu-west-1, but the pipeline deploys to us-east-1/));
+    expect(item).toHaveAttribute('aria-disabled', 'true');
   });
 });
 
@@ -413,6 +440,45 @@ describe('after the create', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     view.rerender(<CreatePipelineModal {...base} createSuccess="Pipeline created" createdPipelineId="p-new" />);
     expect(await screen.findByText('deploy-panel:p-new:github')).toBeInTheDocument();
+  });
+});
+
+describe('what became of the draft (the AI usage report)', () => {
+  const DRAFT_ID = 'c'.repeat(32);
+  const createFromDraft = async (onSubmit: ReturnType<typeof jest.fn<AnyFn>>) => {
+    apiFn('recordAiDraftOutcome').mockResolvedValue({ success: true });
+    apiFn('streamPipelineFromUrl').mockImplementation(() => stream([
+      { type: 'analyzed', data: ANALYZED },
+      { type: 'done', data: { props: GENERATED, draftId: DRAFT_ID } },
+    ]));
+    const base = { isOpen: true, onClose: jest.fn<AnyFn>(), onSubmit, createLoading: false, createError: null, canPublish: true } as const;
+    const view = render(<CreatePipelineModal {...base} createSuccess={null} />);
+    fireEvent.change(await screen.findByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/web' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate from URL/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
+    fireEvent.change(await screen.findByLabelText(/Source connection/), { target: { value: ARN } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create only' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    return { view, base };
+  };
+
+  it('a created draft is reported accepted — never discarded when the form gives way to the next step', async () => {
+    const onSubmit = jest.fn<AnyFn>().mockResolvedValue(true);
+    const { view, base } = await createFromDraft(onSubmit);
+    // The opener shows the next step in the same render that says it succeeded.
+    view.rerender(<CreatePipelineModal {...base} createSuccess="Pipeline created" createdPipelineId="p-new" />);
+    await screen.findByText(/deploy-panel:p-new/);
+    await act(async () => { await Promise.resolve(); });
+    expect(apiFn('recordAiDraftOutcome')).toHaveBeenCalledWith('pipeline-generate', 'accepted', DRAFT_ID);
+    expect(apiFn('recordAiDraftOutcome')).not.toHaveBeenCalledWith('pipeline-generate', 'discarded', DRAFT_ID);
+  });
+
+  it('a refused create reports nothing: the draft is still on offer', async () => {
+    const onSubmit = jest.fn<AnyFn>().mockResolvedValue(false);
+    await createFromDraft(onSubmit);
+    await act(async () => { await Promise.resolve(); });
+    expect(apiFn('recordAiDraftOutcome')).not.toHaveBeenCalled();
   });
 });
 

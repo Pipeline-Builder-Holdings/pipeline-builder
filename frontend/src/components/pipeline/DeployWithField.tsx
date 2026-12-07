@@ -15,9 +15,11 @@
  * A runner with several allowed regions adds a region choice.
  *
  * Deploying needs an MFA-grade session (the deploys route requires assurance 2
- * and a step-up): below it the field says so, links to setting MFA up, reads no
- * targets and reports no choice — Create and deploy stays disabled, Create only
- * still works.
+ * and a step-up): below it the field says so, links to setting MFA up and
+ * reports no choice — Create and deploy stays disabled, Create only still
+ * works. The runners are still shown and picked: `onRunnerChange` reports the
+ * runner and region at every assurance (they read the repository and list its
+ * connections), `onChange` only the deploy choice.
  *
  * `onBlockedReason` reports, in a few words, why there is no choice yet (the
  * create split button shows it under its disabled Create and deploy), or null
@@ -59,6 +61,12 @@ export interface DeployWithChoice {
   runnerSecondary: string | null;
 }
 
+/** What the person picked (null: left to the server's preference) — kept per create tab by the modal. */
+export interface DeployWithPick {
+  runnerId: string | null;
+  region: string | null;
+}
+
 /** How long a draft's name must hold still before its targets are read. */
 const DRAFT_SETTLE_MS = 400;
 
@@ -77,9 +85,15 @@ export function useReportDraftName(onChange: ((d: PipelineDraftName | null) => v
   }, [key]);
 }
 
-export function DeployWithField({ draft, onChange, onBlockedReason, disabled = false }: {
+export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReason, pick, onPickChange, disabled = false }: {
   draft: PipelineDraftName | null;
+  /** The person's pick when the field (re)mounts — a tab's own, kept while another tab is shown. */
+  pick?: DeployWithPick;
+  /** Each pick the person makes. */
+  onPickChange?: (pick: DeployWithPick) => void;
   onChange: (choice: DeployWithChoice | null) => void;
+  /** The runner and region picked, at any assurance (null while none) — what reads the source. */
+  onRunnerChange?: (target: { runnerId: string; region: string } | null) => void;
   onBlockedReason?: (reason: string | null) => void;
   disabled?: boolean;
 }) {
@@ -89,14 +103,23 @@ export function DeployWithField({ draft, onChange, onBlockedReason, disabled = f
   const mfaReady = aal === 2;
   const settled = useDebounce(draft ? `${draft.project}\u0000${draft.pipelineName ?? ''}` : '', DRAFT_SETTLE_MS);
   const targets = useFetch(async (signal) => {
-    if (!settled || !mfaReady) return null;
+    if (!settled || aal === null) return null;
     const [project, pipelineName] = settled.split('\u0000');
     const res = await api.getNewPipelineDeployTargets({ project: project!, ...(pipelineName ? { pipelineName } : {}) }, { signal });
     return res?.data ?? null;
-  }, [settled, mfaReady]);
+  }, [settled, aal]);
   const t = targets.data;
-  const [picked, setPicked] = useState<string | null>(null);
-  const [pickedRegion, setPickedRegion] = useState<string | null>(null);
+  const [picked, setPickedState] = useState<string | null>(pick?.runnerId ?? null);
+  const [pickedRegion, setPickedRegionState] = useState<string | null>(pick?.region ?? null);
+  const setPicked = (runnerId: string | null) => {
+    setPickedState(runnerId);
+    setPickedRegionState(null);
+    onPickChange?.({ runnerId, region: null });
+  };
+  const setPickedRegion = (region: string) => {
+    setPickedRegionState(region);
+    onPickChange?.({ runnerId: picked, region });
+  };
 
   const deployable = useMemo(() => (t?.runners ?? []).filter((r) => r.deployable), [t]);
   const { selected, region } = preselectTarget(t, picked, pickedRegion);
@@ -110,20 +133,16 @@ export function DeployWithField({ draft, onChange, onBlockedReason, disabled = f
     onChange(choiceKey && selected && region ? { runnerId: selected.id, region, label: deployTargetLabel(selected, region), runnerLabel: selected.label, runnerSecondary: connectorSecondary(selected) } : null);
   });
   useEffect(() => { reportChoice(); }, [choiceKey]);
+  // The runner itself, MFA or not.
+  const runnerKey = current && t?.available && selected && region ? `${selected.id}\u0000${region}` : '';
+  const reportRunner = useEffectEvent(() => {
+    onRunnerChange?.(runnerKey && selected && region ? { runnerId: selected.id, region } : null);
+  });
+  useEffect(() => { reportRunner(); }, [runnerKey]);
 
   let body;
   let blocked: string | null = null;
-  if (aal === 1) {
-    blocked = 'Deploying needs MFA';
-    body = (
-      <Callout variant="warning" title="Deploying needs MFA.">
-        <p>
-          Deploying runs behind a two-factor sign-in. Add a passkey or an authenticator app, then sign in again with it —{' '}
-          <Link href={SECURITY_HREF} className="action-link">set it up</Link>. Create only saves the pipeline meanwhile.
-        </p>
-      </Callout>
-    );
-  } else if (!draft) {
+  if (!draft) {
     blocked = 'The configuration needs a project first';
     body = <p className="text-xs text-fg-subtle">Once the configuration has a project, this shows which pipeline runner deploys it.</p>;
   } else if (targets.error && !t) {
@@ -154,7 +173,7 @@ export function DeployWithField({ draft, onChange, onBlockedReason, disabled = f
         ) : (
           <FormField label="Pipeline runner">
             <Select className="max-sm:text-base" value={runnerId ?? ''} disabled={disabled}
-              onChange={(e) => { setPicked(e.target.value || null); setPickedRegion(null); }}>
+              onChange={(e) => setPicked(e.target.value || null)}>
               <option value="">Choose a runner…</option>
               {t.runners.map((r) => (
                 <option key={r.id} value={r.id} disabled={!r.deployable}>
@@ -173,6 +192,23 @@ export function DeployWithField({ draft, onChange, onBlockedReason, disabled = f
           </FormField>
         )}
       </div>
+    );
+  }
+
+  if (aal === 1) {
+    // Below MFA: no deploy — the runner picker stays (it reads the source); the rest is about deploying.
+    const picker = current && t?.available && deployable.length > 0 ? body : null;
+    blocked = 'Deploying needs MFA';
+    body = (
+      <>
+        <Callout variant="warning" title="Deploying needs MFA.">
+          <p>
+            Deploying runs behind a two-factor sign-in. Add a passkey or an authenticator app, then sign in again with it —{' '}
+            <Link href={SECURITY_HREF} className="action-link">set it up</Link>. Create only saves the pipeline meanwhile.
+          </p>
+        </Callout>
+        {picker}
+      </>
     );
   }
 

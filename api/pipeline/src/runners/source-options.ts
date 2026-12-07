@@ -6,14 +6,17 @@
  * pipeline's source — both through the runner in the target account.
  *
  * Listing (`GET /pipelines[/:pipelineId]/source-options`): the runner is the
- * one named, else the runner-choice order (runner-choice.ts: the pipeline's
+ * one named, else the runner-choice order (runner-choice.ts: for a pipeline
+ * whose source is a connection, a runner in its account and region; the pipeline's
  * last deploy runner, the org default, the only usable one, the caller's last
  * deploy runner; several usable and none of those: `runner_choice_required`),
  * a default passed over reported as `defaultSkipped`. USABLE = eligible
  * (own, or an ancestor's shared with teams) and — for an ancestor's — its owner
  * shared deploys with teams: listing an account's connections is the first
  * step of deploying into it. One signed list_sources per runner + region + repository is reused for
- * SOURCE_OPTIONS_CACHE_SECONDS; a fresh one counts against the org's
+ * SOURCE_OPTIONS_CACHE_SECONDS (`fresh=true` skips it — a connection whose
+ * handshake was just finished shows AVAILABLE at once — and caches the new
+ * one); every uncached read counts against the org's
  * SOURCE_OPTIONS_REQUESTS_PER_MINUTE (fail closed). Anything that stops a
  * listing is answered `available: false` with its reason (counted in
  * {@link SOURCE_OPTIONS_UNAVAILABLE_METRIC}), so the picker falls back to
@@ -65,6 +68,10 @@ export interface SourceOptionsQuery {
   region?: string;
   /** An existing pipeline: its last deploy's runner and region are the defaults. */
   pipelineId?: string;
+  /** An existing pipeline's `synth.source`: a connection's account and region come first in the runner choice. */
+  source?: unknown;
+  /** Skip the cached listing (still cached afterwards, still rate-limited like any uncached read). */
+  fresh?: boolean;
 }
 
 type Unavailable = Extract<SourceOptionsDto, { available: false }>;
@@ -95,7 +102,7 @@ function listingBlocker(entry: EligibleRunner): RunnerChoiceUnavailable | null {
 }
 
 /** Who asks, and which runner / region they named (an existing pipeline: its last deploy's are the defaults). */
-export type RunnerChoiceQuery = Pick<SourceOptionsQuery, 'orgId' | 'parentOrgId' | 'userId' | 'runnerId' | 'pipelineId'>;
+export type RunnerChoiceQuery = Pick<SourceOptionsQuery, 'orgId' | 'parentOrgId' | 'userId' | 'runnerId' | 'pipelineId' | 'source'>;
 
 /** A listing blocker as the runner-choice order judges it (the deploy-target reason catalog). */
 function listingReason(entry: EligibleRunner): DeployTargetReason | null {
@@ -182,7 +189,7 @@ export async function listSourceOptions(deps: RunnerDeps, q: SourceOptionsQuery)
   const region = listingRegion(runner, q.region, chosen.region);
 
   const key = [q.orgId, runner.id, region, repository.host, repository.owner].map((s) => s.toLowerCase()).join(':');
-  let reply = await listings.get<RunnerSourcesReply>(key);
+  let reply = q.fresh ? null : await listings.get<RunnerSourcesReply>(key);
   if (!reply) {
     const max = tunable('SOURCE_OPTIONS_REQUESTS_PER_MINUTE');
     if (!(await deps.limiter.hit(`source-options:${q.orgId.toLowerCase()}`, max, 60_000, { failClosed: true }))) {

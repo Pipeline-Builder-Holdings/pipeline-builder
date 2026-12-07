@@ -120,11 +120,15 @@ export function PipelineRegistrationBanner({ pipelineId, registered, hasEvents, 
  * pipeline registers when it finishes (a failure keeps the saved pipeline,
  * with Retry / Change runner).
  */
-export function DeployNextStep({ pipelineId, autoStart, onDeployed, sourceProvider, className = '' }: {
+export function DeployNextStep({ pipelineId, autoStart, preselect, onDeployed, onPhase, sourceProvider, className = '' }: {
   pipelineId: string;
   /** The repository's Git provider, when the create flow analyzed it (see DeployPipelinePanel). */
   sourceProvider?: string;
   autoStart?: DeployStartChoice;
+  /** Create only: the runner and region picked on the form, selected (not started) — see DeployPipelinePanel. */
+  preselect?: DeployStartChoice;
+  /** The panel's phase, on every change (an opener closing mid-deploy says it continues). */
+  onPhase?: (phase: DeployPanelPhase) => void;
   /** Called once when the deploy followed here finishes deployed (e.g. the dashboard refreshes). */
   onDeployed?: () => void;
   className?: string;
@@ -132,7 +136,8 @@ export function DeployNextStep({ pipelineId, autoStart, onDeployed, sourceProvid
   // Unknown until the panel has read the targets: the CLI alternative shows only when none can deploy.
   const [runnerCanDeploy, setRunnerCanDeploy] = useState<boolean | null>(null);
   // The panel's real phase: the heading follows it, so a cancelled Create-and-deploy step-up does not keep saying "Deploying it".
-  const [phase, setPhase] = useState<DeployPanelPhase>('loading');
+  const [phase, setPhaseState] = useState<DeployPanelPhase>('loading');
+  const setPhase = (p: DeployPanelPhase) => { setPhaseState(p); onPhase?.(p); };
   const deploying = phase === 'confirming' || phase === 'deploying' || (phase === 'loading' && !!autoStart);
   const heading = phase === 'deployed' ? 'Deployed' : phase === 'failed' ? 'The deploy failed' : deploying ? 'Deploying it' : 'Next step: deploy it';
   const lead = phase === 'deployed'
@@ -144,12 +149,15 @@ export function DeployNextStep({ pipelineId, autoStart, onDeployed, sourceProvid
         : 'The pipeline is saved but not deployed: nothing runs, and its runs, reports and DORA metrics stay empty until it is.';
   return (
     <section aria-label={heading === 'Next step: deploy it' ? 'Next step: deploy' : heading} className={['rounded-xl border border-default p-4 space-y-3 min-w-0', className].filter(Boolean).join(' ')}>
-      <div className="flex items-center gap-2">
-        <Rocket className="w-4 h-4 text-fg-muted" aria-hidden="true" />
-        <h3 className="text-sm font-semibold text-fg">{heading}</h3>
+      {/* Announced as it changes (deploying → deployed / failed): the panel below is mostly visual progress. */}
+      <div role="status" className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Rocket className="w-4 h-4 text-fg-muted" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-fg">{heading}</h3>
+        </div>
+        <p className="text-sm text-fg-muted">{lead}</p>
       </div>
-      <p className="text-sm text-fg-muted">{lead}</p>
-      <DeployPipelinePanel pipelineId={pipelineId} autoStart={autoStart} onDeployed={onDeployed} onDeployability={setRunnerCanDeploy} onPhase={setPhase} sourceProvider={sourceProvider} />
+      <DeployPipelinePanel pipelineId={pipelineId} autoStart={autoStart} preselect={preselect} onDeployed={onDeployed} onDeployability={setRunnerCanDeploy} onPhase={setPhase} sourceProvider={sourceProvider} />
       {runnerCanDeploy === false && (
         <>
           <p className="text-sm text-fg-muted">Or deploy it from a machine with AWS credentials for the target account:</p>

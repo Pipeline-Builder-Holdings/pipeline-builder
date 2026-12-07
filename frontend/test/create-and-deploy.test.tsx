@@ -16,7 +16,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { DEPLOY_SETUP_COMMAND } from '@pipeline-builder/api-core/pipeline-runners';
 
 jest.mock('@/hooks/useFeatureGate', () => ({
@@ -33,6 +33,8 @@ jest.mock('@/components/pipeline/PromptGenerateTab', () => {
 });
 // An MFA-grade session: below it "Deploy with" offers no runner (deploy-with-field.test.tsx).
 jest.mock('@/hooks/useSessionAssurance', () => ({ __esModule: true, useSessionAssurance: () => 2 }));
+jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
+import { pageToast } from './helpers/pageMocks';
 const panelProps: Array<Record<string, unknown>> = [];
 jest.mock('@/components/pipeline/DeployPipelinePanel', () => ({
   __esModule: true,
@@ -185,6 +187,20 @@ describe('Create and deploy / Create only', () => {
     expect(screen.getByRole('region', { name: 'Next step: deploy' })).toBeInTheDocument();
   });
 
+  it('Create only carries the runner and region picked under "Deploy with" to the next step, without starting it', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner({ regions: ['us-east-1', 'eu-west-1'] })], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    const onSubmit = jest.fn<AnyFn>().mockResolvedValue(true);
+    const { rerender } = render(<Harness onSubmit={onSubmit} />);
+    await uploadDraft();
+    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Region' }), { target: { value: 'eu-west-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    rerender(<Harness onSubmit={onSubmit} created="p-new" />);
+    await screen.findByTestId('deploy-panel');
+    expect(panelProps.at(-1)).toMatchObject({ preselect: { runnerId: 'r1', region: 'eu-west-1' } });
+    expect(panelProps.at(-1)!.autoStart).toBeUndefined();
+  });
+
   it('a second click while the first create is still in flight does not submit twice', async () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
     // The parent has not flipped createLoading yet (it stays false here): only the modal's own state guards the window.
@@ -199,9 +215,74 @@ describe('Create and deploy / Create only', () => {
     fireEvent.click(screen.getByRole('button', { name: /Create only/ }));
     fireEvent.click(createMenuToggle());
     expect(screen.queryByRole('menuitem', { name: 'Create and deploy' })).not.toBeInTheDocument();
+    // Nor can it be closed out from under the create: no Cancel, X, Escape or backdrop.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close dialog' })).toBeDisabled();
     release();
     await waitFor(() => expect(screen.getByRole('button', { name: /Create only/ })).toBeEnabled());
     expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * A refused create is said at the top of the modal's body — likely scrolled out
+ * of sight on the review (or a phone): it is brought into view and focused, so
+ * the person (and a screen reader) learns of it where they are.
+ */
+describe('a create that fails', () => {
+  it('scrolls its error into view and moves focus to it', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    const scrolled = jest.fn();
+    Element.prototype.scrollIntoView = scrolled as unknown as Element['scrollIntoView'];
+    const onSubmit = jest.fn<AnyFn>().mockRejectedValue(new Error('The project name is taken'));
+    render(<Harness onSubmit={onSubmit} />);
+    await uploadDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Create only' }));
+    const error = await screen.findByTestId('create-error');
+    expect(error).toHaveTextContent('The project name is taken');
+    await waitFor(() => expect(error).toHaveFocus());
+    expect(scrolled).toHaveBeenCalled();
+  });
+});
+
+describe('"Deploy with" per tab', () => {
+  it('a runner picked on one tab is still picked after visiting another and coming back', async () => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r1', region: null, via: 'last_used' } }));
+    render(<Harness onSubmit={jest.fn<AnyFn>()} />);
+    await uploadDraft();
+    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' }), { target: { value: 'r2' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'From prompt' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
+    expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r2');
+  });
+});
+
+/**
+ * Closing the created view doesn't stop a deploy that is starting or running
+ * (it runs in the account): the person is told so, with a way to follow it.
+ */
+describe('closing while the deploy runs', () => {
+  const created = async (phase: string) => {
+    api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));
+    const onClose = jest.fn<AnyFn>();
+    render(
+      <CreatePipelineModal isOpen onClose={onClose} onSubmit={jest.fn<AnyFn>()} createLoading={false} createError={null}
+        createSuccess="Pipeline created successfully!" canPublish={false} createdPipelineId="p-new" />,
+    );
+    await screen.findByTestId('deploy-panel');
+    act(() => { (panelProps.at(-1)!.onPhase as (p: string) => void)(phase); });
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  };
+
+  it.each(['confirming', 'deploying'])('%s: says the deploy continues, with a way to its page', async (phase) => {
+    await created(phase);
+    expect(pageToast.info).toHaveBeenCalledWith('Deploy continues — follow it on the pipeline page.', expect.any(Number), expect.objectContaining({ label: 'Open pipeline' }));
+  });
+
+  it.each(['choosing', 'deployed', 'failed'])('%s: closes quietly', async (phase) => {
+    await created(phase);
+    expect(pageToast.info).not.toHaveBeenCalled();
   });
 });
 

@@ -4,7 +4,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { RelativeTime } from '@/components/ui/RelativeTime';
-import { PIPELINE_RUNNERS_HREF, isRunnerError, runnerErrorCopy } from '@/lib/pipeline-runners';
+import { PIPELINE_RUNNERS_HREF, isRunnerError, pipelineSourceEditHref, runnerErrorCopy } from '@/lib/pipeline-runners';
 
 /** What the banner may add beyond the code: the runner's label and its last
  *  successful delivery, and (discovery) the labels of the runners that were asked. */
@@ -14,8 +14,11 @@ export interface RunnerErrorContext {
   runnersChecked?: string[] | null;
   /** RUNNERS_UNAVAILABLE's `details.reason` (the pause, the key service unreachable, …). */
   reason?: string | null;
+  /** The pipeline the request was for: a source failure then links to its editor, on the source. */
+  pipelineId?: string | null;
 }
 
+/** The runners-panel links' text (a `source` link goes to the pipeline's own editor instead). */
 const LINK_TEXT = {
   install: 'Install a pipeline runner in Settings → Pipeline runners',
   test: 'Test the runner in Settings → Pipeline runners',
@@ -39,7 +42,13 @@ export function runnerErrorBanner(code: string | null | undefined, ctx: RunnerEr
       {label && <>Runner: <strong>{label}</strong>{when && <> (last delivered <RelativeTime value={when} />)</>}. </>}
       {checked.length > 0 && <>Runners checked: {checked.join(', ')}. </>}
       {copy.body}
-      {copy.link && (
+      {copy.link === 'source' && ctx.pipelineId && (
+        <>
+          {' '}
+          <Link href={pipelineSourceEditHref(ctx.pipelineId)} className="underline">Change the source connection</Link>.
+        </>
+      )}
+      {copy.link && copy.link !== 'source' && (
         <>
           {' '}
           <Link href={PIPELINE_RUNNERS_HREF} className="underline">{LINK_TEXT[copy.link]}</Link>.

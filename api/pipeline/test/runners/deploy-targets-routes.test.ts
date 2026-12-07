@@ -101,6 +101,22 @@ describe('GET /deploy-targets (a pipeline not created yet)', () => {
     expect(fresh.body.data.preferred).toMatchObject({ runnerId: a.id, via: 'last_used' });
   });
 
+  it('a pipeline reading its source through a connection: the runner in the connection\'s account and region is preselected', async () => {
+    const other = add({ label: 'other', awsAccountId: '222222222222', capabilities: ['deploy:1'], pipelinePrefixes: ['*'], regions: ['eu-west-1'] });
+    const inConn = add({ label: 'in-conn', awsAccountId: '111111111111', capabilities: ['deploy:1'], pipelinePrefixes: ['*'], regions: ['us-east-1', 'eu-west-1'] });
+    await deps.store.setRunnerDefault(ORG, other.id, 'admin');
+    mockFindById.mockResolvedValue({
+      id: PIPE,
+      orgId: ORG,
+      project: 'shop',
+      organization: 'acme',
+      pipelineName: 'acme-shop-pipeline',
+      props: { synth: { source: { type: 'codestar', options: { repo: 'acme/shop', branch: 'main', connectionArn: 'arn:aws:codeconnections:eu-west-1:111111111111:connection/abc-123' } } } },
+    });
+    const r = await get('/:pipelineId/deploy-targets', { params: { pipelineId: PIPE } });
+    expect(r.body.data.preferred).toEqual({ runnerId: inConn.id, region: 'eu-west-1', via: 'source_connection' });
+  });
+
   it('an own runner missing the pipeline: the widening command and testable only with org_settings:write', async () => {
     const narrow = add({ label: 'narrow', capabilities: ['deploy:1'], pipelinePrefixes: ['acme-other-'], regions: ['us-east-1'], awsHomeRegion: 'us-east-1' });
     mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG, project: 'shop', organization: 'acme', pipelineName: null, props: {} });

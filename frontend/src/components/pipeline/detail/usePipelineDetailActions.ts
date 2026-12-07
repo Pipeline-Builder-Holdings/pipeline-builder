@@ -80,7 +80,7 @@ export function usePipelineDetailActions({ id, pipeline, runnerLink, can, loadEx
   // page unmounts.
   const onRunRequestSettled = useCallback((o: RunRequestOutcome) => {
     if (o.kind === 'failed') {
-      setActionError(runnerErrorBanner(o.errorCode, { runnerLabel: o.request.runnerLabel }));
+      setActionError(runnerErrorBanner(o.errorCode, { runnerLabel: o.request.runnerLabel, pipelineId: id }));
       return;
     }
     if (o.kind === 'lost') {
@@ -102,7 +102,7 @@ export function usePipelineDetailActions({ id, pipeline, runnerLink, can, loadEx
       ? `Started execution ${o.executionId ?? ''}`.trim()
       : 'Execution canceled');
     scheduleRefetch();
-  }, [toast, scheduleRefetch]);
+  }, [toast, scheduleRefetch, id]);
   const runRequests = useRunRequestTracker(id, onRunRequestSettled);
   const { track: trackRunRequest } = runRequests;
   const startQueued = runRequests.active.some((r) => r.action === 'start' && r.phase === 'queued');

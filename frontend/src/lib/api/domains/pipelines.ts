@@ -575,15 +575,22 @@ export function pipelinesApi(core: ApiCore) {
      * that match `gitUrl`, the org's GitHub token secret (github.com), the org's
      * last-used connection — or why they can't be listed. `runnerId` / `region`:
      * the "Deploy with" choice (absent: the server resolves the runner).
+     * `fresh`: skip the server's cached listing (e.g. right after a connection's
+     * handshake was finished in the AWS console); sent only when true.
      */
-    getSourceOptions: async (q: { gitUrl: string; runnerId?: string; region?: string }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${buildQuery(q)}`, { signal: opts?.signal });
+    getSourceOptions: async (q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
+      const { fresh, ...rest } = q;
+      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${buildQuery({ ...rest, ...(fresh ? { fresh: true } : {}) })}`, { signal: opts?.signal });
     },
 
-    /** `GET /pipelines/:pipelineId/source-options` — the same for a stored pipeline (the edit page), defaulting to the runner it last deployed through. */
-    getPipelineSourceOptions: async (pipelineId: string, q: { gitUrl: string; runnerId?: string; region?: string }, opts?: { signal?: AbortSignal }) => {
+    /**
+     * `GET /pipelines/:pipelineId/source-options` — the same for a stored pipeline (the edit page), defaulting to a
+     * runner in its source connection's account and region, else the runner it last deployed through. `fresh`: as above.
+     */
+    getPipelineSourceOptions: async (pipelineId: string, q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
+      const { fresh, ...rest } = q;
       return core.request<ApiResponse<SourceOptionsDto>>(
-        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${buildQuery(q)}`,
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${buildQuery({ ...rest, ...(fresh ? { fresh: true } : {}) })}`,
         { signal: opts?.signal },
       );
     },
