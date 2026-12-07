@@ -274,6 +274,11 @@ export class ReportingService {
             WHEN bool_or(e.event_type = 'PIPELINE' AND e.status = 'FAILED' AND ${notOvertaken}) THEN 'failed'
             WHEN bool_or(e.event_type = 'PIPELINE' AND e.status = 'SUCCEEDED' AND ${notOvertaken}) THEN 'succeeded'
             WHEN bool_or(e.event_type = 'PIPELINE' AND e.status = 'CANCELED' AND ${notOvertaken}) THEN 'canceled'
+            -- A run stopped from the platform or the console ends STOPPED; one a newer
+            -- run replaced ends SUPERSEDED. Both are final: without these a stopped
+            -- run read as in-progress for good, and the Runs tab kept offering Cancel.
+            WHEN bool_or(e.event_type = 'PIPELINE' AND e.status = 'STOPPED' AND ${notOvertaken}) THEN 'stopped'
+            WHEN bool_or(e.event_type = 'PIPELINE' AND e.status = 'SUPERSEDED' AND ${notOvertaken}) THEN 'superseded'
             ELSE 'in-progress'
           END AS status,
           -- A stage was retried: AWS said RESUMED, or a later terminal event

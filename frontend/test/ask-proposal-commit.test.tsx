@@ -66,6 +66,11 @@ describe('proposalReady', () => {
   it('a template draft without props is not ready (its commit needs both)', () => {
     expect(proposalReady({ kind: 'template', template: { name: 'node' } })).toBe(false);
     expect(proposalReady({ kind: 'template', template: { name: 'node', props: {} } })).toBe(true);
+    // A pipeline draft the create check refused can only fail on Create.
+    expect(proposalReady({ kind: 'pipeline', props: { project: 'p' }, validation: { checked: true, valid: false, errors: [] } })).toBe(false);
+    expect(proposalReady({ kind: 'pipeline', props: { project: 'p' }, validation: { checked: true, valid: true, errors: [] } })).toBe(true);
+    // A check that did not run does not block: the card says it was not run.
+    expect(proposalReady({ kind: 'pipeline', props: { project: 'p' }, validation: { checked: false, errors: [] } })).toBe(true);
   });
 });
 

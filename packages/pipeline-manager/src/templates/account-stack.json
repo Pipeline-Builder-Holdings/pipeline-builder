@@ -1706,7 +1706,10 @@
                 {
                   "Sid": "EventPipelineTags",
                   "Effect": "Allow",
-                  "Action": "codepipeline:ListTagsForResource",
+                  "Action": [
+                    "codepipeline:ListTagsForResource",
+                    "codepipeline:GetPipelineExecution"
+                  ],
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:codepipeline:${AWS::Region}:${AWS::AccountId}:*"
                   }

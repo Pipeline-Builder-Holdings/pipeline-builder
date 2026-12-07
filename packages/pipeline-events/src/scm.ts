@@ -157,11 +157,26 @@ function toIso(value: unknown): string | undefined {
 }
 
 /** Classify a source-revision URL into a provider + repo coordinates. */
-export function classifySource(url: string | undefined): Omit<SourceRef, 'sha'> {
+export function classifySource(url: string | undefined, summary?: string): Omit<SourceRef, 'sha'> {
   if (!url) return { provider: 'unknown' };
   try {
     const u = new URL(url);
     const host = u.hostname.toLowerCase();
+    // A CodeConnections (CodeStarSourceConnection) source links to a console
+    // redirect, not to the repository:
+    //   https://<region>.console.aws.amazon.com/codesuite/settings/connections/redirect
+    //     ?connectionArn=…&referenceType=COMMIT&FullRepositoryId=<owner>/<repo>&Commit=<sha>
+    // The repository is `FullRepositoryId`; the Git host is not in the URL, but the
+    // revision summary CodePipeline sends with it says: {"ProviderType":"GitHub",…}.
+    if (u.pathname.includes('/connections/redirect')) {
+      const full = u.searchParams.get('FullRepositoryId') ?? '';
+      const slash = full.indexOf('/');
+      const provider = connectionProviderOf(summary);
+      if (slash > 0 && slash < full.length - 1 && provider !== 'unknown') {
+        return { provider, owner: full.slice(0, slash), repo: full.slice(slash + 1).replace(/\.git$/, '') };
+      }
+      return { provider: 'unknown' };
+    }
     if (host === 'github.com' || host.endsWith('.github.com')) {
       const parts = u.pathname.split('/').filter(Boolean);
       if (parts.length >= 2) return { provider: 'github', owner: parts[0], repo: parts[1].replace(/\.git$/, '') };
@@ -178,6 +193,23 @@ export function classifySource(url: string | undefined): Omit<SourceRef, 'sha'> 
     // not a URL → unknown
   }
   return { provider: 'unknown' };
+}
+
+/**
+ * The Git host a CodeConnections revision came from, read from its summary
+ * (`{"ProviderType":"GitHub","CommitMessage":…}`). GitHub Enterprise and GitLab
+ * are not resolvable here (no host to call), so they classify as unknown.
+ */
+function connectionProviderOf(summary: string | undefined): SourceProvider {
+  if (!summary) return 'unknown';
+  try {
+    const type = (JSON.parse(summary) as { ProviderType?: unknown }).ProviderType;
+    if (type === 'GitHub') return 'github';
+    if (type === 'Bitbucket') return 'bitbucket';
+  } catch {
+    // not the JSON summary a connection source writes
+  }
+  return 'unknown';
 }
 
 let codecommitClientsByRegion: Map<string, { send(command: unknown): Promise<unknown> }> | undefined;

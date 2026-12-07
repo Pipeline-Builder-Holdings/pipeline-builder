@@ -41,7 +41,11 @@ const mockTagsSend = jest.fn<(cmd: { resourceArn: string }) => Promise<unknown>>
 jest.unstable_mockModule('@aws-sdk/client-codepipeline', () => ({
   CodePipelineClient: jest.fn(() => ({ send: mockTagsSend })),
   ListTagsForResourceCommand: jest.fn((input: unknown) => input),
+  GetPipelineExecutionCommand: jest.fn((input: unknown) => input),
 }));
+
+/** The execution's source revision `GetPipelineExecution` answers with, per execution id (none by default). */
+const executionRevisions = new Map<string, Array<Record<string, string>>>();
 
 // SQS (self-healing redrive) and CodeCommit (commit resolution) are
 // NOT real dependencies of this package — they exist only in the Lambda runtime. The
@@ -112,7 +116,10 @@ const MOCK_CODEPIPELINE_EVENT = {
 };
 
 /** Resolve pb.pipeline-id (+ pb.deploys) by the pipeline name embedded in the ARN. */
-function tagResolver(cmd: { resourceArn: string }) {
+function tagResolver(cmd: { resourceArn: string; pipelineExecutionId?: string }) {
+  if (cmd.pipelineExecutionId !== undefined) {
+    return Promise.resolve({ pipelineExecution: { artifactRevisions: executionRevisions.get(cmd.pipelineExecutionId) ?? [] } });
+  }
   const arn = cmd.resourceArn;
   if (arn.includes('untagged-pipeline')) return Promise.resolve({ tags: [] });
   if (arn.includes('denied-pipeline')) {
@@ -142,6 +149,7 @@ describe('pipeline-events handler', () => {
       SecretString: JSON.stringify({ password: STORED_KEY }),
     });
     mockTagsSend.mockImplementation(tagResolver);
+    executionRevisions.clear();
 
     // Default CloudWatch: the DLQ's oldest message is 60s old (inside the ceiling).
     mockCwSend.mockReset();
@@ -1092,6 +1100,133 @@ describe('pipeline-events handler', () => {
       const body = lastEventsBody();
       expect(body.events[0].commitTimestamp).toBeUndefined();
       expect(body.events[0].commitCount).toBeUndefined();
+    });
+  });
+
+  /**
+   * The event shapes CodePipeline ACTUALLY sends (captured 2026-12-07 from
+   * system-qa_e4 and system-qa_c14 in the QA account). Only the Source ACTION's
+   * event names the commit — as `execution-result.external-execution-id` — and the
+   * deploy STAGE event DORA measures names none. The forwarder read only
+   * `source-revisions` / `revisionId`, which these events never carry, so no event
+   * ever had a commit and DORA lead time was empty for every deploy.
+   */
+  describe('commits from the shapes CodePipeline really sends (QA 2026-12-07)', () => {
+    beforeEach(() => { process.env.DORA_ENABLED = 'true'; });
+
+    const SHA = '0418137c29717790e39357641359ad0bd429ad0d';
+    const githubOk = () => mockFetch.mockImplementation((url: string) => {
+      if (url.includes('/auth/token/exchange')) return exchangeResponse();
+      if (new URL(url).hostname === 'api.github.com') {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ commit: { committer: { date: '2026-12-07T18:00:00Z' } } }) });
+      }
+      if (url.includes('/api/reports/events')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: {} }) });
+      if (url.includes('/api/reports/ingest-health')) return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
+      return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('nf') });
+    });
+
+    const sourceAction = {
+      'detail-type': 'CodePipeline Action Execution State Change',
+      'source': 'aws.codepipeline',
+      'detail': {
+        'type': { owner: 'ThirdParty', version: '1', category: 'Source', provider: 'GitHub' },
+        'stage': 'Source',
+        'state': 'SUCCEEDED',
+        'action': 'django-ve_django-helloworld',
+        'pipeline': 'prod-pipeline',
+        'start-time': '2026-12-07T18:34:28.421Z',
+        'execution-id': 'exec-e4',
+        'execution-result': {
+          'external-execution-id': SHA,
+          'external-execution-url': `https://github.com/django-ve/django-helloworld/commit/${SHA}`,
+          'external-execution-summary': 'Merge pull request #35 from django-ve/2025_upgrades',
+        },
+      },
+      'time': '2026-12-07T18:34:31Z',
+      'region': 'us-east-1',
+      'account': '123456789012',
+    };
+
+    const deployStage = (state: string) => ({
+      'detail-type': 'CodePipeline Stage Execution State Change',
+      'source': 'aws.codepipeline',
+      'detail': {
+        'stage': 'Deploy',
+        state,
+        'pipeline': 'prod-pipeline',
+        'start-time': '2026-12-07T18:37:41.734Z',
+        'execution-id': 'exec-e4',
+      },
+      'time': '2026-12-07T18:39:04Z',
+      'region': 'us-east-1',
+      'account': '123456789012',
+    });
+
+    const getExecutionCalls = () => mockTagsSend.mock.calls.filter((c) => (c[0] as { pipelineExecutionId?: string }).pipelineExecutionId);
+
+    it('reads the commit off a Source action\'s execution-result', async () => {
+      githubOk();
+      await handler(createSQSEvent([sourceAction]));
+      expect(lastEventsBody().events[0]).toMatchObject({ commitSha: SHA, commitTimestamp: '2026-12-07T18:00:00.000Z' });
+    });
+
+    it('never takes a BUILD action\'s external-execution-id (a CodeBuild build id) for a commit', async () => {
+      githubOk();
+      await handler(createSQSEvent([{
+        ...sourceAction,
+        detail: {
+          ...sourceAction.detail,
+          'type': { owner: 'AWS', version: '1', category: 'Build', provider: 'CodeBuild' },
+          'execution-result': { 'external-execution-id': 'build-project:0b7e3c2a-1111-2222-3333-444455556666' },
+        },
+      }]));
+      expect(lastEventsBody().events[0].commitSha).toBeUndefined();
+    });
+
+    it('gives a finished deploy stage its execution\'s commit, so lead time resolves', async () => {
+      githubOk();
+      executionRevisions.set('exec-e4', [{ revisionId: SHA, revisionUrl: `https://github.com/django-ve/django-helloworld/commit/${SHA}` }]);
+      await handler(createSQSEvent([deployStage('SUCCEEDED')]));
+      expect(getExecutionCalls().map((c) => c[0])).toEqual([{ pipelineName: 'prod-pipeline', pipelineExecutionId: 'exec-e4' }]);
+      expect(lastEventsBody().events[0]).toMatchObject({
+        environment: 'production', commitSha: SHA, commitTimestamp: '2026-12-07T18:00:00.000Z', commitCount: 1,
+      });
+    });
+
+    it('resolves a CodeConnections source from its console-redirect URL and summary', async () => {
+      githubOk();
+      const sha = '303235a30d942f8efedcddb6666311f83a9d4c1b';
+      executionRevisions.set('exec-e4', [{
+        revisionId: sha,
+        revisionSummary: '{"ProviderType":"GitHub","CommitMessage":"chore: testing"}',
+        revisionUrl: 'https://us-east-1.console.aws.amazon.com/codesuite/settings/connections/redirect?connectionArn=arn:aws:codestar-connections:us-east-1:123456789012:connection/abc'
+          + `&referenceType=COMMIT&FullRepositoryId=kgumbs/shinto-samples-v2&Commit=${sha}`,
+      }]);
+      await handler(createSQSEvent([deployStage('SUCCEEDED')]));
+      expect(lastEventsBody().events[0]).toMatchObject({ commitSha: sha, commitTimestamp: '2026-12-07T18:00:00.000Z' });
+      const githubPaths = mockFetch.mock.calls.map((c: any[]) => new URL(String(c[0]))).filter((u) => u.hostname === 'api.github.com').map((u) => u.pathname);
+      expect(githubPaths.some((p) => p.startsWith('/repos/kgumbs/shinto-samples-v2/'))).toBe(true);
+    });
+
+    it('asks only for a deploy stage that ended — not a STARTED one, not a non-deploy stage', async () => {
+      githubOk();
+      executionRevisions.set('exec-e4', [{ revisionId: SHA }]);
+      await handler(createSQSEvent([
+        deployStage('STARTED'),
+        { ...deployStage('SUCCEEDED'), detail: { ...deployStage('SUCCEEDED').detail, stage: 'Build' } },
+      ]));
+      expect(getExecutionCalls()).toHaveLength(0);
+    });
+
+    it('forwards the deploy without a commit (never fails the batch) on an older connector without the grant', async () => {
+      githubOk();
+      mockTagsSend.mockImplementation((cmd: { resourceArn: string; pipelineExecutionId?: string }) => (cmd.pipelineExecutionId !== undefined
+        ? Promise.reject(Object.assign(new Error('denied'), { name: 'AccessDeniedException' }))
+        : tagResolver(cmd)));
+      const res = await handler(createSQSEvent([deployStage('SUCCEEDED')]));
+      expect(res.batchItemFailures).toEqual([]);
+      expect(lastEventsBody().events[0]).toMatchObject({ environment: 'production' });
+      expect(lastEventsBody().events[0].commitSha).toBeUndefined();
     });
   });
 

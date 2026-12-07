@@ -240,7 +240,12 @@ async function analysisFailure(error: unknown, parsed: ParsedGitUrl, repoRead: R
     };
   }
   if (error instanceof RepositoryMovedError) {
-    return { status: 400, message: error.message, code: ErrorCode.REPOSITORY_MOVED };
+    return {
+      status: 400,
+      message: error.message,
+      code: ErrorCode.REPOSITORY_MOVED,
+      ...(error.currentUrl ? { details: { currentUrl: error.currentUrl } } : {}),
+    };
   }
   if (error instanceof RepositoryRateLimitedError) {
     const offered = await offer();

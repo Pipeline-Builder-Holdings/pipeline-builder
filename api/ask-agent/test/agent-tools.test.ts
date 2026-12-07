@@ -630,6 +630,62 @@ describe('create proposals', () => {
     expect(postedPaths()).not.toContain('/pipelines');
   });
 
+  /**
+   * QA 2026-12-07: Ask called a pipeline drafted from a Git URL "compliant" and
+   * ready; the create route refused it (no source connection). Drafts now carry
+   * the platform's create Check, the same checks create runs.
+   */
+  describe('the create Check on a pipeline draft', () => {
+    const NO_CONNECTION = {
+      stage: 'source',
+      message: 'Choose a source connection: a codestar source needs connectionArn.',
+      details: { code: 'PIPELINE_SOURCE_INVALID', field: 'synth.source.options.connectionArn' },
+    };
+    const routeBy = (check: unknown) => pipeline.post.mockImplementation((path: unknown) => Promise.resolve(path === '/pipelines/validate'
+      ? check
+      : { data: { props: { project: 'neubig-starter-repo', synth: { source: { type: 'codestar' } } }, description: 'd' } }));
+
+    it('runs the create Check on the draft (writing nothing) and reports a refusal with its reasons', async () => {
+      routeBy({ data: { valid: false, problems: [NO_CONNECTION], warnings: [] } });
+      const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/neubig/starter-repo' });
+      expect(pipeline.post).toHaveBeenCalledWith('/pipelines/validate', {
+        project: 'neubig-starter-repo',
+        props: { project: 'neubig-starter-repo', synth: { source: { type: 'codestar' } } },
+        visibility: 'private',
+        description: 'd',
+      });
+      expect(out.validation).toEqual({
+        checked: true,
+        valid: false,
+        errors: [{ field: 'synth.source.options.connectionArn', code: 'PIPELINE_SOURCE_INVALID', message: NO_CONNECTION.message }],
+      });
+      // A clean compliance verdict does not make it creatable.
+      expect(out.compliance).toMatchObject({ checked: true });
+      expect(postedPaths()).not.toContain('/pipelines');
+    });
+
+    it('marks a draft the Check accepts as valid', async () => {
+      routeBy({ data: { valid: true, problems: [], warnings: [] } });
+      const out = await call('propose_pipeline', { prompt: 'ci' });
+      expect(out.validation).toEqual({ checked: true, valid: true, errors: [] });
+    });
+
+    it('says the Check did not run, rather than calling the draft valid, when the service is down', async () => {
+      pipeline.post.mockImplementation((path: unknown) => (path === '/pipelines/validate'
+        ? Promise.reject(new Error('POST /pipelines/validate -> 503'))
+        : Promise.resolve({ data: { props: { project: 'p' } } })));
+      const out = await call('propose_pipeline', { prompt: 'ci' });
+      expect(out.validation).toMatchObject({ checked: false, errors: [], unavailable: expect.stringContaining('503') });
+      expect(out.validation).not.toHaveProperty('valid');
+    });
+
+    it('checks a pipeline rendered from a template too', async () => {
+      routeBy({ data: { valid: false, problems: [NO_CONNECTION] } });
+      const out = await call('propose_pipeline_from_template', { templateId: 't1', project: 'p' });
+      expect(out.validation).toMatchObject({ checked: true, valid: false });
+    });
+  });
+
   it('propose_pipeline_from_repo passes the repo token from the REQUEST, never from the model', async () => {
     pipeline.post.mockResolvedValue({ data: { props: { project: 'p' }, description: 'd', analysis: { repo: 'app' } } });
     const tools = makeTools({ defaults: { provider: 'anthropic', model: 'claude-sonnet-5', repoToken: 'ghp_secret' } });

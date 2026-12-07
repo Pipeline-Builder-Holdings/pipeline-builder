@@ -172,8 +172,12 @@ describe('reporting: ingestion grants', () => {
     expect(statements(tpl).filter((s) => actionsOf(s).includes('sqs:SendMessage')).map((s) => s.Resource)).toEqual([queue]);
   });
 
-  it('reads pipeline tags and (DORA) commits only in this region/account', () => {
+  it('reads pipeline tags, an execution\'s source revision and (DORA) commits only in this region/account', () => {
     expect(resources(grant('codepipeline:ListTagsForResource')!)).toEqual(['arn:${AWS::Partition}:codepipeline:${AWS::Region}:${AWS::AccountId}:*']);
+    // CodePipeline's deploy STAGE events carry no commit: the events Lambda reads the
+    // execution's artifactRevisions for it, read-only, on the same pipelines.
+    expect(grant('codepipeline:GetPipelineExecution')).toBe(grant('codepipeline:ListTagsForResource'));
+    expect(actionsOf(grant('codepipeline:GetPipelineExecution')!)).toEqual(['codepipeline:ListTagsForResource', 'codepipeline:GetPipelineExecution']);
     expect(resources(grant('codecommit:GetCommit')!)).toEqual(['arn:${AWS::Partition}:codecommit:${AWS::Region}:${AWS::AccountId}:*']);
   });
 });
