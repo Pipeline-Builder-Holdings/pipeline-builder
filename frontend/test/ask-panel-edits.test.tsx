@@ -464,6 +464,45 @@ describe('AskPanel policy and validation notes', () => {
       .toHaveTextContent(/Not checked against the organization's compliance rules: the compliance service did not answer/);
   });
 
+  it('says when a pipeline draft would be refused by the create check, and does not offer Create', async () => {
+    // QA 2026-12-07: a draft from a Git URL has no source connection. Ask called it
+    // compliant and ready, and Create could only fail on the server.
+    propose({
+      kind: 'pipeline',
+      props: { project: 'neubig-starter-repo', organization: 'system' },
+      compliance: { checked: true, compliant: true, blocked: false, violations: [], warnings: [], rulesEvaluated: 0, rulesSkipped: 0 },
+      validation: {
+        checked: true,
+        valid: false,
+        errors: [{ field: 'synth.source.options.connectionArn', code: 'PIPELINE_SOURCE_INVALID', message: 'Choose a source connection.' }],
+      },
+    });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('Create a pipeline for https://github.com/neubig/starter-repo');
+
+    const note = await screen.findByTestId('ask-validation');
+    expect(note).toHaveTextContent('The pipeline as drafted would be refused:');
+    expect(note).toHaveTextContent('synth.source.options.connectionArn: Choose a source connection.');
+    expect(screen.getByRole('button', { name: /Create pipeline/i })).toBeDisabled();
+    expect(screen.getByText('Creating it as drafted would be refused (see above).')).toBeInTheDocument();
+    // No rule was judged, so nothing claims the draft "passes".
+    expect(screen.getByTestId('ask-compliance-none')).toHaveTextContent('No compliance rules apply to this draft.');
+    expect(screen.queryByTestId('ask-compliance-ok')).not.toBeInTheDocument();
+  });
+
+  it('says when the create check could not be run on a pipeline draft', async () => {
+    propose({
+      kind: 'pipeline',
+      props: { project: 'proj', organization: 'org' },
+      validation: { checked: false, errors: [], unavailable: 'POST /pipelines/validate -> 503' },
+    });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+    ask('draft me something');
+
+    expect(await screen.findByTestId('ask-validation-unchecked'))
+      .toHaveTextContent('Not run through the create check: POST /pipelines/validate -> 503 Creating it may still be refused.');
+  });
+
   it('shows why a drafted template would be refused by the create route', async () => {
     propose({
       kind: 'template',

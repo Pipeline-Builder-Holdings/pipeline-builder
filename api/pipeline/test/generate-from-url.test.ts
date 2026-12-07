@@ -1829,6 +1829,15 @@ describe('a renamed or moved repository', () => {
     expect(mockSendError).toHaveBeenCalledWith(res, 400, new RepositoryMovedError().message, 'REPOSITORY_MOVED', undefined);
     expect(mockStoredTokenRoute).not.toHaveBeenCalled();
   });
+
+  it('carries the repository\'s current URL as details.currentUrl when GitHub could say (QA 2026-12-07)', async () => {
+    const { RepositoryMovedError } = await import('../src/services/git-analysis/analysis-core.js');
+    const moved = new RepositoryMovedError('https://api.github.com/repositories/1257784624', 'https://github.com/m9sh/hello-world-rails');
+    mockAnalyzeRepository.mockRejectedValue(moved);
+    const res = mockSseRes();
+    await getHandler('post', '/analyze/from-url')(mockReq(), res);
+    expect(mockSendError).toHaveBeenCalledWith(res, 400, moved.message, 'REPOSITORY_MOVED', { currentUrl: 'https://github.com/m9sh/hello-world-rails' });
+  });
 });
 
 describe('repoRead connection', () => {

@@ -79,10 +79,16 @@ export interface ComplianceNote {
   unavailable?: string;
 }
 
-/** Why a drafted template would be refused by the create route (`TemplateValidationNote`). */
+/**
+ * Why a drafted template or pipeline would be refused by the create route. A
+ * pipeline's comes from the platform's create Check: `checked: false` (with
+ * `unavailable`) when that Check could not be run.
+ */
 export interface TemplateValidationNote {
+  checked?: boolean;
   valid?: boolean;
-  errors?: Array<{ field?: string; message?: string }>;
+  unavailable?: string;
+  errors?: Array<{ field?: string; code?: string; message?: string }>;
   cycles?: string[][];
   undeclaredVars?: string[];
 }
@@ -401,7 +407,9 @@ export function proposalReady(p: Proposal): boolean {
   switch (p.kind) {
     case 'pipeline':
       // The organization is the org's pipeline identity, set by the server.
-      return !!p.props?.project;
+      // Apply commits straight to create: a draft the create Check refused can
+      // only fail there, so its Apply is not offered (the card says why).
+      return !!p.props?.project && p.validation?.valid !== false;
     case 'plugin':
       return !!(p.config && p.dockerfile);
     case 'template': {

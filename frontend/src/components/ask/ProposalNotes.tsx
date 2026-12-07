@@ -6,7 +6,7 @@ import type { ComplianceNote, Proposal, TemplateValidationNote } from './proposa
 
 /**
  * What the tools found out about a draft before handing it over: the org's own
- * policy verdict, and (for templates) whether the create route would refuse it.
+ * policy verdict, and (for templates and pipelines) whether the create route would refuse it.
  *
  * Both are rendered ABOVE the fold rather than inside the review disclosure. A
  * draft that violates a rule the org wrote, or that the create route would
@@ -29,6 +29,16 @@ function Compliance({ note }: { note: ComplianceNote }) {
     // to act on the verdict, so the verdict must not sound more certain than it
     // is. Some rules cannot be judged on a draft (they need a built artifact).
     const skipped = note.rulesSkipped ?? 0;
+    // No rule was judged at all (an org with no rules, or one exempt from them):
+    // "passes" would claim a verdict nobody reached.
+    if (note.rulesEvaluated === 0 && skipped === 0) {
+      return (
+        <p className="mt-1 flex items-center gap-1 text-2xs text-fg-muted" data-testid="ask-compliance-none">
+          <ShieldCheck className="h-3 w-3 shrink-0" />
+          No compliance rules apply to this draft.
+        </p>
+      );
+    }
     return (
       <p className="mt-1 flex items-center gap-1 text-2xs text-success" data-testid="ask-compliance-ok">
         <ShieldCheck className="h-3 w-3 shrink-0" />
@@ -53,11 +63,20 @@ function Compliance({ note }: { note: ComplianceNote }) {
   );
 }
 
-function Validation({ note }: { note: TemplateValidationNote }) {
+function Validation({ note, kind }: { note: TemplateValidationNote; kind: Proposal['kind'] }) {
+  const what = kind === 'pipeline' ? 'pipeline' : 'template';
+  if (note.checked === false) {
+    return (
+      <p className="mt-1 flex items-start gap-1 text-2xs text-warning-strong" data-testid="ask-validation-unchecked">
+        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+        <span>Not run through the create check{note.unavailable ? `: ${note.unavailable}` : '.'} Creating it may still be refused.</span>
+      </p>
+    );
+  }
   if (note.valid !== false) return null;
   return (
     <div className="mt-1 text-2xs text-danger" data-testid="ask-validation">
-      <p className="flex items-center gap-1"><AlertTriangle className="h-3 w-3 shrink-0" /> The template as drafted would be refused:</p>
+      <p className="flex items-center gap-1"><AlertTriangle className="h-3 w-3 shrink-0" /> The {what} as drafted would be refused:</p>
       <ul className="mt-0.5 list-disc pl-5">
         {(note.errors ?? []).slice(0, 6).map((e, i) => <li key={`e${i}`}>{e.field ? `${e.field}: ` : ''}{e.message}</li>)}
         {(note.cycles ?? []).map((c, i) => <li key={`c${i}`}>Reference cycle: {c.join(' -> ')}</li>)}
@@ -72,7 +91,7 @@ export function ProposalNotes({ p }: { p: Proposal }) {
   return (
     <>
       {p.compliance && <Compliance note={p.compliance} />}
-      {p.validation && <Validation note={p.validation} />}
+      {p.validation && <Validation note={p.validation} kind={p.kind} />}
     </>
   );
 }

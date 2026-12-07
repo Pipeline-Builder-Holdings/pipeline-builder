@@ -256,7 +256,9 @@ describe('buildAccountTemplate IAM: the events role follows events into every al
 
   it('tags: only the allowlisted pipelines, in every allowlisted region', () => {
     const st = bySid(buildAccountTemplate(opts, base()), 'EventPipelineTags');
-    expect(st.Action).toBe('codepipeline:ListTagsForResource');
+    // Tags resolve the pipeline; GetPipelineExecution gives a deploy event the commit
+    // its execution built (CodePipeline's stage events carry none) — DORA lead time.
+    expect(st.Action).toEqual(['codepipeline:ListTagsForResource', 'codepipeline:GetPipelineExecution']);
     expect(subs(st)).toEqual(pipelineActionResources(opts.regions, opts.prefixes).map((r) => r['Fn::Sub']));
   });
 

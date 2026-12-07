@@ -9,10 +9,14 @@ import { arnRef, BoundedMap, CACHE_MAX_ENTRIES, log } from './util.js';
 // perturb the shared @aws-sdk version tree. Minimal local types keep the call
 // sites type-checked.
 interface ListTagsOutput { tags?: Array<{ key?: string; value?: string }> }
-interface CodePipelineClientLike { send(command: unknown): Promise<ListTagsOutput> }
+interface GetPipelineExecutionOutput {
+  pipelineExecution?: { artifactRevisions?: Array<{ revisionId?: string; revisionUrl?: string; revisionSummary?: string }> };
+}
+interface CodePipelineClientLike { send(command: unknown): Promise<ListTagsOutput & GetPipelineExecutionOutput> }
 interface CodePipelineModule {
   CodePipelineClient: new (config: { region: string }) => CodePipelineClientLike;
   ListTagsForResourceCommand: new (input: { resourceArn: string }) => unknown;
+  GetPipelineExecutionCommand: new (input: { pipelineName: string; pipelineExecutionId: string }) => unknown;
 }
 let codepipelineMod: CodePipelineModule | undefined;
 async function loadCodePipeline(): Promise<CodePipelineModule> {
@@ -149,7 +153,64 @@ function isDefinitiveTagAnswer(err: unknown): boolean {
   return e?.$retryable == null && typeof e?.name === 'string' && DEFINITIVE_TAG_ERRORS.has(e.name);
 }
 
+/** An execution's source revision: the commit it built. */
+export interface ExecutionRevision { revisionId: string; revisionUrl?: string; revisionSummary?: string }
+
+// Per-execution source revision. An execution's revision never changes, so a hit
+// is good for the container's life; a miss is not cached (the next event retries).
+const revisionByExecution = new BoundedMap<string, ExecutionRevision>(CACHE_MAX_ENTRIES);
+// A connector stack from before this grant existed answers AccessDenied on every
+// call: say so once per container, not once per deploy.
+let warnedRevisionDenied = false;
+
+/**
+ * The commit an execution built, from `codepipeline:GetPipelineExecution`
+ * (`artifactRevisions[0]`).
+ *
+ * WHY. CodePipeline's EventBridge events carry the commit only on the Source
+ * ACTION's own event (`execution-result.external-execution-id`). The deploy
+ * STAGE event that DORA measures has none, so the lead-time range was never
+ * resolved for any deploy. The deploy event asks for its execution's revision here.
+ *
+ * Best-effort: any failure (an older connector stack without the grant, a
+ * throttle, a deleted pipeline) returns null and the event forwards without a
+ * commit, as before. Never throws.
+ */
+export async function getExecutionRevision(region: string, pipelineName: string, executionId: string): Promise<ExecutionRevision | null> {
+  const key = `${region}|${pipelineName}|${executionId}`;
+  const cached = revisionByExecution.get(key);
+  if (cached) return cached;
+  try {
+    const client = await pipelineClient(region);
+    const { GetPipelineExecutionCommand } = await loadCodePipeline();
+    const out = await client.send(new GetPipelineExecutionCommand({ pipelineName, pipelineExecutionId: executionId }));
+    const rev = out.pipelineExecution?.artifactRevisions?.find((r) => typeof r.revisionId === 'string' && r.revisionId.length > 0);
+    if (!rev?.revisionId) return null;
+    const found: ExecutionRevision = {
+      revisionId: rev.revisionId.slice(0, MAX_ATTR),
+      ...(typeof rev.revisionUrl === 'string' ? { revisionUrl: rev.revisionUrl } : {}),
+      // A CodeConnections source names its Git host only here ({"ProviderType":"GitHub",…}).
+      ...(typeof rev.revisionSummary === 'string' ? { revisionSummary: rev.revisionSummary } : {}),
+    };
+    revisionByExecution.set(key, found);
+    return found;
+  } catch (err) {
+    const name = (err as { name?: string })?.name ?? String(err);
+    if (name === 'AccessDeniedException') {
+      if (!warnedRevisionDenied) {
+        warnedRevisionDenied = true;
+        log.warn('AccessDenied calling codepipeline:GetPipelineExecution — DORA lead time needs it; re-run `pipeline-manager infra setup-account` to update the connector', { error: name });
+      }
+    } else {
+      log.warn('Could not read the execution\'s source revision (omitting the commit)', { error: name });
+    }
+    return null;
+  }
+}
+
 /** @internal Test-only: forget resolved pipelines. */
 export function _resetTagsForTests(): void {
   resolvedByArn.clear();
+  revisionByExecution.clear();
+  warnedRevisionDenied = false;
 }

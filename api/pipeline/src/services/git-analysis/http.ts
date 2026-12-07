@@ -14,7 +14,8 @@ export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 
 /** The provider answered with a redirect, which is refused (never followed): a renamed or moved repository, on a metadata read. */
 export class UpstreamRedirectError extends Error {
-  constructor(readonly status: number) {
+  /** Where the provider pointed (`Location`), read but never followed; absent when it sent none. */
+  constructor(readonly status: number, readonly location?: string) {
     super(`Upstream redirected (refused): ${status}`);
     this.name = 'UpstreamRedirectError';
   }
@@ -56,7 +57,7 @@ export async function fetchWithTimeout(
     }
     // Not retryable: a redirect won't resolve itself, and following it would
     // land on a host the SSRF guard never vetted.
-    if (res.redirected) throw new UpstreamRedirectError(res.status);
+    if (res.redirected) throw new UpstreamRedirectError(res.status, headerValue(res.headers, 'location'));
     if (res.status >= 500 && attempt < retries) {
       lastErr = new Error(`Upstream ${res.status} ${res.statusText}`);
       continue;
@@ -64,4 +65,11 @@ export async function fetchWithTimeout(
     return res;
   }
   throw lastErr;
+}
+
+/** A header's value, whatever its case (undefined when absent). */
+function headerValue(headers: Record<string, string> | undefined, name: string): string | undefined {
+  if (!headers) return undefined;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
+  return key === undefined ? undefined : headers[key];
 }

@@ -52,7 +52,7 @@ export interface DurationStats {
 
 export interface PipelineExecution {
   execution_id: string;
-  /** Rolled-up terminal status: succeeded | failed | canceled | in-progress. */
+  /** Rolled-up status: succeeded | failed | canceled | stopped | superseded | in-progress. */
   status: string;
   /** A stage was retried (AWS RESUMED the execution, or a later outcome overtook an earlier one). */
   retried: boolean;

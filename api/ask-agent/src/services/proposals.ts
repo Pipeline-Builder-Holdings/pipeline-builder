@@ -102,6 +102,19 @@ interface ProposalBase {
 
 // -- CREATE proposals ---------------------------------------------------------
 
+/**
+ * The platform's create Check on a pipeline draft (`POST /pipelines/validate`,
+ * which writes nothing): the same checks the create route runs. `valid: false`
+ * means creating it as drafted will be refused, with the reasons in `errors`.
+ * `checked: false` (with `unavailable`) when the Check could not be run.
+ */
+export interface PipelineDraftValidation {
+  checked: boolean;
+  valid?: boolean;
+  errors: Array<{ field?: string; code?: string; message: string }>;
+  unavailable?: string;
+}
+
 export interface PipelineProposal extends ProposalBase {
   kind: 'pipeline';
   props?: unknown;
@@ -109,6 +122,8 @@ export interface PipelineProposal extends ProposalBase {
   /** Repository analysis summary, when drafted from a Git URL. */
   analysis?: unknown;
   compliance?: ComplianceNote;
+  /** Whether the create route would accept the draft as it stands. */
+  validation?: PipelineDraftValidation;
 }
 
 export interface PluginProposal extends ProposalBase {

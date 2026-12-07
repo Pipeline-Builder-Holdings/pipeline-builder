@@ -3,7 +3,7 @@
 
 import type { RepoVisibility } from '@pipeline-builder/api-core/pipeline-source';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { assertRepoReadable, buildAnalysis, metadataRead, resolveTarget } from './analysis-core.js';
+import { assertRepoReadable, buildAnalysis, metadataRead, RepositoryMovedError, resolveTarget } from './analysis-core.js';
 import type { AnalysisTarget, ParsedGitUrl, RepoAnalysis } from './analysis-core.js';
 import { fetchWithTimeout } from './http.js';
 import { encodePath, MAX_FILE_RESPONSE_BYTES, readRepoContents, type DirEntry } from './repo-files.js';
@@ -60,6 +60,39 @@ function directGitHubReader(parsed: ParsedGitUrl, token?: string): GitHubReader 
   };
 }
 
+/** GitHub's redirect for a renamed repository: `https://api.github.com/repositories/<numeric id>[/…]`. */
+const MOVED_REPO_LOCATION = /^https:\/\/api\.github\.com\/repositories\/(\d{1,20})(?:\/|$)/;
+
+/**
+ * The current web URL of a renamed GitHub repository, from the redirect GitHub
+ * sent for its old name. GitHub's redirect names only the repository's numeric id;
+ * one read of `/repositories/<id>` gives its current `owner/name`.
+ *
+ * SSRF-safe by construction: the redirect itself is never followed. Only a numeric
+ * id is taken from it, and the read goes to the API base this service always
+ * calls, through the same vetted fetch. Best-effort: any failure is undefined (the
+ * error then says only that the repository moved).
+ *
+ * @param location - The redirect's `Location` header
+ * @param token - The token the analysis read with (a private repo's new name needs it)
+ */
+export async function currentGitHubRepoUrl(location: string | undefined, token?: string): Promise<string | undefined> {
+  const id = location ? MOVED_REPO_LOCATION.exec(location)?.[1] : undefined;
+  if (!id) return undefined;
+  const headers: Record<string, string> = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'pipeline-builder' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  try {
+    const res = await fetchWithTimeout(`${GITHUB_API_BASE_URL}/repositories/${id}`, { headers });
+    if (!res.ok) return undefined;
+    const fullName = res.json<{ full_name?: unknown }>().full_name;
+    // owner/name only — never a value that could turn the message into another link.
+    if (typeof fullName !== 'string' || !/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/.test(fullName)) return undefined;
+    return `https://github.com/${fullName}`;
+  } catch {
+    return undefined;
+  }
+}
+
 /** GitHub's own flag: `internal` (an enterprise's) counts as private. */
 function visibilityOf(repoData: Record<string, unknown>): RepoVisibility {
   if (repoData.visibility === 'private' || repoData.visibility === 'internal' || repoData.private === true) return 'private';
@@ -83,8 +116,19 @@ export async function analyzeGitHubRepo(
   reader: GitHubReader = directGitHubReader(parsed, target.token),
 ): Promise<RepoAnalysis> {
   // The languages read is optional: a failed one leaves the shares empty.
-  const [repoRes, langRes] = await Promise.all([metadataRead(reader.repo()), reader.languages().catch(() => null)]);
-  assertRepoReadable(repoRes, 'GitHub', reader.authenticated ? 'token' : undefined);
+  let repoRes: Awaited<ReturnType<GitHubReader['repo']>>;
+  let langRes: Awaited<ReturnType<GitHubReader['languages']>> | null;
+  try {
+    [repoRes, langRes] = await Promise.all([metadataRead(reader.repo()), reader.languages().catch(() => null)]);
+    assertRepoReadable(repoRes, 'GitHub', reader.authenticated ? 'token' : undefined);
+  } catch (err) {
+    // A renamed repository: name its current URL rather than only saying it moved.
+    if (err instanceof RepositoryMovedError && !err.currentUrl) {
+      const currentUrl = await currentGitHubRepoUrl(err.location, target.token);
+      if (currentUrl) throw new RepositoryMovedError(err.location, currentUrl);
+    }
+    throw err;
+  }
 
   const repoData = repoRes.json<Record<string, unknown>>();
   // BYTES per language; buildAnalysis turns them into percentages.
