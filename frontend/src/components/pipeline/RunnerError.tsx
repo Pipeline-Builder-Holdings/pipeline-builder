@@ -60,8 +60,9 @@ export function runnerErrorBanner(code: string | null | undefined, ctx: RunnerEr
 }
 
 /** The banner for a Re-run / Stop refusal carrying a runner error code, or
- *  `null` for any other error (the caller shows its usual message). */
-export function runnerErrorMessage(err: unknown): ReactNode | null {
+ *  `null` for any other error (the caller shows its usual message). `pipelineId`
+ *  — the pipeline the request was for — lets a source refusal link to its editor. */
+export function runnerErrorMessage(err: unknown, pipelineId?: string | null): ReactNode | null {
   if (!isRunnerError(err)) return null;
   const d = err.details ?? {};
   return runnerErrorBanner(err.code, {
@@ -69,5 +70,6 @@ export function runnerErrorMessage(err: unknown): ReactNode | null {
     lastDeliveryAt: typeof d.lastDeliveryAt === 'string' ? d.lastDeliveryAt : null,
     runnersChecked: Array.isArray(d.runnersChecked) ? (d.runnersChecked as string[]) : null,
     reason: typeof d.reason === 'string' ? d.reason : null,
+    pipelineId,
   });
 }

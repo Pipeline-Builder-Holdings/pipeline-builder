@@ -812,6 +812,61 @@ describe('a pipeline reading its source through a connection', () => {
     const queued = await startDeploy(deps, facts({ source: codestar }), {}, 'user-1');
     expect(queued).toMatchObject({ runnerLabel: 'in-conn', region: 'eu-west-1' });
   });
+
+  it('a runner in another account, or not serving the connection\'s region, is not offered (source_connection); an unknown account is judged by region only', async () => {
+    const inConn = deployable({ label: 'in-conn', awsAccountId: '111111111111', regions: ['us-east-1', 'eu-west-1'] });
+    const otherAccount = deployable({ label: 'other-account', awsAccountId: '222222222222', regions: ['eu-west-1'] });
+    const otherRegion = deployable({ label: 'other-region', awsAccountId: '111111111111', regions: ['us-east-1'] });
+    const unknown = deployable({ label: 'unknown', awsAccountId: null, regions: ['eu-west-1', 'us-west-2'] });
+    const unknownElsewhere = deployable({ label: 'unknown-elsewhere', awsAccountId: null, regions: ['us-east-1'] });
+    // A more basic reason is kept; a prefix mismatch in another account is a source_connection (widening would not help).
+    const down = deployable({ label: 'down', awsAccountId: '222222222222', health: 'unreachable' });
+    const narrow = deployable({ label: 'narrow', awsAccountId: '222222222222', regions: ['eu-west-1'], pipelinePrefixes: ['x-'] });
+    const deps = withRunners(inConn, otherAccount, otherRegion, unknown, unknownElsewhere, down, narrow);
+    const t = await deployTargets(deps, facts({ source: codestar }), 'user-1', VIEWER);
+    const byLabel = Object.fromEntries(t.runners.map((r) => [r.label, r]));
+    expect(t.runners.map((r) => [r.label, r.reason])).toEqual([
+      ['in-conn', null], ['other-account', 'source_connection'], ['other-region', 'source_connection'], ['unknown', null],
+      ['unknown-elsewhere', 'source_connection'], ['down', 'unhealthy'], ['narrow', 'source_connection'],
+    ]);
+    expect(byLabel.narrow!.prefixFix).toBeNull();
+    // Connections are regional: a runner that can deploy it is offered only the connection's region.
+    expect(byLabel['in-conn']!.regions).toEqual(['eu-west-1']);
+    expect(byLabel.unknown!.regions).toEqual(['eu-west-1']);
+    expect(byLabel['other-account']!.regions).toEqual(['eu-west-1']);
+    expect(byLabel['other-region']!.regions).toEqual(['us-east-1']);
+  });
+
+  it('an automatic pick deploys to the connection\'s region, not the last deploy\'s elsewhere (a runner whose account is unknown)', async () => {
+    const unknown = deployable({ label: 'unknown', awsAccountId: null, regions: ['us-east-1', 'eu-west-1'] });
+    const deps = withRunners(unknown);
+    await startDeploy(deps, facts(), { runnerId: unknown.id, region: 'us-east-1' }, 'user-1');
+    for (const r of deps.store.requests.values()) deps.store.requests.set(r.id, { ...r, status: 'failed' });
+    deps.fetchMock.mockResolvedValueOnce(reply(200, { outcome: 'source_ok' }) as never);
+    await expect(startDeploy(deps, facts({ source: codestar }), {}, 'user-1')).resolves.toMatchObject({ runnerLabel: 'unknown', region: 'eu-west-1' });
+  });
+
+  it('the new-pipeline listing (no stored source) is unchanged', async () => {
+    const deps = withRunners(deployable({ label: 'a', awsAccountId: '222222222222', regions: ['us-east-1', 'eu-west-1'] }));
+    const t = await newPipelineDeployTargets(deps, { orgId: ORG, pipelineName: 'acme-shop-pipeline' }, 'user-1', VIEWER);
+    expect(t.runners[0]).toMatchObject({ reason: null, regions: ['us-east-1', 'eu-west-1'] });
+  });
+
+  it('startDeploy refuses a runner in another account and a region other than the connection\'s, before anything is queued', async () => {
+    const inConn = deployable({ label: 'in-conn', awsAccountId: '111111111111', regions: ['us-east-1', 'eu-west-1'] });
+    const otherAccount = deployable({ label: 'other-account', awsAccountId: '222222222222', regions: ['eu-west-1'] });
+    const deps = withRunners(inConn, otherAccount);
+    const named = await refusal(startDeploy(deps, facts({ source: codestar }), { runnerId: otherAccount.id, region: 'eu-west-1' }, 'user-1'));
+    expect([named.code, named.details?.reason]).toEqual(['RUNNER_NOT_DEPLOYABLE', 'source_connection']);
+    const wrongRegion = await refusal(startDeploy(deps, facts({ source: codestar }), { runnerId: inConn.id, region: 'us-east-1' }, 'user-1'));
+    expect(wrongRegion.code).toBe('SOURCE_CONNECTION_WRONG_REGION');
+    expect(wrongRegion.message).toContain('eu-west-1');
+    expect(deps.fetchMock).not.toHaveBeenCalled();
+    expect(deps.store.requests.size).toBe(0);
+    // Named without a region: the connection's region, not "choose one".
+    deps.fetchMock.mockResolvedValueOnce(reply(200, { outcome: 'source_ok' }) as never);
+    await expect(startDeploy(deps, facts({ source: codestar }), { runnerId: inConn.id }, 'user-1')).resolves.toMatchObject({ runnerLabel: 'in-conn', region: 'eu-west-1' });
+  });
 });
 
 describe('startDeploy: the source pre-check', () => {

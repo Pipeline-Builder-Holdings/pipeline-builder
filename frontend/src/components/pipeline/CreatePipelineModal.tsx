@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useEffectEvent } from 'react';
+import { useState, useRef, useEffect, useEffectEvent, useMemo } from 'react';
 import { Plus, ChevronDown, ChevronLeft, ChevronRight, FileJson, LayoutTemplate, MoreHorizontal, Rocket } from 'lucide-react';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import { FeatureLock } from '@/components/ui/FeatureLock';
@@ -130,7 +130,6 @@ export default function CreatePipelineModal({
   // Each tab's current draft (what the Check validates) and whether it holds unsaved work.
   const [checkDrafts, setCheckDrafts] = useState<Partial<Record<CreatePipelineTab, CheckDraft | null>>>({});
   const [tabDirty, setTabDirty] = useState<Partial<Record<CreatePipelineTab, boolean>>>({});
-  const reportCheckDraft = (tab: CreatePipelineTab) => (d: CheckDraft | null) => setCheckDrafts((prev) => ({ ...prev, [tab]: d }));
   // The Git URL draft's provider, and the one the last create was made from
   // (the deploy step's DORA hint: a CodeConnections source does not name it).
   const [gitProvider, setGitProvider] = useState<string | null>(null);
@@ -143,7 +142,6 @@ export default function CreatePipelineModal({
     setPendingJson(null);
     // `visited`: the Upload tab mounts (and attaches its ref) on its first visit.
   }, [pendingJson, visited]);
-  const reportDirty = (tab: CreatePipelineTab) => (dirty: boolean) => setTabDirty((prev) => (prev[tab] === dirty ? prev : { ...prev, [tab]: dirty }));
 
   const uploadRef = useRef<UploadConfigTabRef>(null);
   const formRef = useRef<FormBuilderTabRef>(null);
@@ -203,16 +201,30 @@ export default function CreatePipelineModal({
   const toast = useOptionalToast();
   // Which button started the in-flight submit (its spinner), while `submitM` is pending.
   const [submitIntent, setSubmitIntent] = useState<'create' | 'deploy' | null>(null);
-  // The Git URL review's source (runner account + how it reads) — the deploy summary's second half.
-  const [sourceSummary, setSourceSummary] = useState<SourceSummary | null>(null);
+  // Each AI tab's review source (runner account + how it reads, and a pasted ARN's mismatch) — the deploy summary's second half.
+  const [sourceSummaries, setSourceSummaries] = useState<Partial<Record<CreatePipelineTab, SourceSummary | null>>>({});
+  const sourceSummary = sourceSummaries[activeTab] ?? null;
   // Save as template: the draft it opens with (null = closed).
   const [templateDraft, setTemplateDraft] = useState<{ props: BuilderProps; name: string; description: string; keywords: string } | null>(null);
-  const reportDraft = (tab: CreatePipelineTab) => (d: PipelineDraftName | null) => setDrafts((prev) => (prev[tab] === d ? prev : { ...prev, [tab]: d }));
+  // What each tab reports back, made once per tab: the tabs list these in effect
+  // deps, so a new function every render would re-run those effects each time.
+  const tabReports = useMemo(() => {
+    const forTab = (tab: CreatePipelineTab) => ({
+      draft: (d: PipelineDraftName | null) => setDrafts((prev) => (prev[tab] === d ? prev : { ...prev, [tab]: d })),
+      checkDraft: (d: CheckDraft | null) => setCheckDrafts((prev) => ({ ...prev, [tab]: d })),
+      dirty: (dirty: boolean) => setTabDirty((prev) => (prev[tab] === dirty ? prev : { ...prev, [tab]: dirty })),
+      sourceSummary: (s: SourceSummary | null) => setSourceSummaries((prev) => (prev[tab] === s ? prev : { ...prev, [tab]: s })),
+      deployPick: (p: DeployWithPick) => setDeployPicks((prev) => ({ ...prev, [tab]: p })),
+      deployRunner: (r: { runnerId: string; region: string } | null) => setDeployRunners((prev) => ({ ...prev, [tab]: r })),
+    });
+    return { ai: forTab('ai'), prompt: forTab('prompt'), upload: forTab('upload'), form: forTab('form') } satisfies Record<CreatePipelineTab, unknown>;
+  }, []);
 
-  // Reset wizard/preview/compliance state whenever the modal (re)opens. The
-  // component is rendered unconditionally and only gated by `if (!isOpen)`, so
-  // without this a mid-flow close→reopen would restore stale step/preview/
-  // compliance state while the child tabs remount empty (stepper desync).
+  // Each (re)open is a new session. The component is rendered unconditionally
+  // and only gated by `if (!isOpen)`, so the tabs remount empty — and nothing
+  // they reported last session (drafts, unsaved work, source summaries), nor
+  // anything chosen, submitted or deploying then, may carry over: a stale
+  // `tabDirty` would make the fresh dialog ask before discarding nothing.
   useEffect(() => {
     if (isOpen) {
       setActiveTabState(initialTab);
@@ -220,10 +232,19 @@ export default function CreatePipelineModal({
       setVisibility('org');
       resetWizard();
       setPreviewError(null);
-      // A new session: nothing chosen, submitted or deploying from the last one carries over.
+      setCheckDrafts({});
+      setTabDirty({});
+      setDrafts({});
+      setSourceSummaries({});
+      setGitProvider(null);
+      setCreatedProvider(null);
+      setPendingJson(null);
+      setTemplateDraft(null);
       setSubmitted(null);
       setDeployPicks({});
       setDeployRunners({});
+      setDeployChoice(null);
+      setDeployBlocked(null);
       setDeployPhase(null);
     }
   }, [isOpen, resetWizard, initialTab]);
@@ -334,21 +355,19 @@ export default function CreatePipelineModal({
   const checkBlocks = !!checkDraft && checkBlocksCreate(check, checkDraft.tabProblems);
   const isSubmitDisabled = createLoading || submitM.pending || aiGated || checkBlocks;
   const isWizardTab = activeTab === 'form';
-  const isLastStep = isLastWizardStep;
-  // The review is where the deploy target is resolved: every direct-submit tab, the wizard's last step.
-  const showDeployWith = !aiGated && (!isWizardTab || isLastStep);
   const draft = drafts[activeTab] ?? null;
-  // The review's last step, where the draft is whole: the create buttons, the summary and Save as template.
-  const atReview = !aiGated && (!isWizardTab || isLastStep);
+  // The review — every direct-submit tab, the wizard's last step — where the draft is whole:
+  // "Deploy with" (the deploy target is resolved there), the deploy summary and Save as template.
+  const atReview = !aiGated && (!isWizardTab || isLastWizardStep);
   // Why Create and deploy can't be picked (null: it can).
-  // (From Git: a pasted connection the runner can't use would fail the deploy's source check.)
-  const sourceMismatch = activeTab === 'ai' ? sourceSummary?.mismatch ?? null : null;
+  // (An AI tab's pasted connection the runner can't use would fail the deploy's source check.)
+  const sourceMismatch = sourceSummary?.mismatch ?? null;
   const deployReason = checkBlocks
     ? 'Fix the problems the Check found first'
     : !deployChoice ? (deployBlocked ?? 'Choose a pipeline runner under "Deploy with"')
       : sourceMismatch;
   const summary = atReview && deployChoice
-    ? deploySummary({ runnerLabel: deployChoice.runnerLabel, region: deployChoice.region, secondary: deployChoice.runnerSecondary, source: activeTab === 'ai' ? sourceSummary : null })
+    ? deploySummary({ runnerLabel: deployChoice.runnerLabel, region: deployChoice.region, secondary: deployChoice.runnerSecondary, source: sourceSummary })
     : null;
 
   const accessSlot = (
@@ -428,7 +447,7 @@ export default function CreatePipelineModal({
           </Button>
         )}
 
-        {isWizardTab && !isLastStep ? (
+        {isWizardTab && !isLastWizardStep ? (
           <Button onClick={handleNext} disabled={createLoading}>
             Next
             <ChevronRight className="w-4 h-4 ml-1" />
@@ -471,12 +490,14 @@ export default function CreatePipelineModal({
 
   // Created: the form is done with; what matters now is deploying it.
   if (createdPipelineId) {
-    // A deploy starting or running carries on in the account after this closes: say so, and where to follow it.
+    // Closing mid-deploy: a running deploy carries on in the account (say where to follow it); one
+    // Create and deploy asked for that never started (its step-up not confirmed yet) is said not to have.
     const closeCreated = () => {
-      if (deployPhase === 'confirming' || deployPhase === 'deploying') {
-        const href = `/dashboard/pipelines/${encodeURIComponent(createdPipelineId)}`;
-        toast?.info('Deploy continues — follow it on the pipeline page.', 10_000, { label: 'Open pipeline', onClick: () => { void Router.push(href); } });
-      }
+      const openPipeline = { label: 'Open pipeline', onClick: () => { void Router.push(`/dashboard/pipelines/${encodeURIComponent(createdPipelineId)}`); } };
+      const notStarted = deployPhase === 'confirming'
+        || (submitted?.intent === 'deploy' && (deployPhase === null || deployPhase === 'loading'));
+      if (deployPhase === 'deploying') toast?.info('Deploy continues — follow it on the pipeline page.', 10_000, openPipeline);
+      else if (notStarted) toast?.warning('Not deployed — deploy it from its page.', 10_000, openPipeline);
       onClose();
     };
     return (
@@ -533,13 +554,13 @@ export default function CreatePipelineModal({
             disabled={createLoading}
             initialUrl={initialGitUrl}
             autoGenerate={!!initialGitUrl}
-            onDraftChange={reportDraft('ai')}
-            onCheckDraft={reportCheckDraft('ai')}
-            onDirtyChange={reportDirty('ai')}
+            onDraftChange={tabReports.ai.draft}
+            onCheckDraft={tabReports.ai.checkDraft}
+            onDirtyChange={tabReports.ai.dirty}
             onEditJson={editJson}
             onGitProviderChange={setGitProvider}
             deployTarget={deployRunners.ai ?? null}
-            onSourceSummaryChange={setSourceSummary}
+            onSourceSummaryChange={tabReports.ai.sourceSummary}
             check={check}
           />
         ) : <AiLocked />}
@@ -549,10 +570,12 @@ export default function CreatePipelineModal({
           <PromptGenerateTab
             ref={promptRef}
             disabled={createLoading}
-            onDraftChange={reportDraft('prompt')}
-            onCheckDraft={reportCheckDraft('prompt')}
-            onDirtyChange={reportDirty('prompt')}
+            onDraftChange={tabReports.prompt.draft}
+            onCheckDraft={tabReports.prompt.checkDraft}
+            onDirtyChange={tabReports.prompt.dirty}
             onEditJson={editJson}
+            deployTarget={deployRunners.prompt ?? null}
+            onSourceSummaryChange={tabReports.prompt.sourceSummary}
             check={check}
           />
         ) : <AiLocked />}
@@ -561,18 +584,18 @@ export default function CreatePipelineModal({
         <UploadConfigTab
           ref={uploadRef}
           disabled={createLoading}
-          onDraftChange={reportDraft('upload')}
-          onCheckDraft={reportCheckDraft('upload')}
-          onDirtyChange={reportDirty('upload')}
+          onDraftChange={tabReports.upload.draft}
+          onCheckDraft={tabReports.upload.checkDraft}
+          onDirtyChange={tabReports.upload.dirty}
         />
       </div>}
       {visited.has('form') && <div hidden={activeTab !== 'form'}>
         <FormBuilderTab
           ref={formRef}
-          onDirtyChange={reportDirty('form')}
-          onDraftChange={reportDraft('form')}
-          onCheckDraft={reportCheckDraft('form')}
-          checkEnabled={isLastStep}
+          onDirtyChange={tabReports.form.dirty}
+          onDraftChange={tabReports.form.draft}
+          onCheckDraft={tabReports.form.checkDraft}
+          checkEnabled={isLastWizardStep}
           disabled={createLoading}
           currentStep={currentStep}
           onStepChange={setCurrentStep}
@@ -581,7 +604,7 @@ export default function CreatePipelineModal({
       </div>}
 
       {/* The AI tabs show the Check in their review; Upload and the wizard's last step here. */}
-      {(activeTab === 'upload' || (activeTab === 'form' && isLastStep)) && checkDraft && (
+      {(activeTab === 'upload' || (activeTab === 'form' && isLastWizardStep)) && checkDraft && (
         <div className="mt-4">
           <PipelineCheckPanel check={check} project={checkDraft.props.project ?? ''} />
         </div>
@@ -592,10 +615,10 @@ export default function CreatePipelineModal({
           unseen sharing rung. */}
       {!isWizardTab && !aiGated && accessSlot}
 
-      {showDeployWith && <DeployWithField
+      {atReview && <DeployWithField
         key={activeTab} draft={draft} onChange={setDeployChoice}
-        pick={deployPicks[activeTab]} onPickChange={(p) => setDeployPicks((prev) => ({ ...prev, [activeTab]: p }))}
-        onRunnerChange={(r) => setDeployRunners((prev) => ({ ...prev, [activeTab]: r }))}
+        pick={deployPicks[activeTab]} onPickChange={tabReports[activeTab].deployPick}
+        onRunnerChange={tabReports[activeTab].deployRunner}
         onBlockedReason={setDeployBlocked} disabled={createLoading} />}
 
       {previewError && (

@@ -96,6 +96,20 @@ describe('EditPipelineModal — opened on the source', () => {
   });
 });
 
+describe('EditPipelineModal — opened on the source, an earlier step invalid', () => {
+  it('Save goes back to the step with the error and says what it is, instead of saving or doing nothing', async () => {
+    const noSub = { ...PROPS, role: { ...PROPS.role, options: { ...PROPS.role.options, conditions: {} } } };
+    apiFn('getPipelineById').mockResolvedValue({ success: true, data: { pipeline: { ...FULL, props: noSub } } });
+    render(<EditPipelineModal pipeline={SUMMARY} canPublish onClose={jest.fn<AnyFn>()} onSaved={jest.fn<AnyFn>()} initialSection="source" />);
+    await screen.findByLabelText('Repository *');
+    next();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText(/A subject condition is required/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Repository *')).not.toBeInTheDocument();
+    expect(apiFn('updatePipeline')).not.toHaveBeenCalled();
+  });
+});
+
 describe('EditPipelineModal — round trip', () => {
   it('saving without edits sends the stored props back unchanged', async () => {
     const { onSaved } = renderModal();

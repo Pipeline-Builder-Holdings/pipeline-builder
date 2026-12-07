@@ -12,11 +12,13 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { signedInPage } from './support/backend';
+import { fakeJwt, ok, signedInPage } from './support/backend';
 import { PIPELINE_ID, RUNNER_DEFAULT, RUNNER_PROD, deploy, stubDeployablePipeline } from './support/fixtures/deploys';
 
 test('pick a runner, follow the deploy through its stages, and cancel it', async ({ page }) => {
   const api = await signedInPage(page);
+  // Deploying runs behind a two-factor session (below it the panel says so instead of offering Deploy).
+  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ aal: 2 }), expiresIn: 3600 }));
   const srv = stubDeployablePipeline(api);
   srv.poll('rq-d1');
   api.on(`POST ${srv.path}/deploys`, () => {
@@ -73,6 +75,8 @@ test('pick a runner, follow the deploy through its stages, and cancel it', async
 
 test('a failed deploy explains itself, and Retry deploys again on its runner', async ({ page }) => {
   const api = await signedInPage(page);
+  // Deploying runs behind a two-factor session (below it the panel says so instead of offering Deploy).
+  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ aal: 2 }), expiresIn: 3600 }));
   const failed = deploy({
     requestId: 'rq-old', runnerId: RUNNER_DEFAULT, runnerLabel: 'default', status: 'failed', stage: 'starting',
     errorCode: 'DEPLOY_GRANT_EXPIRED', failureClass: 'platform', retryable: true, finishedAt: '2026-11-27T09:30:00Z',

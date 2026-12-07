@@ -58,7 +58,7 @@ export function usePipelineDetailActions({ id, pipeline, runnerLink, can, loadEx
   // An MFA refusal is the shell's (its enrol / sign-in-again dialog): no second error here.
   const reportActionError = (e: unknown, message: string) => {
     if (e instanceof MfaRequiredError) return;
-    setActionError(runnerErrorMessage(e) ?? message);
+    setActionError(runnerErrorMessage(e, id) ?? message);
   };
 
   // Re-read the executions a little after a run settles (ingestion is async).

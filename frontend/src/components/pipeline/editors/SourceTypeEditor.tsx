@@ -5,7 +5,7 @@ import { Select } from '@/components/ui/Select';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { ConnectionArnField } from './ConnectionArnField';
 import { SourceConnectionPicker } from '../SourceConnectionPicker';
-import type { SourcePick } from '@/lib/pipeline-source-draft';
+import { codestarRepoGitUrl, type SourcePick } from '@/lib/pipeline-source-draft';
 
 /** Props for {@link SourceTypeEditor}. */
 interface SourceTypeEditorProps {
@@ -42,18 +42,6 @@ interface SourceTypeEditorProps {
 }
 
 /**
- * The repository URL the picker matches connections against. A codestar `repo`
- * is `owner/repo` with no host, so it is read as github.com — the provider most
- * connections serve; a GitLab / Bitbucket pipeline's stored ARN then shows in the
- * picker's paste field (it is not among the GitHub connections). A templated or
- * malformed repo gives '' (the plain ARN field).
- */
-function pickerGitUrl(repo: string): string {
-  const value = repo.trim();
-  return /^[^/\s{}]+\/[^\s{}]+$/.test(value) ? `https://github.com/${value}` : '';
-}
-
-/**
  * Editor for configuring the pipeline source type and its provider-specific options.
  *
  * Renders a source type selector (GitHub, S3, CodeStar) and conditionally displays
@@ -77,7 +65,7 @@ export default function SourceTypeEditor({
     if (pick.type === 'github') switchToGitHubToken();
     else onCodestarChange('connectionArn', pick.connectionArn);
   };
-  const gitUrl = connectionPicker ? pickerGitUrl(codestar.repo) : '';
+  const gitUrl = connectionPicker ? codestarRepoGitUrl(codestar.repo) : '';
   return (
     <div className="space-y-3">
       <FormField label="Source type">

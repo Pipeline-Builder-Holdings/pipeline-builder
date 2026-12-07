@@ -304,7 +304,7 @@ describe('the session facade', () => {
 
 describe('deploy targets', () => {
   it('names why a runner is not deployable', () => {
-    expect([...DEPLOY_TARGET_REASONS]).toEqual(['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region']);
+    expect([...DEPLOY_TARGET_REASONS]).toEqual(['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection']);
   });
 });
 
