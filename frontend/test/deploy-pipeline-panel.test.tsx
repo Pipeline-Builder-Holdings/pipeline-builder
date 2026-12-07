@@ -272,6 +272,30 @@ describe('progress, cancel, failure, resume', () => {
     expect(await screen.findByRole('combobox', { name: /pipeline runner/i })).toBeInTheDocument();
   });
 
+  it.each(['SOURCE_CONNECTION_WRONG_ACCOUNT', 'SOURCE_CONNECTION_NOT_AVAILABLE', 'GITHUB_TOKEN_MISSING'])('a %s failure links to the pipeline\'s source, not the runners', async (errorCode) => {
+    api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'failed', errorCode, failureClass: 'definition', retryable: false }) });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    const failure = await screen.findByTestId('deploy-failure');
+    expect(within(failure).getByRole('link', { name: 'Change the source connection' })).toHaveAttribute('href', '/dashboard/pipelines/p1?edit=source');
+    expect(within(failure).queryByRole('link', { name: 'Pipeline runners settings' })).not.toBeInTheDocument();
+  });
+
+  it('a preselect (the create form\'s "Deploy with") outranks the server\'s preferred runner and region — when it can still deploy', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner({ regions: ['us-east-1', 'eu-west-1'] }), runner({ id: 'r2', label: 'dr', regions: ['us-west-2', 'eu-west-1'] })], { preferred: { runnerId: 'r1', region: 'us-east-1', via: 'org_default' } }));
+    render(<DeployPipelinePanel pipelineId="p1" preselect={{ runnerId: 'r2', region: 'eu-west-1' }} />);
+    expect(await screen.findByRole('combobox', { name: /pipeline runner/i })).toHaveValue('r2');
+    expect(screen.getByRole('combobox', { name: /region/i })).toHaveValue('eu-west-1');
+    expect(api.startPipelineDeploy).not.toHaveBeenCalled();
+  });
+
+  it('a preselected runner that can no longer deploy falls back to the server\'s choice', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr', deployable: false, reason: 'unhealthy' })], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    render(<DeployPipelinePanel pipelineId="p1" preselect={{ runnerId: 'r2', region: 'us-east-1' }} />);
+    expect(await screen.findByRole('button', { name: /^Deploy/ })).toBeEnabled();
+    expect(screen.queryByRole('combobox', { name: /pipeline runner/i })).toBeNull();
+  });
+
   it('a non-retryable failure offers no Retry', async () => {
     api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
     api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'failed', errorCode: 'STACK_OWNED_BY_OTHER_PIPELINE', failureClass: 'definition', retryable: false }) });

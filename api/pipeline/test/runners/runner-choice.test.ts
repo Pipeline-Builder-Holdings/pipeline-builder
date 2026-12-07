@@ -17,7 +17,7 @@ import { ORG, PARENT, PIPE, runnerRow, testDeps } from '../helpers/runner-fakes.
 const entry = (over: Parameters<typeof runnerRow>[0] = {}, depth = 0): EligibleRunner => ({ runner: runnerRow(over), depth });
 const judged = (e: EligibleRunner, reason: DeployTargetReason | null = null) => ({ entry: e, reason });
 const ctx = (over: Partial<RunnerChoiceContext> = {}): RunnerChoiceContext => ({
-  pipelineLast: null, defaultId: null, defaultOutside: null, lastUsedId: null, ...over,
+  pipelineLast: null, defaultId: null, defaultOutside: null, lastUsedId: null, sourceConnection: null, ...over,
 });
 
 describe('chooseByPrecedence', () => {
@@ -62,6 +62,46 @@ describe('chooseByPrecedence', () => {
 
   it('a runner with several regions and no preference leaves the region to choose', () => {
     expect(chooseByPrecedence([judged(a)], ctx()).pick).toMatchObject({ entry: a, region: null, via: 'only_usable' });
+  });
+});
+
+describe('chooseByPrecedence: a pipeline whose source is a connection', () => {
+  const CONN = { accountId: '111111111111', region: 'eu-west-1' };
+  const inConn = entry({ label: 'in-conn', awsAccountId: '111111111111', regions: ['us-east-1', 'eu-west-1'], awsHomeRegion: 'us-east-1' });
+  const otherAccount = entry({ label: 'other-account', awsAccountId: '222222222222', regions: ['eu-west-1'] });
+  const wrongRegion = entry({ label: 'wrong-region', awsAccountId: '111111111111', regions: ['us-east-1'] });
+
+  it('0 · a runner in the connection\'s account serving its region beats the last deploy and the default, in the connection\'s region', () => {
+    const r = chooseByPrecedence([judged(otherAccount), judged(inConn), judged(wrongRegion)], ctx({
+      sourceConnection: CONN, pipelineLast: { runnerId: otherAccount.runner.id, region: 'eu-west-1' }, defaultId: wrongRegion.runner.id,
+    }));
+    expect(r.pick).toMatchObject({ entry: inConn, via: 'source_connection', region: 'eu-west-1' });
+    expect(r.defaultSkipped).toBeNull();
+  });
+
+  it('the pipeline\'s last deploy still wins when it already matches the connection (in the connection\'s region)', () => {
+    const twin = entry({ label: 'twin', awsAccountId: '111111111111', regions: ['eu-west-1'] });
+    const r = chooseByPrecedence([judged(inConn), judged(twin)], ctx({
+      sourceConnection: CONN, pipelineLast: { runnerId: inConn.runner.id, region: 'us-east-1' }, defaultId: twin.runner.id,
+    }));
+    expect(r.pick).toMatchObject({ entry: inConn, via: 'pipeline_last_deploy', region: 'eu-west-1' });
+  });
+
+  it('several match: the org default among them, then the caller\'s last-used, then the first', () => {
+    const twin = entry({ label: 'twin', awsAccountId: '111111111111', regions: ['eu-west-1'] });
+    expect(chooseByPrecedence([judged(inConn), judged(twin)], ctx({ sourceConnection: CONN, defaultId: twin.runner.id })).pick)
+      .toMatchObject({ entry: twin, via: 'source_connection', region: 'eu-west-1' });
+    expect(chooseByPrecedence([judged(inConn), judged(twin)], ctx({ sourceConnection: CONN, lastUsedId: twin.runner.id })).pick)
+      .toMatchObject({ entry: twin, via: 'source_connection' });
+    expect(chooseByPrecedence([judged(inConn), judged(twin)], ctx({ sourceConnection: CONN })).pick)
+      .toMatchObject({ entry: inConn, via: 'source_connection' });
+  });
+
+  it('a matching runner that can\'t do the job, or none matching: the usual order', () => {
+    expect(chooseByPrecedence([judged(inConn, 'unhealthy'), judged(otherAccount), judged(wrongRegion)], ctx({ sourceConnection: CONN, defaultId: otherAccount.runner.id })).pick)
+      .toMatchObject({ entry: otherAccount, via: 'org_default' });
+    expect(chooseByPrecedence([judged(otherAccount), judged(wrongRegion)], ctx({ sourceConnection: CONN, pipelineLast: { runnerId: wrongRegion.runner.id, region: 'us-east-1' } })).pick)
+      .toMatchObject({ entry: wrongRegion, via: 'pipeline_last_deploy', region: 'us-east-1' });
   });
 });
 
@@ -110,5 +150,18 @@ describe('loadChoiceContext', () => {
     const c = await loadChoiceContext(deps, { orgId: ORG, userId: 'u1', pipelineId: PIPE }, [{ runner: r, depth: 0 }]);
     expect(c.pipelineLast).toEqual({ runnerId: r.id, region: 'eu-west-1' });
     expect(c.lastUsedId).toBe(r.id);
+  });
+
+  it('the account and region of the pipeline\'s source connection (codeconnections or the older codestar-connections ARN); none for any other source', async () => {
+    const deps = testDeps();
+    const q = { orgId: ORG, userId: 'u1', pipelineId: PIPE };
+    const codestar = (connectionArn: string) => ({ type: 'codestar', options: { repo: 'acme/app', branch: 'main', connectionArn } });
+    expect((await loadChoiceContext(deps, { ...q, source: codestar('arn:aws:codeconnections:eu-west-1:111111111111:connection/abc-123') }, [])).sourceConnection)
+      .toEqual({ accountId: '111111111111', region: 'eu-west-1' });
+    expect((await loadChoiceContext(deps, { ...q, source: codestar('arn:aws:codestar-connections:us-west-2:222222222222:connection/abc-123') }, [])).sourceConnection)
+      .toEqual({ accountId: '222222222222', region: 'us-west-2' });
+    expect((await loadChoiceContext(deps, { ...q, source: codestar('not-an-arn') }, [])).sourceConnection).toBeNull();
+    expect((await loadChoiceContext(deps, { ...q, source: { type: 'github', options: { repo: 'acme/app' } } }, [])).sourceConnection).toBeNull();
+    expect((await loadChoiceContext(deps, q, [])).sourceConnection).toBeNull();
   });
 });

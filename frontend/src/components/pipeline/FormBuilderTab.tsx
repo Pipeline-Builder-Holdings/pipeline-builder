@@ -136,7 +136,8 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
     // The Official catalog is not in `GET /plugins`: listings (installed
     // or implicit Official) come from the catalog, for artifact-key output dirs.
     const { entries: catalog } = usePluginCatalog();
-    const [visitedSteps, setVisitedSteps] = useState<Set<number>>(new Set([0]));
+    // The step it opens on counts as visited (an editor opened on the source starts there).
+    const [visitedSteps, setVisitedSteps] = useState<Set<number>>(() => new Set([0, currentStep]));
 
     useImperativeHandle(ref, () => ({
       getProps: (): BuilderProps | null => {

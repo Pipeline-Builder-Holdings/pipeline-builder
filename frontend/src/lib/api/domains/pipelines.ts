@@ -238,6 +238,11 @@ const DRAIN_PAGE_SIZE = 1000;
 /** Runaway guard for the drain — 50 × 1000 rows is far past any real org. */
 const DRAIN_MAX_PAGES = 50;
 
+/** A source-options query string: `fresh` (skip the server's cached listing) is sent only when true. */
+function sourceOptionsQuery({ fresh, ...q }: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }): string {
+  return buildQuery({ ...q, ...(fresh ? { fresh: true } : {}) });
+}
+
 export function pipelinesApi(core: ApiCore) {
   return {
     // ============================================
@@ -575,15 +580,20 @@ export function pipelinesApi(core: ApiCore) {
      * that match `gitUrl`, the org's GitHub token secret (github.com), the org's
      * last-used connection — or why they can't be listed. `runnerId` / `region`:
      * the "Deploy with" choice (absent: the server resolves the runner).
+     * `fresh`: skip the server's cached listing (e.g. right after a connection's
+     * handshake was finished in the AWS console); sent only when true.
      */
-    getSourceOptions: async (q: { gitUrl: string; runnerId?: string; region?: string }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${buildQuery(q)}`, { signal: opts?.signal });
+    getSourceOptions: async (q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<SourceOptionsDto>>(`/api/pipelines/source-options${sourceOptionsQuery(q)}`, { signal: opts?.signal });
     },
 
-    /** `GET /pipelines/:pipelineId/source-options` — the same for a stored pipeline (the edit page), defaulting to the runner it last deployed through. */
-    getPipelineSourceOptions: async (pipelineId: string, q: { gitUrl: string; runnerId?: string; region?: string }, opts?: { signal?: AbortSignal }) => {
+    /**
+     * `GET /pipelines/:pipelineId/source-options` — the same for a stored pipeline (the edit page), defaulting to a
+     * runner in its source connection's account and region, else the runner it last deployed through. `fresh`: as above.
+     */
+    getPipelineSourceOptions: async (pipelineId: string, q: { gitUrl: string; runnerId?: string; region?: string; fresh?: boolean }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<SourceOptionsDto>>(
-        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${buildQuery(q)}`,
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/source-options${sourceOptionsQuery(q)}`,
         { signal: opts?.signal },
       );
     },

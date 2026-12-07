@@ -10,6 +10,9 @@ export const WIZARD_STEPS = [
   { label: 'Stages', shortLabel: 'Stages' },
 ] as const;
 
+/** The wizard step holding the pipeline's source (connection, repository, branch): Synth. */
+export const SOURCE_WIZARD_STEP = 1;
+
 const STEP_PREFIXES: string[][] = [
   ['project', 'organization', 'pipelineName', 'role'],
   ['synth'],

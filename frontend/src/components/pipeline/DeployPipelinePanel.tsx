@@ -26,7 +26,7 @@ import {
   DEPLOY_PANEL_ANCHOR, DEPLOY_STATUS_LABEL, DEPLOY_TARGET_REASON_COPY, DORA_HELP_HREF, deployedTriggerCopy, deployFailureCopy, deployStageSteps,
   defaultSkippedCopy, deployTargetLabel, isActiveDeployStatus, preselectTarget, targetLabel, isEndedDeployStatus, logHintGuidance, pipelineRunsHref,
 } from '@/lib/pipeline-deploys';
-import { PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
+import { PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY, pipelineSourceEditHref, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
 
 type TargetRunner = DeployTargetsDto['runners'][number];
 
@@ -112,7 +112,7 @@ function StageSteps({ deploy }: { deploy: DeployRequestDto }) {
  * code's copy, next steps and where the build log is, with Retry / Change
  * runner when it is retryable. The latest deploy is resumed on mount.
  */
-export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, onPhase, autoStart, sourceProvider, className = '' }: {
+export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, onPhase, autoStart, preselect, sourceProvider, className = '' }: {
   pipelineId: string;
   /**
    * The Git provider of the pipeline's repository, when the opener knows it (the
@@ -132,6 +132,12 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
    * instead), or the runner can no longer deploy it (the normal choice). Once.
    */
   autoStart?: DeployStartChoice;
+  /**
+   * Create only: the runner and region the person picked under "Deploy with",
+   * selected here without starting anything. Outranks the server's preferred
+   * pick; ignored (the server's pick stands) when it can no longer deploy.
+   */
+  preselect?: DeployStartChoice;
   className?: string;
 }) {
   const targets = useFetch(
@@ -143,8 +149,8 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
   const tracker = useDeployRequestTracker(pipelineId, {
     onSettled: (d) => { if (d.status === 'deployed') onDeployedRef.current?.(); },
   });
-  const [picked, setPicked] = useState<string | null>(null);
-  const [pickedRegion, setPickedRegion] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(preselect?.runnerId ?? null);
+  const [pickedRegion, setPickedRegion] = useState<string | null>(preselect?.region ?? null);
   const [confirm, setConfirm] = useState<DeployChoice | null>(null);
   // The deploy a cancel was accepted for (a running one keeps running until its build stops).
   const [cancelRequested, setCancelRequested] = useState<string | null>(null);
@@ -290,6 +296,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
             {copy.nextSteps.map((s) => <li key={s}>{s}</li>)}
           </ul>
           {copy.link === 'runners' && <p className="mt-1"><Link href={PIPELINE_RUNNERS_HREF} className="action-link">Pipeline runners settings</Link></p>}
+          {copy.link === 'source' && <p className="mt-1"><Link href={pipelineSourceEditHref(pipelineId)} className="action-link">Change the source connection</Link></p>}
           {deploy.logHint && (
             <p className="mt-2 text-xs" data-testid="deploy-log-hint">{logHintGuidance(deploy.logHint)}</p>
           )}

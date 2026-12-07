@@ -11,6 +11,7 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { OWNER, signedInPage } from './support/backend';
+import { fitsWidth as fitsWidthAt, noHorizontalScroll as noHorizontalScrollAt } from './support/layout';
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -29,37 +30,8 @@ const GENERATED = {
   stages: [{ stageName: 'Build', steps: [{ plugin: { name: 'python' }, preCommands: ['pip install -r requirements.txt && python -m pytest --junitxml=reports/junit.xml'] }] }],
 };
 
-/** The element's box is inside the viewport and its own content is not clipped. */
-async function fitsWidth(el: Locator): Promise<void> {
-  await el.scrollIntoViewIfNeeded();
-  const box = await el.boundingBox();
-  expect(box, 'element is laid out').not.toBeNull();
-  expect(box!.x).toBeGreaterThanOrEqual(0);
-  expect(box!.x + box!.width).toBeLessThanOrEqual(WIDTH);
-  const clipped = await el.evaluate((node) => {
-    const all = [node, ...node.querySelectorAll('*')] as HTMLElement[];
-    return all.filter((n) => n.scrollWidth > n.clientWidth + 1 && !['auto', 'scroll'].includes(getComputedStyle(n).overflowX))
-      .map((n) => `${n.tagName.toLowerCase()}: ${n.textContent?.trim().slice(0, 40)}`);
-  });
-  expect(clipped).toEqual([]);
-}
-
-/** Nothing in the page or the dialog scrolls sideways, and no element reaches past the right edge. */
-async function noHorizontalScroll(page: Page, dialog: Locator): Promise<void> {
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(WIDTH);
-  const overflowing = await dialog.evaluate((root, width) => {
-    const all = [root, ...root.querySelectorAll('*')] as HTMLElement[];
-    const scrollers = all.filter((n) => n.scrollWidth > n.clientWidth + 1 && ['auto', 'scroll'].includes(getComputedStyle(n).overflowX)
-      // A code / JSON block may scroll on its own; the layout around it may not.
-      && !n.matches('pre, pre *, textarea, [data-allow-x-scroll], [data-allow-x-scroll] *'));
-    const past = all.filter((n) => {
-      const r = n.getBoundingClientRect();
-      return r.width > 0 && r.right > width + 1 && !n.closest('pre, [data-allow-x-scroll]');
-    });
-    return [...scrollers, ...past].map((n) => `${n.tagName.toLowerCase()}.${String(n.className).slice(0, 60)}: ${n.textContent?.trim().slice(0, 40)}`);
-  }, WIDTH);
-  expect(overflowing).toEqual([]);
-}
+const fitsWidth = (el: Locator) => fitsWidthAt(el, WIDTH);
+const noHorizontalScroll = (page: Page, dialog: Locator) => noHorizontalScrollAt(page, dialog, WIDTH);
 
 async function openGitUrlTab(page: Page, stream?: Array<Record<string, unknown>>) {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });

@@ -12,6 +12,8 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { Modal } from '@/components/ui/Modal';
+import { useOptionalToast } from '@/hooks/useOptionalToast';
+import Router from 'next/router';
 import GitUrlTab, { GitUrlTabRef } from './GitUrlTab';
 import PromptGenerateTab, { PromptGenerateTabRef } from './PromptGenerateTab';
 import UploadConfigTab, { UploadConfigTabRef } from './UploadConfigTab';
@@ -19,7 +21,8 @@ import FormBuilderTab, { FormBuilderTabRef } from './FormBuilderTab';
 import { WIZARD_STEPS } from '@/lib/wizard-validation';
 import { JsonPreviewPanel } from './JsonPreviewPanel';
 import { DeployNextStep } from './PipelineDeployGuidance';
-import { DeployWithField, type DeployWithChoice, type PipelineDraftName } from './DeployWithField';
+import type { DeployPanelPhase } from './DeployPipelinePanel';
+import { DeployWithField, type DeployWithChoice, type DeployWithPick, type PipelineDraftName } from './DeployWithField';
 import { useBuilderWizard } from '@/hooks/useBuilderWizard';
 import { useIsDirty } from '@/hooks/useIsDirty';
 import { useMutation } from '@/hooks/useMutation';
@@ -37,8 +40,13 @@ interface CreatePipelineModalProps {
   isOpen: boolean;
   /** Callback to close the modal. */
   onClose: () => void;
-  /** Callback invoked with assembled BuilderProps when the user submits. */
-  onSubmit: (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]) => Promise<void>;
+  /**
+   * Callback invoked with assembled BuilderProps when the user submits.
+   * Resolves `true` once the pipeline was created (`false` when the create was
+   * refused): an AI draft is reported accepted right then, while its tab is
+   * still mounted — the form gives way to the next step in the same render.
+   */
+  onSubmit: (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]) => Promise<boolean>;
   /** Whether a create request is in flight. */
   createLoading: boolean;
   /** Error message from the last create attempt, if any. */
@@ -181,9 +189,18 @@ export default function CreatePipelineModal({
   // "Deploy with": each tab's draft name, the runner it resolved to, and what the last submit asked for.
   const [drafts, setDrafts] = useState<Partial<Record<CreatePipelineTab, PipelineDraftName | null>>>({});
   const [deployChoice, setDeployChoice] = useState<DeployWithChoice | null>(null);
+  // Each tab's "Deploy with": the person's pick (kept while another tab shows — the field remounts per tab),
+  // and the runner it shows, MFA or not (the Git URL tab's reads the repository and lists the source connections).
+  const [deployPicks, setDeployPicks] = useState<Partial<Record<CreatePipelineTab, DeployWithPick>>>({});
+  const [deployRunners, setDeployRunners] = useState<Partial<Record<CreatePipelineTab, { runnerId: string; region: string } | null>>>({});
   // Why "Deploy with" has no choice yet (Create and deploy's reason in the split button's menu).
   const [deployBlocked, setDeployBlocked] = useState<string | null>(null);
-  const [deployIntent, setDeployIntent] = useState<DeployWithChoice | null>(null);
+  // What the last submit asked for, and the "Deploy with" choice it saw: the next
+  // step starts the deploy there (Create and deploy) or preselects it (Create only).
+  const [submitted, setSubmitted] = useState<{ intent: 'create' | 'deploy'; choice: DeployWithChoice | null } | null>(null);
+  // The created view's deploy phase (closing mid-deploy says it continues).
+  const [deployPhase, setDeployPhase] = useState<DeployPanelPhase | null>(null);
+  const toast = useOptionalToast();
   // Which button started the in-flight submit (its spinner), while `submitM` is pending.
   const [submitIntent, setSubmitIntent] = useState<'create' | 'deploy' | null>(null);
   // The Git URL review's source (runner account + how it reads) — the deploy summary's second half.
@@ -203,7 +220,11 @@ export default function CreatePipelineModal({
       setVisibility('org');
       resetWizard();
       setPreviewError(null);
-      setDeployIntent(null);
+      // A new session: nothing chosen, submitted or deploying from the last one carries over.
+      setSubmitted(null);
+      setDeployPicks({});
+      setDeployRunners({});
+      setDeployPhase(null);
     }
   }, [isOpen, resetWizard, initialTab]);
 
@@ -225,21 +246,12 @@ export default function CreatePipelineModal({
     if (createError) recheckAfterRefusal();
   }, [createError]);
 
-  // A create that succeeded from an AI tab ACCEPTED that tab's draft (the AI
-  // usage report's acceptance rate). Read on the success transition only.
-  const draftCreated = useEffectEvent(() => {
-    authoringTabs[activeTab].markAccepted?.();
-  });
-  useEffect(() => {
-    if (createSuccess) draftCreated();
-  }, [createSuccess]);
-
   // The draft is resolved (organization lookup, From Git's names prompt)
   // before onSubmit flips createLoading — `useMutation`'s synchronous lock stops
   // a second click in that window from creating the pipeline twice.
   const submitM = useMutation({
     fn: async (intent: 'create' | 'deploy', choice: DeployWithChoice | null, create: () => Promise<void>) => {
-      setDeployIntent(choice);
+      setSubmitted({ intent, choice });
       setSubmitIntent(intent);
       setCreatedProvider(activeTab === 'ai' ? gitProvider : null);
       try {
@@ -250,6 +262,16 @@ export default function CreatePipelineModal({
     },
     errorFallback: 'Could not create the pipeline',
   });
+  // A refused create is said at the top of the body, likely scrolled away from
+  // the review's buttons (or off a phone's screen): bring it into view and focus it.
+  const createErrorMessage = createError ?? submitM.error;
+  const createErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!createErrorMessage) return;
+    const el = createErrorRef.current;
+    el?.scrollIntoView?.({ block: 'nearest' });
+    el?.focus({ preventScroll: true });
+  }, [createErrorMessage]);
   if (!isOpen) return null;
 
   const handlePreview = async () => {
@@ -259,9 +281,8 @@ export default function CreatePipelineModal({
   };
 
   const handleSubmit = (intent: 'create' | 'deploy' = 'create') => {
-    const choice = intent === 'deploy' ? deployChoice : null;
-    if (intent === 'deploy' && !choice) return;
-    void submitM.run(intent, choice, submitCreate);
+    if (intent === 'deploy' && !deployChoice) return;
+    void submitM.run(intent, deployChoice, submitCreate);
   };
 
   /**
@@ -290,7 +311,12 @@ export default function CreatePipelineModal({
     if (!props) return;
     const { desc, kw } = tabDescriptionKeywords();
     const keywordsArray = kw.split(',').map(k => k.trim()).filter(k => k);
-    await onSubmit(props, visibility, desc || undefined, keywordsArray.length > 0 ? keywordsArray : undefined);
+    const tab = authoringTabs[activeTab];
+    const created = await onSubmit(props, visibility, desc || undefined, keywordsArray.length > 0 ? keywordsArray : undefined);
+    // A create from an AI tab ACCEPTED that tab's draft (the AI usage report's
+    // acceptance rate) — reported now: the opener's next render replaces the
+    // form (and the tab) with the next step, whose unmount would discard it.
+    if (created) tab.markAccepted?.();
   };
 
   /** Edit JSON from an AI tab: the draft moves into the Upload tab's editor. */
@@ -315,9 +341,12 @@ export default function CreatePipelineModal({
   // The review's last step, where the draft is whole: the create buttons, the summary and Save as template.
   const atReview = !aiGated && (!isWizardTab || isLastStep);
   // Why Create and deploy can't be picked (null: it can).
+  // (From Git: a pasted connection the runner can't use would fail the deploy's source check.)
+  const sourceMismatch = activeTab === 'ai' ? sourceSummary?.mismatch ?? null : null;
   const deployReason = checkBlocks
     ? 'Fix the problems the Check found first'
-    : deployChoice ? null : (deployBlocked ?? 'Choose a pipeline runner under "Deploy with"');
+    : !deployChoice ? (deployBlocked ?? 'Choose a pipeline runner under "Deploy with"')
+      : sourceMismatch;
   const summary = atReview && deployChoice
     ? deploySummary({ runnerLabel: deployChoice.runnerLabel, region: deployChoice.region, secondary: deployChoice.runnerSecondary, source: activeTab === 'ai' ? sourceSummary : null })
     : null;
@@ -387,7 +416,7 @@ export default function CreatePipelineModal({
         <Button
           variant="secondary"
           onClick={requestClose}
-          disabled={createLoading}
+          disabled={createLoading || submitM.pending}
         >
           Cancel
         </Button>
@@ -442,19 +471,31 @@ export default function CreatePipelineModal({
 
   // Created: the form is done with; what matters now is deploying it.
   if (createdPipelineId) {
+    // A deploy starting or running carries on in the account after this closes: say so, and where to follow it.
+    const closeCreated = () => {
+      if (deployPhase === 'confirming' || deployPhase === 'deploying') {
+        const href = `/dashboard/pipelines/${encodeURIComponent(createdPipelineId)}`;
+        toast?.info('Deploy continues — follow it on the pipeline page.', 10_000, { label: 'Open pipeline', onClick: () => { void Router.push(href); } });
+      }
+      onClose();
+    };
     return (
       <Modal
         title="Pipeline created"
-        onClose={onClose}
+        onClose={closeCreated}
         maxWidth="max-w-2xl"
         footer={(
           <div className="flex items-center justify-end">
-            <Button onClick={onClose}>Done</Button>
+            <Button onClick={closeCreated}>Done</Button>
           </div>
         )}
       >
         <SuccessAlert message={createSuccess} className="mb-4" />
-        <DeployNextStep pipelineId={createdPipelineId} autoStart={deployIntent ?? undefined} onDeployed={onDeployed} sourceProvider={createdProvider ?? undefined} />
+        <DeployNextStep
+          pipelineId={createdPipelineId}
+          autoStart={submitted?.intent === 'deploy' ? submitted.choice ?? undefined : undefined}
+          preselect={submitted?.intent === 'create' ? submitted.choice ?? undefined : undefined}
+          onPhase={setDeployPhase} onDeployed={onDeployed} sourceProvider={createdProvider ?? undefined} />
       </Modal>
     );
   }
@@ -472,8 +513,14 @@ export default function CreatePipelineModal({
       footer={footer}
       // Any tab's draft — every tab stays mounted, so a draft on a hidden tab counts.
       dirty={Object.values(tabDirty).some(Boolean) || ownFieldsDirty}
+      // A create in flight: closing now would lose its result (and the next step).
+      busy={createLoading || submitM.pending}
     >
-      <ErrorAlert message={createError ?? submitM.error} className="mb-4" />
+      {createErrorMessage && (
+        <div ref={createErrorRef} tabIndex={-1} className="outline-none" data-testid="create-error">
+          <ErrorAlert message={createErrorMessage} className="mb-4" />
+        </div>
+      )}
       <SuccessAlert message={createSuccess} className="mb-4" />
 
 
@@ -491,7 +538,7 @@ export default function CreatePipelineModal({
             onDirtyChange={reportDirty('ai')}
             onEditJson={editJson}
             onGitProviderChange={setGitProvider}
-            deployTarget={deployChoice}
+            deployTarget={deployRunners.ai ?? null}
             onSourceSummaryChange={setSourceSummary}
             check={check}
           />
@@ -545,7 +592,11 @@ export default function CreatePipelineModal({
           unseen sharing rung. */}
       {!isWizardTab && !aiGated && accessSlot}
 
-      {showDeployWith && <DeployWithField key={activeTab} draft={draft} onChange={setDeployChoice} onBlockedReason={setDeployBlocked} disabled={createLoading} />}
+      {showDeployWith && <DeployWithField
+        key={activeTab} draft={draft} onChange={setDeployChoice}
+        pick={deployPicks[activeTab]} onPickChange={(p) => setDeployPicks((prev) => ({ ...prev, [activeTab]: p }))}
+        onRunnerChange={(r) => setDeployRunners((prev) => ({ ...prev, [activeTab]: r }))}
+        onBlockedReason={setDeployBlocked} disabled={createLoading} />}
 
       {previewError && (
         <div className="mt-4 rounded-xl bg-warning-bg border border-warning-border p-3">

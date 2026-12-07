@@ -85,6 +85,17 @@ beforeEach(() => {
   apiFn('updatePipeline').mockResolvedValue({ success: true, data: {} });
 });
 
+describe('EditPipelineModal — opened on the source', () => {
+  it('starts on the step with the source (a deploy\'s source-connection failure links here), and saves from there on', async () => {
+    render(<EditPipelineModal pipeline={SUMMARY} canPublish onClose={jest.fn<AnyFn>()} onSaved={jest.fn<AnyFn>()} initialSection="source" />);
+    expect(await screen.findByLabelText('Repository *')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Project *')).not.toBeInTheDocument();
+    next();
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(apiFn('updatePipeline')).toHaveBeenCalledTimes(1));
+  });
+});
+
 describe('EditPipelineModal — round trip', () => {
   it('saving without edits sends the stored props back unchanged', async () => {
     const { onSaved } = renderModal();

@@ -22,7 +22,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import { ApiError, MfaRequiredError } from '../src/lib/api/errors';
-import { PIPELINE_RUNNERS_HREF, RUNNER_ERROR_COPY } from '../src/lib/pipeline-runners';
+import { PIPELINE_RUNNERS_HREF, RUNNER_ERROR_COPY, pipelineSourceEditHref } from '../src/lib/pipeline-runners';
 import { RUN_REQUEST_POLL } from '../src/hooks/useRunRequestTracker';
 import { runnerErrorBanner, runnerErrorMessage } from '../src/components/pipeline/RunnerError';
 import { RUNNER_LINK_CHECK_STALE_MS } from '../src/components/pipeline/RunnerLinkStatus';
@@ -252,7 +252,9 @@ describe('Re-run through a pipeline runner', () => {
     expect(banner).toHaveTextContent(copy.body);
     expect(banner).toHaveTextContent('Runner: Production');
     const link = within(banner).queryByRole('link');
-    if (copy.link) expect(link).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    // A source failure is fixed on the pipeline itself (its editor, on the source); the rest on the runners panel.
+    if (copy.link === 'source') expect(link).toHaveAttribute('href', pipelineSourceEditHref('p1'));
+    else if (copy.link) expect(link).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
     else expect(link).toBeNull();
     expect(screen.queryByTestId('run-request-status')).not.toBeInTheDocument();
     expect(pageToast.success).not.toHaveBeenCalled();

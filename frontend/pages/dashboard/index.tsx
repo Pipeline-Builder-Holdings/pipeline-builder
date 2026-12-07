@@ -248,7 +248,7 @@ export default function DashboardPage() {
     setShowCreateModal(true);
   };
 
-  const handleCreateSubmit = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]) => {
+  const handleCreateSubmit = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]): Promise<boolean> => {
     setCreateLoading(true);
     setCreateError(null);
     setCreateSuccess(null);
@@ -266,8 +266,10 @@ export default function DashboardPage() {
       // The list this page (and every other pipeline view) reads is now wrong.
       invalidate.pipelines();
       fetchData();
+      return true;
     } catch (err: unknown) {
       setCreateError(formatError(err, 'Failed to create pipeline'));
+      return false;
     } finally {
       setCreateLoading(false);
     }

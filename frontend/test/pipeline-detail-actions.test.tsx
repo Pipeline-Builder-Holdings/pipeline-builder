@@ -26,6 +26,13 @@ jest.mock('@/hooks/useFeatureGate', () => ({
 }));
 jest.mock('@/components/pipeline/ScorecardCard', () => ({ __esModule: true, ScorecardCard: () => null }));
 jest.mock('@/components/pipeline/PipelineContextCard', () => ({ __esModule: true, PipelineContextCard: () => null }));
+// The editor itself has its own tests: here, only which section it opens on.
+jest.mock('@/components/pipeline/EditPipelineModal', () => ({
+  __esModule: true,
+  default: (props: { initialSection?: string; onClose: () => void }) => (
+    <div data-testid="edit-modal">edit:{props.initialSection ?? 'start'}<button type="button" onClick={props.onClose}>Close editor</button></div>
+  ),
+}));
 
 const mockRouter = { query: {} as Record<string, string>, pathname: '/dashboard/pipelines/[id]', isReady: true, replace: jest.fn<AnyFn>(), push: jest.fn<AnyFn>() };
 jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => mockRouter));
@@ -222,5 +229,35 @@ describe('pipeline detail — Recent runs card', () => {
     render(<PipelineDetailPage />);
     expect(await screen.findByText(/Loading runs/)).toBeInTheDocument();
     expect(screen.queryByText('No recorded runs yet.')).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * A deploy that failed on its source connection links here with `?edit=source`:
+ * the editor opens on the source (no hunting for it), and the query is dropped
+ * so a reload or Back doesn't open it again.
+ */
+describe('opening the editor on the source (?edit=source)', () => {
+  it('a reader who cannot edit the pipeline gets no editor', async () => {
+    mockRouter.query = { id: 'p1', edit: 'source' };
+    mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1' }, can: () => false });
+    render(<PipelineDetailPage />);
+    expect(await screen.findByText(/Not deployed yet/)).toBeInTheDocument();
+    expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
+  });
+
+  it('opens the edit modal on the source section; closing it drops the query', async () => {
+    mockRouter.query = { id: 'p1', edit: 'source' };
+    render(<PipelineDetailPage />);
+    expect(await screen.findByTestId('edit-modal')).toHaveTextContent('edit:source');
+    fireEvent.click(screen.getByRole('button', { name: 'Close editor' }));
+    expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
+    expect(mockRouter.replace).toHaveBeenCalledWith({ pathname: '/dashboard/pipelines/[id]', query: { id: 'p1' } }, undefined, { shallow: true });
+  });
+
+  it('without the query the editor stays closed', async () => {
+    render(<PipelineDetailPage />);
+    expect(await screen.findByText(/Not deployed yet/)).toBeInTheDocument();
+    expect(screen.queryByTestId('edit-modal')).not.toBeInTheDocument();
   });
 });

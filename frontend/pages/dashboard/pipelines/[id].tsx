@@ -39,6 +39,7 @@ import { PipelineDetailHeaderActions } from '@/components/pipeline/detail/Pipeli
 import { PipelineOverviewTab } from '@/components/pipeline/detail/PipelineOverviewTab';
 import { RunnerStepUpDialogs } from '@/components/pipeline/detail/RunnerStepUpDialogs';
 import { canWritePipeline } from '@/lib/resource-helpers';
+import { EDIT_SOURCE_QUERY } from '@/lib/pipeline-runners';
 import { formatError } from '@/lib/constants';
 
 // Inactive tabs and on-demand dialogs load as their own chunks, on first render.
@@ -87,6 +88,9 @@ function PipelineDetail({ id }: { id: string }) {
   } = actions;
 
   const [showEdit, setShowEdit] = useState(false);
+  // `?edit=source` handled once (see editFromSourceLink below).
+  const router = useRouter();
+  const [sourceLinkDone, setSourceLinkDone] = useState(false);
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   // What the deploy panel last read about THIS pipeline: a runner can deploy it (the banner then just says "Deploy").
   const [deployability, setDeployability] = useState<{ pipelineId: string; canDeploy: boolean } | null>(null);
@@ -104,6 +108,17 @@ function PipelineDetail({ id }: { id: string }) {
   // gates every pipeline mutation on `pipelines:write`, so a read-only member
   // must not see them enabled (matches the list page).
   const canEdit = pipeline ? canWritePipeline(can, isSuperAdmin, pipeline, user?.id, user?.organizationId) : false;
+  // `?edit=source` (a deploy that failed on its source connection links here):
+  // the editor opens on the source until it is closed, then the query goes so
+  // Back / a reload don't open it again.
+  const editFromSourceLink = router.query.edit === EDIT_SOURCE_QUERY.edit && canEdit && !sourceLinkDone;
+  const closeEdit = () => {
+    setShowEdit(false);
+    if (!editFromSourceLink) return;
+    setSourceLinkDone(true);
+    const { edit: _edit, ...query } = router.query;
+    void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+  };
 
   return (
     <DashboardLayout
@@ -223,12 +238,13 @@ function PipelineDetail({ id }: { id: string }) {
         </>
       )}
 
-      {showEdit && pipeline && (
+      {(showEdit || editFromSourceLink) && pipeline && (
         <EditPipelineModal
           pipeline={pipeline}
           canPublish={can('pipelines:publish')}
-          onClose={() => setShowEdit(false)}
-          onSaved={() => { setShowEdit(false); reloadPipeline(); }}
+          initialSection={editFromSourceLink ? 'source' : undefined}
+          onClose={closeEdit}
+          onSaved={() => { closeEdit(); reloadPipeline(); }}
         />
       )}
 

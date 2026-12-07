@@ -134,6 +134,8 @@ export interface SourceSummary {
     | { kind: 'github-token' }
     | { kind: 'pasted' }
     | null;
+  /** Why the pasted connection can't serve the deploy (another account or region) — blocks Create and deploy; null when it can. */
+  mismatch: string | null;
 }
 
 /**

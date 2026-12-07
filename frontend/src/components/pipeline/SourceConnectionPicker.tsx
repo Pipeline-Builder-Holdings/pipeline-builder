@@ -25,20 +25,23 @@
  * afresh; one the new listing also has stays chosen.
  */
 
-import { useEffect, useEffectEvent, useId, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import {
   githubOwnerProblem, githubTokenStoreCommand, MAX_SOURCE_CONNECTIONS, providerForHost, repositoryLocation, SOURCE_CONNECTION_PROVIDERS, type RepoVisibility,
   type SourceConnectionDto,
 } from '@pipeline-builder/api-core/pipeline-source';
 import { ConnectionArnField } from '@/components/pipeline/editors/ConnectionArnField';
+import { Button } from '@/components/ui/Button';
 import { Callout } from '@/components/ui/Callout';
 import { FormField } from '@/components/ui/FormField';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { Select } from '@/components/ui/Select';
+import { TAP_TARGET } from '@/components/ui/responsive';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useFetch } from '@/hooks/useFetch';
+import { useEventCallback } from '@/hooks/useLatest';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatDate } from '@/lib/format';
@@ -94,9 +97,13 @@ export function SourceConnectionPicker({
   const location = useMemo(() => repositoryLocation(settledUrl), [settledUrl]);
   const runnerId = deployTarget?.runnerId;
   const region = deployTarget?.region;
+  // The next read goes past the server's listing cache (Check again / back to the tab with a handshake pending).
+  const freshNext = useRef(false);
   const read = useFetch(async (signal) => {
     if (!location) return null;
-    const q = { gitUrl: lookupGitUrl(settledUrl), ...(runnerId ? { runnerId } : {}), ...(region ? { region } : {}) };
+    const fresh = freshNext.current;
+    freshNext.current = false;
+    const q = { gitUrl: lookupGitUrl(settledUrl), ...(runnerId ? { runnerId } : {}), ...(region ? { region } : {}), ...(fresh ? { fresh: true } : {}) };
     const res = pipelineId
       ? await api.getPipelineSourceOptions(pipelineId, q, { signal })
       : await api.getSourceOptions(q, { signal });
@@ -106,6 +113,18 @@ export function SourceConnectionPicker({
   }, [settledUrl, pipelineId, runnerId, region]);
   const answer = location ? read.data : null;
   const options = answer?.available ? answer : null;
+  const checkAgain = useEventCallback(() => {
+    freshNext.current = true;
+    void read.refetch();
+  });
+  // A handshake is finished in the AWS console, in another tab: coming back re-reads, while one is pending.
+  const hasPending = !!options?.connections.some((c) => c.status === 'PENDING');
+  useEffect(() => {
+    if (!hasPending) return undefined;
+    const onVisible = () => { if (document.visibilityState === 'visible') checkAgain(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [hasPending, checkAgain]);
   const [pasting, setPasting] = useState(false);
   // Once the person has chosen, nothing is chosen for them again — until a move
   // to another account or region clears their choice.
@@ -163,10 +182,15 @@ export function SourceConnectionPicker({
   const chosen = options?.connections.find((c) => c.arn === (value.type === 'codestar' ? value.connectionArn : '')) ?? null;
   const showPaste = !options || selectValue === PASTE;
 
-  // The deploy summary's half: the runner's account and how the source reads.
+  // A pasted ARN in another account or region than the runner deploys to (a listed one is the account's own).
+  const pastedMismatch = options && value.type === 'codestar' && !chosen
+    ? pastedArnMismatch(value.connectionArn, options.runnerAccountId, options.region)
+    : null;
+  // The deploy summary's half: the runner's account, how the source reads, and whether it can.
   const summaryKey = JSON.stringify([
     options?.runnerAccountId ?? null,
     value.type === 'github' ? 'token' : chosen ? chosen.arn : value.connectionArn ? 'pasted' : '',
+    pastedMismatch,
   ]);
   const reportSummary = useEffectEvent(() => {
     if (!onSummaryChange) return;
@@ -175,7 +199,7 @@ export function SourceConnectionPicker({
     if (value.type === 'github') via = { kind: 'github-token' };
     else if (chosen) via = { kind: 'connection', name: chosen.name, providerType: chosen.providerType };
     else if (value.connectionArn.trim()) via = { kind: 'pasted' };
-    onSummaryChange({ accountId, via });
+    onSummaryChange({ accountId, via, mismatch: via?.kind === 'pasted' ? pastedMismatch : null });
   });
   useEffect(() => { reportSummary(); }, [summaryKey]);
 
@@ -188,10 +212,7 @@ export function SourceConnectionPicker({
         disabled={disabled}
         error={error}
       />
-      {options && value.type === 'codestar' && (() => {
-        const mismatch = pastedArnMismatch(value.connectionArn, options.runnerAccountId, options.region);
-        return mismatch ? <p role="status" className="text-xs text-warning-strong mt-1" data-testid="pasted-arn-mismatch">{mismatch}</p> : null;
-      })()}
+      {pastedMismatch && <p role="status" className="text-xs text-warning-strong mt-1" data-testid="pasted-arn-mismatch">{pastedMismatch}</p>}
     </>
   );
 
@@ -297,6 +318,11 @@ export function SourceConnectionPicker({
               , then choose it here.
             </li>
           ))}
+          <li>
+            <Button type="button" size="sm" variant="secondary" className={TAP_TARGET} onClick={checkAgain} disabled={read.loading}>
+              {read.loading ? 'Checking…' : 'Check again'}
+            </Button>
+          </li>
         </ul>
       )}
 

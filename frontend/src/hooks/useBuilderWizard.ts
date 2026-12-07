@@ -30,8 +30,8 @@ export interface BuilderJsonPreview {
  * (`canProceed`), keeps the builder's own step in lockstep, and scrolls the
  * modal body (`scrollRef`) back to the top.
  */
-export function useBuilderWizard(formRef: RefObject<FormBuilderTabRef | null>) {
-  const [currentStep, setCurrentStep] = useState(0);
+export function useBuilderWizard(formRef: RefObject<FormBuilderTabRef | null>, initialStep = 0) {
+  const [currentStep, setCurrentStep] = useState(initialStep);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [json, setJsonState] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -56,14 +56,14 @@ export function useBuilderWizard(formRef: RefObject<FormBuilderTabRef | null>) {
     formRef.current?.goToStep(step);
   }, [currentStep, formRef]);
 
-  /** Back to step one with the preview closed (a new subject, or a reopened modal). */
+  /** Back to the opening step with the preview closed (a new subject, or a reopened modal). */
   const reset = useCallback(() => {
-    setCurrentStep(0);
+    setCurrentStep(initialStep);
     setOpen(false);
     setJsonState(null);
     setError(null);
     setApplied(false);
-  }, []);
+  }, [initialStep]);
 
   const show = useCallback((props: BuilderProps | null) => {
     setError(null);

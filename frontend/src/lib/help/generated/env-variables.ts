@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: cd65d49f9654385b27725138ce0eab70b7d3fc94042bd23645bb7faf3c724653
+// SOURCE-SHA256: cf5401ab5a0457552d351c0810ccd93053780b08ad22ffbe1b12d3cf3cbad952
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -4619,12 +4619,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SOURCE_OPTIONS_REQUESTS_PER_MINUTE",
               "30",
-              "Source connection listings (GET /pipelines/source-options, a signed list_sources to the runner) an org may start per minute (minimum 1). A cached listing doesn't count. Above it the picker answers rate_limited and falls back to pasting a connection ARN."
+              "Source connection listings (GET /pipelines/source-options, a signed list_sources to the runner) an org may start per minute (minimum 1). A cached listing doesn't count; one asked for with fresh=true (which skips the cache) does. Above it the picker answers rate_limited and falls back to pasting a connection ARN."
             ],
             [
               "SOURCE_OPTIONS_CACHE_SECONDS",
               "60",
-              "How long one runner + region + repository listing is reused before the runner is asked again (minimum 5)."
+              "How long one runner + region + repository listing is reused before the runner is asked again (minimum 5). A listing asked for with fresh=true skips the cached one (so a connection whose handshake was just finished in the AWS console shows AVAILABLE at once) and is cached in its place."
             ]
           ]
         },

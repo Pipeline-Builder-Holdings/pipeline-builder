@@ -7,6 +7,12 @@
  * through the API or CLI, the Source connection listing and the repository
  * reads all ask this:
  *
+ *   0. for a pipeline whose source is a CodeConnections connection: a runner
+ *      in the connection's AWS account that serves its region, in that region
+ *      (the pipeline's last deploy runner when it is one, else the org
+ *      default, else the caller's last-used one among them, else the first) —
+ *      a runner anywhere else gets the deploy refused
+ *      (SOURCE_CONNECTION_WRONG_ACCOUNT / _WRONG_REGION);
  *   1. the pipeline's last deploy runner (and its region);
  *   2. the org's default connector — its explicit one, else its only eligible
  *      connector — in its home region when allowed;
@@ -17,10 +23,11 @@
  * Each step applies only to a runner that can do the job (`reason` null — the
  * caller judges that: deploy vs. listing differ). A default passed over at
  * step 2 is reported with its reason, so the picker can say why; a default
- * outranked at step 1 was not passed over and is not reported.
+ * outranked at step 0 or 1 was not passed over and is not reported.
  */
 
 import type { DefaultRunnerSkippedDto, DeployTargetReason, RunnerPickSource } from '@pipeline-builder/api-core/pipeline-runners';
+import { connectionArnParts } from '@pipeline-builder/api-core/pipeline-source';
 import type { RunnerDeps } from './deps.js';
 import type { EligibleRunner } from './routing.js';
 import type { RunnerRow } from './store.js';
@@ -41,6 +48,17 @@ export interface RunnerChoiceContext {
   defaultOutside: { runnerId: string; label: string } | null;
   /** The runner of the caller's most recent deploy request in the org. */
   lastUsedId: string | null;
+  /** The AWS account and region of the pipeline's source connection (an existing pipeline reading through one only). */
+  sourceConnection: { accountId: string; region: string } | null;
+}
+
+/** The account and region of a pipeline's `synth.source` connection, or null (not a connection source, or no valid ARN). */
+export function sourceConnectionOf(source: unknown): RunnerChoiceContext['sourceConnection'] {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+  const { type, options } = source as { type?: unknown; options?: { connectionArn?: unknown } | null };
+  if (type !== 'codestar' || typeof options?.connectionArn !== 'string') return null;
+  const parts = connectionArnParts(options.connectionArn);
+  return parts ? { accountId: parts.accountId, region: parts.region } : null;
 }
 
 /** The automatic pick (null: choose) and a default passed over on the way. */
@@ -63,8 +81,18 @@ const onlyRegion = (runner: Pick<RunnerRow, 'regions'>): string | null => ((runn
 export function chooseByPrecedence(judged: readonly JudgedRunner[], ctx: RunnerChoiceContext): RunnerChoice {
   const find = (id: string | null) => (id ? judged.find((j) => j.entry.runner.id.toLowerCase() === id.toLowerCase()) : undefined);
   const usable = judged.filter((j) => j.reason === null);
-
   const last = ctx.pipelineLast ? find(ctx.pipelineLast.runnerId) : undefined;
+
+  const conn = ctx.sourceConnection;
+  if (conn) {
+    const matching = usable.filter((j) => j.entry.runner.awsAccountId === conn.accountId && (j.entry.runner.regions ?? []).includes(conn.region));
+    const isMatch = (j: JudgedRunner | undefined) => (j && matching.includes(j) ? j : undefined);
+    const lastMatch = isMatch(last);
+    if (lastMatch) return { pick: { entry: lastMatch.entry, region: conn.region, via: 'pipeline_last_deploy' }, defaultSkipped: null };
+    const hit = isMatch(find(ctx.defaultId)) ?? isMatch(find(ctx.lastUsedId)) ?? matching[0];
+    if (hit) return { pick: { entry: hit.entry, region: conn.region, via: 'source_connection' }, defaultSkipped: null };
+  }
+
   if (last && last.reason === null) {
     const region = ctx.pipelineLast!.region && (last.entry.runner.regions ?? []).includes(ctx.pipelineLast!.region)
       ? ctx.pipelineLast!.region
@@ -96,9 +124,9 @@ export async function orgDefaultRunner(deps: RunnerDeps, orgId: string, eligible
   return { defaultRunnerId: eligible.length === 1 ? eligible[0]!.runner.id : null, defaultExplicit: false };
 }
 
-/** Load the order's context for org `orgId` (and its pipeline `pipelineId`, when it exists), given its eligible runners. */
+/** Load the order's context for org `orgId` (and its pipeline `pipelineId` with its `synth.source`, when it exists), given its eligible runners. */
 export async function loadChoiceContext(
-  deps: RunnerDeps, q: { orgId: string; userId: string; pipelineId?: string }, eligible: readonly EligibleRunner[],
+  deps: RunnerDeps, q: { orgId: string; userId: string; pipelineId?: string; source?: unknown }, eligible: readonly EligibleRunner[],
 ): Promise<RunnerChoiceContext> {
   const [dflt, lastUsedId, lastDeploy] = await Promise.all([
     orgDefaultRunner(deps, q.orgId, eligible),
@@ -120,5 +148,6 @@ export async function loadChoiceContext(
     defaultId,
     defaultOutside,
     lastUsedId,
+    sourceConnection: sourceConnectionOf(q.source),
   };
 }

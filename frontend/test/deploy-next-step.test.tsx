@@ -44,4 +44,21 @@ describe('DeployNextStep', () => {
     fireEvent.click(screen.getByText('fire-deployed'));
     expect(onDeployed).toHaveBeenCalledTimes(1);
   });
+
+  it('announces its heading and lead as the deploy moves on (a live status, not only a visual change)', () => {
+    render(<DeployNextStep pipelineId="p1" autoStart={{ runnerId: 'r1', region: 'us-east-1' }} />);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent(/Deploying it.*The pipeline is saved\. Confirm it's you/);
+    fireEvent.click(screen.getByText('deployed'));
+    expect(screen.getByRole('status')).toHaveTextContent(/Deployed.*The pipeline is saved and deployed\./);
+    // The panel's own controls are not part of what is announced.
+    expect(screen.getByRole('status')).not.toHaveTextContent('fire-deployed');
+  });
+
+  it('reports the panel\'s phase to its opener', () => {
+    const onPhase = jest.fn();
+    render(<DeployNextStep pipelineId="p1" onPhase={onPhase} />);
+    fireEvent.click(screen.getByText('confirming'));
+    expect(onPhase).toHaveBeenLastCalledWith('confirming');
+  });
 });
