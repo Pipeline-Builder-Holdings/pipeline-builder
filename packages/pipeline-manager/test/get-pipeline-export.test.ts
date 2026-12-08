@@ -22,6 +22,9 @@ jest.unstable_mockModule('../src/utils/output-utils.js', () => ({
   printKeyValue: jest.fn(),
   printSection: jest.fn(),
   printDebug: jest.fn(),
+  printBlank: jest.fn(),
+  printDivider: jest.fn(),
+  setMachineOutput: jest.fn(),
   outputData: mockOutputData,
 }));
 jest.unstable_mockModule('../src/utils/command-utils.js', () => ({

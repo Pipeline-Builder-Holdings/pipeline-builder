@@ -106,12 +106,24 @@ describe('version', () => {
   it('--verbose without CDK, and --check-config with no token warns', async () => {
     getCdkInfo.mockReturnValue({ available: false, error: 'cdk: not found' });
     delete process.env.PLATFORM_TOKEN;
-    await run(version, ['version', '--verbose', '--check-config']);
+    await expect(run(version, ['version', '--verbose', '--check-config'])).rejects.toThrow('__EXIT_8__');
     expect(text()).toContain('AWS CDK is not installed');
     expect(text()).toContain('Error: cdk: not found');
     expect(text()).toContain('Not installed');
-    expect(text()).toMatch(/Configuration is (valid|invalid)/);
+    expect(text()).toContain('Configuration is invalid');
     expect(text()).toContain('PLATFORM_TOKEN is required for API operations');
+  });
+
+  /**
+   * Regression: `version --check-config` printed "Configuration is invalid" and
+   * exited 0, so a CI step meant to verify the CLI's setup always passed.
+   */
+  it('--check-config exits CONFIGURATION (8) when the configuration is unusable, in both modes', async () => {
+    process.env.PLATFORM_BASE_URL = 'http://platform.example.com';
+    await expect(run(version, ['version', '--check-config'])).rejects.toThrow('__EXIT_8__');
+    logged.length = 0;
+    await expect(run(version, ['version', '--json', '--check-config'])).rejects.toThrow('__EXIT_8__');
+    expect(JSON.parse(logged.join('\n'))).toMatchObject({ configuration: { valid: false, error: expect.stringContaining('https') } });
   });
 
   it('--json emits one machine-readable document', async () => {

@@ -24,6 +24,8 @@ jest.unstable_mockModule('aws-cdk-lib/aws-codebuild', () => ({
   BuildEnvironmentVariableType: { PLAINTEXT: 'PLAINTEXT', SECRETS_MANAGER: 'SECRETS_MANAGER' },
   LinuxBuildImage: { STANDARD_8_0: 'aws/codebuild/standard:8.0' },
   BuildSpec: { fromObject: jest.fn((o: unknown) => ({ __buildSpec: o })) },
+  Cache: { local: jest.fn(), bucket: jest.fn() },
+  LocalCacheMode: { SOURCE: 'LOCAL_SOURCE_CACHE', DOCKER_LAYER: 'LOCAL_DOCKER_LAYER_CACHE', CUSTOM: 'LOCAL_CUSTOM_CACHE' },
 }));
 jest.unstable_mockModule('aws-cdk-lib/pipelines', () => ({
   CodeBuildStep: mockCodeBuildStep,
@@ -50,6 +52,8 @@ jest.unstable_mockModule('../src/core/metadata-builder.js', () => ({
   metadataForShellStep: jest.fn(() => ({})),
   metadataForBuildEnvironment: jest.fn(() => ({})),
   networkConfigFromMetadata: jest.fn(() => undefined),
+  asInt: jest.fn(),
+  isTrue: jest.fn((v: unknown) => v === true || v === 'true'),
 }));
 jest.unstable_mockModule('../src/core/network.js', () => ({
   resolveNetwork: jest.fn(() => ({})),

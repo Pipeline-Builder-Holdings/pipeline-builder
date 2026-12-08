@@ -654,7 +654,9 @@ publishToNpm(apiCore);
 // `./pipeline-naming` (the limits a pipeline's project and names must fit, which
 // the create form validates as it is typed) and `./pipeline-source` (what a
 // pipeline's synth.source must be to deploy — the create review checks its
-// "Source connection" with the same rule the service refuses writes by) are
+// "Source connection" with the same rule the service refuses writes by) and
+// `./oidc-subject` (whether an OIDC role's `:sub` condition is scoped — the rule
+// the role form, the API schema and the synth trust builder share) are
 // dependency-free and imported by the BROWSER — the frontend
 // consumes them directly instead of keeping hand-maintained mirrors. `./testing` is the test-helper entry (src/testing):
 // never part of the root barrel, and dropped from the packed package below so
@@ -688,6 +690,9 @@ setPublicSurface(apiCore, {
   // The sensitive-KEY denylist, so the audit UI's client-side redaction masks
   // the keys the services' loggers mask instead of a hand-synced copy.
   './sensitive-keys': entry('lib/types/sensitive-keys'),
+  // The OIDC role trust rule (is a `:sub` condition scoped?), so the role form
+  // refuses the subjects the API and the synth refuse.
+  './oidc-subject': entry('lib/types/oidc-subject'),
   './testing': entry('lib/testing/index'),
   './s3': entry('lib/services/s3-client'),
   // The env readers (envInt/envBool/envStr) as a LEAF: utils/env.ts has no
@@ -717,6 +722,7 @@ apiCore.package.addField('typesVersions', {
     'pipeline-naming': ['lib/types/pipeline-naming.d.ts'],
     'pipeline-source': ['lib/types/pipeline-source.d.ts'],
     'sensitive-keys': ['lib/types/sensitive-keys.d.ts'],
+    'oidc-subject': ['lib/types/oidc-subject.d.ts'],
   },
 });
 // Test helpers are workspace-only: `pnpm deploy --prod` (every service image)
@@ -1420,6 +1426,7 @@ if (frontend.jest) {
     '^@pipeline-builder/api-core/pipeline-naming$': '<rootDir>/../packages/api-core/src/types/pipeline-naming.ts',
     '^@pipeline-builder/api-core/pipeline-source$': '<rootDir>/../packages/api-core/src/types/pipeline-source.ts',
     '^@pipeline-builder/api-core/sensitive-keys$': '<rootDir>/../packages/api-core/src/types/sensitive-keys.ts',
+    '^@pipeline-builder/api-core/oidc-subject$': '<rootDir>/../packages/api-core/src/types/oidc-subject.ts',
     // plugin-scan.ts is the one mapped subpath with RELATIVE imports — its two
     // dependency-free leaves, written with the `.js` extension the compiled lib
     // needs. Mapped to source, those specifiers name files that do not exist

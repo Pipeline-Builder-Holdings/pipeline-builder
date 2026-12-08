@@ -14,7 +14,7 @@
  * reload. Documented in docs/environment-variables.md with the rest.
  */
 
-import { envBool, envInt, envList, envOneOf, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, MAX_TIMER_MS, envList, envOneOf, envStr } from '@pipeline-builder/api-core';
 
 export const envLite = {
   /**
@@ -112,17 +112,17 @@ export const envLite = {
   /** Bound on the domain-ownership DNS TXT lookup, so a slow or hostile
    *  resolver cannot hang the verify request. */
   get domainDnsTimeoutMs(): number {
-    return envInt('DOMAIN_DNS_TIMEOUT_MS', 4000, { min: 500 });
+    return envInt('DOMAIN_DNS_TIMEOUT_MS', 4000, { min: 500, max: MAX_TIMER_MS });
   },
 
   /** Mongo `maxTimeMS` on the member-roster search aggregation. */
   get memberSearchMaxTimeMs(): number {
-    return envInt('ORG_MEMBER_SEARCH_MAX_TIME_MS', 5000, { min: 500 });
+    return envInt('ORG_MEMBER_SEARCH_MAX_TIME_MS', 5000, { min: 500, max: MAX_TIMER_MS });
   },
 
   /** Wall-clock cap on fetching an org's SAML IdP metadata URL in self-setup. */
   get samlMetadataFetchTimeoutMs(): number {
-    return envInt('SAML_METADATA_FETCH_TIMEOUT_MS', 5000, { min: 500 });
+    return envInt('SAML_METADATA_FETCH_TIMEOUT_MS', 5000, { min: 500, max: MAX_TIMER_MS });
   },
 
   /** How long a just-rotated refresh token still yields the pair that replaced
@@ -141,7 +141,7 @@ export const envLite = {
   /** How long an MFA-reset request waits for a second admin before it can no
    *  longer be approved (services/mfa-recovery.ts). */
   get mfaResetRequestTtlMs(): number {
-    return envInt('MFA_RESET_REQUEST_TTL_MS', 86_400_000, { min: 60_000 });
+    return envInt('MFA_RESET_REQUEST_TTL_MS', 86_400_000, { min: 60_000, max: MAX_TIMER_MS });
   },
 
   /** Break-glass rate limit (services/impersonation-service.ts): emergency

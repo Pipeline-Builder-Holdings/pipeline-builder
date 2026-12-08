@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { CODEPIPELINE_NAME_MAX_LENGTH, envInt, envStr, MAX_PAGE_LIMIT as SHARED_MAX_PAGE_LIMIT, DEFAULT_PAGE_LIMIT as SHARED_DEFAULT_PAGE_LIMIT } from '@pipeline-builder/api-core';
+import { CODEPIPELINE_NAME_MAX_LENGTH, envInt, envStr, MAX_TIMER_MS, MAX_PAGE_LIMIT as SHARED_MAX_PAGE_LIMIT, DEFAULT_PAGE_LIMIT as SHARED_DEFAULT_PAGE_LIMIT } from '@pipeline-builder/api-core';
 import type { AppConfig } from './config-types.js';
 import {
   loadRegistryConfig,
@@ -58,7 +58,7 @@ export class CoreConstants {
   static readonly DEFAULT_PLUGIN_VERSION = envStr('DEFAULT_PLUGIN_VERSION', '1.0.0');
 
   // SSE stream timeout for AI generation endpoints
-  static readonly SSE_STREAM_TIMEOUT_MS = envInt('SSE_STREAM_TIMEOUT_MS', 300_000, { min: 1 }); // 5 min
+  static readonly SSE_STREAM_TIMEOUT_MS = envInt('SSE_STREAM_TIMEOUT_MS', 300_000, { min: 1, max: MAX_TIMER_MS }); // 5 min
 
   // Git provider API base URLs (configurable for enterprise instances)
   static readonly GITHUB_API_BASE_URL = envStr('GITHUB_API_BASE_URL', 'https://api.github.com');
@@ -84,20 +84,20 @@ export class CoreConstants {
 
   // Database connection
   static readonly DB_MAX_RETRIES = envInt('DB_MAX_RETRIES', 3, { min: 0 });
-  static readonly DB_RETRY_DELAY_MS = envInt('DB_RETRY_DELAY_MS', 1_000, { min: 0 }); // 1s
+  static readonly DB_RETRY_DELAY_MS = envInt('DB_RETRY_DELAY_MS', 1_000, { min: 0, max: MAX_TIMER_MS }); // 1s
 
   // Response compression
   static readonly COMPRESSION_THRESHOLD_BYTES = envInt('COMPRESSION_THRESHOLD_BYTES', 1_024, { min: 0 });
 
   // Idempotency
-  static readonly IDEMPOTENCY_TTL_MS = envInt('IDEMPOTENCY_TTL_MS', 300_000, { min: 1 }); // 5 min
+  static readonly IDEMPOTENCY_TTL_MS = envInt('IDEMPOTENCY_TTL_MS', 300_000, { min: 1, max: MAX_TIMER_MS }); // 5 min
   // Lifetime of an IN-FLIGHT reservation (no response yet). Bounds how long a
   // key stays locked (409) when the process dies mid-handler; must exceed the
   // longest legitimate handler run, since an expired reservation lets a
   // duplicate through.
-  static readonly IDEMPOTENCY_PENDING_TTL_MS = envInt('IDEMPOTENCY_PENDING_TTL_MS', 120_000, { min: 1 }); // 2 min
+  static readonly IDEMPOTENCY_PENDING_TTL_MS = envInt('IDEMPOTENCY_PENDING_TTL_MS', 120_000, { min: 1, max: MAX_TIMER_MS }); // 2 min
   static readonly IDEMPOTENCY_MAX_STORE_SIZE = envInt('IDEMPOTENCY_MAX_STORE_SIZE', 10_000, { min: 1 });
-  static readonly IDEMPOTENCY_CLEANUP_INTERVAL_MS = envInt('IDEMPOTENCY_CLEANUP_INTERVAL_MS', 60_000, { min: 1 }); // 1 min
+  static readonly IDEMPOTENCY_CLEANUP_INTERVAL_MS = envInt('IDEMPOTENCY_CLEANUP_INTERVAL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }); // 1 min
 
 
   // Server-side cache TTLs (seconds)

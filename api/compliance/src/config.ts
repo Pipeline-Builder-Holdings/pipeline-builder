@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envInt } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envInt, MAX_TIMER_MS } from '@pipeline-builder/api-core';
 
 /**
  * The compliance service's env-tunable settings, in one place.
@@ -94,7 +94,7 @@ interface AppConfig {
 export const config: AppConfig = {
   rules: {
     maxRegexLength: envInt('COMPLIANCE_MAX_REGEX_LENGTH', 100, { min: 1 }),
-    regexTimeoutMs: envInt('COMPLIANCE_REGEX_TIMEOUT_MS', 50, { min: 1 }),
+    regexTimeoutMs: envInt('COMPLIANCE_REGEX_TIMEOUT_MS', 50, { min: 1, max: MAX_TIMER_MS }),
   },
   validate: {
     maxAttributeKeys: envInt('COMPLIANCE_MAX_ATTRIBUTE_KEYS', 100, { min: 1 }),
@@ -103,18 +103,18 @@ export const config: AppConfig = {
   scan: {
     progressBatchSize: envInt('COMPLIANCE_SCAN_PROGRESS_BATCH_SIZE', 10, { min: 1 }),
     concurrency: envInt('COMPLIANCE_SCAN_CONCURRENCY', 10, { min: 1 }),
-    staleTimeoutMs: envInt('COMPLIANCE_SCAN_STALE_TIMEOUT_MS', 2 * 60 * 60 * 1000, { min: 60_000 }),
+    staleTimeoutMs: envInt('COMPLIANCE_SCAN_STALE_TIMEOUT_MS', 2 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
     entityPageSize: envInt('COMPLIANCE_SCAN_ENTITY_PAGE_SIZE', 1000, { min: 1 }),
     entityMaxTotal: envInt('COMPLIANCE_SCAN_ENTITY_MAX_TOTAL', 100_000, { min: 1 }),
   },
   scanScheduler: {
-    intervalMs: envInt('SCAN_SCHEDULER_INTERVAL_MS', 60_000, { min: 1000 }),
-    lockTtlMs: envInt('SCAN_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
+    intervalMs: envInt('SCAN_SCHEDULER_INTERVAL_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
+    lockTtlMs: envInt('SCAN_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
     batchSize: envInt('COMPLIANCE_SCAN_SWEEP_BATCH_SIZE', 10, { min: 1, max: 1000 }),
   },
   digest: {
-    intervalMs: envInt('DIGEST_SCHEDULER_INTERVAL_MS', 3_600_000, { min: 1000 }),
-    lockTtlMs: envInt('DIGEST_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
+    intervalMs: envInt('DIGEST_SCHEDULER_INTERVAL_MS', 3_600_000, { min: 1000, max: MAX_TIMER_MS }),
+    lockTtlMs: envInt('DIGEST_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
     // Capped far under Postgres's 65535 bind parameters (markDigestsSent's IN list).
     pageSize: envInt('COMPLIANCE_DIGEST_PAGE_SIZE', 500, { min: 1, max: 10_000 }),
     maxPagesPerFlush: envInt('COMPLIANCE_DIGEST_MAX_PAGES_PER_FLUSH', 20, { min: 1 }),
@@ -125,16 +125,16 @@ export const config: AppConfig = {
   },
   auditRetentionDays: envInt('COMPLIANCE_AUDIT_RETENTION_DAYS', 180, { min: 1 }),
   auditPrune: {
-    intervalMs: envInt('COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
-    startupDelayMs: envInt('COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS', 60_000, { min: 0 }),
-    lockTtlMs: envInt('COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
+    intervalMs: envInt('COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
+    startupDelayMs: envInt('COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS', 60_000, { min: 0, max: MAX_TIMER_MS }),
+    lockTtlMs: envInt('COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
     batchSize: envInt('COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE', 5000, { min: 1, max: 100_000 }),
   },
   exemptionExpiryWarnDays: envInt('COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS', 7, { min: 1, max: 90 }),
   exemptionExpiry: {
-    intervalMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
-    startupDelayMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS', 90_000, { min: 0 }),
-    lockTtlMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
+    intervalMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
+    startupDelayMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS', 90_000, { min: 0, max: MAX_TIMER_MS }),
+    lockTtlMs: envInt('COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
   },
-  notifyTimeoutMs: envInt('COMPLIANCE_NOTIFY_TIMEOUT_MS', 5000, { min: 1 }),
+  notifyTimeoutMs: envInt('COMPLIANCE_NOTIFY_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
 };

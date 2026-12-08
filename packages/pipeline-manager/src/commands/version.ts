@@ -105,6 +105,9 @@ export function version(program: Command): void {
     .option('--check-config', 'Verify configuration status', false)
     .option('--json', 'Output in JSON format', false)
     .action((options, command: Command) => {
+      // Set when `--check-config` finds the configuration unusable; the exit
+      // happens after the report (and outside the try, so it is not re-reported).
+      let configInvalid = false;
       try {
         // `--verbose` is also a program-level option, which Commander binds to
         // the program — so `options.verbose` alone never sees it.
@@ -127,6 +130,9 @@ export function version(program: Command): void {
             executionId,
             timestamp: new Date().toISOString(),
           }, null, 2));
+          // `--check-config` is a CHECK: an unusable configuration must fail
+          // the CI step that runs it, not print `valid: false` and exit 0.
+          configInvalid = !configStatus.valid;
           return;
         }
 
@@ -204,6 +210,7 @@ export function version(program: Command): void {
               printWarning('Could not load full configuration');
             }
           } else {
+            configInvalid = true;
             printError('Configuration is invalid');
             if (configStatus.error) {
               console.log(red(`  Error: ${configStatus.error}`));
@@ -218,7 +225,7 @@ export function version(program: Command): void {
             CLI_CONFIG_PATH: envStatus.configPath ? green('✓ Set') : dim('(not set - using default)'),
           });
 
-          if (!envStatus.token) {
+          if (configInvalid && !envStatus.token) {
             console.log('');
             printWarning('PLATFORM_TOKEN is required for API operations');
             console.log(dim('  Set it with: export PLATFORM_TOKEN="your-token-here"'));
@@ -246,6 +253,8 @@ export function version(program: Command): void {
             },
           },
         });
+      } finally {
+        if (configInvalid) process.exit(ERROR_CODES.CONFIGURATION);
       }
     });
   // NOTE: `-v`/`--version` is handled by commander's own `.version(...)` in

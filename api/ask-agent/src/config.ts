@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envBool, envInt, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The Ask service's env-tunable settings, in one place.
@@ -71,9 +71,9 @@ export const config: AppConfig = {
     draftOutcomePerMin: envInt('ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN', 20, { min: 1 }),
   },
   http: {
-    timeoutMs: envInt('ASK_HTTP_TIMEOUT_MS', 30000, { min: 1 }),
+    timeoutMs: envInt('ASK_HTTP_TIMEOUT_MS', 30000, { min: 1, max: MAX_TIMER_MS }),
     maxResponseBytes: envInt('ASK_HTTP_MAX_RESPONSE_BYTES', 4 * 1024 * 1024, { min: 1024 }),
-    draftOutcomeTimeoutMs: envInt('ASK_DRAFT_OUTCOME_TIMEOUT_MS', 3000, { min: 100 }),
+    draftOutcomeTimeoutMs: envInt('ASK_DRAFT_OUTCOME_TIMEOUT_MS', 3000, { min: 100, max: MAX_TIMER_MS }),
   },
   model: {
     maxOutputTokens: envInt('ASK_MAX_OUTPUT_TOKENS', 2048, { min: 64 }),
@@ -81,8 +81,8 @@ export const config: AppConfig = {
     maxAgentSteps: envInt('ASK_AGENT_MAX_STEPS', 6, { min: 1, max: 20 }),
   },
   modelProbe: {
-    timeoutMs: envInt('ASK_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200 }),
-    cacheMs: envInt('ASK_MODEL_PROBE_CACHE_MS', 15_000, { min: 0 }),
+    timeoutMs: envInt('ASK_MODEL_PROBE_TIMEOUT_MS', 2500, { min: 200, max: MAX_TIMER_MS }),
+    cacheMs: envInt('ASK_MODEL_PROBE_CACHE_MS', 15_000, { min: 0, max: MAX_TIMER_MS }),
     get baseUrl() {
       return envStr('OPENAI_COMPATIBLE_BASE_URL', '');
     },

@@ -6,7 +6,7 @@ import { Command } from 'commander';
 import pico from 'picocolors';
 import { assertCredentialTlsAllowed, switchOrganization } from '../utils/auth-utils.js';
 import { printCommandHeader, withSslOptions } from '../utils/command-utils.js';
-import { getApiConfig, httpTimeoutMs } from '../utils/config-loader.js';
+import { httpTimeoutMs, resolvePlatformUrl } from '../utils/config-loader.js';
 import { credentialStorePath, saveSession, setActivePlatform } from '../utils/credential-store.js';
 import { beginDeviceApproval, DeviceAuthError, pollForDeviceToken } from '../utils/device-auth.js';
 import { ERROR_CODES, handleError, resolveExitCode } from '../utils/error-handler.js';
@@ -72,7 +72,13 @@ export function login(program: Command): void {
       // Resolved at run time (not as a Commander default, which is evaluated when
       // the command is registered) so it honours the same layers every other
       // command reads: PLATFORM_BASE_URL, the last sign-in, then config.yml.
-      const url: string = options.url ?? getApiConfig().api.baseUrl;
+      // Checked (https, or http to localhost only) before anything is sent.
+      let url: string;
+      try {
+        url = resolvePlatformUrl(options.url);
+      } catch (error) {
+        handleError(error, ERROR_CODES.CONFIGURATION, { exit: true, context: { command: 'login' } });
+      }
 
       try {
         const transport = {

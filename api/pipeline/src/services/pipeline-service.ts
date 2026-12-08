@@ -400,8 +400,11 @@ export class PipelineService extends CrudService<
    * re-ran it. Other catalog metadata (lifecycle/criticality/labels/links) stays in
    * `mutable` so a re-create can legitimately refresh it.
    */
-  private buildDefaultConflictSet(data: PipelineInsert, userId: string): Record<string, unknown> {
+  private buildDefaultConflictSet(data: PipelineInsert, userId: string, keepVisibility = false): Record<string, unknown> {
     const { id: _id, createdAt: _createdAt, createdBy: _createdBy, ownerId: _ownerId, ownerType: _ownerType, ...mutable } = data as Record<string, unknown>;
+    // A create body without a visibility gets the `org` default on INSERT, but
+    // must not overwrite the stored rung on the update branch.
+    if (keepVisibility) delete mutable.visibility;
     return {
       ...mutable,
       isDefault: true,
@@ -443,7 +446,7 @@ export class PipelineService extends CrudService<
     project: string,
     organization: string,
     access: WriteAccess,
-    opts: { upsert?: boolean } = {},
+    opts: { upsert?: boolean; keepVisibility?: boolean } = {},
   ): Promise<{ pipeline: Pipeline; inserted: boolean; previousRemediationUpgrades?: Pipeline['remediationUpgrades'] | null }> {
     // orgId is structurally optional on PipelineInsert but is required here —
     // the lock, the conflict lookup and the clear-other-defaults UPDATE all
@@ -532,7 +535,7 @@ export class PipelineService extends CrudService<
         .values({ ...data, isDefault: true, isActive: data.isActive ?? true })
         .onConflictDoUpdate({
           target: [schema.pipeline.project, schema.pipeline.organization, schema.pipeline.orgId],
-          set: this.buildDefaultConflictSet(data, userId) as any,
+          set: this.buildDefaultConflictSet(data, userId, opts.keepVisibility) as any,
         })
         .returning(returningCols as any);
 

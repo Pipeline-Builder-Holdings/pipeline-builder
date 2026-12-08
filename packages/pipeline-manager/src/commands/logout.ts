@@ -6,7 +6,7 @@ import axios from 'axios';
 import { Command } from 'commander';
 import { assertCredentialTlsAllowed } from '../utils/auth-utils.js';
 import { printCommandHeader, refreshStoredSession, withSslOptions } from '../utils/command-utils.js';
-import { getApiConfig, httpTimeoutMs } from '../utils/config-loader.js';
+import { httpTimeoutMs, resolvePlatformUrl } from '../utils/config-loader.js';
 import { clearSession, isSessionUsable, loadSession } from '../utils/credential-store.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
 import { printInfo, printSuccess, printWarning } from '../utils/output-utils.js';
@@ -44,7 +44,13 @@ export function logout(program: Command): void {
       // refresh token), so the same TLS refusal as login applies.
       assertCredentialTlsAllowed(options.verifySsl);
 
-      const url: string = options.url ?? getApiConfig().api.baseUrl;
+      // Checked (https, or http to localhost only) before anything is sent.
+      let url: string;
+      try {
+        url = resolvePlatformUrl(options.url);
+      } catch (error) {
+        handleError(error, ERROR_CODES.CONFIGURATION, { exit: true, context: { command: 'logout' } });
+      }
       const executionId = printCommandHeader('Logout', 'Sign out of the platform');
 
       try {

@@ -199,7 +199,7 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
   },
   circuitBreaker: {
     failureThreshold: () => envInt('S2S_BREAKER_THRESHOLD', 5, { min: 1 }),
-    cooldownMs: () => envInt('S2S_BREAKER_COOLDOWN_MS', 10000, { min: 1 }),
+    cooldownMs: () => envInt('S2S_BREAKER_COOLDOWN_MS', 10000, { min: 1, max: MAX_TIMER_MS }),
     enabled: () => envBool('S2S_BREAKER_ENABLED', true),
   },
   quota: {
@@ -227,14 +227,14 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
   eventBus: {
     streamMaxLen: () => envInt('EVENT_BUS_STREAM_MAXLEN', 100_000, { min: 1 }),
     batchSize: () => envInt('EVENT_BUS_BATCH_SIZE', 16, { min: 1 }),
-    blockMs: () => envInt('EVENT_BUS_BLOCK_MS', 5_000, { min: 1 }),
-    minIdleMs: () => envInt('EVENT_BUS_MIN_IDLE_MS', 60_000, { min: 1_000 }),
+    blockMs: () => envInt('EVENT_BUS_BLOCK_MS', 5_000, { min: 1, max: MAX_TIMER_MS }),
+    minIdleMs: () => envInt('EVENT_BUS_MIN_IDLE_MS', 60_000, { min: 1_000, max: MAX_TIMER_MS }),
     maxDeliveries: () => envInt('EVENT_BUS_MAX_DELIVERIES', 10, { min: 1 }),
-    lagCheckIntervalMs: () => envInt('EVENT_BUS_LAG_CHECK_INTERVAL_MS', 60_000, { min: 1 }),
+    lagCheckIntervalMs: () => envInt('EVENT_BUS_LAG_CHECK_INTERVAL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
   },
   auditSpool: {
     maxDepth: () => envInt('AUDIT_SPOOL_MAX_DEPTH', 10_000, { min: 1 }),
-    staleOwnerMs: () => envInt('AUDIT_SPOOL_STALE_OWNER_MS', 10 * 60_000, { min: 1 }),
+    staleOwnerMs: () => envInt('AUDIT_SPOOL_STALE_OWNER_MS', 10 * 60_000, { min: 1, max: MAX_TIMER_MS }),
     drainIntervalMs: () => envInt('AUDIT_SPOOL_DRAIN_INTERVAL_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
   },
   leaderLock: {
@@ -246,7 +246,7 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
   },
   apiKeyExchange: {
     cacheMax: () => envInt('API_KEY_EXCHANGE_CACHE_MAX', 1000, { min: 1 }),
-    negativeTtlMs: () => envInt('API_KEY_EXCHANGE_NEGATIVE_TTL_MS', 30_000, { min: 0 }),
+    negativeTtlMs: () => envInt('API_KEY_EXCHANGE_NEGATIVE_TTL_MS', 30_000, { min: 0, max: MAX_TIMER_MS }),
   },
   limits: {
     maxPromptLength: () => envInt('MAX_PROMPT_LENGTH', 5000, { min: 1 }),

@@ -60,5 +60,31 @@ export function resolvePluginTemplates(
     const msg = `Template resolution failed in plugin "${plugin.name}" at field '${e.field ?? e.path ?? 'env'}': ${e.message}`;
     throw new Error(msg);
   }
+  stringifyCoercedFields(clone);
   return clone;
+}
+
+/**
+ * Every plugin template field is a STRING (a command, an env / build-arg value,
+ * the description), but a whole-field coercion (`{{ x | number }}`, `| bool`,
+ * `| json`) resolves to a number, boolean or JSON value. Write those back in
+ * string form — the coercion still validated the value — instead of leaving a
+ * non-string where CodeBuild expects text (an object env value reached it as
+ * `[object Object]`; an object command broke the buildspec).
+ */
+function stringifyCoercedFields(plugin: Record<string, unknown>): void {
+  const asText = (v: unknown): unknown =>
+    (typeof v === 'string' || v == null ? v : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  for (const field of Object.keys(plugin).filter(isPluginTemplatableField)) {
+    const value = plugin[field];
+    if (Array.isArray(value)) {
+      plugin[field] = value.map(asText);
+    } else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        Object.defineProperty(value, k, { value: asText(v), writable: true, enumerable: true, configurable: true });
+      }
+    } else {
+      plugin[field] = asText(value);
+    }
+  }
 }

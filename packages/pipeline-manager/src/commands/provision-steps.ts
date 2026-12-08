@@ -6,7 +6,6 @@ import * as path from 'node:path';
 import * as readline from 'node:readline/promises';
 import { diagnoseFailure, isAiConfigured, type AiOptions } from '../agent/ai.js';
 import { bootstrapCommand, type BootstrapSpec } from '../agent/bootstrap.js';
-import { createEnvFile, envFileMissing } from '../agent/env-file.js';
 import { entrypointExists, runScript } from '../agent/executor.js';
 import { waitHealthy, ensureMinikubeGateway } from '../agent/health.js';
 import { checkHostPorts, discoverHostPorts, stackRunning } from '../agent/ports.js';
@@ -597,22 +596,6 @@ export async function recheckPluginPrereqs(target: TargetId, wantBootstrap: bool
     } else {
       printWarning(`${c.name} missing — the plugin load/build step may fail. ${c.detail}`);
     }
-  }
-}
-
-/**
- * local/minikube's setup.sh REQUIRES a `.env` and aborts without it — create
- * it from .env.example with generated secrets so the deploy is non-interactive.
- * ec2 and eks don't need a local `.env`: ec2 bootstraps its secrets on the
- * instance, and eks's setup.sh creates the k8s secrets itself.
- */
-export async function ensureLocalEnvFile(target: TargetId, spec: TargetSpec, cwd: string, yes: boolean): Promise<void> {
-  if ((target !== 'docker' && target !== 'minikube') || !envFileMissing(cwd, spec.dir)) return;
-  if (await confirm(`\n${spec.dir}/.env not found — create it from .env.example (generates secrets; edit later for optional integrations like OAuth)?`, yes)) {
-    const n = createEnvFile(cwd, spec.dir);
-    printSuccess(`Created ${spec.dir}/.env — ${n} secret(s) generated.`);
-  } else {
-    printWarning('Continuing without .env — setup.sh will abort if it stays missing.');
   }
 }
 

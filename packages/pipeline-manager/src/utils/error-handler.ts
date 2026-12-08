@@ -189,6 +189,18 @@ export class AuthenticationError extends Error {
 }
 
 /**
+ * The CLI's own configuration is unusable (a base URL it must not send a
+ * credential to, …). Exits with the CONFIGURATION code.
+ */
+export class ConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConfigurationError';
+    Error.captureStackTrace(this, this.constructor);
+  }
+}
+
+/**
  * Network error class
  */
 export class NetworkError extends Error {
@@ -221,6 +233,7 @@ export class NetworkError extends Error {
 export function resolveExitCode(err: unknown, fallback: ErrorCode): ErrorCode {
   if (err instanceof ValidationError) return ERROR_CODES.VALIDATION;
   if (err instanceof AuthenticationError) return ERROR_CODES.AUTHENTICATION;
+  if (err instanceof ConfigurationError) return ERROR_CODES.CONFIGURATION;
   if (err instanceof NetworkError) return err.timeout ? ERROR_CODES.TIMEOUT : ERROR_CODES.NETWORK;
 
   if (isAxiosError(err)) {

@@ -143,11 +143,15 @@ describe('pipeline builder — step gates and inline errors', () => {
     change(role.getByLabelText('Issuer URL'), 'https://token.actions.githubusercontent.com');
     // An issuer disables the provider-ARN field (one or the other).
     expect(role.getByLabelText('Provider ARN')).toBeDisabled();
-    // An audience-only condition, and a wildcard subject, are both refused.
-    change(role.getByLabelText(/Trust policy conditions/), 'token.actions.githubusercontent.com:aud=sts.amazonaws.com\ntoken.actions.githubusercontent.com:sub=*');
+    // An audience-only condition is refused: no subject at all...
+    change(role.getByLabelText(/Trust policy conditions/), 'token.actions.githubusercontent.com:aud=sts.amazonaws.com');
     next();
     const cond = role.getByLabelText(/Trust policy conditions/).closest('.form-field') as HTMLElement;
     expect(within(cond).getByRole('alert')).toHaveTextContent(/A subject condition is required/);
+    // ...and so is a wildcard subject, with the reason (it matches every repository).
+    change(role.getByLabelText(/Trust policy conditions/), 'token.actions.githubusercontent.com:aud=sts.amazonaws.com\ntoken.actions.githubusercontent.com:sub=*');
+    next();
+    expect(within(cond).getByRole('alert')).toHaveTextContent(/The subject condition must be scoped/);
 
     change(role.getByLabelText(/Trust policy conditions/), 'token.actions.githubusercontent.com:sub=repo:acme/web:ref:refs/heads/main');
     next();

@@ -53,7 +53,10 @@ fi
 # only optional keys (e.g. AI provider keys) need filling in for those features.
 if [ ! -f "$DEPLOY_DIR/.env" ]; then
   if [ -f "$DEPLOY_DIR/.env.example" ]; then
+    # Pin 0644 so the mode is fixed whatever the umask (the later sed -i / cat >
+    # rewrites keep this mode).
     cp "$DEPLOY_DIR/.env.example" "$DEPLOY_DIR/.env"
+    chmod 644 "$DEPLOY_DIR/.env"
     # Local plugin images run on THIS host, so build for the host arch. The
     # shipped PUBLISH_PLATFORM default (linux/amd64) forces QEMU emulation on
     # Apple Silicon, where the Rust toolchain segfaults building the base image.

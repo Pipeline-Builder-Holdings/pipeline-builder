@@ -2,15 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Command } from 'commander';
-import pico from 'picocolors';
 import { type OutputFormat } from '../config/cli.constants.js';
 import { ApiClient } from '../utils/api-client.js';
 import { createAuthenticatedClient, printCommandHeader, printExecutionSummary, printSslWarning, validateEntityId } from '../utils/command-utils.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
-import { outputData, printError, printInfo, printKeyValue, printSection, printSuccess } from '../utils/output-utils.js';
+import { outputData, printBlank, printDivider, printError, printInfo, printKeyValue, printSection, printSuccess, setMachineOutput } from '../utils/output-utils.js';
 import { extractSingleResponse } from '../utils/response-utils.js';
-
-const { dim } = pico;
 
 /** Options common to the single-entity `get` commands. */
 export interface GetEntityOptions {
@@ -63,7 +60,12 @@ export async function runGetEntity<TEntity extends { id: string }>(
   options: GetEntityOptions,
   spec: GetEntitySpec<TEntity>,
 ): Promise<void> {
-  const executionId = printCommandHeader(`Get ${spec.label}`);
+  // A json/yaml/csv document headed for STDOUT is the whole output: the
+  // summary, the --show-props block and every other line go to stderr so
+  // `pipeline get -f json | jq` parses (see runListEntity).
+  const machine = options.format !== 'table' && !options.output;
+  if (machine) setMachineOutput(true);
+  const executionId = printCommandHeader(`Get ${spec.label}`, undefined, { quiet: machine });
   const lower = spec.label.toLowerCase();
 
   try {
@@ -77,7 +79,7 @@ export async function runGetEntity<TEntity extends { id: string }>(
     const entityId = validateEntityId(options.id, spec.label);
     const client = createAuthenticatedClient(options);
 
-    console.log('');
+    printBlank();
     printSection(`Fetching ${spec.label}`);
 
     const startTime = Date.now();
@@ -90,17 +92,17 @@ export async function runGetEntity<TEntity extends { id: string }>(
       throw new Error(`Failed to retrieve ${lower} with ID: ${entityId}`);
     }
 
-    console.log('');
+    printBlank();
     printSection(`${spec.label} Retrieved Successfully`);
     printKeyValue(spec.summary(entity));
 
     const extra = spec.extra?.(options, entity);
     if (extra) {
-      console.log('');
+      printBlank();
       printInfo(extra.infoLabel, { keys: Object.keys(extra.payload).length });
-      console.log(dim('─'.repeat(process.stdout.columns || 80)));
-      console.log(JSON.stringify(extra.payload, null, 2));
-      console.log(dim('─'.repeat(process.stdout.columns || 80)));
+      printDivider();
+      (machine ? console.error : console.log)(JSON.stringify(extra.payload, null, 2));
+      printDivider();
     }
 
     printExecutionSummary(executionId, duration);
@@ -112,7 +114,7 @@ export async function runGetEntity<TEntity extends { id: string }>(
     });
 
     if (options.output) {
-      console.log('');
+      printBlank();
       printSuccess(`${spec.label} data saved`, { path: options.output });
     }
   } catch (error) {

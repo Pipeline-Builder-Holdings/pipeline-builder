@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
+import { isUnscopedOidcSubjectCondition, UNSCOPED_OIDC_SUBJECT_REASON } from '../types/oidc-subject.js';
 import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
 import { isReservedTagKey, RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES } from '../types/reserved-tags.js';
@@ -209,11 +210,6 @@ const OidcPolicyStatementSchema = z.object({
   resources: z.array(z.string().min(1)).min(1),
 }).strict();
 
-const isWildcardOnly = (value: string | string[]): boolean => {
-  const values = Array.isArray(value) ? value : [value];
-  return values.length === 0 || values.every((v) => /^\*+$/.test(v.trim()));
-};
-
 const OidcRoleConfigSchema = z.object({
   type: z.literal('oidc'),
   options: z.object({
@@ -248,8 +244,12 @@ const OidcRoleConfigSchema = z.object({
         message: "OIDC role must restrict the token subject with a '<issuer-host>:sub' condition "
           + "(e.g. 'token.actions.githubusercontent.com:sub': 'repo:acme/app:ref:refs/heads/main')",
       });
-    } else if (subs.every(([, v]) => isWildcardOnly(v))) {
-      ctx.addIssue({ code: 'custom', path: ['conditions'], message: "OIDC ':sub' condition must not be a bare '*' wildcard" });
+    } else if (subs.every(([, v]) => isUnscopedOidcSubjectCondition(v))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['conditions'],
+        message: `OIDC ':sub' condition matches every subject: ${UNSCOPED_OIDC_SUBJECT_REASON}`,
+      });
     }
     if (opts.allowBroadPermissions !== true) {
       for (const issue of findBroadRolePermissions(opts)) {

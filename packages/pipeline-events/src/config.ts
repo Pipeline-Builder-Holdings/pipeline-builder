@@ -15,7 +15,7 @@
  * running with a value nobody chose.
  */
 
-import { envBoolStrict, envIntStrict, envStr } from '@pipeline-builder/api-core/env';
+import { envBoolStrict, envIntStrict, envStr, MAX_TIMER_MS } from '@pipeline-builder/api-core/env';
 
 export interface EventsConfig {
   /** `PLATFORM_BASE_URL` with trailing slashes removed; undefined when unset. */
@@ -113,20 +113,22 @@ function lastEventParameter(): string | undefined {
 export function loadEventsConfig(): EventsConfig {
   const d = EVENTS_CONFIG_DEFAULTS;
   const positive = (name: string, def: number): number => envIntStrict(name, def, { min: 1 });
+  // A millisecond knob also caps at 2^31-1: Node fires a longer timer after 1 ms.
+  const positiveMs = (name: string, def: number): number => envIntStrict(name, def, { min: 1, max: MAX_TIMER_MS });
   return {
     platformBaseUrl: baseUrl(),
     platformSecretName: str('PLATFORM_SECRET_NAME'),
     doraEnabled: envBoolStrict('DORA_ENABLED', false),
     dlqArn: dlqArn(),
-    reportingFetchTimeoutMs: positive('REPORTING_FETCH_TIMEOUT_MS', d.reportingFetchTimeoutMs),
-    scmFetchTimeoutMs: positive('SCM_FETCH_TIMEOUT_MS', d.scmFetchTimeoutMs),
-    healthIntervalMs: positive('EVENT_HEALTH_INTERVAL_MS', d.healthIntervalMs),
-    redriveIntervalMs: positive('EVENT_DLQ_REDRIVE_INTERVAL_MS', d.redriveIntervalMs),
+    reportingFetchTimeoutMs: positiveMs('REPORTING_FETCH_TIMEOUT_MS', d.reportingFetchTimeoutMs),
+    scmFetchTimeoutMs: positiveMs('SCM_FETCH_TIMEOUT_MS', d.scmFetchTimeoutMs),
+    healthIntervalMs: positiveMs('EVENT_HEALTH_INTERVAL_MS', d.healthIntervalMs),
+    redriveIntervalMs: positiveMs('EVENT_DLQ_REDRIVE_INTERVAL_MS', d.redriveIntervalMs),
     redriveMaxAgeSec: positive('EVENT_DLQ_REDRIVE_MAX_AGE_SEC', d.redriveMaxAgeSec),
-    tagCacheTtlMs: positive('EVENT_TAG_CACHE_TTL_MS', d.tagCacheTtlMs),
-    tagMissCacheTtlMs: positive('EVENT_TAG_MISS_CACHE_TTL_MS', d.tagMissCacheTtlMs),
+    tagCacheTtlMs: positiveMs('EVENT_TAG_CACHE_TTL_MS', d.tagCacheTtlMs),
+    tagMissCacheTtlMs: positiveMs('EVENT_TAG_MISS_CACHE_TTL_MS', d.tagMissCacheTtlMs),
     lastEventParameter: lastEventParameter(),
-    lastStampIntervalMs: positive('EVENT_LAST_STAMP_INTERVAL_MS', d.lastStampIntervalMs),
-    scmCooldownMs: positive('SCM_COOLDOWN_MS', d.scmCooldownMs),
+    lastStampIntervalMs: positiveMs('EVENT_LAST_STAMP_INTERVAL_MS', d.lastStampIntervalMs),
+    scmCooldownMs: positiveMs('SCM_COOLDOWN_MS', d.scmCooldownMs),
   };
 }

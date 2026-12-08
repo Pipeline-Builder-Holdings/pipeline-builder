@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envFloat, envInt, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
+import { BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER, envBool, envFloat, envInt, MAX_TIMER_MS, envOneOf, envParsed, envStr, PLAN_TIERS, type PlanTier, type PlanTierLimits, VALID_TIERS, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
 import { assertWebAuthnConfig, resolveWebAuthnConfig } from './webauthn-validate.js';
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 
@@ -232,9 +232,9 @@ export const config = {
      *  every per-IP rate-limit bucket, is the address this many hops back. */
     trustProxy: envInt('TRUST_PROXY', 1, { min: 0 }),
     /** How often the readiness monitor re-checks Mongo after boot. */
-    readinessMonitorIntervalMs: envInt('READINESS_MONITOR_INTERVAL_MS', 15_000, { min: 1 }),
+    readinessMonitorIntervalMs: envInt('READINESS_MONITOR_INTERVAL_MS', 15_000, { min: 1, max: MAX_TIMER_MS }),
     /** Force-exit deadline for a graceful shutdown. */
-    shutdownTimeoutMs: envInt('SHUTDOWN_TIMEOUT_MS', 15_000, { min: 1 }),
+    shutdownTimeoutMs: envInt('SHUTDOWN_TIMEOUT_MS', 15_000, { min: 1, max: MAX_TIMER_MS }),
   },
 
   cors: {
@@ -258,7 +258,7 @@ export const config = {
 
   rateLimit: {
     max: envInt('LIMITER_MAX', 100, { min: 1 }),
-    windowMs: envInt('LIMITER_WINDOW_MS', 900000, { min: 1 }), // 15 min
+    windowMs: envInt('LIMITER_WINDOW_MS', 900000, { min: 1, max: MAX_TIMER_MS }), // 15 min
     /**
      * Per-tier multipliers on top of `rateLimit.max`. A premium-plan org
      * gets its baseline budget multiplied; free/unauthenticated callers
@@ -274,7 +274,7 @@ export const config = {
      */
     auth: {
       max: envInt('AUTH_LIMITER_MAX', 20, { min: 1 }),
-      windowMs: envInt('AUTH_LIMITER_WINDOW_MS', 900000, { min: 1 }), // 15 min
+      windowMs: envInt('AUTH_LIMITER_WINDOW_MS', 900000, { min: 1, max: MAX_TIMER_MS }), // 15 min
     },
     /**
      * Per-IP pre-auth reads and flow starts a sign-in page makes on its own
@@ -283,12 +283,12 @@ export const config = {
      */
     authDiscovery: {
       max: envInt('AUTH_DISCOVERY_LIMITER_MAX', 60, { min: 1 }),
-      windowMs: envInt('AUTH_DISCOVERY_LIMITER_WINDOW_MS', 60000, { min: 1 }), // 1 min
+      windowMs: envInt('AUTH_DISCOVERY_LIMITER_WINDOW_MS', 60000, { min: 1, max: MAX_TIMER_MS }), // 1 min
     },
     /** Per-USER authenticated writes to one's own factors and account. */
     accountSecurity: {
       max: envInt('ACCOUNT_SECURITY_LIMITER_MAX', 30, { min: 1 }),
-      windowMs: envInt('ACCOUNT_SECURITY_LIMITER_WINDOW_MS', 900000, { min: 1 }), // 15 min
+      windowMs: envInt('ACCOUNT_SECURITY_LIMITER_WINDOW_MS', 900000, { min: 1, max: MAX_TIMER_MS }), // 15 min
     },
   },
   auth: {
@@ -396,20 +396,20 @@ export const config = {
      * single-use and tied to the user record so a short TTL is mostly a
      * UX trade-off (users following a stale link have to re-request).
      */
-    verificationTokenTtlMs: envInt('AUTH_VERIFICATION_TOKEN_TTL_MS', 86400000, { min: 1 }),
+    verificationTokenTtlMs: envInt('AUTH_VERIFICATION_TOKEN_TTL_MS', 86400000, { min: 1, max: MAX_TIMER_MS }),
     /**
      * Forgot-password link lifetime (ms). 1 h default — much shorter than the
      * verification link, because this one sets a credential: a reset email left
      * sitting in a mailbox is an account takeover waiting for whoever reads it.
      */
-    passwordResetTokenTtlMs: envInt('AUTH_PASSWORD_RESET_TOKEN_TTL_MS', 3600000, { min: 1 }),
+    passwordResetTokenTtlMs: envInt('AUTH_PASSWORD_RESET_TOKEN_TTL_MS', 3600000, { min: 1, max: MAX_TIMER_MS }),
     /**
      * Lifetime of the forced-password-change handle a sign-in returns instead of
      * a session when the account must change its password
      * (services/password-change-challenge.ts). Long enough to think of a new
      * password; short enough that a captured handle is worthless.
      */
-    passwordChangeChallengeTtlMs: envInt('PASSWORD_CHANGE_CHALLENGE_TTL_MS', 600_000, { min: 60_000 }), // 10 min
+    passwordChangeChallengeTtlMs: envInt('PASSWORD_CHANGE_CHALLENGE_TTL_MS', 600_000, { min: 60_000, max: MAX_TIMER_MS }), // 10 min
     /**
      * TTL (seconds) for a published session-revocation entry (Redis key
      * `authrev:tv:<userId>`). This is a CEILING/floor: the effective TTL used at
@@ -431,14 +431,14 @@ export const config = {
      * advertised interval spends ~120 polls over the full TTL.
      */
     device: {
-      ttlMs: envInt('DEVICE_CODE_TTL_MS', 600_000, { min: 1 }), // 10 min
+      ttlMs: envInt('DEVICE_CODE_TTL_MS', 600_000, { min: 1, max: MAX_TIMER_MS }), // 10 min
       intervalSeconds: envInt('DEVICE_CODE_INTERVAL_SECONDS', 5, { min: 1 }),
       maxPolls: envInt('DEVICE_CODE_MAX_POLLS', 200, { min: 1 }),
       /** Cap on the in-memory pending-state fallback (Redis-less deployments). */
       maxPending: envInt('DEVICE_MAX_PENDING', 1000, { min: 1 }),
       /** How long an approval's step-up proof stays good for the session the
        *  CLI collects on its next poll (one poll interval plus slack). */
-      approvalGraceMs: envInt('DEVICE_APPROVAL_GRACE_MS', 300_000, { min: 1 }), // 5 min
+      approvalGraceMs: envInt('DEVICE_APPROVAL_GRACE_MS', 300_000, { min: 1, max: MAX_TIMER_MS }), // 5 min
     },
 
     /**
@@ -458,7 +458,7 @@ export const config = {
      */
     webauthn: {
       ...resolveWebAuthnConfig(process.env, FRONTEND_URL),
-      challengeTtlMs: envInt('WEBAUTHN_CHALLENGE_TTL_MS', 120_000, { min: 1000 }), // 2 min
+      challengeTtlMs: envInt('WEBAUTHN_CHALLENGE_TTL_MS', 120_000, { min: 1000, max: MAX_TIMER_MS }), // 2 min
       /**
        * Lifetime of the sign-in page's EXPLICIT-button challenge ("Sign in with
        * a passkey"). Longer than the default because the button is the path to
@@ -466,7 +466,7 @@ export const config = {
        * longer than picking a passkey from the autofill dropdown. Sent as the
        * challenge's `timeout`, and the ceremony store keeps it exactly as long.
        */
-      loginButtonTtlMs: envInt('WEBAUTHN_LOGIN_BUTTON_TTL_MS', 300_000, { min: 1000 }), // 5 min
+      loginButtonTtlMs: envInt('WEBAUTHN_LOGIN_BUTTON_TTL_MS', 300_000, { min: 1000, max: MAX_TIMER_MS }), // 5 min
       /**
        * Runtime kill switch for the sign-in page's conditional-UI (autofill)
        * request. Served on `GET /config` as `passkeyAutofill`; off, the page arms
@@ -496,11 +496,11 @@ export const config = {
         url: (process.env.FIDO_MDS_URL ?? '').trim().toLowerCase() === 'off'
           ? undefined
           : envHttpUrl('FIDO_MDS_URL', 'https://mds.fidoalliance.org/'),
-        fetchTimeoutMs: envInt('FIDO_MDS_FETCH_TIMEOUT_MS', 10_000, { min: 1 }),
-        refreshMs: envInt('FIDO_MDS_REFRESH_MS', 86_400_000, { min: 1 }), // 24 h
+        fetchTimeoutMs: envInt('FIDO_MDS_FETCH_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
+        refreshMs: envInt('FIDO_MDS_REFRESH_MS', 86_400_000, { min: 1, max: MAX_TIMER_MS }), // 24 h
         /** After a FAILED load, loads are not retried for this long — an
          *  unreachable MDS costs one timeout per window, not one per request. */
-        retryAfterFailureMs: envInt('FIDO_MDS_RETRY_AFTER_FAILURE_MS', 300_000, { min: 1000 }), // 5 min
+        retryAfterFailureMs: envInt('FIDO_MDS_RETRY_AFTER_FAILURE_MS', 300_000, { min: 1000, max: MAX_TIMER_MS }), // 5 min
       },
     },
 
@@ -523,7 +523,7 @@ export const config = {
     passwordBreachCheck: {
       mode: envOneOf('PASSWORD_BREACH_CHECK', ['hibp', 'off'] as const, 'hibp'),
       rangeUrl: envHttpUrl('PASSWORD_BREACH_CHECK_URL', 'https://api.pwnedpasswords.com/range/'),
-      timeoutMs: envInt('PASSWORD_BREACH_CHECK_TIMEOUT_MS', 2_000, { min: 1 }),
+      timeoutMs: envInt('PASSWORD_BREACH_CHECK_TIMEOUT_MS', 2_000, { min: 1, max: MAX_TIMER_MS }),
     },
 
     /**
@@ -536,7 +536,7 @@ export const config = {
      */
     loginThrottle: {
       perAccountMax: envInt('LOGIN_ACCOUNT_LIMITER_MAX', 10, { min: 1 }),
-      perAccountWindowMs: envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1 }), // 15 min
+      perAccountWindowMs: envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1, max: MAX_TIMER_MS }), // 15 min
     },
 
     /**
@@ -550,8 +550,8 @@ export const config = {
      */
     passwordLockout: {
       maxFailures: envInt('LOGIN_ACCOUNT_LOCKOUT_MAX_FAILURES', envInt('LOGIN_ACCOUNT_LIMITER_MAX', 10, { min: 1 }), { min: 1 }),
-      windowMs: envInt('LOGIN_ACCOUNT_LOCKOUT_WINDOW_MS', envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1 }), { min: 1 }),
-      lockoutMs: envInt('LOGIN_ACCOUNT_LOCKOUT_MS', envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1 }), { min: 1 }),
+      windowMs: envInt('LOGIN_ACCOUNT_LOCKOUT_WINDOW_MS', envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1 }), { min: 1, max: MAX_TIMER_MS }),
+      lockoutMs: envInt('LOGIN_ACCOUNT_LOCKOUT_MS', envInt('LOGIN_ACCOUNT_LIMITER_WINDOW_MS', 900_000, { min: 1 }), { min: 1, max: MAX_TIMER_MS }),
     },
 
     /**
@@ -573,14 +573,14 @@ export const config = {
       /** Consecutive failures before the account's TOTP is locked out. */
       maxFailures: envInt('TOTP_MAX_FAILURES', 5, { min: 1 }),
       /** How long that lockout lasts. */
-      lockoutMs: envInt('TOTP_LOCKOUT_MS', 900_000, { min: 1 }), // 15 min
+      lockoutMs: envInt('TOTP_LOCKOUT_MS', 900_000, { min: 1, max: MAX_TIMER_MS }), // 15 min
       /**
        * Lifetime of the sign-in MFA challenge — the handle a password sign-in
        * returns INSTEAD of a session when the account has TOTP. Long enough to
        * unlock a phone and read a code, short enough that a captured handle is
        * worthless. Held in the shared Redis pending-state store.
        */
-      challengeTtlMs: envInt('TOTP_LOGIN_CHALLENGE_TTL_MS', 300_000, { min: 1 }), // 5 min
+      challengeTtlMs: envInt('TOTP_LOGIN_CHALLENGE_TTL_MS', 300_000, { min: 1, max: MAX_TIMER_MS }), // 5 min
       /** Cap on the in-memory challenge fallback (Redis-less deployments). */
       maxPendingChallenges: envInt('TOTP_MAX_PENDING_CHALLENGES', 1000, { min: 1 }),
     },
@@ -598,11 +598,11 @@ export const config = {
     // exhaust Mongo's default cap.
     maxPoolSize: envInt('MONGO_MAX_POOL', 20, { min: 1 }),
     minPoolSize: envInt('MONGO_MIN_POOL', 2, { min: 0 }),
-    serverSelectionTimeoutMs: envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1 }),
+    serverSelectionTimeoutMs: envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     // Boot-time connect retry: capped exponential backoff instead of a crash
     // loop while Mongo comes up (index.ts `initDependencies`).
-    connectRetryBaseMs: envInt('MONGO_CONNECT_RETRY_BASE_MS', 1000, { min: 100 }),
-    connectRetryMaxMs: envInt('MONGO_CONNECT_RETRY_MAX_MS', 10_000, { min: 100 }),
+    connectRetryBaseMs: envInt('MONGO_CONNECT_RETRY_BASE_MS', 1000, { min: 100, max: MAX_TIMER_MS }),
+    connectRetryMaxMs: envInt('MONGO_CONNECT_RETRY_MAX_MS', 10_000, { min: 100, max: MAX_TIMER_MS }),
   },
 
   email: {
@@ -618,7 +618,7 @@ export const config = {
      * and its connection, that long. Bounded, a send fails fast and `send()`
      * returns false (counted on `platform_email_send_total{outcome="failure"}`).
      */
-    timeoutMs: envInt('EMAIL_SEND_TIMEOUT_MS', 10_000, { min: 1 }),
+    timeoutMs: envInt('EMAIL_SEND_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
     smtp: {
       host: process.env.SMTP_HOST || 'localhost',
       port: envInt('SMTP_PORT', 587, { min: 1, max: 65_535 }),
@@ -646,7 +646,7 @@ export const config = {
     // How often the reaper flips stale `pending` invites (past `expiresAt`) to
     // `expired`. The capacity/roster queries already exclude stale rows at read
     // time, so this sweep is durability/hygiene — default hourly.
-    sweepIntervalMs: envInt('INVITATION_SWEEP_INTERVAL_MS', 3600000, { min: 1 }),
+    sweepIntervalMs: envInt('INVITATION_SWEEP_INTERVAL_MS', 3600000, { min: 1, max: MAX_TIMER_MS }),
     // Invitations the reaper expires per pass — bounds the per-row audit
     // fan-out; a backlog drains over successive sweeps.
     reapBatchSize: envInt('INVITATION_REAP_BATCH_SIZE', 500, { min: 1 }),
@@ -668,13 +668,13 @@ export const config = {
     // How often the purge sweep scans for expired soft-deleted orgs and runs the
     // fail-closed cascade. Default hourly; the sweep is idempotent and never
     // throws (log + continue), so a transient failure retries next tick.
-    purgeSweepIntervalMs: envInt('ORG_PURGE_SWEEP_INTERVAL_MS', 3600000, { min: 1 }),
+    purgeSweepIntervalMs: envInt('ORG_PURGE_SWEEP_INTERVAL_MS', 3600000, { min: 1, max: MAX_TIMER_MS }),
     // Per-call timeout for a cascade-outbox delivery to a downstream service.
-    cascadeHttpTimeoutMs: envInt('ORG_CASCADE_HTTP_TIMEOUT_MS', 5000, { min: 1 }),
+    cascadeHttpTimeoutMs: envInt('ORG_CASCADE_HTTP_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     // The registry leg walks every repo's tags and deletes per manifest, so it
     // is slower in kind than the other cascade calls — a correct purge of a
     // large namespace must not fail on the shared 5s budget.
-    registryCascadeHttpTimeoutMs: envInt('ORG_CASCADE_REGISTRY_HTTP_TIMEOUT_MS', 120_000, { min: 1 }),
+    registryCascadeHttpTimeoutMs: envInt('ORG_CASCADE_REGISTRY_HTTP_TIMEOUT_MS', 120_000, { min: 1, max: MAX_TIMER_MS }),
     // Audit events the purge archives per bulkWrite (bounds peak memory so a
     // tenant at the retention ceiling cannot OOM the pod mid-purge), and the
     // hard cap on audit events one org export artifact carries (it materializes
@@ -690,16 +690,16 @@ export const config = {
     // attempts (~21h of retries). The lease keeps a leg from being delivered
     // twice concurrently — it must exceed the slowest leg's timeout.
     cascadeOutbox: {
-      intervalMs: envInt('CASCADE_OUTBOX_INTERVAL_MS', 30_000, { min: 1000 }),
+      intervalMs: envInt('CASCADE_OUTBOX_INTERVAL_MS', 30_000, { min: 1000, max: MAX_TIMER_MS }),
       batchSize: envInt('CASCADE_OUTBOX_BATCH_SIZE', 50, { min: 1 }),
       maxAttempts: envInt('CASCADE_OUTBOX_MAX_ATTEMPTS', 12, { min: 1 }),
-      backoffBaseMs: envInt('CASCADE_OUTBOX_BACKOFF_BASE_MS', 30_000, { min: 1 }),
-      backoffMaxMs: envInt('CASCADE_OUTBOX_BACKOFF_MAX_MS', 6 * 60 * 60 * 1000, { min: 1 }),
-      leaseMs: envInt('CASCADE_OUTBOX_LEASE_MS', 10 * 60 * 1000, { min: 1000 }),
+      backoffBaseMs: envInt('CASCADE_OUTBOX_BACKOFF_BASE_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
+      backoffMaxMs: envInt('CASCADE_OUTBOX_BACKOFF_MAX_MS', 6 * 60 * 60 * 1000, { min: 1, max: MAX_TIMER_MS }),
+      leaseMs: envInt('CASCADE_OUTBOX_LEASE_MS', 10 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     },
     // Domain-based join: how often the re-verification sweep runs (0 disables it)
     // and how long since the last successful DNS check before a domain is re-checked.
-    domainReverifyIntervalMs: envInt('DOMAIN_REVERIFY_INTERVAL_MS', 24 * 60 * 60 * 1000),
+    domainReverifyIntervalMs: envInt('DOMAIN_REVERIFY_INTERVAL_MS', 24 * 60 * 60 * 1000, { max: MAX_TIMER_MS }),
     domainReverifyStaleMs: envInt('DOMAIN_REVERIFY_STALE_MS', 7 * 24 * 60 * 60 * 1000),
     // Most service accounts one org may hold (services/service-account-service.ts).
     // Bounds the blast radius of a compromised admin session and the per-org
@@ -713,16 +713,16 @@ export const config = {
     // How long a purge claim is honoured before another sweep may take it over:
     // long enough that a slow-but-live cascade is never stolen, short enough
     // that a pod dying mid-cascade does not park the org for a retention window.
-    purgeClaimStaleMs: envInt('ORG_PURGE_CLAIM_STALE_MS', 30 * 60 * 1000, { min: 60_000 }),
+    purgeClaimStaleMs: envInt('ORG_PURGE_CLAIM_STALE_MS', 30 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
 
     // The post-change per-org KMS verification (services/kms-config-verify.ts):
     // sweep cadence, orgs checked per pass (oldest due first; a backlog drains
     // over passes), and the claim lease — a claimer that dies leaves a marker
     // that comes due again after it.
     kmsVerify: {
-      intervalMs: envInt('KMS_VERIFY_INTERVAL_MS', 60_000, { min: 1000 }),
+      intervalMs: envInt('KMS_VERIFY_INTERVAL_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
       batchSize: envInt('KMS_VERIFY_BATCH_SIZE', 50, { min: 1 }),
-      leaseMs: envInt('KMS_VERIFY_LEASE_MS', 5 * 60_000, { min: 10_000 }),
+      leaseMs: envInt('KMS_VERIFY_LEASE_MS', 5 * 60_000, { min: 10_000, max: MAX_TIMER_MS }),
     },
   },
 
@@ -731,28 +731,28 @@ export const config = {
     callbackBaseUrl: envHttpUrl('OAUTH_CALLBACK_BASE_URL', FRONTEND_URL, { base: true }),
     /** How long any one call to an OAuth provider (token exchange, user info)
      *  may take — headers AND body — before it is abandoned as a provider failure. */
-    providerFetchTimeoutMs: envInt('OAUTH_PROVIDER_FETCH_TIMEOUT_MS', 10_000, { min: 1000 }),
-    stateTtlMs: envInt('OAUTH_STATE_TTL_MS', 600000, { min: 1 }), // 10 min
-    cleanupIntervalMs: envInt('OAUTH_CLEANUP_INTERVAL_MS', 60000, { min: 1 }), // 1 min
+    providerFetchTimeoutMs: envInt('OAUTH_PROVIDER_FETCH_TIMEOUT_MS', 10_000, { min: 1000, max: MAX_TIMER_MS }),
+    stateTtlMs: envInt('OAUTH_STATE_TTL_MS', 600000, { min: 1, max: MAX_TIMER_MS }), // 10 min
+    cleanupIntervalMs: envInt('OAUTH_CLEANUP_INTERVAL_MS', 60000, { min: 1, max: MAX_TIMER_MS }), // 1 min
     /** Cap on the in-memory pending-state fallback shared by the social OAuth
      *  and SSO flows (used only when Redis is not configured). */
     maxPendingStates: envInt('OAUTH_MAX_PENDING_STATES', 1000, { min: 1 }),
     /** OIDC discovery/JWKS cache TTL. Kept short so IdP key rotation is picked
      *  up quickly; a `kid` miss also forces a live JWKS refetch regardless. */
-    oidcDocCacheTtlMs: envInt('OIDC_DOC_CACHE_TTL_MS', 60 * 60 * 1000),
+    oidcDocCacheTtlMs: envInt('OIDC_DOC_CACHE_TTL_MS', 60 * 60 * 1000, { max: MAX_TIMER_MS }),
     /** Clock skew tolerated on a SAML assertion's NotBefore / NotOnOrAfter.
      *  Small on purpose — this is the allowance for ordinary NTP drift between
      *  the IdP and this deployment, not a way to accept stale assertions. */
-    samlClockSkewMs: envInt('SAML_CLOCK_SKEW_MS', 60 * 1000),
+    samlClockSkewMs: envInt('SAML_CLOCK_SKEW_MS', 60 * 1000, { max: MAX_TIMER_MS }),
     /** How long an unanswered SAML AuthnRequest id stays valid, i.e. how long a
      *  user has to finish signing in at their IdP. */
-    samlRequestTtlMs: envInt('SAML_REQUEST_TTL_MS', 10 * 60 * 1000),
+    samlRequestTtlMs: envInt('SAML_REQUEST_TTL_MS', 10 * 60 * 1000, { max: MAX_TIMER_MS }),
     /** Floor on how long a SPENT assertion id is remembered for replay refusal.
      *  The real window is the assertion's own NotOnOrAfter when that is longer. */
-    samlAssertionReplayTtlMs: envInt('SAML_ASSERTION_REPLAY_TTL_MS', 10 * 60 * 1000),
+    samlAssertionReplayTtlMs: envInt('SAML_ASSERTION_REPLAY_TTL_MS', 10 * 60 * 1000, { max: MAX_TIMER_MS }),
     /** How long the one-time handoff minted by the ACS stays redeemable — the
      *  few seconds it takes the browser to follow one redirect. */
-    samlHandoffTtlMs: envInt('SAML_HANDOFF_TTL_MS', 2 * 60 * 1000),
+    samlHandoffTtlMs: envInt('SAML_HANDOFF_TTL_MS', 2 * 60 * 1000, { max: MAX_TIMER_MS }),
     /** An IdP-initiated SAML logout revokes the matching sessions in batches of
      *  this many, and at most `samlSloMaxSessions` per message: one replayed
      *  LogoutRequest must not pull unbounded rows or hold the request open. Over
@@ -780,7 +780,7 @@ export const config = {
   observability: {
     /** How often each replica samples the org/user count gauges. Anything under
      *  30s isn't useful since Prometheus polls every 15s. */
-    scraperIntervalMs: envInt('PLATFORM_SCRAPER_INTERVAL_MS', 60_000, { min: 1 }),
+    scraperIntervalMs: envInt('PLATFORM_SCRAPER_INTERVAL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
   },
   audit: {
     // How many days to retain audit events. Enforced by the retention prune
@@ -788,10 +788,10 @@ export const config = {
     retentionDays: envInt('AUDIT_RETENTION_DAYS', 90, { min: 1 }),
     // How often the retention prune runs. Hourly: an event outlives the window
     // by at most this long.
-    retentionPruneIntervalMs: envInt('AUDIT_RETENTION_PRUNE_INTERVAL_MS', 3_600_000, { min: 60_000 }),
+    retentionPruneIntervalMs: envInt('AUDIT_RETENTION_PRUNE_INTERVAL_MS', 3_600_000, { min: 60_000, max: MAX_TIMER_MS }),
     // Platform-local audit() writes that fail are spooled (Redis) and
     // re-appended on this interval instead of being dropped.
-    spoolDrainIntervalMs: envInt('AUDIT_SPOOL_DRAIN_INTERVAL_MS', 30_000, { min: 1 }),
+    spoolDrainIntervalMs: envInt('AUDIT_SPOOL_DRAIN_INTERVAL_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
     // Periodic HMAC-signed chain-head export to WRITE-ONCE object storage
     // (S3/MinIO bucket with Object Lock). `/audit/verify` checks each chain
     // against its published head, which is what makes TAIL truncation (deleting
@@ -808,11 +808,11 @@ export const config = {
       // Object-lock retain-until = export time + this many days. Defaults well
       // past the event TTL so a head outlives the rows it vouches for.
       retentionDays: envInt('AUDIT_HEAD_EXPORT_RETENTION_DAYS', 400, { min: 1 }),
-      intervalMs: envInt('AUDIT_HEAD_EXPORT_INTERVAL_MS', 300_000, { min: 10_000 }),
+      intervalMs: envInt('AUDIT_HEAD_EXPORT_INTERVAL_MS', 300_000, { min: 10_000, max: MAX_TIMER_MS }),
       // Deadline for one chain-head PUT/GET (utils/s3-sigv4.ts). The export runs
       // in a leader-locked job, where an untimed request would hold the lock and
       // silently stop the anchor being published.
-      s3TimeoutMs: envInt('AUDIT_HEAD_EXPORT_S3_TIMEOUT_MS', 10_000, { min: 1 }),
+      s3TimeoutMs: envInt('AUDIT_HEAD_EXPORT_S3_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
     },
   },
 
@@ -822,7 +822,7 @@ export const config = {
     // otherwise only corrected lazily, so this bounds how stale it can be; keep
     // it well under IMPERSONATION_REQUEST_TTL_MS. The request/session TTLs
     // themselves stay in constants/impersonation.ts, which must import nothing.
-    reaperIntervalMs: envInt('IMPERSONATION_REAPER_INTERVAL_MS', 5 * 60 * 1000, { min: 1000 }),
+    reaperIntervalMs: envInt('IMPERSONATION_REAPER_INTERVAL_MS', 5 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
   },
 
   scim: {
@@ -837,7 +837,7 @@ export const config = {
     // Quota microservice connection
     serviceHost: process.env.QUOTA_SERVICE_HOST || 'quota',
     servicePort: envInt('QUOTA_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('QUOTA_SERVICE_TIMEOUT_MS', 5000, { min: 1 }), // 5s
+    serviceTimeoutMs: envInt('QUOTA_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }), // 5s
     // The usage-counter period, shared with the quota service (api-core's single
     // definition). A service account's OWN token-exchange budget rolls over on it
     // too, so its window matches every other quota in the deployment.
@@ -865,34 +865,34 @@ export const config = {
     provider: envOneOf('BILLING_PROVIDER', BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER),
     serviceHost: process.env.BILLING_SERVICE_HOST || 'billing',
     servicePort: envInt('BILLING_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000), // 5s
+    serviceTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
     // Paid-signup provisioning: retry the billing subscription POST a couple of
     // times with short backoff before persisting the durable pending marker.
     provisionRetryAttempts: envInt('BILLING_PROVISION_RETRY_ATTEMPTS', 3, { min: 1 }),
-    provisionRetryBaseMs: envInt('BILLING_PROVISION_RETRY_BASE_MS', 200),
+    provisionRetryBaseMs: envInt('BILLING_PROVISION_RETRY_BASE_MS', 200, { max: MAX_TIMER_MS }),
     // Reconcile cadence for orgs whose signup billing bootstrap failed
     // (pendingBillingPlanId marker). The pass also runs once at start, under the
     // same leader lock. 0 disables reconcile entirely (markers then stay until
     // it is re-enabled — BillingReconcileStuck will say so).
-    reconcileIntervalMs: envInt('BILLING_RECONCILE_INTERVAL_MS', 300000), // 5 min
+    reconcileIntervalMs: envInt('BILLING_RECONCILE_INTERVAL_MS', 300000, { max: MAX_TIMER_MS }), // 5 min
     // How long a 404 "plan not found" keeps being retried, from the marker's
     // first attempt, before it counts as a refusal. Covers a fresh install
     // whose plan catalog is still seeding, and a plan being renamed.
-    planNotFoundRetryMs: envInt('BILLING_PLAN_NOT_FOUND_RETRY_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
+    planNotFoundRetryMs: envInt('BILLING_PLAN_NOT_FOUND_RETRY_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
     // Max orgs a single reconcile pass processes (oldest-marked first). Bounds
     // pass duration so it can't overlap the next interval; leftovers roll to the
     // following pass. The interval itself IS the retry loop.
     reconcileBatchSize: envInt('BILLING_RECONCILE_BATCH_SIZE', 50, { min: 1 }),
     // Max random per-org jitter (ms) inside a reconcile pass, so a fleet-wide
     // billing outage doesn't produce a synchronized retry thundering-herd.
-    reconcileJitterMs: envInt('BILLING_RECONCILE_JITTER_MS', 250),
+    reconcileJitterMs: envInt('BILLING_RECONCILE_JITTER_MS', 250, { max: MAX_TIMER_MS }),
   },
 
   compliance: {
     enabled: envBool('COMPLIANCE_ENABLED', true),
     serviceHost: process.env.COMPLIANCE_SERVICE_HOST || 'compliance',
     servicePort: envInt('COMPLIANCE_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('COMPLIANCE_SERVICE_TIMEOUT_MS', 5000), // 5s
+    serviceTimeoutMs: envInt('COMPLIANCE_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
   },
 
   // Message service — used for service-to-service in-app notifications
@@ -902,7 +902,7 @@ export const config = {
     enabled: envBool('MESSAGE_ENABLED', true),
     serviceHost: process.env.MESSAGE_SERVICE_HOST || 'message',
     servicePort: envInt('MESSAGE_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('MESSAGE_SERVICE_TIMEOUT_MS', 5000), // 5s
+    serviceTimeoutMs: envInt('MESSAGE_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
   },
   // Reached by ONE caller: the org-delete cascade's private-namespace purge
   // (`DELETE /internal/org-namespace/:orgId`). Platform holds no registry
@@ -920,7 +920,7 @@ export const config = {
     // KMS change (services/runner-key-reencrypt.ts): it rewrites every
     // non-retired key row, one transaction each, so it gets far more than the
     // shared 5s budget.
-    runnerKeyReencryptTimeoutMs: envInt('RUNNER_KEY_REENCRYPT_TIMEOUT_MS', 120_000, { min: 1000 }),
+    runnerKeyReencryptTimeoutMs: envInt('RUNNER_KEY_REENCRYPT_TIMEOUT_MS', 120_000, { min: 1000, max: MAX_TIMER_MS }),
   },
   // Reached by the cascade outbox's org-purge and user-erasure legs
   // (`/internal/plugins/orgs/:orgId/purge`, `/internal/plugins/users/:userId/erase`)
@@ -931,7 +931,7 @@ export const config = {
     // The plugin secret re-encryption call after a SECRET_ENCRYPTION_KEY
     // rotation (services/plugin-secret-reencrypt.ts): it rewrites every stored
     // secret row, so it gets far more than the shared 5s budget.
-    secretReencryptTimeoutMs: envInt('PLUGIN_SECRET_REENCRYPT_TIMEOUT_MS', 120_000, { min: 1000 }),
+    secretReencryptTimeoutMs: envInt('PLUGIN_SECRET_REENCRYPT_TIMEOUT_MS', 120_000, { min: 1000, max: MAX_TIMER_MS }),
   },
   // Reached by ONE caller: the cascade outbox's org-purge leg
   // (`POST /ops/internal/orgs/:orgId/purge`) — dashboards, alert rules/destinations.
@@ -946,7 +946,7 @@ export const config = {
     // on, and the scheduler re-checks owners anyway.
     serviceHost: process.env.REPORTING_SERVICE_HOST || 'reporting',
     servicePort: envInt('REPORTING_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('REPORTING_SERVICE_TIMEOUT_MS', 5000), // 5s
+    serviceTimeoutMs: envInt('REPORTING_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
   },
 } as const;
 

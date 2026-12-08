@@ -12,6 +12,8 @@ import type { MetaDataType } from '../core/pipeline-types.js';
 import { TriggerType } from '../core/pipeline-types.js';
 import { pipelineScopeMetadata } from '../core/plugin-contract.js';
 
+const nonBlank = (v: string | undefined): string | undefined => (v && v.trim() ? v : undefined);
+
 /**
  * Validated and processed pipeline configuration (business logic layer).
  * This class handles all non-CDK logic: validation, sanitization, and metadata merging.
@@ -43,7 +45,16 @@ export class PipelineConfiguration {
    */
   public readonly identityHash: string | null;
   public readonly metadata: {
+    /** `global` ← `defaults.metadata` ← `synth.metadata`: the synth step's metadata and the `pipeline.metadata` scope. */
     readonly merged: MetaDataType;
+    /**
+     * `global` ← `defaults.metadata` only: what every OTHER CodeBuild action
+     * inherits (stage steps, the pipeline-wide CodeBuild defaults). The synth
+     * step's own metadata must not reach them — a synth `codebuildstep:commands`
+     * replaced every stage step's commands, a synth `privileged` made every
+     * plugin step privileged, a synth `ec2:network` moved the whole pipeline.
+     */
+    readonly inherited: MetaDataType;
   };
   public readonly source: SourceType;
   public readonly plugin: PluginOptions;
@@ -65,11 +76,16 @@ export class PipelineConfiguration {
     this.identityHash = pipelineIdentityHash(props.project, props.organization);
 
     // Calculate pipeline name (the one rule the CLI shares: `defaultPipelineName`)
-    this.pipelineName = props.pipelineName ?? defaultPipelineName(props.organization, props.project);
+    // A blank name is no name (as `deployedPipelineNames` reads it): `??` let
+    // `""` through and CodePipeline refused it at synth.
+    this.pipelineName = nonBlank(props.pipelineName) ?? defaultPipelineName(props.organization, props.project);
 
     // Metadata merging: global → defaults → synth-specific. The one definition
     // of `pipeline.metadata` — the API's plugin-contract check reads it too.
-    this.metadata = { merged: pipelineScopeMetadata(props) };
+    this.metadata = {
+      merged: pipelineScopeMetadata(props),
+      inherited: pipelineScopeMetadata({ global: props.global, defaults: props.defaults }),
+    };
 
     // Expose synth/builder properties directly
     this.source = props.synth.source;
@@ -145,7 +161,7 @@ export class PipelineConfiguration {
 
     // Validate pipeline name length (AWS max 100 characters)
     const MAX_PIPELINE_NAME_LENGTH = CoreConstants.PIPELINE_NAME_MAX_LENGTH;
-    const pipelineName = props.pipelineName
+    const pipelineName = nonBlank(props.pipelineName)
       ?? defaultPipelineName(props.organization ?? '', props.project ?? '');
     if (pipelineName.length > MAX_PIPELINE_NAME_LENGTH) {
       errors.push(`Pipeline name "${pipelineName}" exceeds AWS maximum of ${MAX_PIPELINE_NAME_LENGTH} characters (${pipelineName.length})`);

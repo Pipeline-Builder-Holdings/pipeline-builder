@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { FormBuilderState } from './form-types';
+import { isUnscopedOidcSubject, UNSCOPED_OIDC_SUBJECT_REASON } from '@pipeline-builder/api-core/oidc-subject';
 import { CONNECTION_ARN_MESSAGE, isConnectionArn } from '@pipeline-builder/api-core/pipeline-source';
 import { descriptionFieldError, keywordsFieldError, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
 
@@ -74,14 +75,18 @@ export function validateFormState(state: FormBuilderState): Record<string, strin
   // The builder refuses an OIDC role with no `<host>:sub` condition (it would
   // trust every token the provider issues — for GitHub, every repository), so
   // say so here rather than at synth.
+  // The subject must also be SCOPED, by the same rule the API and the synth
+  // apply (api-core `isUnscopedOidcSubject`): `repo:*` names no owner/repo.
   if (state.role.type === 'oidc') {
-    const hasSub = state.role.oidcConditions.split('\n').some((line) => {
+    const subValues = state.role.oidcConditions.split('\n').flatMap((line) => {
       const [key, ...rest] = line.split('=');
       const value = rest.join('=').trim();
-      return !!key?.trim().endsWith(':sub') && !!value && !/^\*+$/.test(value);
+      return key?.trim().endsWith(':sub') && value ? [value] : [];
     });
-    if (!hasSub) {
+    if (subValues.length === 0) {
       errors['role.oidcConditions'] = 'A subject condition is required, e.g. token.actions.githubusercontent.com:sub=repo:acme/app:ref:refs/heads/main';
+    } else if (subValues.every(isUnscopedOidcSubject)) {
+      errors['role.oidcConditions'] = `The subject condition must be scoped: ${UNSCOPED_OIDC_SUBJECT_REASON}. Name the owner, e.g. repo:acme/* or repo:acme/app:ref:refs/heads/main`;
     }
   }
 

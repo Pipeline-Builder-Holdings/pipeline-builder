@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envList, readConfigTree } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, MAX_TIMER_MS, envList, readConfigTree } from '@pipeline-builder/api-core';
 
 /**
  * The image-registry service's operational tunables (timeouts, caches, rate
@@ -137,14 +137,14 @@ export const DEFAULT_GC_PROTECTED_TAGS: readonly string[] = [
 
 export const tunables: RegistryTunables = {
   registryHttp: {
-    timeoutMs: envInt('REGISTRY_HTTP_TIMEOUT_MS', 30_000, { min: 1 }),
-    blobStreamTimeoutMs: envInt('REGISTRY_BLOB_STREAM_TIMEOUT_MS', 30_000, { min: 1 }),
+    timeoutMs: envInt('REGISTRY_HTTP_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
+    blobStreamTimeoutMs: envInt('REGISTRY_BLOB_STREAM_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
     clientCacheMaxEntries: envInt('REGISTRY_CLIENT_CACHE_MAX_ENTRIES', 500, { min: 1 }),
-    clientCacheTtlMs: envInt('REGISTRY_CLIENT_CACHE_TTL_MS', 60_000, { min: 1000 }),
+    clientCacheTtlMs: envInt('REGISTRY_CLIENT_CACHE_TTL_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
     catalogPageSize: envInt('REGISTRY_CATALOG_PAGE_SIZE', 100, { min: 1, max: 1000 }),
     maxJsonBlobBytes: envInt('REGISTRY_MAX_JSON_BLOB_BYTES', 1024 * 1024, { min: 1024 }),
   },
-  platformLoginTimeoutMs: envInt('HTTP_CLIENT_TIMEOUT_MS', 5000, { min: 1 }),
+  platformLoginTimeoutMs: envInt('HTTP_CLIENT_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
   maxBlobProxyBytes: envInt('REGISTRY_MAX_BLOB_PROXY_BYTES', 5 * 1024 * 1024, { min: 1 }),
   sbomMaxBytes: envInt('REGISTRY_SBOM_MAX_BYTES', 256 * 1024 * 1024, { min: 1024 }),
   internalJsonLimitBytes: envInt('REGISTRY_INTERNAL_JSON_LIMIT_BYTES', 16 * 1024, { min: 1024 }),
@@ -155,7 +155,7 @@ export const tunables: RegistryTunables = {
     parallelBlobs: envInt('REGISTRY_COPY_PARALLEL_BLOBS', 8, { min: 1 }),
   },
   tokenRateLimit: {
-    windowMs: envInt('REGISTRY_TOKEN_RATE_LIMIT_WINDOW_MS', 60_000, { min: 1 }),
+    windowMs: envInt('REGISTRY_TOKEN_RATE_LIMIT_WINDOW_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
     max: envInt('REGISTRY_TOKEN_RATE_LIMIT_MAX', 60, { min: 1 }),
     ipMax: envInt('REGISTRY_TOKEN_RATE_LIMIT_IP_MAX', 300, { min: 1 }),
     maxBuckets: envInt('REGISTRY_TOKEN_RATE_LIMIT_MAX_BUCKETS', 10_000, { min: 1 }),
@@ -164,20 +164,20 @@ export const tunables: RegistryTunables = {
   // is recorded, so the service refuses to boot rather than guess.
   storageFailOpen: envBool('QUOTA_STORAGE_FAIL_OPEN', false),
   storage: {
-    cacheTtlMs: envInt('REGISTRY_STORAGE_CACHE_TTL_MS', 60_000, { min: 1 }),
+    cacheTtlMs: envInt('REGISTRY_STORAGE_CACHE_TTL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
     cacheMaxEntries: envInt('REGISTRY_STORAGE_CACHE_MAX_ENTRIES', 1000, { min: 1 }),
-    breakdownMaxStaleMs: envInt('REGISTRY_STORAGE_BREAKDOWN_MAX_STALE_MS', 600_000, { min: 1 }),
+    breakdownMaxStaleMs: envInt('REGISTRY_STORAGE_BREAKDOWN_MAX_STALE_MS', 600_000, { min: 1, max: MAX_TIMER_MS }),
     get scanConcurrency() {
       return envInt('REGISTRY_STORAGE_SCAN_CONCURRENCY', 8, { min: 1, max: 64 });
     },
   },
-  publicationCacheTtlMs: envInt('REGISTRY_PUBLICATION_CACHE_TTL_MS', 60_000, { min: 1 }),
-  publicVerifyCacheTtlMs: envInt('PUBLIC_VERIFY_CACHE_TTL_MS', 60_000, { min: 1 }),
+  publicationCacheTtlMs: envInt('REGISTRY_PUBLICATION_CACHE_TTL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
+  publicVerifyCacheTtlMs: envInt('PUBLIC_VERIFY_CACHE_TTL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
   publicVerifyCacheMaxEntries: envInt('PUBLIC_VERIFY_CACHE_MAX_ENTRIES', 5000, { min: 1 }),
-  publicationLockTtlMs: envInt('REGISTRY_PUBLICATION_LOCK_TTL_MS', 60_000, { min: 1000 }),
+  publicationLockTtlMs: envInt('REGISTRY_PUBLICATION_LOCK_TTL_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
   parentPublicPlugins: {
-    cacheTtlMs: envInt('REGISTRY_PARENT_PUBLIC_CACHE_TTL_MS', 60_000, { min: 1 }),
-    failureTtlMs: envInt('REGISTRY_PARENT_PUBLIC_FAILURE_TTL_MS', 10_000, { min: 1 }),
+    cacheTtlMs: envInt('REGISTRY_PARENT_PUBLIC_CACHE_TTL_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
+    failureTtlMs: envInt('REGISTRY_PARENT_PUBLIC_FAILURE_TTL_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
     maxEntries: envInt('REGISTRY_PARENT_PUBLIC_CACHE_MAX_ENTRIES', 1000, { min: 1 }),
   },
   gc: {
@@ -191,10 +191,10 @@ export const tunables: RegistryTunables = {
       return envInt('REGISTRY_GC_MAX_AGE_DAYS', 30, { min: 1 });
     },
     get startupDelayMs() {
-      return envInt('REGISTRY_GC_STARTUP_DELAY_MS', 300_000, { min: 0 });
+      return envInt('REGISTRY_GC_STARTUP_DELAY_MS', 300_000, { min: 0, max: MAX_TIMER_MS });
     },
     get lockTtlMs() {
-      return envInt('REGISTRY_GC_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1 });
+      return envInt('REGISTRY_GC_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1, max: MAX_TIMER_MS });
     },
     get protectedTags() {
       return envList('REGISTRY_GC_PROTECTED_TAGS', DEFAULT_GC_PROTECTED_TAGS);
@@ -208,21 +208,21 @@ export const tunables: RegistryTunables = {
       return envInt('REGISTRY_QUARANTINE_GC_INTERVAL_MS', 6 * 60 * 60 * 1000, { min: 60_000, max: 24 * 60 * 60 * 1000 });
     },
     get startupDelayMs() {
-      return envInt('REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS', 300_000, { min: 0 });
+      return envInt('REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS', 300_000, { min: 0, max: MAX_TIMER_MS });
     },
     get lockTtlMs() {
-      return envInt('REGISTRY_QUARANTINE_GC_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 });
+      return envInt('REGISTRY_QUARANTINE_GC_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS });
     },
   },
   storageSnapshot: {
     get intervalMs() {
-      return envInt('REGISTRY_STORAGE_SNAPSHOT_INTERVAL_MS', 600_000, { min: 60_000 });
+      return envInt('REGISTRY_STORAGE_SNAPSHOT_INTERVAL_MS', 600_000, { min: 60_000, max: MAX_TIMER_MS });
     },
     get startupDelayMs() {
-      return envInt('REGISTRY_STORAGE_SNAPSHOT_STARTUP_DELAY_MS', 30_000, { min: 0 });
+      return envInt('REGISTRY_STORAGE_SNAPSHOT_STARTUP_DELAY_MS', 30_000, { min: 0, max: MAX_TIMER_MS });
     },
     get lockTtlMs() {
-      return envInt('REGISTRY_STORAGE_SNAPSHOT_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1 });
+      return envInt('REGISTRY_STORAGE_SNAPSHOT_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1, max: MAX_TIMER_MS });
     },
     get mergeAttempts() {
       return envInt('REGISTRY_STORAGE_SNAPSHOT_MERGE_ATTEMPTS', 5, { min: 1, max: 50 });

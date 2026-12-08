@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BILLING_PROVIDERS, type BillingProvider, DEFAULT_BILLING_PROVIDER, envBool, envInt, envJson, envOneOf, envStr, serviceEndpoint } from '@pipeline-builder/api-core';
+import { BILLING_PROVIDERS, type BillingProvider, DEFAULT_BILLING_PROVIDER, envBool, envInt, MAX_TIMER_MS, envJson, envOneOf, envStr, serviceEndpoint } from '@pipeline-builder/api-core';
 import { DEFAULT_BUNDLE_DIMENSION_MAP } from './config/billing-config.js';
 import { BILLING_CURRENCY } from './config/currency.js';
 import { tunables, type BillingTunables } from './config/tunables.js';
@@ -316,7 +316,7 @@ export const config: AppConfig = {
      * cannot distinguish, and the unique `(orgId, period)` index makes the extra
      * passes no-ops anyway.
      */
-    profileIntervalMs: envInt('OFFERS_PROFILE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
+    profileIntervalMs: envInt('OFFERS_PROFILE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
     /**
      * How often the DECISION cycle runs. Daily as well, and the quiet period
      * (45 days) is what actually bounds how often one account hears anything —
@@ -327,7 +327,7 @@ export const config: AppConfig = {
      * profile to reach the same answer, because the slot is keyed on the
      * profile PERIOD rather than on the cycle.
      */
-    cycleIntervalMs: envInt('OFFERS_CYCLE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
+    cycleIntervalMs: envInt('OFFERS_CYCLE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
     // The offer POLICY (see helpers/offers-gates.ts for why each default is what
     // it is). An expiry at or past the quiet period is refused per decision
     // (`preflight_refused`), not clamped here — clamping would silently replace
@@ -382,11 +382,11 @@ export const config: AppConfig = {
    * API-created Checkout Sessions or `subscriptions.create`.
    */
   automaticTax,
-  lifecycleCheckIntervalMs: envInt('BILLING_LIFECYCLE_CHECK_INTERVAL_MS', 3_600_000, { min: 1000 }),
+  lifecycleCheckIntervalMs: envInt('BILLING_LIFECYCLE_CHECK_INTERVAL_MS', 3_600_000, { min: 1000, max: MAX_TIMER_MS }),
   entitlementDriftMaxPerTick: envInt('BILLING_ENTITLEMENT_DRIFT_MAX_PER_TICK', 100, { min: 0 }),
-  entitlementDriftIntervalMs: envInt('BILLING_ENTITLEMENT_DRIFT_INTERVAL_MS', 86_400_000, { min: 0 }),
+  entitlementDriftIntervalMs: envInt('BILLING_ENTITLEMENT_DRIFT_INTERVAL_MS', 86_400_000, { min: 0, max: MAX_TIMER_MS }),
   meteringEnabled,
-  meteringIntervalMs: envInt('BILLING_METERING_INTERVAL_MS', 3_600_000, { min: 1000 }),
+  meteringIntervalMs: envInt('BILLING_METERING_INTERVAL_MS', 3_600_000, { min: 1000, max: MAX_TIMER_MS }),
   frontendUrl: envStr('PLATFORM_FRONTEND_URL', ''),
 
   marketplace: {
@@ -453,7 +453,7 @@ export const config: AppConfig = {
   },
   promotions: {
     enabled: promotionsEnabled,
-    backfillIntervalMs: envInt('BILLING_PROMOTION_BACKFILL_INTERVAL_MS', 3_600_000, { min: 1000 }),
+    backfillIntervalMs: envInt('BILLING_PROMOTION_BACKFILL_INTERVAL_MS', 3_600_000, { min: 1000, max: MAX_TIMER_MS }),
     clawbackWindowMs: envInt('BILLING_PROMOTION_CLAWBACK_WINDOW_MS', 7 * 24 * 3600 * 1000, { min: 0 }),
   },
   tunables,

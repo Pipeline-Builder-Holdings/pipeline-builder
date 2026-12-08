@@ -9,7 +9,7 @@ import { getSecretJson } from './aws-secrets.js';
 import { type Config, getApiConfig, getConfigWithOptions } from './config-loader.js';
 import { clearSession, isSessionUsable, loadSession, saveSession, withRefreshLock, type StoredSession } from './credential-store.js';
 import { AuthenticationError } from './error-handler.js';
-import { printError, printKeyValue, printSection, printWarning } from './output-utils.js';
+import { printBlank, printError, printKeyValue, printSection, printWarning } from './output-utils.js';
 import { requestCorrelationHeaders, setInvocationId } from './request-context.js';
 import { platformHttpsAgent } from './tls.js';
 import { cliEnv, formatDuration, generateExecutionId, type OutputFormat } from '../config/cli.constants.js';
@@ -86,7 +86,7 @@ export function withProfileOption<T extends Command>(cmd: T): T {
  * Print execution summary with ID, duration, and status.
  */
 export function printExecutionSummary(executionId: string, duration: number): void {
-  console.log('');
+  printBlank();
   printKeyValue({
     'Execution ID': executionId,
     'Duration': formatDuration(duration),
@@ -100,7 +100,7 @@ export function printExecutionSummary(executionId: string, duration: number): vo
 export function printSslWarning(verifySsl?: boolean): void {
   if (verifySsl === false) {
     printWarning('SSL certificate verification is DISABLED');
-    console.log('');
+    printBlank();
   }
 }
 
@@ -142,6 +142,7 @@ const REFRESH_REJECTED_STATUSES = new Set([400, 401]);
 async function renewSession(baseUrl: string, session: StoredSession): Promise<string | undefined> {
   if (!session.refreshToken) return undefined;
   let renewed: { accessToken?: string; refreshToken?: string; expiresIn?: number } | undefined;
+  const { api } = getApiConfig();
   try {
     const response = await axios.post<{ data?: { accessToken?: string; refreshToken?: string; expiresIn?: number } }>(
       `${baseUrl}/api/auth/refresh`,
@@ -151,8 +152,8 @@ async function renewSession(baseUrl: string, session: StoredSession): Promise<st
       { refreshToken: session.refreshToken, activity: 'user' },
       {
         headers: { 'Content-Type': 'application/json', 'X-Pb-Client': 'cli', ...requestCorrelationHeaders() },
-        timeout: 30_000,
-        httpsAgent: platformHttpsAgent(getApiConfig().api.rejectUnauthorized),
+        timeout: api.timeout,
+        httpsAgent: platformHttpsAgent(api.rejectUnauthorized),
       },
     );
     renewed = response.data?.data;

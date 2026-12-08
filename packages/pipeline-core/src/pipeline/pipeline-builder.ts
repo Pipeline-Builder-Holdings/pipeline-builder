@@ -451,7 +451,8 @@ export class PipelineBuilder extends Construct {
           scope: this,
           pluginLookup,
           uniqueId,
-          globalMetadata: this.config.metadata.merged,
+          // Not `merged`: the synth step's own metadata stays on the synth step.
+          globalMetadata: this.config.metadata.inherited,
           defaultComputeType,
           artifactManager,
           orgId: props.orgId,
@@ -684,13 +685,15 @@ export class PipelineBuilder extends Construct {
     // CodeBuild runs in the VPC and can reach the private gateway. Unset in
     // public deploys → CodeBuild stays in the AWS-managed network.
     // Precedence: explicit prop > `ec2:network` metadata > env-driven global VPC.
-    const network = defaults?.network ?? networkConfigFromMetadata(this.config.metadata.merged) ?? Config.get('aws').network;
+    // The metadata is the INHERITED layer (global ← defaults.metadata): a synth
+    // step's `ec2:network` applies to the synth step only, as `synth.network` does.
+    const network = defaults?.network ?? networkConfigFromMetadata(this.config.metadata.inherited) ?? Config.get('aws').network;
     const networkProps = network
       ? resolveNetwork(this, id, network)
       : undefined;
 
     // Same precedence for standalone security groups (prop > `ec2:securitygroup` metadata).
-    const securityGroupConfig = defaults?.securityGroups ?? securityGroupConfigFromMetadata(this.config.metadata.merged);
+    const securityGroupConfig = defaults?.securityGroups ?? securityGroupConfigFromMetadata(this.config.metadata.inherited);
     const standaloneSecurityGroups = securityGroupConfig
       ? resolveSecurityGroup(this, id, securityGroupConfig)
       : undefined;

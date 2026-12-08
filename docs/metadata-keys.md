@@ -202,6 +202,8 @@ Configure the CodeBuild build environment (compute, images, Docker). **Wiring:**
 | `ENVIRONMENT_VARIABLES` | `aws:cdk:codebuild:buildenvironment:environmentvariables` |
 | `FLEET` | `aws:cdk:codebuild:buildenvironment:fleet` |
 
+`BUILD_IMAGE` (and a `buildImage` inside `aws:cdk:pipelines:codebuildstep:buildenvironment`) is refused at synth: metadata can only name an unpinned tag, and every CodeBuild image is pinned by its signed digest. Publish the image as a plugin instead.
+
 ## Network Configuration
 
 Place builds inside a VPC for accessing private resources (databases, internal APIs). **Wiring:** Typed config — parsed by `networkConfigFromMetadata()` into a `NetworkConfig` and resolved via `resolveNetwork()`. Precedence: explicit `prop` > metadata > environment.

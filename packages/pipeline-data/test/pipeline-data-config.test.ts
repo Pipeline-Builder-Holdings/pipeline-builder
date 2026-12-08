@@ -71,7 +71,7 @@ describe('pipelineDataConfig', () => {
     expect(cfg.database.statementTimeoutMs).toBe(0);
     // A negative timeout is a typo, not "disable" (that is `0`): refused, naming the variable.
     process.env.DB_STATEMENT_TIMEOUT_MS = '-1';
-    expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="-1" is outside the allowed range 0..∞');
+    expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="-1" is outside the allowed range 0..2147483647');
     process.env.DB_STATEMENT_TIMEOUT_MS = '30s';
     expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="30s" is not an integer');
   });

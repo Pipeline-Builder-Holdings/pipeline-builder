@@ -474,11 +474,15 @@ export function createPipeline(program: Command): void {
         .requiredOption('-f, --file <file>', 'Path to pipeline properties JSON file')
         .option('-p, --project <project>', 'Project name (falls back to value in props file)')
         .option('-n, --name <name>', 'Pipeline name')
-        .option('-a, --visibility <rung>', 'Sharing rung (private|org|public). Pipelines default to org — a team asset is visible to the team.', 'org')
+        // No defaults on these three: an unset flag is OMITTED, so a create gets
+        // the platform's defaults (org, active) and an --upsert keeps what the
+        // stored pipeline has — a default here re-activated a paused pipeline
+        // and reset its sharing on every upsert.
+        .option('-a, --visibility <rung>', 'Sharing rung (private|org|public). A new pipeline defaults to org — a team asset is visible to the team; --upsert keeps the stored rung unless given.')
         // No `--default`: `pipeline_project_org_unique` allows one pipeline per
         // (project, organization, org), so the created row IS its slot's default.
-        .option('--active', 'Set pipeline as active', true)
-        .option('--no-active', 'Create the pipeline as inactive')
+        .option('--active', 'Set pipeline as active (a new pipeline is active by default; --upsert keeps the stored state unless given)')
+        .option('--no-active', 'Set the pipeline as inactive')
         .option('--upsert', 'Overwrite an existing pipeline for the same project/organization (otherwise a taken slot is a 409)', false)
         .option('--remediation-upgrades <election>', REMEDIATION_UPGRADES_OPTION_HELP)
         // --deploy: after creating the record, run the same CDK deploy + ARN
@@ -503,8 +507,10 @@ export function createPipeline(program: Command): void {
           'Project': options.project || '(from props file)',
           'Organization': '(your organization\'s identity, set by the platform)',
           'Name': options.name || '(derived by the platform)',
-          'Visibility': options.visibility,
-          'Active': options.active ? 'Yes' : 'No',
+          'Visibility': options.visibility ?? (options.upsert ? '(unchanged on update; org when created)' : '(platform default: org)'),
+          'Active': options.active === undefined
+            ? (options.upsert ? '(unchanged on update; yes when created)' : '(platform default: yes)')
+            : (options.active ? 'Yes' : 'No'),
           'Overwrite Existing': options.upsert ? 'Yes (--upsert)' : 'No',
           'Plugin Security Fixes': options.remediationUpgrades ?? '(from props file, else unchanged)',
           'Deploy After Create': options.deploy ? `Yes (profile: ${options.profile || 'default'})` : 'No',

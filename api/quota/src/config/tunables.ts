@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { envInt } from '@pipeline-builder/api-core';
+import { envInt, MAX_TIMER_MS } from '@pipeline-builder/api-core';
 
 /**
  * Quota's operational tunables (per-pod cache sizes and TTLs, an outbound
@@ -35,8 +35,8 @@ export interface QuotaTunables {
 
 export const tunables: QuotaTunables = {
   cacheMaxEntries: envInt('QUOTA_CACHE_MAX_ENTRIES', 10_000, { min: 100 }),
-  aiControlsCacheTtlMs: envInt('QUOTA_AI_CONTROLS_CACHE_TTL_MS', 30_000, { min: 0 }),
-  noticeSettingsCacheTtlMs: envInt('QUOTA_NOTICE_SETTINGS_CACHE_TTL_MS', 60_000, { min: 0 }),
-  storageUsageTimeoutMs: envInt('QUOTA_STORAGE_USAGE_TIMEOUT_MS', 3000, { min: 1 }),
+  aiControlsCacheTtlMs: envInt('QUOTA_AI_CONTROLS_CACHE_TTL_MS', 30_000, { min: 0, max: MAX_TIMER_MS }),
+  noticeSettingsCacheTtlMs: envInt('QUOTA_NOTICE_SETTINGS_CACHE_TTL_MS', 60_000, { min: 0, max: MAX_TIMER_MS }),
+  storageUsageTimeoutMs: envInt('QUOTA_STORAGE_USAGE_TIMEOUT_MS', 3000, { min: 1, max: MAX_TIMER_MS }),
   meteredAttempts: envInt('QUOTA_METERED_ATTEMPTS', 4, { min: 1, max: 20 }),
 };

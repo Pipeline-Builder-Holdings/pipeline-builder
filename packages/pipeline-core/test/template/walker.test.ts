@@ -54,10 +54,10 @@ describe('walkAndBind', () => {
     expect(doc.env['FOO.BAR[0]']).toBe('resolved');
   });
 
-  it('set() refuses to write through a __proto__ key (no prototype pollution)', () => {
+  it('set() through a __proto__ key never pollutes a prototype', () => {
     // JSON.parse creates a genuine own enumerable "__proto__" key, so a
     // captured keyPath can legitimately contain it. Writing through it must
-    // be refused rather than retargeting the object's prototype.
+    // not retarget the object's prototype.
     const doc = JSON.parse('{"env": {"__proto__": "{{ y }}"}}') as { env: Record<string, unknown> };
     const entries = walkAndBind(doc, isTemplatable);
     expect(entries).toHaveLength(1);
@@ -66,6 +66,24 @@ describe('walkAndBind', () => {
     // The prototype must be untouched: no polluted key leaks onto Object.prototype.
     expect(({} as Record<string, unknown>).resolved).toBeUndefined();
     expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+  });
+
+  it('set() writes an own __proto__ / constructor / prototype key as plain data instead of silently dropping it', () => {
+    // Refusing these writes left the raw `{{ … }}` text in the document with no
+    // error. An own-data-property write resolves them without ever touching a
+    // prototype — even when the value is an object (a `| json` result).
+    const doc = JSON.parse('{"env": {"__proto__": "{{ a }}", "constructor": "{{ b }}", "prototype": "{{ c }}"}}') as { env: Record<string, unknown> };
+    const entries = walkAndBind(doc, isTemplatable);
+    expect(entries.map((e) => e.field)).toEqual(['env.__proto__', 'env.constructor', 'env.prototype']);
+    entries[0]!.set({ polluted: true });
+    entries[1]!.set('B');
+    entries[2]!.set('C');
+    expect(Object.getOwnPropertyDescriptor(doc.env, '__proto__')?.value).toEqual({ polluted: true });
+    expect(Object.getPrototypeOf(doc.env)).toBe(Object.prototype);
+    expect((doc.env as { polluted?: unknown }).polluted).toBeUndefined();
+    expect(doc.env.constructor).toBe('B');
+    expect(doc.env.prototype).toBe('C');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
   it('includeLiteralOnly returns fields whose only template content is a {{{{ escape', () => {

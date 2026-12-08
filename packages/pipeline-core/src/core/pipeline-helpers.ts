@@ -3,12 +3,13 @@
 
 import { createLogger, isReservedSecretName, MANAGED_TOOLCHAIN } from '@pipeline-builder/api-core';
 import { Duration, SecretValue, Stack } from 'aws-cdk-lib';
-import { BuildEnvironmentVariableType, BuildSpec, ComputeType as CDKComputeType, LinuxBuildImage, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
+import { BuildEnvironmentVariableType, BuildSpec, Cache, ComputeType as CDKComputeType, LinuxBuildImage, LocalCacheMode, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
+import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { CodeBuildStep, ManualApprovalStep, ShellStep } from 'aws-cdk-lib/pipelines';
 import type { Construct } from 'constructs';
 import { type ArtifactKey } from './artifact-manager.js';
-import { metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
+import { asInt, isTrue, metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
 import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, wrapCommandsForFailureBehavior } from './metadata-helpers.js';
 import { resolveNetwork } from './network.js';
 import { PluginType, ComputeType, type MetaDataType } from './pipeline-types.js';
@@ -188,11 +189,9 @@ function resolveExternalPullTarget(
  * Resolve the CodeBuild image to use for a plugin.
  *
  * Strategy:
- *   1. If the plugin sets `aws:cdk:codebuild:buildenvironment:buildImage`
- *      explicitly in metadata, the metadata-builder passthrough handles it
- *      (via `metadataForBuildEnvironment`). This function returns
- *      `undefined` and the metadata wins.
- *   2. Otherwise, if the plugin has a `name`+`version` AND the registry
+ *   1. A `buildImage` in metadata is refused at synth (createCodeBuildStep):
+ *      metadata is JSON, so it can only name an unpinned tag.
+ *   2. If the plugin has a `name`+`version` AND the registry
  *      config is populated, build a `LinuxBuildImage.fromDockerRegistry()`
  *      image pointing at `<registry-host>:<port>/<ns>/<name>@<imageDigest>`
  *      where `<ns>` is `system` or `org-<orgId>`. Pinned BY DIGEST — the one
@@ -481,6 +480,12 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   // installed in the plugin's Dockerfile are actually available.
   const pluginBuildImage = resolvePluginImage(scope, plugin, orgId);
 
+  // Step network: explicit step config wins, else this step's `ec2:network` metadata.
+  const resolvedNetwork = network ?? networkConfigFromMetadata(merged);
+
+  // Per-step buildEnvironment overrides from metadata (aws:cdk:codebuild:buildenvironment:*).
+  const rawMetaBuildEnv = metadataForBuildEnvironment(merged);
+
   // ShellStep branch.
   // ShellStep itself doesn't accept `buildEnvironment`/`buildImage`. CDK
   // pipelines wraps ShellSteps in a default CodeBuild action that runs on
@@ -498,21 +503,48 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   // the build ran without its credentials. The promoted step runs on the
   // pipeline's default image — the same image the ShellStep would have used.
   //
-  // Otherwise (no image, no secrets) we keep the original ShellStep — it's
-  // lighter weight and the default CodeBuild image is fine.
-  if (plugin.pluginType === PluginType.SHELL_STEP) {
-    const needsSecretEnv = Object.keys(secretEnvVars).length > 0 || Object.keys(reportKeyEnvVar).length > 0;
-    if (!pluginBuildImage && !needsSecretEnv) {
-      return new ShellStep(id, {
-        ...programmatic,
-        env: { ...env, ...actionEnv },
-        ...metadataForShellStep(merged),
-      });
+  // Likewise a SHELL_STEP that sets anything only a CodeBuildStep can carry —
+  // a timeout, a step network (VPC), or `codebuild:buildenvironment` metadata
+  // (privileged, computeType, …): ShellStep has no such props, so those were
+  // silently dropped and the step ran unbounded, outside its VPC, unprivileged.
+  //
+  // Otherwise we keep the original ShellStep — it's lighter weight and the
+  // default CodeBuild image is fine.
+  const register = <S extends ShellStep | CodeBuildStep>(step: S): S => {
+    // Register with artifact manager if primaryOutputDirectory is set — for a
+    // ShellStep too: a later step's inputArtifact naming its output otherwise
+    // failed the synth with "No artifact registered".
+    if (plugin.primaryOutputDirectory && artifactManager && stageName) {
+      const artifactKey: ArtifactKey = {
+        stageName,
+        stageAlias: stageAlias ?? `${stageName}-alias`,
+        pluginName: plugin.name,
+        pluginAlias: pluginAlias ?? pluginArtifactAlias(plugin),
+        outputDirectory: plugin.primaryOutputDirectory,
+      };
+      artifactManager.add(artifactKey, step);
     }
-    log.debug(
-      `[CreateCodeBuildStep] SHELL_STEP plugin "${plugin.name}" promoted to CodeBuildStep ` +
-      (pluginBuildImage ? 'so the plugin image is actually used' : 'so its Secrets Manager env vars are injected'),
-    );
+    return step;
+  };
+
+  if (plugin.pluginType === PluginType.SHELL_STEP) {
+    const promoteFor = [
+      pluginBuildImage && 'the plugin image is actually used',
+      (Object.keys(secretEnvVars).length > 0 || Object.keys(reportKeyEnvVar).length > 0) && 'its Secrets Manager env vars are injected',
+      timeout && 'its timeout applies',
+      resolvedNetwork && 'it runs in its network',
+      Object.keys(rawMetaBuildEnv).length > 0 && 'its build-environment metadata applies',
+    ].filter((reason): reason is string => typeof reason === 'string');
+    if (promoteFor.length === 0) {
+      return register(new ShellStep(id, {
+        ...programmatic,
+        ...(additionalInputs && { additionalInputs }),
+        env: { ...env, ...actionEnv },
+        primaryOutputDirectory: plugin.primaryOutputDirectory ?? undefined,
+        ...metadataForShellStep(merged),
+      }));
+    }
+    log.debug(`[CreateCodeBuildStep] SHELL_STEP plugin "${plugin.name}" promoted to CodeBuildStep so ${promoteFor.join(', ')}`);
     // Fall through to the CodeBuildStep path below.
   }
 
@@ -520,74 +552,184 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     plugin.computeType ?? options.defaultComputeType ?? 'SMALL',
   );
 
-  // Step network: explicit step config wins, else this step's `ec2:network` metadata.
-  const resolvedNetwork = network ?? networkConfigFromMetadata(merged);
   const networkProps = resolvedNetwork
     ? resolveNetwork(scope, options.uniqueId, resolvedNetwork)
     : {};
 
-  // Metadata spread last so it can override programmatic defaults.
-  // NOTE: Caching is supported via two metadata paths:
-  //   1. MetadataKeys.CACHE ('aws:cdk:pipelines:codebuildstep:cache') — passed directly
-  //      as the CodeBuildStep `cache` prop (expects a codebuild.Cache object).
-  //   2. MetadataKeys.PARTIAL_BUILD_SPEC ('aws:cdk:pipelines:codebuildstep:partialbuildspec')
-  //      — passed as `partialBuildSpec`, which can include a `cache:` section for
-  //      S3 or local caching (e.g., BuildSpec.fromObject({ cache: { paths: [...] } })).
-  // Per-step buildEnvironment overrides from metadata (aws:cdk:codebuild:buildenvironment:*).
-  // A metadata-provided computeType is a raw passthrough, so normalize it through
-  // getComputeType — otherwise a friendly value like "LARGE" reaches CodeBuild verbatim
-  // and fails with "Invalid compute type provided" (it needs BUILD_GENERAL1_LARGE).
-  const rawMetaBuildEnv = metadataForBuildEnvironment(merged);
-  const normalizedMetaBuildEnv = typeof rawMetaBuildEnv.computeType === 'string'
-    ? { ...rawMetaBuildEnv, computeType: getComputeType(rawMetaBuildEnv.computeType) }
-    : rawMetaBuildEnv;
-  // Metadata `environmentVariables` MERGES into the step's map rather than
-  // replacing it: spread whole, one metadata variable silently dropped every
-  // plugin/metadata env var AND the injected SECRETS_MANAGER secrets and report
-  // key. Secrets go last so metadata cannot redirect them.
-  const { environmentVariables: metaEnvVars, ...metaBuildEnv } = normalizedMetaBuildEnv;
+  // Metadata `codebuildstep:*` keys override the programmatic defaults. They
+  // arrive as tenant JSON (the metadata picker types them as strings), never as
+  // CDK objects, so the object-typed ones are converted here — passed raw, a
+  // `timeout` of 30, a `cache` or `partialBuildSpec` object crashed the synth
+  // (`toMinutes` / `_bind is not a function`, "Can only merge buildspecs created
+  // using BuildSpec.fromObject()").
+  const {
+    timeout: metaTimeout,
+    partialBuildSpec: metaPartialBuildSpec,
+    cache: metaCache,
+    buildEnvironment: metaStepBuildEnv,
+    ...metaStepProps
+  } = metadataForCodeBuildStep(merged);
+  const stepTimeout = metaTimeout !== undefined
+    ? toTimeout(metaTimeout, id)
+    : (timeout ? Duration.minutes(timeout) : undefined);
+  const cache = metaCache !== undefined ? toCache(scope, options.uniqueId, metaCache, id) : undefined;
+
+  // Build-environment overrides come from two metadata doors —
+  // `codebuild:buildenvironment:*` keys and a whole
+  // `codebuildstep:buildenvironment` object — and both MERGE into the step's
+  // environment. Spread whole (as the codebuildstep one was), it replaced the
+  // step's image, compute type, every plugin/metadata env var AND the injected
+  // SECRETS_MANAGER secrets and report key. A metadata computeType is
+  // normalized through getComputeType (a friendly "LARGE" reaching CodeBuild
+  // verbatim fails with "Invalid compute type provided"). Secrets go last so
+  // metadata cannot redirect them.
+  const stepBuildEnvOverride = normalizeBuildEnvironment(toObject(metaStepBuildEnv, 'buildEnvironment', id) ?? {}, '(aws:cdk:pipelines:codebuildstep:buildenvironment)', id);
+  const keyBuildEnvOverride = normalizeBuildEnvironment(rawMetaBuildEnv as Record<string, unknown>, '(aws:cdk:codebuild:buildenvironment:buildimage)', id);
+  const { environmentVariables: stepMetaEnvVars, ...stepMetaBuildEnv } = stepBuildEnvOverride;
+  const { environmentVariables: keyMetaEnvVars, ...keyMetaBuildEnv } = keyBuildEnvOverride;
 
   const step = new CodeBuildStep(id, {
     ...programmatic,
     ...networkProps,
     ...(additionalInputs && { additionalInputs }),
-    ...(timeout && { timeout: Duration.minutes(timeout) }),
+    ...(stepTimeout && { timeout: stepTimeout }),
+    ...(cache && { cache }),
     env: actionEnv,
     primaryOutputDirectory: plugin.primaryOutputDirectory ?? undefined,
     // Pin the buildspec shell to POSIX /bin/sh so execution is identical to
     // CodeBuild's default and portable across minimal base images (no bash
     // dependency). Plugin specs are authored POSIX-clean to match — no bash-only
     // `[[ ]]`, arrays, `read -ra <<<`, or `source`/`nvm use`/`sdk use`. A
-    // plugin-supplied partialBuildSpec (none today) would override this via the
-    // metadata spread below and must then set `env.shell` itself.
-    partialBuildSpec: BuildSpec.fromObject({ env: { shell: '/bin/sh' } }),
+    // metadata partialBuildSpec is layered over it, keeping the shell unless it
+    // names its own `env.shell`.
+    partialBuildSpec: toPartialBuildSpec(metaPartialBuildSpec, id),
     buildEnvironment: {
       computeType,
       buildImage: pluginBuildImage ?? defaultBuildImageOrThrow(options),
+      ...stepMetaBuildEnv,
+      ...keyMetaBuildEnv,
       environmentVariables: {
         ...toCodeBuildEnvVars(env),
-        ...metaEnvVars,
+        ...(stepMetaEnvVars as Record<string, never> | undefined),
+        ...(keyMetaEnvVars as Record<string, never> | undefined),
         ...secretEnvVars,
         ...reportKeyEnvVar,
       },
-      ...metaBuildEnv,
     },
-    ...metadataForCodeBuildStep(merged),
+    ...metaStepProps,
   });
 
-  // Register with artifact manager if primaryOutputDirectory is set
-  if (plugin.primaryOutputDirectory && artifactManager && stageName) {
-    const artifactKey: ArtifactKey = {
-      stageName,
-      stageAlias: stageAlias ?? `${stageName}-alias`,
-      pluginName: plugin.name,
-      pluginAlias: pluginAlias ?? pluginArtifactAlias(plugin),
-      outputDirectory: plugin.primaryOutputDirectory,
-    };
-    artifactManager.add(artifactKey, step);
-  }
+  return register(step);
+}
 
-  return step;
+/** The shell every CodeBuildStep's buildspec pins (see createCodeBuildStep). */
+const STEP_SHELL = '/bin/sh';
+
+/** A metadata value that may be a JSON object or a JSON string of one; undefined when absent. */
+function toObject(raw: unknown, key: string, stepId: string): Record<string, unknown> | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  let value = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      throw new Error(`Step "${stepId}": metadata ${key} must be a JSON object, got ${JSON.stringify(raw)}`);
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Step "${stepId}": metadata ${key} must be a JSON object`);
+  }
+  return value as Record<string, unknown>;
+}
+
+/** Metadata `timeout` (minutes, number or numeric string; or a Duration) → Duration. */
+function toTimeout(raw: unknown, stepId: string): Duration {
+  if (raw instanceof Duration) return raw;
+  const minutes = asInt(raw);
+  if (minutes === undefined) {
+    throw new Error(`Step "${stepId}": metadata timeout must be a positive whole number of minutes, got ${JSON.stringify(raw)}`);
+  }
+  return Duration.minutes(minutes);
+}
+
+/**
+ * Metadata `partialBuildSpec` (a JSON object / JSON string, or a BuildSpec made
+ * with `BuildSpec.fromObject`) → the step's partial buildspec, with the POSIX
+ * shell pin kept unless the metadata names its own `env.shell`.
+ */
+function toPartialBuildSpec(raw: unknown, stepId: string): BuildSpec {
+  const shellOnly = { env: { shell: STEP_SHELL } };
+  if (raw === undefined) return BuildSpec.fromObject(shellOnly);
+  if (raw instanceof BuildSpec) return BuildSpec.fromObject(mergeBuildSpecObjects(shellOnly, specObject(raw, stepId)));
+  const obj = toObject(raw, 'partialBuildSpec', stepId)!;
+  return BuildSpec.fromObject(mergeBuildSpecObjects(shellOnly, obj));
+}
+
+/** The object behind a `BuildSpec.fromObject` spec (CDK merges only those). */
+function specObject(spec: BuildSpec, stepId: string): Record<string, unknown> {
+  const obj = (spec as unknown as { spec?: unknown }).spec;
+  if (!obj || typeof obj !== 'object') {
+    throw new Error(`Step "${stepId}": metadata partialBuildSpec must be a JSON object (or BuildSpec.fromObject)`);
+  }
+  return obj as Record<string, unknown>;
+}
+
+/** Layer `over` onto `base`, merging the `env` section (so a metadata `env.variables` keeps the shell pin). */
+function mergeBuildSpecObjects(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const baseEnv = (base.env ?? {}) as Record<string, unknown>;
+  const overEnv = over.env && typeof over.env === 'object' ? over.env as Record<string, unknown> : {};
+  return { ...base, ...over, env: { ...baseEnv, ...overEnv } };
+}
+
+/**
+ * Metadata `cache` → a codebuild Cache. Accepts a Cache, or JSON
+ * `{ "type": "local", "modes": ["LOCAL_SOURCE_CACHE" | "LOCAL_DOCKER_LAYER_CACHE" | "LOCAL_CUSTOM_CACHE"] }`
+ * / `{ "type": "s3", "bucketName": "...", "prefix"?: "..." }` (object or JSON string).
+ */
+function toCache(scope: Construct, uniqueId: CodeBuildStepOptions['uniqueId'], raw: unknown, stepId: string): Cache {
+  if (raw instanceof Cache) return raw;
+  const obj = toObject(raw, 'cache', stepId)!;
+  const type = typeof obj.type === 'string' ? obj.type.toLowerCase() : undefined;
+  if (type === 'local') {
+    const allowed = Object.values(LocalCacheMode) as string[];
+    const modes = Array.isArray(obj.modes) ? obj.modes.map(String) : [];
+    const bad = modes.filter((m) => !allowed.includes(m));
+    if (modes.length === 0 || bad.length > 0) {
+      throw new Error(`Step "${stepId}": metadata cache.modes must list one or more of ${allowed.join(', ')}`);
+    }
+    return Cache.local(...(modes as LocalCacheMode[]));
+  }
+  if (type === 's3') {
+    if (typeof obj.bucketName !== 'string' || obj.bucketName.length === 0) {
+      throw new Error(`Step "${stepId}": metadata cache of type "s3" needs a bucketName`);
+    }
+    const bucket = Bucket.fromBucketName(scope, uniqueId.generate('cache:bucket'), obj.bucketName);
+    return Cache.bucket(bucket, typeof obj.prefix === 'string' ? { prefix: obj.prefix } : {});
+  }
+  throw new Error(`Step "${stepId}": metadata cache.type must be "local" or "s3"`);
+}
+
+/**
+ * Coerce a build-environment override: friendly computeType → CodeBuild's,
+ * string `privileged` → boolean. A `buildImage` is refused in any form:
+ * metadata is tenant JSON, so whatever it holds (a tag string or an
+ * `{ imageId }` object) names an unpinned image the synth would pull
+ * unverified. A step runs only on its plugin's signed, digest-pinned image or
+ * the toolchain release's pipeline-bootstrap.
+ */
+function normalizeBuildEnvironment(env: Record<string, unknown>, source: string, stepId: string): Record<string, unknown> {
+  if (env.buildImage !== undefined) {
+    throw new Error(
+      `Step "${stepId}": metadata cannot set buildImage (${source}, got ${JSON.stringify(env.buildImage)}). `
+      + 'A plugin step runs on its plugin\'s signed, digest-pinned image and a plugin-less step on the toolchain release\'s pipeline-bootstrap; '
+      + 'publish the image as a plugin to run on it.',
+    );
+  }
+  return {
+    ...env,
+    ...(typeof env.computeType === 'string' && { computeType: getComputeType(env.computeType) }),
+    ...(env.privileged !== undefined && { privileged: isTrue(env.privileged) }),
+  };
 }
 
 /**

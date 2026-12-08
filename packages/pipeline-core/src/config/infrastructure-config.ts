@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import path from 'path';
-import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_IMAGE_REGISTRY_HTTP, envBool, envInt, envIntStrict, envList, envStr, normalizeComputeType } from '@pipeline-builder/api-core';
+import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_IMAGE_REGISTRY_HTTP, envBool, envInt, envIntStrict, envList, envStr, MAX_TIMER_MS, normalizeComputeType } from '@pipeline-builder/api-core';
 import type { AWSConfig, BuildConfig, DatabaseConfig, ObservabilityConfig, PluginBuildConfig, RegistryConfig } from './config-types.js';
 import type { NetworkConfig } from '../core/network-types.js';
 
@@ -133,11 +133,11 @@ export function loadPluginBuildConfig(): PluginBuildConfig {
       flexible: envInt('PLUGIN_ORG_BUILD_SLOTS_FLEXIBLE', 8, { min: 1 }),
     },
     maxAttempts: envInt('PLUGIN_BUILD_MAX_ATTEMPTS', 2, { min: 1 }),
-    backoffDelayMs: envInt('PLUGIN_BUILD_BACKOFF_DELAY_MS', 5_000, { min: 0 }),
-    workerTimeoutMs: envInt('PLUGIN_BUILD_WORKER_TIMEOUT_MS', 10_000, { min: 1 }),
-    tempDirMaxAgeMs: envInt('TEMP_DIR_MAX_AGE_MS', 14_400_000, { min: 1 }),
+    backoffDelayMs: envInt('PLUGIN_BUILD_BACKOFF_DELAY_MS', 5_000, { min: 0, max: MAX_TIMER_MS }),
+    workerTimeoutMs: envInt('PLUGIN_BUILD_WORKER_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
+    tempDirMaxAgeMs: envInt('TEMP_DIR_MAX_AGE_MS', 14_400_000, { min: 1, max: MAX_TIMER_MS }),
     dlqMaxAttempts: envInt('PLUGIN_DLQ_MAX_ATTEMPTS', 3, { min: 1 }),
-    dlqBackoffBaseMs: envInt('PLUGIN_DLQ_BACKOFF_BASE_MS', 300_000, { min: 0 }),
+    dlqBackoffBaseMs: envInt('PLUGIN_DLQ_BACKOFF_BASE_MS', 300_000, { min: 0, max: MAX_TIMER_MS }),
     dlqMaxSize: envInt('PLUGIN_DLQ_MAX_SIZE', 20, { min: 1 }),
   };
 }
@@ -153,8 +153,8 @@ export function loadDatabaseConfig(): DatabaseConfig {
     },
     drizzle: {
       maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', 20, { min: 1 }),
-      idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1 }),
-      connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
+      idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
+      connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
     },
   };
 }
@@ -187,8 +187,8 @@ export function loadObservabilityConfig(): ObservabilityConfig {
 export function loadDockerConfig(): BuildConfig {
   return {
     tempRoot: envStr('DOCKER_BUILD_TEMP_ROOT', path.join(process.cwd(), 'tmp')),
-    timeoutMs: envInt('DOCKER_BUILD_TIMEOUT_MS', 900_000, { min: 1 }),
-    pushTimeoutMs: envInt('DOCKER_PUSH_TIMEOUT_MS', 300_000, { min: 1 }),
+    timeoutMs: envInt('DOCKER_BUILD_TIMEOUT_MS', 900_000, { min: 1, max: MAX_TIMER_MS }),
+    pushTimeoutMs: envInt('DOCKER_PUSH_TIMEOUT_MS', 300_000, { min: 1, max: MAX_TIMER_MS }),
     buildkitAddr: envStr('BUILDKIT_HOST', 'unix:///run/buildkit/buildkitd.sock'),
     signingPublicKeyFile: envStr('PLUGIN_SIGNING_PUBLIC_KEY_FILE', '/etc/pipeline-builder/plugin-signing/plugin-signing.pub'),
   };

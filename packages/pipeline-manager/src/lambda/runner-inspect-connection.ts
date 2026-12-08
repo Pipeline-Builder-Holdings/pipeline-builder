@@ -63,9 +63,15 @@ function resultKey(buildId: string): string {
   return `${buildId.slice(buildId.indexOf(':') + 1)}.json`;
 }
 
-/** inspect_connection_start: the build it started, or the refusal. */
+/**
+ * inspect_connection_start: the build it started, or the refusal. `requestId`
+ * (the signed request's jti) is the build's idempotency token: a redelivery
+ * that lands in the other container (whose replay cache never saw it) gets the
+ * same build back instead of starting a second one.
+ */
 export async function startInspection(
   claim: StartClaim,
+  requestId: string,
   accountId: string,
   config: InspectConnectionConfig,
   deps: InspectConnectionDeps,
@@ -79,6 +85,7 @@ export async function startInspection(
   try {
     const out = await deps.codebuild().send(new StartBuildCommand({
       projectName: config.projectName,
+      idempotencyToken: requestId,
       sourceTypeOverride: SOURCE_CONNECTION_PROVIDERS[connection.providerType].codebuildSourceType as never,
       sourceLocationOverride: location,
       ...(claim.branch ? { sourceVersion: claim.branch } : {}),

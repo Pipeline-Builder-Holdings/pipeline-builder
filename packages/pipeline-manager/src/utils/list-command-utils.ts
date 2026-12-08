@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { printInfo, printKeyValue } from './output-utils.js';
+import { printBlank, printInfo, printKeyValue } from './output-utils.js';
 import { formatDuration, validateBoolean, validateNumber, validateSort } from '../config/cli.constants.js';
 
 /** Default page size when a list command's caller omits --limit. */
@@ -46,7 +46,7 @@ export function buildCommonFilters(options: Record<string, unknown>): CommonFilt
  * Display pagination settings for a list command.
  */
 export function displayPaginationInfo(filterParams: CommonFilterParams): void {
-  console.log('');
+  printBlank();
   printInfo('Pagination Settings');
   printKeyValue({
     Limit: (filterParams.limit ?? DEFAULT_LIST_LIMIT).toString(),
@@ -77,7 +77,7 @@ export function displayListResults(
   if (hasMore) {
     const currentOffset = filterParams.offset || 0;
     const nextOffset = currentOffset + (filterParams.limit || DEFAULT_LIST_LIMIT);
-    console.log('');
+    printBlank();
     printInfo('More results available', {
       hint: `Use --offset ${nextOffset} to see next page`,
     });

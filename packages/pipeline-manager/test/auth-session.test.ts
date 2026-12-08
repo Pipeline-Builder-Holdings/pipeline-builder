@@ -220,6 +220,27 @@ describe('session renewal (G5)', () => {
     expect(JSON.parse(call!.body)).toEqual({ refreshToken: 'r1', activity: 'user' });
   });
 
+  // Regression: the renewal hard-coded a 30 s timeout, the one platform call
+  // config.yml's `api.timeout` did not govern.
+  it('renews with config.yml api.timeout, like every other platform call', async () => {
+    const { writeFileSync } = await import('node:fs');
+    const configPath = join(HOME, 'renew-timeout.yml');
+    writeFileSync(configPath, 'api:\n  timeout: 4321\n');
+    const saved = process.env.CLI_CONFIG_PATH;
+    process.env.CLI_CONFIG_PATH = configPath;
+    const { default: axios } = await import('axios');
+    const post = jest.spyOn(axios, 'post');
+    try {
+      expired();
+      handler = (_req, _body, res) => json(res, 200, { data: { accessToken: 'fresh.jwt', refreshToken: 'r2', expiresIn: 60 } });
+      await expect(resolveToken({})).resolves.toBe('fresh.jwt');
+      expect((post.mock.calls[0]?.[2] as { timeout?: number } | undefined)?.timeout).toBe(4321);
+    } finally {
+      post.mockRestore();
+      process.env.CLI_CONFIG_PATH = saved;
+    }
+  });
+
   it('a 400 rejection forgets the session (as a 401 does)', async () => {
     expired();
     handler = (_req, _body, res) => json(res, 400, { message: 'Refresh token required' });

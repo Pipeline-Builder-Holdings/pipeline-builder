@@ -318,6 +318,26 @@ describe('props.role (RoleConfigSchema)', () => {
     expect(messages({ type: 'oidc', options: { issuer: 'https://token.actions.githubusercontent.com', conditionsLike: { 'token.actions.githubusercontent.com:sub': '*' } } }).join()).toMatch(/bare '\*'/);
     expect(messages(oidc({ maxSessionDuration: 60 })).length).toBeGreaterThan(0);
   });
+
+  it.each([
+    ['a bare wildcard among scoped values (any-of)', ['repo:acme/app:*', '*']],
+    ['repo:* (every repository)', 'repo:*'],
+    ['repo:*:ref:refs/heads/main (main of every repository)', 'repo:*:ref:refs/heads/main'],
+    ['project_path:*', 'project_path:*'],
+  ])('REGRESSION: refuses an unscoped :sub — %s — exactly as synth does', (_name, sub) => {
+    const out = messages({
+      type: 'oidc',
+      options: { issuer: 'https://token.actions.githubusercontent.com', conditionsLike: { 'token.actions.githubusercontent.com:sub': sub } },
+    });
+    expect(out.join()).toMatch(/matches every subject/);
+  });
+
+  it('accepts an owner-scoped wildcard sub', () => {
+    expect(messages({
+      type: 'oidc',
+      options: { issuer: 'https://token.actions.githubusercontent.com', conditionsLike: { 'token.actions.githubusercontent.com:sub': 'repo:acme/*' } },
+    })).toEqual([]);
+  });
 });
 
 describe('findBroadRolePermissions', () => {

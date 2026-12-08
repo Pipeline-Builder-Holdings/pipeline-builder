@@ -378,7 +378,7 @@ metadata: {
 |------|-------------|
 | `roleArn` | Import existing role by ARN |
 | `roleName` | Import existing role by name |
-| `oidc` | Create new role with OIDC federated trust |
+| `oidc` | Create new role with OIDC federated trust (also trusted by `codepipeline.amazonaws.com`, pinned to the account with `aws:SourceAccount`) |
 
 ---
 
@@ -490,7 +490,7 @@ stages: [
       plugin: { name: 'cdk-deploy' },
       inputArtifact: {
         stageName: 'Build',
-        stageAlias: 'Build',
+        stageAlias: 'Build-alias', // the stage's `alias`, else `<stageName>-alias`
         pluginName: 'nodejs',
         pluginAlias: 'build-app',
         outputDirectory: 'dist',

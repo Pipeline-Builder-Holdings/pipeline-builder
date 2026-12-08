@@ -86,25 +86,23 @@ export function walkAndBind<T extends object>(
 }
 
 /**
- * Keys that must never be walked into or written through: assigning to
- * `__proto__` / `constructor` / `prototype` could retarget an object's
- * prototype. `Object.entries` yields own enumerable keys only, but a JSON
- * document parsed with `JSON.parse` can carry a genuine own enumerable
- * `__proto__` (or `constructor`) key, so a captured keyPath could contain one.
- * Refuse the write in that case rather than mutating the prototype.
+ * Write `value` at the captured key path, touching OWN properties only.
+ *
+ * A JSON document parsed with `JSON.parse` can carry a genuine own enumerable
+ * `__proto__` key, so a captured keyPath may contain one. A plain assignment
+ * `obj['__proto__'] = v` would hit the inherited accessor and retarget the
+ * object's prototype; refusing the write instead (as this once did) left the
+ * raw `{{ … }}` text in the document with no error. So every segment is read
+ * only if it is an own property, and the leaf is written with
+ * `Object.defineProperty` — an own data property, never a setter.
  */
-const UNSAFE_WRITE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
 function writeField(root: unknown, parts: Array<string | number>, value: unknown): void {
   if (parts.length === 0) return;
-  for (const p of parts) {
-    if (typeof p === 'string' && UNSAFE_WRITE_KEYS.has(p)) return;
-  }
   let cur: unknown = root;
   for (let i = 0; i < parts.length - 1; i++) {
-    if (cur == null || typeof cur !== 'object') return;
+    if (cur == null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, parts[i]!)) return;
     cur = (cur as Record<string | number, unknown>)[parts[i]!];
   }
   if (cur == null || typeof cur !== 'object') return;
-  (cur as Record<string | number, unknown>)[parts[parts.length - 1]!] = value;
+  Object.defineProperty(cur, parts[parts.length - 1]!, { value, writable: true, enumerable: true, configurable: true });
 }

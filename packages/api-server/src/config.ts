@@ -15,7 +15,7 @@
  * picked up by the docs-drift test.
  */
 
-import { envFloat, envInt, envStr, readConfigTree } from '@pipeline-builder/api-core';
+import { envFloat, envInt, MAX_TIMER_MS, envStr, readConfigTree } from '@pipeline-builder/api-core';
 
 export interface ApiServerConfig {
   /** Per-pod quota-check cache (`checkQuota`). */
@@ -105,19 +105,19 @@ export interface ApiServerConfig {
 
 export const apiServerConfig: ApiServerConfig = {
   quotaCheck: {
-    cacheTtlMs: envInt('QUOTA_CHECK_CACHE_TTL_MS', 5000, { min: 0 }),
-    deniedCacheMs: envInt('QUOTA_CHECK_DENIED_CACHE_MS', 60000, { min: 0 }),
+    cacheTtlMs: envInt('QUOTA_CHECK_CACHE_TTL_MS', 5000, { min: 0, max: MAX_TIMER_MS }),
+    deniedCacheMs: envInt('QUOTA_CHECK_DENIED_CACHE_MS', 60000, { min: 0, max: MAX_TIMER_MS }),
     cacheMaxEntries: envInt('QUOTA_CHECK_CACHE_MAX_ENTRIES', 10_000, { min: 1 }),
   },
   readiness: {
-    monitorIntervalMs: envInt('READINESS_MONITOR_INTERVAL_MS', 15_000, { min: 1 }),
-    retryBaseMs: envInt('READINESS_RETRY_BASE_MS', 1000, { min: 1 }),
-    retryMaxMs: envInt('READINESS_RETRY_MAX_MS', 10_000, { min: 1 }),
+    monitorIntervalMs: envInt('READINESS_MONITOR_INTERVAL_MS', 15_000, { min: 1, max: MAX_TIMER_MS }),
+    retryBaseMs: envInt('READINESS_RETRY_BASE_MS', 1000, { min: 1, max: MAX_TIMER_MS }),
+    retryMaxMs: envInt('READINESS_RETRY_MAX_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   },
   server: {
     get serviceName() { return envStr('SERVICE_NAME', 'api'); },
-    shutdownTimeoutMs: envInt('SHUTDOWN_TIMEOUT_MS', 15_000, { min: 1 }),
-    requestTimeoutMs: envInt('REQUEST_TIMEOUT_MS', 25_000, { min: 1 }),
+    shutdownTimeoutMs: envInt('SHUTDOWN_TIMEOUT_MS', 15_000, { min: 1, max: MAX_TIMER_MS }),
+    requestTimeoutMs: envInt('REQUEST_TIMEOUT_MS', 25_000, { min: 1, max: MAX_TIMER_MS }),
   },
   metrics: {
     get scrapeToken() { return envStr('METRICS_SCRAPE_TOKEN', ''); },
@@ -127,20 +127,20 @@ export const apiServerConfig: ApiServerConfig = {
     get maxClientsPerRequest() { return envInt('SSE_MAX_CLIENTS_PER_REQUEST', 10, { min: 1 }); },
     get maxTotalClients() { return envInt('SSE_MAX_TOTAL_CLIENTS', 1000, { min: 1 }); },
     get maxClientsPerOrg() { return envInt('SSE_MAX_CLIENTS_PER_ORG', 50, { min: 1 }); },
-    get clientTimeoutMs() { return envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1 }); }, // 30 minutes
-    get cleanupIntervalMs() { return envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1 }); }, // 5 minutes
-    subscribeRetryMinMs: envInt('SSE_SUBSCRIBE_RETRY_MIN_MS', 500, { min: 1 }),
-    subscribeRetryMaxMs: envInt('SSE_SUBSCRIBE_RETRY_MAX_MS', 30_000, { min: 1 }),
-    streamOwnerTtlMs: envInt('SSE_STREAM_OWNER_TTL_MS', 24 * 3_600_000, { min: 60_000 }),
+    get clientTimeoutMs() { return envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1, max: MAX_TIMER_MS }); }, // 30 minutes
+    get cleanupIntervalMs() { return envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1, max: MAX_TIMER_MS }); }, // 5 minutes
+    subscribeRetryMinMs: envInt('SSE_SUBSCRIBE_RETRY_MIN_MS', 500, { min: 1, max: MAX_TIMER_MS }),
+    subscribeRetryMaxMs: envInt('SSE_SUBSCRIBE_RETRY_MAX_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
+    streamOwnerTtlMs: envInt('SSE_STREAM_OWNER_TTL_MS', 24 * 3_600_000, { min: 60_000, max: MAX_TIMER_MS }),
   },
   health: {
-    postgresTimeoutMs: envInt('HEALTH_POSTGRES_TIMEOUT_MS', 3000, { min: 1 }),
-    redisTimeoutMs: envInt('HEALTH_REDIS_TIMEOUT_MS', 2000, { min: 1 }),
+    postgresTimeoutMs: envInt('HEALTH_POSTGRES_TIMEOUT_MS', 3000, { min: 1, max: MAX_TIMER_MS }),
+    redisTimeoutMs: envInt('HEALTH_REDIS_TIMEOUT_MS', 2000, { min: 1, max: MAX_TIMER_MS }),
   },
   mongo: {
     get maxPoolSize() { return envInt('MONGO_MAX_POOL', 20, { min: 1 }); },
     get minPoolSize() { return envInt('MONGO_MIN_POOL', 2, { min: 0 }); },
-    get serverSelectionTimeoutMs() { return envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1 }); },
+    get serverSelectionTimeoutMs() { return envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
   },
   readReplica: {
     get writePinTtlSeconds() { return envInt('DB_READ_WRITE_PIN_TTL_SECONDS', 10, { min: 1 }); },

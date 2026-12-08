@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b12a44b3c63bec24a9ce997eb6549d1d7cebaf0248e1fdd2095bd261c5737b50
+// SOURCE-SHA256: 53e11f7120ff9d83e581f0c13209c9a45671fa532be5408c9a7e2e958b892e3f
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -467,6 +467,10 @@ export const metadataKeysTopic: HelpTopic = {
               "aws:cdk:codebuild:buildenvironment:fleet"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "BUILD_IMAGE (and a buildImage inside aws:cdk:pipelines:codebuildstep:buildenvironment) is refused at synth: metadata can only name an unpinned tag, and every CodeBuild image is pinned by its signed digest. Publish the image as a plugin instead."
         }
       ]
     },

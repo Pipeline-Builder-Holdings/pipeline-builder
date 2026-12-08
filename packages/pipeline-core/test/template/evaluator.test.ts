@@ -187,6 +187,15 @@ describe('type coercion filters', () => {
     }
   });
 
+  it('| number rejects a blank value instead of reading it as 0', () => {
+    // `Number('')` and `Number('  ')` are 0, so a blank default or a
+    // whitespace-only var silently became `replicas: 0`.
+    for (const src of ['{{ vars.missing | default: \'\' | number }}', '{{ vars.blank | number }}']) {
+      expect(() => resolve(tokenize(src), { vars: { blank: '   ' } }))
+        .toThrow(expect.objectContaining({ code: ErrorCode.TEMPLATE_TYPE_MISMATCH }));
+    }
+  });
+
   it('default + coercion chain', () => {
     expect(resolve(tokenize('{{ vars.missing | default: \'42\' | number }}'), scope)).toBe(42);
   });

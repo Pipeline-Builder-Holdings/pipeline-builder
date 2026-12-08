@@ -24,14 +24,16 @@ export function merge(...sources: Array<Partial<MetaDataType>>): MetaDataType {
  * Keys starting with 'aws:cdk:' are reserved for CDK construct props
  * (processed by metadata extraction functions) and are excluded here.
  *
- * All values are converted to strings for CodeBuild compatibility.
+ * All values are converted to strings for CodeBuild compatibility: a JSON
+ * object becomes its JSON text (`String()` turned it into `[object Object]`),
+ * and a null/undefined value sets nothing (not the text `null`/`undefined`).
  */
 export function extractMetadataEnv(metadata: MetaDataType): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(metadata)) {
-    if (!key.startsWith(CDK_METADATA_PREFIX)) {
-      env[key] = String(value);
-    }
+    if (key.startsWith(CDK_METADATA_PREFIX)) continue;
+    if (value === undefined || value === null) continue;
+    env[key] = typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : String(value);
   }
   return env;
 }

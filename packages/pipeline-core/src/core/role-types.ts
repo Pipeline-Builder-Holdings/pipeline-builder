@@ -84,6 +84,8 @@ export interface RoleNameOptions {
  *
  * Creates a new IAM role that trusts an OpenID Connect provider (e.g. GitHub Actions,
  * GitLab CI, Bitbucket Pipelines) instead of requiring a static role ARN.
+ * Because it is the pipeline role, it also trusts `codepipeline.amazonaws.com`,
+ * pinned to the deploying account with `aws:SourceAccount`.
  *
  * Provide either `providerArn` to reference an existing OIDC provider,
  * or `issuer` + `clientIds` to create a new one.

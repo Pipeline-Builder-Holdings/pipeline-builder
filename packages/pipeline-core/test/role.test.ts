@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeEach } from '@jest/globals';
 import { App, Fn, Stack } from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 import { UniqueId } from '../src/core/id-generator.js';
 import type { RoleConfig } from '../src/core/role-types.js';
 import { resolveRole } from '../src/core/role.js';
@@ -73,8 +73,8 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Effect: 'Allow',
               Condition: {
@@ -82,8 +82,8 @@ describe('resolveRole', () => {
                   'token.actions.githubusercontent.com:sub': 'repo:my-org/my-repo:ref:refs/heads/main',
                 },
               },
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -103,8 +103,8 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Effect: 'Allow',
               Condition: {
@@ -112,8 +112,8 @@ describe('resolveRole', () => {
                   'token.actions.githubusercontent.com:sub': 'repo:my-org/my-repo:ref:refs/heads/main',
                 },
               },
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -135,8 +135,8 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Condition: {
                 StringEquals: {
@@ -145,8 +145,8 @@ describe('resolveRole', () => {
                 },
               },
               Effect: 'Allow',
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -167,8 +167,8 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Condition: {
                 StringLike: {
@@ -176,8 +176,8 @@ describe('resolveRole', () => {
                 },
               },
               Effect: 'Allow',
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -233,12 +233,12 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Effect: 'Allow',
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -267,12 +267,12 @@ describe('resolveRole', () => {
       const template = Template.fromStack(stack);
       template.hasResourceProperties('AWS::IAM::Role', {
         AssumeRolePolicyDocument: {
-          Statement: [
-            {
+          Statement: Match.arrayWith([
+            Match.objectLike({
               Action: 'sts:AssumeRoleWithWebIdentity',
               Effect: 'Allow',
-            },
-          ],
+            }),
+          ]),
         },
       });
     });
@@ -448,6 +448,46 @@ describe('resolveRole', () => {
         options: { issuer: GH, conditionsLike: { 'token.actions.githubusercontent.com:sub': ['repo:acme/app:*', '*'] } },
       };
       expect(() => resolveRole(stack, id, config)).toThrow(/bare '\*' wildcard/);
+    });
+
+    it.each([
+      ['repo:*'],
+      ['repo:*:*'],
+      ['repo:*/*'],
+      ['?*'],
+      ['project_path:*'],
+      ['repo:*:ref:refs/heads/main'],
+      ['repo:*/app:*'],
+      ['repo:acme*'],
+    ])('REGRESSION: refuses a sub pattern %s that names only the claim kind (matches every repository)', (pattern) => {
+      const config: RoleConfig = {
+        type: 'oidc',
+        options: { issuer: GH, conditionsLike: { 'token.actions.githubusercontent.com:sub': pattern } },
+      };
+      expect(() => resolveRole(stack, id, config)).toThrow(/matches every subject/);
+    });
+
+    it('accepts a literal sub with no wildcard (an environment-scoped subject)', () => {
+      expect(() => resolveRole(stack, id, {
+        type: 'oidc',
+        options: { issuer: GH, conditions: { 'token.actions.githubusercontent.com:sub': 'repo:acme/app:environment:prod' } },
+      })).not.toThrow();
+    });
+
+    it('REGRESSION: the OIDC pipeline role is assumable by CodePipeline, scoped to this account', () => {
+      // The role is the CodePipeline role (BuilderProps.role): CreatePipeline
+      // refuses a role codepipeline.amazonaws.com cannot assume, so an
+      // OIDC-only trust made every `type: 'oidc'` pipeline undeployable.
+      resolveRole(stack, id, { type: 'oidc', options: { issuer: GH, conditions: SUB_CONDITION } });
+      const roles = Object.values(Template.fromStack(stack).findResources('AWS::IAM::Role')) as any[];
+      const role = roles.find((r) => r.Properties.AssumeRolePolicyDocument.Statement
+        .some((s: any) => s.Action === 'sts:AssumeRoleWithWebIdentity'));
+      expect(role.Properties.AssumeRolePolicyDocument.Statement).toContainEqual({
+        Action: 'sts:AssumeRole',
+        Effect: 'Allow',
+        Principal: { Service: 'codepipeline.amazonaws.com' },
+        Condition: { StringEquals: { 'aws:SourceAccount': { Ref: 'AWS::AccountId' } } },
+      });
     });
 
     it('accepts a sub in conditionsLike and auto-pins aud in StringEquals', () => {

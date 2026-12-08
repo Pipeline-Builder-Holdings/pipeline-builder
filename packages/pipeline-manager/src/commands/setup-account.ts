@@ -1057,15 +1057,21 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   const bucket = await templateBucket(plan, deps);
 
   // Which connector this is: this org's connector already in the account, else a
-  // pending one left by an interrupted install, else a new one.
+  // pending one an interrupted install of THIS connector left, else a new one.
   let runner: RunnerDto | undefined;
   let signingKey: SigningKeyStatus | undefined;
   let action: AccountResult['action'] = 'created';
   if (list) {
-    const pending = existing ? undefined : list.own.find((r) => r.status === 'pending' && (!plan.account || named(r, plan.account)));
+    // The platform does not know which AWS account a pending connector was
+    // registered for, so only one with the name this run would register is
+    // resumed (--name, else "<this account id> · <home region>"): a pending
+    // connector of an install in ANOTHER account must never be taken over —
+    // both stacks would then answer for one connector id.
+    const name = existing ? undefined : (plan.name ?? `${await deps.accountId()} · ${plan.region}`);
+    const pending = name === undefined ? undefined : list.own.find((r) => r.status === 'pending' && r.label === name);
     const bound = existing?.runner ?? pending;
     signingKey = await ensureSigningKey(plan, deps, list.signingKey, !bound);
-    runner = bound ? await renameIfAsked(plan, deps, bound) : await registerRunner(plan.name ?? `${await deps.accountId()} · ${plan.region}`, plan, deps);
+    runner = bound ? await renameIfAsked(plan, deps, bound) : await registerRunner(name!, plan, deps);
     if (bound) action = 'updated';
   }
 

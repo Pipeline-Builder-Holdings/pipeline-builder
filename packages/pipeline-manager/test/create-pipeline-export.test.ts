@@ -363,10 +363,35 @@ describe('pipeline create', () => {
     expect(err).toBeUndefined();
     // No `isDefault`: the flag is gone, so the CLI no longer sends a field the
     // create schema stripped anyway.
-    expect(requests[0]).toMatchObject({ method: 'POST', url: '/api/pipelines', body: { project: 'web', organization: 'acme', visibility: 'org', isActive: true } });
+    expect(requests[0]).toMatchObject({ method: 'POST', url: '/api/pipelines', body: { project: 'web', organization: 'acme' } });
     expect(requests[0]!.body).not.toHaveProperty('isDefault');
     expect(JSON.parse(readFileSync(join(WORK, 'output', 'pipeline-pipe-1.json'), 'utf8'))).toMatchObject({ id: 'pipe-1' });
     expect(text()).toContain('deploy --id pipe-1');
+  });
+
+  /**
+   * Regression: `--active` defaulted to true and `--visibility` to org, so EVERY
+   * create sent `isActive: true, visibility: 'org'`. On `--upsert` that silently
+   * re-activated a paused pipeline and pulled a private/public one back to org.
+   * Unset flags are now omitted: the platform applies its defaults on a create
+   * and keeps the stored values on an upsert.
+   */
+  it('--upsert without --active/--no-active/--visibility sends none of them', async () => {
+    reply = { status: 200, body: { success: true, data: { pipeline: { id: 'pipe-1', project: 'web', organization: 'acme' } } } };
+    const err = await run(createPipeline, 'pipeline', ['create', '-f', props('up.json', JSON.stringify({ project: 'web', organization: 'acme' })), '--upsert']);
+    expect(err).toBeUndefined();
+    expect(requests[0]!.url).toBe('/api/pipelines?upsert=true');
+    expect(requests[0]!.body).not.toHaveProperty('isActive');
+    expect(requests[0]!.body).not.toHaveProperty('visibility');
+  });
+
+  it('sends the flags that ARE given', async () => {
+    reply = { status: 200, body: { success: true, data: { pipeline: { id: 'pipe-1', project: 'web', organization: 'acme' } } } };
+    await run(createPipeline, 'pipeline', ['create', '-f', props('up2.json', JSON.stringify({ project: 'web', organization: 'acme' })), '--upsert', '--active', '-a', 'private']);
+    expect(requests[0]!.body).toMatchObject({ isActive: true, visibility: 'private' });
+    requests.length = 0;
+    await run(createPipeline, 'pipeline', ['create', '-f', props('up3.json', JSON.stringify({ project: 'web', organization: 'acme' })), '--upsert', '--no-active']);
+    expect(requests[0]!.body).toMatchObject({ isActive: false });
   });
 
   it('a response without a pipeline id is a failure', async () => {

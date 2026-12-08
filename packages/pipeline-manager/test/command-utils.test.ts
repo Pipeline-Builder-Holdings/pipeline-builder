@@ -22,6 +22,7 @@ jest.unstable_mockModule('../src/utils/output-utils.js', () => ({
   printWarning,
   printDebug: jest.fn<AnyFn>(),
   printDivider: jest.fn<AnyFn>(),
+  printBlank: jest.fn<AnyFn>(),
   outputData: jest.fn<AnyFn>(),
   formatTable: jest.fn<AnyFn>(),
   ensureOutputDirectory: jest.fn<AnyFn>(),

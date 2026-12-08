@@ -22,7 +22,7 @@
  * (decimals, garbage, bounds) is the same one every other knob gets, and so the
  * env-documented guard can see these names.
  */
-import { envInt } from '@pipeline-builder/api-core/env';
+import { envInt, MAX_TIMER_MS } from '@pipeline-builder/api-core/env';
 
 /**
  * How long an issued impersonation SESSION token lives. The single source of
@@ -35,12 +35,12 @@ import { envInt } from '@pipeline-builder/api-core/env';
  * the only way to get that was editing this file. Floored at 60s — a window
  * shorter than the sign-in it authorizes cannot be used at all.
  */
-export const IMPERSONATION_SESSION_TTL_MS = envInt('IMPERSONATION_SESSION_TTL_MS', 15 * 60 * 1000, { min: 60_000 });
+export const IMPERSONATION_SESSION_TTL_MS = envInt('IMPERSONATION_SESSION_TTL_MS', 15 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS });
 
 /** How long an approval (or a pending request) stays redeemable. Env-tunable for
  *  the same reason as the session TTL: how long a consent may sit unanswered is
  *  the customer's policy. Floored at 60s. */
-export const IMPERSONATION_REQUEST_TTL_MS = envInt('IMPERSONATION_REQUEST_TTL_MS', 60 * 60 * 1000, { min: 60_000 });
+export const IMPERSONATION_REQUEST_TTL_MS = envInt('IMPERSONATION_REQUEST_TTL_MS', 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS });
 
 /** A duration in whole minutes or hours, for user-facing text ("15 minutes", "1 hour"). */
 export function describeDuration(ms: number): string {

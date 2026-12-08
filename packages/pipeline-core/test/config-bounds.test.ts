@@ -69,6 +69,43 @@ describe('pipeline-core config lower bounds', () => {
   });
 });
 
+describe('pipeline-core timer upper bounds', () => {
+  // Node runs a timer longer than 2^31-1 ms after 1 ms (TimeoutOverflowWarning):
+  // a 30-day DOCKER_BUILD_TIMEOUT_MS used to kill every build at once, a huge
+  // SSE / HTTP / pool timeout to fire immediately. Recorded like api-core's
+  // own timer knobs (MAX_TIMER_MS), so start-up refuses them.
+  const TIMERS = [
+    'HTTP_CLIENT_TIMEOUT_MS', 'HTTP_CLIENT_RETRY_DELAY_MS', 'SSE_CLIENT_TIMEOUT_MS', 'SSE_CLEANUP_INTERVAL_MS',
+    'BILLING_SERVICE_TIMEOUT_MS', 'LIMITER_WINDOW_MS', 'PLUGIN_BUILD_BACKOFF_DELAY_MS', 'PLUGIN_BUILD_WORKER_TIMEOUT_MS',
+    'TEMP_DIR_MAX_AGE_MS', 'PLUGIN_DLQ_BACKOFF_BASE_MS', 'DOCKER_BUILD_TIMEOUT_MS', 'DOCKER_PUSH_TIMEOUT_MS',
+    'DRIZZLE_IDLE_TIMEOUT_MS', 'DRIZZLE_CONNECTION_TIMEOUT_MS',
+  ];
+  afterEach(() => { for (const k of TIMERS) delete process.env[k]; });
+
+  it('records a timer value past 2^31-1 ms and clamps it there', () => {
+    for (const k of TIMERS) process.env[k] = '2147483648';
+    resetEnvProblems();
+    const server = loadServerConfig(); loadRateLimitConfig(); loadPluginBuildConfig(); loadDatabaseConfig();
+    const docker = loadDockerConfig();
+    expect(TIMERS.filter((k) => !envProblems().has(k))).toEqual([]);
+    expect(server.httpClient.timeout).toBe(2_147_483_647);
+    expect(docker.timeoutMs).toBe(2_147_483_647);
+  });
+});
+
+describe('CoreConstants timer upper bounds', () => {
+  const TIMERS = ['SSE_STREAM_TIMEOUT_MS', 'DB_RETRY_DELAY_MS', 'IDEMPOTENCY_TTL_MS', 'IDEMPOTENCY_PENDING_TTL_MS', 'IDEMPOTENCY_CLEANUP_INTERVAL_MS'];
+  afterEach(() => { for (const k of TIMERS) delete process.env[k]; });
+
+  it('records a timer value past 2^31-1 ms read at import', async () => {
+    for (const k of TIMERS) process.env[k] = '2147483648';
+    resetEnvProblems();
+    const freshAppConfig: string = '../src/config/app-config.js?timers';
+    await import(freshAppConfig);
+    expect(TIMERS.filter((k) => !envProblems().has(k))).toEqual([]);
+  });
+});
+
 describe('readEveryPipelineCoreSetting', () => {
   it('loads every section, so a bad value in one read after start-up refuses the boot', () => {
     process.env.DOCKER_BUILD_TIMEOUT_MS = '15m';

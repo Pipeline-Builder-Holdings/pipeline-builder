@@ -125,4 +125,16 @@ describe('auth pat', () => {
       process.env.CLI_CONFIG_PATH = saved;
     }
   });
+
+  // Regression: `--url` was used as given, so a plain-http remote URL got the
+  // device sign-in, the step-up token AND the minted key in cleartext.
+  it('refuses a plain-http --url to a remote host (CONFIGURATION, 8) and sends nothing', async () => {
+    const post = jest.spyOn(axios, 'post');
+    try {
+      expect(await run(['--url', 'http://platform.example.com'])).toBe(8);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
+    }
+  });
 });

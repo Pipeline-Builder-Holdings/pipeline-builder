@@ -50,12 +50,14 @@ export function topoSort(nodes: TopoNode[]): TopoResult {
     }
   }
 
-  // Kahn's algorithm
+  // Kahn's algorithm. A read index instead of `queue.shift()`, and a Set for
+  // membership, so a large document (a 1 MB body holds tens of thousands of
+  // `vars`) is sorted in linear time.
   const ordered: string[] = [];
   const queue: string[] = [];
   for (const [k, d] of inDegree) if (d === 0) queue.push(k);
-  while (queue.length) {
-    const k = queue.shift()!;
+  for (let head = 0; head < queue.length; head++) {
+    const k = queue[head]!;
     ordered.push(k);
     for (const next of graph.get(k) ?? []) {
       const d = (inDegree.get(next) ?? 0) - 1;
@@ -64,15 +66,17 @@ export function topoSort(nodes: TopoNode[]): TopoResult {
     }
   }
 
-  // Detect cycles: any node not in `ordered` is part of a cycle
+  // Detect cycles: any node not in `ordered` is part of a cycle or downstream
+  // of one. (`graph` is keyed by unique key, so compare against its size —
+  // callers may pass several nodes sharing a key.)
   const cycles: string[][] = [...selfLoops];
-  if (ordered.length < nodes.length) {
-    const remaining = new Set(nodes.map(n => n.key).filter(k => !ordered.includes(k)));
+  if (ordered.length < graph.size) {
+    const done = new Set(ordered);
+    const remaining = new Set([...graph.keys()].filter(k => !done.has(k)));
     const visited = new Set<string>();
     for (const start of remaining) {
       if (visited.has(start)) continue;
-      const path: string[] = [];
-      const cycle = findCycle(start, graph, visited, path, remaining);
+      const cycle = findCycle(start, graph, visited, remaining);
       if (cycle) cycles.push(cycle);
     }
   }
@@ -80,24 +84,42 @@ export function topoSort(nodes: TopoNode[]): TopoResult {
   return { ordered, cycles };
 }
 
+/**
+ * Depth-first search from `start` for a cycle among `remaining`, returned as
+ * `[a, b, …, a]`. Iterative with an explicit stack: the recursive form threw
+ * `RangeError` (stack overflow) on a cycle a few thousand nodes long.
+ */
 function findCycle(
   start: string,
   graph: Map<string, Set<string>>,
   visited: Set<string>,
-  path: string[],
   remaining: Set<string>,
 ): string[] | null {
-  if (path.includes(start)) {
-    const idx = path.indexOf(start);
-    return [...path.slice(idx), start];
+  if (!remaining.has(start)) return null;
+  const path: string[] = [];
+  const onPath = new Map<string, number>(); // node → its index in `path`
+  const stack: Array<{ node: string; next: Iterator<string> }> = [];
+  const enter = (node: string): void => {
+    visited.add(node);
+    onPath.set(node, path.length);
+    path.push(node);
+    stack.push({ node, next: (graph.get(node) ?? new Set<string>()).values() });
+  };
+  enter(start);
+  while (stack.length) {
+    const frame = stack[stack.length - 1]!;
+    const step = frame.next.next();
+    if (step.done) {
+      stack.pop();
+      path.pop();
+      onPath.delete(frame.node);
+      continue;
+    }
+    const next = step.value;
+    const idx = onPath.get(next);
+    if (idx !== undefined) return [...path.slice(idx), next];
+    if (visited.has(next) || !remaining.has(next)) continue;
+    enter(next);
   }
-  if (visited.has(start) || !remaining.has(start)) return null;
-  visited.add(start);
-  path.push(start);
-  for (const next of graph.get(start) ?? []) {
-    const cycle = findCycle(next, graph, visited, path, remaining);
-    if (cycle) return cycle;
-  }
-  path.pop();
   return null;
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ComputeType as CdkComputeType, IBuildImage } from 'aws-cdk-lib/aws-codebuild';
-import { CodePipeline } from 'aws-cdk-lib/pipelines';
+import { CodePipeline, type FileSet } from 'aws-cdk-lib/pipelines';
 import { Construct } from 'constructs';
 import { codePipelineStageName } from './deploy-attribution.js';
 import { PluginLookup } from './plugin-lookup.js';
@@ -197,14 +197,23 @@ export class StageBuilder {
       ? this.artifactManager.getOutput(stepConfig.inputArtifact)
       : undefined;
 
-    const additionalInputs = stepConfig.additionalInputArtifacts?.length && this.artifactManager
-      ? Object.fromEntries(
-        stepConfig.additionalInputArtifacts.map(({ artifact, directory }) => [
-          directory || artifact.outputDirectory,
-          this.artifactManager!.getOutput(artifact),
-        ]),
-      )
-      : undefined;
+    // Keyed by mount directory: two inputs landing on the same directory (two
+    // steps' `dist` outputs with no explicit `directory`) would collapse to the
+    // last one and the step would silently run without the first.
+    let additionalInputs: Record<string, FileSet> | undefined;
+    if (stepConfig.additionalInputArtifacts?.length && this.artifactManager) {
+      additionalInputs = {};
+      for (const { artifact, directory } of stepConfig.additionalInputArtifacts) {
+        const mount = directory || artifact.outputDirectory;
+        if (Object.hasOwn(additionalInputs, mount)) {
+          throw new Error(
+            `Step "${stepIdAlias}" mounts two additional input artifacts at "${mount}". `
+            + 'Give each additionalInputArtifacts entry its own `directory`.',
+          );
+        }
+        additionalInputs[mount] = this.artifactManager.getOutput(artifact);
+      }
+    }
 
     const step = createCodeBuildStep({
       id: this.uniqueId.generate(`stage:${stageAlias}:${stepIdAlias}`),

@@ -26,7 +26,7 @@
  * quietly mean "plaintext", nor an `RLS_CONTEXT_MODE=stict` quietly "warn".
  */
 
-import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_LEADER_LOCK_TTL_MS, envBool, envBoolStrict, envFloat, envInt, envIntStrict, envOneOfStrict, envStr } from '@pipeline-builder/api-core';
+import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_LEADER_LOCK_TTL_MS, envBool, envBoolStrict, envFloat, envInt, envIntStrict, MAX_TIMER_MS, envOneOfStrict, envStr } from '@pipeline-builder/api-core';
 
 /** Smallest global incident→deploy window, hours (six minutes): `0` or a negative is a typo, not "off". */
 const MIN_INCIDENT_WINDOW_HOURS = 0.1;
@@ -146,8 +146,8 @@ export const pipelineDataConfig: PipelineDataConfig = {
     retentionDays: envInt('SOFT_DELETE_RETENTION_DAYS', 30, { min: 0 }),
     get purgeEnabled() { return envBool('SOFT_DELETE_PURGE_ENABLED', true); },
     get purgeIntervalHours() { return envInt('SOFT_DELETE_PURGE_INTERVAL_HOURS', 6, { min: 1 }); },
-    get purgeStartupDelayMs() { return envInt('SOFT_DELETE_PURGE_STARTUP_DELAY_MS', 120_000, { min: 0 }); },
-    get purgeLockTtlMs() { return envInt('SOFT_DELETE_PURGE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }); },
+    get purgeStartupDelayMs() { return envInt('SOFT_DELETE_PURGE_STARTUP_DELAY_MS', 120_000, { min: 0, max: MAX_TIMER_MS }); },
+    get purgeLockTtlMs() { return envInt('SOFT_DELETE_PURGE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }); },
   },
   reporting: {
     inventoryCacheTtlSeconds: envInt('CACHE_TTL_REPORT_INVENTORY_SECONDS', 300, { min: 1 }),
@@ -157,8 +157,8 @@ export const pipelineDataConfig: PipelineDataConfig = {
   },
   readLag: {
     get maxLagSeconds() { return envInt('DB_READ_MAX_LAG_SECONDS', 5, { min: 1 }); },
-    get sampleIntervalMs() { return envInt('DB_READ_LAG_SAMPLE_MS', 5000, { min: 1 }); },
-    get sampleTimeoutMs() { return envInt('DB_READ_LAG_SAMPLE_TIMEOUT_MS', 5000, { min: 1 }); },
+    get sampleIntervalMs() { return envInt('DB_READ_LAG_SAMPLE_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
+    get sampleTimeoutMs() { return envInt('DB_READ_LAG_SAMPLE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
   },
   database: {
     get isLambda() { return (process.env.AWS_LAMBDA_FUNCTION_NAME ?? '') !== ''; },
@@ -180,7 +180,7 @@ export const pipelineDataConfig: PipelineDataConfig = {
     // `0` disables; a negative or malformed value is a typo, not "disable": it
     // throws naming the variable (read at boot by readEveryPipelineDataSetting,
     // so it refuses the start).
-    get statementTimeoutMs() { return envIntStrict('DB_STATEMENT_TIMEOUT_MS', 30_000, { min: 0 }); },
+    get statementTimeoutMs() { return envIntStrict('DB_STATEMENT_TIMEOUT_MS', 30_000, { min: 0, max: MAX_TIMER_MS }); },
   },
   publicReader: {
     get password() { return process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD ?? ''; },
@@ -188,16 +188,16 @@ export const pipelineDataConfig: PipelineDataConfig = {
     get port() { return pipelineDataConfig.database.port; },
     get database() { return envStr('PUBLIC_DIRECTORY_DB_NAME', 'pipeline_builder_public'); },
     get poolSize() { return envInt('PUBLIC_DIRECTORY_POOL_SIZE', 4, { min: 1 }); },
-    get idleTimeoutMs() { return envInt('PUBLIC_DIRECTORY_IDLE_TIMEOUT_MS', 30_000, { min: 1 }); },
-    get connectionTimeoutMs() { return envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }); },
-    get queryTimeoutMs() { return envInt('PUBLIC_DIRECTORY_QUERY_TIMEOUT_MS', 5000, { min: 1 }); },
+    get idleTimeoutMs() { return envInt('PUBLIC_DIRECTORY_IDLE_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }); },
+    get connectionTimeoutMs() { return envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }); },
+    get queryTimeoutMs() { return envInt('PUBLIC_DIRECTORY_QUERY_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
   },
   dora: {
     incidentWindowHours: envFloat('DORA_INCIDENT_WINDOW_HOURS', 24, { min: MIN_INCIDENT_WINDOW_HOURS }),
   },
   managedToolchain: {
-    get parentCacheTtlMs() { return envInt('MANAGED_TOOLCHAIN_PARENT_CACHE_TTL_MS', 30_000, { min: 0 }); },
+    get parentCacheTtlMs() { return envInt('MANAGED_TOOLCHAIN_PARENT_CACHE_TTL_MS', 30_000, { min: 0, max: MAX_TIMER_MS }); },
     get parentCacheMax() { return envInt('MANAGED_TOOLCHAIN_PARENT_CACHE_MAX', 5_000, { min: 1 }); },
-    get parentLookupTimeoutMs() { return envInt('MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 5_000, { min: 1 }); },
+    get parentLookupTimeoutMs() { return envInt('MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 5_000, { min: 1, max: MAX_TIMER_MS }); },
   },
 };

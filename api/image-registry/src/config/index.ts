@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync } from 'fs';
-import { DEFAULT_IMAGE_REGISTRY_HTTP, envBool, envInt, envOneOf, envStr, serviceEndpoint } from '@pipeline-builder/api-core';
+import { DEFAULT_IMAGE_REGISTRY_HTTP, envBool, envInt, MAX_TIMER_MS, envOneOf, envStr, serviceEndpoint } from '@pipeline-builder/api-core';
 import { tunables, type RegistryTunables } from './tunables.js';
 
 /**
@@ -160,7 +160,7 @@ export function loadConfig(): AppConfig {
       mode: pluginSigningMode(kmsKeyId),
       keyFile: envStr('PLUGIN_SIGNING_KEY_FILE', '/etc/pipeline-builder/plugin-signing/plugin-signing.key'),
       kmsKeyId,
-      timeoutMs: envInt('PLUGIN_SIGNING_TIMEOUT_MS', 120_000, { min: 1 }),
+      timeoutMs: envInt('PLUGIN_SIGNING_TIMEOUT_MS', 120_000, { min: 1, max: MAX_TIMER_MS }),
       /**
        * How many signing operations run AT ONCE in this process.
        *

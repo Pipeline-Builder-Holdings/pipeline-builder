@@ -305,4 +305,5 @@ export {
   type PluginUploadedIcon,
 } from './plugin-wire.js';
 export * from './pipeline-naming.js';
+export * from './oidc-subject.js';
 export * from './pipeline-source.js';

@@ -39,7 +39,7 @@ jest.unstable_mockModule('node:readline/promises', () => ({
 
 const {
   runPostSteps, bootstrapAndLocate, runDeployWithRetry, preflightPorts, runTeardown, resolveLoadsInteractively,
-  buildParams, printPlan, ensureLocalEnvFile, offerToolFetch, runDiagnose,
+  buildParams, printPlan, offerToolFetch, runDiagnose,
 } = await import('../src/commands/provision-steps.js');
 const { TARGETS } = await import('../src/agent/targets.js');
 
@@ -277,10 +277,6 @@ describe('provision plan helpers', () => {
     expect(log.mock.calls.flat().join('\n')).toContain('bash setup.sh');
     log.mockRestore();
     warn.mockRestore();
-  });
-
-  it('ensureLocalEnvFile is a no-op for the AWS targets', async () => {
-    await expect(ensureLocalEnvFile('ec2', TARGETS.ec2, '/nonexistent', true)).resolves.toBeUndefined();
   });
 
   it('offerToolFetch leaves a non-fetchable gap alone', async () => {

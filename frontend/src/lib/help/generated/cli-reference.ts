@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 500e21a1b4a0a9625084042dedafd9d268d42bc6119e2043e461960c90a141d1
+// SOURCE-SHA256: 0bd8becefe72f2af37676f50a146a16435e59765742ed5d6009744a8c7cff652
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -196,12 +196,12 @@ export const cliReferenceTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Escape hatch. The raw aws:cdk:codebuild:buildenvironment:buildimage"
+            "No image override in metadata. A buildImage in step metadata"
           ]
         },
         {
           "type": "text",
-          "content": "metadata key still overrides the image per step."
+          "content": "(aws:cdk:codebuild:buildenvironment:buildimage, or inside aws:cdk:pipelines:codebuildstep:buildenvironment) fails the synth: metadata can only name an unpinned tag. To run a step on another image, publish it as a plugin so it is built, signed and pinned by digest."
         },
         {
           "type": "text",
@@ -474,7 +474,7 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "list",
           "items": [
             "Deploy (gated) or teardown. It shows the plan, then deploys — refusing on failed prerequisites or missing inputs, confirming before it runs (--yes auto-accepts for CI), then verifying health and running init-platform. --json prints the plan and runs nothing. --teardown removes a deployment: docker/minikube stop the stack; EC2 deletes its CloudFormation stack and EKS runs bin/shutdown.sh (cluster + EFS + ACM + Route 53), both irreversibly and require typing the stack/cluster id to confirm (--force skips it for CI).",
-            "Prerequisites, handled. The checks mirror each target's setup.sh exactly — local: Docker, Docker Compose, yq, openssl; minikube: Docker, minikube, kubectl, openssl (+ yq with --with-plugins); ec2: AWS CLI + working credentials; eks: AWS CLI + credentials, kubectl, openssl, envsubst (+ yq with --with-plugins). eksctl is auto-installed by setup.sh when not on PATH. Missing single-binary tools (yq, kubectl, minikube) are offered as an on-demand fetch into ~/.pipeline-manager/tools and put on PATH — no brew/apt, no system change. For local/minikube it also creates the target's .env from .env.example, generating the CHANGE_ME secrets.",
+            "Prerequisites, handled. The checks mirror each target's setup.sh exactly — local: Docker, Docker Compose, yq, openssl; minikube: Docker, minikube, kubectl, openssl (+ yq with --with-plugins); ec2: AWS CLI + working credentials; eks: AWS CLI + credentials, kubectl, openssl, envsubst (+ yq with --with-plugins). eksctl is auto-installed by setup.sh when not on PATH. Missing single-binary tools (yq, kubectl, minikube) are offered as an on-demand fetch into ~/.pipeline-manager/tools and put on PATH — no brew/apt, no system change. For local/minikube, the target's setup.sh creates a missing .env from .env.example and generates the CHANGE_ME secrets itself. Fetched binaries are checked against the SHA-256 their publisher lists before they are installed.",
             "Self-healing. On a failed deploy it matches known CloudFormation issues (cause + fix) and can auto-fix + retry a few — e.g. an existing SES identity → re-run with --skip-ses-identity. Gated and bounded by --retries (the scripts are idempotent, so a re-run resumes).",
             "AI-optional. Set ANTHROPIC_API_KEY (or AI_PROVIDER + its key) to parse a natural-language --prompt and add free-form failure diagnosis; without a key it falls back to the deterministic issue matcher.",
             "Bootstrap a fresh machine (--repo). Without a checkout, --repo git-clones the platform repo first, then runs from it. The clone is sparse + partial (--filter=blob:none + cone sparse-checkout, git ≥ 2.27 — else a full-clone fallback): it materializes only the deploy folders the selected target + options need. Re-syncs are additive — a single --workdir can accumulate multiple targets. Override with --repo <url>, --ref <branch|tag>, --workdir <dir>.",
@@ -586,7 +586,7 @@ export const cliReferenceTopic: HelpTopic = {
           "rows": [
             [
               "pipeline create",
-              "Register a new pipeline definition with the platform (--upsert overwrites the pipeline already in that project/organization; --deploy deploys it right after). -p/--project overrides the file's project. There is no organization flag: the platform sets your org's identity (a top-level org's slug, a team's <root-slug>-<team-slug>) and refuses a definition that names a different one (400 PIPELINE_ORGANIZATION_MISMATCH); no pipeline name is derived client-side either (-n/--name or the file's pipelineName, else the platform's default). `--remediation-upgrades <inherit\\",
+              "Register a new pipeline definition with the platform (--upsert overwrites the pipeline already in that project/organization; --deploy deploys it right after). --active / --no-active and -a/--visibility are sent only when given: a new pipeline is then active and org, and an --upsert leaves the stored state alone. -p/--project overrides the file's project. There is no organization flag: the platform sets your org's identity (a top-level org's slug, a team's <root-slug>-<team-slug>) and refuses a definition that names a different one (400 PIPELINE_ORGANIZATION_MISMATCH); no pipeline name is derived client-side either (-n/--name or the file's pipelineName, else the platform's default). `--remediation-upgrades <inherit\\",
               "off\\",
               "propose\\",
               "apply>` sets its plugin security fixes election — see Plugin security fixes from the definition"
@@ -875,7 +875,7 @@ export const cliReferenceTopic: HelpTopic = {
             [
               "8",
               "CONFIGURATION",
-              "Invalid/missing CLI configuration."
+              "Invalid/missing CLI configuration — e.g. a non-https base URL, or version --check-config finding the configuration unusable."
             ],
             [
               "9",
@@ -915,6 +915,10 @@ export const cliReferenceTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Environment variables (PLATFORM_BASE_URL, …) override the resolved config."
+        },
+        {
+          "type": "text",
+          "content": "Whichever layer supplies it, the base URL must be an absolute https:// URL — plain http:// is accepted only for a loopback host (localhost, 127.x.x.x, [::1], host.docker.internal), so a token is never sent in cleartext. Anything else stops the command with exit code 8; --url on auth login, auth logout, auth pat and org export is checked the same way."
         },
         {
           "type": "text",

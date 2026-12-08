@@ -542,7 +542,7 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
     const inspect = config.inspectConnection;
     if (claim.kind === 'start') {
       if (!account) return internal();
-      const started = await startInspection(claim, account.accountId, inspect, deps);
+      const started = await startInspection(claim, claims.jti, account.accountId, inspect, deps);
       return typeof started === 'string' ? fail(started) : ok('inspection_started', { buildId: started.buildId });
     }
     if (claim.kind === 'stop') {
