@@ -59,6 +59,20 @@ describe('inspectThroughConnection', () => {
   const req = { userId: 'u', connectionArn: ARN, repository: { host: 'gitlab.example.com', path: 'group/sub/api' }, branch: 'main', subdirectory: '' };
   const fast = { pollMs: 1, deadlineMs: 2_000 };
 
+  it('marks the runner busy for the whole read (an upgrade waits for it), and clears the mark however it ends', async () => {
+    const r = add();
+    const seen: boolean[] = [];
+    deps.fetchMock
+      .mockImplementationOnce(async () => { seen.push(await deps.activity.busy(r.id)); return reply(200, { outcome: 'inspection_started', buildId: BUILD }); })
+      .mockImplementationOnce(async () => { seen.push(await deps.activity.busy(r.id)); return reply(200, { outcome: 'inspection_status', state: 'succeeded', snapshot }); });
+    await inspectThroughConnection(deps, { runner: r, region: 'eu-west-2' }, req, fast);
+    expect(seen).toEqual([true, true]);
+    expect(await deps.activity.busy(r.id)).toBe(false);
+    deps.fetchMock.mockResolvedValueOnce(reply(409, { errorCode: 'INSPECT_BUSY' }));
+    await expect(inspectThroughConnection(deps, { runner: r, region: 'eu-west-2' }, req, fast)).rejects.toBeInstanceOf(ConnectionReadError);
+    expect(await deps.activity.busy(r.id)).toBe(false);
+  });
+
   it('starts the build, polls until it succeeds, and reports each state', async () => {
     const r = add();
     deps.fetchMock

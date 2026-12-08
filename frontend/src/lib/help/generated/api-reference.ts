@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 52fc132794d4f451b33ea7677de141ae22740572a9c35bc3650e6acd1d92c562
+// SOURCE-SHA256: bfdfc63b7fd0f8bc1ff3dc4e4bd50c94dadb98a8ded2d2658fb5d3434d1c84c7
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -321,6 +321,30 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "/pipelines/registry",
               "Upsert registry entry (deploy hook; tenant-guarded). Body { pipelineId, region?, steps?, runnerId?, pipelineName?, stackName? }: the project and organization are the pipeline record's, and the EXPECTED names are derived from it (deployedPipelineNames); pipelineName / stackName are the names ACTUALLY deployed (the CLI's synth), defaulting to the expected ones (the dashboard's dialog sends none). The actual names are recorded; when they differ the row's identityMismatch: { expected, actual } says so, and the answer carries it too — pipeline runners address the expected names and can't operate such a deployment. Optional runnerId (the dashboard's Register deployment dialog) names the pipeline runner to link it through: the link probe asks only that runner, which still links only when it finds the pipeline's tag, and a miss never replaces a working link to another runner; a runner the org can't use is a 400. The answer is { registry, identityMismatch, runnerLink }: runnerLink is checking while the probe runs (poll GET /pipelines/:pipelineId/runner-link), linked when it already was, null when no probe ran; the outcome is audited pipeline.runner.link.refresh with details.trigger: 'registration'. A deployed pipeline with no entry also registers itself on its first pipeline event, through the internal POST /pipelines/internal/registry/first-event (reporting only) — see DORA metrics → Registration"
+            ],
+            [
+              "GET",
+              "/pipelines/runners",
+              "org_settings:write: the org's account connectors (pipeline runners) — { available, unavailableReason, platformEgressIps, own, inherited, signingKey, defaultRunnerId, defaultExplicit, latestRunnerVersion }. latestRunnerVersion is the version the org's own connectors upgrade to: the pipelineManager of its effective managed toolchain release, when a stable x.y.z, else null. Each runner carries latestVersion (its OWNING org's target), updateAvailable (latestVersion newer than version), upgradeAvailableAt (ISO: that release's publish time + 24 h, may be past; null with no update or an unknown time), upgrade (its latest RunnerUpgradeDto, any state; own runners only, null on an inherited one) and upgradeInstructions ({ command, selfUpgradeAvailable } — the guided setup-account command and whether the runner reports upgrade:1; own runners with an update available only, else null)"
+            ],
+            [
+              "POST",
+              "/pipelines/runners/:id/upgrade",
+              "Self-upgrade one of the org's own connectors to the org's target (org_settings:write, MFA session (aal2), step-up; body {} — the server picks the version). 202 { requestId, status, fromVersion, targetVersion, stage, errorCode, requestedAt, finishedAt, reused } after one synchronous delivery (status requested → running once the runner answered, or failed when it refused; reused: true returns the upgrade already in flight). Refused, before anything is stored or signed, in this order: 404 NOT_FOUND (not your connector); 409 RUNNER_REVOKED, RUNNER_PENDING (no URL yet), RUNNER_ACCOUNT_CHANGED, RUNNER_UNREACHABLE, RUNNER_UPGRADE_UNSUPPORTED (no upgrade:1: set up without --self-upgrade), RUNNER_UPGRADE_TARGET_UNKNOWN, RUNNER_UP_TO_DATE (details.targetVersion), RUNNER_UPGRADE_TOO_NEW (details.targetVersion, details.upgradeAvailableAt), RUNNER_BUSY (a deploy, undeploy or connection inspection in flight); 429 RUNNER_UPGRADE_RATE_LIMITED (3 per org per hour, failing closed; a reused or refused request spends no slot). Also RUNNERS_UNAVAILABLE and the signing-key codes, as every runner write. Audited pipeline.runner.upgrade.request (refusals with outcome failure)"
+            ],
+            [
+              "GET",
+              "/pipelines/runners/:id/upgrade",
+              "org_settings:write (no step-up): the connector's latest upgrade as { requestId, status, fromVersion, targetVersion, stage, errorCode, requestedAt, finishedAt }, or null when it was never upgraded. Own connectors only (404 NOT_FOUND otherwise). status is requested, running, succeeded or failed; stage the job's last reported stage (starting, resolving, verifying, rendering, validating, updating_stack, updating_code, done); errorCode a result code on a failed one. The dashboard polls it every 5 s while requested or running"
+            ],
+            [
+              "GET",
+              "/pipelines/admin/runners",
+              "System org + orgs:read (MFA session): the runner fleet — every non-revoked connector of every org. Query: `outdated=true\\",
+              "false, upgrade=running\\",
+              "failed (an upgrade requested or running / the latest upgrade failed), health=healthy\\",
+              "unreachable, limit (1-200, default 50), offset (default 0); filters AND together; a bad value is 400 VALIDATION_ERROR. 200 { runners, total, limit, offset, summary }: each row { id, orgId, orgName, label, version, latestVersion, outdated, capabilities, health, status, lastDeliveryAt, awsHomeRegion, upgrade: { status, targetVersion, errorCode, finishedAt } \\",
+              "null }, latestVersion / outdated measured against each owning org's OWN target; total counts the filtered rows; summary { total, outdated, upgrading, failedUpgrades, unreachable }` covers the whole fleet whatever the filter. Never a Function URL or an AWS account id"
             ],
             [
               "GET",
@@ -2376,7 +2400,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "85 routes, from frontend/src/generated/route-table/pipeline.json."
+          "content": "88 routes, from frontend/src/generated/route-table/pipeline.json."
         },
         {
           "type": "table",
@@ -2676,6 +2700,13 @@ export const apiReferenceTopic: HelpTopic = {
               "—"
             ],
             [
+              "GET",
+              "/pipelines/admin/runners",
+              "system org; orgs:read; MFA session (aal2)",
+              "apiCalls",
+              "—"
+            ],
+            [
               "POST",
               "/pipelines/analyze/from-url",
               "pipelines:write; feature ai_generation",
@@ -2898,6 +2929,20 @@ export const apiReferenceTopic: HelpTopic = {
               "org_settings:write; MFA session (aal2); step-up",
               "apiCalls",
               "pipeline.runner.test"
+            ],
+            [
+              "GET",
+              "/pipelines/runners/:id/upgrade",
+              "org_settings:write",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "POST",
+              "/pipelines/runners/:id/upgrade",
+              "org_settings:write; MFA session (aal2); step-up",
+              "apiCalls",
+              "pipeline.runner.upgrade.request"
             ],
             [
               "DELETE",

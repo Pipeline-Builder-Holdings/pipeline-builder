@@ -12,8 +12,9 @@
  */
 
 import {
-  DEPLOY_SETUP_COMMAND, RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_LABEL_MESSAGE, runnerLabelError, TERMINAL_RUN_REQUEST_STATUSES as TERMINAL_RUN_REQUEST_STATUS_LIST,
-  type RunnerDeliveryFailureClass, type RunnerErrorCode, type RunnerHealth, type RunnerStatus, type RunnersUnavailableReason, type RunRequestStatus,
+  DEPLOY_SETUP_COMMAND, IN_FLIGHT_RUNNER_UPGRADE_STATES, RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS, RUNNER_UPGRADE_STAGES,
+  RUNNER_UPGRADES_PER_HOUR, UPGRADE_CAPABILITY, isRunnerUpgradeErrorCode, runnerUpgradeFailure, RUNNER_LABEL_MESSAGE, runnerLabelError, TERMINAL_RUN_REQUEST_STATUSES as TERMINAL_RUN_REQUEST_STATUS_LIST,
+  type RunnerDeliveryFailureClass, type RunnerErrorCode, type RunnerHealth, type RunnerUpgradeDto, type RunnerUpgradeErrorCode, type RunnerUpgradeStage, type RunnerStatus, type RunnersUnavailableReason, type RunRequestStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import type { BadgeColor } from '@/components/ui/Badge';
 import type { PipelineRunner } from '@/lib/api/domains/pipelines';
@@ -427,6 +428,76 @@ const COPY = {
     body: 'Try again in a minute.',
     link: null,
   },
+  RUNNER_UPGRADE_UNSUPPORTED: {
+    title: 'This account connector cannot upgrade itself.',
+    body: 'It was set up without --self-upgrade. Upgrade it by re-running pipeline-manager infra setup-account with AWS credentials for its account: Account connectors shows the command.',
+    link: 'runners',
+  },
+  RUNNER_UP_TO_DATE: {
+    title: 'This account connector is already up to date.',
+    body: 'It runs the version an upgrade would install, or a newer one. There is nothing to upgrade.',
+    link: null,
+  },
+  RUNNER_UPGRADE_TARGET_UNKNOWN: {
+    title: 'There is no version to upgrade this account connector to.',
+    body: 'Your organization\'s pipeline toolchain release does not name a stable pipeline-manager version. Ask your platform operator, then try again.',
+    link: null,
+  },
+  RUNNER_UPGRADE_RATE_LIMITED: {
+    title: 'Too many account connector upgrades this hour.',
+    body: `Your organization can request ${RUNNER_UPGRADES_PER_HOUR} upgrades an hour. Wait, then try again.`,
+    link: null,
+  },
+  RUNNER_BUSY: {
+    title: 'This account connector is busy.',
+    body: 'A deploy, an undeploy or a repository read is running through it. Upgrade it once that finishes.',
+    link: null,
+  },
+  RUNNER_UPGRADING: {
+    title: 'This account connector is upgrading.',
+    body: 'Deploys through it wait until its upgrade finishes, usually within a few minutes; starting and stopping pipelines keeps working. Deploy again once the upgrade is done.',
+    link: 'runners',
+  },
+  RUNNER_UPGRADE_TOO_NEW: {
+    title: 'This release is too new to install with one click.',
+    body: `One-click upgrades wait ${RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS} hours after a release is published. Try again later, or upgrade by hand with pipeline-manager infra setup-account.`,
+    link: null,
+  },
+  UPGRADE_NOT_ENABLED: {
+    title: 'Self-upgrade is not enabled on this account connector.',
+    body: 'Its stack was set up without --self-upgrade. Re-run pipeline-manager infra setup-account with --self-upgrade in its AWS account to turn it on.',
+    link: 'runners',
+  },
+  UPGRADE_IN_PROGRESS: {
+    title: 'Another upgrade is already running in the account connector\'s AWS account.',
+    body: 'Wait for it to finish, then check the connector\'s version again before upgrading.',
+    link: null,
+  },
+  UPGRADE_VERSION_REFUSED: {
+    title: 'The account connector refused the version it was asked to install.',
+    body: 'It already runs that version or a newer one, or the version is not a stable release. Nothing was changed.',
+    link: null,
+  },
+  UPGRADE_BUILD_NOT_FOUND: {
+    title: 'The account connector has no record of this upgrade.',
+    body: 'Its upgrade build could not be found in its AWS account. Start the upgrade again.',
+    link: null,
+  },
+  UPGRADE_TIMED_OUT: {
+    title: 'The upgrade did not finish in time.',
+    body: 'The platform stopped waiting after 45 minutes. Check the connector\'s upgrade build (CodeBuild) in its AWS account, then try again.',
+    link: null,
+  },
+  UPGRADE_VERSION_NOT_REPORTED: {
+    title: 'The upgrade finished, but the account connector still reports its old version.',
+    body: 'Its stack updated but its code may not have. Re-run pipeline-manager infra setup-account in its AWS account to finish the upgrade.',
+    link: 'runners',
+  },
+  UPGRADE_JOB_ERROR: {
+    title: 'The upgrade build failed before it reported a result.',
+    body: 'The connector\'s upgrade build (CodeBuild) in its AWS account stopped or crashed before it reported how it went. Check the build\'s log in the account, then try again.',
+    link: null,
+  },
 } satisfies Record<Exclude<RunnerErrorCode, GenericCopyCode>, RunnerErrorCopy>;
 
 /** {@link COPY}, indexable by any string (a server may send a code this build does not know). */
@@ -584,4 +655,139 @@ export function runnerLabelProblem(label: string, taken: readonly string[] = [])
   if (runnerLabelError(value)) return `Name ${RUNNER_LABEL_MESSAGE}.`;
   if (taken.some((t) => t.toLowerCase() === value.toLowerCase())) return `Another connector is already named "${value}".`;
   return null;
+}
+
+// -- Connector upgrades (Account connectors, /dashboard/runners) --------------
+
+/** Account connectors: every connector's version and its upgrade. */
+export const ACCOUNT_CONNECTORS_HREF = '/dashboard/runners';
+
+/** A failed upgrade's copy: api-core's headline and verdicts, plus what to do. */
+export interface RunnerUpgradeErrorCopy {
+  title: string;
+  body: string;
+  /** Clicking Upgrade again can succeed without anyone changing the account. */
+  retryable: boolean;
+  /** Someone with AWS credentials must act in the account (the page shows the setup-account command). */
+  needsOperator: boolean;
+}
+
+const RERUN_SETUP = 'Someone with AWS credentials for the connector\'s account must re-run pipeline-manager infra setup-account there (the command is below).';
+
+/** What to do after each upgrade-job failure (the headlines are api-core's RUNNER_UPGRADE_ERRORS). */
+const UPGRADE_JOB_ERROR_BODY: Readonly<Record<RunnerUpgradeErrorCode, string>> = {
+  UPGRADE_VERSION_NOT_FOUND: 'Nothing was changed. Your platform operator\'s toolchain release names a version that is not published; ask them to check it.',
+  UPGRADE_NOT_NEWER: 'Nothing was changed: the connector is already current. Refresh this page to see its version.',
+  UPGRADE_PRERELEASE_REFUSED: 'Nothing was changed. Ask your platform operator to name a stable release.',
+  UPGRADE_RELEASE_TOO_NEW: 'The connector\'s own minimum release age has not passed yet. Nothing was changed; try again later.',
+  UPGRADE_REGISTRY_UNREACHABLE: 'Nothing was changed. The connector\'s account may block outbound access to registry.npmjs.org, or the registry was down. Try again.',
+  UPGRADE_INTEGRITY_FAILED: 'Nothing was installed. Tell your platform operator: the published package does not match its checksum.',
+  UPGRADE_SIGNATURE_FAILED: 'Nothing was installed. Tell your platform operator: the release\'s registry signature is not valid.',
+  UPGRADE_PROVENANCE_FAILED: 'Nothing was installed: the release could not be proven to come from the Pipeline Builder release workflow. Tell your platform operator.',
+  UPGRADE_PROTOCOL_MISMATCH: `This release changes how connectors upgrade, so it cannot install itself. ${RERUN_SETUP}`,
+  UPGRADE_JOB_TAMPERED: `Nothing was changed: the upgrade job stored in the account no longer matches the one setup-account installed. ${RERUN_SETUP}`,
+  UPGRADE_RENDER_FAILED: `Nothing was changed. ${RERUN_SETUP}`,
+  UPGRADE_TEMPLATE_REFUSED: `Nothing was changed: an upgrade may not alter its own machinery or replace the connector's endpoint. ${RERUN_SETUP}`,
+  UPGRADE_NEEDS_OPERATOR: `It needs a choice only a person can make (a new setting or resource type). ${RERUN_SETUP}`,
+  UPGRADE_STACK_BUSY: 'Nothing was changed. Wait for the stack\'s other update to finish, then try again.',
+  UPGRADE_STACK_POLICY_MISSING: `Nothing was changed: the stack is not locked the way setup-account leaves it. ${RERUN_SETUP}`,
+  UPGRADE_STACK_FAILED: `The connector keeps running its previous version. The stack's events in CloudFormation say why. ${RERUN_SETUP}`,
+  UPGRADE_CODE_FAILED: `The connector may be half-upgraded until its code is updated. ${RERUN_SETUP}`,
+};
+
+/**
+ * A failed upgrade's copy from its recorded code (null without one): a job
+ * code reads its own next step; an upgrade runner code reads its runner
+ * banner body; any other code a generic next step by its verdicts.
+ */
+export function runnerUpgradeErrorCopy(code: string | null | undefined): RunnerUpgradeErrorCopy | null {
+  const meta = runnerUpgradeFailure(code);
+  if (!meta || !code) return null;
+  const known = Object.hasOwn(RUNNER_ERROR_COPY, code) ? RUNNER_ERROR_COPY[code] : undefined;
+  const body = isRunnerUpgradeErrorCode(code) ? UPGRADE_JOB_ERROR_BODY[code]
+    : known && code.startsWith('UPGRADE_') ? known.body
+      : meta.needsOperator ? RERUN_SETUP
+        : 'Nothing was changed. Check the connector answers (Test it in its settings), then try again.';
+  return { title: meta.title, body, retryable: meta.retryable, needsOperator: meta.needsOperator };
+}
+
+/** Each upgrade stage as a step (`done` is the end, not a step). */
+export const RUNNER_UPGRADE_STAGE_LABEL: Readonly<Record<RunnerUpgradeStage, string>> = {
+  starting: 'Starting the upgrade job',
+  resolving: 'Checking the release',
+  verifying: 'Verifying the release',
+  rendering: 'Building the new stack template',
+  validating: 'Checking the stack changes',
+  updating_stack: 'Updating the stack',
+  updating_code: 'Updating the connector code',
+  done: 'Done',
+};
+
+const UPGRADE_STEP_STAGES: readonly RunnerUpgradeStage[] = RUNNER_UPGRADE_STAGES.filter((s) => s !== 'done');
+
+export type UpgradeStepState = 'done' | 'current' | 'pending' | 'failed';
+
+/** Each step of an upgrade with its state, from the stage it is (or ended) in and its status. */
+export function runnerUpgradeSteps(u: Pick<RunnerUpgradeDto, 'stage' | 'status'>): Array<{ stage: RunnerUpgradeStage; label: string; state: UpgradeStepState }> {
+  const at = u.status === 'succeeded' ? UPGRADE_STEP_STAGES.length : Math.max(0, UPGRADE_STEP_STAGES.indexOf(u.stage ?? 'starting'));
+  return UPGRADE_STEP_STAGES.map((s, i) => ({
+    stage: s,
+    label: RUNNER_UPGRADE_STAGE_LABEL[s],
+    state: i < at ? 'done' : i === at ? (u.status === 'failed' ? 'failed' : 'current') : 'pending',
+  }));
+}
+
+const IN_FLIGHT: ReadonlySet<string> = new Set(IN_FLIGHT_RUNNER_UPGRADE_STATES);
+
+/** Whether an upgrade is still requested or running (polled). */
+export function isUpgradeInFlight(u: Pick<RunnerUpgradeDto, 'status'> | null | undefined): boolean {
+  return !!u && IN_FLIGHT.has(u.status);
+}
+
+/** A version cell: the current version ("Unknown" when none), the newer one when available, and whether it is known current. */
+export function runnerVersionSummary(r: { version: string | null; latestVersion: string | null; updateAvailable: boolean }): { current: string; available: string | null; upToDate: boolean } {
+  return {
+    current: r.version ?? 'Unknown',
+    available: r.updateAvailable && r.latestVersion ? r.latestVersion : null,
+    upToDate: !r.updateAvailable && !!r.latestVersion && !!r.version,
+  };
+}
+
+/**
+ * Which upgrade control a connector gets (own connectors; `nowMs` for the
+ * release-age wait):
+ *  - `progress` — an upgrade is in flight (followed whatever else holds);
+ *  - `none` — not active, or the latest version is unknown;
+ *  - `up-to-date`;
+ *  - `blocked` — it cannot be upgraded until it answers (or its account is confirmed);
+ *  - `instructions` — no `upgrade:1`, or the last failure to this target is
+ *    not fixed by clicking again: the setup-account command;
+ *  - `available-from` — the release is younger than the one-click wait;
+ *  - `upgrade` — the one-click button.
+ * `failure` is the latest upgrade when it failed on the CURRENT target (a
+ * failure to an older target is moot once a newer release is out).
+ */
+export type RunnerUpgradeControl =
+  | { kind: 'progress'; upgrade: RunnerUpgradeDto }
+  | { kind: 'none' }
+  | { kind: 'up-to-date' }
+  | { kind: 'blocked'; reason: string; failure: RunnerUpgradeDto | null }
+  | { kind: 'instructions'; failure: RunnerUpgradeDto | null }
+  | { kind: 'upgrade'; failure: RunnerUpgradeDto | null }
+  | { kind: 'available-from'; at: string; failure: RunnerUpgradeDto | null };
+
+export function runnerUpgradeControl(r: PipelineRunner, nowMs: number): RunnerUpgradeControl {
+  if (r.upgrade && isUpgradeInFlight(r.upgrade)) return { kind: 'progress', upgrade: r.upgrade };
+  if (r.status !== 'active' || !r.latestVersion) return { kind: 'none' };
+  if (!r.updateAvailable) return { kind: 'up-to-date' };
+  const failure = r.upgrade?.status === 'failed' && r.upgrade.targetVersion === r.latestVersion ? r.upgrade : null;
+  if (r.accountMismatchId || r.homeRegionMismatch) {
+    return { kind: 'blocked', reason: 'It answers from another AWS account or region: Confirm account in its settings first.', failure };
+  }
+  if (r.health === 'unreachable') return { kind: 'blocked', reason: 'It is not answering: Test it in its settings once it is fixed.', failure };
+  if (!(r.capabilities ?? []).includes(UPGRADE_CAPABILITY)) return { kind: 'instructions', failure };
+  if (failure && !runnerUpgradeFailure(failure.errorCode)?.retryable) return { kind: 'instructions', failure };
+  const at = r.upgradeAvailableAt ? Date.parse(r.upgradeAvailableAt) : NaN;
+  if (Number.isFinite(at) && at > nowMs) return { kind: 'available-from', at: r.upgradeAvailableAt!, failure };
+  return { kind: 'upgrade', failure };
 }

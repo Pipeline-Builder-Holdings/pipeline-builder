@@ -30,6 +30,7 @@ import {
 } from '@pipeline-builder/api-core';
 import { RUNNER_KEY_CACHE_MS, RUNNER_KEY_METRICS, type RunnerKeyInvalidation, type RunnersUnavailableReason } from '@pipeline-builder/api-core/pipeline-runners';
 import { incCounter, observe, resetGauge, setGauge } from '@pipeline-builder/api-server';
+import type { RunnerTargetVersion } from '@pipeline-builder/pipeline-data';
 import { encryptionReady, evictOrgKms, keySecrets, type KeySecrets } from './key-crypto.js';
 import { keyInvalidationBus, REPLICA_ID, type KeyInvalidationInput } from './key-invalidation.js';
 import type { RunnerKeyStore } from './key-store.js';
@@ -140,6 +141,28 @@ export interface RunnerDeps {
   /** Registering a pipeline the runner's job deployed (links the runner). */
   registry: DeployRegistry;
   newId: () => string;
+  /**
+   * What `orgId`'s OWN connectors upgrade to (its effective managed-toolchain
+   * release's stable pipeline-manager version, with the release time), cached
+   * {@link RUNNER_TARGET_CACHE_MS}; null when unknown (nothing resolves, no
+   * stable version, or the lookup failed — logged).
+   */
+  runnerTargetVersion: (orgId: string) => Promise<RunnerTargetVersion | null>;
+  /** Work in flight on a runner that is not a stored request (a connection inspection): an upgrade waits for it. */
+  activity: RunnerActivity;
+}
+
+/**
+ * Short-lived work on a runner the platform drives without a stored request
+ * (a connection inspection): `begin` marks it (expiring after `ttlMs`, so a
+ * replica that died mid-way never blocks anything forever), `end` clears it,
+ * `busy` tells whether any is still marked — on every replica (Redis), else
+ * in-process.
+ */
+export interface RunnerActivity {
+  begin(runnerId: string, ttlMs: number): Promise<string>;
+  end(runnerId: string, token: string): Promise<void>;
+  busy(runnerId: string): Promise<boolean>;
 }
 
 // -- Redis-backed lock + limiter (fail-open to in-process) --------------------
@@ -217,6 +240,94 @@ export function createRateLimiter(redis: LockRedisClient | null, now: () => numb
   };
 }
 
+// -- Work in flight on a runner (the upgrade busy guard) --------------------------
+
+interface ActivityRedisClient {
+  zadd(key: string, score: number, member: string): Promise<unknown>;
+  zrem(key: string, member: string): Promise<unknown>;
+  zremrangebyscore(key: string, min: string, max: number): Promise<unknown>;
+  zcard(key: string): Promise<number>;
+  pexpire(key: string, ms: number): Promise<unknown>;
+}
+
+/**
+ * {@link RunnerActivity} over a Redis sorted set per runner (member = token,
+ * score = expiry), or in-process without Redis — and in-process on a Redis
+ * error (logged), like the lock.
+ */
+export function createRunnerActivity(redis: ActivityRedisClient | null, now: () => number = Date.now): RunnerActivity {
+  const local = new Map<string, Map<string, number>>();
+  const key = (runnerId: string) => `runner-activity:${runnerId.toLowerCase()}`;
+  const localOf = (runnerId: string) => {
+    let m = local.get(runnerId.toLowerCase());
+    if (!m) local.set(runnerId.toLowerCase(), (m = new Map()));
+    return m;
+  };
+  const warn = (err: unknown) => logger.warn('Runner activity store unavailable; using the in-process one', { error: errorMessage(err) });
+  return {
+    async begin(runnerId, ttlMs) {
+      const token = randomUUID();
+      const until = now() + ttlMs;
+      if (redis) {
+        try {
+          await redis.zadd(key(runnerId), until, token);
+          await redis.pexpire(key(runnerId), ttlMs);
+          return token;
+        } catch (err) { warn(err); }
+      }
+      localOf(runnerId).set(token, until);
+      return token;
+    },
+    async end(runnerId, token) {
+      if (redis) {
+        try { await redis.zrem(key(runnerId), token); } catch { /* the expiry is the backstop */ }
+      }
+      local.get(runnerId.toLowerCase())?.delete(token);
+    },
+    async busy(runnerId) {
+      const t = now();
+      if (redis) {
+        try {
+          await redis.zremrangebyscore(key(runnerId), '-inf', t);
+          if ((await redis.zcard(key(runnerId))) > 0) return true;
+        } catch (err) { warn(err); }
+      }
+      const m = local.get(runnerId.toLowerCase());
+      if (!m) return false;
+      for (const [token, until] of m) if (until <= t) m.delete(token);
+      return m.size > 0;
+    },
+  };
+}
+
+// -- The upgrade target per org -----------------------------------------------------
+
+/** How long one org's upgrade target is cached (a toolchain change shows within it). */
+export const RUNNER_TARGET_CACHE_MS = 5 * 60_000;
+/** Cached orgs before the cache is dropped wholesale (bounded memory). */
+const RUNNER_TARGET_CACHE_MAX = 10_000;
+
+/** A per-org cache over `load` (lowercased org ids; null is cached too, a failure is logged, answered null and not cached). */
+export function createRunnerTargetCache(
+  load: (orgId: string) => Promise<RunnerTargetVersion | null>, now: () => number = Date.now, ttlMs = RUNNER_TARGET_CACHE_MS,
+): (orgId: string) => Promise<RunnerTargetVersion | null> {
+  const cache = new Map<string, { value: RunnerTargetVersion | null; at: number }>();
+  return async (orgId) => {
+    const k = orgId.toLowerCase();
+    const hit = cache.get(k);
+    if (hit && now() - hit.at < ttlMs) return hit.value;
+    try {
+      const value = await load(orgId);
+      if (cache.size >= RUNNER_TARGET_CACHE_MAX) cache.clear();
+      cache.set(k, { value, at: now() });
+      return value;
+    } catch (err) {
+      logger.warn('Runner upgrade target could not be resolved', { orgId: k, error: errorMessage(err) });
+      return null;
+    }
+  };
+}
+
 // -- Org hierarchy ---------------------------------------------------------------
 
 /** Ancestry via platform's `/organization/:id/parent`, walked up (cycle- and depth-guarded). */
@@ -275,9 +386,9 @@ export function createHierarchyClient(): HierarchyClient {
 
 // -- The bundle ------------------------------------------------------------------
 
-let redisClient: LockRedisClient | null | undefined;
-const redis = (): LockRedisClient | null => {
-  if (redisClient === undefined) redisClient = createEnvRedisClient<LockRedisClient>('runner-dispatch');
+let redisClient: (LockRedisClient & ActivityRedisClient) | null | undefined;
+const redis = (): (LockRedisClient & ActivityRedisClient) | null => {
+  if (redisClient === undefined) redisClient = createEnvRedisClient<LockRedisClient & ActivityRedisClient>('runner-dispatch');
   return redisClient;
 };
 
@@ -407,6 +518,8 @@ function defaultDeps(): RunnerDeps {
       registerDeployment: async (input) => (await import('../services/pipeline-registry-service.js')).pipelineRegistryService.registerDeployment(input),
     },
     newId: () => randomUUID(),
+    runnerTargetVersion: createRunnerTargetCache(async (orgId) => (await import('@pipeline-builder/pipeline-data')).runnerTargetVersion(orgId), now),
+    activity: createRunnerActivity(redis(), now),
   };
 }
 

@@ -15,6 +15,11 @@
  * - POST   /pipelines/runners/:id/confirm-account     accept the AWS account a flagged connector now answers from.
  * - POST   /pipelines/runners/:id/test                signed ping, 5/min/org.
  * - DELETE /pipelines/runners/:id                     revoke.
+ * - POST   /pipelines/runners/:id/upgrade             self-upgrade an `upgrade:1` connector to its org's target → 202 the
+ *          queued upgrade (QueuedRunnerUpgradeDto: the upgrade's fields and `reused`, true when one was already in
+ *          flight; no version list — `GET /pipelines/runners` carries `latestRunnerVersion`). RUNNER_UPGRADES_PER_HOUR per org (in the service, so a
+ *          reused or refused request spends no slot; 429 RUNNER_UPGRADE_RATE_LIMITED). Audited request / refusal.
+ * - GET    /pipelines/runners/:id/upgrade             its latest upgrade, or null (no step-up).
  * - PUT    /pipelines/runners/default                 make { runnerId } the org's default connector (own, or a parent's
  *          shared for deploys); DELETE clears it. Audited old → new.
  * - POST   /pipelines/runners/signing-key             generate the first key.
@@ -30,6 +35,8 @@
  * - POST   /pipelines/admin/orgs/:orgId/runner-signing-key/revoke   orgs:manage + step-up — revoke one org's key.
  * - GET    /pipelines/admin/runner-deliveries                 orgs:read — the pause toggle.
  * - PUT    /pipelines/admin/runner-deliveries                 orgs:manage + step-up — pause / resume every runner delivery.
+ * - GET    /pipelines/admin/runners                           orgs:read — the runner fleet (versions against each owning
+ *          org's target, latest upgrade, health), filtered and paged, with the whole-fleet summary. No URLs or account ids.
  *
  * Internal (platform only): POST /pipelines/internal/runner-signing-keys/reencrypt.
  *
@@ -62,6 +69,10 @@ import {
   validateBody,
 } from '@pipeline-builder/api-core';
 import {
+  RUNNER_FLEET_DEFAULT_LIMIT,
+  RUNNER_FLEET_MAX_LIMIT,
+  RUNNER_FLEET_UPGRADE_FILTERS,
+  RUNNER_HEALTH,
   RUNNER_JWKS_CACHE_SECONDS,
   RUNNER_JWKS_IP_REQUESTS_PER_MINUTE,
   RUNNER_JWKS_REQUESTS_PER_MINUTE,
@@ -79,7 +90,7 @@ import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pip
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDto, setOrgDefaultRunner, testRunner, updateRunner,
+  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDtoFor, setOrgDefaultRunner, testRunner, updateRunner,
 } from '../runners/admin.js';
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
 import { reencryptRunnerKeys } from '../runners/key-reencrypt.js';
@@ -99,6 +110,7 @@ import {
 import { eligibleRunners, RunnerRouteError, RUNNERS_UNAVAILABLE_MESSAGES } from '../runners/routing.js';
 import { readRunRequest } from '../runners/run-request-status.js';
 import { orgDefaultRunner } from '../runners/runner-choice.js';
+import { listRunnerFleet, queuedUpgradeDto, readRunnerUpgrade, requestRunnerUpgrade } from '../runners/upgrades.js';
 import { runnerSettings } from '../runners/vocabulary.js';
 
 const REGION = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'regions must be AWS region names');
@@ -136,6 +148,13 @@ const StatusQuery = z.object({
   unreadable: z.enum(['true', 'false']).optional(),
   inTransition: z.enum(['true', 'false']).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+const FleetQuery = z.object({
+  outdated: z.enum(['true', 'false']).optional(),
+  upgrade: z.enum(RUNNER_FLEET_UPGRADE_FILTERS).optional(),
+  health: z.enum(RUNNER_HEALTH).optional(),
+  limit: z.coerce.number().int().min(1).max(RUNNER_FLEET_MAX_LIMIT).default(RUNNER_FLEET_DEFAULT_LIMIT),
   offset: z.coerce.number().int().min(0).default(0),
 });
 
@@ -252,13 +271,13 @@ export function createRunnerRoutes(): Router {
     // Paused, or no secret encryption: unavailable (never a 500).
     const avail = await deps.runnersAvailable();
     if (!avail.available) {
-      return sendSuccess(res, 200, { available: false, unavailableReason: avail.reason ?? null, platformEgressIps, own: [], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false });
+      return sendSuccess(res, 200, { available: false, unavailableReason: avail.reason ?? null, platformEgressIps, own: [], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null });
     }
     const parentOrgId = req.user?.parentOrganizationId;
-    const { own, inherited, defaultRunnerId, defaultExplicit } = await listRunners(deps, orgId, parentOrgId);
+    const { own, inherited, defaultRunnerId, defaultExplicit, latestRunnerVersion } = await listRunners(deps, orgId, parentOrgId);
     const signingKey = await signingKeyDto(deps, orgId);
     ctx.log('COMPLETED', 'Listed pipeline runners', { own: own.length, inherited: inherited.length });
-    return sendSuccess(res, 200, { available: true, unavailableReason: null, platformEgressIps, own, inherited, signingKey, defaultRunnerId, defaultExplicit });
+    return sendSuccess(res, 200, { available: true, unavailableReason: null, platformEgressIps, own, inherited, signingKey, defaultRunnerId, defaultExplicit, latestRunnerVersion });
   }));
 
   // -- Signing key (registered before /runners/:id) --
@@ -371,7 +390,7 @@ export function createRunnerRoutes(): Router {
         targetId: runner.id,
         details: { label: runner.label, status: runner.status, regions: runner.regions, version: runner.version },
       });
-      return sendSuccess(res, 201, { runner: runnerDto(runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
+      return sendSuccess(res, 201, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
     } catch (err) {
       recordAudit({
         action: 'pipeline.runner.register',
@@ -412,7 +431,7 @@ export function createRunnerRoutes(): Router {
           },
         });
       }
-      return sendSuccess(res, 200, { runner: runnerDto(runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
+      return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
     } catch (err) {
       if (sendRunnerError(res, err)) return;
       throw err;
@@ -433,7 +452,7 @@ export function createRunnerRoutes(): Router {
         targetId: runner.id,
         details: { previousAccountId, accountId, previousHomeRegion, homeRegion },
       });
-      return sendSuccess(res, 200, { runner: runnerDto(runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
+      return sendSuccess(res, 200, { runner: await runnerDtoFor(deps, runner, orgId, 0, await isOrgDefault(deps, orgId, req.user?.parentOrganizationId, runner.id)) });
     } catch (err) {
       if (sendRunnerError(res, err)) return;
       throw err;
@@ -479,7 +498,43 @@ export function createRunnerRoutes(): Router {
         targetId: runner.id,
         details: { label: runner.label, linksCleared, requestsExpired },
       });
-      return sendSuccess(res, 200, { runner: runnerDto(runner, orgId) });
+      return sendSuccess(res, 200, { runner: await runnerDtoFor(runnerDeps(), runner, orgId) });
+    } catch (err) {
+      if (sendRunnerError(res, err)) return;
+      throw err;
+    }
+  }));
+
+  // -- Self-upgrade --
+
+  router.post('/runners/:id/upgrade', ...write, audited('pipeline.runner.upgrade.request'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const id = getParam(req.params, 'id') ?? '';
+    const deps = runnerDeps();
+    const audit = (outcome: 'success' | 'failure', details: Record<string, unknown>) => recordAudit({
+      action: 'pipeline.runner.upgrade.request',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: id,
+      ...(outcome === 'failure' ? { outcome } : {}),
+      details,
+    });
+    try {
+      await requireUsableKey(deps, orgId);
+      const { upgrade, reused } = await requestRunnerUpgrade(deps, orgId, userId, id);
+      ctx.log('COMPLETED', 'Requested account connector upgrade', { runnerId: id, requestId: upgrade.id, reused });
+      audit('success', { fromVersion: upgrade.fromVersion ?? null, targetVersion: upgrade.targetVersion, requestId: upgrade.id, reused });
+      return sendSuccess(res, 202, queuedUpgradeDto(upgrade, reused));
+    } catch (err) {
+      if (err instanceof RunnerRouteError) audit('failure', { reason: err.code });
+      if (sendRunnerError(res, err)) return;
+      throw err;
+    }
+  }));
+
+  router.get('/runners/:id/upgrade', ...admin, withRoute(async ({ req, res, orgId }) => {
+    try {
+      return sendSuccess(res, 200, await readRunnerUpgrade(runnerDeps(), orgId, getParam(req.params, 'id') ?? ''));
     } catch (err) {
       if (sendRunnerError(res, err)) return;
       throw err;
@@ -487,6 +542,20 @@ export function createRunnerRoutes(): Router {
   }));
 
   // -- Operators (system org) --
+
+  router.get('/admin/runners', ...operatorRead, withRoute(async ({ req, res }) => {
+    const q = FleetQuery.safeParse(req.query ?? {});
+    if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
+    const { outdated, upgrade, health, limit, offset } = q.data;
+    // The flat RunnerFleetDto (its summary does not fit the paginated envelope).
+    return sendSuccess(res, 200, await listRunnerFleet(runnerDeps(), {
+      ...(outdated ? { outdated: outdated === 'true' } : {}),
+      ...(upgrade ? { upgrade } : {}),
+      ...(health ? { health } : {}),
+      limit,
+      offset,
+    }));
+  }));
 
   router.get('/admin/runner-signing-keys', ...operatorRead, withRoute(async ({ req, res }) => {
     const q = StatusQuery.safeParse(req.query ?? {});

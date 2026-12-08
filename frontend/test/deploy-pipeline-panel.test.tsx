@@ -273,6 +273,15 @@ describe('several runners', () => {
     await act(async () => { await jest.advanceTimersByTimeAsync(2500); });
     expect(api.getPipelineDeploy).toHaveBeenCalledWith('p1', 'd9', expect.anything());
   });
+
+  it('a deploy refused while the connector upgrades says to deploy again once the upgrade finishes', async () => {
+    api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
+    api.startPipelineDeploy.mockRejectedValueOnce(new ApiError('upgrading', 409, 'RUNNER_UPGRADING'));
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Deploy to prod (us-east-1)' }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    expect(await screen.findByText(/This account connector is upgrading\..*Deploy again once the upgrade is done\./)).toBeInTheDocument();
+  });
 });
 
 describe('progress, cancel, failure, resume', () => {

@@ -151,6 +151,16 @@ export const REMOTE_AUDIT_ACTIONS = [
   // admin whose Test / URL change carried the pong. Recorded once stored; never
   // on the first pong.
   'pipeline.runner.scope_change',
+  // A connector's platform-triggered self-upgrade (`upgrade:1` stacks).
+  // `targetType` pipeline_runner, `targetId` the runner id. `request`: an org
+  // admin (org_settings:write, step-up) asked for one; `details` { fromVersion,
+  // targetVersion, requestId, reused }, or { reason } (the error code) with
+  // outcome failure when refused. `complete`: the system actor when it
+  // finished; `details` { requestId, outcome, fromVersion, targetVersion,
+  // stage, errorCode, durationMs }, outcome failure when it failed. Never the
+  // Function URL or an AWS account id.
+  'pipeline.runner.upgrade.request',
+  'pipeline.runner.upgrade.complete',
   // Per-org runner signing keys (api/pipeline signing-key routes). `targetType`
   // pipeline_runner_signing_key, `targetId` the kid; `details` carry kids,
   // states and dates only — never a private key, its ciphertext or a PEM.

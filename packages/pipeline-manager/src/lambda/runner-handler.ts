@@ -35,9 +35,12 @@
  *      to that pipeline) / status (read-only GetPipelineExecution) / probe
  *      (lookup only, never acts) / ping (its pong reports the regions, the
  *      prefix allowlist and the per-stack capabilities: `deploy:1` with
- *      EnableDeploy, `events:1` with reporting).
+ *      EnableDeploy, `events:1` with reporting, `upgrade:1` with
+ *      EnableSelfUpgrade).
  *   The deploy actions (deploy / deploy_status / deploy_cancel / undeploy) run
- *   the stack's deploy CodeBuild project instead: runner-deploy.ts. The source
+ *   the stack's deploy CodeBuild project instead: runner-deploy.ts. The upgrade
+ *   actions (upgrade / upgrade_status) skip the pipeline lookup and run the
+ *   stack's upgrade CodeBuild project: runner-upgrade.ts. The source
  *   actions (list_sources / check_source) skip the pipeline lookup and read the
  *   account's CodeConnections connections and GitHub token secret metadata in
  *   an allowlisted region: runner-sources.ts. The inspections skip it too:
@@ -49,16 +52,23 @@
  * Steps 1-2 run before any AWS call; the jti cache is per container (see
  * ReplayCache) and clientRequestToken is what makes a start idempotent.
  *
+ * Every reply carries `runnerVersion`: the pipeline-manager version COMPILED
+ * INTO this bundle (compiled-version.ts), never an environment value — a stack
+ * whose template was updated but whose code was not still reports its old
+ * version.
+ *
  * NEVER logged: the account id, any ARN, keys, tokens, signatures. Never
  * returned either — except list_sources, which returns the account id and the
  * matching connection ARNs (the picker shows them; a codestar source stores its
  * ARN anyway).
  *
  * Env: RUNNER_ID, PLATFORM_BASE_URL, ALLOWED_REGIONS (csv), ALLOWED_PIPELINE_PREFIXES
- *      (csv, '*' = every pipeline), RUNNER_VERSION; with EnableDeploy also
- *      DEPLOY_ENABLED=true, DEPLOY_PROJECT_NAME, REGISTRY_PULL_HOST,
- *      REGISTRY_CREDENTIAL_SECRET, DEPLOY_GRANT_KEY_ARN; INSPECT_PROJECT_NAME and
- *      INSPECT_RESULTS_BUCKET (the inspect build; AWS_REGION is its region).
+ *      (csv, '*' = every pipeline); with EnableDeploy also DEPLOY_ENABLED=true,
+ *      DEPLOY_PROJECT_NAME, REGISTRY_PULL_HOST, REGISTRY_CREDENTIAL_SECRET,
+ *      DEPLOY_GRANT_KEY_ARN; with EnableSelfUpgrade also UPGRADE_ENABLED=true and
+ *      UPGRADE_PROJECT_NAME (= upgradeProjectName(RUNNER_ID)); with reporting
+ *      REPORTING_DLQ_URL and REPORTING_LAST_EVENT_PARAMETER; INSPECT_PROJECT_NAME
+ *      and INSPECT_RESULTS_BUCKET (the inspect build; AWS_REGION is its region).
  */
 
 import { CodeBuildClient } from '@aws-sdk/client-codebuild';
@@ -74,9 +84,12 @@ import { GetQueueAttributesCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { GetParameterCommand, SSMClient } from '@aws-sdk/client-ssm';
 import {
   claimRegion, DEPLOY_ACTION_CAPABILITY, DEPLOY_CAPABILITY, displayRunnerName, EVENTS_CAPABILITY, INSPECT_CONNECTION_ACTIONS, PIPELINE_ID_TAG, RUNNER_ERRORS, runnerJwksPath, SOURCE_ACTIONS,
+  UPGRADE_ACTION_CAPABILITY, UPGRADE_CAPABILITY,
   type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunnerCapability, type RunnerOutcome, type RunnerReplyErrorCode,
+  type RunnerUpgradeResultCode, type RunnerUpgradeStage,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import type { InspectionStatus, RepositoryReadResult } from '@pipeline-builder/api-core/pipeline-source';
+import { COMPILED_VERSION } from './compiled-version.js';
 import { readPipelineIdTag, type Sender } from './pipeline-tag.js';
 import { deployConfigFromEnv, runDeployAction, type DeployConfig } from './runner-deploy.js';
 import { inspectionStatus, startInspection, stopInspection, type InspectConnectionConfig } from './runner-inspect-connection.js';
@@ -86,6 +99,7 @@ import {
   type FetchFn, type RunClaims,
 } from './runner-jws.js';
 import { checkSource, listSources, type SourcesDetails } from './runner-sources.js';
+import { runUpgradeAction, upgradeConfigFromEnv, type UpgradeConfig } from './runner-upgrade.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 
@@ -108,8 +122,9 @@ export interface OutcomeDetails {
   pipelinePrefixes?: string[];
   buildId?: string;
   buildState?: DeployBuildState;
-  stage?: DeployStage | null;
-  resultCode?: DeployJobResultCode | null;
+  /** deploy_status: the deploy job's; upgrade_status: the upgrade job's (each its own fixed vocabulary). */
+  stage?: DeployStage | RunnerUpgradeStage | null;
+  resultCode?: DeployJobResultCode | RunnerUpgradeResultCode | null;
   /** list_sources: the runner's account, the region and what it found (runner-sources.ts). */
   accountId?: SourcesDetails['accountId'];
   region?: SourcesDetails['region'];
@@ -143,11 +158,14 @@ export interface RunnerConfig {
   allowedRegions: string[];
   /** Pipeline-name prefixes the runner may act on; `'*'` = every pipeline in the allowed regions. */
   allowedPrefixes: string[];
+  /** The version every reply reports and an upgrade's target must exceed: compiled into the bundle ({@link COMPILED_VERSION}). */
   version: string;
   /** Deploys through this runner (EnableDeploy): the stack's deploy project, pull host, credential and grant key. */
   deploy: DeployConfig;
   /** The stack's inspect build and results bucket (inspect_connection_*): every runner stack has them. */
   inspectConnection: InspectConnectionConfig;
+  /** Self-upgrade (EnableSelfUpgrade): the stack's upgrade project; absent = off. */
+  upgrade?: UpgradeConfig;
   /** The stack's EventBridge reporting (events:1): its dead-letter queue and last-event parameter; absent = no reporting. */
   reporting?: ReportingConfig;
 }
@@ -203,13 +221,15 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
   if (allowedRegions.length === 0) throw new Error('ALLOWED_REGIONS environment variable is required');
   const allowedPrefixes = csv(env.ALLOWED_PIPELINE_PREFIXES);
   if (allowedPrefixes.length === 0) throw new Error('ALLOWED_PIPELINE_PREFIXES environment variable is required');
+  const runnerId = env.RUNNER_ID?.trim() || undefined;
   return {
-    runnerId: env.RUNNER_ID?.trim() || undefined,
+    runnerId,
     platformBaseUrl,
     allowedRegions,
     allowedPrefixes,
-    version: env.RUNNER_VERSION?.trim() || '0.0.0',
+    version: COMPILED_VERSION,
     deploy: deployConfigFromEnv(env),
+    upgrade: upgradeConfigFromEnv(env, runnerId),
     inspectConnection: inspectConnectionFromEnv(env),
     ...reportingFromEnv(env),
   };
@@ -513,6 +533,18 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
     return ok(outcome, details);
   }
 
+  /** upgrade / upgrade_status: no pipeline lookup; the stack's upgrade project (runner-upgrade.ts). */
+  async function upgradeAction(claims: RunClaims): Promise<RunnerResult> {
+    const answer = await runUpgradeAction({
+      config: config.upgrade ?? { enabled: false },
+      currentVersion: config.version,
+      codebuild: deps.codebuild(),
+    }, claims);
+    if ('refuse' in answer) return fail(answer.refuse);
+    const { outcome, ...details } = answer;
+    return ok(outcome, details);
+  }
+
   /** list_sources / check_source: no pipeline lookup; an allowlisted region only (runner-sources.ts). */
   async function sourceAction(claims: RunClaims, account: AccountContext | undefined): Promise<RunnerResult> {
     const sources = claims.sources!;
@@ -584,12 +616,14 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
       const capabilities: RunnerCapability[] = [
         ...(config.deploy.enabled ? [DEPLOY_CAPABILITY] : []),
         ...(config.reporting ? [EVENTS_CAPABILITY] : []),
+        ...(config.upgrade?.enabled ? [UPGRADE_CAPABILITY] : []),
       ];
       const reporting = await reportingHealth();
       return ok('pong', { regions: [...config.allowedRegions], capabilities, pipelinePrefixes: [...config.allowedPrefixes], ...(reporting ? { reporting } : {}) });
     }
     if ((INSPECT_CONNECTION_ACTIONS as readonly string[]).includes(claims.action)) return inspectConnectionAction(claims, account);
     if (Object.hasOwn(DEPLOY_ACTION_CAPABILITY, claims.action)) return deployAction(claims);
+    if (Object.hasOwn(UPGRADE_ACTION_CAPABILITY, claims.action)) return upgradeAction(claims);
     if ((SOURCE_ACTIONS as readonly string[]).includes(claims.action)) return sourceAction(claims, account);
     if (claims.action === 'inspect_repository') return inspectAction(claims);
 

@@ -32,6 +32,7 @@ type RunnerStackInfo = import('../src/commands/setup-account.js').RunnerStackInf
 
 const ENDPOINT = 'https://abc123.lambda-url.us-east-1.on.aws/';
 const SHA = 'a'.repeat(64);
+const JOB_SHA = 'b'.repeat(64);
 
 /** An ApiError-shaped refusal (the CLI client rejects with `status` + `response.data`). */
 const refused = (status: number, data: Record<string, unknown>) => Object.assign(new Error(String(data.message ?? status)), { status, response: { status, data } });
@@ -169,6 +170,8 @@ function fakeDeps(opts: {
     async listRunnerStacks(regions, required) { rec('listRunnerStacks', { regions, required }); return opts.stacks ?? []; },
     async deleteStack(name, region) { deployed.delete(name); delete opts.stackStatus?.[name]; rec('deleteStack', { name, region }); },
     async uploadCode(fn, _region, bundle) { rec('uploadCode', `${bundle}:${fn}`); },
+    upgradeJobSha256: () => JOB_SHA,
+    async uploadUpgradeJob(a) { rec('uploadUpgradeJob', a); },
     async registeredPipelineNames() { rec('registry'); return opts.names ?? ['acme-app-pipeline', 'acme-web-pipeline']; },
     bundleSha256: () => SHA,
     async confirm(q) { questions.push(q); return opts.confirm ?? false; },
@@ -766,5 +769,104 @@ describe('the CLI', () => {
     const plan = planAccount({ region: opts.region, regions: opts.regions, account: opts.account, allowedPrefixes: opts.allowedPrefixes, deploy: opts.deploy, reporting: opts.reporting });
     expect(plan).toMatchObject({ region: 'eu-west-2', regions: ['eu-west-2', 'us-east-1'], prefixes: ['acme-shop', 'acme-'], account: runnerId, reporting: false });
     expect(plan.deploy).toBeTruthy();
+  });
+});
+
+const { upgradeJobKey, selfUpgradeLockStatement, SELF_UPGRADE_PROTECTED, SELF_UPGRADE_MAX_PREFIXES } = await import('../src/utils/account-template.js');
+
+describe('setup-account --self-upgrade', () => {
+  const lock = () => selfUpgradeLockStatement();
+  const policies = (f: ReturnType<typeof fakeDeps>) => (f.detail.setStackPolicy as any[]).map((d) => d.policy);
+  const locked = (policy: any) => policy.Statement.some((st: any) => JSON.stringify(st) === JSON.stringify(lock()));
+
+  it('plans: needs the runner; the minimum release age needs it, 0-720 hours, default 24', () => {
+    expect(basePlan({ selfUpgrade: true }).selfUpgrade).toEqual({ minReleaseAgeHours: 24 });
+    expect(basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: '0' }).selfUpgrade).toEqual({ minReleaseAgeHours: 0 });
+    expect(basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: 720 }).selfUpgrade).toEqual({ minReleaseAgeHours: 720 });
+    expect(() => basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: 721 })).toThrow(/--self-upgrade-min-release-age "721" must be a whole number, 0-720/);
+    expect(() => basePlan({ selfUpgradeMinReleaseAge: 12 })).toThrow(/--self-upgrade-min-release-age applies only with --self-upgrade/);
+    expect(() => basePlan({ runner: false, selfUpgrade: true })).toThrow(/--self-upgrade needs the runner/);
+    expect(basePlan().selfUpgrade).toBeUndefined();
+  });
+
+  it('refuses --self-upgrade with more allowed prefixes than the connector boundary fits, up front (no call of any kind)', async () => {
+    const longest = (n: number) => Array.from({ length: n }, (_, i) => `${'p'.repeat(96)}${String(i).padStart(4, '0')}`).join(',');
+    expect(basePlan({ selfUpgrade: true, allowedPrefixes: longest(SELF_UPGRADE_MAX_PREFIXES) }).prefixes).toHaveLength(SELF_UPGRADE_MAX_PREFIXES);
+    expect(() => basePlan({ selfUpgrade: true, allowedPrefixes: longest(SELF_UPGRADE_MAX_PREFIXES + 1) }))
+      .toThrow(new RegExp(`--self-upgrade: ${SELF_UPGRADE_MAX_PREFIXES + 1} allowed prefixes do not fit the connector boundary.*6,144.*at most ${SELF_UPGRADE_MAX_PREFIXES}`));
+    // Without --self-upgrade there is no boundary to fit.
+    expect(basePlan({ allowedPrefixes: longest(SELF_UPGRADE_MAX_PREFIXES + 1) }).prefixes).toHaveLength(SELF_UPGRADE_MAX_PREFIXES + 1);
+  });
+
+  it('the dry run says what is created and when the policy is locked', () => {
+    const d = describePlan(basePlan({ selfUpgrade: true })) as any;
+    expect(d.selfUpgrade).toMatchObject({ enabled: true, project: 'pipeline-builder-runner-upgrade-<connectorId>', minReleaseAgeHours: 24, protected: [...SELF_UPGRADE_PROTECTED] });
+    const steps = d.steps.join('\n');
+    expect(steps).toMatch(/upload the upgrade job script[\s\S]*set the stack policy, then deploy[\s\S]*upload the runner[\s\S]*lock the stack policy/);
+    expect((describePlan(basePlan()) as any).selfUpgrade).toBe(false);
+  });
+
+  it('a new connector: uploads the pinned job BEFORE the deploy, passes the bucket, key and sha256, and locks the policy after the code is uploaded', async () => {
+    const f = fakeDeps();
+    const r = await setupAccountFlow(basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: 48 }), f.deps);
+    const bucket = 'cdk-hnb659fds-assets-111111111111-us-east-1';
+    const key = upgradeJobKey('run-1', JOB_SHA);
+    expect(key).toBe(`pipeline-builder-account/upgrade-job/run-1/${JOB_SHA}.js`);
+    expect(f.detail.uploadUpgradeJob).toEqual([{ bucket, key, region: 'us-east-1' }]);
+    expect(f.calls.indexOf('uploadUpgradeJob')).toBeLessThan(f.calls.indexOf('deployStack'));
+    const deploy = (f.detail.deployStack as any[])[0];
+    expect(deploy.parameters).toEqual(expect.arrayContaining([
+      'EnableSelfUpgrade=true', `TemplateBucket=${bucket}`, `UpgradeJobKey=${key}`, `UpgradeJobSha256=${JOB_SHA}`, 'SelfUpgradeMinReleaseAgeHours=48',
+    ]));
+    // Created → unlocked policy; then, once every function runs the new code, the lock.
+    const ps = policies(f);
+    expect(ps.map(locked)).toEqual([false, true]);
+    const lastUpload = f.calls.lastIndexOf('uploadCode');
+    expect(f.calls.lastIndexOf('setStackPolicy')).toBeGreaterThan(lastUpload);
+    expect(r.selfUpgrade).toEqual({ enabled: true, project: 'pipeline-builder-runner-upgrade-run-1', jobSha256: JOB_SHA, minReleaseAgeHours: 48 });
+  });
+
+  it('an update: the UNLOCKED policy before (a human may change the machinery), the lock after', async () => {
+    const f = fakeDeps({ stacks: [stack('run-1')], own: [{ id: 'run-1', label: 'Prod', status: 'active', functionUrl: ENDPOINT }] });
+    await setupAccountFlow(basePlan({ selfUpgrade: true }), f.deps);
+    expect(policies(f).map(locked)).toEqual([false, true]);
+    expect(f.calls.indexOf('setStackPolicy')).toBeLessThan(f.calls.indexOf('deployStack'));
+  });
+
+  it('without --self-upgrade: no job upload, EnableSelfUpgrade=false explicit, never a lock; a connector that had it is asked before turning it off', async () => {
+    const f = fakeDeps();
+    const r = await setupAccountFlow(basePlan(), f.deps);
+    expect(f.calls).not.toContain('uploadUpgradeJob');
+    expect((f.detail.deployStack as any[])[0].parameters).toEqual(expect.arrayContaining(['EnableSelfUpgrade=false', 'UpgradeJobKey=', 'UpgradeJobSha256=']));
+    expect(policies(f).some(locked)).toBe(false);
+    expect(r.selfUpgrade).toEqual({ enabled: false });
+    const had = fakeDeps({ stacks: [stack('run-1', { parameters: { EnableSelfUpgrade: 'true', SelfUpgradeMinReleaseAgeHours: '24' } })], own: [{ id: 'run-1', label: 'Prod', status: 'active', functionUrl: ENDPOINT }] });
+    await expect(setupAccountFlow(basePlan(), had.deps)).rejects.toThrow(/Not updated/);
+    expect(had.warnings.join('\n')).toMatch(/EnableSelfUpgrade: true → false \(--self-upgrade\)/);
+  });
+
+  it('--deploy --self-upgrade without --permissions-boundary is warned about (the boundary must allow the CDK bootstrap roles)', async () => {
+    const f = fakeDeps();
+    await setupAccountFlow(basePlan({ selfUpgrade: true, deploy: true }), f.deps);
+    expect(f.warnings.join('\n')).toMatch(/--self-upgrade with --deploy and no --permissions-boundary/);
+    const g = fakeDeps();
+    await setupAccountFlow(basePlan({ selfUpgrade: true, deploy: true, permissionsBoundary: 'arn:aws:iam::111111111111:policy/b' }), g.deps);
+    expect(g.warnings.join('\n')).not.toMatch(/--self-upgrade with --deploy/);
+  });
+
+  it('the CLI has the flags, and the dashboard\'s upgrade command is one setup-account accepts', async () => {
+    const { Command } = await import('commander');
+    const { runnerUpgradeCommand } = await import('@pipeline-builder/api-core/pipeline-runners');
+    const program = new Command();
+    setupAccount(program.command('infra'));
+    const setup = program.commands[0]!.commands.find((c) => c.name() === 'setup-account')!;
+    const flags = setup.options.map((o) => o.long);
+    expect(flags).toEqual(expect.arrayContaining(['--self-upgrade', '--self-upgrade-min-release-age']));
+    const runnerId = '3f0e2b1c-8d4a-4f6e-9a7b-1c2d3e4f5a6b';
+    const cmd = runnerUpgradeCommand({ runnerId, region: 'us-east-1', targetVersion: '9.9.9', selfUpgrade: true, prefixes: ['acme-'], capabilities: ['deploy:1', 'events:1'] })!;
+    const words = cmd.split(' ');
+    expect(words.slice(2, 4)).toEqual(['infra', 'setup-account']);
+    expect(setup.parseOptions(words.slice(4))).toEqual({ operands: [], unknown: [] });
+    expect(setup.opts()).toMatchObject({ selfUpgrade: true, deploy: true, account: runnerId });
   });
 });

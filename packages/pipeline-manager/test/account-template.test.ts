@@ -72,13 +72,17 @@ describe('account-stack.json', () => {
     expect(Object.keys(fn.Environment.Variables).sort()).toEqual([
       'ALLOWED_PIPELINE_PREFIXES', 'ALLOWED_REGIONS', 'DEPLOY_ENABLED', 'DEPLOY_GRANT_KEY_ARN', 'DEPLOY_PROJECT_NAME',
       'INSPECT_PROJECT_NAME', 'INSPECT_RESULTS_BUCKET', 'NODE_ENV', 'PLATFORM_BASE_URL',
-      'REGISTRY_CREDENTIAL_SECRET', 'REGISTRY_PULL_HOST', 'REPORTING_DLQ_URL', 'REPORTING_LAST_EVENT_PARAMETER', 'RUNNER_ID', 'RUNNER_VERSION',
+      'REGISTRY_CREDENTIAL_SECRET', 'REGISTRY_PULL_HOST', 'REPORTING_DLQ_URL', 'REPORTING_LAST_EVENT_PARAMETER', 'RUNNER_ID',
+      'UPGRADE_ENABLED', 'UPGRADE_PROJECT_NAME',
     ]);
   });
 
-  it('reports a semver version even when deployed by hand (default 0.0.0 = outdated)', () => {
+  it('PipelineManagerVersion records the installed release (default 0.0.0); no function reads it — each reports the version compiled into its bundle', () => {
     expect(base().Parameters.PipelineManagerVersion.Default).toBe('0.0.0');
-    expect(base().Resources.RunnerFunction.Properties.Environment.Variables.RUNNER_VERSION).toEqual({ Ref: 'PipelineManagerVersion' });
+    for (const fn of ['RunnerFunction', 'EventsFunction', 'RenewFunction']) {
+      expect([fn, JSON.stringify(base().Resources[fn].Properties.Environment)]).not.toEqual([fn, expect.stringContaining('PipelineManagerVersion')]);
+    }
+    expect(base().Resources.RunnerFunction.Properties.Environment.Variables.RUNNER_VERSION).toBeUndefined();
   });
 
   it('has no poll machinery: no schedule, no secret for the runner, no mode', () => {
@@ -351,6 +355,7 @@ describe('accountStackParameters', () => {
       'AllowedPipelinePrefixes=acme-', 'PipelinePrefix=acme-', 'NameSuffix=-r-1', 'PipelineManagerVersion=1.2.3',
       'EnableRunner=true', 'EnableReporting=false', 'OrgId=org-1', 'ReportingSecretName=', 'DoraEnabled=false', 'RenewSecretNames=', 'PermissionsBoundaryArn=',
       'AllowedIps=203.0.113.0/24,198.51.100.7/32', 'EnableWaf=true', 'WafRateLimit=1000', 'EnableDeploy=false',
+      'EnableSelfUpgrade=false', 'TemplateBucket=', 'UpgradeJobKey=', 'UpgradeJobSha256=', 'SelfUpgradeMinReleaseAgeHours=24',
     ]);
   });
 
@@ -393,6 +398,7 @@ const subs = (st: Json): string[] => [].concat(st.Resource).map((r: Json) => (ty
 const runnerStatementsWhen = (tpl: Json, useDeploy: boolean): Json[] => policyStatements(tpl).flatMap((st) => {
   if (!st['Fn::If']) return [st];
   if (st['Fn::If'][0] === 'RunnerReporting') return []; // the reporting health read (account-connector-template.test.ts)
+  if (st['Fn::If'][0] === 'UseSelfUpgrade') return []; // the upgrade project (account-template-self-upgrade.test.ts)
   expect(st['Fn::If'][0]).toBe('UseDeploy');
   const taken = useDeploy ? st['Fn::If'][1] : st['Fn::If'][2];
   return taken?.Ref === 'AWS::NoValue' ? [] : [taken];
@@ -481,8 +487,8 @@ describe('account-stack.json: deploys (opt-in)', () => {
       },
     }]);
     expect(r.ManagedPolicyArns).toBeUndefined();
-    // The connector's one boundary, on every role (account-connector-template.test.ts).
-    expect(r.PermissionsBoundary).toEqual({ 'Fn::If': ['HasPermissionsBoundary', { Ref: 'PermissionsBoundaryArn' }, { Ref: 'AWS::NoValue' }] });
+    // The connector's effective boundary, on every connector role (account-template-self-upgrade.test.ts).
+    expect(r.PermissionsBoundary).toEqual({ 'Fn::If': ['HasPermissionsBoundary', { Ref: 'PermissionsBoundaryArn' }, { 'Fn::If': ['UseSelfUpgrade', { Ref: 'ConnectorBoundaryPolicy' }, { Ref: 'AWS::NoValue' }] }] });
     expect(base().Conditions.HasPermissionsBoundary).toEqual({ 'Fn::Not': [{ 'Fn::Equals': [{ Ref: 'PermissionsBoundaryArn' }, ''] }] });
     // pb-runner-deploy-<uuid> fits IAM's 64 characters.
     expect(r.RoleName).toEqual({ 'Fn::Sub': 'pb-runner-deploy${NameSuffix}' });

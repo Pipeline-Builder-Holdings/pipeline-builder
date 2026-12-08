@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d6d57c6ebc56b69ad5e6ba1a2c75b8085d45eeb2c1982e45fc87fb53c5c5d248
+// SOURCE-SHA256: f51f06f5759769c75ee0efd328c5b1ddc266923bc778f9d5767a7b6aa2dbbbab
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1044,12 +1044,27 @@ export const errorHandlingTopic: HelpTopic = {
               "DEPLOY_GRANT_INVALID",
               "401",
               "The deploy job's grant or session was refused (details.reason)"
+            ],
+            [
+              "RUNNER_UPGRADE_UNSUPPORTED, RUNNER_UP_TO_DATE, RUNNER_UPGRADE_TARGET_UNKNOWN, RUNNER_UPGRADE_TOO_NEW, RUNNER_BUSY",
+              "409",
+              "A connector self-upgrade can't start: the connector does not report upgrade:1 (set up without --self-upgrade), already runs the target, the org's toolchain release names no stable target, the target release is younger than 24 hours (details.upgradeAvailableAt), or a deploy, undeploy or connection inspection is in flight on it"
+            ],
+            [
+              "RUNNER_UPGRADE_RATE_LIMITED",
+              "429",
+              "The org already requested 3 connector upgrades this hour (the limiter fails closed)"
+            ],
+            [
+              "RUNNER_UPGRADING",
+              "409",
+              "A deploy routed to a connector whose self-upgrade is requested or running. Deploy again once it finishes; the deploy-target reason is runner_upgrading. A purge sends such a connector no undeploy: it is refused 409 with details.stackRetainedReason runner_upgrading until the upgrade finishes. Runs, stops and reads keep working"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "A runner's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request by itself; they are never an HTTP answer."
+          "content": "A runner's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). To the self-upgrade actions (recorded on the upgrade as its errorCode): UPGRADE_NOT_ENABLED (403), UPGRADE_BUILD_NOT_FOUND (404), UPGRADE_IN_PROGRESS, UPGRADE_VERSION_REFUSED (409). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request, and UPGRADE_TIMED_OUT and UPGRADE_VERSION_NOT_REPORTED on an upgrade, by itself; they are never an HTTP answer. The upgrade job's own result codes (UPGRADE_INTEGRITY_FAILED, UPGRADE_PROVENANCE_FAILED, UPGRADE_JOB_ERROR, …) are a separate catalog, RUNNER_UPGRADE_ERRORS, never an HTTP answer either: see Result codes."
         }
       ]
     },

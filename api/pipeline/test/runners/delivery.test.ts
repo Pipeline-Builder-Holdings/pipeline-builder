@@ -276,3 +276,30 @@ describe('interpretReply: the connection inspection replies', () => {
     expect(deps.fetchMock.mock.calls[0]![1].maxResponseBytes).toBe(1024 * 1024 + 64 * 1024);
   });
 });
+
+describe('interpretReply: the self-upgrade replies', () => {
+  const BUILD = 'pipeline-builder-runner-upgrade-0e0e0e0e-0000-4000-8000-000000000001:0b9d8c1e-3a4f-4b5c-8d7e-1f2a3b4c5d6e';
+
+  it('upgrading carries its build; upgrade_status its state, stage and result code', () => {
+    expect(interpretReply(200, { outcome: 'upgrading', buildId: BUILD })).toMatchObject({ kind: 'success', outcome: 'upgrading', buildId: BUILD });
+    expect(interpretReply(200, { outcome: 'upgrade_status', buildState: 'in_progress', stage: 'verifying', resultCode: null }))
+      .toMatchObject({ kind: 'success', outcome: 'upgrade_status', buildState: 'in_progress', upgradeStage: 'verifying', upgradeResultCode: null });
+    expect(interpretReply(200, { outcome: 'upgrade_status', buildState: 'failed', stage: 'validating', resultCode: 'UPGRADE_TEMPLATE_REFUSED' }))
+      .toMatchObject({ buildState: 'failed', upgradeStage: 'validating', upgradeResultCode: 'UPGRADE_TEMPLATE_REFUSED' });
+  });
+
+  it('an unknown stage or result code is dropped (never stored); a missing build state or a malformed build is RUNNER_ERROR', () => {
+    expect(interpretReply(200, { outcome: 'upgrade_status', buildState: 'succeeded', stage: 'hacking', resultCode: 'rm -rf' }))
+      .toMatchObject({ kind: 'success', buildState: 'succeeded', upgradeStage: null, upgradeResultCode: null });
+    expect(interpretReply(200, { outcome: 'upgrade_status', stage: 'done' })).toEqual({ kind: 'fail', code: 'RUNNER_ERROR' });
+    // A deploy build is not an upgrade build.
+    expect(interpretReply(200, { outcome: 'upgrading', buildId: 'pipeline-builder-runner-deploy-r1:0b9d8c1e-3a4f-4b5c-8d7e-1f2a3b4c5d6e' })).toEqual({ kind: 'fail', code: 'RUNNER_ERROR' });
+    expect(interpretReply(200, { outcome: 'upgrading' })).toEqual({ kind: 'fail', code: 'RUNNER_ERROR' });
+  });
+
+  it('the runner\'s upgrade refusals keep their codes', () => {
+    for (const code of ['UPGRADE_NOT_ENABLED', 'UPGRADE_IN_PROGRESS', 'UPGRADE_VERSION_REFUSED', 'UPGRADE_BUILD_NOT_FOUND']) {
+      expect(interpretReply(409, { errorCode: code })).toMatchObject({ kind: 'fail', code });
+    }
+  });
+});

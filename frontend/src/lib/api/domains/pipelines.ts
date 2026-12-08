@@ -3,8 +3,8 @@
 
 import type {
   DeletedPipelineDeploymentDto, DeployRequestDto, DeployStartBody, DeployTargetsDto, NewPipelineDeployTargetsDto, QueuedDeployDto,
-  PipelineRunnerDto, PipelineRunnersListDto, QueuedRunRequestDto, RegisterRunnersDto, RunnerDeliveriesDto,
-  RunnerLinkStatus,
+  PipelineRunnerDto, PipelineRunnersListDto, QueuedRunnerUpgradeDto, QueuedRunRequestDto, RegisterRunnersDto, RunnerDeliveriesDto,
+  RunnerFleetDto, RunnerFleetQuery, RunnerLinkStatus, RunnerUpgradeDto,
   RunnerKeyMode, RunnerKeyRotationState, RunnerKeyStatusRow, RunnerLinkDto, RunnerSigningKeyDto,
   RunRequestAction, RunRequestStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
@@ -189,6 +189,9 @@ export interface RunnerKeyStatusQuery {
 }
 
 export type { RunRequestStatus };
+
+/** `GET /pipelines/admin/runners` filters (operators); the server defaults the page. */
+export type RunnerFleetListQuery = Omit<RunnerFleetQuery, 'limit' | 'offset'> & { limit?: number; offset?: number };
 
 /** THE answer of Re-run and Stop (202): every run goes through a runner, so
  *  the request is queued and followed with {@link pipelinesApi}'s `getRunRequest`. */
@@ -696,6 +699,24 @@ export function pipelinesApi(core: ApiCore) {
         headers: core.stepUpHeader(stepUpToken),
       });
     },
+    /**
+     * Upgrade a connector to its org's target version (the server picks it;
+     * the body is `{}`). Step-up gated and MFA-grade. 202 with the upgrade
+     * (`reused`: the one already in flight). 409 RUNNER_UPGRADE_UNSUPPORTED /
+     * RUNNER_UP_TO_DATE / RUNNER_UPGRADE_TARGET_UNKNOWN / RUNNER_BUSY /
+     * RUNNER_UPGRADE_TOO_NEW, 429 RUNNER_UPGRADE_RATE_LIMITED.
+     */
+    upgradePipelineRunner: async (runnerId: string, stepUpToken?: string) => {
+      return core.request<ApiResponse<QueuedRunnerUpgradeDto>>(`/api/pipelines/runners/${encodeURIComponent(runnerId)}/upgrade`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+        headers: core.stepUpHeader(stepUpToken),
+      });
+    },
+    /** A connector's latest upgrade (null when it never had one), polled while it is in flight. */
+    getPipelineRunnerUpgrade: async (runnerId: string, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<RunnerUpgradeDto | null>>(`/api/pipelines/runners/${encodeURIComponent(runnerId)}/upgrade`, { signal: opts?.signal });
+    },
     /** The pipelines linked to a runner (id and name), a page at a time. */
     getRunnerPipelines: async (runnerId: string, params?: { limit?: number; offset?: number }, opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<RunnerPipelinesPage>>(
@@ -783,6 +804,10 @@ export function pipelinesApi(core: ApiCore) {
         `/api/pipelines/admin/runner-signing-keys${buildQuery({ ...query })}`,
         { signal: opts?.signal },
       );
+    },
+    /** Every non-revoked connector's version, health and latest upgrade (never a URL or account id), with fleet totals. */
+    listRunnerFleet: async (query: RunnerFleetListQuery = {}, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<RunnerFleetDto>>(`/api/pipelines/admin/runners${buildQuery({ ...query })}`, { signal: opts?.signal });
     },
     /** Emergency revoke of one org's active key (system org). Step-up gated. */
     systemRevokeRunnerSigningKey: async (orgId: string, body: { reason?: string }, stepUpToken?: string) => {

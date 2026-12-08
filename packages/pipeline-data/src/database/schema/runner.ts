@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type {
-  DeployStage, RunnerCapability, RunnerHealth, RunnerKeyMode, RunnerKeyRetiredReason, RunnerKeyState, RunnerKeyTransitionKind,
+  DeployStage, RunnerCapability, RunnerUpgradeStage, RunnerUpgradeState, UpgradeErrorCode, RunnerHealth, RunnerKeyMode, RunnerKeyRetiredReason, RunnerKeyState, RunnerKeyTransitionKind,
   RunnerPublicJwk, RunnerStatus, RunRequestAction, RunRequestStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { sql } from 'drizzle-orm';
@@ -175,6 +175,56 @@ export const pipelineRunnerDeploy = pgTable('pipeline_runner_deploys', {
 }));
 
 /**
+ * One self-upgrade of an account connector (`upgrade:1` stacks): the platform
+ * asked its runner to start the stack's upgrade CodeBuild job for
+ * `target_version`, and the sweep follows that build.
+ *
+ *  - `id` — the upgrade id: the `upgrade` request's `jti`, the build's
+ *    idempotency token and its PB_REQUEST_ID.
+ *  - `status` — api-core `RUNNER_UPGRADE_STATES`: `requested` (the runner has
+ *    not answered `upgrading` yet; re-delivered by the sweep), `running` (its
+ *    build runs; polled with a signed `upgrade_status` at `next_poll_at`),
+ *    `succeeded` / `failed` (final, `finished_at` set).
+ *  - `from_version` — what the runner reported when the upgrade was asked for.
+ *  - `build_id` — `pipeline-builder-runner-upgrade-<runner id>:<uuid>` (no
+ *    account id); `stage` — the job's last reported stage; `error_code` — a
+ *    failed upgrade's code (a job result code or a runner catalog code).
+ *  - `deadline_at` — RUNNER_UPGRADE_DEADLINE_MS after the request: past it an
+ *    unfinished upgrade fails UPGRADE_TIMED_OUT.
+ *
+ * At most ONE upgrade per runner is in flight (partial unique index); finished
+ * ones are kept as history (the runner DTO's `upgrade` is the latest row).
+ * Own org only under RLS, like pipeline_runners; deleting the runner row
+ * cascades.
+ *
+ * @table pipeline_runner_upgrades
+ */
+export const pipelineRunnerUpgrade = pgTable('pipeline_runner_upgrades', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  runnerId: uuid('runner_id').notNull().references(() => pipelineRunner.id, { onDelete: 'cascade' }),
+  orgId: varchar('org_id', { length: 255 }).notNull(),
+  status: varchar('status', { length: 16 }).$type<RunnerUpgradeState>().notNull(),
+  fromVersion: varchar('from_version', { length: 32 }),
+  targetVersion: varchar('target_version', { length: 32 }).notNull(),
+  buildId: varchar('build_id', { length: 255 }),
+  stage: varchar('stage', { length: 16 }).$type<RunnerUpgradeStage>(),
+  errorCode: varchar('error_code', { length: 64 }).$type<UpgradeErrorCode>(),
+  requestedBy: varchar('requested_by', { length: 255 }).notNull(),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).defaultNow().notNull(),
+  nextPollAt: timestamp('next_poll_at', { withTimezone: true }),
+  deadlineAt: timestamp('deadline_at', { withTimezone: true }).notNull(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+}, (table) => ({
+  /** The runner's history, newest first (the DTO's latest upgrade). */
+  runnerIdx: index('pipeline_runner_upgrades_runner_idx').on(table.runnerId, table.requestedAt),
+  /** At most one upgrade in flight per runner. Same set as IN_FLIGHT_RUNNER_UPGRADE_STATES. */
+  oneInFlightUq: uniqueIndex('pipeline_runner_upgrades_one_in_flight_uq').on(table.runnerId)
+    .where(sql`status IN ('requested', 'running')`),
+  pollIdx: index('pipeline_runner_upgrades_poll_idx').on(table.nextPollAt).where(sql`status = 'running'`),
+  statusCheck: check('pipeline_runner_upgrades_status_check', sql`status IN ('requested', 'running', 'succeeded', 'failed')`),
+}));
+
+/**
  * The one sequence every runner-key change draws its `runner_key_version` from
  * (key rows AND key-settings rows). An org's key version is the MAX over the key
  * rows and settings rows of its effective-key chain (itself + its ancestors):
@@ -307,6 +357,8 @@ export const pipelineRunnerPlatformSettings = pgTable('pipeline_runner_platform_
   singletonCheck: check('pipeline_runner_platform_settings_singleton_check', sql`${table.singleton}`),
 }));
 
+export type PipelineRunnerUpgradeRow = typeof pipelineRunnerUpgrade.$inferSelect;
+export type PipelineRunnerUpgradeInsert = typeof pipelineRunnerUpgrade.$inferInsert;
 export type PipelineRunnerDeployRow = typeof pipelineRunnerDeploy.$inferSelect;
 export type PipelineRunnerDeployInsert = typeof pipelineRunnerDeploy.$inferInsert;
 export type PipelineRunnerSigningKeyRow = typeof pipelineRunnerSigningKey.$inferSelect;

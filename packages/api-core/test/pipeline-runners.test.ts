@@ -66,8 +66,9 @@ describe('pipeline-runners catalog', () => {
   });
 
   it('partitions the codes by category', () => {
-    // + the recorded ones: RUN_REQUEST_EXPIRED, NO_MATCH, RUNNER_NOT_ELIGIBLE, RUNNER_IDENTITY_MISMATCH.
-    expect(RUNNER_API_ERROR_CODES.length + RUNNER_REPLY_ERROR_CODES.length + 4).toBe(RUNNER_ERROR_CODES.length);
+    // + the recorded ones: RUN_REQUEST_EXPIRED, NO_MATCH, RUNNER_NOT_ELIGIBLE, RUNNER_IDENTITY_MISMATCH,
+    // UPGRADE_TIMED_OUT, UPGRADE_VERSION_NOT_REPORTED, UPGRADE_JOB_ERROR.
+    expect(RUNNER_API_ERROR_CODES.length + RUNNER_REPLY_ERROR_CODES.length + 7).toBe(RUNNER_ERROR_CODES.length);
     expect(RUNNER_ERRORS.RUNNER_NOT_ELIGIBLE).toEqual({ httpStatus: null, retryable: false, category: 'recorded' });
     expect(isRunnerErrorCode('NO_RUNNER')).toBe(true);
     expect(isRunnerErrorCode('toString')).toBe(false);
@@ -333,5 +334,194 @@ describe('runner labels and the enable-deploys console link', () => {
     expect(catalog.enableDeployLink({ ...base, functionUrl: null, regions: ['eu-west-1'], platformBaseUrl: 'https://pb' })!.region).toBe('eu-west-1');
     expect(catalog.cdkBootstrapCommand('eu-west-1')).toBe('pipeline-manager infra bootstrap --region eu-west-1');
     expect(catalog.registryPullCredentialCommand('eu-west-1')).toBe('pipeline-manager infra store-token --scope registry:push --region eu-west-1');
+  });
+});
+
+describe('runner self-upgrade (actions upgrade / upgrade_status)', () => {
+  const runnerId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  it('adds the two actions, gated by upgrade:1 and never recorded as run requests', () => {
+    expect(RUNNER_ACTIONS.slice(-2)).toEqual(['upgrade', 'upgrade_status']);
+    expect(catalog.UPGRADE_CAPABILITY).toBe('upgrade:1');
+    expect(catalog.RUNNER_CAPABILITIES).toContain('upgrade:1');
+    expect(Object.keys(catalog.UPGRADE_ACTION_CAPABILITY).sort()).toEqual(['upgrade', 'upgrade_status']);
+    expect(Object.isFrozen(catalog.UPGRADE_ACTION_CAPABILITY)).toBe(true);
+    expect(EXPECTED_OUTCOMES.upgrade).toEqual(['upgrading']);
+    expect(EXPECTED_OUTCOMES.upgrade_status).toEqual(['upgrade_status']);
+    expect(RUN_REQUEST_ACTIONS as readonly string[]).not.toContain('upgrade');
+    expect(RUN_REQUEST_ACTIONS as readonly string[]).not.toContain('upgrade_status');
+    expect(catalog.runnerSupportsAction(['deploy:1', 'events:1'], 'upgrade')).toBe(false);
+    expect(catalog.runnerSupportsAction(['upgrade:1'], 'upgrade_status')).toBe(true);
+    expect(catalog.parseRunnerCapabilities(['upgrade:1', 'deploy:1', 'upgrade:2'])).toEqual(['deploy:1', 'upgrade:1']);
+  });
+
+  it('has the platform, runner and recorded upgrade codes, none retryable on delivery', () => {
+    const expected: Record<string, [number | null, string]> = {
+      UPGRADE_NOT_ENABLED: [403, 'runner'],
+      UPGRADE_IN_PROGRESS: [409, 'runner'],
+      UPGRADE_VERSION_REFUSED: [409, 'runner'],
+      UPGRADE_BUILD_NOT_FOUND: [404, 'runner'],
+      RUNNER_UPGRADE_UNSUPPORTED: [409, 'platform'],
+      RUNNER_UP_TO_DATE: [409, 'platform'],
+      RUNNER_UPGRADE_TARGET_UNKNOWN: [409, 'platform'],
+      RUNNER_UPGRADE_RATE_LIMITED: [429, 'platform'],
+      RUNNER_BUSY: [409, 'platform'],
+      RUNNER_UPGRADING: [409, 'platform'],
+      RUNNER_UPGRADE_TOO_NEW: [409, 'platform'],
+      UPGRADE_TIMED_OUT: [null, 'recorded'],
+      UPGRADE_VERSION_NOT_REPORTED: [null, 'recorded'],
+      UPGRADE_JOB_ERROR: [null, 'recorded'],
+    };
+    for (const [code, [status, category]] of Object.entries(expected)) {
+      expect([code, isRunnerErrorCode(code)]).toEqual([code, true]);
+      const meta = RUNNER_ERRORS[code as keyof typeof RUNNER_ERRORS];
+      expect([code, meta]).toEqual([code, { httpStatus: status, retryable: false, category }]);
+    }
+    expect(RUNNER_REPLY_ERROR_CODES).toContain('UPGRADE_IN_PROGRESS');
+    expect(RUNNER_API_ERROR_CODES).toContain('RUNNER_UPGRADING');
+  });
+
+  it('lists the job stages and result codes in order, OK and DRY_RUN_OK first', () => {
+    expect([...catalog.RUNNER_UPGRADE_STAGES]).toEqual(['starting', 'resolving', 'verifying', 'rendering', 'validating', 'updating_stack', 'updating_code', 'done']);
+    expect([...catalog.RUNNER_UPGRADE_RESULT_CODES]).toEqual([
+      'OK', 'DRY_RUN_OK', 'UPGRADE_VERSION_NOT_FOUND', 'UPGRADE_NOT_NEWER', 'UPGRADE_PRERELEASE_REFUSED', 'UPGRADE_RELEASE_TOO_NEW',
+      'UPGRADE_REGISTRY_UNREACHABLE', 'UPGRADE_INTEGRITY_FAILED', 'UPGRADE_SIGNATURE_FAILED', 'UPGRADE_PROVENANCE_FAILED',
+      'UPGRADE_PROTOCOL_MISMATCH', 'UPGRADE_JOB_TAMPERED', 'UPGRADE_RENDER_FAILED', 'UPGRADE_TEMPLATE_REFUSED', 'UPGRADE_NEEDS_OPERATOR',
+      'UPGRADE_STACK_BUSY', 'UPGRADE_STACK_POLICY_MISSING', 'UPGRADE_STACK_FAILED', 'UPGRADE_CODE_FAILED',
+    ]);
+    expect(catalog.UPGRADE_RESULT_OK).toBe('OK');
+    expect(catalog.UPGRADE_RESULT_DRY_RUN_OK).toBe('DRY_RUN_OK');
+    expect([...catalog.RUNNER_UPGRADE_ERROR_CODES]).toEqual(catalog.RUNNER_UPGRADE_RESULT_CODES.slice(2));
+  });
+
+  it('gives every job failure a title, a retry flag and whether it needs the operator; no code is in two catalogs', () => {
+    for (const code of catalog.RUNNER_UPGRADE_ERROR_CODES) {
+      const meta = catalog.RUNNER_UPGRADE_ERRORS[code];
+      expect(meta.title.length).toBeGreaterThan(10);
+      expect(typeof meta.retryable).toBe('boolean');
+      expect(typeof meta.needsOperator).toBe('boolean');
+      expect([code, isRunnerErrorCode(code)]).toEqual([code, false]);
+      expect([code, catalog.isRunnerDeployErrorCode(code)]).toEqual([code, false]);
+    }
+    expect(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_NEEDS_OPERATOR.needsOperator).toBe(true);
+    expect(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_STACK_POLICY_MISSING.needsOperator).toBe(true);
+    expect(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_JOB_TAMPERED.needsOperator).toBe(true);
+    expect(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_REGISTRY_UNREACHABLE).toMatchObject({ retryable: true, needsOperator: false });
+    expect(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_SIGNATURE_FAILED.retryable).toBe(false);
+  });
+
+  it('guards result and error codes (unknown, prototype keys and non-strings are not codes)', () => {
+    for (const c of ['OK', 'DRY_RUN_OK', 'UPGRADE_CODE_FAILED']) expect([c, catalog.isRunnerUpgradeResultCode(c)]).toEqual([c, true]);
+    for (const c of ['toString', 'DEPLOY_JOB_ERROR', 'UPGRADE_TIMED_OUT', 'UPGRADE_JOB_ERROR', '', null, 1]) expect([c, catalog.isRunnerUpgradeResultCode(c)]).toEqual([c, false]);
+    expect(catalog.isRunnerUpgradeErrorCode('UPGRADE_PROVENANCE_FAILED')).toBe(true);
+    expect(catalog.isRunnerUpgradeErrorCode('OK')).toBe(false);
+    expect(catalog.isRunnerUpgradeErrorCode('constructor')).toBe(false);
+  });
+
+  it('describes any failed upgrade code: job, recorded, runner refusal, other runner code, unknown', () => {
+    expect(catalog.runnerUpgradeFailure(null)).toBeNull();
+    expect(catalog.runnerUpgradeFailure('UPGRADE_STACK_FAILED')).toEqual(catalog.RUNNER_UPGRADE_ERRORS.UPGRADE_STACK_FAILED);
+    expect(catalog.runnerUpgradeFailure('UPGRADE_TIMED_OUT')).toMatchObject({ retryable: true, needsOperator: false });
+    expect(catalog.runnerUpgradeFailure('UPGRADE_VERSION_NOT_REPORTED')).toMatchObject({ needsOperator: true });
+    // A build that ended without a job result code (stopped, faulted, the job crashed before it reported one).
+    expect(catalog.runnerUpgradeFailure('UPGRADE_JOB_ERROR')).toEqual({ title: 'The upgrade build failed before it reported a result.', retryable: true, needsOperator: false });
+    expect(catalog.runnerUpgradeFailure('UPGRADE_NOT_ENABLED')).toMatchObject({ retryable: false, needsOperator: true });
+    expect(catalog.runnerUpgradeFailure('SIGNATURE_INVALID')).toMatchObject({ retryable: true, needsOperator: false });
+    expect(catalog.runnerUpgradeFailure('SOMETHING_NEW')).toMatchObject({ title: 'The upgrade failed.', retryable: true, needsOperator: false });
+  });
+
+  it('names the job env, overrides only the request id and target version, and exports stage + result', () => {
+    expect(catalog.UPGRADE_JOB_ENV).toEqual({
+      requestId: 'PB_REQUEST_ID', targetVersion: 'PB_TARGET_VERSION', dryRun: 'PB_DRY_RUN', stage: 'PB_UPGRADE_STAGE', result: 'PB_UPGRADE_RESULT',
+    });
+    expect([...catalog.UPGRADE_JOB_OVERRIDE_ENV]).toEqual(['PB_REQUEST_ID', 'PB_TARGET_VERSION']);
+    expect(catalog.UPGRADE_JOB_OVERRIDE_ENV as readonly string[]).not.toContain(catalog.PB_DRY_RUN);
+    expect(catalog.PB_DRY_RUN).toBe('PB_DRY_RUN');
+    expect([...catalog.UPGRADE_JOB_EXPORTED_VARIABLES]).toEqual(['PB_UPGRADE_STAGE', 'PB_UPGRADE_RESULT']);
+    expect(catalog.upgradeProjectName(runnerId)).toBe(`pipeline-builder-runner-upgrade-${runnerId}`);
+    expect(catalog.upgradeLogGroupName(runnerId)).toBe(`/aws/codebuild/pipeline-builder-runner-upgrade-${runnerId}`);
+    expect(catalog.UPGRADE_BUILD_ID_PATTERN.test(`${catalog.upgradeProjectName(runnerId)}:${runnerId}`)).toBe(true);
+    expect(catalog.UPGRADE_BUILD_ID_PATTERN.test(`pipeline-builder-runner-deploy-${runnerId}:${runnerId}`)).toBe(false);
+    expect(catalog.UPGRADE_BUILD_ID_PATTERN.test(`${catalog.upgradeProjectName(runnerId)}:x`)).toBe(false);
+  });
+
+  it('pins the package, protocol, provenance source and timings', () => {
+    expect(catalog.SELF_UPGRADE_PACKAGE).toBe('@pipeline-builder/pipeline-manager');
+    expect(catalog.SELF_UPGRADE_PROTOCOL).toBe(1);
+    expect(catalog.SELF_UPGRADE_PROVENANCE_REPO).toBe('https://github.com/Pipeline-Builder-Holdings/pipeline-builder');
+    expect(catalog.SELF_UPGRADE_PROVENANCE_WORKFLOW).toBe('.github/workflows/release.yml');
+    expect(catalog.RUNNER_UPGRADE_POLL_MS).toBe(20_000);
+    expect(catalog.RUNNER_UPGRADE_DEADLINE_MS).toBe(45 * 60_000);
+    expect(catalog.RUNNER_UPGRADES_PER_HOUR).toBe(3);
+    expect(catalog.RUNNER_UPGRADE_UI_POLL_MS).toBe(5_000);
+    expect(catalog.RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS).toBe(24);
+    expect([...catalog.RUNNER_UPGRADE_STATES]).toEqual(['requested', 'running', 'succeeded', 'failed']);
+    expect([...catalog.IN_FLIGHT_RUNNER_UPGRADE_STATES]).toEqual(['requested', 'running']);
+    expect([...catalog.RUNNER_FLEET_UPGRADE_FILTERS]).toEqual(['running', 'failed']);
+  });
+
+  it('accepts only stable x.y.z versions and orders them numerically', () => {
+    for (const v of ['0.0.0', '6.5.24', '10.20.300']) expect([v, catalog.isStableSemver(v)]).toEqual([v, true]);
+    for (const v of ['6.5', '6.5.24-rc.1', 'v6.5.24', '6.5.24+b', ' 6.5.24', '01.2.3', '', null, 6]) expect([v, catalog.isStableSemver(v)]).toEqual([v, false]);
+    expect(catalog.STABLE_SEMVER_PATTERN.test('1.2.3')).toBe(true);
+    expect(catalog.compareStableSemver('6.5.25', '6.5.24')).toBeGreaterThan(0);
+    expect(catalog.compareStableSemver('6.10.0', '6.9.9')).toBeGreaterThan(0);
+    expect(catalog.compareStableSemver('6.5.24', '6.5.24')).toBe(0);
+    expect(catalog.compareStableSemver('5.99.99', '6.0.0')).toBeLessThan(0);
+    expect(catalog.isNewerStableVersion('6.5.25', '6.5.24')).toBe(true);
+    expect(catalog.isNewerStableVersion('6.5.24', '6.5.24')).toBe(false);
+    expect(catalog.isNewerStableVersion('6.5.25-rc.1', '6.5.24')).toBe(false);
+    expect(catalog.isNewerStableVersion('6.5.25', null)).toBe(false);
+    expect(catalog.isNewerStableVersion('6.5.25', 'garbage')).toBe(false);
+  });
+
+  it('upgradeAvailableAt is the release time plus the minimum age', () => {
+    expect(catalog.runnerUpgradeAvailableAt('2026-12-01T10:00:00.000Z')).toBe('2026-12-02T10:00:00.000Z');
+    expect(catalog.runnerUpgradeAvailableAt(new Date('2026-12-01T10:00:00Z'))).toBe('2026-12-02T10:00:00.000Z');
+    expect(catalog.runnerUpgradeAvailableAt(null)).toBeNull();
+    expect(catalog.runnerUpgradeAvailableAt('not a date')).toBeNull();
+  });
+
+  it('builds the guided setup-account command, re-stating what the platform knows; null on anything unsafe', () => {
+    const base = { runnerId, region: 'us-east-1', targetVersion: '6.5.25', selfUpgrade: false };
+    expect(catalog.runnerUpgradeCommand(base)).toBe(
+      `npx @pipeline-builder/pipeline-manager@6.5.25 infra setup-account --region us-east-1 --account ${runnerId}`,
+    );
+    expect(catalog.runnerUpgradeCommand({ ...base, selfUpgrade: true })).toBe(
+      `npx @pipeline-builder/pipeline-manager@6.5.25 infra setup-account --region us-east-1 --account ${runnerId} --self-upgrade`,
+    );
+    expect(catalog.runnerUpgradeCommand({
+      ...base, accountId: '123456789012', regions: ['eu-west-1', 'us-east-1'], prefixes: ['acme-', '*'], capabilities: ['deploy:1'], selfUpgrade: true,
+    })).toBe(
+      `npx @pipeline-builder/pipeline-manager@6.5.25 infra setup-account --region us-east-1 --regions us-east-1,eu-west-1 --account ${runnerId}`
+      + ' --allowed-prefixes acme- --no-reporting --deploy --self-upgrade',
+    );
+    expect(catalog.runnerUpgradeCommand({ ...base, runnerId: undefined, capabilities: ['events:1'] })).toBe(
+      'npx @pipeline-builder/pipeline-manager@6.5.25 infra setup-account --region us-east-1',
+    );
+    for (const bad of [
+      { targetVersion: '6.5.25-rc.1' }, { targetVersion: '6.5.25; rm -rf /' }, { region: 'us east 1' }, { runnerId: 'x; y' },
+      { accountId: '1234' }, { regions: ['bad region'] }, { prefixes: ['a b'] },
+    ]) expect([bad, catalog.runnerUpgradeCommand({ ...base, ...bad })]).toEqual([bad, null]);
+  });
+
+  it('carries the upgrade claims on a signed request (type-level)', () => {
+    const c: Pick<catalog.RunClaims, 'upgrade' | 'upgradeStatus'> = {
+      upgrade: { targetVersion: '6.5.25' },
+      upgradeStatus: { requestId: runnerId, buildId: `${catalog.upgradeProjectName(runnerId)}:${runnerId}` },
+    };
+    expect(c.upgrade!.targetVersion).toBe('6.5.25');
+    const dto: catalog.RunnerUpgradeDto = {
+      requestId: runnerId,
+      status: 'running',
+      fromVersion: '6.5.24',
+      targetVersion: '6.5.25',
+      stage: 'verifying',
+      errorCode: null,
+      requestedAt: '2026-12-01T10:00:00.000Z',
+      finishedAt: null,
+    };
+    const row: catalog.RunnerFleetRowDto['upgrade'] = { status: dto.status, targetVersion: dto.targetVersion, errorCode: dto.errorCode, finishedAt: dto.finishedAt };
+    expect(row!.status).toBe('running');
   });
 });

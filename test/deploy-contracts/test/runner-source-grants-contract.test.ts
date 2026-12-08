@@ -35,7 +35,9 @@ type Doc = Record<string, any>;
 
 const template: Doc = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/pipeline-manager/src/templates/account-stack.json'), 'utf-8'));
 const statements: Doc[] = template.Resources.RunnerRole.Properties.Policies[0].PolicyDocument.Statement
-  .flatMap((st: Doc) => (st['Fn::If'] ? [st['Fn::If'][1]] : [st]));
+  .flatMap((st: Doc) => (st['Fn::If'] ? [st['Fn::If'][1]] : [st]))
+  // Grants only: the self-upgrade Denies (no StartBuild override of the upgrade project) are account-connector-contract's.
+  .filter((st: Doc) => st.Effect !== 'Deny');
 const actionsOf = (st: Doc): string[] => [].concat(st.Action);
 const resourcesOf = (st: Doc): string[] => [].concat(st.Resource).map((r: Doc | string) => (typeof r === 'string' ? r : r['Fn::Sub']));
 const bySid = (sid: string): Doc => statements.find((st) => st.Sid === sid)!;
@@ -43,7 +45,9 @@ const bySid = (sid: string): Doc => statements.find((st) => st.Sid === sid)!;
 describe('runner role: the source picker grants', () => {
   it('holds exactly these actions, and no other', () => {
     expect(statements.flatMap(actionsOf).sort()).toEqual([
-      'codebuild:BatchGetBuilds', 'codebuild:BatchGetBuilds', 'codebuild:ListBuildsForProject', 'codebuild:StartBuild', 'codebuild:StartBuild', 'codebuild:StopBuild', 'codebuild:StopBuild',
+      // inspect, deploy and (UseSelfUpgrade) upgrade projects — the upgrade one never StopBuild.
+      'codebuild:BatchGetBuilds', 'codebuild:BatchGetBuilds', 'codebuild:BatchGetBuilds', 'codebuild:ListBuildsForProject', 'codebuild:ListBuildsForProject',
+      'codebuild:StartBuild', 'codebuild:StartBuild', 'codebuild:StartBuild', 'codebuild:StopBuild', 'codebuild:StopBuild',
       'codeconnections:GetConnection', 'codeconnections:GetHost', 'codeconnections:ListConnections', 'codeconnections:ListHosts', 'codeconnections:PassConnection',
       'codepipeline:GetPipelineExecution', 'codepipeline:ListTagsForResource', 'codepipeline:StartPipelineExecution', 'codepipeline:StopPipelineExecution',
       'codestar-connections:GetConnection', 'codestar-connections:GetHost', 'codestar-connections:ListConnections', 'codestar-connections:ListHosts',

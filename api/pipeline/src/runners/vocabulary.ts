@@ -175,6 +175,8 @@ export const SYSTEM_RUNNER_LINK = 'system:runner-link';
 export const SYSTEM_DEPLOY_STATUS = 'system:deploy-status';
 /** The undeploy a purge sends for a pipeline linked to a deploy-capable runner. */
 export const SYSTEM_UNDEPLOY = 'system:undeploy';
+/** The sweep's signed upgrade_status reads of a running connector upgrade (and its re-deliveries' test ping). */
+export const SYSTEM_RUNNER_UPGRADE = 'system:runner-upgrade';
 
 /**
  * A system-initiated request (a plugin-upgrade redeploy): it waits in the queue

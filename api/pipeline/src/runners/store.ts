@@ -10,9 +10,12 @@
  * service layer above is what decides which org ids a caller may name.
  */
 
-import { ACTIVE_DEPLOY_STATUSES, IN_PROGRESS_RUN_REQUEST_STATUSES, type RunnerLinkDetail, type RunnerLinkStatus } from '@pipeline-builder/api-core/pipeline-runners';
-import { runWithTenantContext, schema, withTenantTx, type RunRequestStatus } from '@pipeline-builder/pipeline-data';
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import {
+  ACTIVE_DEPLOY_STATUSES, IN_FLIGHT_RUNNER_UPGRADE_STATES, IN_PROGRESS_RUN_REQUEST_STATUSES,
+  type RunnerFleetQuery, type RunnerFleetSummaryDto, type RunnerLinkDetail, type RunnerLinkStatus,
+} from '@pipeline-builder/api-core/pipeline-runners';
+import { isUniqueViolation, runWithTenantContext, schema, withTenantTx, type RunRequestStatus } from '@pipeline-builder/pipeline-data';
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { PENDING_STATUSES } from './vocabulary.js';
 
 export type RunnerRow = typeof schema.pipelineRunner.$inferSelect;
@@ -21,6 +24,17 @@ export type RunRequestRow = typeof schema.pipelineRunRequest.$inferSelect;
 export type RunRequestInsert = typeof schema.pipelineRunRequest.$inferInsert;
 export type RunnerDeployRow = typeof schema.pipelineRunnerDeploy.$inferSelect;
 export type RunnerDeployInsert = typeof schema.pipelineRunnerDeploy.$inferInsert;
+export type RunnerUpgradeRow = typeof schema.pipelineRunnerUpgrade.$inferSelect;
+export type RunnerUpgradeInsert = typeof schema.pipelineRunnerUpgrade.$inferInsert;
+
+/** One fleet row: a non-revoked runner and its latest upgrade. */
+export interface FleetRunnerRow {
+  runner: RunnerRow;
+  upgrade: RunnerUpgradeRow | null;
+}
+
+/** Each org's upgrade target (its effective toolchain's stable pipeline-manager version; null: unknown). */
+export type FleetTargets = ReadonlyMap<string, string | null>;
 
 /** A deploy / undeploy request with its deploy half. */
 export interface DeployRequestPair {
@@ -160,6 +174,33 @@ export interface RunnerStore {
   clearRunnerDefault(orgId: string): Promise<string | null>;
   /** Delete every org's default naming `runnerId` (but `exceptOrgId`'s); returns how many. */
   clearRunnerDefaults(runnerId: string, opts?: { exceptOrgId?: string }): Promise<number>;
+
+  // -- Self-upgrades (pipeline_runner_upgrades) and the operator fleet --
+
+  /**
+   * Insert an upgrade. The one-in-flight index refuses a second one for the
+   * runner: that one (the winner) is answered instead, `reused`.
+   */
+  insertUpgrade(row: RunnerUpgradeInsert): Promise<{ upgrade: RunnerUpgradeRow; reused: boolean }>;
+  getUpgrade(id: string): Promise<RunnerUpgradeRow | null>;
+  /** The runner's requested / running upgrade, if any. */
+  inFlightUpgrade(runnerId: string): Promise<RunnerUpgradeRow | null>;
+  /** Update an upgrade; `onlyIfInFlight` leaves a finished one alone (of two finishers only one gets the row). */
+  updateUpgrade(id: string, patch: Partial<RunnerUpgradeInsert>, opts?: { onlyIfInFlight?: boolean }): Promise<RunnerUpgradeRow | null>;
+  /** Remove an upgrade that was never sent (its runner turned out busy). */
+  deleteUpgrade(id: string): Promise<void>;
+  /** runnerId → its latest upgrade (any state). */
+  latestUpgrades(runnerIds: readonly string[]): Promise<Map<string, RunnerUpgradeRow>>;
+  /** In-flight upgrades whose poll or deadline is due (the sweep). */
+  listUpgradesDue(now: Date, limit: number): Promise<RunnerUpgradeRow[]>;
+  /** The runner's deploys / undeploys in flight (queued | delivering | deploying | undeploying): an upgrade waits for them. */
+  countInFlightDeploys(runnerId: string): Promise<number>;
+  /** The orgs owning a non-revoked runner. */
+  fleetOrgIds(): Promise<string[]>;
+  /** One page of non-revoked runners (filters AND together), with the total matching. */
+  listFleetRunners(q: RunnerFleetQuery, targets: FleetTargets): Promise<{ rows: FleetRunnerRow[]; total: number }>;
+  /** The fleet totals (non-revoked runners, no filter). */
+  fleetSummary(targets: FleetTargets): Promise<RunnerFleetSummaryDto>;
 }
 
 /** An org's explicit default connector. */
@@ -178,7 +219,44 @@ const G = schema.pipelineRegistry;
 const D = schema.pipelineRunnerDeploy;
 const P = schema.pipeline;
 const F = schema.pipelineRunnerDefault;
+const U = schema.pipelineRunnerUpgrade;
 const IN_PROGRESS = [...IN_PROGRESS_RUN_REQUEST_STATUSES];
+const IN_FLIGHT_UPGRADE = [...IN_FLIGHT_RUNNER_UPGRADE_STATES];
+const IN_FLIGHT_DEPLOY = [...new Set([...ACTIVE_DEPLOY_STATUSES, ...IN_PROGRESS_RUN_REQUEST_STATUSES])];
+
+const rowsOf = <T>(result: unknown): T[] => (Array.isArray(result) ? result : ((result as { rows?: unknown[] })?.rows ?? [])) as T[];
+
+/** api-core STABLE_SEMVER_PATTERN as a Postgres regex (a version that does not match is never compared). */
+const STABLE_SEMVER_SQL = '^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})$';
+
+/** The fleet's FROM: non-revoked runners, each with its org's target (`t.target`) and its latest upgrade (`lu`). */
+function fleetFrom(targets: FleetTargets): SQL {
+  const entries = [...targets.entries()];
+  const t = entries.length > 0
+    ? sql`(VALUES ${sql.join(entries.map(([org, target]) => sql`(${org}::varchar, ${target}::varchar)`), sql`, `)}) AS t(org_id, target)`
+    : sql`(SELECT NULL::varchar AS org_id, NULL::varchar AS target WHERE false) AS t`;
+  return sql`FROM pipeline_runners r
+    LEFT JOIN ${t} ON t.org_id = r.org_id
+    LEFT JOIN LATERAL (
+      SELECT u.id AS upgrade_id, u.status AS upgrade_status FROM pipeline_runner_upgrades u
+      WHERE u.runner_id = r.id ORDER BY u.requested_at DESC, u.id DESC LIMIT 1
+    ) lu ON true
+    WHERE r.status <> 'revoked'`;
+}
+
+/** The runner is behind its org's target (both stable; compared part by part, numerically). CASE keeps the casts behind the checks. */
+const OUTDATED = sql`(CASE WHEN t.target IS NOT NULL AND r.version ~ ${STABLE_SEMVER_SQL} AND t.target ~ ${STABLE_SEMVER_SQL}
+  THEN string_to_array(r.version, '.')::int[] < string_to_array(t.target, '.')::int[] ELSE false END)`;
+
+/** The fleet filters as one AND-ed predicate. */
+function fleetFilter(q: RunnerFleetQuery): SQL {
+  const parts: SQL[] = [sql`true`];
+  if (q.outdated !== undefined) parts.push(q.outdated ? OUTDATED : sql`NOT ${OUTDATED}`);
+  if (q.upgrade === 'running') parts.push(sql`lu.upgrade_status IN ('requested', 'running')`);
+  if (q.upgrade === 'failed') parts.push(sql`lu.upgrade_status = 'failed'`);
+  if (q.health) parts.push(sql`r.health = ${q.health}`);
+  return sql.join(parts, sql` AND `);
+}
 
 /** The Drizzle/Postgres implementation. */
 export function createDrizzleRunnerStore(): RunnerStore {
@@ -335,5 +413,71 @@ export function createDrizzleRunnerStore(): RunnerStore {
     clearRunnerDefaults: (runnerId, opts) => elevated(async (tx) => (await tx.delete(F)
       .where(and(eq(F.runnerId, runnerId), opts?.exceptOrgId ? ne(F.orgId, opts.exceptOrgId) : undefined))
       .returning({ orgId: F.orgId })).length),
+
+    insertUpgrade: async (row) => {
+      try {
+        return { upgrade: await elevated(async (tx) => (await tx.insert(U).values(row).returning())[0]!), reused: false };
+      } catch (err) {
+        // The one-in-flight index: a concurrent request inserted first — answered with it.
+        if (!isUniqueViolation(err)) throw err;
+        const winner = await elevated(async (tx) => (await tx.select().from(U)
+          .where(and(eq(U.runnerId, row.runnerId), inArray(U.status, IN_FLIGHT_UPGRADE))).limit(1))[0] ?? null);
+        if (!winner) throw err;
+        return { upgrade: winner, reused: true };
+      }
+    },
+    getUpgrade: (id) => elevated(async (tx) => (await tx.select().from(U).where(eq(U.id, id)))[0] ?? null),
+    inFlightUpgrade: (runnerId) => elevated(async (tx) => (await tx.select().from(U)
+      .where(and(eq(U.runnerId, runnerId), inArray(U.status, IN_FLIGHT_UPGRADE))).limit(1))[0] ?? null),
+    updateUpgrade: (id, patch, opts) => elevated(async (tx) => (await tx.update(U).set(patch)
+      .where(and(eq(U.id, id), opts?.onlyIfInFlight ? inArray(U.status, IN_FLIGHT_UPGRADE) : undefined)).returning())[0] ?? null),
+    deleteUpgrade: (id) => elevated(async (tx) => { await tx.delete(U).where(eq(U.id, id)); }),
+    latestUpgrades: async (runnerIds) => {
+      const unique = [...new Set(runnerIds)];
+      if (unique.length === 0) return new Map();
+      const rows = await elevated((tx) => tx.selectDistinctOn([U.runnerId]).from(U)
+        .where(inArray(U.runnerId, unique)).orderBy(U.runnerId, desc(U.requestedAt), desc(U.id)));
+      return new Map(rows.map((r) => [r.runnerId, r]));
+    },
+    listUpgradesDue: (now, limit) => elevated((tx) => tx.select().from(U)
+      .where(and(inArray(U.status, IN_FLIGHT_UPGRADE), or(lte(U.nextPollAt, now), lte(U.deadlineAt, now), isNull(U.nextPollAt))))
+      .orderBy(sql`${U.nextPollAt} ASC NULLS FIRST`, asc(U.id)).limit(limit)),
+    countInFlightDeploys: (runnerId) => elevated(async (tx) => (await tx.select({ n: sql<number>`count(*)::int` }).from(Q)
+      .where(and(eq(Q.runnerId, runnerId), inArray(Q.action, ['deploy', 'undeploy']), inArray(Q.status, IN_FLIGHT_DEPLOY))))[0]?.n ?? 0),
+    fleetOrgIds: () => elevated(async (tx) => (await tx.selectDistinct({ orgId: R.orgId }).from(R).where(ne(R.status, 'revoked'))).map((r) => r.orgId)),
+    listFleetRunners: (q, targets) => elevated(async (tx) => {
+      const from = fleetFrom(targets);
+      const where = fleetFilter(q);
+      const [total] = rowsOf<{ n: number }>(await tx.execute(sql`SELECT count(*)::int AS n ${from} AND ${where}`));
+      const page = rowsOf<{ id: string; upgrade_id: string | null }>(await tx.execute(sql`SELECT r.id, lu.upgrade_id ${from} AND ${where}
+        ORDER BY r.org_id, lower(r.label), r.id LIMIT ${q.limit} OFFSET ${q.offset}`));
+      if (page.length === 0) return { rows: [], total: Number(total?.n ?? 0) };
+      const runners = new Map((await tx.select().from(R).where(inArray(R.id, page.map((p) => p.id)))).map((r) => [r.id, r]));
+      const upgradeIds = page.map((p) => p.upgrade_id).filter((id): id is string => !!id);
+      const upgrades = new Map(upgradeIds.length > 0 ? (await tx.select().from(U).where(inArray(U.id, upgradeIds))).map((u) => [u.id, u]) : []);
+      return {
+        rows: page.flatMap((p) => {
+          const runner = runners.get(p.id);
+          return runner ? [{ runner, upgrade: p.upgrade_id ? upgrades.get(p.upgrade_id) ?? null : null }] : [];
+        }),
+        total: Number(total?.n ?? 0),
+      };
+    }),
+    fleetSummary: (targets) => elevated(async (tx) => {
+      const [row] = rowsOf<Record<string, number>>(await tx.execute(sql`SELECT
+        count(*)::int AS total,
+        (count(*) FILTER (WHERE ${OUTDATED}))::int AS outdated,
+        (count(*) FILTER (WHERE lu.upgrade_status IN ('requested', 'running')))::int AS upgrading,
+        (count(*) FILTER (WHERE lu.upgrade_status = 'failed'))::int AS failed,
+        (count(*) FILTER (WHERE r.health = 'unreachable'))::int AS unreachable
+        ${fleetFrom(targets)}`));
+      return {
+        total: Number(row?.total ?? 0),
+        outdated: Number(row?.outdated ?? 0),
+        upgrading: Number(row?.upgrading ?? 0),
+        failedUpgrades: Number(row?.failed ?? 0),
+        unreachable: Number(row?.unreachable ?? 0),
+      };
+    }),
   };
 }

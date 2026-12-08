@@ -34,6 +34,7 @@ import {
   RUNNER_KEY_RETIRED_REASONS,
   RUNNER_KEY_STATES,
   RUNNER_KEY_TRANSITION_KINDS,
+  RUNNER_UPGRADE_STATES,
   SUBMISSION_STATUSES,
   TOOLCHAIN_RESOLVED_VIA,
 } from '@pipeline-builder/api-core';
@@ -79,6 +80,7 @@ describe('postgres-init.sql vocabularies match the api-core wire catalogs', () =
     ['plugin_security_notification_prefs_recipient_mode_check', PLUGIN_SECURITY_RECIPIENT_MODES],
     ['plugin_security_notification_prefs_digest_mode_check', PLUGIN_SECURITY_DIGEST_MODES],
     ['pipeline_runner_deploys_stage_check', DEPLOY_STAGES],
+    ['pipeline_runner_upgrades_status_check', RUNNER_UPGRADE_STATES],
     ['pipeline_runner_signing_keys_state_check', RUNNER_KEY_STATES],
     ['pipeline_runner_signing_keys_retired_reason_check', RUNNER_KEY_RETIRED_REASONS],
     ['pipeline_runner_key_settings_mode_check', RUNNER_KEY_MODES],

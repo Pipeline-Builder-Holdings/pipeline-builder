@@ -401,6 +401,38 @@ describe('release supply chain', () => {
     expect(release).toContain('nx release patch --projects=');
   });
 
+  describe('npm publish (connectors self-upgrade only to provenance-attested releases)', () => {
+    type Step = { name?: string; run?: string; if?: string; env?: Record<string, string> };
+    const build = (parse(release) as { jobs: Record<string, { permissions?: Record<string, string>; steps: Step[] }> }).jobs.build!;
+    const names = build.steps.map((s) => s.name ?? '');
+    const step = (name: string) => build.steps.find((s) => s.name === name)!;
+
+    it('publishes every library with --provenance from a job that may mint an OIDC token', () => {
+      expect(build.permissions?.['id-token']).toBe('write');
+      const publish = step('Publish npm packages');
+      expect(publish.run).toContain('pnpm publish --provenance --access public');
+      expect(publish.env?.NPM_CONFIG_PROVENANCE).toBe('true');
+    });
+
+    it('re-bundles the Lambda handlers AFTER versioning, so each carries the released version, and checks it', () => {
+      const rebundle = names.indexOf('Re-bundle the pipeline-manager Lambdas with the released version');
+      expect(rebundle).toBeGreaterThan(names.indexOf('Semantic version'));
+      expect(rebundle).toBeGreaterThan(names.indexOf('Compute affected library packages'));
+      expect(rebundle).toBeLessThan(names.indexOf('Publish npm packages'));
+      const s = build.steps[rebundle]!;
+      expect(s.run).toContain('pnpm --filter @pipeline-builder/pipeline-manager run bundle');
+      expect(s.run).toContain('dist/lambda/runner-handler.js');
+      expect(s.if).toContain('pipeline-manager');
+    });
+
+    it('fails the release when a published package has no provenance attestation on the registry', () => {
+      const verify = names.indexOf('Verify npm provenance attestations');
+      expect(verify).toBeGreaterThan(names.indexOf('Publish npm packages'));
+      expect(build.steps[verify]!.run).toContain('dist.attestations.url');
+      expect(build.steps[verify]!.run).toContain('exit 1');
+    });
+  });
+
   it('verifies signatures against main only', () => {
     const verify = read('deploy/bin/verify-image-signatures.sh');
     expect(verify).toContain('refs/heads/main');

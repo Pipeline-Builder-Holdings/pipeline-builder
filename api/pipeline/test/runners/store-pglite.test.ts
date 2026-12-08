@@ -22,7 +22,7 @@ const T = new Date('2026-11-19T12:00:00Z');
 beforeAll(async () => { tdb = await bootTenantDb(); }, 120_000);
 afterAll(async () => { await tdb?.close(); });
 beforeEach(async () => {
-  await tdb.asOwner((q) => q.exec('DELETE FROM pipeline_run_requests; DELETE FROM pipeline_runner_defaults; DELETE FROM pipeline_runners; DELETE FROM pipeline_registry; DELETE FROM pipelines;'));
+  await tdb.asOwner((q) => q.exec('DELETE FROM pipeline_run_requests; DELETE FROM pipeline_runner_upgrades; DELETE FROM pipeline_runner_defaults; DELETE FROM pipeline_runners; DELETE FROM pipeline_registry; DELETE FROM pipelines;'));
 });
 
 async function registry(orgId = ORG, runnerId: string | null = null) {
@@ -263,5 +263,109 @@ describe('Drizzle runner store (real SQL)', () => {
     await store.updateRequest(request.id, { status: 'deployed' });
     expect(await store.findActiveDeploy(ORG, PIPE)).toBeNull();
     await expect(mk()).resolves.toBeTruthy();
+  });
+
+  // -- Self-upgrades and the operator fleet --
+
+  const upgradeRow = (runnerId: string, over: Record<string, unknown> = {}) => ({
+    runnerId,
+    orgId: ORG,
+    status: 'requested' as const,
+    fromVersion: '1.0.0',
+    targetVersion: '1.1.0',
+    requestedBy: 'u1',
+    requestedAt: T,
+    deadlineAt: new Date(T.getTime() + 2_700_000),
+    ...over,
+  });
+
+  it('upgrades: one in flight per runner — a second insert answers the existing one (reused), even concurrently; history kept', async () => {
+    const r = await store.insertRunner({ orgId: ORG, label: 'a', functionUrl: URL_A, status: 'active' });
+    const [x, y] = await Promise.all([store.insertUpgrade(upgradeRow(r.id)), store.insertUpgrade(upgradeRow(r.id))]);
+    expect([x.reused, y.reused].sort()).toEqual([false, true]);
+    expect(x.upgrade.id).toBe(y.upgrade.id);
+    expect((await store.inFlightUpgrade(r.id))!.id).toBe(x.upgrade.id);
+    // Conditional finish: only while in flight.
+    expect((await store.updateUpgrade(x.upgrade.id, { status: 'failed', finishedAt: T }, { onlyIfInFlight: true }))!.status).toBe('failed');
+    expect(await store.updateUpgrade(x.upgrade.id, { status: 'succeeded' }, { onlyIfInFlight: true })).toBeNull();
+    expect(await store.inFlightUpgrade(r.id)).toBeNull();
+    const next = await store.insertUpgrade(upgradeRow(r.id, { requestedAt: new Date(T.getTime() + 1000) }));
+    expect(next.reused).toBe(false);
+    expect((await store.latestUpgrades([r.id, '00000000-0000-4000-8000-000000000000'])).get(r.id)!.id).toBe(next.upgrade.id);
+    expect((await store.latestUpgrades([])).size).toBe(0);
+    expect((await store.getUpgrade(next.upgrade.id))!.targetVersion).toBe('1.1.0');
+    await store.deleteUpgrade(next.upgrade.id);
+    expect(await store.getUpgrade(next.upgrade.id)).toBeNull();
+  });
+
+  it('upgrades due: requested / running ones whose poll or deadline is due (or that have neither); never a finished one', async () => {
+    const a = await store.insertRunner({ orgId: ORG, label: 'a', functionUrl: URL_A, status: 'active' });
+    const b = await store.insertRunner({ orgId: ORG, label: 'b', functionUrl: URL_A, status: 'active' });
+    const c = await store.insertRunner({ orgId: ORG, label: 'c', functionUrl: URL_A, status: 'active' });
+    const d = await store.insertRunner({ orgId: ORG, label: 'd', functionUrl: URL_A, status: 'active' });
+    const running = (await store.insertUpgrade(upgradeRow(a.id, { status: 'running', nextPollAt: new Date(T.getTime() + 20_000) }))).upgrade;
+    const requested = (await store.insertUpgrade(upgradeRow(b.id, { nextPollAt: new Date(T.getTime() + 40_000) }))).upgrade;
+    await store.insertUpgrade(upgradeRow(c.id, { status: 'succeeded', nextPollAt: T, finishedAt: T }));
+    const overdue = (await store.insertUpgrade(upgradeRow(d.id, { status: 'running', nextPollAt: new Date(T.getTime() + 999_999_999), deadlineAt: T }))).upgrade;
+    expect((await store.listUpgradesDue(T, 10)).map((u) => u.id)).toEqual([overdue.id]);
+    expect((await store.listUpgradesDue(new Date(T.getTime() + 20_000), 10)).map((u) => u.id).sort()).toEqual([running.id, overdue.id].sort());
+    expect((await store.listUpgradesDue(new Date(T.getTime() + 40_000), 10)).map((u) => u.id).sort()).toEqual([running.id, requested.id, overdue.id].sort());
+    expect(await store.listUpgradesDue(new Date(T.getTime() + 40_000), 1)).toHaveLength(1);
+  });
+
+  it('countInFlightDeploys: the runner\'s queued / delivering / deploying / undeploying deploys and undeploys only', async () => {
+    const r = await store.insertRunner({ orgId: ORG, label: 'a', functionUrl: URL_A, status: 'active', capabilities: ['deploy:1'] });
+    const half = { orgId: ORG, pipelineId: PIPE, region: 'us-east-1', pipelineName: 'p', stackName: 's', imageDigest: `sha256:${'a'.repeat(64)}`, toolchainRelease: '1.0.0', grantExpiresAt: T };
+    expect(await store.countInFlightDeploys(r.id)).toBe(0);
+    await store.insertRequest({ orgId: ORG, pipelineId: PIPE, action: 'start', requestedBy: 'u', requestedAt: T, expiresAt: T, runnerId: r.id });
+    expect(await store.countInFlightDeploys(r.id)).toBe(0);
+    const { request } = await store.insertDeploy({ orgId: ORG, pipelineId: PIPE, action: 'undeploy', requestedBy: 'u', requestedAt: T, expiresAt: T, runnerId: r.id, status: 'undeploying' }, half);
+    expect(await store.countInFlightDeploys(r.id)).toBe(1);
+    await store.updateRequest(request.id, { status: 'undeployed' });
+    expect(await store.countInFlightDeploys(r.id)).toBe(0);
+  });
+
+  it('fleet: every non-revoked runner, "outdated" against its OWN org\'s target, filters AND together, paged; the summary ignores the filter', async () => {
+    const mk = (orgId: string, label: string, over: Record<string, unknown> = {}) =>
+      store.insertRunner({ orgId, label, functionUrl: URL_A, status: 'active', version: '1.0.0', ...over });
+    const a1 = await mk(ORG, 'a1'); // ORG target 1.2.0: outdated
+    const a2 = await mk(ORG, 'a2', { version: '1.2.0' }); // current
+    const a3 = await mk(ORG, 'a3', { version: '1.10.0' }); // newer than the target (numeric, not lexical)
+    const o1 = await mk(OTHER, 'o1', { version: '1.0.0', health: 'unreachable' }); // OTHER target 1.0.0: current
+    const o2 = await mk(OTHER, 'o2', { version: 'dev-build' }); // not comparable: never outdated
+    await mk(ORG, 'gone', { status: 'revoked' });
+    // An org whose only runner is revoked is not in the fleet at all.
+    await mk('d'.repeat(24), 'revoked-only', { status: 'revoked' });
+    await store.insertUpgrade(upgradeRow(a1.id, { status: 'running' }));
+    await store.insertUpgrade(upgradeRow(o1.id, { orgId: OTHER, status: 'failed', errorCode: 'UPGRADE_TIMED_OUT', finishedAt: T }));
+    // An older failure under a newer success: the LATEST counts.
+    await store.insertUpgrade(upgradeRow(a2.id, { status: 'failed', finishedAt: T }));
+    await store.insertUpgrade(upgradeRow(a2.id, { status: 'succeeded', requestedAt: new Date(T.getTime() + 1), finishedAt: T }));
+    const targets = new Map<string, string | null>([[ORG, '1.2.0'], [OTHER, '1.0.0']]);
+    expect((await store.fleetOrgIds()).sort()).toEqual([ORG, OTHER].sort());
+
+    const page = (q: Record<string, unknown>) => store.listFleetRunners({ limit: 50, offset: 0, ...q }, targets);
+    const all = await page({});
+    expect(all.total).toBe(5);
+    expect(all.rows.map((r) => r.runner.id).sort()).toEqual([a1.id, a2.id, a3.id, o1.id, o2.id].sort());
+    expect(all.rows.find((r) => r.runner.id === a1.id)!.upgrade).toMatchObject({ status: 'running' });
+    expect(all.rows.find((r) => r.runner.id === a2.id)!.upgrade).toMatchObject({ status: 'succeeded' });
+    expect(all.rows.find((r) => r.runner.id === a3.id)!.upgrade).toBeNull();
+    expect((await page({ outdated: true })).rows.map((r) => r.runner.id)).toEqual([a1.id]);
+    expect((await page({ outdated: false })).total).toBe(4);
+    expect((await page({ upgrade: 'running' })).rows.map((r) => r.runner.id)).toEqual([a1.id]);
+    expect((await page({ upgrade: 'failed' })).rows.map((r) => r.runner.id)).toEqual([o1.id]);
+    expect((await page({ health: 'unreachable' })).rows.map((r) => r.runner.id)).toEqual([o1.id]);
+    expect((await page({ health: 'unreachable', upgrade: 'running' })).total).toBe(0);
+    const p1 = await page({ limit: 2, offset: 0 });
+    const p2 = await page({ limit: 2, offset: 2 });
+    expect(p1.total).toBe(5);
+    expect(p1.rows).toHaveLength(2);
+    expect(new Set([...p1.rows, ...p2.rows].map((r) => r.runner.id)).size).toBe(4);
+    // An org with no target: nothing of it is outdated.
+    expect((await store.listFleetRunners({ limit: 50, offset: 0, outdated: true }, new Map([[OTHER, '9.9.9']]))).rows.map((r) => r.runner.id)).toEqual([o1.id]);
+
+    expect(await store.fleetSummary(targets)).toEqual({ total: 5, outdated: 1, upgrading: 1, failedUpgrades: 1, unreachable: 1 });
+    expect(await store.fleetSummary(new Map())).toEqual({ total: 5, outdated: 0, upgrading: 1, failedUpgrades: 1, unreachable: 1 });
   });
 });

@@ -22,7 +22,7 @@ import { createHash } from 'crypto';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { DEPLOY_BUILD_TIMEOUT_MINUTES } from '@pipeline-builder/api-core/pipeline-runners';
+import { DEPLOY_BUILD_TIMEOUT_MINUTES, RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS, UPGRADE_JOB_OVERRIDE_ENV } from '@pipeline-builder/api-core/pipeline-runners';
 import { inspectBuildspec } from './inspect-buildspec.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -84,6 +84,250 @@ export const DEPLOY_TIMEOUT_MAX_MINUTES: number = DEPLOY_BUILD_TIMEOUT_MINUTES.m
 /** Where the deploy job writes its result for the buildspec's post_build to export (account-stack.json's buildspec). */
 export const DEPLOY_RESULT_FILE = '/tmp/pb-deploy-result.env';
 
+// ─── Self-upgrade (EnableSelfUpgrade / UseSelfUpgrade) ───────────────────────
+
+/**
+ * The self-upgrade machinery an upgrade may never change: the upgrade job copies
+ * each one's LIVE definition into the new template, refuses a change set that
+ * touches one, and setup-account's LOCKED stack policy denies every update to
+ * them ({@link selfUpgradeLockStatement}). Only a human re-running setup-account
+ * (which first sets the unlocked policy) changes them. None is retained: they
+ * delete with the stack.
+ */
+export const SELF_UPGRADE_PROTECTED = ['UpgradeRole', 'UpgradeProject', 'UpgradeLogGroup', 'ConnectorBoundaryPolicy'] as const;
+export type SelfUpgradeProtectedId = (typeof SELF_UPGRADE_PROTECTED)[number];
+
+/**
+ * The connector's roles: each takes the EFFECTIVE permissions boundary — the
+ * operator's (--permissions-boundary), else ConnectorBoundaryPolicy with
+ * self-upgrade, else none. The upgrade role is not one (operator boundary only).
+ */
+export const CONNECTOR_ROLES = ['RunnerRole', 'DeployRole', 'InspectBuildRole', 'EventsRole', 'RenewRole'] as const;
+
+/** Where the upgrade job writes its result for the buildspec's post_build to export (PB_UPGRADE_STAGE / PB_UPGRADE_RESULT). */
+export const UPGRADE_RESULT_FILE = '/tmp/pb-upgrade-result.env';
+
+/** The upgrade job bundle setup-account uploads (dist/lambda/<this>). */
+export const UPGRADE_JOB_BUNDLE = 'runner-upgrade-job.js';
+
+/** The template-bucket prefix of the pinned job scripts (UpgradeRole may read, never write, it). */
+export const UPGRADE_JOB_PREFIX = 'pipeline-builder-account/upgrade-job/';
+
+/** The pinned job script's key in the template bucket: content-addressed by its sha256 (the stack's UpgradeJobKey). */
+export function upgradeJobKey(runnerId: string, sha256: string): string {
+  return `${UPGRADE_JOB_PREFIX}${runnerId}/${sha256}.js`;
+}
+
+/** Where the upgrade job puts the templates it renders (the only prefix UpgradeRole may write). */
+export function upgradeTemplatePrefix(runnerId: string): string {
+  return `pipeline-builder-account/upgrade/${runnerId}/`;
+}
+
+/** Every change set the upgrade job creates is named `pb-upgrade-<id8>` (UpgradeRole may create no other). */
+export const UPGRADE_CHANGE_SET_PREFIX = 'pb-upgrade-';
+
+/** The upgrade project's environment, in template order: exactly what the job reads (plus CodeBuild's AWS_REGION). */
+export const UPGRADE_PROJECT_ENV = [
+  'STACK_NAME', 'TEMPLATE_BUCKET', 'MIN_RELEASE_AGE_HOURS', 'UPGRADE_JOB_KEY', 'UPGRADE_JOB_SHA256',
+  'RUNNER_FUNCTION_NAME', 'EVENTS_FUNCTION_NAME', 'RENEW_FUNCTION_NAME', 'PB_RUNNER_ID',
+] as const;
+
+/** What the runner calls on its upgrade project (RunnerRole `UpgradeBuild`, UseSelfUpgrade only) — never StopBuild. */
+export const RUNNER_UPGRADE_BUILD_ACTIONS: readonly string[] = ['codebuild:StartBuild', 'codebuild:BatchGetBuilds', 'codebuild:ListBuildsForProject'];
+
+/**
+ * StartBuild request fields the upgrade project may never be started with
+ * (CodeBuild condition keys, Null-checked): each gets an explicit Deny in the
+ * RunnerRole and in ConnectorBoundaryPolicy, beside a Deny of any env override
+ * but api-core's UPGRADE_JOB_OVERRIDE_ENV. So no caller can swap the buildspec,
+ * image, role or source the job runs under, nor set PB_DRY_RUN.
+ */
+export const UPGRADE_START_BUILD_FORBIDDEN_OVERRIDES = [
+  'codebuild:source.buildspec', 'codebuild:source.location', 'codebuild:source.type',
+  'codebuild:environment.image', 'codebuild:environment.privilegedMode', 'codebuild:serviceRole',
+] as const;
+
+/** SelfUpgradeMinReleaseAgeHours' bounds and default (setup-account --self-upgrade-min-release-age). */
+export const SELF_UPGRADE_MIN_RELEASE_AGE_HOURS = { min: 0, max: 720, default: RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS } as const;
+
+/** The upgrade project's ARN on RunnerRole's Denies: exact. */
+const UPGRADE_PROJECT_ARN = 'arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}';
+/**
+ * On the boundary's Denies: any partition, region and account. A Deny that
+ * matches more is never weaker, and the boundary is held to IAM's
+ * managed-policy quota ({@link MANAGED_POLICY_MAX_CHARS}).
+ */
+const BOUNDARY_UPGRADE_PROJECT_ARN = 'arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}';
+
+/** The upgrade project's StartBuild Deny statements (RunnerRole and ConnectorBoundaryPolicy) on `projectArn`. */
+function upgradeStartBuildDenies(projectArn: string = UPGRADE_PROJECT_ARN): Array<Record<string, unknown>> {
+  const project = { 'Fn::Sub': projectArn };
+  return [
+    // No Sid: IAM's policy size quotas are tight on the runner role and the boundary.
+    ...UPGRADE_START_BUILD_FORBIDDEN_OVERRIDES.map((key) => ({ Effect: 'Deny', Action: 'codebuild:StartBuild', Resource: project, Condition: { Null: { [key]: 'false' } } })),
+    {
+      Effect: 'Deny',
+      Action: 'codebuild:StartBuild',
+      Resource: project,
+      Condition: { 'ForAnyValue:StringNotEquals': { 'codebuild:environment.environmentVariables.name': [...UPGRADE_JOB_OVERRIDE_ENV] } },
+    },
+  ];
+}
+
+/**
+ * The connector boundary (ConnectorBoundaryPolicy): a ceiling over every action
+ * a connector role is granted, scoped to this connector — the allowlisted
+ * pipelines, its own projects, queues, parameter and bucket, the org's secrets —
+ * plus the upgrade project's override Denies. The CDK bootstrap roles only with
+ * deploys. Rendered from the allowlist like the runner role.
+ */
+function connectorBoundaryStatements(prefixes: string[]): Array<Record<string, unknown>> {
+  if (prefixes.length === 0) throw new Error('At least one pipeline prefix is required');
+  const sub = (s: string) => ({ 'Fn::Sub': s });
+  // Partition `*`: a role only ever reaches its own partition, so this is no wider than
+  // ${AWS::Partition} — and the boundary is held to IAM's managed-policy quota.
+  const anyRegion = (service: string, rest: string) => sub(`arn:*:${service}:*:\${AWS::AccountId}:${rest}`);
+  const here = (service: string, rest: string) => sub(`arn:*:${service}:\${AWS::Region}:\${AWS::AccountId}:${rest}`);
+  const project = (name: string) => here('codebuild', `project/${name}`);
+  return [
+    { Sid: 'Unscoped', Effect: 'Allow', Action: ['tag:GetResources', 'cloudwatch:GetMetricStatistics', ...RUNNER_SOURCE_LIST_ACTIONS], Resource: '*' },
+    {
+      Sid: 'Logs',
+      Effect: 'Allow',
+      Action: ['logs:CreateLogGroup', 'logs:CreateLogStream', 'logs:PutLogEvents'],
+      Resource: [anyRegion('logs', 'log-group:/aws/lambda/pipeline-builder-*'), anyRegion('logs', 'log-group:/aws/codebuild/pipeline-builder-*')],
+    },
+    { Sid: 'ReadBuildLogs', Effect: 'Allow', Action: 'logs:FilterLogEvents', Resource: anyRegion('logs', 'log-group:/aws/codebuild/*') },
+    // Per prefix in any region (the runner role narrows it to the allowlisted regions): the policy stays small however wide the install.
+    {
+      Sid: 'Pipelines',
+      Effect: 'Allow',
+      Action: [...RUNNER_PIPELINE_ACTIONS],
+      Resource: (prefixes.includes('*') ? ['*'] : prefixes.map((p) => `${p}*`)).map((name) => anyRegion('codepipeline', name)),
+    },
+    {
+      Sid: 'Connections',
+      Effect: 'Allow',
+      Action: [...RUNNER_SOURCE_READ_ACTIONS, 'codeconnections:GetConnectionToken', 'codeconnections:UseConnection', 'codeconnections:PassConnection',
+        'codestar-connections:GetConnectionToken', 'codestar-connections:UseConnection', 'codestar-connections:PassConnection'],
+      Resource: [anyRegion('codeconnections', '*'), anyRegion('codestar-connections', '*')],
+    },
+    { Sid: 'ReadSecrets', Effect: 'Allow', Action: ['secretsmanager:DescribeSecret', 'secretsmanager:GetSecretValue'], Resource: anyRegion('secretsmanager', 'secret:pipeline-builder/*') },
+    { Sid: 'PutOrgSecrets', Effect: 'Allow', Action: 'secretsmanager:PutSecretValue', Resource: here('secretsmanager', 'secret:pipeline-builder/${OrgId}/*') },
+    { Sid: 'ReadBuilds', Effect: 'Allow', Action: 'codebuild:BatchGetBuilds', Resource: anyRegion('codebuild', 'project/*') },
+    {
+      Sid: 'ConnectorBuilds',
+      Effect: 'Allow',
+      Action: ['codebuild:StartBuild', 'codebuild:StopBuild', 'codebuild:ListBuildsForProject'],
+      Resource: [project('pipeline-builder-inspect-${RunnerId}'), project('pipeline-builder-runner-deploy-${RunnerId}'), project('pipeline-builder-runner-upgrade-${RunnerId}')],
+    },
+    { Sid: 'InspectResults', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject'], Resource: sub('${InspectResultsBucket.Arn}/*') },
+    {
+      Sid: 'EventQueues',
+      Effect: 'Allow',
+      Action: ['sqs:ReceiveMessage', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes', 'sqs:SendMessage', 'sqs:StartMessageMoveTask', 'sqs:ListMessageMoveTasks'],
+      Resource: here('sqs', 'pipeline-builder-events${NameSuffix}*'),
+    },
+    {
+      Sid: 'Parameters',
+      Effect: 'Allow',
+      Action: ['ssm:GetParameter', 'ssm:PutParameter'],
+      Resource: [here('ssm', 'parameter/pipeline-builder/events${NameSuffix}/*'), anyRegion('ssm', 'parameter/cdk-bootstrap/*')],
+    },
+    { Sid: 'GrantKey', Effect: 'Allow', Action: ['kms:Encrypt', 'kms:Decrypt'], Resource: here('kms', 'key/*') },
+    { Sid: 'CommitMeta', Effect: 'Allow', Action: 'codecommit:GetCommit', Resource: anyRegion('codecommit', '*') },
+    {
+      'Fn::If': ['UseDeploy', {
+        Sid: 'AssumeCdkBootstrapRoles',
+        Effect: 'Allow',
+        Action: 'sts:AssumeRole',
+        Resource: sub('arn:*:iam::${AWS::AccountId}:role/cdk-${CdkQualifier}-*-role-${AWS::AccountId}-*'),
+      }, { Ref: 'AWS::NoValue' }],
+    },
+    ...upgradeStartBuildDenies(BOUNDARY_UPGRADE_PROJECT_ARN),
+  ];
+}
+
+/** IAM's quota on a customer managed policy's document: characters, whitespace not counted. */
+export const MANAGED_POLICY_MAX_CHARS = 6_144;
+
+/**
+ * The longest value each substitution in the connector boundary can resolve
+ * to: the longest partition (aws-us-gov), the longest region names (14
+ * characters), a runner id (a UUID), the longest OrgId and CdkQualifier the
+ * stack's AllowedPatterns admit, and an S3 bucket ARN with a 63-character name.
+ */
+const BOUNDARY_WORST_CASE: Readonly<Record<string, string>> = {
+  'AWS::Partition': 'aws-us-gov',
+  'AWS::Region': 'ap-southeast-5',
+  'AWS::AccountId': '0'.repeat(12),
+  'RunnerId': '0'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12),
+  'NameSuffix': '-' + '0'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12),
+  'OrgId': 'o'.repeat(64),
+  'CdkQualifier': 'q'.repeat(10),
+  'InspectResultsBucket.Arn': `arn:aws-us-gov:s3:::${'b'.repeat(63)}`,
+};
+
+/** A boundary node as IAM stores it in the worst case: every Fn::If branch that adds a statement taken, every Fn::Sub at its longest. */
+function worstCaseBoundary(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(worstCaseBoundary).filter((n) => (n as { Ref?: string } | null)?.Ref !== 'AWS::NoValue');
+  if (!node || typeof node !== 'object') return node;
+  const n = node as Record<string, unknown>;
+  if (n['Fn::If']) return worstCaseBoundary((n['Fn::If'] as unknown[])[1]);
+  if (typeof n['Fn::Sub'] === 'string') {
+    return (n['Fn::Sub'] as string).replace(/\$\{([^}]+)\}/g, (_m, k: string) => {
+      const v = BOUNDARY_WORST_CASE[k];
+      if (v === undefined) throw new Error(`connector boundary: no worst-case length for \${${k}}`);
+      return v;
+    });
+  }
+  if (n.Ref) throw new Error(`connector boundary: no worst-case length for Ref ${String(n.Ref)}`);
+  return Object.fromEntries(Object.entries(n).map(([k, v]) => [k, worstCaseBoundary(v)]));
+}
+
+/**
+ * The size IAM counts for the connector boundary rendered for `prefixes`, at
+ * the longest value of every substitution ({@link MANAGED_POLICY_MAX_CHARS} is
+ * the quota).
+ */
+export function connectorBoundarySize(prefixes: string[]): number {
+  return JSON.stringify({ Version: '2012-10-17', Statement: worstCaseBoundary(connectorBoundaryStatements(prefixes)) }).length;
+}
+
+/**
+ * How many allowed prefixes a self-upgrade connector's boundary always fits:
+ * that many of the longest prefixes PIPELINE_PREFIX_PATTERN admits (100
+ * characters) stay within {@link MANAGED_POLICY_MAX_CHARS} at the longest
+ * substituted values, one more does not (asserted by the template's tests).
+ * Shorter prefixes fit more (about 16 of 20 characters, 19 of 10):
+ * {@link connectorBoundaryFits} is the real check.
+ */
+export const SELF_UPGRADE_MAX_PREFIXES = 6;
+
+/** Whether a self-upgrade connector's boundary rendered for `prefixes` fits IAM's managed-policy quota. */
+export function connectorBoundaryFits(prefixes: string[]): boolean {
+  return connectorBoundarySize(prefixes) <= MANAGED_POLICY_MAX_CHARS;
+}
+
+/** Why `prefixes` cannot be a self-upgrade connector's allowlist (the boundary would not fit), or null when they can. */
+export function connectorBoundaryOverflow(prefixes: string[]): string | null {
+  if (connectorBoundaryFits(prefixes)) return null;
+  return `${prefixes.length} allowed prefixes do not fit the connector boundary (an IAM managed policy, at most `
+    + `${MANAGED_POLICY_MAX_CHARS.toLocaleString('en-US')} characters: ${connectorBoundarySize(prefixes).toLocaleString('en-US')} at the longest account values). `
+    + `Allow at most ${SELF_UPGRADE_MAX_PREFIXES} prefixes (more fit when they are shorter than the 100-character maximum), `
+    + 'or set the connector up without --self-upgrade';
+}
+
+/**
+ * The lock setup-account adds to the stack policy after deploying a
+ * self-upgrade connector: no update of any kind to {@link SELF_UPGRADE_PROTECTED}.
+ * The upgrade job refuses to run (UPGRADE_STACK_POLICY_MISSING) when the live
+ * policy lacks this exact statement.
+ */
+export function selfUpgradeLockStatement(): { Effect: 'Deny'; Principal: '*'; Action: 'Update:*'; Resource: string[] } {
+  return { Effect: 'Deny', Principal: '*', Action: 'Update:*', Resource: SELF_UPGRADE_PROTECTED.map((id) => `LogicalResourceId/${id}`) };
+}
+
 /** The deploy role's per-region statements, filled with one resource per allowlisted region. */
 function deployRoleResources(regions: string[]): Record<string, Array<{ 'Fn::Sub': string }>> {
   const arn = (service: string, region: string, rest: string) => ({ 'Fn::Sub': `arn:\${AWS::Partition}:${service}:${region}:\${AWS::AccountId}:${rest}` });
@@ -133,6 +377,11 @@ export interface AccountTemplateOptions {
   waf?: boolean;
   /** With apiGateway + waf: requests per 5 minutes per source IP (omitted = {@link DEFAULT_WAF_RATE_LIMIT}, always passed explicitly). */
   wafRateLimit?: number;
+  /**
+   * EnableSelfUpgrade (true, or the stack parameters' {@link SelfUpgradeParams}):
+   * the connector boundary is created, so it must fit IAM's quota ({@link connectorBoundaryOverflow}).
+   */
+  selfUpgrade?: boolean | SelfUpgradeParams;
 }
 
 /**
@@ -169,6 +418,20 @@ export interface AccountStackParamsInput extends AccountTemplateOptions {
   permissionsBoundaryArn?: string;
   /** `--deploy`: the deploy parameters (omitted = EnableDeploy=false, always passed explicitly). */
   deploy?: RunnerDeployParams;
+  /** `--self-upgrade`: the self-upgrade parameters (omitted = EnableSelfUpgrade=false, always passed explicitly). */
+  selfUpgrade?: SelfUpgradeParams;
+}
+
+/** The self-upgrade half of the runner stack's parameters. */
+export interface SelfUpgradeParams {
+  /** The home region's CDK bootstrap bucket: the pinned job script and the rendered templates live there. */
+  templateBucket: string;
+  /** {@link upgradeJobKey} of the uploaded job script. */
+  jobKey: string;
+  /** Its sha256 (hex): the buildspec runs it only when it still matches. */
+  jobSha256: string;
+  /** The youngest release an upgrade installs, in hours (default {@link SELF_UPGRADE_MIN_RELEASE_AGE_HOURS}.default). */
+  minReleaseAgeHours?: number;
 }
 
 /** The deploy half of the runner stack's parameters. */
@@ -279,14 +542,23 @@ export function buildForwarderTemplate(prefixes: string[], base: Record<string, 
  * queues may never be REPLACED (a new endpoint would orphan the registered
  * URL; a new queue would drop its waiting events), and the parts this run
  * keeps enabled may not be DELETED. Turning a part off may delete its own.
+ * `locked` (set after a self-upgrade connector is deployed and its code
+ * uploaded) adds {@link selfUpgradeLockStatement}: the upgrade job may change
+ * anything but the self-upgrade machinery; a human's next setup-account run sets
+ * the unlocked policy first.
  */
-export function accountStackPolicy(a: { runner: boolean; reporting: boolean; apiGateway: boolean; deploy: boolean }): { Statement: Array<Record<string, unknown>> } {
+export function accountStackPolicy(
+  a: { runner: boolean; reporting: boolean; apiGateway: boolean; deploy: boolean; selfUpgrade?: boolean },
+  opts: { locked?: boolean } = {},
+): { Statement: Array<Record<string, unknown>> } {
   const id = (r: string) => `LogicalResourceId/${r}`;
   const endpoint = a.apiGateway ? ['RunnerApi'] : ['FunctionUrl'];
+  const selfUpgrade = a.runner && !!a.selfUpgrade;
   const guarded = [
     ...(a.runner ? endpoint : []),
     ...(a.runner && a.deploy ? ['DeployGrantKey'] : []),
     ...(a.reporting ? ['EventQueue', 'EventDeadLetterQueue'] : []),
+    ...(selfUpgrade ? SELF_UPGRADE_PROTECTED : []),
   ];
   const neverReplaced = ['FunctionUrl', 'RunnerApi', 'DeployGrantKey', 'EventQueue', 'EventDeadLetterQueue'];
   return {
@@ -294,6 +566,7 @@ export function accountStackPolicy(a: { runner: boolean; reporting: boolean; api
       { Effect: 'Allow', Principal: '*', Action: 'Update:*', Resource: '*' },
       { Effect: 'Deny', Principal: '*', Action: 'Update:Replace', Resource: neverReplaced.map(id) },
       ...(guarded.length > 0 ? [{ Effect: 'Deny', Principal: '*', Action: 'Update:Delete', Resource: guarded.map(id) }] : []),
+      ...(selfUpgrade && opts.locked ? [selfUpgradeLockStatement()] : []),
     ],
   };
 }
@@ -368,6 +641,12 @@ export function buildAccountTemplate(opts: AccountTemplateOptions, base: Record<
     if (!st) throw new Error(`account-stack.json's EventsRole has no ${sid} statement`);
     st.Resource = resources;
   }
+  // The connector boundary: the same allowlist, so an upgrade can never widen a connector role past it.
+  const boundary = tpl.Resources.ConnectorBoundaryPolicy;
+  if (!boundary) throw new Error('account-stack.json has no ConnectorBoundaryPolicy');
+  const overflow = opts.selfUpgrade ? connectorBoundaryOverflow(opts.prefixes) : null;
+  if (overflow) throw new Error(`Self-upgrade: ${overflow}.`);
+  boundary.Properties.PolicyDocument.Statement = connectorBoundaryStatements(opts.prefixes);
   if (opts.apiGateway) keyApiDeployment(tpl, opts.allowIps ?? []);
   tpl.Resources.EventRule.Properties.EventPattern = reportingEventPattern(opts.prefixes);
   return tpl;
@@ -427,5 +706,12 @@ export function accountStackParameters(p: AccountStackParamsInput): string[] {
     params.DeployTimeoutMinutes = String(p.deploy.timeoutMinutes ?? DEPLOY_BUILD_TIMEOUT_MINUTES.default);
     params.DeployConcurrency = String(p.deploy.concurrency ?? DEPLOY_CONCURRENCY.default);
   }
+  // Always explicit too: a re-run without --self-upgrade removes the machinery and clears the job pin.
+  const su = runner ? p.selfUpgrade : undefined;
+  params.EnableSelfUpgrade = su ? 'true' : 'false';
+  params.TemplateBucket = su?.templateBucket ?? '';
+  params.UpgradeJobKey = su?.jobKey ?? '';
+  params.UpgradeJobSha256 = su?.jobSha256 ?? '';
+  params.SelfUpgradeMinReleaseAgeHours = String(su?.minReleaseAgeHours ?? SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.default);
   return Object.entries(params).map(([k, v]) => `${k}=${v}`);
 }

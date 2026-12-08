@@ -31,6 +31,7 @@ import {
   pluginVulnMaxFindings, SYSTEM_ORG_ID, TOOLCHAIN_RELEASE_VERSION_PATTERN, toolchainFromMetadata, toOrgIdString,
   type GetParentOrgId, type ManagedToolchainPlugin, type PluginScanSummary, type PluginToolchain, type ToolchainResolvedVia,
 } from '@pipeline-builder/api-core';
+import { isStableSemver } from '@pipeline-builder/api-core/pipeline-runners';
 import { and, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { pipelineDataConfig } from '../config.js';
 import type { CrudTx } from './crud-service.js';
@@ -566,6 +567,75 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
  */
 export function listEligibleReleases(orgId: string): Promise<{ platformDefault: string | null; releases: EligibleToolchainRelease[] }> {
   return listEligibleReleasesWith(defaultDeps, orgId);
+}
+
+// -----------------------------------------------------------------------------
+// The account connectors' upgrade target
+// -----------------------------------------------------------------------------
+
+/**
+ * The pipeline-manager version an account connector upgrades to, and when the
+ * release naming it was published (`toolchain_release.created_at` — the
+ * platform's one-click upgrade waits RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS past it).
+ */
+export interface RunnerTargetVersion {
+  version: string;
+  releasedAt: Date | null;
+}
+
+/** The release's bootstrap `pipelineManager`, when it is a STABLE version, with the release's publish time. */
+async function targetOfRelease(db: ToolchainDb, releaseVersion: string, bootstrap: Plugin | null): Promise<RunnerTargetVersion | null> {
+  const version = bootstrapToolchainOf(bootstrap)?.pipelineManager;
+  if (!isStableSemver(version)) return null;
+  const rows = await db.select({ createdAt: schema.toolchainRelease.createdAt }).from(schema.toolchainRelease)
+    .where(eq(schema.toolchainRelease.releaseVersion, releaseVersion)).limit(1) as Array<{ createdAt: Date | null }>;
+  return { version, releasedAt: rows[0]?.createdAt ?? null };
+}
+
+/** Resolver refusals that mean "no usable release" (not a failure to find out). */
+const NO_TARGET_CODES: ReadonlySet<string> = new Set([ErrorCode.TOOLCHAIN_NO_DEFAULT, ErrorCode.TOOLCHAIN_PAIR_MISMATCH]);
+
+/** {@link runnerTargetVersion} with injected reads and hierarchy (tests). */
+export async function runnerTargetVersionWith(deps: ManagedToolchainDeps, orgId: string): Promise<RunnerTargetVersion | null> {
+  let resolution: ManagedToolchainResolution;
+  try {
+    resolution = await resolveManagedToolchainWith(deps, { orgId });
+  } catch (err) {
+    if (err instanceof ManagedToolchainError && NO_TARGET_CODES.has(err.code)) return null;
+    throw err;
+  }
+  return deps.read((db) => targetOfRelease(db, resolution.releaseVersion, resolution.bootstrap));
+}
+
+/**
+ * What `orgId`'s OWN account connectors upgrade to: the `pipelineManager` of
+ * the org's EFFECTIVE managed-toolchain release (the same precedence as
+ * {@link resolveManagedToolchain}), only when it is stable `x.y.z`. Null when
+ * nothing resolves (no platform default, a broken release) or the release
+ * names no stable version. A hierarchy or database failure throws — never
+ * another org's target.
+ */
+export function runnerTargetVersion(orgId: string): Promise<RunnerTargetVersion | null> {
+  return runnerTargetVersionWith(defaultDeps, orgId);
+}
+
+/** {@link platformRunnerTargetVersion} with injected reads (tests). */
+export async function platformRunnerTargetVersionWith(deps: ManagedToolchainDeps): Promise<RunnerTargetVersion | null> {
+  return deps.read(async (db) => {
+    const platform = await currentPlatformDefault(db);
+    if (!platform) return null;
+    const halves = await loadReleaseHalves(db, platform);
+    return targetOfRelease(db, platform, halves.bootstrap);
+  });
+}
+
+/**
+ * The PLATFORM default release's stable `pipelineManager` (ignoring every
+ * org's own toolchain settings), with its publish time; null when there is no
+ * platform default or it names no stable version.
+ */
+export function platformRunnerTargetVersion(): Promise<RunnerTargetVersion | null> {
+  return platformRunnerTargetVersionWith(defaultDeps);
 }
 
 // -----------------------------------------------------------------------------

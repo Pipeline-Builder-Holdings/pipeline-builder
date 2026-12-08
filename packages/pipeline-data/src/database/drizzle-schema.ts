@@ -73,7 +73,7 @@ import { pipelineRemediationUpgrade, pluginRemediation, pluginRemediationSetting
 import { plugin, pluginKeptSetupImage, pluginRetentionSetting, pluginVulnRescanRun } from './schema/plugin.js';
 import { doraDeployment, executionDailyRollup, pipelinePluginResolution, pipelineSecurityReport, pipelineStepLookup, pluginVulnExposure } from './schema/reporting-analytics.js';
 import { reportDefinition, reportRun, reportShareLink, reportRecipient } from './schema/reporting-stakeholder.js';
-import { pipelineRunRequest, pipelineRunner, pipelineRunnerDefault, pipelineRunnerDeploy, pipelineRunnerKeySettings, pipelineRunnerPlatformSettings, pipelineRunnerSigningKey } from './schema/runner.js';
+import { pipelineRunRequest, pipelineRunner, pipelineRunnerDefault, pipelineRunnerDeploy, pipelineRunnerKeySettings, pipelineRunnerPlatformSettings, pipelineRunnerSigningKey, pipelineRunnerUpgrade } from './schema/runner.js';
 import { supportCase, supportCaseCounter, supportContact, supportCaseNote, supportCannedResponse } from './schema/support.js';
 import {
   toolchainRelease,
@@ -106,6 +106,8 @@ export const schema = {
   pipelineRunRequest,
   // The deploy half of a deploy / undeploy run request (job grant, session, build)
   pipelineRunnerDeploy,
+  // A connector's self-upgrades (one in flight per runner; history kept)
+  pipelineRunnerUpgrade,
   // Per-org run-request signing keys, each org's key mode, and the platform pause toggle
   pipelineRunnerSigningKey,
   pipelineRunnerKeySettings,

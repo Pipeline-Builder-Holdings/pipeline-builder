@@ -1,4 +1,4 @@
-import { useState, useMemo, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useState, useMemo, type KeyboardEvent, type ReactNode } from 'react';
 import { AlertCircle, ArrowUp, ArrowDown, ArrowUpDown, Columns3 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { LoadingSpinner } from './Loading';
@@ -73,6 +73,14 @@ export interface DataTableProps<T> {
    * expected to overflow (e.g. help content tables).
    */
   scrollRegionLabel?: string;
+  /**
+   * A full-width detail row under a row (an upgrade's stage steps, a command
+   * to copy): rendered whenever this returns content, nothing for null. The
+   * caller owns open/closed state (and the toggle's `aria-expanded`). Its
+   * cell wraps text and stays at the left edge while the table scrolls
+   * sideways, so it reads on a phone.
+   */
+  renderExpanded?: (item: T, index: number) => ReactNode;
 }
 
 interface SortState {
@@ -125,6 +133,7 @@ export function DataTable<T>({
   loadFailed = false,
   onRetry,
   scrollRegionLabel,
+  renderExpanded,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<SortState>({
     columnId: defaultSortColumn ?? null,
@@ -367,19 +376,28 @@ export function DataTable<T>({
               // when it mounts, staggered by its position.
               const rowClass = `data-table-row${onRowClick ? ' cursor-pointer' : ''}${animated ? ' reveal' : ''}`;
 
+              const expanded = renderExpanded?.(item, i);
               return (
-                <tr
-                  key={key}
-                  {...rowClickProps}
-                  className={rowClass}
-                  style={animated ? revealStyle({ duration: 0.2, delay }) : undefined}
-                >
-                  {visibleColumns.map((col) => (
-                    <td key={col.id} className={col.cellClassName}>
-                      {col.render(item, i)}
-                    </td>
-                  ))}
-                </tr>
+                <Fragment key={key}>
+                  <tr
+                    {...rowClickProps}
+                    className={rowClass}
+                    style={animated ? revealStyle({ duration: 0.2, delay }) : undefined}
+                  >
+                    {visibleColumns.map((col) => (
+                      <td key={col.id} className={col.cellClassName}>
+                        {col.render(item, i)}
+                      </td>
+                    ))}
+                  </tr>
+                  {expanded != null && expanded !== false && (
+                    <tr className="data-table-expanded">
+                      <td colSpan={visibleColumns.length} className="!whitespace-normal bg-surface-muted/40">
+                        <div className="sticky left-0 max-w-[calc(100vw-3rem)] sm:max-w-none">{expanded}</div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               );
             })}
           </tbody>

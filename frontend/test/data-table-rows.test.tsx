@@ -8,6 +8,8 @@
  *    pressed on a control inside it (a checkbox, a row action) belongs to that
  *    control: the row used to swallow it (preventDefault) and open the row.
  *  - Client-side sort cycles asc → desc and keeps nulls last.
+ *  - `renderExpanded` puts a full-width detail row under the rows it returns
+ *    content for (and none under the others).
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
@@ -55,5 +57,18 @@ describe('DataTable', () => {
     fireEvent.click(screen.getByRole('button', { name: /Size/ }));
     expect(screen.getByRole('columnheader', { name: /Size/ })).toHaveAttribute('aria-sort', 'descending');
     expect(names()[0]).toBe('alpha');
+  });
+
+  it('renders a full-width detail row under each row renderExpanded returns content for', () => {
+    render(<DataTable data={rows} columns={columns} isLoading={false} emptyState={empty} getRowKey={(r) => r.id} animated={false}
+      renderExpanded={(r) => (r.id === 'b' ? <p>details of bravo</p> : null)} />);
+    const all = screen.getAllByRole('row');
+    // Header, alpha, bravo, bravo's details, charlie.
+    expect(all).toHaveLength(5);
+    const detail = all[3]!;
+    expect(detail).toHaveTextContent('details of bravo');
+    expect(within(detail).getByRole('cell')).toHaveAttribute('colspan', String(columns.length));
+    expect(all[2]).toHaveTextContent('bravo');
+    expect(all[4]).toHaveTextContent('charlie');
   });
 });

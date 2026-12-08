@@ -199,6 +199,7 @@ export const DEPLOY_TARGET_REASON_COPY: Readonly<Record<DeployTargetReason, stri
   source_connection: "It's in another AWS account or region than the pipeline's source connection",
   team_deploys_not_shared: 'Its owner has not let teams deploy through it',
   region: 'None of its allowed regions can be used for this pipeline',
+  runner_upgrading: 'It is being upgraded right now — deploy again once the upgrade finishes',
 };
 
 /** The pipeline page's Runs tab: where a deployed pipeline's runs show. */
@@ -354,6 +355,7 @@ export const STACK_RETAINED_REASON_COPY: Readonly<Record<StackRetainedReason | '
   toolchain_too_old: 'Its toolchain is too old for the runner\'s undeploy job',
   no_stack: 'The platform has no stack name and region recorded for it',
   undeploy_not_queued: 'Its runner was due to delete it, but that removal could not be queued when the pipeline was purged',
+  runner_upgrading: 'Its runner is being upgraded right now and cannot take the removal until that finishes',
 };
 
 const REMOVE_IT = 'remove it with cdk destroy or in the CloudFormation console';
@@ -417,6 +419,9 @@ export function purgeResultCopy(result: {
 export function purgeRefusedCopy(details: Record<string, unknown> | undefined): string | null {
   if (!details || !('stackRetainedReason' in details || 'stackName' in details)) return null;
   const name = stackName({ stackName: typeof details.stackName === 'string' ? details.stackName : null, region: typeof details.region === 'string' ? details.region : null });
+  if (details.stackRetainedReason === 'runner_upgrading') {
+    return `Not purged: ${name} is still deployed. ${STACK_RETAINED_REASON_COPY.runner_upgrading}: purge again once it finishes and the runner deletes the stack, or ${REMOVE_IT}, deregister it on the Deployments page, then purge again.`;
+  }
   const why = reasonText(typeof details.stackRetainedReason === 'string' ? details.stackRetainedReason : null) ?? 'No runner can remove it';
   return `Not purged: ${name} is still deployed. ${why}, so ${REMOVE_IT}, deregister it on the Deployments page, then purge again.`;
 }

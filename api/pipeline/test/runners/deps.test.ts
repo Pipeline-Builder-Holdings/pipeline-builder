@@ -12,7 +12,7 @@ const mockNames = jest.fn<AnyFn>();
 const mockDescendants = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ fetchParentOrgId: mockParent, fetchOrgNames: mockNames, fetchOrgDescendants: mockDescendants }));
 
-const { createHierarchyClient, createKeyDeps, createPipelineLock, createRateLimiter, resyncKeyCaches, runnerDeps, setDispatchQueue, setRunnerDepsForTesting } = await import('../../src/runners/deps.js');
+const { createHierarchyClient, createKeyDeps, createPipelineLock, createRateLimiter, createRunnerActivity, createRunnerTargetCache, resyncKeyCaches, runnerDeps, setDispatchQueue, setRunnerDepsForTesting } = await import('../../src/runners/deps.js');
 const { keyedDeps } = await import('../helpers/key-fakes.js');
 const { setKeyInvalidationBusForTesting } = await import('../../src/runners/key-invalidation.js');
 
@@ -195,5 +195,59 @@ describe('runnersAvailable: encryption, tables, pause', () => {
     e.keyStore.getPause = async () => { throw new Error('db down'); };
     e.clock.t += 61_000;
     expect(await e.deliveriesPaused()).toBe(false);
+  });
+});
+
+describe('createRunnerTargetCache (the upgrade target per org)', () => {
+  it('caches each org\'s answer (null too) for the TTL, by lowercased org id; a failure is null and not cached', async () => {
+    let t = 0;
+    const load = jest.fn(async (orgId: string) => {
+      if (orgId === 'bad') throw new Error('db down');
+      return orgId === 'none' ? null : { version: '1.2.3', releasedAt: null };
+    });
+    const target = createRunnerTargetCache(load, () => t, 1000);
+    expect(await target('ORG')).toEqual({ version: '1.2.3', releasedAt: null });
+    expect(await target('org')).toEqual({ version: '1.2.3', releasedAt: null });
+    expect(await target('none')).toBeNull();
+    expect(await target('none')).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+    t = 1000;
+    await target('org');
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(await target('bad')).toBeNull();
+    expect(await target('bad')).toBeNull();
+    expect(load.mock.calls.filter((c) => c[0] === 'bad')).toHaveLength(2);
+  });
+});
+
+describe('createRunnerActivity (work in flight on a runner: the upgrade busy guard)', () => {
+  function zsetRedis(fail = false) {
+    const sets = new Map<string, Map<string, number>>();
+    const z = (k: string) => { let m = sets.get(k); if (!m) sets.set(k, (m = new Map())); return m; };
+    const guard = () => { if (fail) throw new Error('redis down'); };
+    return {
+      sets,
+      zadd: jest.fn(async (k: string, score: number, member: string) => { guard(); z(k).set(member, Number(score)); return 1; }),
+      zrem: jest.fn(async (k: string, member: string) => { guard(); return z(k).delete(member) ? 1 : 0; }),
+      zremrangebyscore: jest.fn(async (k: string, _min: string, max: number) => { guard(); for (const [m, s] of z(k)) if (s <= max) z(k).delete(m); return 0; }),
+      zcard: jest.fn(async (k: string) => { guard(); return z(k).size; }),
+      pexpire: jest.fn(async () => { guard(); return 1; }),
+    };
+  }
+
+  it.each([['Redis', () => zsetRedis()], ['in-process', () => null], ['Redis down (in-process fallback)', () => zsetRedis(true)]])('%s: busy while any begun work is unexpired and not ended', async (_n, mk) => {
+    let t = 0;
+    const activity = createRunnerActivity(mk(), () => t);
+    expect(await activity.busy('r1')).toBe(false);
+    const a = await activity.begin('r1', 1000);
+    const b = await activity.begin('r1', 5000);
+    expect(await activity.busy('r1')).toBe(true);
+    expect(await activity.busy('r2')).toBe(false);
+    await activity.end('r1', a);
+    expect(await activity.busy('r1')).toBe(true);
+    t = 5000;
+    // b expired (a replica that died mid-inspection never blocks an upgrade forever).
+    expect(await activity.busy('r1')).toBe(false);
+    await activity.end('r1', b);
   });
 });

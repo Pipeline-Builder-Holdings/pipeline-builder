@@ -652,6 +652,35 @@ CREATE TABLE IF NOT EXISTS pipeline_runner_deploys (
         REFERENCES pipeline_run_requests(id, org_id) ON DELETE CASCADE
 );
 
+-- One self-upgrade of an account connector (`upgrade:1` stacks): the platform
+-- asked its runner to start the stack's upgrade CodeBuild job for
+-- target_version. `id` is the upgrade id: the `upgrade` request's jti, the
+-- build's idempotency token and its PB_REQUEST_ID. `requested` = the runner has
+-- not answered `upgrading` yet (re-delivered by the sweep); `running` = its
+-- build runs (polled with a signed upgrade_status at next_poll_at);
+-- `succeeded` / `failed` are final (finished_at set). `build_id` is
+-- `<project>:<uuid>` (no account id). Past deadline_at an unfinished upgrade
+-- fails UPGRADE_TIMED_OUT. At most ONE upgrade per runner is in flight (index
+-- below); finished ones are kept as history.
+CREATE TABLE IF NOT EXISTS pipeline_runner_upgrades (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    runner_id UUID NOT NULL REFERENCES pipeline_runners(id) ON DELETE CASCADE,
+    org_id VARCHAR(255) NOT NULL,
+    status VARCHAR(16) NOT NULL
+           CONSTRAINT pipeline_runner_upgrades_status_check
+           CHECK (status IN ('requested', 'running', 'succeeded', 'failed')),
+    from_version VARCHAR(32),
+    target_version VARCHAR(32) NOT NULL,
+    build_id VARCHAR(255),
+    stage VARCHAR(16),
+    error_code VARCHAR(64),
+    requested_by VARCHAR(255) NOT NULL,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    next_poll_at TIMESTAMPTZ,
+    deadline_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ
+);
+
 -- ============================================================================
 -- PIPELINE RUNNER SIGNING KEYS (one Ed25519 key set per owning org)
 -- ============================================================================
@@ -1187,6 +1216,16 @@ CREATE INDEX IF NOT EXISTS pipeline_runner_deploys_pipeline_idx
     ON pipeline_runner_deploys(org_id, pipeline_id);
 CREATE INDEX IF NOT EXISTS pipeline_runner_deploys_poll_idx
     ON pipeline_runner_deploys(next_poll_at) WHERE next_poll_at IS NOT NULL;
+
+-- Connector self-upgrades: the runner's history (newest first), at most ONE
+-- upgrade in flight per runner (a concurrent second request loses with 23505
+-- and is answered with the winner, reused), and the sweep's poll schedule.
+CREATE INDEX IF NOT EXISTS pipeline_runner_upgrades_runner_idx
+    ON pipeline_runner_upgrades(runner_id, requested_at);
+CREATE UNIQUE INDEX IF NOT EXISTS pipeline_runner_upgrades_one_in_flight_uq
+    ON pipeline_runner_upgrades(runner_id) WHERE status IN ('requested', 'running');
+CREATE INDEX IF NOT EXISTS pipeline_runner_upgrades_poll_idx
+    ON pipeline_runner_upgrades(next_poll_at) WHERE status = 'running';
 
 -- Runner signing keys: a kid names one key on the whole deployment; at most
 -- one next, one active and one retiring key per org (a concurrent second
@@ -4061,7 +4100,7 @@ DO $$
 DECLARE
     t TEXT;
 BEGIN
-    FOR t IN SELECT unnest(ARRAY['pipeline_runners', 'pipeline_run_requests', 'pipeline_runner_deploys', 'pipeline_runner_signing_keys', 'pipeline_runner_key_settings', 'pipeline_runner_defaults'])
+    FOR t IN SELECT unnest(ARRAY['pipeline_runners', 'pipeline_run_requests', 'pipeline_runner_deploys', 'pipeline_runner_upgrades', 'pipeline_runner_signing_keys', 'pipeline_runner_key_settings', 'pipeline_runner_defaults'])
     LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         PERFORM pb_reset_policies(t);
@@ -4437,6 +4476,7 @@ ALTER TABLE pipeline_registry FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_runners FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_run_requests FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_runner_deploys FORCE ROW LEVEL SECURITY;
+ALTER TABLE pipeline_runner_upgrades FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_runner_signing_keys FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_runner_key_settings FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_runner_defaults FORCE ROW LEVEL SECURITY;
@@ -4564,10 +4604,10 @@ DROP FUNCTION pb_reset_policies(TEXT);
 
 \echo ''
 \echo '=== RLS POLICIES INSTALLED ==='
-\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (66/66):'
+\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (67/67):'
 \echo ' - dashboards, dashboard_panels, org_alert_destinations, org_alert_rules, alert_destination_status'
 \echo ' - messages (+ recipient read-state update), message_attachments, pipeline_registry'
-\echo ' - pipeline_runners, pipeline_run_requests, pipeline_runner_deploys, pipeline_runner_signing_keys, pipeline_runner_key_settings, pipeline_runner_defaults (own org only, no system-org read)'
+\echo ' - pipeline_runners, pipeline_run_requests, pipeline_runner_deploys, pipeline_runner_upgrades, pipeline_runner_signing_keys, pipeline_runner_key_settings, pipeline_runner_defaults (own org only, no system-org read)'
 \echo ' - pipeline_runner_platform_settings (system org only)'
 \echo ' - pipeline_templates, pipelines, plugins, dashboards (system org: PUBLIC rows only), all compliance_* tables incl. compliance_entitlement_watermark'
 \echo ' - org-private config, tokens and operational data (alert destinations/rules, notification prefs + logs, reports,'

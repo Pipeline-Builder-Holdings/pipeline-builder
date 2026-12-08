@@ -15,6 +15,7 @@ Changes that move a number you already watch, or change how you create and deplo
 
 ## Highlights
 
+- **Upgrade account connectors from the dashboard (December 2026)**: a new **Account connectors** page shows each connector's version against your organization's toolchain release, and a connector set up with `--self-upgrade` upgrades itself in its own AWS account after an admin clicks **Upgrade**. Operators get a **Runner fleet** view.
 - **Create and deploy from the dashboard (December 2026)**: a pipeline generated from a Git URL or a prompt picks its source connection from the deploy account, is checked before it is created, and deploys through a pipeline runner without the CLI.
 - **Reporting accuracy (November 2026)**: several dashboard numbers are now counted more strictly, so some will move. Published stakeholder reports do not change.
 - **New on Pipelines → Failures**: your own error patterns by category, flaky stages, and failures grouped per pipeline.
@@ -34,6 +35,28 @@ Check these before you roll the release out, and watch the last one straight aft
    - AI draft outcomes (accepted or discarded) and AI call counts;
    - runner `accepted_at`, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.
 3. **After deploying, watch for the first successful storage snapshot.** The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap **cannot push images** (the gate fails closed). Confirm that `registry_storage_snapshot_last_success_timestamp_seconds` appears and advances, and that `RegistryStorageSnapshotStale` does not fire. See [Deploy Operations](deploy-operations.md) for the snapshot's signals.
+
+## December 2026: upgrade account connectors from the dashboard
+
+Upgrading an account connector used to mean finding someone with AWS credentials for its account and re-running `setup-account` with a newer CLI, and nothing told you a connector was behind. Now the dashboard shows which connectors are behind, and a connector you opt in upgrades itself.
+
+### What changed
+
+- **Account connectors page.** **Account connectors** (`org_settings:write`) lists your organization's connectors with their version, the version they should run and their health. "Latest" is the `pipeline-manager` version of your organization's effective managed toolchain release, so it moves when your toolchain release does. A connector shared by a parent org is shown read-only.
+- **Opt-in self-upgrade.** `pipeline-manager infra setup-account --self-upgrade` adds an upgrade CodeBuild project to the connector's stack. An admin's **Upgrade** click (step-up) asks the connector to upgrade to a version number; the job in your account installs it only from registry.npmjs.org, only when its checksum, npm registry signature and build provenance (this repository's release workflow) verify, and only once the release is at least 24 hours old (`--self-upgrade-min-release-age`). It renders the new stack template in a sandbox without credentials, refuses any change to the upgrade machinery or the connector's IAM shape, and then updates the stack and the function code. See [Self-upgrade](aws-deployment.md#self-upgrade-opt-in).
+- **Dry run.** `pipeline-manager infra upgrade-check --account <id or name>` runs every check of an upgrade with your own AWS credentials and prints the CloudFormation change summary, changing nothing.
+- **Upgrading by hand is guided.** A connector without self-upgrade, or an upgrade that needs a person, shows the exact `setup-account` command to run, with the connector's settings filled in.
+- **Runner fleet (operators).** **Runner fleet** (system org, `orgs:read`) lists every organization's connectors against that organization's own target, with filters for outdated, upgrading, failed upgrades and unreachable connectors. It never shows a Function URL or an AWS account id.
+- **Connectors report their built-in version.** The connector's functions report the version compiled into their code; the stack no longer sets `RUNNER_VERSION`.
+
+### What you will see
+
+- **Account connectors** in the organization section of the sidebar, and **Update available** on a connector that is behind under Settings → Organization → Pipelines → Pipeline runners.
+- **One-click upgrade available from <time>** for a release younger than 24 hours.
+- A notification when an upgrade finishes, with the failure's title and, when someone must act in AWS, the command to run.
+- While a connector is upgrading, deploys through it answer `409 RUNNER_UPGRADING`; runs and stops keep working.
+- Audit events `pipeline.runner.upgrade.request` and `pipeline.runner.upgrade.complete`.
+- Releases up to 6.5.25 were published without provenance, so the first release a connector can upgrade itself to is the first one published by the updated release workflow.
 
 ## December 2026: create and deploy from the dashboard
 

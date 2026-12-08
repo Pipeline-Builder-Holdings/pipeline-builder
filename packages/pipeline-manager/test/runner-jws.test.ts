@@ -206,6 +206,53 @@ describe('verifyRunRequest: the deploy actions', () => {
   });
 });
 
+describe('verifyRunRequest: the upgrade actions', () => {
+  const UPGRADE_BUILD = 'pipeline-builder-runner-upgrade-runner-1:0f3b8c1e-9d4a-4e6f-8a7b-1c2d3e4f5a6b';
+
+  it('upgrade: returns the validated block, no pipelineId needed', async () => {
+    const { verify } = setup();
+    const c = await verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined, upgrade: { targetVersion: '6.5.25' } })));
+    expect(c).toMatchObject({ action: 'upgrade', upgrade: { targetVersion: '6.5.25' } });
+    expect(c.pipelineId).toBeUndefined();
+  });
+
+  it('upgrade: the target must be a stable x.y.z version', async () => {
+    const { verify } = setup();
+    for (const targetVersion of ['6.5.25-rc.1', 'v6.5.25', '6.5', '06.5.25', '6.5.25+build', ' 6.5.25', 6, '', 'latest']) {
+      await rejects(verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined, upgrade: { targetVersion } }))), /upgrade/);
+    }
+    await rejects(verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined }))), /upgrade claim/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined, upgrade: ['6.5.25'] }))), /upgrade claim/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined, upgrade: '6.5.25' }))), /upgrade claim/);
+  });
+
+  it('upgrade_status: needs requestId (at most 128) and an upgrade-project build id', async () => {
+    const { verify } = setup();
+    await expect(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, upgradeStatus: { requestId: 'up-1', buildId: UPGRADE_BUILD } }))))
+      .resolves.toMatchObject({ action: 'upgrade_status', upgradeStatus: { requestId: 'up-1', buildId: UPGRADE_BUILD } });
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined }))), /upgradeStatus claim/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, upgradeStatus: { buildId: UPGRADE_BUILD } }))), /requestId/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, upgradeStatus: { requestId: 'r'.repeat(129), buildId: UPGRADE_BUILD } }))), /requestId/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, upgradeStatus: { requestId: 'up-1' } }))), /buildId/);
+    // A deploy project's build is not an upgrade build.
+    await rejects(verify(signJws(key, claims({
+      action: 'upgrade_status',
+      pipelineId: undefined,
+      upgradeStatus: { requestId: 'up-1', buildId: 'pipeline-builder-runner-deploy-runner-1:0f3b8c1e-9d4a-4e6f-8a7b-1c2d3e4f5a6b' },
+    }))), /buildId/);
+  });
+
+  it('an upgrade / upgradeStatus block on any other action is refused, and each refuses the other\'s', async () => {
+    const { verify } = setup();
+    await rejects(verify(signJws(key, claims({ action: 'start', upgrade: { targetVersion: '6.5.25' } }))), /unexpected upgrade claim/);
+    await rejects(verify(signJws(key, claims({ action: 'ping', pipelineId: undefined, upgradeStatus: { requestId: 'r', buildId: UPGRADE_BUILD } }))), /unexpected upgradeStatus claim/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade', pipelineId: undefined, upgrade: { targetVersion: '6.5.25' }, upgradeStatus: { requestId: 'r', buildId: UPGRADE_BUILD } }))), /unexpected upgradeStatus claim/);
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, upgrade: { targetVersion: '6.5.25' }, upgradeStatus: { requestId: 'r', buildId: UPGRADE_BUILD } }))), /unexpected upgrade claim/);
+    // The deploy-build fields are not the upgrade's.
+    await rejects(verify(signJws(key, claims({ action: 'upgrade_status', pipelineId: undefined, buildId: UPGRADE_BUILD, upgradeStatus: { requestId: 'r', buildId: UPGRADE_BUILD } }))), /buildId/);
+  });
+});
+
 const ARN = 'arn:aws:codeconnections:eu-west-2:123456789012:connection/0a1b2c3d-1111-2222-3333-444455556666';
 const sourcesBlock = (over: Record<string, unknown> = {}) => ({
   orgId: 'org-1', region: 'eu-west-2', repository: { host: 'github.com', owner: 'AcmeCorp' }, ...over,

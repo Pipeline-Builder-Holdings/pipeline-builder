@@ -46,6 +46,7 @@ import {
   LifeBuoy,
   Sparkles,
   Workflow,
+  Server,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
@@ -400,6 +401,16 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: Settings,
         keywords: 'organization settings configuration org',
       },
+      // The org's account connectors (pipeline runners): versions and upgrades.
+      // `org_settings:write` is what `GET /pipelines/runners` asks for, and the
+      // page's read gate (derived); configuration stays under Org settings.
+      {
+        title: 'Account connectors',
+        href: '/dashboard/runners',
+        icon: Server,
+        requiredPermission: 'org_settings:write',
+        keywords: 'account connectors pipeline runners version upgrade update self-upgrade setup-account aws',
+      },
       // Teams (sub-organizations) are a tab on Members. With no entry of its own,
       // "teams" was unfindable in ⌘K and invisible to an org that has none yet,
       // which is exactly the org that needs to find the create control.
@@ -507,6 +518,18 @@ export const NAV_SECTIONS: NavSection[] = [
         systemOrgOnly: true,
         group: 'Catalog',
         keywords: 'runner signing key rotation jwks pause runs deliveries kill switch over age unreadable',
+      },
+      // Every org's connectors: version against each org's own target, health,
+      // latest upgrade — never a function URL or account id. System org only:
+      // the route is requireSystemOrgPermission('orgs:read').
+      {
+        title: 'Runner fleet',
+        href: '/dashboard/admin/runners',
+        icon: Server,
+        requiredPermission: 'orgs:read',
+        systemOrgOnly: true,
+        group: 'Catalog',
+        keywords: 'runner fleet account connectors versions outdated upgrade failed unreachable',
       },
       // Fleet-wide billing admin. Its sibling pages (campaigns, discounts,
       // promotions, offers) are rows of their own in Commerce, so each lights

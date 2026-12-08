@@ -36,7 +36,8 @@ import type {
 } from '@/lib/api/domains/pipelines';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { connectorSecondary,
+import { ACCOUNT_CONNECTORS_HREF,
+  connectorSecondary,
   ONE_RUNNER_PER_ACCOUNT_COPY,
   PIPELINE_RUNNERS_ANCHOR,
   asCidr,
@@ -207,6 +208,12 @@ function RunnerMeta({ runner }: { runner: PipelineRunner }) {
   return (
     <div className="text-xs text-fg-muted mt-0.5 space-x-1" data-testid={`runner-meta-${runner.id}`}>
       <span>{runner.version ? `Version ${runner.version}` : 'Version unknown'}</span>
+      {runner.updateAvailable && runner.latestVersion && (
+        // The upgrade itself (and its progress) lives on Account connectors, not here.
+        <Link href={ACCOUNT_CONNECTORS_HREF} aria-label={`Update available: ${runner.latestVersion}`} className="inline-flex align-middle">
+          <Badge color="yellow">Update available</Badge>
+        </Link>
+      )}
       <span>·</span>
       <span>{runner.regions.length > 0 ? `Regions ${runner.regions.join(', ')}` : 'No regions reported'}</span>
       <span>·</span>

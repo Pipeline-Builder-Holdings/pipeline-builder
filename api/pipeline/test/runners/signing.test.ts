@@ -116,6 +116,21 @@ describe('createRunRequestSigner', () => {
     expect(c).not.toHaveProperty('pipelineId');
   });
 
+  it('signs the upgrade / upgradeStatus blocks of the self-upgrade actions, and no pipelineId; no other action carries them', () => {
+    const signer = createRunRequestSigner(generateKeyPairSync('ed25519').privateKey, undefined);
+    const up = claimsOf(signer.sign({ runnerId: 'r', requestId: 'u-1', action: 'upgrade', upgrade: { targetVersion: '6.5.25' }, requestedBy: 'user-1' }));
+    expect(up).toMatchObject({ action: 'upgrade', jti: 'u-1', upgrade: { targetVersion: '6.5.25' } });
+    expect(up).not.toHaveProperty('pipelineId');
+    expect(up).not.toHaveProperty('upgradeStatus');
+    const upgradeStatus = { requestId: 'u-1', buildId: 'pipeline-builder-runner-upgrade-r:0b9d8c1e-3a4f-4b5c-8d7e-1f2a3b4c5d6e' };
+    const st = claimsOf(signer.sign({ runnerId: 'r', requestId: 'q', action: 'upgrade_status', upgradeStatus, requestedBy: 'system:runner-upgrade' }));
+    expect(st.upgradeStatus).toEqual(upgradeStatus);
+    expect(st).not.toHaveProperty('upgrade');
+    const ping = claimsOf(signer.sign({ runnerId: 'r', requestId: 'q', action: 'ping', requestedBy: 'u' }));
+    expect(ping).not.toHaveProperty('upgrade');
+    expect(ping).not.toHaveProperty('upgradeStatus');
+  });
+
   it('signs the inspect block of inspect_repository, and no pipelineId', () => {
     const signer = createRunRequestSigner(current, undefined, () => NOW);
     const inspect = { orgId: 'org-1', region: 'eu-west-2', repository: { owner: 'acme', repo: 'api' }, reads: [{ kind: 'repo' as const }] };

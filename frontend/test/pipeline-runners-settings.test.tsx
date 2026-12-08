@@ -72,10 +72,11 @@ const runner = (over: Partial<PipelineRunner> = {}): PipelineRunner => ({
   jwksUrl: jwksOf(over.id ?? 'r1'), pipelineCount: 0,
   capabilities: [], shareDeploysWithTeams: false, pipelinePrefixes: [], enableDeploy: null,
   awsAccountId: null, awsHomeRegion: null, accountMismatchId: null, homeRegionMismatch: null, reporting: null, isDefault: false,
+  latestVersion: null, updateAvailable: false, upgradeAvailableAt: null, upgrade: null, upgradeInstructions: null,
   ...over,
 });
 const dto = (over: Partial<PipelineRunnersDto> = {}): PipelineRunnersDto => ({
-  available: true, unavailableReason: null, platformEgressIps: null, own: [runner()], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false, ...over,
+  available: true, unavailableReason: null, platformEgressIps: null, own: [runner()], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null, ...over,
 });
 const ok = (data: unknown) => ({ success: true, data });
 const ENABLE: EnableDeployLinkDto = {
@@ -143,6 +144,15 @@ describe('PipelineRunnersSettings — what it shows', () => {
     const meta = await screen.findByTestId('runner-meta-r1');
     expect(meta).toHaveTextContent('Last delivery never');
     expect(meta).not.toHaveTextContent(/Last seen/);
+  });
+
+  it('an outdated runner badges "Update available", linking to Account connectors (the upgrade lives there)', async () => {
+    api.getPipelineRunners.mockResolvedValue(ok(dto({ own: [runner({ latestVersion: '1.3.0', updateAvailable: true }), runner({ id: 'r2', label: 'Current', latestVersion: '1.2.0' })] })));
+    render(<PipelineRunnersSettings orgId="org-1" />);
+    const meta = await screen.findByTestId('runner-meta-r1');
+    expect(within(meta).getByRole('link', { name: 'Update available: 1.3.0' })).toHaveAttribute('href', '/dashboard/runners');
+    expect(within(screen.getByTestId('runner-meta-r2')).queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Upgrade/ })).toBeNull();
   });
 
   it('shows the Function URL only when the API returns it', async () => {

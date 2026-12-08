@@ -449,6 +449,8 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | PUT | `/pipelines/runners/default` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | DELETE | `/pipelines/runners/default` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/runners/:id/test` | `any(org_settings:write) + aal2 + step-up(any)` |
+| pipeline | POST | `/pipelines/runners/:id/upgrade` | `any(org_settings:write) + aal2 + step-up(any)` |
+| pipeline | GET | `/pipelines/runners/:id/upgrade` | `any(org_settings:write)` |
 | pipeline | POST | `/pipelines/runners/signing-key` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/runners/signing-key/rotate` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | DELETE | `/pipelines/runners/signing-key/rotate` | `any(org_settings:write) + aal2 + step-up(any)` |
@@ -471,6 +473,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | POST | `/pipelines/admin/orgs/:orgId/runner-signing-key/revoke` | `system-org + any(orgs:manage) + aal2 + step-up(any)` |
 | pipeline | GET | `/pipelines/admin/runner-deliveries` | `system-org + any(orgs:read) + aal2` |
 | pipeline | PUT | `/pipelines/admin/runner-deliveries` | `system-org + any(orgs:manage) + aal2 + step-up(any)` |
+| pipeline | GET | `/pipelines/admin/runners` | `system-org + any(orgs:read) + aal2` |
 | pipeline | GET | `/pipelines/:pipelineId/run-requests/:requestId` | `any(pipelines:read)` |
 | pipeline | GET | `/pipelines/scorecard` | `any(reports:read) + feature(advanced_reporting)` |
 | pipeline | GET | `/pipelines/scorecard/history` | `any(reports:read) + feature(advanced_reporting)` |

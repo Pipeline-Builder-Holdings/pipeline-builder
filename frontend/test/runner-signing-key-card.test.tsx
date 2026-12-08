@@ -76,9 +76,10 @@ const runner = (): PipelineRunner => ({
   jwksUrl: 'https://pb.example.com/api/pipelines/runner/runners/r1/jwks.json', pipelineCount: 0, enableDeploy: null,
   awsAccountId: null, awsHomeRegion: null, accountMismatchId: null, homeRegionMismatch: null, reporting: null,
   capabilities: [], shareDeploysWithTeams: false, pipelinePrefixes: [], isDefault: false,
+  latestVersion: null, updateAvailable: false, upgradeAvailableAt: null, upgrade: null, upgradeInstructions: null,
 });
 const dto = (signingKey: RunnerSigningKeyDto | null, over: Partial<PipelineRunnersDto> = {}): PipelineRunnersDto => ({
-  available: true, unavailableReason: null, platformEgressIps: null, own: [runner()], inherited: [], signingKey, defaultRunnerId: null, defaultExplicit: false, ...over,
+  available: true, unavailableReason: null, platformEgressIps: null, own: [runner()], inherited: [], signingKey, defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null, ...over,
 });
 const ok = (data: unknown) => ({ success: true, data });
 

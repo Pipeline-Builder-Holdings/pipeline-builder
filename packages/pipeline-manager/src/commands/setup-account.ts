@@ -37,7 +37,10 @@
  * uploaded to the home region's CDK bootstrap bucket (--bootstrap creates it).
  * A stack policy, set before every update, refuses replacing the runner's
  * endpoint, the deploy grant key or the reporting queues, and deleting a part
- * that stays enabled. After every update the endpoint is re-registered (PATCH)
+ * that stays enabled. --self-upgrade adds the upgrade CodeBuild project, its
+ * role and log group and the connector permissions boundary, uploads the
+ * pinned upgrade job script first, and LOCKS the policy once the code is
+ * uploaded (no update of that machinery until a person re-runs setup-account). After every update the endpoint is re-registered (PATCH)
  * or test-pinged, so the platform learns the connector's capabilities at once.
  *
  * remove-account: revoke the connector on the platform FIRST (step-up), revoke
@@ -61,7 +64,7 @@ import { DescribeSecretCommand, GetSecretValueCommand, SecretsManagerClient } fr
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import {
   AWS_REGION_PATTERN, cdkBootstrapCommand, DEPLOY_BUILD_TIMEOUT_MINUTES, derivedPipelineIdentity, MIN_CDK_BOOTSTRAP_VERSION, normalizeRunnerLabel, PIPELINE_PREFIX_PATTERN, registryPullCredentialCommand, reportingStackName,
-  RUNNER_ERRORS, runnerJwksPath, runnerLabelError, RUNNER_STACK_PREFIX, runnerStackName,
+  RUNNER_ERRORS, runnerJwksPath, runnerLabelError, RUNNER_STACK_PREFIX, runnerStackName, upgradeProjectName,
   type RunnerErrorCode, type RunnerHealth, type RunnerOutcome, type RunnerSigningKeyDto, type RunnersUnavailableReason, type RunnerStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { Command } from 'commander';
@@ -69,9 +72,10 @@ import { buildBootstrapCommand } from './bootstrap.js';
 import { buildStepUpProvider, chooseStepUp, STORE_TOKEN_SCOPES } from './store-token.js';
 import { APP_VERSION, cliEnv } from '../config/cli.constants.js';
 import {
-  accountStackParameters, accountStackPolicy, buildAccountTemplate, restrictStackPolicy, buildForwarderTemplate, CDK_BOOTSTRAP_ROLE_KINDS, connectorNameSuffix,
+  accountStackParameters, accountStackPolicy, buildAccountTemplate, connectorBoundaryOverflow, restrictStackPolicy, buildForwarderTemplate, CDK_BOOTSTRAP_ROLE_KINDS, connectorNameSuffix,
   DEFAULT_CDK_QUALIFIER, DEFAULT_WAF_RATE_LIMIT, DEPLOY_CONCURRENCY, DEPLOY_TIMEOUT_MAX_MINUTES, forwarderStackName, pipelineActionResources,
-  reportingEventPattern, RUNNER_PIPELINE_ACTIONS, WAF_RATE_LIMIT_MAX, WAF_RATE_LIMIT_MIN,
+  reportingEventPattern, RUNNER_PIPELINE_ACTIONS, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS, SELF_UPGRADE_PROTECTED, UPGRADE_JOB_BUNDLE, upgradeJobKey,
+  WAF_RATE_LIMIT_MAX, WAF_RATE_LIMIT_MIN,
 } from '../utils/account-template.js';
 import { auditLog } from '../utils/audit-log.js';
 import { applyAwsProfile, resolveAwsRegion, resolveDeployRegion } from '../utils/aws-env.js';
@@ -132,6 +136,15 @@ export interface AccountPlanInput {
   deployTimeout?: string | number;
   deployConcurrency?: string | number;
   registryPullHost?: string;
+  /** `--self-upgrade`: platform-triggered upgrades of this connector (needs the runner). */
+  selfUpgrade?: boolean;
+  /** `--self-upgrade-min-release-age <hours>` as typed (needs --self-upgrade). */
+  selfUpgradeMinReleaseAge?: string | number;
+}
+
+/** The self-upgrade half of a plan (`--self-upgrade`). */
+export interface SelfUpgradePlan {
+  minReleaseAgeHours: number;
 }
 
 /** The deploy half of a plan (`--deploy`). */
@@ -183,6 +196,7 @@ export interface AccountPlan {
   /** The CDK bootstrap qualifier of the home region's template bucket (and the deploy regions'). */
   qualifier: string;
   deploy?: RunnerDeployPlan;
+  selfUpgrade?: SelfUpgradePlan;
 }
 
 const IPV4_CIDR_RE = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/(3[0-2]|[12]?\d)$/;
@@ -229,7 +243,7 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
     const stray: Array<[string, unknown]> = [
       ['--api-gateway', apiGateway || undefined], ['--allow-ip', allowIps.length || undefined], ['--waf-rate-limit', input.wafRateLimit],
       ['--generate-key', input.generateKey || undefined], ['--deploy', input.deploy || undefined], ['--name', input.name], ['--account', input.account],
-      ['--default', input.default || undefined],
+      ['--default', input.default || undefined], ['--self-upgrade', input.selfUpgrade || undefined],
     ];
     const s = stray.find(([, v]) => v !== undefined);
     if (s) throw new ValidationError(`${s[0]} needs the runner (it applies to a registered connector; drop --no-runner)`, 'runner');
@@ -256,6 +270,14 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
   const qualifier = input.cdkQualifier ?? DEFAULT_CDK_QUALIFIER;
   if (!QUALIFIER_RE.test(qualifier)) throw new ValidationError(`--cdk-qualifier "${qualifier}" must be 1-10 letters or digits (cdk bootstrap --qualifier)`, 'cdk-qualifier');
   const deploy = planDeploy(input, qualifier);
+  if (input.selfUpgradeMinReleaseAge !== undefined && !input.selfUpgrade) {
+    throw new ValidationError('--self-upgrade-min-release-age applies only with --self-upgrade', 'self-upgrade');
+  }
+  const selfUpgrade: SelfUpgradePlan | undefined = input.selfUpgrade ? {
+    minReleaseAgeHours: wholeNumber(input.selfUpgradeMinReleaseAge, '--self-upgrade-min-release-age',
+      SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.min, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.max, SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.default),
+  } : undefined;
+  if (selfUpgrade && prefixes) assertSelfUpgradePrefixesFit(prefixes);
 
   return {
     ...(name !== undefined ? { name } : {}),
@@ -278,6 +300,7 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
     bootstrap: !!input.bootstrap,
     qualifier,
     ...(deploy ? { deploy } : {}),
+    ...(selfUpgrade ? { selfUpgrade } : {}),
   };
 }
 
@@ -374,9 +397,11 @@ export function describePlan(plan: AccountPlan, bundleSha256?: string): Record<s
       ...(plan.generateKey ? ['generate the organization\'s runner signing key if it has none (step-up)'] : []),
       'register a pending connector with the platform (step-up), or find this organization\'s connector in the account',
     ] : []),
+    ...(plan.selfUpgrade ? [`upload the upgrade job script (${UPGRADE_JOB_BUNDLE}, pinned by its sha256) to the template bucket`] : []),
     `set the stack policy, then deploy stack ${stackName}`,
     ...[plan.runner ? 'the runner' : null, plan.reporting ? 'the events handler' : null, 'the key renewal (when a credential exists)']
       .filter((x): x is string => x !== null).map((x) => `upload ${x}`),
+    ...(plan.selfUpgrade ? [`lock the stack policy: no update of ${SELF_UPGRADE_PROTECTED.join(', ')} until a person re-runs setup-account`] : []),
     ...forwarderRegions(plan).map((r) => `deploy the reporting forwarder ${forwarderStackName('<suffix>')} in ${r}`),
     ...(plan.reporting ? ['delete the forwarders of regions no longer in --regions'] : []),
     ...(plan.runner ? [
@@ -408,7 +433,20 @@ export function describePlan(plan: AccountPlan, bundleSha256?: string): Record<s
     } : {}),
     ...(bundleSha256 ? { bundleSha256 } : {}),
     ...(plan.deploy ? { deploy: describeDeploy(plan, plan.deploy) } : {}),
+    ...(plan.runner ? { selfUpgrade: plan.selfUpgrade ? describeSelfUpgrade(plan.selfUpgrade) : false } : {}),
     steps,
+  };
+}
+
+/** The self-upgrade half of a dry run. */
+function describeSelfUpgrade(su: SelfUpgradePlan): Record<string, unknown> {
+  return {
+    enabled: true,
+    project: upgradeProjectName('<connectorId>'),
+    minReleaseAgeHours: su.minReleaseAgeHours,
+    protected: [...SELF_UPGRADE_PROTECTED],
+    jobScript: `s3://<template bucket>/${upgradeJobKey('<connectorId>', '<sha256>')}`,
+    trigger: 'an org admin\'s Upgrade click (step-up) on the platform: the runner starts the project; it installs only a newer, signed, provenance-attested release',
   };
 }
 
@@ -502,6 +540,10 @@ export interface AccountDeps {
   deleteStack(stackName: string, region: string): Promise<void>;
   /** Upload one bundled Lambda handler and wait until the function is updated. */
   uploadCode(functionName: string, region: string, bundle: LambdaBundle): Promise<void>;
+  /** SHA-256 (hex) of the upgrade job script this CLI installs (dist/lambda/runner-upgrade-job.js). */
+  upgradeJobSha256(): string;
+  /** --self-upgrade: put that script at `key` in the template bucket. */
+  uploadUpgradeJob(a: { bucket: string; key: string; region: string }): Promise<void>;
   /** The org's registered pipeline names (for the default prefix). */
   registeredPipelineNames(): Promise<string[]>;
   /** SHA-256 (hex) of the runner bundle this CLI deploys. */
@@ -618,6 +660,12 @@ async function testRunner(deps: AccountDeps, runnerId: string): Promise<{ ok: bo
   }
 }
 
+/** --self-upgrade creates the connector boundary, an IAM managed policy rendered from the allowlist: it must fit IAM's quota. */
+function assertSelfUpgradePrefixesFit(prefixes: string[]): void {
+  const overflow = connectorBoundaryOverflow(prefixes);
+  if (overflow) throw new ValidationError(`--self-upgrade: ${overflow} (--allowed-prefixes).`, 'allowed-prefixes');
+}
+
 async function resolvePrefixes(plan: AccountPlan, deps: AccountDeps): Promise<string[]> {
   if (plan.prefixes) return plan.prefixes;
   const derived = prefixesFromPipelineNames(await deps.registeredPipelineNames());
@@ -663,6 +711,8 @@ export interface AccountResult {
   default?: true;
   /** Deploys through the runner: off, or on with each allowlisted region's CDK bootstrap. */
   deploy?: { enabled: false } | { enabled: true; bootstrap: Record<string, RegionBootstrap> };
+  /** Platform-triggered self-upgrade: off, or on with its project and the pinned job script. */
+  selfUpgrade?: { enabled: false } | { enabled: true; project: string; jobSha256: string; minReleaseAgeHours: number };
   /** remove-account: what is deliberately kept. */
   retained?: string[];
 }
@@ -822,6 +872,7 @@ const RESTATED_SETTINGS: ReadonlyArray<readonly [parameter: string, flag: string
   ['EnableReporting', '--no-reporting'], ['DoraEnabled', '--dora'], ['PermissionsBoundaryArn', '--permissions-boundary'],
   ['EnableDeploy', '--deploy'], ['CdkQualifier', '--cdk-qualifier'], ['DeployTimeoutMinutes', '--deploy-timeout'],
   ['DeployConcurrency', '--deploy-concurrency'], ['RegistryPullHost', '--registry-pull-host'],
+  ['EnableSelfUpgrade', '--self-upgrade'], ['SelfUpgradeMinReleaseAgeHours', '--self-upgrade-min-release-age'],
 ];
 
 /**
@@ -1016,10 +1067,14 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   // First platform call: runners unavailable stops here, before anything is created in AWS.
   const list = plan.runner ? await listRunners(deps) : undefined;
   const prefixes = await resolvePrefixes(plan, deps);
+  // Derived prefixes too, before anything is asked of AWS.
+  if (plan.runner && plan.selfUpgrade) assertSelfUpgradePrefixesFit(prefixes);
   const existing = list ? await checkAccount(plan, deps, classifyAccountRunners((await accountRunnerStacks(plan, deps)).stacks, list), prefixes) : undefined;
   const reportingSecret = orgSecret(orgId, 'reporting-ingest');
   /** The connector stack's parameters this run deploys. */
-  const stackParameters = (runnerId: string | undefined, renewSecretNames: string[], registryCredentialSecretName: string): string[] => accountStackParameters({
+  const stackParameters = (
+    runnerId: string | undefined, renewSecretNames: string[], registryCredentialSecretName: string, templateBucketName: string,
+  ): string[] => accountStackParameters({
     regions: plan.regions,
     prefixes,
     apiGateway: plan.apiGateway,
@@ -1045,9 +1100,21 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
         concurrency: plan.deploy.concurrency,
       },
     } : {}),
+    ...(plan.selfUpgrade && runnerId ? {
+      selfUpgrade: {
+        templateBucket: templateBucketName,
+        jobKey: upgradeJobKey(runnerId, deps.upgradeJobSha256()),
+        jobSha256: deps.upgradeJobSha256(),
+        minReleaseAgeHours: plan.selfUpgrade.minReleaseAgeHours,
+      },
+    } : {}),
   });
   // Before anything is written: a re-run re-states the connector, so a setting it does not name would change.
-  if (existing) await confirmSettingChanges(plan, deps, existing, stackParameters(existing.runner.id, [], ''));
+  if (existing) await confirmSettingChanges(plan, deps, existing, stackParameters(existing.runner.id, [], '', ''));
+  if (plan.selfUpgrade && plan.deploy && !plan.permissionsBoundaryArn) {
+    deps.warn('--self-upgrade with --deploy and no --permissions-boundary: the connector boundary must let the deploy job assume this account\'s CDK bootstrap roles '
+      + '(admin-equivalent), so a malicious release installed by an upgrade could reach account-admin. Consider an operator permissions boundary (--permissions-boundary).');
+  }
   const deploySetup = plan.deploy ? await checkDeploySetup(plan, plan.deploy, deps) : undefined;
   if (plan.reporting && !(await deps.secretExists(reportingSecret, plan.region))) {
     throw new ValidationError(
@@ -1087,14 +1154,20 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   const renewed: string[] = [];
   for (const leaf of RENEWABLE_LEAVES) if (await deps.secretExists(orgSecret(orgId, leaf), plan.region)) renewed.push(orgSecret(orgId, leaf));
 
-  const policy = accountStackPolicy({ runner: plan.runner, reporting: plan.reporting, apiGateway: plan.apiGateway, deploy: !!plan.deploy });
+  // --self-upgrade: the job script goes up first, content-addressed by its sha256 (the stack pins both).
+  const selfUpgrade = runner && plan.selfUpgrade ? plan.selfUpgrade : undefined;
+  if (runner && selfUpgrade) await deps.uploadUpgradeJob({ bucket, key: upgradeJobKey(runner.id, deps.upgradeJobSha256()), region: plan.region });
+
+  const policyParts = { runner: plan.runner, reporting: plan.reporting, apiGateway: plan.apiGateway, deploy: !!plan.deploy, selfUpgrade: !!selfUpgrade };
+  const policy = accountStackPolicy(policyParts);
   const isUpdate = !!(await deps.describeStack(stackName, plan.region));
-  // An update obeys the policy as it is set BEFORE the update.
+  // An update obeys the policy as it is set BEFORE the update: always the UNLOCKED one, so this
+  // (human) run may change the self-upgrade machinery an upgrade never may.
   if (isUpdate) await deps.setStackPolicy(stackName, policy, plan.region);
   await deps.deployStack({
     stackName,
-    template: buildAccountTemplate({ regions: plan.regions, prefixes, apiGateway: plan.apiGateway, allowIps: plan.allowIps }),
-    parameters: stackParameters(runner?.id, renewed, deploySetup?.secretName ?? ''),
+    template: buildAccountTemplate({ regions: plan.regions, prefixes, apiGateway: plan.apiGateway, allowIps: plan.allowIps, selfUpgrade: !!selfUpgrade }),
+    parameters: stackParameters(runner?.id, renewed, deploySetup?.secretName ?? '', bucket),
     region: plan.region,
     s3Bucket: bucket,
   });
@@ -1104,6 +1177,8 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
   if (runner) await deps.uploadCode(outputs.FunctionName ?? `pipeline-builder-runner${nameSuffix}`, plan.region, 'runner');
   if (plan.reporting) await deps.uploadCode(outputs.EventsFunctionName ?? `pipeline-builder-events${nameSuffix}`, plan.region, 'events');
   if (renewed.length > 0) await deps.uploadCode(outputs.RenewFunctionName ?? `pipeline-builder-renew${nameSuffix}`, plan.region, 'renew');
+  // Every function runs this release's code: from now on only the upgrade job changes the stack, and never the machinery.
+  if (selfUpgrade) await deps.setStackPolicy(stackName, accountStackPolicy(policyParts, { locked: true }), plan.region);
 
   // Reporting in the other allowed regions: one forwarder each; a dropped region's forwarder goes.
   const forwarder = forwarderStackName(nameSuffix);
@@ -1144,6 +1219,9 @@ export async function setupAccountFlow(plan: AccountPlan, deps: AccountDeps): Pr
     reporting: plan.reporting ? { enabled: true, forwarders: wanted, removedForwarders } : { enabled: false },
     renewed,
     deploy: deploySetup ? { enabled: true, bootstrap: deploySetup.bootstrap } : { enabled: false },
+    selfUpgrade: runner && selfUpgrade
+      ? { enabled: true, project: upgradeProjectName(runner.id), jobSha256: deps.upgradeJobSha256(), minReleaseAgeHours: selfUpgrade.minReleaseAgeHours }
+      : { enabled: false },
     ...(runner && plan.makeDefault ? { default: true as const } : {}),
   };
 }
@@ -1246,13 +1324,18 @@ function bundlePath(bundle: LambdaBundle): string {
   return path.join(__dirname, '../lambda', file);
 }
 
+/** The upgrade job script --self-upgrade installs (dist/lambda/runner-upgrade-job.js once built). */
+function upgradeJobPath(): string {
+  return path.join(__dirname, '../lambda', UPGRADE_JOB_BUNDLE);
+}
+
 /** SHA-256 of the runner bundle: what release notes list, so an operator can check what runs in their account. */
 export function sha256OfFile(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
 type RealDeps = 'deployStack' | 'setStackPolicy' | 'describeStack' | 'enabledRegions' | 'listRunnerStacks' | 'forwarderRegions' | 'deleteStack' | 'uploadCode'
-  | 'bundleSha256' | 'confirm' | 'warn' | 'accountId' | 'bootstrapVersion' | 'bootstrapBucket' | 'runBootstrap' | 'secretExists' | 'readStoredKey';
+  | 'upgradeJobSha256' | 'uploadUpgradeJob' | 'bundleSha256' | 'confirm' | 'warn' | 'accountId' | 'bootstrapVersion' | 'bootstrapBucket' | 'runBootstrap' | 'secretExists' | 'readStoredKey';
 
 /** Every stack status but DELETE_COMPLETE: the ListStacks filter for stacks that still exist. */
 const LIVE_STACK_STATUSES: StackStatus[] = [
@@ -1264,7 +1347,7 @@ const LIVE_STACK_STATUSES: StackStatus[] = [
 ];
 
 /** One region's connector stacks with a runner: list the summaries, keep the runner-prefixed names, describe only those. */
-async function listRegionRunnerStacks(region: string): Promise<RunnerStackInfo[]> {
+export async function listRegionRunnerStacks(region: string): Promise<RunnerStackInfo[]> {
   const cfn = new CloudFormationClient({ region });
   const names: string[] = [];
   let next: string | undefined;
@@ -1288,6 +1371,20 @@ export function runnerStackInfo(s: Stack, region: string): RunnerStackInfo | und
     prefixes: csv(params.AllowedPipelinePrefixes),
     parameters: params,
   };
+}
+
+/** The account's enabled regions (`aws ec2 describe-regions --no-all-regions`), asked in `region`. */
+export async function awsEnabledRegions(region: string, profile: string | undefined): Promise<string[]> {
+  const args = ['ec2', 'describe-regions', '--no-all-regions', '--query', 'Regions[].RegionName', '--output', 'json', '--region', region,
+    ...(profile ? ['--profile', profile] : [])];
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile('aws', args, { encoding: 'utf-8' }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out)));
+  });
+  const regions: unknown = JSON.parse(stdout);
+  if (!Array.isArray(regions) || !regions.every((r) => typeof r === 'string' && AWS_REGION_PATTERN.test(r))) {
+    throw new Error('describe-regions answered no region list');
+  }
+  return regions as string[];
 }
 
 const notFound = (err: unknown): boolean => /does not exist|ResourceNotFound|NoSuchBucket/i.test(`${(err as { name?: string })?.name ?? ''} ${(err as Error)?.message ?? ''}`);
@@ -1341,6 +1438,15 @@ function realAwsDeps(profile: string | undefined, interactive: boolean): Pick<Ac
         : undefined;
     },
     bundleSha256: () => sha256OfFile(bundlePath('runner')),
+    upgradeJobSha256: () => {
+      const file = upgradeJobPath();
+      if (!fs.existsSync(file)) throw new Error(`The upgrade job script was not found at ${file} — was the package built?`);
+      return sha256OfFile(file);
+    },
+    async uploadUpgradeJob({ bucket, key, region }) {
+      // Content-addressed: the key carries the sha256 the stack pins, so an existing object is the same bytes.
+      aws(['s3', 'cp', '--only-show-errors', upgradeJobPath(), `s3://${bucket}/${key}`, '--region', region]);
+    },
     warn: (m) => printWarning(m),
     async confirm(question) {
       if (!interactive) return false;
@@ -1351,18 +1457,7 @@ function realAwsDeps(profile: string | undefined, interactive: boolean): Pick<Ac
         rl.close();
       }
     },
-    async enabledRegions(region) {
-      const args = ['ec2', 'describe-regions', '--no-all-regions', '--query', 'Regions[].RegionName', '--output', 'json', '--region', region,
-        ...(profile ? ['--profile', profile] : [])];
-      const stdout = await new Promise<string>((resolve, reject) => {
-        execFile('aws', args, { encoding: 'utf-8' }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim())) : resolve(out)));
-      });
-      const regions: unknown = JSON.parse(stdout);
-      if (!Array.isArray(regions) || !regions.every((r) => typeof r === 'string' && AWS_REGION_PATTERN.test(r))) {
-        throw new Error('describe-regions answered no region list');
-      }
-      return regions as string[];
-    },
+    enabledRegions: (region) => awsEnabledRegions(region, profile),
     async listRunnerStacks(regions, required) {
       return scanRegionStacks(regions, required, listRegionRunnerStacks, (m) => printWarning(m));
     },
@@ -1485,6 +1580,11 @@ function printResult(r: AccountResult, json: boolean): void {
         ? `enabled (CDK bootstrap: ${Object.entries(r.deploy.bootstrap).map(([region, st]) => `${region} ${st}`).join(', ')})`
         : 'off (--deploy turns them on)',
     } : {}),
+    ...(!removed && r.selfUpgrade ? {
+      'Self-Upgrade': r.selfUpgrade.enabled
+        ? `enabled (${r.selfUpgrade.project}; releases at least ${r.selfUpgrade.minReleaseAgeHours} h old; job script sha256 ${r.selfUpgrade.jobSha256}; stack policy locked)`
+        : 'off (--self-upgrade turns it on)',
+    } : {}),
   });
   if (r.test && !r.test.ok) printWarning(`The test ping failed — check the runner's CloudWatch logs, then retest under ${RUNNERS_PANEL}.`);
   if (removed) {
@@ -1522,6 +1622,16 @@ Identity:
 
 Template:
   The template is uploaded to the home region's CDK bootstrap bucket (--bootstrap creates it).
+
+Self-upgrade (--self-upgrade):
+  Adds an upgrade CodeBuild project (pipeline-builder-runner-upgrade-<connectorId>), its role and log
+  group, and a permissions boundary over every connector role. An org admin's Upgrade click on the
+  dashboard makes the runner start it; it installs only a newer, stable, signed release with npm
+  provenance from the Pipeline Builder release workflow, at least --self-upgrade-min-release-age hours
+  old (default 24), keeping this stack's parameters. The job script is uploaded to the template bucket
+  and pinned by its sha256; the stack policy is then LOCKED so no upgrade can change that machinery —
+  only a setup-account re-run can. Check what an upgrade would change, without changing anything:
+  pipeline-manager infra upgrade-check --account <id or name>.
 
 Signing key:
   The platform signs every request with your organization's runner signing key, verified
@@ -1577,6 +1687,8 @@ async function runConnector(kind: keyof typeof READY_COMMANDS, options: Record<s
         deployTimeout: options.deployTimeout,
         deployConcurrency: options.deployConcurrency,
         registryPullHost: options.registryPullHost,
+        selfUpgrade: options.selfUpgrade,
+        selfUpgradeMinReleaseAge: options.selfUpgradeMinReleaseAge,
       } : {}),
     });
 
@@ -1661,6 +1773,8 @@ export function setupAccount(program: Command): void {
     .option('--deploy-timeout <minutes>', `With --deploy: the deploy build timeout, ${DEPLOY_BUILD_TIMEOUT_MINUTES.min}-${DEPLOY_TIMEOUT_MAX_MINUTES} (default ${DEPLOY_BUILD_TIMEOUT_MINUTES.default})`)
     .option('--deploy-concurrency <n>', `With --deploy: deploy builds at once, ${DEPLOY_CONCURRENCY.min}-${DEPLOY_CONCURRENCY.max} (default ${DEPLOY_CONCURRENCY.default})`)
     .option('--registry-pull-host <host[:port]>', 'With --deploy: the registry host the deploy build pulls from (default: the platform URL\'s host)')
+    .option('--self-upgrade', 'Let an org admin upgrade this connector from the dashboard (step-up): an upgrade CodeBuild project installs a newer signed, provenance-attested release in place. Without it, upgrades are a setup-account re-run', false)
+    .option('--self-upgrade-min-release-age <hours>', `With --self-upgrade: the youngest release an upgrade installs, ${SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.min}-${SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.max} hours (default ${SELF_UPGRADE_MIN_RELEASE_AGE_HOURS.default})`)
     .option('--dry-run', 'Show what would be deployed without calling AWS or the platform', false))
     .addHelpText('after', SETUP_ACCOUNT_HELP)
     .action(async (options) => runConnector('setup', options));

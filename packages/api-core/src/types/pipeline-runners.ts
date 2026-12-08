@@ -89,6 +89,9 @@ export const RUNNER_ACTIONS = [
   // CodeBuild job in the account clones it and leaves a bounded snapshot the platform reads back;
   // _stop ends that job early when the platform gives up on it (deadline, cancel, failure).
   'inspect_connection_start', 'inspect_connection_status', 'inspect_connection_stop',
+  // Self-upgrade (`upgrade:1` stacks): start the stack's upgrade CodeBuild job for a target
+  // pipeline-manager release, then ask how that build is doing.
+  'upgrade', 'upgrade_status',
 ] as const;
 export type RunnerAction = (typeof RUNNER_ACTIONS)[number];
 
@@ -105,12 +108,16 @@ export type RunnerAction = (typeof RUNNER_ACTIONS)[number];
  * deploy, deploy_status, deploy_cancel and undeploy (one CodeBuild project).
  * `events:1` — the stack has EventBridge reporting, and a pong carries its
  * health (`reporting`: failed events in the dead-letter queue, last event time).
+ * `upgrade:1` — set up with `--self-upgrade` (EnableSelfUpgrade=true): the
+ * bundle speaks upgrade and upgrade_status (the stack's upgrade CodeBuild
+ * project), and the platform may offer a one-click upgrade.
  */
-export const RUNNER_CAPABILITIES = ['deploy:1', 'events:1'] as const;
+export const RUNNER_CAPABILITIES = ['deploy:1', 'events:1', 'upgrade:1'] as const;
 export type RunnerCapability = (typeof RUNNER_CAPABILITIES)[number];
 
 export const DEPLOY_CAPABILITY = 'deploy:1' as const satisfies RunnerCapability;
 export const EVENTS_CAPABILITY = 'events:1' as const satisfies RunnerCapability;
+export const UPGRADE_CAPABILITY = 'upgrade:1' as const satisfies RunnerCapability;
 
 /** A runner's successful answers (`outcome` of a 200). */
 export const RUNNER_OUTCOMES = [
@@ -119,6 +126,7 @@ export const RUNNER_OUTCOMES = [
   'sources', 'source_ok',
   'repository_reads',
   'inspection_started', 'inspection_status', 'inspection_stopped',
+  'upgrading', 'upgrade_status',
 ] as const;
 export type RunnerOutcome = (typeof RUNNER_OUTCOMES)[number];
 
@@ -156,6 +164,9 @@ export const RUNNER_ACTION_SPECS = {
   inspect_connection_start: { outcomes: ['inspection_started'] },
   inspect_connection_status: { outcomes: ['inspection_status'] },
   inspect_connection_stop: { outcomes: ['inspection_stopped'] },
+  // Never run request rows: an upgrade is recorded in pipeline_runner_upgrades.
+  upgrade: { outcomes: ['upgrading'], capability: UPGRADE_CAPABILITY },
+  upgrade_status: { outcomes: ['upgrade_status'], capability: UPGRADE_CAPABILITY },
 } as const satisfies Record<RunnerAction, RunnerActionSpec>;
 
 type Specs = typeof RUNNER_ACTION_SPECS;
@@ -180,6 +191,8 @@ function actionsGatedBy(capability: RunnerCapability): Readonly<Partial<Record<R
 
 /** The deploy actions (deploy, deploy_status, deploy_cancel, undeploy) → `deploy:1`. */
 export const DEPLOY_ACTION_CAPABILITY = actionsGatedBy(DEPLOY_CAPABILITY);
+/** The upgrade actions (upgrade, upgrade_status) → `upgrade:1`. */
+export const UPGRADE_ACTION_CAPABILITY = actionsGatedBy(UPGRADE_CAPABILITY);
 /** The source actions — what a runner routes and whose `sources` claim it accepts. */
 export const SOURCE_ACTIONS = ['list_sources', 'check_source'] as const satisfies readonly RunnerAction[];
 /**
@@ -492,6 +505,13 @@ export function enableDeployConsoleUrl(a: { runnerId: string; region: string; or
  */
 export interface RunnerPongDetails {
   regions?: unknown;
+  /**
+   * The pipeline-manager version COMPILED INTO the runner bundle (never an env
+   * value): what the platform stores as the runner's `version` and compares
+   * with the upgrade target ({@link isNewerStableVersion}). After an upgrade
+   * whose stack update landed but whose code update did not, it still reports
+   * the old version (UPGRADE_VERSION_NOT_REPORTED).
+   */
   runnerVersion?: unknown;
   capabilities?: unknown;
   pipelinePrefixes?: unknown;
@@ -714,6 +734,36 @@ export const RUNNER_ERRORS = {
   INSPECT_REGION_UNSUPPORTED: { httpStatus: 409, retryable: false, category: 'runner' },
   /** The inspect project is at its concurrent build limit. */
   INSPECT_BUSY: { httpStatus: 409, retryable: false, category: 'runner' },
+  // -- Self-upgrade (the pipeline service's answers to POST …/runners/:id/upgrade, and the deploy refusal) --
+  /** The runner does not report `upgrade:1` (set up without --self-upgrade): the dashboard shows the guided setup-account command. */
+  RUNNER_UPGRADE_UNSUPPORTED: { httpStatus: 409, retryable: false, category: 'platform' },
+  /** The runner already runs the target version (or a newer one). */
+  RUNNER_UP_TO_DATE: { httpStatus: 409, retryable: false, category: 'platform' },
+  /** The owning org's effective managed-toolchain release names no stable pipeline-manager version to upgrade to. */
+  RUNNER_UPGRADE_TARGET_UNKNOWN: { httpStatus: 409, retryable: false, category: 'platform' },
+  /** {@link RUNNER_UPGRADES_PER_HOUR} upgrade requests for the org this hour (the limiter fails closed). */
+  RUNNER_UPGRADE_RATE_LIMITED: { httpStatus: 429, retryable: false, category: 'platform' },
+  /** Upgrade refused: the runner has a deploy / undeploy or a connection inspection in flight. Try again once it finishes. */
+  RUNNER_BUSY: { httpStatus: 409, retryable: false, category: 'platform' },
+  /**
+   * A deploy / undeploy routed to a runner whose upgrade is requested or
+   * running. Retryable in the user's sense (deploy again once the upgrade
+   * finishes); `retryable` stays false because that flag only means "the
+   * dispatcher delivers again" and applies to runner answers alone. Starts,
+   * stops, status and source reads keep working during an upgrade.
+   */
+  RUNNER_UPGRADING: { httpStatus: 409, retryable: false, category: 'platform' },
+  /** The target release is younger than {@link RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS} (`details.upgradeAvailableAt`). */
+  RUNNER_UPGRADE_TOO_NEW: { httpStatus: 409, retryable: false, category: 'platform' },
+  // -- A runner's answers to the upgrade actions --
+  /** The stack was not set up with --self-upgrade (the platform clears the runner's stored capabilities). */
+  UPGRADE_NOT_ENABLED: { httpStatus: 403, retryable: false, category: 'runner' },
+  /** Another upgrade build (another request id) is running in the account's upgrade project. */
+  UPGRADE_IN_PROGRESS: { httpStatus: 409, retryable: false, category: 'runner' },
+  /** The target version is not stable semver, or not newer than the version compiled into the runner. */
+  UPGRADE_VERSION_REFUSED: { httpStatus: 409, retryable: false, category: 'runner' },
+  /** upgrade_status: no such build in the runner's own upgrade project. */
+  UPGRADE_BUILD_NOT_FOUND: { httpStatus: 404, retryable: false, category: 'runner' },
   // -- Recorded by the platform --
   /** Not delivered within the request's lifetime. */
   /** A reply whose echoed connector id, request id or region is not the request's, or a success without the echo. */
@@ -729,6 +779,18 @@ export const RUNNER_ERRORS = {
    * rediscovers).
    */
   RUNNER_NOT_ELIGIBLE: { httpStatus: null, retryable: false, category: 'recorded' },
+  /** An accepted upgrade still running past {@link RUNNER_UPGRADE_DEADLINE_MS}. */
+  UPGRADE_TIMED_OUT: { httpStatus: null, retryable: false, category: 'recorded' },
+  /**
+   * The upgrade build succeeded but the runner's test ping does not report the
+   * target version (its stack updated, its code did not): re-run setup-account.
+   */
+  UPGRADE_VERSION_NOT_REPORTED: { httpStatus: null, retryable: false, category: 'recorded' },
+  /**
+   * The upgrade build ended (failed, faulted, stopped) without exporting a job
+   * result code: the job crashed or was stopped before it could report one.
+   */
+  UPGRADE_JOB_ERROR: { httpStatus: null, retryable: false, category: 'recorded' },
 } as const satisfies Record<string, RunnerErrorMeta>;
 
 export type RunnerErrorCode = keyof typeof RUNNER_ERRORS;
@@ -841,6 +903,10 @@ export interface RunClaims {
   inspect?: RunInspectClaim;
   /** inspect_connection_start, _status and _stop only. */
   inspectConnection?: RunInspectConnectionClaim;
+  /** upgrade only (the request's `jti` is the upgrade id, the build's idempotency token and PB_REQUEST_ID). */
+  upgrade?: RunUpgradeClaim;
+  /** upgrade_status only. */
+  upgradeStatus?: RunUpgradeStatusClaim;
   /** The connector's current name — informational (logs), never checked by the runner. */
   name?: string;
   requestedBy: string;
@@ -1646,9 +1712,11 @@ export interface RunnerDeployCancelledReply {
  * asking its runner to remove it (purge result `stackRetained.reason`, the 409's
  * `details.stackRetainedReason`, and the deleted-pipeline row's notice).
  * `undeploy_not_queued`: an undeploy through a capable runner was planned, but
- * queueing it failed after the purge landed.
+ * queueing it failed after the purge landed. `runner_upgrading`: the linked
+ * runner has a self-upgrade requested or running (its stack and code are
+ * being replaced), so no undeploy is sent to it.
  */
-export const STACK_RETAINED_REASONS = ['no_runner', 'runner_not_deploy_capable', 'toolchain_too_old', 'no_stack', 'undeploy_not_queued'] as const;
+export const STACK_RETAINED_REASONS = ['no_runner', 'runner_not_deploy_capable', 'toolchain_too_old', 'no_stack', 'undeploy_not_queued', 'runner_upgrading'] as const;
 export type StackRetainedReason = (typeof STACK_RETAINED_REASONS)[number];
 
 /**
@@ -1660,8 +1728,11 @@ export type StackRetainedReason = (typeof STACK_RETAINED_REASONS)[number];
  * _WRONG_REGION). It ranks after deploys off, unreachable and team deploys not
  * shared, and before a prefix mismatch and no region (widening such a runner
  * would not make it deploy this pipeline).
+ * `runner_upgrading`: the runner has a self-upgrade requested or running;
+ * deploys through it are refused RUNNER_UPGRADING until it finishes. It ranks
+ * last: it passes on its own, so any other reason is the one worth showing.
  */
-export const DEPLOY_TARGET_REASONS = ['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection'] as const;
+export const DEPLOY_TARGET_REASONS = ['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection', 'runner_upgrading'] as const;
 export type DeployTargetReason = (typeof DEPLOY_TARGET_REASONS)[number];
 
 /**
@@ -1706,6 +1777,309 @@ export const RUNNER_DEPLOY_METRICS = {
   /** Counter `{reason}`: refused grant exchanges by {@link DeployGrantRejectionReason} (RunnerDeployGrantReuse on reason="reused"). */
   grantRejections: 'pipeline_runner_deploy_grant_rejections_total',
 } as const;
+
+// -----------------------------------------------------------------------------
+// Self-upgrade (actions upgrade / upgrade_status; `upgrade:1` stacks)
+// -----------------------------------------------------------------------------
+
+/**
+ * The `upgrade` claim block: upgrade the stack and its function code to this
+ * pipeline-manager release. The platform picks it (the owning org's effective
+ * managed-toolchain release); the runner refuses one that is not
+ * {@link isStableSemver} or not newer than its compiled version
+ * (UPGRADE_VERSION_REFUSED), and the job re-checks it against the registry.
+ */
+export interface RunUpgradeClaim {
+  targetVersion: string;
+}
+
+/** The `upgradeStatus` claim block: how the upgrade request `requestId`'s build `buildId` is doing. */
+export interface RunUpgradeStatusClaim {
+  /** The upgrade's id (the `jti` of its `upgrade` request; PB_REQUEST_ID of its build). At most 128 characters. */
+  requestId: string;
+  /** The build the runner answered `upgrading` with ({@link UPGRADE_BUILD_ID_PATTERN}). */
+  buildId: string;
+}
+
+/**
+ * A stable release version: `x.y.z`, digits only — no pre-release, build
+ * metadata or `v` prefix. Stricter than a bare `\d+\.\d+\.\d+`: no leading
+ * zeros (semver's rule) and at most 9 digits a part, so every part is an exact
+ * JS number and {@link compareStableSemver} orders correctly.
+ */
+export const STABLE_SEMVER_PATTERN = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/;
+
+/** Whether `v` is a {@link STABLE_SEMVER_PATTERN} version. */
+export function isStableSemver(v: unknown): v is string {
+  return typeof v === 'string' && STABLE_SEMVER_PATTERN.test(v);
+}
+
+/** Orders two stable versions (negative: `a` older, 0: equal, positive: `a` newer). Throws a RangeError on anything not {@link isStableSemver}. */
+export function compareStableSemver(a: string, b: string): number {
+  if (!isStableSemver(a) || !isStableSemver(b)) throw new RangeError('compareStableSemver needs two stable x.y.z versions');
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i]! - pb[i]!;
+  return 0;
+}
+
+/** Whether `target` is a stable version strictly newer than `current` (false when either is missing or not stable). */
+export function isNewerStableVersion(target: unknown, current: unknown): boolean {
+  return isStableSemver(target) && isStableSemver(current) && compareStableSemver(target, current) > 0;
+}
+
+/** The npm package a connector upgrades to (registry.npmjs.org only). */
+export const SELF_UPGRADE_PACKAGE = '@pipeline-builder/pipeline-manager';
+/** The self-upgrade protocol: a release's package.json `pipelineBuilder.selfUpgradeProtocol` must equal it (else UPGRADE_PROTOCOL_MISMATCH). */
+export const SELF_UPGRADE_PROTOCOL = 1;
+/** The repository a release's npm provenance attestation must name as its source (else UPGRADE_PROVENANCE_FAILED). */
+export const SELF_UPGRADE_PROVENANCE_REPO = 'https://github.com/Pipeline-Builder-Holdings/pipeline-builder';
+/** The workflow path that attestation must name as its builder. */
+export const SELF_UPGRADE_PROVENANCE_WORKFLOW = '.github/workflows/release.yml';
+
+/** The env var that makes the upgrade job a dry run (only `infra upgrade-check` with human AWS credentials sets it; the runner never does). */
+export const PB_DRY_RUN = 'PB_DRY_RUN';
+
+/**
+ * Every env name of the upgrade job. The runner overrides only
+ * {@link UPGRADE_JOB_OVERRIDE_ENV} (no image, buildspec or role override);
+ * the job exports {@link UPGRADE_JOB_EXPORTED_VARIABLES}. `dryRun` is `true`
+ * for a dry run, anything else (or unset) a real upgrade.
+ */
+export const UPGRADE_JOB_ENV = {
+  requestId: 'PB_REQUEST_ID',
+  targetVersion: 'PB_TARGET_VERSION',
+  dryRun: PB_DRY_RUN,
+  stage: 'PB_UPGRADE_STAGE',
+  result: 'PB_UPGRADE_RESULT',
+} as const;
+export type UpgradeJobEnvName = (typeof UPGRADE_JOB_ENV)[keyof typeof UPGRADE_JOB_ENV];
+
+/** The only env overrides the runner passes to the upgrade project's StartBuild. */
+export const UPGRADE_JOB_OVERRIDE_ENV = [UPGRADE_JOB_ENV.requestId, UPGRADE_JOB_ENV.targetVersion] as const;
+/** The job's exported variables (read back through BatchGetBuilds by upgrade_status). */
+export const UPGRADE_JOB_EXPORTED_VARIABLES = [UPGRADE_JOB_ENV.stage, UPGRADE_JOB_ENV.result] as const;
+
+/** The upgrade project's name before the runner id. */
+const UPGRADE_PROJECT_PREFIX = 'pipeline-builder-runner-upgrade-';
+
+/** The runner stack's upgrade CodeBuild project. */
+export function upgradeProjectName(runnerId: string): string {
+  return `${UPGRADE_PROJECT_PREFIX}${runnerId}`;
+}
+
+/** Its CloudWatch log group. */
+export function upgradeLogGroupName(runnerId: string): string {
+  return `/aws/codebuild/${upgradeProjectName(runnerId)}`;
+}
+
+/** One of a runner's upgrade builds: `pipeline-builder-runner-upgrade-<runner id>:<uuid>`. */
+export const UPGRADE_BUILD_ID_PATTERN = new RegExp(
+  `^${UPGRADE_PROJECT_PREFIX}[A-Za-z0-9_-]{1,200}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+);
+
+/** Where the upgrade job is (its exported PB_UPGRADE_STAGE). */
+export const RUNNER_UPGRADE_STAGES = [
+  'starting', 'resolving', 'verifying', 'rendering', 'validating', 'updating_stack', 'updating_code', 'done',
+] as const;
+export type RunnerUpgradeStage = (typeof RUNNER_UPGRADE_STAGES)[number];
+
+export interface RunnerUpgradeErrorMeta {
+  /** The failure's headline, one sentence (the dashboard's bold line, the completion notification's subject). */
+  readonly title: string;
+  /** Clicking Upgrade again can succeed without anyone changing the account. */
+  readonly retryable: boolean;
+  /** A person with AWS credentials must act in the account: the dashboard shows the setup-account command ({@link runnerUpgradeCommand}). */
+  readonly needsOperator: boolean;
+}
+
+/**
+ * Every upgrade-job FAILURE code (its exported PB_UPGRADE_RESULT): recorded as
+ * an upgrade's `errorCode`; never an HTTP answer (those are
+ * {@link RUNNER_ERRORS}), and no code is in both catalogs.
+ */
+export const RUNNER_UPGRADE_ERRORS = {
+  /** The target version is not in the registry's packument. */
+  UPGRADE_VERSION_NOT_FOUND: { title: 'The target version is not on the npm registry.', retryable: false, needsOperator: false },
+  /** The target is not newer than the stack's PipelineManagerVersion. */
+  UPGRADE_NOT_NEWER: { title: 'The connector already runs this version or a newer one.', retryable: false, needsOperator: false },
+  /** The target is a pre-release (not stable x.y.z). */
+  UPGRADE_PRERELEASE_REFUSED: { title: 'Pre-release versions are never installed by an upgrade.', retryable: false, needsOperator: false },
+  /** The release is younger than the stack's SelfUpgradeMinReleaseAgeHours. */
+  UPGRADE_RELEASE_TOO_NEW: { title: 'This release is newer than the connector\'s minimum release age.', retryable: true, needsOperator: false },
+  /** registry.npmjs.org could not be reached (or the build could not start). */
+  UPGRADE_REGISTRY_UNREACHABLE: { title: 'The upgrade job could not reach the npm registry.', retryable: true, needsOperator: false },
+  /** The tarball's sha512 is not the packument's `dist.integrity`. */
+  UPGRADE_INTEGRITY_FAILED: { title: 'The downloaded release did not match its published checksum.', retryable: false, needsOperator: false },
+  /** The registry's ECDSA signature over the release did not verify. */
+  UPGRADE_SIGNATURE_FAILED: { title: 'The release\'s npm registry signature did not verify.', retryable: false, needsOperator: false },
+  /** No provenance attestation, or it does not name {@link SELF_UPGRADE_PROVENANCE_REPO} / {@link SELF_UPGRADE_PROVENANCE_WORKFLOW} and the tarball's digest. */
+  UPGRADE_PROVENANCE_FAILED: { title: 'The release\'s build provenance could not be verified.', retryable: false, needsOperator: false },
+  /** The release speaks another {@link SELF_UPGRADE_PROTOCOL}: upgrade it by re-running setup-account. */
+  UPGRADE_PROTOCOL_MISMATCH: { title: 'This release needs a manual setup-account run to install.', retryable: false, needsOperator: true },
+  /** The installed job script's sha256 is not the stack's UpgradeJobSha256. */
+  UPGRADE_JOB_TAMPERED: { title: 'The connector\'s upgrade job script was changed in the account.', retryable: false, needsOperator: true },
+  /** The new release's template renderer failed (exit, timeout, oversize or malformed output). */
+  UPGRADE_RENDER_FAILED: { title: 'The new release\'s stack template could not be rendered.', retryable: false, needsOperator: true },
+  /** The rendered template or its change set touches what an upgrade may not (protected resources, IAM shape, replacements). */
+  UPGRADE_TEMPLATE_REFUSED: { title: 'The new stack template changes resources an upgrade may not change.', retryable: false, needsOperator: true },
+  /** The release adds a parameter without a default or a new resource type: a person must run setup-account. */
+  UPGRADE_NEEDS_OPERATOR: { title: 'This release needs a manual setup-account run to install.', retryable: false, needsOperator: true },
+  /** The stack is mid-update (not *_COMPLETE). */
+  UPGRADE_STACK_BUSY: { title: 'The connector\'s stack is being updated by something else.', retryable: true, needsOperator: false },
+  /** The stack policy lock setup-account sets is missing. */
+  UPGRADE_STACK_POLICY_MISSING: { title: 'The connector\'s stack policy lock is missing.', retryable: false, needsOperator: true },
+  /** The change set failed to execute and the stack rolled back. */
+  UPGRADE_STACK_FAILED: { title: 'CloudFormation could not update the connector\'s stack; it rolled back.', retryable: false, needsOperator: true },
+  /** The stack updated but a function's code update failed after retries (re-clicking would answer UPGRADE_NOT_NEWER). */
+  UPGRADE_CODE_FAILED: { title: 'The connector\'s stack updated, but its function code did not.', retryable: false, needsOperator: true },
+} as const satisfies Record<string, RunnerUpgradeErrorMeta>;
+
+export type RunnerUpgradeErrorCode = keyof typeof RUNNER_UPGRADE_ERRORS;
+export const RUNNER_UPGRADE_ERROR_CODES = Object.keys(RUNNER_UPGRADE_ERRORS) as readonly RunnerUpgradeErrorCode[];
+
+/** Whether `code` is a known upgrade-job failure code. */
+export function isRunnerUpgradeErrorCode(code: unknown): code is RunnerUpgradeErrorCode {
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(RUNNER_UPGRADE_ERRORS, code);
+}
+
+/** The job's success result. */
+export const UPGRADE_RESULT_OK = 'OK';
+/** A dry run's success result: the change set was created, described and deleted. */
+export const UPGRADE_RESULT_DRY_RUN_OK = 'DRY_RUN_OK';
+/** Everything the job may report as PB_UPGRADE_RESULT: a fixed list — never a message, log line or ARN. */
+export const RUNNER_UPGRADE_RESULT_CODES = [UPGRADE_RESULT_OK, UPGRADE_RESULT_DRY_RUN_OK, ...RUNNER_UPGRADE_ERROR_CODES] as const;
+export type RunnerUpgradeResultCode = typeof UPGRADE_RESULT_OK | typeof UPGRADE_RESULT_DRY_RUN_OK | RunnerUpgradeErrorCode;
+
+export function isRunnerUpgradeResultCode(code: unknown): code is RunnerUpgradeResultCode {
+  return code === UPGRADE_RESULT_OK || code === UPGRADE_RESULT_DRY_RUN_OK || isRunnerUpgradeErrorCode(code);
+}
+
+/** Any code a failed upgrade may record: a job failure code or a runner catalog code (refusal, delivery, deadline, version check). */
+export type UpgradeErrorCode = RunnerUpgradeErrorCode | RunnerErrorCode;
+
+/** {@link RunnerUpgradeErrorMeta} of the runner catalog codes an upgrade can end with that are not job codes. */
+const UPGRADE_RUNNER_CODE_META: Readonly<Partial<Record<RunnerErrorCode, RunnerUpgradeErrorMeta>>> = {
+  UPGRADE_TIMED_OUT: { title: 'The upgrade did not finish in time.', retryable: true, needsOperator: false },
+  UPGRADE_VERSION_NOT_REPORTED: { title: 'The upgrade finished, but the connector does not report the new version.', retryable: true, needsOperator: true },
+  UPGRADE_JOB_ERROR: { title: 'The upgrade build failed before it reported a result.', retryable: true, needsOperator: false },
+  UPGRADE_NOT_ENABLED: { title: 'Self-upgrade is not enabled on this connector.', retryable: false, needsOperator: true },
+  UPGRADE_IN_PROGRESS: { title: 'Another upgrade is already running in the connector\'s account.', retryable: true, needsOperator: false },
+  UPGRADE_VERSION_REFUSED: { title: 'The connector refused the target version.', retryable: false, needsOperator: false },
+  UPGRADE_BUILD_NOT_FOUND: { title: 'The connector has no record of this upgrade\'s build.', retryable: true, needsOperator: false },
+};
+
+/**
+ * A failed upgrade's headline, retryability and whether it needs the
+ * operator, from its recorded code: the job catalog's own; the upgrade-specific
+ * runner catalog codes; any other runner catalog code (not delivered, bad
+ * signature, …) a retryable delivery failure; an unknown code a retryable
+ * plain "failed". Null for no code.
+ */
+export function runnerUpgradeFailure(code: string | null | undefined): RunnerUpgradeErrorMeta | null {
+  if (!code) return null;
+  if (isRunnerUpgradeErrorCode(code)) return RUNNER_UPGRADE_ERRORS[code];
+  if (isRunnerErrorCode(code)) {
+    return UPGRADE_RUNNER_CODE_META[code] ?? { title: 'The upgrade request could not be delivered to the connector.', retryable: true, needsOperator: false };
+  }
+  return { title: 'The upgrade failed.', retryable: true, needsOperator: false };
+}
+
+/**
+ * An upgrade's lifecycle (`pipeline_runner_upgrades.status`): `requested` —
+ * the row exists, the runner has not answered `upgrading` yet; `running` — its
+ * build runs (polled); `succeeded` / `failed` — final.
+ */
+export const RUNNER_UPGRADE_STATES = ['requested', 'running', 'succeeded', 'failed'] as const;
+export type RunnerUpgradeState = (typeof RUNNER_UPGRADE_STATES)[number];
+/** At most one upgrade per runner is in one of these (partial unique index). */
+export const IN_FLIGHT_RUNNER_UPGRADE_STATES = ['requested', 'running'] as const satisfies readonly RunnerUpgradeState[];
+export type InFlightRunnerUpgradeState = (typeof IN_FLIGHT_RUNNER_UPGRADE_STATES)[number];
+
+/** How often the platform asks how a running upgrade's build is doing (a signed upgrade_status). */
+export const RUNNER_UPGRADE_POLL_MS = 20_000;
+/** How long the platform waits for an accepted upgrade in all before failing it UPGRADE_TIMED_OUT. */
+export const RUNNER_UPGRADE_DEADLINE_MS = 45 * 60_000;
+/** Upgrade requests per org per hour (429 RUNNER_UPGRADE_RATE_LIMITED; the limiter fails closed). */
+export const RUNNER_UPGRADES_PER_HOUR = 3;
+/** How often the dashboard re-reads an upgrade while it is requested or running. */
+export const RUNNER_UPGRADE_UI_POLL_MS = 5_000;
+/**
+ * A release is offered for one-click upgrade this long after it was published
+ * (the stack's SelfUpgradeMinReleaseAgeHours default; the platform cannot see
+ * a per-stack override, so it always uses this, and the job enforces the
+ * stack's own value).
+ */
+export const RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS = 24;
+
+/** When a release published at `releasedAt` may be upgraded to (ISO), or null when the time is unknown or unparseable. */
+export function runnerUpgradeAvailableAt(releasedAt: Date | string | null | undefined): string | null {
+  if (releasedAt === null || releasedAt === undefined) return null;
+  const t = typeof releasedAt === 'string' ? Date.parse(releasedAt) : releasedAt.getTime();
+  return Number.isFinite(t) ? new Date(t + RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS * 3_600_000).toISOString() : null;
+}
+
+/**
+ * The guided setup-account command that upgrades a connector by hand (its
+ * stack and code) to `targetVersion`, run with AWS credentials for its
+ * account: `npx @pipeline-builder/pipeline-manager@<target> infra
+ * setup-account --region <home> [--regions …] [--account <runner id>]
+ * [--allowed-prefixes …] [--no-reporting] [--deploy] [--self-upgrade]`.
+ *
+ * setup-account RE-STATES a connector (an unnamed setting falls back to its
+ * default, and it asks before changing one), so every setting the platform
+ * knows is re-stated: `regions` (home first; omitted when only the home
+ * region), `prefixes` (`*` is never re-stated — it needs --yes; none left →
+ * omitted), and from `capabilities` (when given) `--no-reporting` without
+ * `events:1` and `--deploy` with `deploy:1`. `selfUpgrade` adds
+ * `--self-upgrade` (pass true for a runner that already reports `upgrade:1`,
+ * or it would be turned off). `accountId` (the AWS account the credentials must
+ * be for) is not part of the command — setup-account reads the account from
+ * the credentials — but a malformed one refuses the command.
+ *
+ * Null when any value is not a plain token (every value lands in a
+ * copy-pasted shell command): a target that is not {@link isStableSemver}, a
+ * malformed region, runner id, account id or prefix.
+ */
+export function runnerUpgradeCommand(a: {
+  runnerId?: string;
+  accountId?: string | null;
+  region: string;
+  targetVersion: string;
+  selfUpgrade: boolean;
+  regions?: readonly string[];
+  prefixes?: readonly string[];
+  capabilities?: readonly string[];
+}): string | null {
+  if (!isStableSemver(a.targetVersion) || !AWS_REGION_PATTERN.test(a.region)) return null;
+  if (a.runnerId !== undefined && !UUID_PATTERN.test(a.runnerId)) return null;
+  if (a.accountId !== undefined && a.accountId !== null && !AWS_ACCOUNT_ID_PATTERN.test(a.accountId)) return null;
+  if (a.regions && !a.regions.every((r) => AWS_REGION_PATTERN.test(r))) return null;
+  const prefixes = [...new Set((a.prefixes ?? []).filter((p) => p !== '*'))];
+  if (!prefixes.every((p) => PIPELINE_PREFIX_PATTERN.test(p))) return null;
+  const regions = [a.region, ...(a.regions ?? []).filter((r) => r !== a.region)];
+  return `npx ${SELF_UPGRADE_PACKAGE}@${a.targetVersion} infra setup-account --region ${a.region}`
+    + (regions.length > 1 ? ` --regions ${[...new Set(regions)].join(',')}` : '')
+    + (a.runnerId !== undefined ? ` --account ${a.runnerId}` : '')
+    + (prefixes.length > 0 ? ` --allowed-prefixes ${prefixes.join(',')}` : '')
+    + (a.capabilities && !a.capabilities.includes(EVENTS_CAPABILITY) ? ' --no-reporting' : '')
+    + (a.capabilities?.includes(DEPLOY_CAPABILITY) ? ' --deploy' : '')
+    + (a.selfUpgrade ? ' --self-upgrade' : '');
+}
+
+// ---- Runner replies to the upgrade actions (details beside `outcome`) ----
+
+/** `upgrading` (the build started, or the one already running for this request id). */
+export interface RunnerUpgradeStartedReply {
+  buildId: string;
+}
+
+/** `upgrade_status`: state, stage and result code only — never logs, messages or ARNs. */
+export interface RunnerUpgradeStatusReply {
+  buildState: DeployBuildState;
+  stage: RunnerUpgradeStage | null;
+  resultCode: RunnerUpgradeResultCode | null;
+}
 
 // -----------------------------------------------------------------------------
 // DTOs (HTTP bodies; dates are ISO strings)
@@ -1833,6 +2207,55 @@ export interface PipelineRunnerDto {
   reporting: { failedEvents: number; lastEventAt: string | null } | null;
   /** The viewing org's default connector (explicitly, or as its only eligible one). */
   isDefault: boolean;
+  /**
+   * The version an upgrade would install: the `pipelineManager` of the OWNING
+   * org's effective managed-toolchain release, when stable; null when unknown.
+   */
+  latestVersion: string | null;
+  /** `latestVersion` is newer than `version` ({@link isNewerStableVersion}). */
+  updateAvailable: boolean;
+  /**
+   * When a one-click upgrade to `latestVersion` is allowed: its release time +
+   * {@link RUNNER_UPGRADE_MIN_RELEASE_AGE_HOURS} (ISO; may be in the past).
+   * Null when no update is available or the release time is unknown.
+   */
+  upgradeAvailableAt: string | null;
+  /** The runner's latest upgrade (any state), else null. Own runners only (null on an inherited one). */
+  upgrade: RunnerUpgradeDto | null;
+  /** How to upgrade it by hand; own runners with an update available only (null everywhere else). */
+  upgradeInstructions: RunnerUpgradeInstructionsDto | null;
+}
+
+/**
+ * `upgradeInstructions` on a runner: the guided command
+ * ({@link runnerUpgradeCommand}) and whether a one-click upgrade is possible
+ * instead (`selfUpgradeAvailable`: the runner reports `upgrade:1`; its command
+ * then carries `--self-upgrade` so a manual run keeps it on).
+ */
+export interface RunnerUpgradeInstructionsDto {
+  command: string;
+  selfUpgradeAvailable: boolean;
+}
+
+/** One upgrade of a runner (`pipeline_runner_upgrades`), on the runner DTO and `GET /pipelines/runners/:id/upgrade`. */
+export interface RunnerUpgradeDto {
+  /** The upgrade id (the `upgrade` request's `jti`). */
+  requestId: string;
+  status: RunnerUpgradeState;
+  /** The version the runner reported when the upgrade was requested; null when it had reported none. */
+  fromVersion: string | null;
+  targetVersion: string;
+  /** The job's last reported stage; null until the build reports one. */
+  stage: RunnerUpgradeStage | null;
+  /** Set on a failed upgrade. */
+  errorCode: UpgradeErrorCode | null;
+  requestedAt: string;
+  finishedAt: string | null;
+}
+
+/** The 202 of `POST /pipelines/runners/:id/upgrade`. `reused`: the runner's in-flight upgrade was returned instead of a new one. */
+export interface QueuedRunnerUpgradeDto extends RunnerUpgradeDto {
+  reused: boolean;
 }
 
 /** A parent org's runner shared with this team (signed with the parent's effective key). */
@@ -1854,6 +2277,72 @@ export interface PipelineRunnersListDto {
   defaultRunnerId: string | null;
   /** The default was set by an admin (false: implicit — the only eligible connector, or none). */
   defaultExplicit: boolean;
+  /** The version this org's own runners upgrade to (its effective managed-toolchain release's pipeline-manager, when stable); null when unknown. */
+  latestRunnerVersion: string | null;
+}
+
+// ---- Runner fleet (operators: GET /pipelines/admin/runners) ----
+
+/** The fleet list's `upgrade` filter: an upgrade in flight (`requested` or `running`), or the latest upgrade failed. */
+export const RUNNER_FLEET_UPGRADE_FILTERS = ['running', 'failed'] as const;
+export type RunnerFleetUpgradeFilter = (typeof RUNNER_FLEET_UPGRADE_FILTERS)[number];
+/** The fleet list's default and largest page. */
+export const RUNNER_FLEET_DEFAULT_LIMIT = 50;
+export const RUNNER_FLEET_MAX_LIMIT = 200;
+
+/**
+ * One non-revoked runner on the operator fleet list. NEVER a function URL or
+ * an AWS account id (the home region only). `outdated`: `latestVersion`
+ * (its OWNING org's own effective target) is newer than `version`.
+ */
+export interface RunnerFleetRowDto {
+  id: string;
+  orgId: string;
+  /** Null when the org record cannot be read. */
+  orgName: string | null;
+  label: string;
+  version: string | null;
+  latestVersion: string | null;
+  outdated: boolean;
+  capabilities: RunnerCapability[];
+  health: RunnerHealth;
+  status: RunnerStatus;
+  lastDeliveryAt: string | null;
+  awsHomeRegion: string | null;
+  /** Its latest upgrade, else null. */
+  upgrade: Pick<RunnerUpgradeDto, 'status' | 'targetVersion' | 'errorCode' | 'finishedAt'> | null;
+}
+
+/** The fleet totals (non-revoked runners), over the whole fleet whatever the filter. */
+export interface RunnerFleetSummaryDto {
+  total: number;
+  /** Behind their owning org's target. */
+  outdated: number;
+  /** With an upgrade requested or running. */
+  upgrading: number;
+  /** Whose latest upgrade failed. */
+  failedUpgrades: number;
+  unreachable: number;
+}
+
+/** `GET /pipelines/admin/runners` query (absent filters match everything; filters AND together). */
+export interface RunnerFleetQuery {
+  outdated?: boolean;
+  upgrade?: RunnerFleetUpgradeFilter;
+  health?: RunnerHealth;
+  /** 1-{@link RUNNER_FLEET_MAX_LIMIT}, default {@link RUNNER_FLEET_DEFAULT_LIMIT}. */
+  limit: number;
+  offset: number;
+}
+
+/** `GET /pipelines/admin/runners`. */
+export interface RunnerFleetDto {
+  runners: RunnerFleetRowDto[];
+  /** Rows matching the filter (for paging). */
+  total: number;
+  limit: number;
+  offset: number;
+  summary: RunnerFleetSummaryDto;
 }
 
 /** `GET /pipelines/:pipelineId/runner-link` (and the 202 of `POST …/runner-link/refresh`, with `status: 'checking'`). */

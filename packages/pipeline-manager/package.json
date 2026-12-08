@@ -11,6 +11,7 @@
   "scripts": {
     "audit": "pnpm dlx projen audit",
     "build": "pnpm dlx projen build",
+    "bundle": "pnpm dlx projen bundle",
     "compile": "pnpm dlx projen compile",
     "default": "pnpm dlx projen default",
     "eslint": "pnpm dlx projen eslint",
@@ -216,6 +217,9 @@
   "type": "module",
   "exports": {
     "./package.json": "./package.json"
+  },
+  "pipelineBuilder": {
+    "selfUpgradeProtocol": 1
   },
   "nx": {
     "targets": {
