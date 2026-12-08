@@ -14,7 +14,11 @@
  *    truncation, and a failed dispatch still answering 200.
  *  - oncall-ack: fails CLOSED with no secret, refuses a bad signature, accepts
  *    any of several rotated v1= values, and audits ack / escalation (with the
- *    provider agent as actor) but not resolve / unacknowledged / unknown.
+ *    provider agent as actor) but not resolve / unacknowledged / unknown. A
+ *    REPLAYED delivery (same event id), a stale one (older than PagerDuty's
+ *    48 h retry window) or one with no id / timestamp is a 2xx with no side
+ *    effects; with no Redis to remember ids it is a 503 so PagerDuty retries.
+ *    Redis is an in-memory stand-in for the replay guard's SET NX EX.
  *  - oncall-status: booleans, never the credential, and `wouldPage`.
  *  - oncall-test: always 200 with the outcome in the body, and always audited.
  */
@@ -34,6 +38,22 @@ jest.unstable_mockModule('../src/helpers/audit.js', () => ({
   recordAuditEvent: (...a: unknown[]) => mockRecordAuditEvent(...a),
 }));
 
+/** In-memory stand-in for the replay guard's `SET key v EX s NX`. */
+const redisKeys = new Map<string, number>();
+let redisMode: 'up' | 'none' | 'erroring' = 'up';
+const mockRedis = {
+  set: jest.fn(async (key: string, _v: string, _ex: string, seconds: number) => {
+    if (redisMode === 'erroring') throw new Error('READONLY');
+    if (redisKeys.has(key)) return null;
+    redisKeys.set(key, seconds);
+    return 'OK';
+  }),
+  del: jest.fn(async (key: string) => (redisKeys.delete(key) ? 1 : 0)),
+};
+jest.unstable_mockModule('../src/utils/redis-client.js', () => ({
+  getRedisClient: async () => (redisMode === 'none' ? undefined : mockRedis),
+}));
+
 const { oncallWebhook, oncallAckWebhook, oncallStatus, oncallTest } = await import('../src/controllers/oncall.js');
 
 const ENV_KEYS = [
@@ -45,6 +65,8 @@ const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 beforeEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
   mockRecordAuditEvent.mockReset();
+  redisKeys.clear();
+  redisMode = 'up';
 });
 
 afterAll(() => {
@@ -131,12 +153,16 @@ async function ack(body: unknown, signature?: string, opts: { asString?: boolean
   return res;
 }
 
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+let eventSeq = 0;
+/** A fresh delivery: a unique event id, occurring 6 min after the incident was raised. */
 const pdEvent = (eventType: string, over: Record<string, unknown> = {}) => ({
   event: {
+    id: `evt-${++eventSeq}`,
     event_type: eventType,
-    occurred_at: '2026-11-01T03:20:00Z',
+    occurred_at: ago(60_000),
     agent: { id: 'PAGENT1', summary: 'Jo On-Call' },
-    data: { id: 'PINC1', dedup_key: 'am:fp1', created_at: '2026-11-01T03:14:00Z' },
+    data: { id: 'PINC1', dedup_key: 'am:fp1', created_at: ago(60_000 + 360_000) },
     ...over,
   },
 });
@@ -190,9 +216,9 @@ describe('POST /observability/oncall-ack', () => {
     }));
   });
 
-  it('an acknowledgement with no timestamps carries NO latency (never a flattering 0) and an unknown agent', async () => {
+  it('an acknowledgement with no incident timestamp carries NO latency (never a flattering 0) and an unknown agent', async () => {
     process.env.PAGERDUTY_WEBHOOK_SECRET = SECRET;
-    await ack({ event: { event_type: 'incident.acknowledged', data: {} } });
+    await ack({ event: { id: 'evt-bare', event_type: 'incident.acknowledged', occurred_at: ago(1000), data: {} } });
     const [event] = mockRecordAuditEvent.mock.calls[0] as [{ actorId: string; targetId: string; details: Record<string, unknown> }];
     expect(event.actorId).toBe('pagerduty:unknown');
     expect(event.targetId).toBe('unknown');
@@ -212,6 +238,54 @@ describe('POST /observability/oncall-ack', () => {
     const res = await ack(pdEvent(type));
     expect(res.body!.data).toEqual({ handled: true });
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  describe('replay protection (the signature covers only the body, so a captured delivery verifies forever)', () => {
+    beforeEach(() => { process.env.PAGERDUTY_WEBHOOK_SECRET = SECRET; });
+
+    it('a REPLAYED delivery (same event id) is a 2xx with no second audit record', async () => {
+      const body = pdEvent('incident.acknowledged');
+      expect((await ack(body)).body!.data).toEqual({ handled: true });
+      const replay = await ack(body);
+      expect(replay.statusCode).toBe(200);
+      expect(replay.body!.data).toEqual({ handled: false, reason: 'duplicate' });
+      expect(mockRecordAuditEvent).toHaveBeenCalledTimes(1);
+      // Remembered past PagerDuty's 48 h retry window, so no replay inside the
+      // accepted age can outlive its id.
+      expect(redisKeys.get(`oncall:ack:event:${body.event.id}`)).toBeGreaterThan(48 * 3600);
+    });
+
+    it('a delivery older than the 48 h retry window is a 2xx with no side effects', async () => {
+      const res = await ack(pdEvent('incident.acknowledged', { occurred_at: ago(49 * 3600_000) }));
+      expect(res.statusCode).toBe(200);
+      expect(res.body!.data).toEqual({ handled: false, reason: 'stale' });
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+      expect(redisKeys.size).toBe(0);
+    });
+
+    it('a delivery dated well into the future is refused the same way', async () => {
+      const res = await ack(pdEvent('incident.escalated', { occurred_at: new Date(Date.now() + 3600_000).toISOString() }));
+      expect(res.body!.data).toEqual({ handled: false, reason: 'stale' });
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['no event id', { id: undefined }],
+      ['no occurred_at', { occurred_at: undefined }],
+      ['an unparseable occurred_at', { occurred_at: 'yesterday' }],
+    ])('%s cannot be replay-checked: a 2xx with no side effects', async (_name, over) => {
+      const res = await ack(pdEvent('incident.acknowledged', over));
+      expect(res.statusCode).toBe(200);
+      expect(res.body!.data).toEqual({ handled: false, reason: 'unidentified' });
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it.each(['none', 'erroring'] as const)('Redis %s: fails CLOSED with a 503 (PagerDuty retries), nothing recorded', async (mode) => {
+      redisMode = mode;
+      const res = await ack(pdEvent('incident.acknowledged'));
+      expect(res.statusCode).toBe(503);
+      expect(mockRecordAuditEvent).not.toHaveBeenCalled();
+    });
   });
 
   it('an event type outside the handled set is 200 { handled: false }', async () => {

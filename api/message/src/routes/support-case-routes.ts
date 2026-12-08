@@ -134,6 +134,23 @@ const PAGE_ENDING_STATUSES: readonly string[] = ['resolved', 'closed'] satisfies
  */
 const TENANT_TERMINAL_STATUSES: readonly string[] = TENANT_TERMINAL_SUPPORT_CASE_STATUSES;
 
+/** Longest staff user id an assignment accepts — the width of every other user-id column. */
+const ASSIGNEE_MAX = 255;
+
+/**
+ * The staff owner a body names: a trimmed user id, or `null` to release the
+ * case to the unowned pool. `undefined` when the value is neither — including a
+ * blank string, which would otherwise be stored as a pseudo-assignee (a case
+ * that reads as owned while nobody owns it, the exact thing `null` exists to
+ * avoid) — or longer than any user id.
+ */
+function parseAssignee(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== 'string') return undefined;
+  const id = value.trim();
+  return id && id.length <= ASSIGNEE_MAX ? id : undefined;
+}
+
 export function createSupportCaseRoutes(): Router {
   const router = Router();
 
@@ -301,13 +318,14 @@ export function createSupportCaseRoutes(): Router {
       // `null` is a legitimate value, not a missing one: it releases the case to
       // the unowned pool, which is how "I cannot take this" is said without
       // inventing a pseudo-assignee. So `undefined` is the error, not null.
-      if (body.assignedTo !== null && typeof body.assignedTo !== 'string') {
+      const assignedTo = parseAssignee(body.assignedTo);
+      if (assignedTo === undefined) {
         return sendBadRequest(res, 'assignedTo must be a user id, or null to release the case', ErrorCode.VALIDATION_ERROR);
       }
       const supportCase = await loadCase(threadId, orgId, true, res);
       if (!supportCase) return undefined;
 
-      const updated = await assignCase(supportCase.id, body.assignedTo, userId);
+      const updated = await assignCase(supportCase.id, assignedTo, userId);
       if (!updated) return sendError(res, 404, 'No support case for that thread', ErrorCode.NOT_FOUND);
 
       recordAudit({
@@ -317,9 +335,9 @@ export function createSupportCaseRoutes(): Router {
         affectedOrgId: supportCase.orgId,
         targetType: 'support_case',
         targetId: threadId,
-        details: { caseNumber: supportCase.displayNumber, from: supportCase.assignedTo, to: body.assignedTo },
+        details: { caseNumber: supportCase.displayNumber, from: supportCase.assignedTo, to: assignedTo },
       });
-      ctx.log('COMPLETED', 'Support case assigned', { threadId, to: body.assignedTo });
+      ctx.log('COMPLETED', 'Support case assigned', { threadId, to: assignedTo });
       return sendSuccess(res, 200, { assignedTo: updated.assignedTo });
     }),
   );
@@ -593,7 +611,8 @@ export function createSupportCaseRoutes(): Router {
       if (body.action !== 'assign' && body.action !== 'close') {
         return sendBadRequest(res, "action must be 'assign' or 'close'", ErrorCode.VALIDATION_ERROR);
       }
-      if (body.action === 'assign' && body.assignedTo !== null && typeof body.assignedTo !== 'string') {
+      const assignedTo = body.action === 'assign' ? parseAssignee(body.assignedTo) : null;
+      if (assignedTo === undefined) {
         return sendBadRequest(res, 'assignedTo must be a user id, or null to release', ErrorCode.VALIDATION_ERROR);
       }
 
@@ -608,7 +627,7 @@ export function createSupportCaseRoutes(): Router {
       const ids = cases.map((f) => f.c.id);
       const moved = body.action === 'close'
         ? await closeCases(ids, userId)
-        : await assignCases(ids, body.assignedTo as string | null, userId);
+        : await assignCases(ids, assignedTo, userId);
       const movedSet = new Set(moved);
       // A bulk close ends each moved case's page, as a single close does.
       if (body.action === 'close') await Promise.all(moved.map((caseId) => resolveCasePage(caseId)));
@@ -628,7 +647,7 @@ export function createSupportCaseRoutes(): Router {
           targetId: f.threadId,
           details: body.action === 'close'
             ? { caseNumber: f.c.displayNumber, from: f.c.status, to: 'closed', byStaff: true, bulk: true }
-            : { caseNumber: f.c.displayNumber, from: f.c.assignedTo, to: body.assignedTo, bulk: true },
+            : { caseNumber: f.c.displayNumber, from: f.c.assignedTo, to: assignedTo, bulk: true },
         });
       }
 

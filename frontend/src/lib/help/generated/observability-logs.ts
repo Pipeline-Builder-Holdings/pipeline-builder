@@ -1,6 +1,6 @@
 // GENERATED FROM docs/observability-logs.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5f11312d0e8b3e43b87fe7558eb552ff55439b6b1d527e8a2b18719ca4f87a5d
+// SOURCE-SHA256: 84ffd996ec773dc7985b78fe3e938b9e98827d5cf30c5eda3a97c61177a17091
 // SPDX-License-Identifier: Apache-2.0
 import { FileSearch } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -332,7 +332,7 @@ export const observabilityLogsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Regular expressions are safe to use freely: Loki evaluates them with RE2, which is linear-time and has no catastrophic-backtracking failure mode."
+          "content": "Regular expressions are safe to use freely: Loki evaluates them with RE2, which is linear-time and has no catastrophic-backtracking failure mode. They use RE2 syntax (no lookaround or backreferences); a pattern RE2 cannot parse is refused with a 400 naming the regular expression."
         },
         {
           "type": "text",
@@ -396,6 +396,10 @@ export const observabilityLogsTopic: HelpTopic = {
             [
               "Truncation",
               "A truncated file says so on its last line"
+            ],
+            [
+              "Backend failure",
+              "Decided before the first byte: Loki unreachable is a 502 and a regular expression it refuses a 400 — never an empty download"
             ],
             [
               "Audit",

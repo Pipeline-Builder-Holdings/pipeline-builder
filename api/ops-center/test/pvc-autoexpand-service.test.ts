@@ -161,6 +161,15 @@ describe('safety limits', () => {
     k8s.mockResolvedValueOnce(pvc({ storage: '20Gi', annotations: { [ORIGINAL_ANNOTATION]: 'garbage' } })).mockResolvedValueOnce({});
     expect(await expandClaim('pb', 'c', CFG)).toMatchObject({ outcome: 'expanded', toGi: 30 });
   });
+
+  it('a garbage original annotation is RE-PINNED, so the ceiling cannot compound off each new size', async () => {
+    // Left unpinned, every expansion fell back to the CURRENT size as the base,
+    // so the 4x ceiling moved up with the claim and only maxGi ever stopped it.
+    k8s.mockResolvedValueOnce(pvc({ storage: '20Gi', annotations: { [ORIGINAL_ANNOTATION]: 'garbage' } })).mockResolvedValueOnce({});
+    await expandClaim('pb', 'c', CFG);
+    const patch = JSON.parse(k8s.mock.calls[1][1]!.body!);
+    expect(patch.metadata.annotations[ORIGINAL_ANNOTATION]).toBe('20Gi');
+  });
 });
 
 describe('API failures', () => {

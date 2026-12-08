@@ -134,9 +134,11 @@ export interface MessageFilter extends CommonFilter {
    * Which side of the requesting org's own `hidden_by` stamp to return:
    * absent/false → the inbox (rows this org has NOT removed — the default);
    * true → only rows this org removed (the "Removed" view, and the scope of
-   * an unhide). Never widens visibility.
+   * an unhide); `'any'` → both, for by-id reads and writes (opening, replying
+   * to or deleting a message is not an inbox-list operation). Never widens
+   * visibility.
    */
-  readonly hidden?: boolean;
+  readonly hidden?: boolean | 'any';
 
   /**
    * Explicit row selection (`id IN (...)`). Narrows only — AND-ed with the

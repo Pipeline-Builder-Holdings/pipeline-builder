@@ -525,6 +525,22 @@ describe('PATCH /support/:id/assign — the staff owner', () => {
     expect(out.body.message).toMatch(/null to release/);
   });
 
+  /**
+   * Regression: any string was accepted, so `""` (or whitespace) stored a
+   * pseudo-assignee — the very thing `null` exists to avoid, and a case that
+   * reads as owned by nobody while leaving the unowned pool — and an unbounded
+   * string went straight into the column.
+   */
+  it('rejects a blank or over-long assignedTo, and stores a trimmed id', async () => {
+    expect((await call({ assignedTo: '' })).status).toBe(400);
+    expect((await call({ assignedTo: '   ' })).status).toBe(400);
+    expect((await call({ assignedTo: 'x'.repeat(256) })).status).toBe(400);
+    expect(mockAssignCase).not.toHaveBeenCalled();
+    mockAssignCase.mockResolvedValue({ assignedTo: 'staff-2' });
+    await call({ assignedTo: ' staff-2 ' });
+    expect(mockAssignCase).toHaveBeenCalledWith(expect.anything(), 'staff-2', expect.anything());
+  });
+
   it('rejects a non-string, non-null assignedTo', async () => {
     expect((await call({ assignedTo: 7 })).status).toBe(400);
     expect((await call({ assignedTo: { id: 'x' } })).status).toBe(400);
@@ -886,6 +902,12 @@ describe('PATCH /support/bulk — the queue is unusable at scale without it', ()
     ]) {
       expect((await bulk(body)).status).toBe(400);
     }
+  });
+
+  it('rejects a blank or over-long assignedTo on a bulk assign', async () => {
+    expect((await bulk({ threadIds: ['t1'], action: 'assign', assignedTo: '' })).status).toBe(400);
+    expect((await bulk({ threadIds: ['t1'], action: 'assign', assignedTo: 'x'.repeat(256) })).status).toBe(400);
+    expect(mockAssignCases).not.toHaveBeenCalled();
   });
 
   it('rejects a missing assignedTo on an assign, but accepts null', async () => {

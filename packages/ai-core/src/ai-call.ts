@@ -193,7 +193,12 @@ export function asPromptDataBlock(label: string, value: unknown, maxChars = 8_00
 export function isRetryableAIError(error: unknown): boolean {
   // Duck-typed on the SDK's `APICallError` fields rather than `instanceof`: the
   // check must hold across duplicated `ai` copies and under test doubles of it.
-  const e = error as { name?: unknown; code?: unknown; statusCode?: unknown; isRetryable?: unknown; cause?: { name?: unknown } } | null;
+  const e = error as { name?: unknown; code?: unknown; statusCode?: unknown; isRetryable?: unknown; cause?: { name?: unknown }; lastError?: unknown } | null;
+  // With AI_MAX_RETRIES > 0 the SDK does not throw the provider's error once its
+  // own retries are spent: it throws `AI_RetryError` (no statusCode) carrying the
+  // attempts. Classify the LAST attempt — a run that ended on a 5xx is worth
+  // another provider; one that ended on a 4xx / 429 is not.
+  if (e?.name === 'AI_RetryError') return e.lastError !== error && isRetryableAIError(e.lastError);
   if (e?.name === 'TimeoutError' || e?.cause?.name === 'TimeoutError') return false;
   if (typeof e?.statusCode === 'number') return e.statusCode >= 500;
   if (e?.name === 'AI_APICallError' && typeof e.isRetryable === 'boolean') return e.isRetryable;

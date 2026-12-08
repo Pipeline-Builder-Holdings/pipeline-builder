@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9e37d56688c4b0a16a5dd51b7930f780f07a66345bd7681906c9121fe6b5a778
+// SOURCE-SHA256: 163ff7266ae0cc4226a35e0f3dbc86872ad491ceeb6487733bbbf98c806479c7
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -670,7 +670,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERT_WEBHOOK_INSTANCES",
               "—",
-              "JSON array of { id, token, previousToken?, allowedOrgIds? } entries. previousToken is the rotation overlap: while non-empty, either bearer is accepted. Required to enable the relay; unset / empty returns 503 at the webhook endpoint. Each Alertmanager sends X-Alertmanager-Instance: <id> + Authorization: Bearer <token>. allowedOrgIds restricts which orgs that instance can relay alerts for, and an instance that sets it is refused (403) on the platform endpoints — on-call paging, Postgres rung, PVC and node-disk expansion. Malformed JSON, or any entry missing id/token, refuses startup."
+              "JSON array of { id, token, previousToken?, allowedOrgIds? } entries. previousToken is the rotation overlap: while non-empty, either bearer is accepted. Required to enable the relay; unset / empty returns 503 at the webhook endpoint. Each Alertmanager sends X-Alertmanager-Instance: <id> + Authorization: Bearer <token>. allowedOrgIds restricts which orgs that instance can relay alerts for, and an instance that sets it is refused (403) on the platform endpoints — on-call paging, Postgres rung, PVC and node-disk expansion. Malformed JSON, any entry missing id/token, an empty allowedOrgIds (omit it for an unrestricted instance) or a repeated id (rotate with previousToken, not a second entry) refuses startup."
             ],
             [
               "ALERT_WEBHOOK_INSTANCE_TOKEN",
@@ -751,7 +751,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PAGERDUTY_WEBHOOK_SECRET",
               "—",
-              "Shared secret for inbound PagerDuty v3 webhook signatures: X-PagerDuty-Signature: v1=<hex>, an HMAC-SHA256 over the raw body, and the header may carry several comma-separated v1= values (that is how PagerDuty rotates a secret without downtime, so any match is accepted). Without it POST /observability/oncall-ack refuses every call — fail closed, because an unverified webhook that writes an audit record and a latency metric would let anyone who learns the URL assert that a page was handled. That is the one lie that makes this system report coverage it does not have. The route mounts express.raw for exactly this reason: verifying a re-serialized object fails every time."
+              "Shared secret for inbound PagerDuty v3 webhook signatures: X-PagerDuty-Signature: v1=<hex>, an HMAC-SHA256 over the raw body, and the header may carry several comma-separated v1= values (that is how PagerDuty rotates a secret without downtime, so any match is accepted). Without it POST /observability/oncall-ack refuses every call — fail closed, because an unverified webhook that writes an audit record and a latency metric would let anyone who learns the URL assert that a page was handled. That is the one lie that makes this system report coverage it does not have. The route mounts express.raw for exactly this reason: verifying a re-serialized object fails every time. A verified delivery is still refused (2xx, nothing recorded) when it is a replay — a repeated event.id, remembered in Redis for 49 h — or older than PagerDuty's 48 h retry window; with no Redis the route answers 503 so PagerDuty retries (see On-call paging)."
             ],
             [
               "PAGERDUTY_API_TOKEN",
@@ -1334,7 +1334,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "POSTGRES_RUNG_COOLDOWN_SECONDS",
               "1800",
-              "How long to hold after a rung decision. Alertmanager re-sends on its repeat_interval, so without a cooldown a saturated primary would be restarted on every re-send. Enforced by a Redis SET NX EX lock, which is also the cross-replica mutual exclusion — no Redis means no scaling at all, deliberately, since two platform replicas receiving the same fan-out would otherwise both patch. Minimum 0."
+              "How long to hold after a rung decision. Alertmanager re-sends on its repeat_interval, so without a cooldown a saturated primary would be restarted on every re-send. Enforced by a Redis SET NX EX lock, which is also the cross-replica mutual exclusion — no Redis means no scaling at all, deliberately, since two platform replicas receiving the same fan-out would otherwise both patch. Minimum 1 (Redis refuses a zero expiry, so there is no \"off\" value)."
             ],
             [
               "POSTGRES_RUNG_MAX",
@@ -5240,7 +5240,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PVC_AUTOEXPAND_COOLDOWN_SECONDS",
               "21600",
-              "Minimum gap between decisions for one claim. 6 h because EBS refuses a second modification of the same volume inside roughly that window and Alertmanager re-sends on its repeat_interval. Held in Redis, which also provides the cross-replica lock — without Redis, expansion fails closed. Minimum 0."
+              "Minimum gap between decisions for one claim. 6 h because EBS refuses a second modification of the same volume inside roughly that window and Alertmanager re-sends on its repeat_interval. Held in Redis, which also provides the cross-replica lock — without Redis, expansion fails closed. Minimum 1 (Redis refuses a zero expiry, so there is no \"off\" value)."
             ],
             [
               "PVC_AUTOEXPAND_NAMESPACE",
@@ -5280,7 +5280,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "NODE_DISK_AUTOEXPAND_COOLDOWN_SECONDS",
               "21600",
-              "Minimum gap between decisions. 6 h, because EBS refuses a second modification of the same volume inside that window. Held in Redis, which is also the cross-replica lock — without Redis this fails closed. Minimum 0."
+              "Minimum gap between decisions. 6 h, because EBS refuses a second modification of the same volume inside that window. Held in Redis, which is also the cross-replica lock — without Redis this fails closed. Minimum 1 (Redis refuses a zero expiry, so there is no \"off\" value)."
             ]
           ]
         },
@@ -5443,7 +5443,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AI_FAILOVER_PROVIDERS",
               "(every configured provider)",
-              "Comma-separated platform providers to fail over to, in order, when a provider fails retryably (5xx/529/timeout) before responding. Applies only to calls on the platform's keys — a bring-your-own or organization key is never retried on another provider."
+              "Comma-separated platform providers to fail over to, in order, when a provider fails retryably (5xx/529 or a connection failure, including after the SDK's own retries are spent) before responding. The call's own timeout (AI_REQUEST_TIMEOUT_MS) is not failed over: it bounds the whole call. Applies only to calls on the platform's keys — a bring-your-own or organization key is never retried on another provider."
             ],
             [
               "AI_MODEL_WEIGHTS",
@@ -5464,7 +5464,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Key precedence per request: the caller's bring-your-own key, then the organization's own key for that provider (Settings → AI providers), then the platform key. When the org configured a key that cannot be loaded, the request fails rather than falling back to the platform key. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point."
+          "content": "Key precedence per request: the caller's bring-your-own key, then the organization's own key for that provider (Settings → AI providers), then the platform key. When the org configured a key that cannot be loaded, the request fails rather than falling back to the platform key. An org whose administrators set aiEnabled: false is refused (403 AI_DISABLED) by every AI entry point. A bring-your-own key is refused (400) for amazon-bedrock and openai-compatible: both run on the platform's own credentials or server, so the request could not be billed to the caller's key."
         },
         {
           "type": "text",

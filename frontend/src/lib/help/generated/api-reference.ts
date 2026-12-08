@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b4cb86fd83a001725ce4792d0b2220bab296c279041bafed0143f3f1a2681b2e
+// SOURCE-SHA256: 99fa5b2b8746cf702bcb7bf63c7761b1480e3e5f676ca17457f82810091e5afc
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1349,7 +1349,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/messages/unread/count",
-              "Unread count for the caller",
+              "Unread count for the caller (a message your org sent to another org starts read for your org)",
               "messages:read"
             ],
             [
@@ -1374,7 +1374,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/messages",
-              "Send a conversation or announcement",
+              "Send a conversation or announcement. The support and notifications channels are reserved (403 for a member; sysadmins and services only) — support goes through POST /messages/support",
               "messages:write"
             ],
             [
@@ -1441,7 +1441,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/messages/hide",
-              "Remove from THIS org's inbox — a view change, not a delete. Body is the list filters (an empty body = the whole tab) and/or ids (≤ 200), AND-ed with visibility",
+              "Remove from THIS org's inbox — a view change, not a delete. Body is the list filters (an empty body = the whole tab) and/or ids (≤ 200), AND-ed with visibility. A removed message leaves the inbox lists only: it still opens, replies, downloads and deletes by id",
               "messages:read"
             ],
             [
@@ -1527,7 +1527,7 @@ export const apiReferenceTopic: HelpTopic = {
               "PATCH",
               "/messages/support/:id/severity \\",
               "/:id/assign",
-              "Staff: { severity } / { assignedTo } (a user id, or null to release). Audited support.case.severity / support.case.assign",
+              "Staff: { severity } / { assignedTo } (a non-blank user id ≤ 255 characters, or null to release). Audited support.case.severity / support.case.assign",
               "support_cases:write (system org + MFA)"
             ],
             [

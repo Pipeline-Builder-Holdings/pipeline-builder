@@ -67,10 +67,12 @@ async function fetchJson<T>(path: string, init: { method?: string; body?: string
 /** List active + suppressed alerts. Optionally filter to a single org via `org_id` label. */
 export async function listAlerts(orgId?: string): Promise<Alert[]> {
   // Alertmanager's filter param is `filter=label=value` (repeatable). When orgId is
-  // given we constrain on the `org_id` label; sysadmin path passes orgId=undefined
+  // given we constrain on the `org_id` + `tenancy` labels; sysadmin path passes orgId=undefined
   // and gets everything.
   let path = '/api/v2/alerts?active=true&silenced=true&inhibited=true';
-  if (orgId) path += `&filter=${encodeURIComponent(`org_id="${orgId}"`)}`;
+  // `tenancy="org"` too: a `tenancy: platform` alert can carry an org_id and is
+  // the operators', not the org's.
+  if (orgId) path += `&filter=${encodeURIComponent(`org_id="${orgId}"`)}&filter=${encodeURIComponent('tenancy="org"')}`;
   return fetchJson<Alert[]>(path);
 }
 

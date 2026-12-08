@@ -53,6 +53,16 @@ const AUDIT_PAGE = { def: AUDIT.defaultLimit, max: AUDIT.maxLimit };
 const AUDIT_VAR_MAX_LENGTH = AUDIT.maxVarChars;
 const MAX_BATCH_QUERIES = BATCH.maxQueries;
 const MAX_SILENCE_MATCHERS = SILENCE.maxMatchers;
+/**
+ * The label every ORG-routed alert carries (`tenancy: org` — the per-org rules in
+ * alert-rules.yml and every operator-authored rule). `tenancy: platform` alerts
+ * are the operators' own, and several still carry an `org_id` (rules aggregated
+ * `by (org_id)`, e.g. ReportingIngestInvalidTimeDropped), so `org_id` alone
+ * does NOT make an alert — or a silence over it — the org's.
+ */
+const ORG_TENANCY = 'org';
+/** Alertmanager silence ids are UUIDs; anything else (a `.`/`..` path segment) never reaches the URL. */
+const SILENCE_ID_RE = /^[A-Za-z0-9_-]+$/;
 const INVALID_RANGE = `Invalid range — must be one of ${RANGE_KEYS.map((r) => `'${r}'`).join(', ')}`;
 
 const UPSTREAM_MESSAGES = {
@@ -294,9 +304,9 @@ export const observabilityCatalog = withController('Observability catalog', asyn
 /**
  * GET /api/observability/alerts — list currently-firing + suppressed alerts.
  *
- * Org-scoped: org admins see only alerts labeled with their org_id (the
- * Alertmanager client applies the `org_id` filter server-side). Sysadmins
- * see all alerts unfiltered.
+ * Org-scoped: org admins see only org-routed (`tenancy="org"`) alerts labeled
+ * with their org_id (the Alertmanager client applies both filters
+ * server-side). Sysadmins see all alerts unfiltered.
  */
 export const observabilityAlerts = withController('Observability alerts', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
@@ -315,9 +325,11 @@ export const observabilityAlerts = withController('Observability alerts', async 
     const all = await am.listAlerts(sysadmin ? undefined : orgId);
     // `listAlerts(orgId)` already constrains to the caller's org_id server-side;
     // the equality check is defence in depth against a filter Alertmanager ignored.
+    // `tenancy` too: a platform alert labelled with this org's org_id is the
+    // operators' (routed to the ops team), not the org's.
     const visible = sysadmin
       ? all
-      : all.filter(a => a.labels.org_id === orgId);
+      : all.filter(a => a.labels.org_id === orgId && a.labels.tenancy === ORG_TENANCY);
     sendSuccess(res, 200, { alerts: visible });
   } catch (err) {
     sendReadResultOrDegrade(res, err, { alerts: [] });
@@ -326,26 +338,30 @@ export const observabilityAlerts = withController('Observability alerts', async 
 
 /**
  * Whether a silence belongs to `orgId`: it carries a POSITIVE, literal
- * `org_id=<orgId>` matcher. A negative (`org_id!="a"`) or regex matcher that
- * happens to mention the org is not ownership — `org_id!="org-a"` silences every
- * OTHER tenant, so treating it as org-a's let an org-a member list and expire a
- * fleet-wide silence. Alertmanager omits `isEqual` on older versions; absent
- * means equality.
+ * `org_id=<orgId>` matcher AND a positive, literal `tenancy="org"` one — the
+ * exact shape {@link observabilitySilenceCreate} gives every org silence. A
+ * negative (`org_id!="a"`) or regex matcher that happens to mention the org is
+ * not ownership — `org_id!="org-a"` silences every OTHER tenant, so treating it
+ * as org-a's let an org-a member list and expire a fleet-wide silence. Nor is
+ * `org_id` alone: an operator silence over a `tenancy: platform` alert that
+ * carries org-a's org_id is the operators', and org-a must not expire it.
+ * Alertmanager omits `isEqual` on older versions; absent means equality.
  */
 function silenceOwnedBy(
   matchers: ReadonlyArray<{ name: string; value: string; isRegex?: boolean; isEqual?: boolean }>,
   orgId: string | undefined,
 ): boolean {
   if (!orgId) return false;
-  return matchers.some((m) => m.name === 'org_id' && m.value === orgId && m.isEqual !== false && !m.isRegex);
+  const has = (name: string, value: string) =>
+    matchers.some((m) => m.name === name && m.value === value && m.isEqual !== false && !m.isRegex);
+  return has('org_id', orgId) && has('tenancy', ORG_TENANCY);
 }
 
 /**
  * GET /api/observability/silences — list active + recent silences.
  *
- * No org filter at this layer — silences are global to Alertmanager. The UI
- * presents silences scoped to the alerts the caller can see (whose matchers
- * include the caller's org_id, or whose matchers are platform-wide).
+ * Silences are global to Alertmanager, so the filter is here: a sysadmin sees
+ * every silence, anyone else only the ones their org owns ({@link silenceOwnedBy}).
  */
 export const observabilitySilencesList = withController('Observability silences list', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
@@ -372,8 +388,8 @@ export const observabilitySilencesList = withController('Observability silences 
  *
  * Authorization model: any authenticated user can silence alerts whose
  * matchers are constrained to their own org_id. Sysadmins can silence
- * anything. The controller enforces this by injecting `org_id=<caller>`
- * into the matcher set for non-sysadmin callers. Sysadmins' matchers
+ * anything. The controller enforces this by injecting `org_id=<caller>` and
+ * `tenancy="org"` into the matcher set for non-sysadmin callers. Sysadmins' matchers
  * pass through unmodified.
  */
 export const observabilitySilenceCreate = withController('Observability silence create', async (req, res) => {
@@ -418,7 +434,9 @@ export const observabilitySilenceCreate = withController('Observability silence 
 
   // Non-sysadmins are forced to scope to their own org. If they didn't include
   // an org_id matcher, add one. If they did but it points to a different org,
-  // refuse — that's a cross-tenant silencing attempt.
+  // refuse — that's a cross-tenant silencing attempt. Same for `tenancy="org"`:
+  // without it the silence would also mute PLATFORM alerts that carry this
+  // org's org_id (the operators' alerts about the org — detection evasion).
   if (!sysadmin) {
     if (!orgId) {
       sendError(res, 400, 'organizationId is required for non-sysadmin silences');
@@ -431,7 +449,13 @@ export const observabilitySilenceCreate = withController('Observability silence 
       forbid(req, res, 'org-scope', 'You can only silence alerts in your own organization');
       return;
     }
+    const tenancyMatchers = cleanedMatchers.filter(m => m.name === 'tenancy');
+    if (tenancyMatchers.some(m => m.value !== ORG_TENANCY)) {
+      forbid(req, res, 'org-scope', 'You can only silence your organization\'s own alerts');
+      return;
+    }
     if (orgMatchers.length === 0) cleanedMatchers.push({ name: 'org_id', value: orgId, isRegex: false, isEqual: true });
+    if (tenancyMatchers.length === 0) cleanedMatchers.push({ name: 'tenancy', value: ORG_TENANCY, isRegex: false, isEqual: true });
   }
 
   const now = new Date();
@@ -464,8 +488,8 @@ export const observabilitySilenceCreate = withController('Observability silence 
 /**
  * DELETE /api/observability/silences/:id — expire a silence.
  *
- * Authorization model: any authenticated user can delete silences whose
- * matchers include their own org_id. Sysadmins can delete any silence.
+ * Authorization model: any authenticated user can delete silences their org
+ * owns (see {@link silenceOwnedBy}). Sysadmins can delete any silence.
  */
 export const observabilitySilenceDelete = withController('Observability silence delete', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;
@@ -473,7 +497,7 @@ export const observabilitySilenceDelete = withController('Observability silence 
   const orgId = req.user?.organizationId;
 
   const id = req.params.id;
-  if (!isReasonableString(id, SILENCE.maxIdChars)) {
+  if (!isReasonableString(id, SILENCE.maxIdChars) || !SILENCE_ID_RE.test(id)) {
     sendError(res, 400, 'Invalid silence id');
     return;
   }

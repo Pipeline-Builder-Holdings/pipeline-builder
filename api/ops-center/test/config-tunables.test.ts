@@ -54,6 +54,11 @@ const INT_KNOBS: Array<[(c: Config) => number, string, number, number, number | 
   [(c) => c.pvcAutoExpand.maxGi, 'PVC_AUTOEXPAND_MAX_GI', 500, 100, 1],
   [(c) => c.nodeDiskAutoExpand.ceilingFactor, 'NODE_DISK_AUTOEXPAND_CEILING_MULTIPLE', 4, 3, 1],
   [(c) => c.observability.alertDeliveryTimeoutMs, 'ALERT_DELIVERY_TIMEOUT_MS', 5000, 800, 1],
+  // A cooldown of 0 is not "no cooldown": Redis refuses `SET … EX 0`, so the
+  // claim fails and the controller refuses to act at all, forever.
+  [(c) => c.pvcAutoExpand.cooldownSeconds, 'PVC_AUTOEXPAND_COOLDOWN_SECONDS', 21_600, 600, 1],
+  [(c) => c.postgresRung.cooldownSeconds, 'POSTGRES_RUNG_COOLDOWN_SECONDS', 1800, 600, 1],
+  [(c) => c.nodeDiskAutoExpand.cooldownSeconds, 'NODE_DISK_AUTOEXPAND_COOLDOWN_SECONDS', 21_600, 600, 1],
 ];
 
 describe.each(INT_KNOBS)('%#: integer knob', (get, name, def, valid, floor) => {

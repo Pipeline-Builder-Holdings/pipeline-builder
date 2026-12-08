@@ -155,9 +155,15 @@ What it refuses to do, and the outcome it reports:
 | `at-floor` | At `1000m/2Gi`; the data tier does not drop below Guaranteed QoS at 1 CPU |
 | `not-at-replica-max` | A standby KEDA can still scale **out**, and out is cheaper than up |
 | `below-primary` | A standby rung-down that would put it under the primary, so it could not be promoted |
-| `cooldown` | Inside `POSTGRES_RUNG_COOLDOWN_SECONDS` of the last decision |
+| `cooldown` | Inside `POSTGRES_RUNG_COOLDOWN_SECONDS` of the last rung **change**. Only a change holds the window: every refusal above releases it, so a refused scale-down never blocks the next scale-up |
 | `disabled` | `POSTGRES_RUNG_ENABLED` is not `true` |
 | `error` + "Redis unavailable" | **Fails closed.** No Redis means no cooldown and no cross-replica lock, so two ops-center replicas would both restart the primary |
+
+A CPU limit hand-edited **between** rungs steps to the nearest rung in the
+asked direction: 3000m goes down to rung 1 (2000m) or up to rung 2 (4000m), and
+a limit below the floor goes up to rung 0. A scale-down from above the
+workload's ceiling (a lowered `POSTGRES_RUNG_MAX`, or a hand-raised limit) lands
+on the ceiling rather than being refused as `at-ceiling`.
 
 Watch `postgres_rung_current{workload}`, `postgres_rung_at_ceiling{workload}`
 and `postgres_rung_total{workload,direction,result}`.

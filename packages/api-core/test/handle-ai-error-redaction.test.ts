@@ -68,6 +68,50 @@ describe('handleAIError — no raw message reaches the client', () => {
     expect(JSON.stringify(warn.mock.calls)).toContain(KEY);
   });
 
+  describe('an SDK RetryError (the SDK gave up after AI_MAX_RETRIES)', () => {
+    // ai's AI_RetryError carries no statusCode; the provider's status is on its
+    // lastError. Its MESSAGE embeds the last provider error's text verbatim.
+    const providerError = (statusCode: number, headers: Record<string, string> = {}) =>
+      Object.assign(new Error(`Provider said: ${KEY_LIKE}`), { name: 'AI_APICallError', statusCode, responseHeaders: headers });
+    const retryError = (last: unknown) => Object.assign(
+      new Error(`Failed after 3 attempts. Last error: ${KEY_LIKE}`),
+      { name: 'AI_RetryError', reason: 'maxRetriesExceeded', errors: [last, last, last], lastError: last },
+    );
+
+    it.each([
+      [429, 429, 'RATE_LIMIT_EXCEEDED'],
+      [503, 503, 'SERVICE_UNAVAILABLE'],
+      [529, 503, 'SERVICE_UNAVAILABLE'],
+      [401, 502, 'INTERNAL_ERROR'],
+    ])('maps on the LAST attempt\'s status: provider %i → %i', (providerStatus, status, code) => {
+      const res = mockRes();
+      handleAIError(res, retryError(providerError(providerStatus, { 'retry-after': '9' })), 'fallback');
+      expect(res.statusCode).toBe(status);
+      expect(res.body.code).toBe(code);
+      if (status !== 502) expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '9');
+    });
+
+    it('logs only the error class and status — never the RetryError (or provider) message text', () => {
+      const res = mockRes();
+      handleAIError(res, retryError(providerError(503)), 'fallback');
+      const logged = JSON.stringify(warn.mock.calls);
+      expect(logged).toContain('AI_RetryError');
+      expect(logged).toContain('503');
+      expect(logged).not.toContain(KEY);
+      expect(logged).not.toContain('Failed after');
+      expect(JSON.stringify(res.body)).not.toContain(KEY);
+    });
+
+    it('a RetryError whose lastError is itself is not unwrapped forever', () => {
+      const self = Object.assign(new Error('loop'), { name: 'AI_RetryError', lastError: undefined as unknown });
+      self.lastError = self;
+      const res = mockRes();
+      handleAIError(res, self, 'The assistant failed to respond');
+      expect(res.statusCode).toBe(500);
+      expect(res.body.message).toBe('The assistant failed to respond');
+    });
+  });
+
   it('anything else gets the caller fallback, and the raw message is logged', () => {
     const res = mockRes();
     handleAIError(res, new Error(`upstream said ${KEY}`), 'The assistant failed to respond');

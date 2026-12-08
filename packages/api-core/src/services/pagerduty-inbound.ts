@@ -172,6 +172,12 @@ export async function fetchRotaCoverage(cfg: OnCallInboundConfig = onCallInbound
 }
 
 export interface OnCallWebhookEvent {
+  /**
+   * The provider's unique id for this event (`event.id`). The signature covers
+   * only the body, so a captured delivery verifies forever: the receiver dedupes
+   * on this id (and bounds `occurredAt`) to make a replay a no-op.
+   */
+  eventId?: string;
   eventType: string;
   /** Provider incident id — the join back to what we sent. */
   incidentId?: string;
@@ -199,6 +205,7 @@ export function parseOnCallWebhook(body: unknown): OnCallWebhookEvent | null {
   const data = (event.data ?? {}) as Record<string, unknown>;
   const agency = (event.agent ?? {}) as Record<string, unknown>;
   return {
+    eventId: typeof event.id === 'string' && event.id ? event.id : undefined,
     eventType: event.event_type,
     incidentId: typeof data.id === 'string' ? data.id : undefined,
     // PagerDuty echoes the trigger's dedup_key on the incident, which is the

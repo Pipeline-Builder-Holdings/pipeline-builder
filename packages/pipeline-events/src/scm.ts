@@ -54,9 +54,9 @@ const commitResultCache = new BoundedMap<string, CommitInfo>(CACHE_MAX_ENTRIES);
 const lastShaByPipeline = new BoundedMap<string, string>(CACHE_MAX_ENTRIES);
 // Pipelines whose bound we already asked the reporting API for and it had none.
 // Without this, a pipeline that genuinely has never deployed re-asks on every
-// event for the life of the container. BOUNDED (oldest evicted first): a fleet
-// container sees an open-ended set of pipelines, and an evicted entry only costs
-// one more lookup.
+// event for the life of the container. BOUNDED (oldest evicted first): a warm
+// container can see an open-ended set of the account's pipelines over its life,
+// and an evicted entry only costs one more lookup.
 export const NO_RECORDED_DEPLOY_MAX = 1000;
 const noRecordedDeploy = new BoundedMap<string, true>(NO_RECORDED_DEPLOY_MAX);
 // Per-sha CodeCommit metadata cache (date + first-parent) for range walks.
@@ -66,13 +66,18 @@ let scmCooldownUntil = 0;
 // Cap the CodeCommit first-parent walk so a long range can't blow the Lambda timeout.
 const MAX_COMMIT_WALK = 50;
 
-// The forwarder is a fleet Lambda: one warm container resolves events for MANY
-// orgs, so the GitHub token MUST be keyed by the event's resolved org (not a single
-// container-global token) and by the repository's OWNER: an org may store one
-// token per GitHub owner (`<prefix>/<orgId>/github-token/<owner>`, e.g. a
-// fine-grained token) next to its default (`<prefix>/<orgId>/github-token`) —
-// the owner's is read first, as the synth's deploy-time choice does. The prefix
-// comes from PLATFORM_SECRET_NAME (`<prefix>/<containerOrg>/platform`).
+// The forwarder is deployed once per (AWS account, organization) by
+// `setup-account` (account-stack.json): every event it handles is that org's.
+// The GitHub token is keyed by the org the pipeline's OrgId tag names (else the
+// container's own) and by the repository's OWNER: an org may store one token per
+// GitHub owner (`<prefix>/<orgId>/github-token/<owner>`, e.g. a fine-grained
+// token) next to its default (`<prefix>/<orgId>/github-token`) — the owner's is
+// read first, as the synth's deploy-time choice does. The prefix and container org
+// come from PLATFORM_SECRET_NAME (`<prefix>/<containerOrg>/<leaf>`, the
+// `reporting-ingest` credential in a deployed connector). The events role's IAM is
+// the boundary for this read: it grants GetSecretValue on the stack's OWN org's
+// github-token secrets only, so a tag naming another org yields AccessDenied
+// (logged, resolved unauthenticated) — never that org's token.
 // Only a token that was READ is cached for the container's life. A miss (neither
 // secret, empty ones, or a GetSecretValue error — throttling, a network blip, an
 // IAM change still propagating) is negative-cached for GITHUB_TOKEN_MISS_TTL_MS
@@ -85,12 +90,16 @@ export const GITHUB_TOKEN_MISS_TTL_MS = 60_000;
 /**
  * The github-token secrets to try for an org and owner, owner's first. The org
  * is `orgId`, else (the pipeline carried no OrgId tag) the container's own.
- * Empty when PLATFORM_SECRET_NAME isn't the expected `.../platform` shape.
+ * PLATFORM_SECRET_NAME is `<prefix>/<containerOrg>/<leaf>` — setup-account sets
+ * the SCOPED `.../reporting-ingest` credential, so the leaf is not assumed (a
+ * `/platform`-only match never resolved a token in a deployed connector).
+ * Empty when the name has no `<prefix>/<org>/<leaf>` shape.
  */
 function githubTokenSecretNames(orgId: string | null, owner: string | undefined): string[] {
   const name = loadEventsConfig().platformSecretName;
-  if (!name || !name.endsWith('/platform')) return [];
-  const base = name.slice(0, -'/platform'.length); // <prefix>/<containerOrg>
+  const leafAt = name?.lastIndexOf('/') ?? -1;
+  if (!name || leafAt <= 0 || leafAt === name.length - 1) return [];
+  const base = name.slice(0, leafAt); // <prefix>/<containerOrg>
   const slash = base.lastIndexOf('/');
   if (slash <= 0) return [];
   const prefix = base.slice(0, slash);

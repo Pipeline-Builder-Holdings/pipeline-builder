@@ -140,3 +140,14 @@ describe('alertmanager-client', () => {
     await expect(am.listSilences()).rejects.toMatchObject({ kind: 'unreachable' });
   });
 });
+
+describe('alertmanager listAlerts org filter', () => {
+  // `tenancy: platform` alerts can carry an org_id (rules aggregated
+  // `by (org_id)`); they are the operators', so the org filter pins both labels.
+  it('filters on org_id AND tenancy="org" for an org caller', async () => {
+    fetchMock.mockResolvedValue(new Response('[]', { status: 200 }));
+    await am.listAlerts('org-a');
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.getAll('filter')).toEqual(['org_id="org-a"', 'tenancy="org"']);
+  });
+});

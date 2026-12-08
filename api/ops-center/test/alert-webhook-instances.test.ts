@@ -68,6 +68,12 @@ describe('parseAlertWebhookInstances', () => {
     [[{ id: 'mixed', token: 'secret-tok', allowedOrgIds: ['org-a', 42] }], '[0] has an "allowedOrgIds" that is not an array of strings'],
     [[{ id: 'object', token: 'secret-tok', allowedOrgIds: { not: 'an array' } }], '[0] has an "allowedOrgIds" that is not an array of strings'],
     [[{ id: 'wrong-type', token: 'secret-tok', previousToken: 42 }], '[0] has a non-string "previousToken"'],
+    // An EMPTY allowlist read as "no restriction" — the opposite of what an
+    // operator writing `[]` meant, and it also unlocked the platform endpoints.
+    [[{ id: 'nobody', token: 'secret-tok', allowedOrgIds: [] }], '[0] has an empty "allowedOrgIds" (omit it for an unrestricted instance)'],
+    // Only the FIRST entry with an id is ever matched, so a second one's token
+    // could never authenticate (a rotation written as a second entry locks out).
+    [[{ id: 'dup', token: 'secret-tok' }, { id: 'dup', token: 'secret-tok-2' }], '[1] repeats the id of an earlier entry'],
   ])('refuses the whole value at boot when an entry is invalid (%j)', async (value, why) => {
     process.env.ALERT_WEBHOOK_INSTANCES = JSON.stringify(value);
     expect((await loadConfig()).instances).toEqual([]);

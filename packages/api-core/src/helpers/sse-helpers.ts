@@ -108,6 +108,23 @@ interface ProviderCallError {
   responseHeaders?: Record<string, string | undefined>;
 }
 
+/**
+ * The ai-sdk's `AI_RetryError` — thrown once its own retries (`AI_MAX_RETRIES`) are
+ * spent — carries no `statusCode`; the provider's response is on `lastError`. Its
+ * MESSAGE embeds that provider error's text verbatim ("Last error: …").
+ */
+interface SdkRetryError {
+  name: 'AI_RetryError';
+  lastError: unknown;
+}
+
+/** True for an `AI_RetryError` with a `lastError` to unwrap (never itself). */
+function isSdkRetryError(error: unknown): error is SdkRetryError {
+  const e = error as { name?: unknown; lastError?: unknown } | null;
+  return typeof e === 'object' && e !== null && e.name === 'AI_RetryError'
+    && e.lastError !== undefined && e.lastError !== null && e.lastError !== error;
+}
+
 /** `Retry-After` as seconds — either form the header allows (delta-seconds or an HTTP date). */
 function retryAfterSeconds(headers: Record<string, string | undefined> | undefined): number | undefined {
   const raw = headers?.['retry-after'] ?? headers?.['Retry-After'];
@@ -200,14 +217,27 @@ function classifyAIError(error: unknown, fallbackMessage: string): AIErrorRespon
  * text goes to the log.
  */
 export function handleAIError(res: Response, error: unknown, fallbackMessage: string): void {
-  const answer = classifyAIError(error, fallbackMessage);
+  // After the SDK's own retries the provider's error is the RetryError's last
+  // attempt: classify THAT, so a 429 / 5xx / 401 keeps its answer and Retry-After.
+  const retried = isSdkRetryError(error);
+  const cause = retried ? error.lastError : error;
+  const answer = classifyAIError(cause, fallbackMessage);
   // The client gets a sentence of ours; the raw failure (which may be a
-  // provider's text) is kept here so it stays diagnosable.
-  if (!(error instanceof AppError)) {
+  // provider's text) is kept here so it stays diagnosable — except a
+  // RetryError's, whose message repeats the provider's text (which can name a
+  // key): for it only the error class and the provider status are logged.
+  if (!(cause instanceof AppError)) {
+    const providerStatus = (cause as ProviderCallError | null)?.statusCode;
     logger.warn('AI request failed', {
       status: answer.status,
       code: answer.code,
-      error: typeof error === 'string' ? error : errorMessage(error),
+      ...(retried
+        ? {
+          errorClass: 'AI_RetryError',
+          lastErrorClass: (cause as { name?: unknown } | null)?.name,
+          ...(typeof providerStatus === 'number' ? { providerStatus } : {}),
+        }
+        : { error: typeof error === 'string' ? error : errorMessage(error) }),
     });
   }
   if (!res.headersSent) {

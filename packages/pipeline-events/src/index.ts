@@ -116,7 +116,7 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     if (!isRefusal(res.status)) {
-      log.error(`Reporting API returned ${res.status}`, { body });
+      log.error(`Reporting API returned ${res.status}`, { body: body.slice(0, MAX_LOGGED_BODY) });
       // A transient failure (5xx, throttling, an auth failure that survived the
       // re-read) means none of these events landed — every record that carried
       // one must be retried. Records that parsed to nothing (intentional skips)
@@ -142,7 +142,7 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
             logRefused(pair, one.status, oneBody);
             return 'refused' as const;
           }
-          log.error(`Reporting API returned ${one.status} for one event`, { messageId: pair.record.messageId, body: oneBody });
+          log.error(`Reporting API returned ${one.status} for one event`, { messageId: pair.record.messageId, body: oneBody.slice(0, MAX_LOGGED_BODY) });
         } catch (err) {
           log.error('Reporting API call failed for one event', { messageId: pair.record.messageId, error: err instanceof Error ? err.message : String(err) });
         }
@@ -173,6 +173,12 @@ export const handler = async (event: SQSEvent, context?: Pick<Context, 'awsReque
   return batchResponse(failures);
 };
 
+/**
+ * Cap on the reporting API's response body as logged: an upstream error page can
+ * be megabytes, past CloudWatch's per-event limit, and only its start says why.
+ */
+const MAX_LOGGED_BODY = 1000;
+
 /** The ingest POST threw (network failure, timeout) — never an auth or exchange failure. */
 class IngestUnreachableError extends Error {
   constructor(cause: unknown) {
@@ -200,7 +206,7 @@ function logRefused(pair: { record: SQSRecord; parsed: ParsedEvent }, status: nu
   log.error('Reporting ingest refused an event; dropping it', {
     messageId: pair.record.messageId,
     status,
-    body: body.slice(0, 1000),
+    body: body.slice(0, MAX_LOGGED_BODY),
     pipelineId: pair.parsed.pipelineId,
     eventType: pair.parsed.eventType,
     executionId: pair.parsed.executionId,

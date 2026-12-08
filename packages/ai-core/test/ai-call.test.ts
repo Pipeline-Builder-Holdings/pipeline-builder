@@ -50,7 +50,7 @@ describe('limits', () => {
     expect(samplingTemperature('us.anthropic.claude-sonnet-5-5', 0.2)).toBeUndefined();
     expect(samplingTemperature('claude-fable-5-1', 0.2)).toBeUndefined();
     expect(samplingTemperature('claude-haiku-5-5', 0.2)).toBeUndefined();
-    expect(samplingTemperature('claude-haiku-4-5-20251001', 0.2)).toBe(0.2);
+    expect(samplingTemperature('claude-haiku-4-5', 0.2)).toBe(0.2);
     expect(samplingTemperature('gpt-5.6-sol', 0.2)).toBe(0.2);
     expect(aiCallSettings({ selection: { modelId: 'claude-opus-5-5' }, temperature: 0.2 })).not.toHaveProperty('temperature');
     expect(aiCallSettings({ selection: { modelId: 'gpt-5.6-sol' }, temperature: 0.2, maxOutputTokens: 300 }))
@@ -116,6 +116,28 @@ describe('runWithFailover', () => {
       expect(attempt).toHaveBeenCalledTimes(1);
       expect(isRetryableAIError(error)).toBe(false);
     }
+  });
+
+  it('fails over when the SDK gave up after its own retries (RetryError wrapping a 5xx)', async () => {
+    // With AI_MAX_RETRIES > 0 (default 2) the SDK never throws the provider's
+    // APICallError: after the last retry it throws AI_RetryError, which has no
+    // statusCode — so failover never happened on a real overloaded provider.
+    const { APICallError, RetryError } = await import('ai');
+    const apiError = (statusCode: number) => new APICallError({
+      message: `HTTP ${statusCode}`, url: 'https://provider.invalid/v1', requestBodyValues: {}, statusCode,
+    });
+    const exhausted = new RetryError({ message: 'Failed after 3 attempts', reason: 'maxRetriesExceeded', errors: [apiError(529), apiError(503), apiError(503)] });
+    expect(isRetryableAIError(exhausted)).toBe(true);
+    const attempt = jest.fn(async (sel: { provider: string }) => {
+      if (sel.provider === 'anthropic') throw exhausted;
+      return 'ok';
+    });
+    const out = await runWithFailover(platformSel, attempt, { chain: ['openai'] });
+    expect(out.selection.provider).toBe('openai');
+
+    // A retry run that ended on a 4xx, or a rate limit, is still not failed over.
+    expect(isRetryableAIError(new RetryError({ message: 'x', reason: 'errorNotRetryable', errors: [apiError(503), apiError(400)] }))).toBe(false);
+    expect(isRetryableAIError(new RetryError({ message: 'x', reason: 'maxRetriesExceeded', errors: [apiError(429), apiError(429)] }))).toBe(false);
   });
 
   it('classifies retryable failures by status and connection code', () => {

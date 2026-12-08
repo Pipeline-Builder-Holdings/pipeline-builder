@@ -58,6 +58,7 @@ import { recordAuditEvent } from '../helpers/audit.js';
 import { withController } from '../helpers/controller-helper.js';
 import { incCounter, observe } from '../observability/metrics.js';
 import type { AlertmanagerWebhook } from '../services/alert-relay.js';
+import { claimCooldown } from '../utils/cooldown.js';
 
 const logger = createLogger('oncall-webhook');
 
@@ -203,6 +204,23 @@ export const oncallWebhook = withController('On-call paging webhook', async (req
 });
 
 /**
+ * PagerDuty retries a failed webhook "for up to 48 hours" and then drops it
+ * (docs.pagerduty.com/developer/webhook-behavior). A genuine delivery is never
+ * older than that, so anything older is a replay.
+ */
+export const PAGERDUTY_RETRY_WINDOW_MS = 48 * 3600_000;
+/** Tolerated clock skew for an `occurred_at` slightly in the future. */
+const ACK_CLOCK_SKEW_MS = 5 * 60_000;
+/**
+ * How long a seen event id is remembered: the retry window plus an hour. It must
+ * outlast the age bound — a replay old enough for its id to have expired is
+ * then already refused as stale, so no replay is ever accepted twice.
+ */
+export const ACK_REPLAY_GUARD_TTL_SECONDS = (PAGERDUTY_RETRY_WINDOW_MS + 3600_000) / 1000;
+/** The shape of a provider event id worth keying Redis on. */
+const EVENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+/**
  * POST /observability/oncall-ack — what the provider tells US.
  *
  * WHY THIS DIRECTION EXISTS AT ALL. Everything above pushes outward and can
@@ -222,6 +240,20 @@ export const oncallWebhook = withController('On-call paging webhook', async (req
  * record and a latency metric lets anyone who learns the URL assert that a page
  * was handled. That is the single worst lie available in this feature: it makes
  * the system report coverage it does not have.
+ *
+ * REPLAY. The v3 signature covers the body only — no timestamp, no nonce — so a
+ * captured delivery verifies forever, and every replay would write another
+ * "acknowledged" audit record and another latency sample. So, after the
+ * signature: an event with no id or no `occurred_at` (it cannot be checked), or
+ * one older than {@link PAGERDUTY_RETRY_WINDOW_MS}, is answered 2xx with no side
+ * effects (a 4xx would only be dropped, a 5xx retried for two days); and each
+ * event id is claimed once in Redis (`SET NX EX`), so a repeat is the same
+ * no-side-effect 2xx — which is also PagerDuty's own at-least-once redelivery.
+ *
+ * NO REDIS FAILS CLOSED, like every other Redis-guarded webhook here — but as a
+ * 503 rather than a dropped event: PagerDuty retries a 5xx for 48 h, so a Redis
+ * outage delays the acknowledgements instead of losing them or recording them
+ * unguarded.
  */
 export const oncallAckWebhook = withController('On-call acknowledgement webhook', async (req, res) => {
   const cfg = onCallInboundConfig();
@@ -252,6 +284,29 @@ export const oncallAckWebhook = withController('On-call acknowledgement webhook'
   if (!event) {
     incCounter('oncall_ack_webhook_total', { outcome: 'unrecognized' });
     return sendSuccess(res, 200, { handled: false });
+  }
+
+  // Replay guard (see above). The age bound first: it needs no Redis.
+  const occurred = event.occurredAt ? Date.parse(event.occurredAt) : NaN;
+  if (!event.eventId || !EVENT_ID.test(event.eventId) || !Number.isFinite(occurred)) {
+    incCounter('oncall_ack_webhook_total', { outcome: 'unidentified' });
+    return sendSuccess(res, 200, { handled: false, reason: 'unidentified' });
+  }
+  const age = Date.now() - occurred;
+  if (age > PAGERDUTY_RETRY_WINDOW_MS || age < -ACK_CLOCK_SKEW_MS) {
+    incCounter('oncall_ack_webhook_total', { outcome: 'stale' });
+    logger.warn('On-call acknowledgement outside the provider retry window — treated as a replay', { eventId: event.eventId, occurredAt: event.occurredAt });
+    return sendSuccess(res, 200, { handled: false, reason: 'stale' });
+  }
+  const claim = await claimCooldown(`oncall:ack:event:${event.eventId}`, ACK_REPLAY_GUARD_TTL_SECONDS);
+  if (claim.status === 'unavailable') {
+    incCounter('oncall_ack_webhook_total', { outcome: 'no_replay_guard' });
+    logger.error('On-call acknowledgement refused: no Redis to remember event ids — PagerDuty will retry');
+    return sendError(res, 503, 'Replay guard unavailable; retry later');
+  }
+  if (claim.status === 'held') {
+    incCounter('oncall_ack_webhook_total', { outcome: 'duplicate' });
+    return sendSuccess(res, 200, { handled: false, reason: 'duplicate' });
   }
 
   // The agent as the PROVIDER knows them. Recorded as-is and never resolved to

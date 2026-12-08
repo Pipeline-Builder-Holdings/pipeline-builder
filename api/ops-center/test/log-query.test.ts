@@ -44,6 +44,12 @@ describe('resolveTenants', () => {
     expect(() => resolveTenants({ isSuperAdmin: false, orgId: 'acme|other' })).toThrow(LogQueryError);
   });
 
+  it('never resolves a member to the sysadmin-only _infra tenant, whatever the token says', () => {
+    // `_infra` passes the org-id shape check; only the explicit refusal keeps
+    // it sysadmin-only if a token ever carried it as an organization id.
+    expect(() => resolveTenants({ isSuperAdmin: false, orgId: INFRA_TENANT })).toThrow(LogQueryError);
+  });
+
   it('defaults a sysadmin to _infra, not an implicit firehose', () => {
     expect(resolveTenants({ isSuperAdmin: true })).toBe(INFRA_TENANT);
   });
@@ -122,6 +128,18 @@ describe('buildLogQL', () => {
     // asserts the defence rather than the happy path.
     expect(() => parseLogQuery('service_name:"pl\\"atform"')).toThrow();
     expect(() => parseLogQuery('level:err"or')).toThrow();
+  });
+
+  // A quoted phrase or /regex/ may span lines (the token regex allows it), and
+  // LogQL strings cannot hold a raw newline: Loki refused the query and the
+  // user saw a 500 "backend rejected the compiled query".
+  it.each([
+    ['a quoted phrase', '"first\nsecond"', '|= "first\\nsecond"'],
+    ['a regex', '/first\nsecond/', '|~ "first\\nsecond"'],
+  ])('escapes a raw newline in %s instead of emitting it into the LogQL string', (_l, q, expected) => {
+    const logQL = buildLogQL(parseLogQuery(q));
+    expect(logQL).not.toMatch(/[\u0000-\u001f]/);
+    expect(logQL).toContain(expected);
   });
 
   it('parses the stored JSON line before filtering on one of its fields', () => {

@@ -379,11 +379,11 @@ Base path `/api/messages`. Reads require `messages:read`; writes require `messag
 |--------|----------|-------------|------------|
 | `GET` | `/messages` | Inbox (root messages), paginated + viewer-scoped. Filters (all three list routes): `?search=` (subject/content), `isRead`, `priority`, `channel`, `sentBy=me\|org\|others`, `senderUserId`, `counterpartyOrgId`, and `hidden=true` for the rows this org removed from its inbox | `messages:read` |
 | `GET` | `/messages/conversations` \| `/announcements` | Conversations / announcements views | `messages:read` |
-| `GET` | `/messages/unread/count` | Unread count for the caller | `messages:read` |
+| `GET` | `/messages/unread/count` | Unread count for the caller (a message your org sent to another org starts read for your org) | `messages:read` |
 | `GET` | `/messages/deleted` | Recently deleted messages (paginated), for the restore UI | `messages:read` |
 | `GET` | `/messages/recipients/orgs` | `{ orgs: [{ orgId, name, isTeam }] }` — every org in the caller's account the compose picker may offer | `messages:write` |
 | `GET` | `/messages/:id` \| `/:id/thread` | A message / its full thread (viewer-scoped) | `messages:read` |
-| `POST` | `/messages` | Send a conversation or announcement | `messages:write` |
+| `POST` | `/messages` | Send a conversation or announcement. The `support` and `notifications` channels are reserved (403 for a member; sysadmins and services only) — support goes through `POST /messages/support` | `messages:write` |
 | `POST` | `/messages/support` | Contact support: a conversation to the support desk. Body is `subject`, `content`, optional `priority` / `attachmentIds` — **no recipient**: the server forces `recipientOrgId` to the system support org and `channel` to `support`, and ignores any `recipientOrgId` / `recipientUserId` / `messageType` / `channel` in the body. Opens a support case when the sender is a designated support contact or the account has a one-time incident to spend; the message lands either way. See [Support](support.md) | `messages:read` |
 | `POST` | `/messages/:id/reply` | Reply to a thread. On an announcement it starts a new support conversation instead (see below) | `messages:write` |
 | `PATCH` | `/messages/:id` | Edit a sent message's `content` (author only; 404 otherwise). Audited `message.update` | `messages:write` |
@@ -394,7 +394,7 @@ Base path `/api/messages`. Reads require `messages:read`; writes require `messag
 | `DELETE` \| `POST` | `/messages/:id[/restore]` | Soft-delete / restore (restore + step-up) | `messages:write` |
 | `POST` | `/messages/:id/purge` | Permanently delete an already soft-deleted message (+ step-up); 404 for a live one. Audited `message.purge` | `messages:write` |
 | `POST` | `/messages/delete` | Bulk soft-delete `{ ids }` (≤ 200). Same per-row rule as `DELETE /messages/:id` — a non-admin's own root messages only — so refused / missing ids come back in `refused` / `notFound` rather than failing the call; one `message.delete` audit row per deleted message | `messages:write` |
-| `POST` | `/messages/hide` | Remove from THIS org's inbox — a view change, not a delete. Body is the list filters (an empty body = the whole tab) and/or `ids` (≤ 200), AND-ed with visibility | `messages:read` |
+| `POST` | `/messages/hide` | Remove from THIS org's inbox — a view change, not a delete. Body is the list filters (an empty body = the whole tab) and/or `ids` (≤ 200), AND-ed with visibility. A removed message leaves the inbox lists only: it still opens, replies, downloads and deletes by id | `messages:read` |
 | `POST` | `/messages/unhide` | Put `{ ids }` back into this org's inbox (the undo of `/hide`) | `messages:read` |
 | `POST` | `/messages/read` | Set this org's read state on `{ ids, isRead }`. `true` also marks each thread's replies read; `false` clears the root only | `messages:read` |
 | `PUT` | `/messages/:id/read` \| `/:id/thread/read` | Mark one message / a whole thread read for this org | `messages:read` |
@@ -408,7 +408,7 @@ Base path `/api/messages`. Reads require `messages:read`; writes require `messag
 | `PATCH` | `/messages/support/:id/transfer` | `{ tenantContact }` — hand the case to another designated support contact of its org (author or current contact only). Audited `support.case.transfer` | `messages:read` |
 | `PATCH` | `/messages/support/:id/satisfaction` | `{ satisfaction: 1–5, comment? }` — rate a resolved or closed case (409 before that); tenant participants only, not audited | `messages:read` |
 | `GET` | `/messages/support/queue` | Staff queue: every open case across all tenants, longest-waiting first (`?limit=`, `?cursor=`) | `support_cases:write` (system org + MFA) |
-| `PATCH` | `/messages/support/:id/severity` \| `/:id/assign` | Staff: `{ severity }` / `{ assignedTo }` (a user id, or `null` to release). Audited `support.case.severity` / `support.case.assign` | `support_cases:write` (system org + MFA) |
+| `PATCH` | `/messages/support/:id/severity` \| `/:id/assign` | Staff: `{ severity }` / `{ assignedTo }` (a non-blank user id ≤ 255 characters, or `null` to release). Audited `support.case.severity` / `support.case.assign` | `support_cases:write` (system org + MFA) |
 | `PATCH` | `/messages/support/bulk` | Staff: `{ threadIds (≤ 100), action: 'assign' \| 'close', assignedTo? }` → `{ moved, requested }`; one audit row per moved case | `support_cases:write` (system org + MFA) |
 | `GET` \| `POST` \| `DELETE` | `/messages/support/:id/notes[/:noteId]` | Staff-only internal notes on a case (`{ content }` ≤ 5000), never shown to the tenant. Audited `support.case.note` | `support_cases:write` (system org + MFA) |
 | `GET` \| `POST` \| `PATCH` \| `DELETE` | `/messages/support/canned[/:id]` | The system-wide canned-reply library (`{ title ≤ 200, body ≤ 5000 }`). Audited `support.canned.write` | `support_content:write` (system org + MFA) |

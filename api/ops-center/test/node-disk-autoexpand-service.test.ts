@@ -180,6 +180,21 @@ describe('expandNodeDisk — the happy path', () => {
   });
 });
 
+describe('expandNodeDisk — an unreadable original tag', () => {
+  it.each(['garbage', '0', '-5'])('re-tags an original of %p with the current size, so the ceiling cannot compound', async (bad) => {
+    // Left as-is, every run fell back to the CURRENT size as the base, so the
+    // 4x ceiling moved up with the volume and only maxGi ever stopped it.
+    ec2Reply = (cmd) => (cmd.__type === 'DescribeVolumes'
+      ? { Volumes: [{ VolumeId: 'vol-1', Size: 100, Tags: [{ Key: ORIGINAL_TAG, Value: bad }] }] }
+      : {});
+    expect(await expandNodeDisk(CFG)).toMatchObject({ outcome: 'expanded', fromGi: 100, toGi: 150 });
+    expect(ec2Sent[1].input).toEqual({
+      Resources: ['vol-1'],
+      Tags: [{ Key: ORIGINAL_TAG, Value: '100' }, { Key: FS_PENDING_TAG, Value: 'true' }],
+    });
+  });
+});
+
 describe('expandNodeDisk — safety limits and failures', () => {
   it('at the ceiling: refuses, raises the at-ceiling gauge, releases nothing and modifies nothing', async () => {
     ec2Reply = (cmd) => (cmd.__type === 'DescribeVolumes'

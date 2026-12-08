@@ -109,6 +109,36 @@ describe('log search tenancy', () => {
   });
 });
 
+describe('bad input is a 400, never a backend "rejection" 500', () => {
+  // RE2 is the authority on a /regex/ term, so a pattern it cannot parse comes
+  // back from Loki as a 400 — which the shared mapping turned into a 500
+  // "Log backend rejected the compiled query" for what is the user's typo.
+  it('an unparseable /regex/ term answers 400', async () => {
+    queryLogs.mockRejectedValueOnce({
+      kind: 'upstream-4xx',
+      status: 400,
+      message: 'parse error at line 1, col 22: error parsing regexp: missing closing ): `(`',
+    });
+    const res = await call(ctl.logSearch, MEMBER, { q: '/(/' });
+    expect(res.statusCode).toBe(400);
+    expect(JSON.stringify(res.body)).toMatch(/regular expression/i);
+  });
+
+  it('any other backend rejection stays a 500 (our compiler bug)', async () => {
+    queryLogs.mockRejectedValueOnce({ kind: 'upstream-4xx', status: 400, message: 'parse error at line 1, col 1: syntax error' });
+    const res = await call(ctl.logSearch, MEMBER, { q: '/(/' });
+    expect(res.statusCode).toBe(500);
+  });
+
+  // A context anchor outside [0, now] reached Loki as `-1e+306`-style nanosecond
+  // strings it cannot parse — again a 500 for bad input.
+  it.each(['-1', '1e300', String(Date.now() + 10 * 60_000)])('a context anchor at=%p outside [0, now] answers 400', async (at) => {
+    const res = await call(ctl.logContext, MEMBER, { at });
+    expect(res.statusCode).toBe(400);
+    expect(queryLogs).not.toHaveBeenCalled();
+  });
+});
+
 describe('orgs=all', () => {
   it('lists live orgs in id order and leaves room for _infra', async () => {
     orgRows = [{ _id: 'o1' }, { _id: 'o2' }];
@@ -267,5 +297,39 @@ describe('log export', () => {
     expect(audit).toHaveBeenCalledWith(expect.anything(), 'observability.logs.export', expect.objectContaining({
       details: expect.objectContaining({ truncated: true, lines: 1 }),
     }));
+  });
+});
+
+describe('log export failure before the first byte', () => {
+  // The first Loki page was read only AFTER the download headers and preamble
+  // were written, so Loki being down (or refusing a bad /regex/) produced a 200
+  // file whose footer blamed "the export cap" — never an error.
+  it.each([
+    ['Loki unreachable', { kind: 'unreachable', message: 'connect ECONNREFUSED' }, 502],
+    ['a regex RE2 cannot parse', { kind: 'upstream-4xx', status: 400, message: 'error parsing regexp: missing closing )' }, 400],
+  ])('%s is an HTTP error, not a 200 download', async (_l, failure, status) => {
+    iterateLogs = async function* () { throw failure; };
+    const written: string[] = [];
+    const headers: string[] = [];
+    const res: Record<string, unknown> & { statusCode?: number } = {};
+    Object.assign(res, {
+      destroyed: false,
+      status(c: number) { res.statusCode = c; return res; },
+      json() { return res; },
+      setHeader(name: string) { headers.push(name); return res; },
+      write: (c: string) => { written.push(c); return true; },
+      end() { return res; },
+    });
+    try {
+      await (ctl.logExport as unknown as (req: unknown, r: unknown) => Promise<void>)(
+        { user: MEMBER, query: { range: '1h', q: '/(/' }, headers: {} }, res,
+      );
+    } finally {
+      iterateLogs = async function* () { /* nothing */ };
+    }
+    expect(res.statusCode).toBe(status);
+    expect(written).toEqual([]);
+    expect(headers).not.toContain('Content-Disposition');
+    expect(audit).not.toHaveBeenCalledWith(expect.anything(), 'observability.logs.export', expect.anything());
   });
 });

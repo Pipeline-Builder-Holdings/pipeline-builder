@@ -173,7 +173,7 @@ function extractCommit(detail: Record<string, unknown>): { commitSha?: string; c
   };
 }
 
-function classifyEvent(detailType: string): { eventType: string; eventSource: string } {
+function classifyEvent(detailType: string): { eventType: string; eventSource: string } | null {
   if (detailType.includes('Pipeline Execution')) return { eventType: 'PIPELINE', eventSource: 'codepipeline' };
   if (detailType.includes('Stage Execution')) return { eventType: 'STAGE', eventSource: 'codepipeline' };
   if (detailType.includes('Action Execution')) return { eventType: 'ACTION', eventSource: 'codepipeline' };
@@ -183,7 +183,42 @@ function classifyEvent(detailType: string): { eventType: string; eventSource: st
   // recorded directly by the plugin service). The 'codebuild' source is what
   // routes the drop; keep this branch only for that.
   if (detailType.includes('Build State')) return { eventType: 'BUILD', eventSource: 'codebuild' };
-  return { eventType: 'PIPELINE', eventSource: 'codepipeline' };
+  // Anything else is not a state change this forwarder understands: classifying
+  // it as a PIPELINE event recorded a row with whatever `state` it carried.
+  return null;
+}
+
+/** An AWS region (`us-east-1`, `us-gov-west-1`, `cn-north-1`) — the forwarder stack's HomeRegion pattern. */
+const REGION_RE = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+/** A 12-digit AWS account id. */
+const ACCOUNT_RE = /^\d{12}$/;
+/** A CodePipeline name, as CodePipeline itself constrains it. */
+const PIPELINE_NAME_RE = /^[A-Za-z0-9.@_-]{1,100}$/;
+
+/** The account id in an SQS queue ARN (`arn:<partition>:sqs:<region>:<account>:<name>`), or undefined. */
+function queueAccount(queueArn: string | undefined): string | undefined {
+  const parts = queueArn?.split(':');
+  return parts && parts.length >= 6 && parts[0] === 'arn' && parts[2] === 'sqs' && ACCOUNT_RE.test(parts[4]!) ? parts[4] : undefined;
+}
+
+/**
+ * Why a CodePipeline envelope cannot be a real state change of THIS account's
+ * pipelines, or null when it can. Every field checked here goes into the
+ * tag-lookup ARN: a missing region made the SDK throw (a RETRY — redelivered
+ * until the DLQ, then redriven), and a pipeline name carrying `:` or `/`
+ * addresses a different resource than the one the event names. An account other
+ * than the queue's cannot be resolved by this role either. The SQS queue only
+ * accepts the EventBridge rule, so none of this is reachable from AWS's own
+ * events — it is what keeps a malformed or foreign envelope a skip, not a loop.
+ */
+function envelopeProblem(event: { source?: unknown; region?: unknown; account?: unknown }, pipeline: unknown, queueArn: string | undefined): string | null {
+  if (event.source !== 'aws.codepipeline') return 'source is not aws.codepipeline';
+  if (typeof event.region !== 'string' || !REGION_RE.test(event.region)) return 'region is missing or malformed';
+  if (typeof event.account !== 'string' || !ACCOUNT_RE.test(event.account)) return 'account is missing or malformed';
+  const own = queueAccount(queueArn);
+  if (own !== undefined && event.account !== own) return 'account is not the queue\'s account';
+  if (typeof pipeline !== 'string' || !PIPELINE_NAME_RE.test(pipeline)) return 'pipeline name is missing or malformed';
+  return null;
 }
 
 /** Parse + resolve one record to a reportable event, or null to skip it. */
@@ -223,7 +258,12 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
     return null;
   }
 
-  const { eventType, eventSource } = classifyEvent(event['detail-type']);
+  const classified = classifyEvent(event['detail-type']);
+  if (!classified) {
+    log.warn('Skipping event with an unrecognised detail-type', { messageId: record.messageId, detailType: event['detail-type'].slice(0, 100) });
+    return null;
+  }
+  const { eventType, eventSource } = classified;
   const detail = { ...event.detail };
   // The raw account never needs to leave AWS now — drop it from the payload.
   delete detail.account;
@@ -236,11 +276,12 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
     return null;
   }
 
-  const pipelineName = detail.pipeline as string | undefined;
-  if (!pipelineName) {
-    log.warn('CodePipeline event missing pipeline name — skipping');
+  const problem = envelopeProblem(event, detail.pipeline, record.eventSourceARN);
+  if (problem) {
+    log.warn(`Skipping CodePipeline event: ${problem}`, { messageId: record.messageId });
     return null;
   }
+  const pipelineName = detail.pipeline as string;
 
   // Resolve the pipeline's pb.pipeline-id (= platform pipelineId) + pb.deploys map.
   // The ARN is only a transient handle for the tag lookup; it is never stored.
@@ -314,6 +355,9 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
       if (JSON.stringify(detail).length >= MAX_DETAIL_BYTES) {
         detail.pbFailure = { ...failure, plugins: failure.plugins.map(({ plugin, code }) => ({ plugin, code })) };
       }
+      // Still too big: drop it. A refused detail is a refused EVENT (dropped for
+      // good), and the code + message still ride on `errorMessage` below.
+      if (JSON.stringify(detail).length >= MAX_DETAIL_BYTES) delete detail.pbFailure;
       errorMessage = `${failure.code}: ${failure.message}`.slice(0, MAX_ERROR_MESSAGE);
     }
   }

@@ -65,6 +65,27 @@ export function validateRecipient(input: RecipientInput): RecipientRejection | n
   return null;
 }
 
+/**
+ * Channels only the platform writes: `support` is POST /messages/support's (it
+ * applies the severity admission and the case decision), `notifications` is
+ * POST /internal/notify's (and what the notification age-out recognises).
+ */
+export const RESERVED_CHANNELS: ReadonlySet<string> = new Set(['support', 'notifications']);
+
+/**
+ * The `readBy` a new row starts with: the SENDING org has read its own message.
+ *
+ * Read state is per ORG, so an empty map left every message an org sent
+ * unread for that org — its own badge went up on each send and its own thread
+ * rendered unread. Not stamped when the sender org is also the recipient (a
+ * same-org message): there the one key is the recipient's too, and stamping it
+ * would mark the message read for the member it was sent to.
+ */
+export function senderReadBy(senderOrgId: string, recipientOrgId: string, now: Date = new Date()): Record<string, string> {
+  const sender = senderOrgId.toLowerCase();
+  return sender === recipientOrgId.toLowerCase() ? {} : { [sender]: now.toISOString() };
+}
+
 export interface NewMessageNotification {
   /** Recipient org of the message; '*' broadcasts to every connected org. */
   recipientOrgId: string;

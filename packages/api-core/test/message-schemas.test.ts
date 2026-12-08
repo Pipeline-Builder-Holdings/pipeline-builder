@@ -83,6 +83,14 @@ describe('MessageFilterSchema', () => {
 });
 
 describe('MessageCreateSchema', () => {
+  // recipient_org_id is VARCHAR(255): a longer id must be a 400 here, not a
+  // 500 from the INSERT (sysadmins and services skip the reachability lookup).
+  it('bounds recipientOrgId to the column width', () => {
+    const body = { subject: 'Hi', content: 'Body' };
+    expect(MessageCreateSchema.safeParse({ ...body, recipientOrgId: 'o'.repeat(255) }).success).toBe(true);
+    expect(MessageCreateSchema.safeParse({ ...body, recipientOrgId: 'o'.repeat(256) }).success).toBe(false);
+  });
+
   it('should parse valid creation body', () => {
     const result = MessageCreateSchema.parse({
       recipientOrgId: 'org-456',

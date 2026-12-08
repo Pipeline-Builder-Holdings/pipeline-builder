@@ -422,10 +422,9 @@ describe('MessageService', () => {
 
       await service.markAsRead('msg-1', 'org-1', 'user-1');
 
-      expect(mockBuildMessageConditions).toHaveBeenCalledWith(
-        { id: 'msg-1', isActive: true },
-        'org-1',
-      );
+      // By id ⇒ hidden-agnostic (`hidden: 'any'`), so a message this org
+      // removed from its inbox can still be opened and read.
+      expect(mockBuildMessageConditions).toHaveBeenCalledWith({ id: 'msg-1', isActive: true, hidden: 'any' }, 'org-1');
     });
 
     it('routes the fallback existence select through buildMessageConditions with {id, isActive:true}', async () => {
@@ -443,10 +442,7 @@ describe('MessageService', () => {
       // Called for both the update predicate and the fallback existence select,
       // each with the shared {id, isActive:true} filter. The viewer is no longer
       // an explicit key here — it arrives via the withViewerContext stamp.
-      expect(mockBuildMessageConditions).toHaveBeenCalledWith(
-        { id: 'msg-1', isActive: true },
-        'org-1',
-      );
+      expect(mockBuildMessageConditions).toHaveBeenCalledWith({ id: 'msg-1', isActive: true, hidden: 'any' }, 'org-1');
       expect(mockBuildMessageConditions).toHaveBeenCalledTimes(2);
     });
   });
