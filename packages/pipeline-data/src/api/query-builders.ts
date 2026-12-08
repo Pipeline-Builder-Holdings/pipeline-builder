@@ -387,8 +387,13 @@ export function buildMessageConditions(
   //
   // `hidden: true` flips it to ONLY the rows this org removed (the "Removed"
   // view / unhide scope) — still inside the same visibility branch above.
-  const hiddenHere = sql`(coalesce(${schema.message.hiddenBy}, '{}'::jsonb) ? ${normalizedOrgId})`;
-  conditions.push(filter.hidden ? hiddenHere : sql`not ${hiddenHere}`);
+  //
+  // `hidden: 'any'` adds no condition at all: both sides of the stamp, for the
+  // by-id paths, which address one message rather than list an inbox.
+  if (filter.hidden !== 'any') {
+    const hiddenHere = sql`(coalesce(${schema.message.hiddenBy}, '{}'::jsonb) ? ${normalizedOrgId})`;
+    conditions.push(filter.hidden ? hiddenHere : sql`not ${hiddenHere}`);
+  }
 
   // Active filter (default to active only)
   if (filter.isActive !== undefined) {

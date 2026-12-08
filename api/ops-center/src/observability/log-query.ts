@@ -70,9 +70,14 @@ export class LogQueryError extends Error {}
 const SAFE_VALUE = /^[A-Za-z0-9_.:@/+-]{1,200}$/;
 const SECRET_SEARCH_REFUSED = 'That search term looks like a credential. Searching for secrets is not permitted.';
 
-/** Escape a value for a LogQL double-quoted string. */
+/**
+ * Escape a value for a LogQL double-quoted string (Go `strconv.Unquote`
+ * syntax). JSON's escaping is a subset of Go's: `"` and `\` escaped, and every
+ * control character — notably a raw newline, which a quoted phrase or a
+ * `/regex/` can carry and which a LogQL string may not — as `\n` / `\uXXXX`.
+ */
 function quote(value: string): string {
-  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return JSON.stringify(value);
 }
 
 /**
@@ -89,7 +94,8 @@ export function resolveTenants(
 ): string {
   if (!scope.isSuperAdmin) {
     const org = scope.orgId?.trim();
-    if (!isValidOrgId(org)) {
+    // `_infra` has the shape of an org id; it is still never a member's tenant.
+    if (!isValidOrgId(org) || org === INFRA_TENANT) {
       throw new LogQueryError('No organization on the caller; cannot scope a log query');
     }
     return org;

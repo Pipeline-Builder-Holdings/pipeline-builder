@@ -518,6 +518,21 @@ describe('ai-core provider-registry', () => {
       );
     });
 
+    it('REFUSES a bring-your-own key: the endpoint is the platform\'s own server, not the caller\'s account', async () => {
+      // A local server ignores the key, so honouring one served the request on
+      // the PLATFORM's model while recording keySource 'request' — which the
+      // quota ledger leaves out of the platform token budget — and forwarded the
+      // caller's secret to the operator's endpoint.
+      process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://ask-model:12434/v1';
+      process.env.OPENAI_COMPATIBLE_MODELS = 'qwen2.5-coder';
+      const { createModelWithKey, resolveModelSelection } = await freshImport();
+      const key = 'x'.repeat(24);
+
+      expect(() => createModelWithKey('openai-compatible', 'qwen2.5-coder', key)).toThrow('does not accept an API key');
+      expect(() => resolveModelSelection({ provider: 'openai-compatible', model: 'qwen2.5-coder', apiKey: key })).toThrow('does not accept an API key');
+      expect(createOpenAICompatible).not.toHaveBeenCalled();
+    });
+
     it('resolveModel rejects a model id not served by the local endpoint', async () => {
       process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://ask-model:12434/v1';
       process.env.OPENAI_COMPATIBLE_MODELS = 'qwen2.5-coder';

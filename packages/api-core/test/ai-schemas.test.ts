@@ -51,6 +51,24 @@ describe('AIGenerateBodySchema', () => {
     const result = AIGenerateBodySchema.safeParse({ ...validBody, apiKey: '' });
     expect(result.success).toBe(false);
   });
+
+  it('bounds provider, model, apiKey and fallbackProviders (each reaches provider resolution or an outbound header)', () => {
+    const ok = (extra: Record<string, unknown>) => AIGenerateBodySchema.safeParse({ ...validBody, ...extra }).success;
+    expect(ok({ provider: 'p'.repeat(64), model: 'm'.repeat(256), apiKey: 'x'.repeat(1000), fallbackProviders: Array(10).fill('p'.repeat(64)) })).toBe(true);
+    expect(ok({ provider: 'p'.repeat(65) })).toBe(false);
+    expect(ok({ model: 'm'.repeat(257) })).toBe(false);
+    expect(ok({ apiKey: 'x'.repeat(1001) })).toBe(false);
+    expect(ok({ fallbackProviders: Array(11).fill('openai') })).toBe(false);
+    expect(ok({ fallbackProviders: ['p'.repeat(65)] })).toBe(false);
+  });
+
+  it('applies the same provider/model/apiKey bounds to the from-URL body', () => {
+    const base = { gitUrl: 'https://github.com/acme/app', provider: 'anthropic', model: 'claude-sonnet-5-5' };
+    expect(AIGenerateFromUrlBodySchema.safeParse(base).success).toBe(true);
+    expect(AIGenerateFromUrlBodySchema.safeParse({ ...base, provider: 'p'.repeat(65) }).success).toBe(false);
+    expect(AIGenerateFromUrlBodySchema.safeParse({ ...base, model: 'm'.repeat(257) }).success).toBe(false);
+    expect(AIGenerateFromUrlBodySchema.safeParse({ ...base, apiKey: 'x'.repeat(1001) }).success).toBe(false);
+  });
 });
 
 describe('PluginDeployGeneratedSchema', () => {

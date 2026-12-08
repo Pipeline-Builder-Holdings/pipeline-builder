@@ -33,7 +33,7 @@ import { schema, countCasesInWindow, openSupportCase, findCaseByThread, isPremiu
 import { Router } from 'express';
 import type { Response } from 'express';
 import { config } from '../config.js';
-import { notifyNewMessage, validateRecipient } from '../helpers/new-message.js';
+import { RESERVED_CHANNELS, notifyNewMessage, senderReadBy, validateRecipient } from '../helpers/new-message.js';
 import type { NewMessageNotification } from '../helpers/new-message.js';
 import { enrichOneWithOrgNames } from '../helpers/org-names.js';
 import { isRecipientReachable, isTargetUserReachable } from '../helpers/org-reachability.js';
@@ -140,7 +140,12 @@ async function persistAndRespond(
   res: Response,
   opts: PersistOptions,
 ): Promise<void> {
-  const message = await messageService.create(opts.data, opts.userId);
+  // The sender has read what it just wrote (see `senderReadBy`) — stamped here
+  // so no send route can forget it.
+  const message = await messageService.create(
+    { ...opts.data, readBy: senderReadBy(opts.data.orgId ?? opts.orgId, opts.data.recipientOrgId) },
+    opts.userId,
+  );
 
   if (opts.attachmentIds?.length) {
     const linked = await attachmentService.linkToMessage(opts.attachmentIds, message.id, opts.orgId, opts.userId);
@@ -209,6 +214,21 @@ export function createCreateMessageRoutes(sseManager: SSEManager): Router {
       return rejection.status === 403
         ? sendError(res, 403, rejection.message, rejection.code)
         : sendBadRequest(res, rejection.message, rejection.code);
+    }
+
+    // Reserved channels belong to the platform: `support` is filed through
+    // POST /messages/support (severity admission + the case decision), and
+    // `notifications` is what POST /internal/notify writes. A member stamping
+    // either here would skip that admission (an unentitled `urgent` in the
+    // desk's support filter) or dress an ordinary message as a system notice.
+    // Sysadmins and service principals (support replies out) may use them.
+    if (channel && RESERVED_CHANNELS.has(channel.toLowerCase()) && !isSystemAdmin(req) && !isServicePrincipal(req)) {
+      return sendError(
+        res,
+        403,
+        `The "${channel.toLowerCase()}" channel is reserved; contact support through the support form instead`,
+        ErrorCode.INSUFFICIENT_PERMISSIONS,
+      );
     }
 
     // Cross-tenant send gate. A non-sysadmin member may only start a

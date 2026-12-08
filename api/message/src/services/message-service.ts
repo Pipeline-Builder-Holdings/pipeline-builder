@@ -63,7 +63,14 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    * org). See `withViewerContext`.
    */
   protected buildConditions(filter: Partial<MessageFilter>, orgId: string): SQL[] {
-    return buildMessageConditions(withViewerContext(filter), orgId);
+    // An id-addressed read or write (open, thread, attachments, reply,
+    // mark-read, delete) reaches a message whether or not this org removed it
+    // from its inbox: `hiddenBy` is inbox state, never visibility. Hiding
+    // applied to these paths made a message opened from the Removed view 404,
+    // left its author unable to delete it, and (below) dropped its tombstone
+    // from the recently-deleted list so it could not be restored.
+    const byId = filter.id !== undefined && filter.hidden === undefined;
+    return buildMessageConditions(withViewerContext(byId ? { ...filter, hidden: 'any' } : filter), orgId);
   }
 
   /**
@@ -72,13 +79,16 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
    * The inherited tombstone reads only had a `visibility`-column rung, which
    * messages do not have — so a same-org message private to one member was
    * readable by every colleague once deleted.
+   *
+   * Hidden-agnostic (`hidden: 'any'`): a message the org had removed from its
+   * inbox before deleting it is still its tombstone to list and restore.
    */
   private viewerTombstoneConditions(orgId: string, id?: string): SQL[] {
     return [
       ...(id !== undefined ? [eq(schema.message.id, id)] : []),
       eq(schema.message.orgId, orgId),
       isNotNull(schema.message.deletedAt),
-      ...this.buildConditions({ isActive: false }, orgId),
+      ...this.buildConditions({ isActive: false, hidden: 'any' }, orgId),
     ];
   }
 

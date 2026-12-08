@@ -27,6 +27,16 @@ const PLUGIN_NAME_MAX = 64;
 /** Longest plugin version string (api/plugin's `pluginIdentityProblem`). */
 const PLUGIN_VERSION_MAX = 50;
 
+/**
+ * Bounds on the model-selection fields. Each reaches provider resolution (and
+ * `apiKey` an outbound request header), so an oversized one is refused here —
+ * the same bounds as the Ask agent's body (api/ask-agent `AskBodySchema`).
+ */
+const AI_PROVIDER_MAX = 64;
+const AI_MODEL_MAX = 256;
+const AI_API_KEY_MAX = 1000;
+const AI_FALLBACK_PROVIDERS_MAX = 10;
+
 // AI Generation Request
 
 /**
@@ -41,13 +51,13 @@ export const AIGenerateBodySchema = z.object({
     .max(MAX_PROMPT_LENGTH, `Prompt must be ${MAX_PROMPT_LENGTH} characters or fewer`),
 
   /** AI provider identifier (e.g. "anthropic", "openai", "google"). */
-  provider: z.string().min(1, 'A provider is required (e.g., "anthropic", "openai", "google")'),
+  provider: z.string().min(1, 'A provider is required (e.g., "anthropic", "openai", "google")').max(AI_PROVIDER_MAX),
 
   /** AI model identifier (e.g. "claude-sonnet-5-5", "gpt-5.6-sol"). */
-  model: z.string().min(1, 'A model is required (e.g., "claude-sonnet-5-5", "gpt-5.6-sol")'),
+  model: z.string().min(1, 'A model is required (e.g., "claude-sonnet-5-5", "gpt-5.6-sol")').max(AI_MODEL_MAX),
 
   /** Optional custom API key to override the server/org key for this request. */
-  apiKey: z.string().min(1).optional(),
+  apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
 
   /** Previous pipeline config for iterative refinement. */
   previousConfig: z.record(z.string(), z.unknown())
@@ -55,7 +65,7 @@ export const AIGenerateBodySchema = z.object({
     .optional(),
 
   /** Fallback AI providers if primary fails (e.g., ["openai", "google"]). */
-  fallbackProviders: z.array(z.string()).optional(),
+  fallbackProviders: z.array(z.string().max(AI_PROVIDER_MAX)).max(AI_FALLBACK_PROVIDERS_MAX).optional(),
 });
 
 // Plugin Deploy-Generated Request
@@ -200,13 +210,13 @@ export const AIGenerateFromUrlBodySchema = z.object({
   gitUrl: GitUrlSchema,
 
   /** AI provider identifier (e.g. "anthropic", "openai", "google"). */
-  provider: z.string().min(1, 'A provider is required'),
+  provider: z.string().min(1, 'A provider is required').max(AI_PROVIDER_MAX),
 
   /** AI model identifier (e.g. "claude-sonnet-5-5", "gpt-5.6-sol"). */
-  model: z.string().min(1, 'A model is required'),
+  model: z.string().min(1, 'A model is required').max(AI_MODEL_MAX),
 
   /** Optional custom API key to override the server config. */
-  apiKey: z.string().min(1).optional(),
+  apiKey: z.string().min(1).max(AI_API_KEY_MAX).optional(),
 
   /** Optional authentication token for accessing private repositories. */
   repoToken: z.string().min(1).optional(),

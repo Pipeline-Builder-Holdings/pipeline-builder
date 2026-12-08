@@ -124,6 +124,27 @@ describe('GitHub token cache', () => {
   });
 });
 
+describe('github-token secret path from the deployed PLATFORM_SECRET_NAME', () => {
+  // setup-account points the events Lambda at the SCOPED reporting credential
+  // (`pipeline-builder/<org>/reporting-ingest`), not at `.../platform`. The
+  // github-token path derived from it must not depend on the leaf.
+  it('derives <prefix>/<org>/github-token from a reporting-ingest secret name', async () => {
+    process.env.PLATFORM_SECRET_NAME = 'pipeline-builder/container-org/reporting-ingest';
+    mockSend.mockImplementation(async (cmd) => (
+      (cmd as { SecretId: string }).SecretId === 'pipeline-builder/container-org/github-token'
+        ? { SecretString: 'ghp_container' }
+        : Promise.reject(Object.assign(new Error('nf'), { name: 'ResourceNotFoundException' }))
+    ));
+    const spy = routeFetch(BASE_ROUTES);
+    await resolveCommitInfo('p1', null, 'us-east-1', GH('sha1'));
+    expect(mockSend.mock.calls.map((c) => (c[0] as { SecretId: string }).SecretId)).toEqual([
+      'pipeline-builder/container-org/github-token/acme',
+      'pipeline-builder/container-org/github-token',
+    ]);
+    expect(githubAuth(spy)).toEqual(['Bearer ghp_container']);
+  });
+});
+
 describe('per-owner GitHub token', () => {
   const NOT_FOUND = () => Promise.reject(Object.assign(new Error('nf'), { name: 'ResourceNotFoundException' }));
   const secrets = (byId: Record<string, string>) => mockSend.mockImplementation(async (cmd) => {

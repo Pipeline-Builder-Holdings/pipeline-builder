@@ -7,7 +7,7 @@ import type { SSEManager } from '@pipeline-builder/api-server';
 import { runWithTenantContext, type MessageInsert } from '@pipeline-builder/pipeline-data';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { notifyNewMessage } from '../helpers/new-message.js';
+import { notifyNewMessage, senderReadBy } from '../helpers/new-message.js';
 import { messageService } from '../services/message-service.js';
 
 const logger = createLogger('internal-notify');
@@ -73,6 +73,8 @@ export function createInternalNotifyRoutes(sseManager: SSEManager): Router {
         ...(priority ? { priority } : {}),
         createdBy: SYSTEM_ACTOR_ID,
         updatedBy: SYSTEM_ACTOR_ID,
+        // The sender (system) has read its own notice; see `senderReadBy`.
+        readBy: senderReadBy(SYSTEM_ORG_ID, recipient),
       };
       // Author as the system tenant (isSuperAdmin → enforceOrgId is a no-op), not
       // the recipient-org scope the service token carries. See the class doc.

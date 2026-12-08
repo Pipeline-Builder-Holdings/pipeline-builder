@@ -1,6 +1,6 @@
 // GENERATED FROM docs/oncall-paging.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b675eb7cf246711efa6c49819a81bcab9f04ae1ba3a4baac2c8c03dc4267da83
+// SOURCE-SHA256: 8fd6c29ea7d025f002f64187e64301a342f814f8eeaf547689203ebacef1f327
 // SPDX-License-Identifier: Apache-2.0
 import { BellRing } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -163,6 +163,10 @@ export const oncallPagingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "PagerDuty posts incident state changes back to POST /observability/oncall-ack (/api/observability/oncall-ack through the gateway), signed with X-PagerDuty-Signature: v1=<hex> — an HMAC-SHA256 over the raw body, which is why that path mounts express.raw: verifying a re-serialized object fails every time, and the obvious way out of that is to stop verifying. The header can carry several comma-separated v1= values, which is how a secret rotates without downtime, so any match is accepted. With no secret configured the route refuses everything — fail closed, because an unverified webhook that writes an audit row and a latency metric lets anyone who learns the URL assert that a page was handled."
+        },
+        {
+          "type": "text",
+          "content": "The signature covers the body only, so a captured delivery would verify forever. The route therefore refuses replays, after the signature check: an event with no event.id or no parseable occurred_at, or one older than PagerDuty's 48-hour retry window (or more than 5 minutes in the future), is answered 200 { handled: false, reason: \"unidentified\" | \"stale\" } with no audit record and no metric sample; and each event.id is claimed once in Redis for 49 hours, so a repeat — a replay, or PagerDuty's own at-least-once redelivery — is answered 200 { handled: false, reason: \"duplicate\" }. Without Redis the route fails closed with a 503, which PagerDuty retries for up to 48 hours, so a Redis outage delays acknowledgements rather than losing them or recording them unguarded."
         },
         {
           "type": "text",
@@ -376,7 +380,7 @@ export const oncallPagingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The rest of the alert set: OnCallEnabledButUnconfigured (paging on, no routing key), OnCallDispatchFailing (any rejected|error|redirected|unconfigured send in the last hour), OnCallScheduleGap (oncall_schedule_uncovered_seconds > 0), OnCallRotaUnreadable (the rota read returned only unknown for an hour, counted on oncall_rota_reads_total{outcome} — covered, uncovered, unknown), and OnCallPageUnacknowledged (a warning: pages accepted in the last 6h and no acknowledged webhook). The inbound leg is counted on oncall_ack_webhook_total{outcome} (acknowledged, escalated, resolved, unacknowledged, bad_signature, no_secret, malformed, unrecognized, ignored) and escalations also on oncall_escalations_total; non-pageable alerts the webhook receives (including every info/none alert, routed there so they are not silently dropped) on oncall_alerts_ignored_total{severity}; alerts Alertmanager dropped from a batch over max_alerts: 64 on oncall_alerts_truncated_total."
+          "content": "The rest of the alert set: OnCallEnabledButUnconfigured (paging on, no routing key), OnCallDispatchFailing (any rejected|error|redirected|unconfigured send in the last hour), OnCallScheduleGap (oncall_schedule_uncovered_seconds > 0), OnCallRotaUnreadable (the rota read returned only unknown for an hour, counted on oncall_rota_reads_total{outcome} — covered, uncovered, unknown), and OnCallPageUnacknowledged (a warning: pages accepted in the last 6h and no acknowledged webhook). The inbound leg is counted on oncall_ack_webhook_total{outcome} (acknowledged, escalated, resolved, unacknowledged, bad_signature, no_secret, malformed, unrecognized, ignored, and the replay guard's unidentified, stale, duplicate, no_replay_guard) and escalations also on oncall_escalations_total; non-pageable alerts the webhook receives (including every info/none alert, routed there so they are not silently dropped) on oncall_alerts_ignored_total{severity}; alerts Alertmanager dropped from a batch over max_alerts: 64 on oncall_alerts_truncated_total."
         },
         {
           "type": "text",

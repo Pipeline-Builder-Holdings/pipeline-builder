@@ -137,7 +137,7 @@ level:error service_name:platform "connection refused" -healthz /timed? out/
 
 **Allow-listed fields:** `service_name`, `service`, `level`, `pod`, `container`, `event`, `eventCategory`, `actor`, `pluginName`, `orgId`, `trace_id`, `requestId`. An unrecognized field is an error rather than a silently ignored filter. `trace_id` and `requestId` live in the stored record, so their filters parse it (`| json`) first; `orgId` is structured metadata and needs no parsing.
 
-Regular expressions are safe to use freely: Loki evaluates them with RE2, which is linear-time and has no catastrophic-backtracking failure mode.
+Regular expressions are safe to use freely: Loki evaluates them with RE2, which is linear-time and has no catastrophic-backtracking failure mode. They use RE2 syntax (no lookaround or backreferences); a pattern RE2 cannot parse is refused with a 400 naming the regular expression.
 
 ### Time range
 
@@ -164,6 +164,7 @@ The download runs the *same* compiled query, tenant scope and masking as the sea
 | Permission | `logs:export` (separate from viewing), plus the org's *administrative actions require MFA* policy when it is on (machine credentials pass) |
 | Cap | 100 MB, 1,000,000 entries or 60 seconds, whichever comes first |
 | Truncation | A truncated file says so on its last line |
+| Backend failure | Decided before the first byte: Loki unreachable is a 502 and a regular expression it refuses a 400 — never an empty download |
 | Audit | Recorded as `observability.logs.export` |
 | Impersonation | Refused during a read-only impersonation session |
 

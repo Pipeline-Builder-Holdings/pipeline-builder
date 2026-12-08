@@ -26,6 +26,12 @@ describe('AI_PROVIDER_CATALOG', () => {
     expect(AI_PROVIDER_CATALOG).toHaveProperty('amazon-bedrock');
   });
 
+  it('lists the current Anthropic models, with no dated snapshot ids', () => {
+    expect(AI_PROVIDER_CATALOG.anthropic.models.map((m) => m.id)).toEqual([
+      'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-fable-5-1', 'claude-haiku-5-5',
+    ]);
+  });
+
   it('has exactly 5 providers', () => {
     expect(Object.keys(AI_PROVIDER_CATALOG)).toHaveLength(5);
   });

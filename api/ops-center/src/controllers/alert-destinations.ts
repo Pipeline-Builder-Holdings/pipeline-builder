@@ -62,7 +62,8 @@ function urlTarget(pattern: RegExp, shapeError: string, name: string) {
  * channel cannot ship without one). Slack URLs must start with the canonical
  * hooks.slack.com host so a misconfigured destination doesn't silently POST to
  * an arbitrary URL; the webhook channel takes any HTTPS URL; email takes a
- * single address; in-app has no target. Each returns an error string or null.
+ * single address; in-app needs no target (only the length cap). Each returns an
+ * error string or null.
  */
 const CHANNEL_TARGET_RULES: Record<AlertChannel, (target: string) => string | null> = {
   'slack': urlTarget(/^https:\/\/hooks\.slack\.com\//, 'Slack target must be a hooks.slack.com URL', 'Slack URL'),
@@ -76,7 +77,9 @@ const CHANNEL_TARGET_RULES: Record<AlertChannel, (target: string) => string | nu
     if (target.length > MAX_TARGET) return `Email address exceeds ${MAX_TARGET} chars`;
     return null;
   },
-  'in-app': () => null,
+  // No target is needed, but one sent anyway is stored, so it is capped like
+  // the rest rather than written unbounded.
+  'in-app': (target) => (target.length > MAX_TARGET ? `In-app target exceeds ${MAX_TARGET} chars` : null),
 };
 
 /** Validate a channel/target combo. The channel is a stored row's on update,
@@ -172,12 +175,10 @@ export const createAlertDestination = withController('Create alert destination',
   if (isMaskedTarget(target)) {
     return sendError(res, 400, 'target is a masked read-back value; enter the full destination', ErrorCode.VALIDATION_ERROR);
   }
-  if (channel !== 'in-app') {
-    const err = validateChannelTarget(channel, target);
-    if (err) return sendError(res, 400, err);
-    const ssrfErr = await checkWebhookTargetSafe(channel, target);
-    if (ssrfErr) return sendError(res, 400, ssrfErr);
-  }
+  const err = validateChannelTarget(channel, target);
+  if (err) return sendError(res, 400, err);
+  const ssrfErr = await checkWebhookTargetSafe(channel, target);
+  if (ssrfErr) return sendError(res, 400, ssrfErr);
 
   // Per-org cap on alert destinations. Reserve atomically before insert so
   // two concurrent creates at the limit can't both succeed.

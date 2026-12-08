@@ -107,6 +107,9 @@ describe('create', () => {
     [{ channel: 'email', label: 'x', target: 'not-an-address' }, /valid email/],
     [{ channel: 'slack', label: 'x', target: `https://hooks.slack.com/${'a'.repeat(3000)}` }, /exceeds/],
     [{ channel: 'email', label: 'x', target: `${'a'.repeat(3000)}@example.com` }, /exceeds|valid email/],
+    // in-app takes no target, but one sent anyway is still stored — so it is
+    // capped like every other channel's, not written unbounded.
+    [{ channel: 'in-app', label: 'x', target: 'a'.repeat(3000) }, /exceeds/],
   ])('400s a bad channel/target combo %#', async (body, msg) => {
     const res = await call(ctl.createAlertDestination, A, { body });
     expect(res.statusCode).toBe(400);
@@ -242,6 +245,14 @@ describe('update', () => {
 
     const inApp = await call(ctl.updateAlertDestination, A, { params: { id: d.id }, body: { channel: 'in-app' } });
     expect(inApp.statusCode).toBe(200);
+  });
+
+  it('caps a new in-app target like every other channel\'s', async () => {
+    const d = await create(A, { channel: 'in-app', label: 'inbox' });
+    const res = await call(ctl.updateAlertDestination, A, { params: { id: d.id }, body: { target: 'a'.repeat(3000) } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body?.message).toMatch(/exceeds/);
+    expect((await storedTarget(d.id))?.target).toBe('');
   });
 
   it('404s an unknown or another org\'s destination on every update branch', async () => {

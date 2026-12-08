@@ -111,6 +111,13 @@ describe('hidden flip', () => {
     expect(await match({ hidden: true })).toEqual([FROM_GLOBEX]);
   });
 
+  // By-id reads (open, thread, reply, delete) reach a removed message too:
+  // `'any'` drops the stamp condition entirely and keeps visibility intact.
+  it("hidden: 'any' is both sides of the stamp, still inside visibility", async () => {
+    expect(await match({ hidden: 'any' })).toEqual([MINE, TEAMMATE, FROM_ACME, FROM_GLOBEX]);
+    expect(await match({ hidden: 'any', ids: [FROM_GLOBEX, ELSEWHERE] })).toEqual([FROM_GLOBEX]);
+  });
+
   it('the hidden view composes with ids (the unhide scope)', async () => {
     expect(await match({ hidden: true, ids: [FROM_GLOBEX, FROM_ACME] })).toEqual([FROM_GLOBEX]);
   });

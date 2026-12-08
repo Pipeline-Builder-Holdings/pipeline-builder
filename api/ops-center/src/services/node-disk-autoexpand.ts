@@ -226,8 +226,13 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
 
     // First-seen size lives on the volume itself, so the ceiling survives a
     // platform restart and cannot compound off each new size.
-    const originalTag = tag(ORIGINAL_TAG);
-    const originalGi = Number(originalTag) || currentGi;
+    // A tag that is not a positive number (hand-edited, "0") counts as ABSENT
+    // and is re-tagged below. Falling back to the current size while leaving it
+    // in place moved the base up with every expansion, so the ceiling compounded
+    // and only maxGi ever stopped the volume.
+    const taggedGi = Number(tag(ORIGINAL_TAG));
+    const originalTagged = Number.isFinite(taggedGi) && taggedGi > 0;
+    const originalGi = originalTagged ? taggedGi : currentGi;
 
     const decision = nextVolumeGi(currentGi, originalGi, cfg);
     if ('atCeiling' in decision) {
@@ -245,7 +250,7 @@ export async function expandNodeDisk(cfg: NodeDiskAutoExpandConfig): Promise<Nod
     // Marked BEFORE the irreversible step, so a crash or a failed resize after
     // it is remembered on the volume rather than only in this process.
     await setTags([
-      ...(originalTag ? [] : [{ Key: ORIGINAL_TAG, Value: String(currentGi) }]),
+      ...(originalTagged ? [] : [{ Key: ORIGINAL_TAG, Value: String(currentGi) }]),
       { Key: FS_PENDING_TAG, Value: 'true' },
     ]);
 

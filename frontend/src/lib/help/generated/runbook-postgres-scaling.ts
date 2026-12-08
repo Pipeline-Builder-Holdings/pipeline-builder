@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/postgres-scaling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 033de528d3a3c367538b6b17097cb31cec3bd00d58925fefdab89c70a41ad476
+// SOURCE-SHA256: 93de13c60739c5e3dc6a9920a2a23b061bcf80d1eb4bb3578d48c0876439870a
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -321,7 +321,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
             ],
             [
               "cooldown",
-              "Inside POSTGRES_RUNG_COOLDOWN_SECONDS of the last decision"
+              "Inside POSTGRES_RUNG_COOLDOWN_SECONDS of the last rung change. Only a change holds the window: every refusal above releases it, so a refused scale-down never blocks the next scale-up"
             ],
             [
               "disabled",
@@ -332,6 +332,10 @@ export const runbookPostgresScalingTopic: HelpTopic = {
               "Fails closed. No Redis means no cooldown and no cross-replica lock, so two ops-center replicas would both restart the primary"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "A CPU limit hand-edited between rungs steps to the nearest rung in the asked direction: 3000m goes down to rung 1 (2000m) or up to rung 2 (4000m), and a limit below the floor goes up to rung 0. A scale-down from above the workload's ceiling (a lowered POSTGRES_RUNG_MAX, or a hand-raised limit) lands on the ceiling rather than being refused as at-ceiling."
         },
         {
           "type": "text",

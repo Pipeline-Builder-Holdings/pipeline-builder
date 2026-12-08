@@ -19,6 +19,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/glo
 import { asTenantContext, bootTenantDb, type TenantTestDb } from '@pipeline-builder/pipeline-data/testing';
 
 const { messageService } = await import('../src/services/message-service.js');
+const { senderReadBy } = await import('../src/helpers/new-message.js');
 
 let tdb: TenantTestDb;
 // The raw PGlite handle's type, via the testing entry (PGlite is pipeline-data's dependency, not this service's).
@@ -82,6 +83,22 @@ describe('read state (real Postgres, RLS)', () => {
     expect(Object.keys((await row(id)).read_by)).toEqual([ORG_B]);
     expect(await as(ORG_B, USER_B, () => messageService.getUnreadCount(ORG_B))).toBe(0);
     expect(await as(ORG_A, USER_A, () => messageService.getUnreadCount(ORG_A))).toBe(unreadA);
+  });
+
+  it('a message created with the sender read stamp is unread for the recipient only', async () => {
+    const created = await as(ORG_A, USER_A, () => messageService.create({
+      orgId: ORG_A,
+      recipientOrgId: ORG_B,
+      messageType: 'conversation',
+      subject: 's',
+      content: 'c',
+      createdBy: USER_A,
+      updatedBy: USER_A,
+      readBy: senderReadBy(ORG_A, ORG_B),
+    }, USER_A));
+    expect(Object.keys((await row(created.id)).read_by)).toEqual([ORG_A]);
+    expect(await as(ORG_A, USER_A, () => messageService.getUnreadCount(ORG_A))).toBe(0);
+    expect(await as(ORG_B, USER_B, () => messageService.getUnreadCount(ORG_B))).toBe(1);
   });
 
   it('re-marking an already-read message is idempotent (returns it, keeps the first stamp)', async () => {
@@ -167,6 +184,41 @@ describe('hidden state (real Postgres, RLS)', () => {
     await as(ORG_A, USER_A, () => messageService.hideFromInbox('conversation', ORG_A, USER_A, { ids: [id] }));
     expect(await as(ORG_B, USER_B, () => messageService.unhideFromInbox([id], ORG_B, USER_B))).toBe(0);
     expect(Object.keys((await row(id)).hidden_by)).toEqual([ORG_A]);
+  });
+
+  /**
+   * Regression: hiding is INBOX state, not visibility, but the by-id paths ran
+   * through the same builder and so excluded hidden rows — a message opened
+   * from the "Removed" view 404'd (thread, attachments, reply, mark-read), its
+   * author could no longer delete it, and once deleted it vanished from the
+   * recently-deleted list and could not be restored.
+   */
+  it('a message this org removed from its inbox stays reachable BY ID', async () => {
+    const id = randomUUID();
+    await owner((q) => q.query(
+      `INSERT INTO messages (id, org_id, created_by, updated_by, recipient_org_id, message_type, subject, content)
+       VALUES ($1, $2, $3, $3, $4, 'conversation', 'hello', 'body')`,
+      [id, ORG_A, USER_A, ORG_B],
+    ));
+    await as(ORG_A, USER_A, () => messageService.hideFromInbox('conversation', ORG_A, USER_A, { ids: [id] }));
+    await as(ORG_B, USER_B, () => messageService.hideFromInbox('conversation', ORG_B, USER_B, { ids: [id] }));
+
+    expect((await as(ORG_A, USER_A, () => messageService.findVisibleById(id, ORG_A)))?.id).toBe(id);
+    expect((await as(ORG_B, USER_B, () => messageService.findVisibleById(id, ORG_B)))?.id).toBe(id);
+    expect((await as(ORG_B, USER_B, () => messageService.markAsRead(id, ORG_B, USER_B)))?.id).toBe(id);
+    // Still out of the inbox lists.
+    expect((await as(ORG_A, USER_A, () => messageService.findConversations(ORG_A))).data).toEqual([]);
+
+    // The author can still delete it, and the tombstone is listed and restorable.
+    expect((await as(ORG_A, USER_A, () => messageService.delete(id, ORG_A, USER_A)))?.id).toBe(id);
+    expect((await as(ORG_A, USER_A, () => messageService.findDeleted(ORG_A, { limit: 50 }))).map((m) => m.id)).toEqual([id]);
+    expect((await as(ORG_A, USER_A, () => messageService.findDeletedById(id, ORG_A)))?.id).toBe(id);
+  });
+
+  it('by-id reach to a removed message keeps the viewer scoping', async () => {
+    const id = await seed();
+    await as(ORG_A, USER_A, () => messageService.hideFromInbox('conversation', ORG_A, USER_A, { ids: [id] }));
+    expect(await as(ORG_C, 'user-c', () => messageService.findVisibleById(id, ORG_C))).toBeNull();
   });
 
   it('a non-participant cannot hide another pair\'s message', async () => {

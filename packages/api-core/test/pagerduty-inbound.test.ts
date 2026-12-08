@@ -186,6 +186,7 @@ describe('parseOnCallWebhook', () => {
   it('reduces a v3 body to the fields the handler uses', () => {
     const e = parseOnCallWebhook({
       event: {
+        id: '5ac64822-4adc-4fda-ade0-410becf0de4f',
         event_type: 'incident.acknowledged',
         occurred_at: '2026-11-01T03:20:00Z',
         agent: { id: 'PUSER1', summary: 'A Responder' },
@@ -193,6 +194,8 @@ describe('parseOnCallWebhook', () => {
       },
     });
     expect(e).toEqual({
+      // The provider's unique event id — what the receiver dedupes replays on.
+      eventId: '5ac64822-4adc-4fda-ade0-410becf0de4f',
       eventType: 'incident.acknowledged',
       incidentId: 'PINC1',
       dedupKey: 'case:c1',

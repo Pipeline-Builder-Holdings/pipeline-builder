@@ -42,6 +42,15 @@ describe('resolveWindow', () => {
     expect(w).toEqual({ startMs: to - RETENTION_MS, endMs: to, clamped: true });
   });
 
+  // A negative or astronomically old `from`/`to` passed the finiteness check and
+  // reached Loki as an unparseable `-1e+306` nanosecond string (a 500).
+  it.each([
+    ['-1', '1000'],
+    ['-1e300', '-1e299'],
+  ])('rejects a timestamp before the epoch (from=%p, to=%p)', (from, to) => {
+    expect(resolveWindow({ from, to })).toEqual({ error: expect.stringMatching(/unix millisecond/) });
+  });
+
   it('accepts a preset range', () => {
     const w = resolveWindow({ range: '1h' });
     expect('error' in w).toBe(false);

@@ -33,13 +33,16 @@ export interface AlertWebhookInstance {
  * `token`, a non-string `previousToken`, an `allowedOrgIds` that is not a
  * string array) leaves the relay unconfigured AND is recorded, so the service
  * refuses to boot naming the variable and the entry index — never the entry
- * itself, which carries a bearer token. Dropping one bad entry and serving the
+ * itself, which carries a bearer token. Also refused: an EMPTY `allowedOrgIds`
+ * (it would read as unrestricted) and a repeated `id` (only the first entry with
+ * an id is ever matched). Dropping one bad entry and serving the
  * rest used to lock one Alertmanager out of paging with only a stderr line.
  * An empty `previousToken` (the manifests' default outside a rotation) means
  * "not rotating".
  */
 function parseAlertWebhookInstances(value: unknown): AlertWebhookInstance[] {
   if (!Array.isArray(value)) throw new Error('must be a JSON array of {id, token} objects');
+  const seen = new Set<string>();
   return value.map((entry: unknown, index: number) => {
     const bad = (why: string): never => { throw new Error(`[${index}] ${why}`); };
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) bad('is not an object');
@@ -50,6 +53,16 @@ function parseAlertWebhookInstances(value: unknown): AlertWebhookInstance[] {
     if (e.allowedOrgIds !== undefined && !(Array.isArray(e.allowedOrgIds) && e.allowedOrgIds.every((x) => typeof x === 'string'))) {
       bad('has an "allowedOrgIds" that is not an array of strings');
     }
+    // `[]` would read as "no restriction" (the check is skipped for an empty
+    // list) — unrestricted, platform endpoints included: the opposite of intent.
+    if (Array.isArray(e.allowedOrgIds) && e.allowedOrgIds.length === 0) {
+      bad('has an empty "allowedOrgIds" (omit it for an unrestricted instance)');
+    }
+    // The auth check matches the FIRST entry with an id, so a repeat's token
+    // could never authenticate — a rotation written as a second entry would
+    // lock that Alertmanager out. Rotation is `previousToken`.
+    if (seen.has(e.id as string)) bad('repeats the id of an earlier entry');
+    seen.add(e.id as string);
     const inst: AlertWebhookInstance = { id: e.id as string, token: e.token as string };
     if (e.previousToken) inst.previousToken = e.previousToken as string;
     if (e.allowedOrgIds) inst.allowedOrgIds = e.allowedOrgIds as string[];
@@ -127,7 +140,10 @@ export const config = {
     stepFactor: 1 + envInt('PVC_AUTOEXPAND_STEP_PERCENT', 50, { min: 1 }) / 100,
     ceilingFactor: envInt('PVC_AUTOEXPAND_CEILING_MULTIPLE', 4, { min: 1 }),
     maxGi: envInt('PVC_AUTOEXPAND_MAX_GI', 500, { min: 1 }),
-    cooldownSeconds: envInt('PVC_AUTOEXPAND_COOLDOWN_SECONDS', 6 * 60 * 60, { min: 0 }),
+    // Floor of 1, not 0: the cooldown is a Redis `SET NX EX`, and Redis refuses
+    // `EX 0` — so 0 made every claim fail and the controller (fail-closed) never
+    // acted at all. Same floor on the Postgres rung and node-disk cooldowns.
+    cooldownSeconds: envInt('PVC_AUTOEXPAND_COOLDOWN_SECONDS', 6 * 60 * 60, { min: 1 }),
     // Where the StatefulSets whose claims it grows live, for the drift sweep.
     namespace: envStr('PVC_AUTOEXPAND_NAMESPACE', 'pipeline-builder'),
     // How often pvc_autoexpand_template_drift is recomputed from the cluster.
@@ -139,7 +155,7 @@ export const config = {
     // Long by default: the change restarts a database, and Alertmanager
     // re-sends on its repeat_interval. Without a cooldown a saturated primary
     // would be restarted on every re-send.
-    cooldownSeconds: envInt('POSTGRES_RUNG_COOLDOWN_SECONDS', 30 * 60, { min: 0 }),
+    cooldownSeconds: envInt('POSTGRES_RUNG_COOLDOWN_SECONDS', 30 * 60, { min: 1 }),
     // Top rung index (0-based) this deployment may reach. 2 = the ceiling,
     // which is EXACTLY the namespace LimitRange's container max of 4 CPU —
     // raising it past that means raising the LimitRange first or the pod cannot
@@ -163,7 +179,7 @@ export const config = {
     stepFactor: 1 + envInt('NODE_DISK_AUTOEXPAND_STEP_PERCENT', 50, { min: 1 }) / 100,
     ceilingFactor: envInt('NODE_DISK_AUTOEXPAND_CEILING_MULTIPLE', 4, { min: 1 }),
     maxGi: envInt('NODE_DISK_AUTOEXPAND_MAX_GI', 2000, { min: 1 }),
-    cooldownSeconds: envInt('NODE_DISK_AUTOEXPAND_COOLDOWN_SECONDS', 6 * 60 * 60, { min: 0 }),
+    cooldownSeconds: envInt('NODE_DISK_AUTOEXPAND_COOLDOWN_SECONDS', 6 * 60 * 60, { min: 1 }),
   },
   observability: {
     /** Backend base URLs, read on access (not at load) so a test can point one

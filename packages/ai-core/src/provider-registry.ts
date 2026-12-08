@@ -245,6 +245,19 @@ export function createModelWithKey(providerId: string, modelId: string, apiKey: 
       ErrorCode.VALIDATION_ERROR,
     );
   }
+  // The OpenAI-compatible endpoint is the PLATFORM's own self-hosted server
+  // (OPENAI_COMPATIBLE_BASE_URL), not an account the caller holds. Such servers
+  // usually ignore the key, so honouring one would serve the request on the
+  // platform's model while recording it as keySource 'request' — outside the
+  // platform token budget — and would forward the caller's secret to it.
+  if (providerId === OPENAI_COMPATIBLE_PROVIDER_ID) {
+    throw new AIConfigurationError(
+      `AI provider "${providerId}" is the platform's self-hosted model and does not accept an API key. `
+        + 'Choose a key-based provider for a bring-your-own key, or omit the key to use the platform\'s local model.',
+      400,
+      ErrorCode.VALIDATION_ERROR,
+    );
+  }
   return factory(apiKey)(modelId);
 }
 

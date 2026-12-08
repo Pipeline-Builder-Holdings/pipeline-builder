@@ -53,7 +53,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
       name: 'Anthropic',
       models: [
         { id: 'claude-sonnet-5', name: 'Claude Sonnet 4' },
-        { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
       ],
     },
     'openai': {
@@ -101,7 +101,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
     const catalog: Record<string, any[]> = {
       'anthropic': [
         { id: 'claude-sonnet-5', name: 'Claude Sonnet 4' },
-        { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' },
+        { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
       ],
       'openai': [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }],
       'google': [{ id: 'gemini-3.7-flash', name: 'Gemini 3.7 Flash' }],

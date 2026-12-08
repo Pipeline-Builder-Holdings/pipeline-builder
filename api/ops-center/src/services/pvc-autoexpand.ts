@@ -212,8 +212,14 @@ export async function expandClaim(
       return { namespace, claim, outcome: 'error', detail: `unreadable storage request: ${currentStr}` };
     }
 
+    // An annotation that does not parse (hand-edited, or "0") counts as ABSENT —
+    // and is re-pinned below. Falling back to the current size while leaving it
+    // in place moved the base up with every expansion, so the ceiling compounded
+    // and only maxGi ever stopped the claim.
     const originalStr = pvc.metadata?.annotations?.[ORIGINAL_ANNOTATION];
-    const originalBytes = (originalStr && parseQuantityToBytes(originalStr)) || currentBytes;
+    const pinnedBytes = originalStr ? parseQuantityToBytes(originalStr) : null;
+    const originalPinned = pinnedBytes !== null && pinnedBytes > 0;
+    const originalBytes = originalPinned ? pinnedBytes : currentBytes;
 
     const decision = nextSizeGi(currentBytes, originalBytes, cfg);
     if ('atCeiling' in decision) {
@@ -238,7 +244,7 @@ export async function expandClaim(
       metadata: {
         annotations: {
           // Pin the original once, so the ceiling never compounds.
-          ...(originalStr ? {} : { [ORIGINAL_ANNOTATION]: currentStr }),
+          ...(originalPinned ? {} : { [ORIGINAL_ANNOTATION]: currentStr }),
           [LAST_ANNOTATION]: new Date().toISOString(),
         },
       },

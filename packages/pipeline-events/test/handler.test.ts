@@ -95,7 +95,7 @@ function createSQSEvent(records: Array<Record<string, unknown>>): SQSEvent {
       messageAttributes: {},
       md5OfBody: '',
       eventSource: 'aws:sqs',
-      eventSourceARN: 'arn:aws:sqs:us-east-1:123:pipeline-builder-events',
+      eventSourceARN: 'arn:aws:sqs:us-east-1:123456789012:pipeline-builder-events',
       awsRegion: 'us-east-1',
     })),
   };
@@ -298,6 +298,36 @@ describe('pipeline-events handler', () => {
     expect(out).not.toContain('123456789012');
   });
 
+  it('caps the reporting API\'s error body it logs (batch 5xx and one-at-a-time 5xx alike)', async () => {
+    // An upstream error page can be megabytes: logged whole, one line blows past
+    // CloudWatch's event limit and echoes whatever the proxy put in it.
+    const huge = 'e'.repeat(50_000);
+    let ingestCalls = 0;
+    mockFetch.mockImplementation((url: string) => {
+      if (url.includes('/auth/token/exchange')) return exchangeResponse();
+      if (url.endsWith('/api/reports/events')) {
+        ingestCalls++;
+        // The batch is refused (so each event is sent alone), then each one 5xxes.
+        return Promise.resolve(ingestCalls === 1
+          ? { ok: false, status: 400, text: () => Promise.resolve('bad') }
+          : { ok: false, status: 502, text: () => Promise.resolve(huge) });
+      }
+      return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('nf') });
+    });
+    const lines: string[] = [];
+    const spy = jest.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { lines.push(a.map(String).join(' ')); });
+    try {
+      await handler(createSQSEvent([MOCK_CODEPIPELINE_EVENT, MOCK_CODEPIPELINE_EVENT]));
+      ingestCalls = 1; // next call: a batch-level 5xx
+      await handler(createSQSEvent([MOCK_CODEPIPELINE_EVENT]));
+    } finally {
+      spy.mockRestore();
+    }
+    const fiveXX = lines.filter((l) => l.includes('Reporting API returned 502'));
+    expect(fiveXX.length).toBeGreaterThanOrEqual(3);
+    for (const l of fiveXX) expect(l.length).toBeLessThan(2000);
+  });
+
   it('should classify stage events correctly', async () => {
     await handler(createSQSEvent([{
       ...MOCK_CODEPIPELINE_EVENT,
@@ -371,6 +401,43 @@ describe('pipeline-events handler', () => {
         plugins: [{ plugin: 'acme/lint', code: 'PLUGIN_NOT_INSTALLED', message: 'not installed' }],
       });
       expect((logsSend.mock.calls[0]![0] as { input: { filterPattern: string } }).input.filterPattern).toBe('"PB_SYNTH_FAILURE"');
+    } finally {
+      _setFailureReasonLoaderForTests(undefined);
+    }
+  });
+
+  it('drops pbFailure from detail when even its codes-only form would push detail past the ingest\'s 8 KB bound', async () => {
+    // The ingest REFUSES (400) a detail of 8 KB or more, and a refused event is
+    // dropped for good — so the failure reason must never cost the event itself.
+    const { _setFailureReasonLoaderForTests } = await import('../src/failure-reason.js');
+    const plugins = Array.from({ length: 10 }, (_, i) => ({ plugin: `${'p'.repeat(95)}-${i}`, code: 'C'.repeat(100), message: 'm'.repeat(300) }));
+    const line = `PB_SYNTH_FAILURE ${JSON.stringify({ code: 'PLUGINS_REFUSED', message: 'x'.repeat(1000), plugins })}`;
+    const cbSend = jest.fn(async () => ({ builds: [{ logs: { groupName: '/aws/codebuild/synth', streamName: 'abc' } }] }));
+    const logsSend = jest.fn(async (_cmd: unknown) => ({ events: [{ message: line }] }));
+    _setFailureReasonLoaderForTests((async (pkg: string) => (pkg.endsWith('codebuild')
+      ? { CodeBuildClient: class { send = cbSend; }, BatchGetBuildsCommand: class { constructor(public input: unknown) {} } }
+      : { CloudWatchLogsClient: class { send = logsSend; }, FilterLogEventsCommand: class { constructor(public input: unknown) {} } })) as never);
+    try {
+      await handler(createSQSEvent([{
+        ...MOCK_CODEPIPELINE_EVENT,
+        'detail-type': 'CodePipeline Action Execution State Change',
+        'detail': {
+          ...MOCK_CODEPIPELINE_EVENT.detail,
+          'state': 'FAILED',
+          'stage': 'Build',
+          'action': 'Synth',
+          'type': { provider: 'CodeBuild', category: 'Build' },
+          'execution-result': {
+            'external-execution-id': 'synth-project:0b7e3c2a-1111-2222-3333-444455556666',
+            'external-execution-summary': 's'.repeat(2000),
+          },
+          'input-artifacts': [{ name: 'Synth', s3location: { bucket: 'b', key: 'k'.repeat(4000) } }],
+        },
+      }]));
+      const event = lastEventsBody().events[0];
+      expect(JSON.stringify(event.detail).length).toBeLessThan(8192);
+      expect(event.detail.pbFailure).toBeUndefined();
+      expect(event.errorMessage).toBe(`PLUGINS_REFUSED: ${'x'.repeat(1000)}`);
     } finally {
       _setFailureReasonLoaderForTests(undefined);
     }
@@ -718,6 +785,27 @@ describe('pipeline-events handler', () => {
     const res = await handler(createSQSEvent([body as unknown as Record<string, unknown>, MOCK_CODEPIPELINE_EVENT]));
     // A throw here used to fail the record, which SQS redelivered until the DLQ.
     expect(res.batchItemFailures).toEqual([]);
+    expect(lastEventsBody().events).toHaveLength(1);
+  });
+
+  // An envelope that no real CodePipeline event in THIS account could carry is a
+  // dead message: building a tag-lookup ARN from it either throws (no region:
+  // retried until the DLQ, then redriven) or, worse, resolves a pipeline the
+  // envelope merely names. Skipped before any AWS call, never retried.
+  it.each([
+    ['no region', { ...MOCK_CODEPIPELINE_EVENT, region: undefined }],
+    ['a malformed region', { ...MOCK_CODEPIPELINE_EVENT, region: 'us-east-1.evil.example' }],
+    ['no account', { ...MOCK_CODEPIPELINE_EVENT, account: undefined }],
+    ['a malformed account', { ...MOCK_CODEPIPELINE_EVENT, account: '1234' }],
+    ['another account than the queue\'s', { ...MOCK_CODEPIPELINE_EVENT, account: '210987654321' }],
+    ['a non-string pipeline name', { ...MOCK_CODEPIPELINE_EVENT, detail: { ...MOCK_CODEPIPELINE_EVENT.detail, pipeline: { a: 1 } } }],
+    ['a pipeline name with ARN separators', { ...MOCK_CODEPIPELINE_EVENT, detail: { ...MOCK_CODEPIPELINE_EVENT.detail, pipeline: 'p:other' } }],
+    ['a source other than aws.codepipeline', { ...MOCK_CODEPIPELINE_EVENT, source: 'custom.app' }],
+    ['an unknown detail-type', { ...MOCK_CODEPIPELINE_EVENT, 'detail-type': 'Something Else Entirely' }],
+  ])('skips (never resolves, never retries) an envelope with %s', async (_label, body) => {
+    const res = await handler(createSQSEvent([body as unknown as Record<string, unknown>, MOCK_CODEPIPELINE_EVENT]));
+    expect(res.batchItemFailures).toEqual([]);
+    expect(mockTagsSend).toHaveBeenCalledTimes(1);
     expect(lastEventsBody().events).toHaveLength(1);
   });
 
@@ -1287,8 +1375,8 @@ describe('pipeline-events handler', () => {
 
       const move = mockSqsSend.mock.calls.find((c: any[]) => c[0].__type === 'StartMessageMoveTask');
       expect(move).toBeDefined();
-      expect(move![0].SourceArn).toBe('arn:aws:sqs:us-east-1:123:pipeline-builder-events-dlq');
-      expect(move![0].DestinationArn).toBe('arn:aws:sqs:us-east-1:123:pipeline-builder-events');
+      expect(move![0].SourceArn).toBe('arn:aws:sqs:us-east-1:123456789012:pipeline-builder-events-dlq');
+      expect(move![0].DestinationArn).toBe('arn:aws:sqs:us-east-1:123456789012:pipeline-builder-events');
       // Health still reports the current DLQ depth as `dropped`.
       expect(ingestHealthBody()).toMatchObject({ dropped: 5 });
     });
@@ -1301,17 +1389,17 @@ describe('pipeline-events handler', () => {
       });
       const ev = createSQSEvent([{ ...MOCK_CODEPIPELINE_EVENT, region: 'us-gov-west-1' }]);
       for (const r of ev.Records) {
-        (r as any).eventSourceARN = 'arn:aws-us-gov:sqs:us-gov-west-1:123:pipeline-builder-events';
+        (r as any).eventSourceARN = 'arn:aws-us-gov:sqs:us-gov-west-1:123456789012:pipeline-builder-events';
         (r as any).awsRegion = 'us-gov-west-1';
       }
 
       await handler(ev);
 
       const move = mockSqsSend.mock.calls.find((c: any[]) => c[0].__type === 'StartMessageMoveTask');
-      expect(move![0].SourceArn).toBe('arn:aws-us-gov:sqs:us-gov-west-1:123:pipeline-builder-events-dlq');
-      expect(move![0].DestinationArn).toBe('arn:aws-us-gov:sqs:us-gov-west-1:123:pipeline-builder-events');
+      expect(move![0].SourceArn).toBe('arn:aws-us-gov:sqs:us-gov-west-1:123456789012:pipeline-builder-events-dlq');
+      expect(move![0].DestinationArn).toBe('arn:aws-us-gov:sqs:us-gov-west-1:123456789012:pipeline-builder-events');
       const attrs = mockSqsSend.mock.calls.find((c: any[]) => c[0].__type === 'GetQueueAttributes');
-      expect((attrs![0] as any).QueueUrl).toBe('https://sqs.us-gov-west-1.amazonaws.com/123/pipeline-builder-events-dlq');
+      expect((attrs![0] as any).QueueUrl).toBe('https://sqs.us-gov-west-1.amazonaws.com/123456789012/pipeline-builder-events-dlq');
       // ...and the pipeline tag lookup used the same partition.
       expect(mockTagsSend.mock.calls.map((c) => c[0].resourceArn)).toContain('arn:aws-us-gov:codepipeline:us-gov-west-1:123456789012:acme-webapp-pipeline');
     });
@@ -1322,12 +1410,12 @@ describe('pipeline-events handler', () => {
         return Promise.resolve({ Results: [] });
       });
       const ev = createSQSEvent([{ ...MOCK_CODEPIPELINE_EVENT, region: 'cn-north-1' }]);
-      for (const r of ev.Records) (r as any).eventSourceARN = 'arn:aws-cn:sqs:cn-north-1:123:pipeline-builder-events';
+      for (const r of ev.Records) (r as any).eventSourceARN = 'arn:aws-cn:sqs:cn-north-1:123456789012:pipeline-builder-events';
 
       await handler(ev);
 
       const attrs = mockSqsSend.mock.calls.find((c: any[]) => c[0].__type === 'GetQueueAttributes');
-      expect((attrs![0] as any).QueueUrl).toBe('https://sqs.cn-north-1.amazonaws.com.cn/123/pipeline-builder-events-dlq');
+      expect((attrs![0] as any).QueueUrl).toBe('https://sqs.cn-north-1.amazonaws.com.cn/123456789012/pipeline-builder-events-dlq');
       expect(mockTagsSend.mock.calls.map((c) => c[0].resourceArn)).toContain('arn:aws-cn:codepipeline:cn-north-1:123456789012:acme-webapp-pipeline');
     });
 

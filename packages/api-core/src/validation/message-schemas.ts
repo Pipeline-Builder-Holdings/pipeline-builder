@@ -161,7 +161,10 @@ const AttachmentIdsSchema = z.array(z.string().uuid()).max(MESSAGE_MAX_ATTACHMEN
  * Message creation schema
  */
 export const MessageCreateSchema = z.object({
-  recipientOrgId: z.string().min(1, 'Recipient organization ID is required'),
+  // Bounded to the `recipient_org_id` VARCHAR(255): sysadmins and service
+  // principals skip the reachability lookup, so without it an over-long id
+  // reached the INSERT and answered 500 instead of 400.
+  recipientOrgId: z.string().min(1, 'Recipient organization ID is required').max(255, 'Recipient organization ID must be at most 255 characters'),
   // Optional per-user targeting WITHIN recipientOrgId. When set, only this user
   // sees the conversation (enforced in buildMessageConditions). Conversation-only
   // and requires a concrete recipient org — the route rejects it on announcements

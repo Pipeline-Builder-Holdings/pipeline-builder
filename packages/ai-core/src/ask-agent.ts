@@ -109,7 +109,10 @@ function buildMessages(opts: HowToOptions, context: string) {
   return [
     cachedSystemPrompt(SYSTEM_PROMPT),
     { role: 'system' as const, content: `## Documentation context\n\n${context}` },
-    ...(opts.history ?? []),
+    // History is CLIENT-held, and the call allows system-role messages (for the
+    // context above), so its roles are pinned here: anything but an assistant
+    // turn goes in as user content, never with system authority.
+    ...(opts.history ?? []).map((m) => ({ role: m.role === 'assistant' ? 'assistant' as const : 'user' as const, content: String(m.content) })),
     { role: 'user' as const, content: opts.query },
   ];
 }

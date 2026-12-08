@@ -67,11 +67,13 @@ async function sqsClient(region: string): Promise<SqsClientLike> {
   return client;
 }
 
-// Delivery-health counters are attributed PER RESOLVED ORG (the forwarder is a fleet
-// Lambda serving many orgs; a single global counter would mis-attribute one org's
-// throughput to another). Keyed by orgId ('' bucket = pipeline with no OrgId tag).
-// The DLQ depth (`dropped`) is genuinely fleet-global — one shared DLQ — so it is a
-// single snapshot posted alongside each org's health, documented as the shared depth.
+// Delivery-health counters are attributed PER RESOLVED ORG, keyed by the
+// pipeline's OrgId tag ('' bucket = pipeline with no OrgId tag). The forwarder is
+// deployed once per (AWS account, organization), so in practice that is the
+// stack's own org; the server only honours a body `orgId` matching the token's
+// org, so a tag naming another org cannot attribute health to it. The DLQ depth
+// (`dropped`) is the connector's one DLQ — a single snapshot posted alongside
+// each org bucket's health.
 const forwardedByOrg = new BoundedMap<string, number>(CACHE_MAX_ENTRIES);
 const lastEventAtByOrg = new BoundedMap<string, string>(CACHE_MAX_ENTRIES);
 let lastHealthAt = 0;
@@ -175,7 +177,7 @@ async function postIngestHealth(baseUrl: string, body: { orgId?: string; forward
 /**
  * Throttled, best-effort post-success work: emit per-org ingest-health and self-heal
  * the DLQ. Never throws. `forwarded`/`lastEventAt` accumulate PER ORG across batches
- * between health posts; `dropped` is the shared fleet DLQ depth snapshot. A per-org
+ * between health posts; `dropped` is the connector's DLQ depth snapshot. A per-org
  * counter is zeroed only after that org's health POST is confirmed 2xx. `requestId`
  * is the batch's request id (see index.ts), sent as `X-Request-Id`.
  */
@@ -196,12 +198,12 @@ export async function reportHealthAndRedrive(baseUrl: string, mainQueueArn: stri
     }
 
     // Post one health signal per resolved org, attributing its own forwarded count +
-    // last event time. `dropped` (the shared fleet DLQ depth) rides along on each.
+    // last event time. `dropped` (the connector's DLQ depth) rides along on each.
     // Snapshot the keys first so we don't mutate the map while iterating.
     const orgKeys = new Set([...forwardedByOrg.keys(), ...lastEventAtByOrg.keys()]);
     if (orgKeys.size === 0) orgKeys.add(''); // nothing forwarded yet → still report depth
     // Bounded fan-out: one post per org, a few at a time, so a forwarder that has
-    // seen many orgs does not spend the invocation's budget on serial posts.
+    // seen several OrgId buckets does not spend the invocation's budget on serial posts.
     const keys = [...orgKeys];
     let next = 0;
     const postNext = async (): Promise<void> => {

@@ -90,7 +90,7 @@ It is multi-tenant from the ground up, which is what makes running many factorie
 
 | Provider | Models |
 |----------|--------|
-| Anthropic | Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.1, Claude Haiku 4.5 |
+| Anthropic | Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2, Claude Fable 5.1, Claude Haiku 5.5 |
 | OpenAI | GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna |
 | Google | Gemini 3.7 Flash, Gemini 3.1 Pro |
 | xAI | Grok 4.6, Grok 4.5, Grok 4.3 |

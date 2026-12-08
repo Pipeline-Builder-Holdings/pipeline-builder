@@ -67,6 +67,9 @@ describe('POST /messages/internal/notify', () => {
     expect(data.recipientOrgId).toBe('org-1'); // lowercased
     expect(data.createdBy).toBe('system');
     expect(data.messageType).toBe('conversation');
+    // The sending (system) org has read its own notice — otherwise every notice
+    // sent to every tenant sat unread in the system org's count.
+    expect(Object.keys(data.readBy ?? {})).toEqual(['000000000000000000000001']);
     expect(mockSse.send).toHaveBeenCalledWith('org-1', 'MESSAGE', 'New message', expect.objectContaining({ action: 'NEW_MESSAGE', messageId: 'm1' }));
     expect(res.status).toHaveBeenCalledWith(201);
   });

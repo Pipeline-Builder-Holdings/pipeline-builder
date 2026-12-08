@@ -154,6 +154,23 @@ export function currentRung(cpuLimit: string | undefined): number | null {
   return idx;
 }
 
+/**
+ * The rung one step in `direction` from a CPU limit of `millis` that
+ * {@link currentRung} read as rung `from` (its nearest rung AT OR BELOW).
+ *
+ * On a rung that is simply `from ± 1`. OFF a rung — hand-edited — the rung
+ * below is `from` itself and the rung above is `from + 1`: 3000m steps down to
+ * rung 1's 2000m, not to rung 0's 1000m (a third of the CPU in one restart).
+ * Below the floor the step up is rung 0, not rung 1. The result may fall
+ * outside the ladder (-1, or past the top); the caller answers that as
+ * `at-floor` / `at-ceiling`.
+ */
+export function targetRung(millis: number, from: number, direction: Direction): number {
+  const fromMillis = cpuToMillis(RUNGS[from].cpu)!;
+  if (direction === 'up') return millis < fromMillis ? from : from + 1;
+  return millis > fromMillis ? from : from - 1;
+}
+
 interface WorkloadBody {
   spec?: {
     replicas?: number;
@@ -217,6 +234,11 @@ export async function scaleRung(
   // Fail CLOSED without it, as pvc-autoexpand does: no cooldown means no
   // cross-replica mutual exclusion, so two replicas receiving the same
   // Alertmanager fan-out would both patch — restarting the primary twice.
+  //
+  // The key is per WORKLOAD, not per direction (a scale-down must wait out the
+  // window after a scale-up), so every REFUSAL below releases it: nothing
+  // changed, and holding it would answer the opposite direction `cooldown` for
+  // the whole window — an overnight `at-floor` blocking the morning's scale-up.
   const cooldown = await claimCooldown(`postgres:rung:${namespace}/${workload}`, cfg.cooldownSeconds);
   if (cooldown.status === 'held') {
     incCounter('postgres_rung_total', { ...labels, result: 'cooldown' });
@@ -233,8 +255,10 @@ export async function scaleRung(
     const container = body.spec?.template?.spec?.containers?.find((c) => c.name === TARGETS[workload].container);
     if (!container) throw new Error(`container ${TARGETS[workload].container} not found`);
 
-    const from = currentRung(container.resources?.limits?.cpu);
-    if (from === null) {
+    const cpuLimit = container.resources?.limits?.cpu;
+    const millis = cpuLimit ? cpuToMillis(cpuLimit) : null;
+    const from = currentRung(cpuLimit);
+    if (from === null || millis === null) {
       incCounter('postgres_rung_total', { ...labels, result: 'error' });
       await cooldown.release();
       return { ...base, detail: `unreadable cpu limit: ${container.resources?.limits?.cpu}` };
@@ -265,7 +289,10 @@ export async function scaleRung(
     // `maxRungReplica`), so these cannot collapse into one number.
     const replicaCeiling = Math.min(cfg.maxRungReplica, RUNGS.length - 1);
     const ceiling = Math.min(workload === 'replica' ? cfg.maxRungReplica : cfg.maxRung, RUNGS.length - 1);
-    let to = direction === 'up' ? from + 1 : from - 1;
+    // A step DOWN from above the ceiling (a hand-raised limit) lands no higher
+    // than the ceiling: a scale-down is never refused as `at-ceiling`.
+    const stepped = targetRung(millis, from, direction);
+    const to = direction === 'down' ? Math.min(stepped, ceiling) : stepped;
 
     // ---- PRIMARY: never above what a standby may reach --------------------
     // The mirror of the below-primary guard below. That one stops a standby
@@ -280,6 +307,7 @@ export async function scaleRung(
     // the two, which is the case worth naming separately.
     if (workload === 'primary' && direction === 'up' && to <= ceiling && to > replicaCeiling) {
       incCounter('postgres_rung_total', { ...labels, result: 'above-replica-ceiling' });
+      await cooldown.release();
       return {
         ...base,
         outcome: 'above-replica-ceiling',
@@ -303,6 +331,7 @@ export async function scaleRung(
       const primaryRung = currentRung(pc?.resources?.limits?.cpu);
       if (primaryRung !== null && to < primaryRung) {
         incCounter('postgres_rung_total', { ...labels, result: 'below-primary' });
+        await cooldown.release();
         return {
           ...base,
           outcome: 'below-primary',
@@ -320,6 +349,7 @@ export async function scaleRung(
       // read load to a replica.
       setGauge('postgres_rung_at_ceiling', { workload }, 1);
       logger.warn('Postgres is at its top rung; not scaling up', { workload, rung: from, ceiling });
+      await cooldown.release();
       return {
         ...base,
         outcome: 'at-ceiling',
@@ -329,6 +359,7 @@ export async function scaleRung(
     }
     if (to < 0) {
       incCounter('postgres_rung_total', { ...labels, result: 'at-floor' });
+      await cooldown.release();
       return {
         ...base,
         outcome: 'at-floor',

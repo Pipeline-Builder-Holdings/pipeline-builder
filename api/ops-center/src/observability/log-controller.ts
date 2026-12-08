@@ -36,7 +36,7 @@ import {
   resolveTenants,
 } from './log-query.js';
 import * as loki from './loki-client.js';
-import { sendUpstreamFailure } from './upstream.js';
+import { sendUpstreamFailure, type UpstreamError } from './upstream.js';
 import { config } from '../config/index.js';
 import { REQUEST_LIMITS } from '../config/request-limits.js';
 import { audit } from '../helpers/audit.js';
@@ -71,6 +71,19 @@ const {
   pageSize: EXPORT_PAGE_SIZE,
 } = config.observability.logExport;
 
+/** Clock skew a `to` / `at` may run ahead of this replica's clock. */
+const FUTURE_SKEW_MS = 60_000;
+
+/**
+ * Whether `ms` is a usable unix-millisecond instant: on or after the epoch and
+ * not past `now` + skew. Anything else (negative, `1e300`) would reach Loki as
+ * an unparseable `-1e+306`-style nanosecond string — a backend "rejection"
+ * (500) for what is bad input.
+ */
+function isUsableInstant(ms: number): boolean {
+  return Number.isFinite(ms) && ms >= 0 && ms <= Date.now() + FUTURE_SKEW_MS;
+}
+
 export interface ResolvedWindow {
   startMs: number;
   endMs: number;
@@ -102,12 +115,12 @@ export function resolveWindow(query: Request['query']): ResolvedWindow | { error
   if (fromRaw || toRaw) {
     const from = Number(fromRaw);
     const to = Number(toRaw);
-    if (!Number.isFinite(from) || !Number.isFinite(to)) {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to < 0) {
       return { error: 'from/to must be unix millisecond timestamps' };
     }
     if (from >= to) return { error: 'from must be earlier than to' };
     // Allow a little clock skew but not an open-ended future window.
-    if (to > Date.now() + 60_000) return { error: 'to cannot be in the future' };
+    if (to > Date.now() + FUTURE_SKEW_MS) return { error: 'to cannot be in the future' };
     const clamped = to - from > MAX_WINDOW_MS;
     return { startMs: clamped ? to - MAX_WINDOW_MS : from, endMs: to, clamped };
   }
@@ -174,14 +187,34 @@ function auditCrossOrgRead(req: Request, tenants: string, context: string): void
   });
 }
 
-/** Map a LogQueryError to a 400 and anything else to the shared degraded path. */
-function sendQueryFailure(res: Response, err: unknown, emptyBody: Record<string, unknown>): void {
+/**
+ * Loki refusing a `/regex/` term RE2 cannot parse. The pattern is the one piece
+ * of user text Loki interprets rather than matches literally, and RE2 is the
+ * authority on it — so its parse error is the user's 400, not our compiler's
+ * 500. Go's regexp/syntax prefixes every such error with this text.
+ */
+function isRegexRejection(err: unknown): boolean {
+  const e = err as Partial<UpstreamError> | null;
+  return !!e && e.kind === 'upstream-4xx' && typeof e.message === 'string' && e.message.includes('error parsing regexp');
+}
+
+/**
+ * Map a LogQueryError (or a regex RE2 refused) to a 400 and anything else to
+ * the shared upstream path — degraded to `emptyBody` for a read the UI renders,
+ * a 502 without one (the export: an empty "download" is not an answer).
+ */
+function sendQueryFailure(res: Response, err: unknown, emptyBody?: Record<string, unknown>): void {
   if (err instanceof LogQueryError) {
     sendError(res, 400, err.message);
     return;
   }
-  // A LEAN deploy omits Loki: render an empty state, not a 502. No user text
-  // reaches LogQL unquoted, so a rejection is our compiler's bug.
+  if (isRegexRejection(err)) {
+    sendError(res, 400, 'The search contains a regular expression the log backend cannot parse (RE2 syntax)');
+    return;
+  }
+  // A LEAN deploy omits Loki: render an empty state, not a 502. Every other
+  // piece of user text reaches LogQL quoted, so any other rejection is our
+  // compiler's bug.
   sendUpstreamFailure(res, err, {
     rejected: 'Log backend rejected the compiled query',
     unreachable: 'Log backend unreachable',
@@ -254,7 +287,7 @@ export const logContext = withController('Log context', async (req, res) => {
   const sysadmin = isSystemAdmin(req);
 
   const atMs = Number(parseQueryString(req.query.at));
-  if (!Number.isFinite(atMs)) { sendError(res, 400, 'at must be a unix millisecond timestamp'); return; }
+  if (!isUsableInstant(atMs)) { sendError(res, 400, 'at must be a unix millisecond timestamp, not in the future'); return; }
   const { contextDefaultSpanMs, contextMaxSpanMs, contextDefaultLimit } = REQUEST_LIMITS.logRead;
   const span = parseQueryIntClamped(req.query.spanMs, contextDefaultSpanMs, contextMaxSpanMs);
   const limit = parseLimit(req.query, contextDefaultLimit);
@@ -372,15 +405,28 @@ export const logExport = withController('Log export', async (req, res) => {
   if ('error' in window) { sendError(res, 400, window.error); return; }
   const format = parseQueryString(req.query.format) === 'jsonl' ? 'jsonl' : 'log';
 
-  let logQL: string;
+  // Taken before the first page is read below, as the walk's own deadline clock is.
+  const startedAt = Date.now();
   let tenants: string;
+  let pages: AsyncGenerator<loki.LokiEntry[], void, undefined>;
+  let step: IteratorResult<loki.LokiEntry[], void>;
   const filterText = parseQueryString(req.query.q) ?? '';
   try {
     const filter = parseLogQuery(filterText);
     ({ tenants } = await tenantsForRequest(req, sysadmin));
-    logQL = buildLogQL(filter);
+    pages = loki.iterateLogs(buildLogQL(filter), tenants, {
+      startMs: window.startMs,
+      endMs: window.endMs,
+      pageSize: EXPORT_PAGE_SIZE,
+      maxEntries: EXPORT_MAX_ENTRIES,
+      deadlineMs: EXPORT_DEADLINE_MS,
+    });
+    // Read the FIRST page before committing to a download: Loki down or a
+    // /regex/ it refuses is then a real HTTP error, not a 200 file whose footer
+    // blames the export cap.
+    step = await pages.next();
   } catch (err) {
-    sendQueryFailure(res, err, { entries: [] });
+    sendQueryFailure(res, err);
     return;
   }
 
@@ -402,15 +448,9 @@ export const logExport = withController('Log export', async (req, res) => {
   let truncated = false;
   // The client went away mid-download: stop reading Loki and write nothing more.
   let clientGone = false;
-  const startedAt = Date.now();
   try {
-    for await (const page of loki.iterateLogs(logQL, tenants, {
-      startMs: window.startMs,
-      endMs: window.endMs,
-      pageSize: EXPORT_PAGE_SIZE,
-      maxEntries: EXPORT_MAX_ENTRIES,
-      deadlineMs: EXPORT_DEADLINE_MS,
-    })) {
+    for (; !step.done; step = await pages.next()) {
+      const page = step.value;
       const chunk = page.map((e) => (format === 'jsonl'
         ? JSON.stringify({ time: e.time, line: e.line, labels: e.labels })
         : `${new Date(e.time).toISOString()} ${e.line}`)).join('\n') + '\n';
@@ -440,6 +480,9 @@ export const logExport = withController('Log export', async (req, res) => {
     }
   } catch {
     truncated = true;
+  } finally {
+    // A `break` leaves the walk suspended at its yield; close it.
+    await pages.return(undefined).catch(() => undefined);
   }
   // The walk ENDS (it does not throw) at its deadline and its entry cap, so a
   // cut-short export has to be recognised here or it reads as complete.

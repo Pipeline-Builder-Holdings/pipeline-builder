@@ -338,6 +338,72 @@ describe('scaleRung — the guards', () => {
   });
 });
 
+describe('scaleRung — the shared cooldown after a refusal', () => {
+  // The cooldown key is per WORKLOAD, not per direction, so a refusal that held
+  // it blocked the OTHER direction for the whole window: an Underutilised alert
+  // answered `at-floor` overnight left a morning CpuSaturated answered
+  // `cooldown`. Nothing changed, so nothing must be held.
+  it.each([
+    ['at-floor', 'primary', 'down', [body('postgres', '1000m', '2Gi')], cfg],
+    ['at-ceiling', 'primary', 'up', [body('postgres', '4000m', '8Gi')], cfg],
+    ['above-replica-ceiling', 'primary', 'up', [body('postgres', '2000m', '4Gi')], { ...cfg, maxRungReplica: 1 }],
+    ['below-primary', 'replica', 'down', [body('postgres-replica', '2000m', '4Gi'), body('postgres', '2000m', '4Gi')], cfg],
+  ] as const)('%s releases the cooldown', async (outcome, workload, direction, queued, config) => {
+    responses = [...queued];
+    const r = await scaleRung('ns', workload, direction, config);
+    expect(r.outcome).toBe(outcome);
+    expect(mockRedis.del).toHaveBeenCalledWith(`postgres:rung:ns/${workload}`);
+  });
+
+  it('holds the cooldown after a real change', async () => {
+    responses = [body('postgres', '1000m', '2Gi')];
+    const r = await scaleRung('ns', 'primary', 'up', cfg);
+    expect(r.outcome).toBe('scaled');
+    expect(mockRedis.del).not.toHaveBeenCalled();
+  });
+});
+
+describe('scaleRung — a hand-edited size between rungs', () => {
+  it('scales DOWN to the rung just below, not one further', async () => {
+    // 3000m reads as rung 1 (rounded down). "One rung down" from 3 CPU is
+    // rung 1's 2 CPU — going to rung 0 cut the primary to a third in one restart.
+    responses = [body('postgres', '3000m', '6Gi')];
+    const r = await scaleRung('ns', 'primary', 'down', cfg);
+    expect(r.outcome).toBe('scaled');
+    expect(r.toRung).toBe(1);
+  });
+
+  it('scales UP from below the floor to the floor rung, not past it', async () => {
+    responses = [body('postgres', '500m', '1Gi')];
+    const r = await scaleRung('ns', 'primary', 'up', cfg);
+    expect(r.outcome).toBe('scaled');
+    expect(r.toRung).toBe(0);
+  });
+
+  it('a step DOWN from above the ceiling lands on the ceiling, never refused as at-ceiling', async () => {
+    responses = [body('postgres', '6000m', '12Gi')];
+    const r = await scaleRung('ns', 'primary', 'down', { ...cfg, maxRung: 1 });
+    expect(r.outcome).toBe('scaled');
+    expect(r.toRung).toBe(1);
+  });
+
+  it('a step DOWN two rungs above a LOWERED ceiling is a scale-down, not at-ceiling', async () => {
+    // Primary on rung 2, POSTGRES_RUNG_MAX lowered to 0: one step down is rung 1,
+    // still above the ceiling — this used to answer `at-ceiling` to a DOWN alert
+    // and leave the workload above its own policy forever.
+    responses = [body('postgres', '4000m', '8Gi')];
+    const r = await scaleRung('ns', 'primary', 'down', { ...cfg, maxRung: 0, maxRungReplica: 0 });
+    expect(r.outcome).toBe('scaled');
+    expect(r.toRung).toBe(0);
+  });
+
+  it('still steps one rung from a value exactly on a rung', async () => {
+    responses = [body('postgres', '2000m', '4Gi')];
+    const r = await scaleRung('ns', 'primary', 'down', cfg);
+    expect(r.toRung).toBe(0);
+  });
+});
+
 describe('scaleRung — the patch it sends', () => {
   it('moves resources and the server config together, in one strategic merge patch', async () => {
     responses = [body('postgres', '1000m', '2Gi')];

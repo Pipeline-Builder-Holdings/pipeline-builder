@@ -335,6 +335,40 @@ describe('POST /messages (create)', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  /**
+   * Regression: `channel` was free for any sender, so a member could file a
+   * `support`-channel conversation to the desk through POST / — skipping the
+   * severity admission POST /support applies (an unentitled `urgent` in the
+   * staff's support filter) — or stamp `notifications` on an ordinary message
+   * to dress it as a system notice. Both channels belong to the system.
+   */
+  it.each(['support', 'notifications'])('refuses the reserved %s channel to a regular member (403, no row)', async (channel) => {
+    (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(false);
+    (isServicePrincipal as jest.Mock<AnyFn>).mockReturnValue(false);
+    const res = mockRes();
+    await handler(mockReq({
+      body: { recipientOrgId: SYSTEM_ORG, messageType: 'conversation', channel, subject: 'Help', content: 'Now', priority: 'urgent' },
+    }), res);
+    expect(sendError).toHaveBeenCalledWith(res, 403, expect.stringContaining('reserved'), 'INSUFFICIENT_PERMISSIONS');
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a sysadmin', true, false],
+    ['a service principal', false, true],
+  ])('lets %s use a reserved channel', async (_who, sysadmin, service) => {
+    (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(sysadmin);
+    (isServicePrincipal as jest.Mock<AnyFn>).mockReturnValue(service);
+    mockCreate.mockResolvedValue({ id: 'msg-out' });
+    const res = mockRes();
+    await handler(mockReq({
+      body: { recipientOrgId: 'org-9', messageType: 'conversation', channel: 'support', subject: 'Re', content: 'Answer', priority: 'normal' },
+    }), res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(false);
+    (isServicePrincipal as jest.Mock<AnyFn>).mockReturnValue(false);
+  });
+
   it('returns 403 when non-sysadmin creates announcement', async () => {
     (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(false);
     const req = mockReq({
@@ -1194,6 +1228,47 @@ describe('shared persist tail', () => {
       'New reply',
       expect.objectContaining({ action: 'NEW_MESSAGE', messageId: 'reply-tail', threadId: 'root-1' }),
     );
+  });
+
+  /**
+   * Regression: a new row carried an empty `readBy`, and read state is
+   * per-ORG, so everything an org sent counted as UNREAD for that org — the
+   * sender's own badge went up on every send and their own thread showed bold.
+   */
+  it.each(routes)('%s stamps the SENDER org as having read its own message', async (_label, path, body) => {
+    mockCreate.mockResolvedValue({ id: 'msg-tail', subject: String(body.subject) });
+    await getHandler(createRouter, 'post', path)(mockReq({ body }), mockRes());
+    const row = mockCreate.mock.calls[0]![0] as { readBy?: Record<string, string> };
+    expect(Object.keys(row.readBy ?? {})).toEqual(['org-1']);
+  });
+
+  it('reply stamps the SENDER org as having read it', async () => {
+    mockFindVisibleById.mockResolvedValue({
+      id: 'root-1',
+      orgId: SYSTEM_ORG,
+      recipientOrgId: 'org-1',
+      recipientUserId: null,
+      subject: 'Root',
+      priority: 'normal',
+      channel: null,
+      messageType: 'conversation',
+      threadId: null,
+    });
+    mockCreate.mockResolvedValue({ id: 'reply-tail' });
+    await getHandler(createRouter, 'post', '/:id/reply')(
+      mockReq({ params: { id: 'root-1' }, body: { content: 'Replying' } }), mockRes(),
+    );
+    const row = mockCreate.mock.calls[0]![0] as { readBy?: Record<string, string> };
+    expect(Object.keys(row.readBy ?? {})).toEqual(['org-1']);
+  });
+
+  it('a SAME-org message is NOT pre-read: the org is also its recipient', async () => {
+    mockCreate.mockResolvedValue({ id: 'msg-self' });
+    await getHandler(createRouter, 'post', '/')(mockReq({
+      body: { recipientOrgId: 'ORG-1', messageType: 'conversation', subject: 'Hi', content: 'Body', priority: 'normal' },
+    }), mockRes());
+    const row = mockCreate.mock.calls[0]![0] as { readBy?: Record<string, string> };
+    expect(row.readBy ?? {}).toEqual({});
   });
 
   it('links the caller\'s attachments and WARNs on a shortfall without failing the send', async () => {
