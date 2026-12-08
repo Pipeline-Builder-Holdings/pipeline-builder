@@ -65,7 +65,7 @@ export async function analyzeGitLabRepo(parsed: ParsedGitUrl, target: AnalysisTa
     const res = await fetchWithTimeout(`${projectBase}/repository/files/${encodeURIComponent(path)}/raw?ref=${ref}`, { headers, maxResponseBytes: MAX_FILE_RESPONSE_BYTES });
     return res.ok ? res.text() : null;
   };
-  const { detectedFiles, files } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
+  const { detectedFiles, files, projectDirectories } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
 
   const visibility = repoData.visibility === 'private' || repoData.visibility === 'internal'
     ? 'private'
@@ -80,6 +80,7 @@ export async function analyzeGitLabRepo(parsed: ParsedGitUrl, target: AnalysisTa
     topics: (repoData.topics as string[]) || [],
     languages,
     detectedFiles,
+    projectDirectories,
     files,
   });
 }

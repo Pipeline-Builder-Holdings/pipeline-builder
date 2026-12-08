@@ -74,6 +74,8 @@ function summarizeAnalysis(analysis: RepoAnalysis) {
     defaultBranch: analysis.defaultBranch,
     branch: analysis.branch,
     subdirectory: analysis.subdirectory,
+    // A multi-project repository's project directories (none at its root): the review lists them for Subdirectory.
+    projectDirectories: analysis.projectDirectories ?? [],
     inspected: analysis.inspected,
     visibility: analysis.visibility,
     // Which files' contents the prompt was given — paths only, never the contents.

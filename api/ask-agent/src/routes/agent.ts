@@ -157,7 +157,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     if (!userAuth) {
       return sendBadRequest(res, 'Missing Authorization header');
     }
-    const { query, provider, model, apiKey, history, repoToken } = parsed.value;
+    const { query, provider, model, apiKey, history, repoToken, repoRead, connectionArn, runnerId, region } = parsed.value;
 
     // The provider actually RESPONDED once the SDK emits a 'start-step' part (the
     // ai SDK emits 'start' synchronously before any provider call, and
@@ -270,7 +270,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         abortSignal: turnSignal,
         // Delegated generators get the RESOLVED provider/model (they require both),
         // plus the caller's own key out-of-band — never in the model's context.
-        defaults: { provider: selection.provider, model: selection.modelId, apiKey, repoToken },
+        defaults: { provider: selection.provider, model: selection.modelId, apiKey, repoToken, repoRead, connectionArn, runnerId, region },
         // The authenticated org, for tool inputs that name it — so a draft never
         // carries a model-chosen org. Tenancy is enforced downstream by the
         // caller's forwarded token, not by this value.

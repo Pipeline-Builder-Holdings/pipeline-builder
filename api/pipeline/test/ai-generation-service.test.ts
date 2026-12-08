@@ -366,6 +366,21 @@ describe('AI plugin selection by scan state', () => {
   });
 });
 
+describe('AI plugin selection: plugins that need a secret (QA 2026-12-07)', () => {
+  it('marks a plugin that needs a secret, and tells the model to use one only when asked or nothing else fits', async () => {
+    const plugins = [
+      { name: 'snyk-python', version: '1.0.0', pluginType: 'CodeBuildStep', computeType: 'SMALL', keywords: [], category: 'security', metadata: {}, env: {}, commands: [], installCommands: [], description: 'snyk', requiredSecrets: ['SNYK_TOKEN'] },
+      { name: 'bandit', version: '1.0.0', pluginType: 'CodeBuildStep', computeType: 'SMALL', keywords: [], category: 'security', metadata: {}, env: {}, commands: [], installCommands: [], description: 'bandit' },
+    ];
+    streamReturning({ project: 'p', organization: 'o', synth: { source: { type: 'github', options: { repo: 'a/b' } }, plugin: { name: 'cdk-synth' } } });
+    await generatePipelineConfig({ prompt: 'scan', plugins: plugins as never, orgId: 'org-1' }, CALL);
+    const system = systemText(mockStreamText.mock.calls.at(-1)![0]);
+    expect(system).toMatch(/snyk-python.*\n.*NEEDS SECRET: "SNYK_TOKEN"/);
+    expect(system).not.toMatch(/bandit.*\n.*NEEDS SECRET/);
+    expect(system).toMatch(/A plugin tagged NEEDS SECRET runs only once that secret is stored/);
+  });
+});
+
 describe('ai-generation-service', () => {
   const originalEnv = process.env;
 

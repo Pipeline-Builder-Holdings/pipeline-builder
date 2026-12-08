@@ -83,6 +83,16 @@ const REPOSITORY_REFUSAL_MESSAGES = {
 } as const satisfies Record<string, string>;
 
 /**
+ * What a from-repository tool says when the peer refused the READ it was asked to
+ * make (a 409) — the person chose it in the create dialog: through a
+ * CodeConnections connection, or with the stored GitHub token through a runner.
+ */
+const REPOSITORY_READ_REFUSAL_MESSAGES = {
+  REPOSITORY_CONNECTION_READ_FAILED: 'The connection couldn\'t clone the repository — check that its app is installed on the repository\'s owner and that the branch exists.',
+  REPOSITORY_STORED_TOKEN_UNAVAILABLE: 'The organization\'s stored GitHub token couldn\'t be used to read the repository — pick the runner to read with under Deploy with, or paste a token.',
+} as const satisfies Record<string, string>;
+
+/**
  * A from-repository tool's peer answered 429 `REPOSITORY_RATE_LIMITED`: the Git
  * host's limit on anonymous reads is used up (GitHub allows 60 an hour). A token
  * lifts it, so say where to add one.
@@ -110,6 +120,9 @@ export function peerRefusal(err: unknown, opts: { repository?: boolean } = {}): 
   if (err.status === 502 && err.code === 'AI_OUTPUT_INVALID') return AI_OUTPUT_UNUSABLE;
   if (opts.repository && err.status === 400 && err.code !== undefined && Object.hasOwn(REPOSITORY_REFUSAL_MESSAGES, err.code)) {
     return REPOSITORY_REFUSAL_MESSAGES[err.code as keyof typeof REPOSITORY_REFUSAL_MESSAGES];
+  }
+  if (opts.repository && err.status === 409 && err.code !== undefined && Object.hasOwn(REPOSITORY_READ_REFUSAL_MESSAGES, err.code)) {
+    return REPOSITORY_READ_REFUSAL_MESSAGES[err.code as keyof typeof REPOSITORY_READ_REFUSAL_MESSAGES];
   }
   return null;
 }

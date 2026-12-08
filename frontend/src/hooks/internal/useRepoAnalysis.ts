@@ -35,6 +35,11 @@ export interface RepoAnalysisData {
   branch: string;
   /** The directory it read ('' = the repository root). */
   subdirectory: string;
+  /**
+   * A multi-project repository: the top-level subdirectories that each hold a
+   * project when its root holds none (empty, or absent from an older server, otherwise).
+   */
+  projectDirectories?: string[];
   /** False when the repository wasn't read (a self-hosted host, or "Generate without inspecting"): generated from the URL alone. */
   inspected: boolean;
   /** From the host's own flag; `unknown` when it wasn't read. */
@@ -212,22 +217,23 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
   const requestUrl = normalizeGitUrlInput(gitUrl);
   const viaAgent = routesViaAskAgent(ai.selectedProvider);
   // The read the person can actually make: a choice no longer offered (the stored
-  // token after it couldn't read, or anything but a pasted token through the Ask
-  // agent) falls back to pasting a token — never a choice the prompt doesn't show.
+  // token after it couldn't read, a connection when the account has none) falls
+  // back to pasting a token — never a choice the prompt doesn't show. Every read
+  // is offered on both routes: the Ask agent's repository tool hands the choice to
+  // the same generator the direct route calls.
   const fallbackMode: RepoReadMode = readBlock?.kind === 'not_inspected' ? 'skip' : 'token';
   const effectiveReadMode: RepoReadMode = (readMode === 'stored_token' && !storedTokenOffered(storedToken))
     || (readMode === 'connection' && !(readConnections && readConnections.length > 0))
-    || (readMode !== 'token' && viaAgent)
     ? fallbackMode
     : readMode;
 
   // Asked how to read it: which connections the account has for the repository
-  // (through the "Deploy with" runner / region when one is chosen). None through the Ask agent.
+  // (through the "Deploy with" runner / region when one is chosen).
   const runnerId = deployTarget?.runnerId;
   const region = deployTarget?.region;
   const askingKind = readBlock?.kind ?? null;
   useEffect(() => {
-    if (!askingKind || viaAgent || !repositoryLocation(requestUrl)) return undefined;
+    if (!askingKind || !repositoryLocation(requestUrl)) return undefined;
     const controller = new AbortController();
     void (async () => {
       let usable: SourceConnectionDto[] = [];
@@ -246,7 +252,7 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       setReadConnectionArn((arn) => (usable.some((c) => c.arn === arn) ? arn : (usable.find((c) => c.arn === lastUsed) ?? usable[0])?.arn ?? ''));
     })();
     return () => controller.abort();
-  }, [askingKind, viaAgent, requestUrl, runnerId, region]);
+  }, [askingKind, requestUrl, runnerId, region]);
 
   // The first answer is chosen for the person once the connections are known — never over theirs.
   useEffect(() => {
@@ -305,7 +311,15 @@ export function useRepoAnalysis({ initialUrl, autoGenerate, autoGenerateAllowed 
       // the browse URL the pipeline service parses back out.
       // Neither path creates plugins: the direct one PROPOSES the missing ones.
       stream: (signal) => (viaAgent
-        ? streamAgentDraft('pipeline-from-repo', choice ? browseUrl(requestUrl, choice.branch, choice.subdirectory) : requestUrl, ai.selectedModel, { repoToken: tokenToUse, signal })
+        ? streamAgentDraft('pipeline-from-repo', choice ? browseUrl(requestUrl, choice.branch, choice.subdirectory) : requestUrl, ai.selectedModel, {
+          repoToken: tokenToUse,
+          // The person's read choice rides out-of-band to the agent's repository
+          // tool, which hands it to the same generator as the direct route.
+          ...(repoRead ? { repoRead } : {}),
+          ...(arn ? { connectionArn: arn } : {}),
+          ...via,
+          signal,
+        })
         : api.streamPipelineFromUrl(requestUrl, ai.selectedProvider, ai.selectedModel, {
           apiKey: keyToUse,
           repoToken: tokenToUse,

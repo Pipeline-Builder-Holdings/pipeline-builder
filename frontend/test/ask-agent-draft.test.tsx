@@ -144,6 +144,28 @@ describe('streamAgentDraft', () => {
     expect(at(events, 0).data).toEqual({ repo: 'app' });
   });
 
+  it('turns a refused repository read into the coded error the Git URL tab asks "how should it be read?" from (QA 2026-12-07)', async () => {
+    // The agent used to answer only in prose, so the tab never showed its read prompt.
+    askAgentStream.mockReturnValue(gen([
+      { type: 'tool-call', data: { toolName: 'propose_pipeline_from_repo' } },
+      { type: 'proposal', data: { kind: 'pipeline', error: 'The repository is private or doesn\'t exist.', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } } },
+      { type: 'token', data: 'The repository you provided is private…' },
+      { type: 'done' },
+    ]));
+    const events = await collect(streamAgentDraft('pipeline-from-repo', 'https://github.com/o/private', 'openai-compatible|qwen'));
+    expect(events).toEqual([
+      { type: 'tool-call', data: { toolName: 'propose_pipeline_from_repo' } },
+      { type: 'error', message: 'The repository is private or doesn\'t exist.', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } },
+    ]);
+  });
+
+  it('forwards the person\'s read choice (stored token / connection, runner, region) out-of-band', async () => {
+    askAgentStream.mockReturnValue(gen([{ type: 'proposal', data: { kind: 'pipeline', props: { project: 'app' } } }]));
+    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
+    await collect(streamAgentDraft('pipeline-from-repo', 'https://github.com/o/private', 'openai-compatible|qwen', { repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1' }));
+    expect(at(askAgentStream.mock.calls, 0)[1]).toEqual({ provider: 'openai-compatible', model: 'qwen', repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1' });
+  });
+
   it('ignores drafts of another kind and reports what the agent said instead', async () => {
     askAgentStream.mockReturnValue(gen([
       { type: 'proposal', data: { kind: 'template', props: {} } },

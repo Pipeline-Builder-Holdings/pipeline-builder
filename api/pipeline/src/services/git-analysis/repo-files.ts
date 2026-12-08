@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { REPOSITORY_BUILD_FILES, REPOSITORY_MAX_WORKFLOWS, REPOSITORY_WORKFLOWS_DIR } from '@pipeline-builder/api-core/pipeline-source';
-import type { RepoFile } from './analysis-core.js';
+import { isProjectManifest, type RepoFile } from './analysis-core.js';
 
 /**
  * Which file CONTENTS an analysis reads for the prompt, and how much of each.
@@ -149,7 +149,7 @@ export async function readRepoContents(opts: {
   list: (path: string) => Promise<DirEntry[] | null>;
   /** A file's text; null when it cannot be read. */
   read: (path: string) => Promise<string | null>;
-}): Promise<{ detectedFiles: string[]; files: RepoFile[] }> {
+}): Promise<{ detectedFiles: string[]; files: RepoFile[]; projectDirectories: string[] }> {
   const { branch, defaultBranch, subdirectory, list, read } = opts;
   const { rootEntries, dirEntries } = requireTarget(await list(''), subdirectory ? await list(subdirectory) : undefined, { branch, defaultBranch, subdirectory });
   const hasGithubDir = rootEntries.some((e) => e.type === 'dir' && e.name === '.github');
@@ -157,5 +157,38 @@ export async function readRepoContents(opts: {
   const files = await readRepoFiles(filesToRead({ subdirectory, dirEntries, rootEntries, workflowEntries }), read);
   const detectedFiles = dirEntries.map((e) => e.name);
   if (workflowEntries.length > 0) detectedFiles.push(REPOSITORY_WORKFLOWS_DIR);
-  return { detectedFiles, files };
+  const projectDirectories = subdirectory ? [] : await findProjectDirectories(dirEntries, list);
+  return { detectedFiles, files, projectDirectories };
+}
+
+/** At most this many project subdirectories are reported (and listed to find them). */
+export const MAX_PROJECT_DIRECTORIES = 8;
+
+/** Top-level directories that never hold the application (docs, tooling, site assets). */
+const NON_PROJECT_DIRS: ReadonlySet<string> = new Set([
+  'doc', 'docs', 'bin', 'scripts', 'script', 'tools', 'plugins', 'vendor', 'node_modules', 'test', 'tests', 'assets', 'images', 'site', 'public',
+]);
+
+/**
+ * The top-level subdirectories that each hold a project, when the root holds
+ * none — a multi-project ("samples", monorepo) repository. Empty when the root
+ * is itself a project. One listing per candidate, at most
+ * {@link MAX_PROJECT_DIRECTORIES} (dot- and `_`-directories and the
+ * {@link NON_PROJECT_DIRS} are never candidates); a failed listing is skipped.
+ */
+async function findProjectDirectories(
+  rootEntries: DirEntry[],
+  list: (path: string) => Promise<DirEntry[] | null>,
+): Promise<string[]> {
+  if (rootEntries.some((e) => e.type === 'file' && isProjectManifest(e.name))) return [];
+  const candidates = rootEntries
+    .filter((e) => e.type === 'dir' && !/^[._]/.test(e.name) && !NON_PROJECT_DIRS.has(e.name.toLowerCase()))
+    .map((e) => e.name)
+    .sort()
+    .slice(0, MAX_PROJECT_DIRECTORIES);
+  const listed = await Promise.all(candidates.map(async (dir) => {
+    const entries = await list(dir).catch(() => null);
+    return entries?.some((e) => e.type === 'file' && isProjectManifest(e.name)) ? dir : null;
+  }));
+  return listed.filter((d): d is string => d !== null);
 }

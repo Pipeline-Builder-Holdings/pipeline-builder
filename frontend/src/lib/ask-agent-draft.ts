@@ -44,7 +44,15 @@ export async function* streamAgentDraft(
   kind: AgentDraftKind,
   input: string,
   agentModelId: string,
-  opts: { repoToken?: string; signal?: AbortSignal } = {},
+  opts: {
+    repoToken?: string;
+    /** How a repository that can't be read anonymously is read (the person's choice; see AskStreamOptions). */
+    repoRead?: 'stored_token' | 'connection' | 'skip';
+    connectionArn?: string;
+    runnerId?: string;
+    region?: string;
+    signal?: AbortSignal;
+  } = {},
 ): AsyncGenerator<StreamEvent> {
   const { provider, model } = splitAskAgentModel(agentModelId);
   const { expects: expected, query } = AGENT_DRAFT[kind];
@@ -54,6 +62,10 @@ export async function* streamAgentDraft(
     ...(provider ? { provider } : {}),
     ...(model ? { model } : {}),
     ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
+    ...(opts.repoRead ? { repoRead: opts.repoRead } : {}),
+    ...(opts.connectionArn ? { connectionArn: opts.connectionArn } : {}),
+    ...(opts.runnerId ? { runnerId: opts.runnerId } : {}),
+    ...(opts.region ? { region: opts.region } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
   })) {
     switch (event.type) {
@@ -66,6 +78,19 @@ export async function* streamAgentDraft(
       case 'proposal': {
         const { kind: draftKind, analysis, ...payload } = (event.data ?? {}) as Record<string, unknown> & { kind?: string; analysis?: unknown };
         if (draftKind !== expected) break; // e.g. a template draft — not what this dialog creates
+        // The tool's peer refused the REPOSITORY read (private, rate-limited, a
+        // connection that couldn't clone it): its code and details are what the
+        // dialog asks "how should it be read?" from — the same error event the
+        // direct generator sends — rather than the agent's prose about it.
+        if (typeof payload.code === 'string' && typeof payload.error === 'string') {
+          yield {
+            type: 'error',
+            message: payload.error,
+            code: payload.code,
+            ...(payload.details && typeof payload.details === 'object' ? { details: payload.details } : {}),
+          };
+          return;
+        }
         const complete = expected === 'plugin' ? payload.config && payload.dockerfile : payload.props;
         if (!complete) break; // the delegated generation failed; the agent explains in its text
         if (analysis) yield { type: 'analyzed', data: analysis };

@@ -36,7 +36,7 @@ import {
 import type { OnBehalfSubject } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 
-import { DownstreamError } from './downstream-error.js';
+import { DownstreamError, type DownstreamErrorDetails } from './downstream-error.js';
 import { config } from '../config.js';
 
 const logger = createLogger('ask-internal-http');
@@ -88,6 +88,29 @@ function errorCodeOf(body: unknown): string | undefined {
   // api-core `sendError` puts the ErrorCode at the top level.
   const code = (body as { code?: unknown } | null)?.code;
   return typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : undefined;
+}
+
+/** A short snake_case identifier (a refusal reason), never free text. */
+const IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/;
+
+/**
+ * The allowlisted STRUCTURED details of a peer's error: the stored-token offer
+ * (`{ available, reason }`), a refusal `reason` and a rate limit's `resetAt` —
+ * each a boolean, a short identifier or an ISO time, so nothing a peer wrote as
+ * text (a message, a stack, SQL, an id) is ever carried. Undefined when none.
+ */
+function errorDetailsOf(body: unknown): DownstreamErrorDetails | undefined {
+  const d = (body as { details?: unknown } | null)?.details;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return undefined;
+  const raw = d as Record<string, unknown>;
+  const out: DownstreamErrorDetails = {};
+  const st = raw.storedToken as { available?: unknown; reason?: unknown } | undefined;
+  if (st && typeof st === 'object' && typeof st.available === 'boolean') {
+    out.storedToken = { available: st.available, ...(typeof st.reason === 'string' && IDENTIFIER.test(st.reason) ? { reason: st.reason } : {}) };
+  }
+  if (typeof raw.reason === 'string' && IDENTIFIER.test(raw.reason)) out.reason = raw.reason;
+  if (typeof raw.resetAt === 'string' && !Number.isNaN(Date.parse(raw.resetAt)) && raw.resetAt.length <= 40) out.resetAt = raw.resetAt;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /**
@@ -147,7 +170,10 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // (`AI_OUTPUT_INVALID`), or that a repository couldn't be read
       // (`REPOSITORY_NOT_ACCESSIBLE`).
       const code = CODE_BEARING_STATUSES.has(res.statusCode) ? errorCodeOf(res.body) : undefined;
-      throw new DownstreamError(`${method} ${path} -> ${res.statusCode}`, res.statusCode, code);
+      // A code-bearing refusal also keeps its allowlisted structured details (flags
+      // and identifiers only — see errorDetailsOf), e.g. the stored-token offer.
+      const details = code ? errorDetailsOf(res.body) : undefined;
+      throw new DownstreamError(`${method} ${path} -> ${res.statusCode}`, res.statusCode, code, details);
     }
     return res.body;
   }, signal);

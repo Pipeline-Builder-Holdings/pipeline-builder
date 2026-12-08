@@ -37,6 +37,7 @@
 import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core';
 import type { AskProposalProvenance, ComplianceExemptionRequest, OrgSettingRequest, OrgSettingValue } from '@pipeline-builder/api-core';
 import type { TemplateDraftValidation } from '@pipeline-builder/pipeline-core';
+import type { DownstreamErrorDetails } from './downstream-error.js';
 
 /**
  * Stamped into every proposal; the UI passes it to the create/update call's
@@ -283,11 +284,26 @@ export type ProposalKind = AskProposal['kind'];
 export interface DeclinedProposal {
   kind: ProposalKind;
   error: string;
+  /**
+   * The peer's ErrorCode when a REPOSITORY read was refused (REPOSITORY_NOT_ACCESSIBLE,
+   * REPOSITORY_RATE_LIMITED, REPOSITORY_CONNECTION_READ_FAILED, …) and its
+   * allowlisted details (the stored-token offer, a reason): what the create
+   * dialog needs to ask how to read the repository. Absent otherwise.
+   */
+  code?: string;
+  details?: DownstreamErrorDetails;
   refusedFields: string[];
   provenance: AskProposalProvenance;
 }
 
 /** Build a {@link DeclinedProposal}. */
-export function declined(kind: ProposalKind, error: string): DeclinedProposal {
-  return { kind, error, refusedFields: [], provenance: ASK_PROVENANCE };
+export function declined(kind: ProposalKind, error: string, refusal?: { code?: string; details?: DownstreamErrorDetails }): DeclinedProposal {
+  return {
+    kind,
+    error,
+    ...(refusal?.code ? { code: refusal.code } : {}),
+    ...(refusal?.details ? { details: refusal.details } : {}),
+    refusedFields: [],
+    provenance: ASK_PROVENANCE,
+  };
 }

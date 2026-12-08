@@ -15,8 +15,9 @@
  */
 
 import type { VulnSeverity } from '@pipeline-builder/api-core';
+import { CoreConstants } from '@pipeline-builder/pipeline-core';
 
-import { checkPluginContracts, type StepContractViolation, type UnresolvedPluginStep } from './plugin-contract-check.js';
+import { checkPluginContracts, type StepContractViolation, type StepSecretNeeds, type UnresolvedPluginStep } from './plugin-contract-check.js';
 
 /**
  * One note on a step. Vulnerability state NEVER refuses a save (or a synth, a
@@ -27,7 +28,7 @@ export interface PluginWarning {
   /** `synth` or `<stageName>/<alias ?? name>` — the step's label. */
   stepKey: string;
   plugin: string;
-  /** `UNSCANNED`, `SCAN_STALE`, `VULN_FLAGGED`, `VULN_KEV`, `VULN_CRITICAL_FIXABLE`, `VULN_HIGH_FIXABLE`, `VULN_ACCEPTED`, `COMPLIANCE_VULN_RULE`, … */
+  /** `UNSCANNED`, `SCAN_STALE`, `VULN_FLAGGED`, `VULN_KEV`, `VULN_CRITICAL_FIXABLE`, `VULN_HIGH_FIXABLE`, `VULN_ACCEPTED`, `COMPLIANCE_VULN_RULE`, `PLUGIN_SECRET_REQUIRED`, … */
   code: string;
   /** How serious it is (api-core's vulnerability grade) — graded, never a refusal. */
   severity: VulnSeverity;
@@ -52,17 +53,41 @@ export interface PluginSaveCheck {
  * downgrade what they accepted.
  */
 export async function checkPipelinePlugins(props: unknown, orgId: string, parentOrgId?: string, pipelineId?: string): Promise<PluginSaveCheck> {
-  const { violations, vulnerabilities, unresolved } = await checkPluginContracts(props, orgId, parentOrgId, pipelineId ? { pipelineId } : {});
+  const { violations, vulnerabilities, unresolved, secretNeeds = [] } = await checkPluginContracts(props, orgId, parentOrgId, pipelineId ? { pipelineId } : {});
   return {
     refusals: violations,
     unresolved,
-    warnings: vulnerabilities.flatMap((step) => step.warnings.map((w) => ({
-      stepKey: step.step,
-      plugin: step.plugin,
-      code: w.code,
-      severity: w.severity,
-      message: w.message,
-      ...(w.suggestedVersion ? { suggestedVersion: w.suggestedVersion } : {}),
-    }))),
+    warnings: [
+      ...vulnerabilities.flatMap((step) => step.warnings.map((w) => ({
+        stepKey: step.step,
+        plugin: step.plugin,
+        code: w.code,
+        severity: w.severity,
+        message: w.message,
+        ...(w.suggestedVersion ? { suggestedVersion: w.suggestedVersion } : {}),
+      }))),
+      ...secretNeeds.map((need) => secretWarning(need, orgId)),
+    ],
+  };
+}
+
+/**
+ * A step whose plugin needs secrets in the account it deploys to. The platform
+ * can't see that account, so this is a warning before create and deploy — not a
+ * refusal: a deploy through a runner checks the account and stops with
+ * ACCOUNT_SECRETS_MISSING when one is absent (QA 2026-12-07: a generated draft
+ * with snyk-python, SNYK_TOKEN missing, failed only at the deploy's synth).
+ * Names the exact Secrets Manager path synth wires (`CoreConstants.secretPath`).
+ */
+function secretWarning(need: StepSecretNeeds, orgId: string): PluginWarning {
+  const paths = need.secrets.map((name) => CoreConstants.secretPath(orgId, name));
+  return {
+    stepKey: need.step,
+    plugin: need.plugin,
+    code: 'PLUGIN_SECRET_REQUIRED',
+    severity: 'warning',
+    message: `${need.plugin} needs ${need.secrets.length === 1 ? 'the secret' : 'the secrets'} ${need.secrets.join(', ')}: `
+      + `store ${need.secrets.length === 1 ? 'it' : 'them'} in the AWS account you deploy to as ${paths.join(', ')} before deploying, `
+      + 'or remove the step — otherwise the deploy stops with "Secrets this pipeline needs are not in the runner\'s AWS account".',
   };
 }
