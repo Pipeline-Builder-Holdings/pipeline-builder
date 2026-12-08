@@ -10,8 +10,10 @@ import type { Request, Response, NextFunction } from 'express';
  * can't forge a second log entry.
  */
 function logSafe(value: string): string {
+  // Newlines first, in the form log-injection scanners recognise; then every
+  // other control character.
   // eslint-disable-next-line no-control-regex
-  return value.replace(/[\u0000-\u001f\u007f]/g, '?');
+  return value.replace(/\n|\r/g, '?').replace(/[\u0000-\u001f\u007f]/g, '?');
 }
 
 const logger = createLogger('platform-api');

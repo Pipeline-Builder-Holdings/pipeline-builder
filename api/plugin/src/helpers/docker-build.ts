@@ -403,7 +403,9 @@ function patchDockerfile(contextDir: string, dockerfile: string) {
   // Instructions are case-insensitive, and a `FROM` may continue over several
   // `\`-terminated lines: the ENV goes after the LAST of them, or it would be
   // spliced into the middle of the FROM instruction.
-  fs.writeFileSync(file, src.replace(/^(FROM[ \t](?:[^\n]*\\[ \t]*\r?\n)*[^\n]*)/gim, '$1\nENV DEBIAN_FRONTEND=noninteractive'));
+  // The file already exists inside the build's private mkdtemp context; the
+  // explicit mode only states the permissions it would be created with.
+  fs.writeFileSync(file, src.replace(/^(FROM[ \t](?:[^\n]*\\[ \t]*\r?\n)*[^\n]*)/gim, '$1\nENV DEBIAN_FRONTEND=noninteractive'), { mode: 0o644 });
 }
 
 function flagBuildArgs(args?: Record<string, string>): string[] {
