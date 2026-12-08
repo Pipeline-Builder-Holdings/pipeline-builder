@@ -99,3 +99,13 @@ it('pages through the full rule set on the server', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
   await waitFor(() => expect(getComplianceRules).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 25, limit: 25 })));
 });
+
+it('shows a rule of a deactivated policy as "Inactive (policy off)", never "Active"', async () => {
+  getComplianceRules.mockResolvedValueOnce({
+    success: true,
+    data: { rules: [{ ...rule, policyId: 'p1', policyInactive: true }], pagination: { total: 1, limit: 20, offset: 0 } },
+  });
+  render(<RuleList onEdit={jest.fn<AnyFn>()} />);
+  expect(await screen.findByText('Inactive (policy off)')).toBeInTheDocument();
+  expect(screen.queryByText('Active')).not.toBeInTheDocument();
+});

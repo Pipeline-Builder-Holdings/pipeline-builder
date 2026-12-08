@@ -15,6 +15,7 @@ import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { RecentlyDeletedPanel } from '@/components/RecentlyDeletedPanel';
 import api from '@/lib/api';
+import { invalidate } from '@/lib/api-cache';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import { useCrudResource } from '@/hooks/useCrudResource';
 import { useDelete } from '@/hooks/useDelete';
@@ -42,6 +43,9 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
     },
     update: async (id: string, data: PolicyUpdate) => {
       const res = await api.updateCompliancePolicy(id, data);
+      // A policy's active state decides whether its rules are enforced, so the
+      // rule list (its "policy off" status) and the enforced count re-read.
+      if (res.success && data.isActive !== undefined) invalidate.complianceRules();
       return { success: res.success, data: res.data ? { item: res.data.policy } : undefined };
     },
     delete: (id: string) => api.deleteCompliancePolicy(id),

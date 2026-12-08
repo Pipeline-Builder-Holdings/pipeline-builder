@@ -290,6 +290,17 @@ async function verifyPlatformJwt(token: string, acceptBootstrap: boolean): Promi
       return null;
     }
 
+    // A capability-SCOPED credential is good for its scope's surface and nothing
+    // else (api-core TOKEN_SCOPES): a `scim` or `reporting:ingest` key carries no
+    // permissions and must not read the org's images either. Only the registry's
+    // own scope (`registry:push`, which includes the pulls a push needs) is a
+    // registry credential; any other scope is refused here, before it could be
+    // projected onto the org-member pull rules in `authorizeScope`.
+    if (decoded.scope !== undefined && decoded.scope !== REGISTRY_PUSH_SCOPE) {
+      logger.warn('Rejecting a token scoped to another surface on /token mint path', { sub: decoded.sub, scope: decoded.scope });
+      return null;
+    }
+
     if (decoded.principalType === 'service') {
       // An internal service principal (api/plugin's own pushes, the deploy
       // bootstrap). There is no user session behind it to revoke — the

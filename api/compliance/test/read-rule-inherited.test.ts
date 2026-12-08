@@ -28,7 +28,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
     await h({ req, res, ctx: { log: jest.fn() }, orgId: 'org-team', userId: 'u-1' });
   },
 }));
-jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({ complianceRuleService: { findById } }));
+const inactivePolicyIds = jest.fn<AnyFn>(async () => new Set<string>());
+jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({ complianceRuleService: { findById, inactivePolicyIds } }));
 jest.unstable_mockModule('../src/helpers/org-hierarchy-client.js', () => ({ resolveOrgName: async () => 'Parent Org' }));
 
 const { createReadRuleRoutes } = await import('../src/routes/read-rules.js');
@@ -52,5 +53,21 @@ describe('GET /rules/:id — inherited rule', () => {
   it('a root org (no parent) still 404s a rule it does not own', async () => {
     const { status } = await get({ sub: 'u-1', organizationId: 'org-team' });
     expect(status).toHaveBeenCalledWith(404);
+  });
+});
+
+describe('GET /rules/:id — rule of a deactivated policy', () => {
+  it('is stamped policyInactive, so the UI does not show it as enforced', async () => {
+    findById.mockResolvedValueOnce({ id: RULE_ID, orgId: 'org-team', name: 'r', isActive: true, policyId: 'p-off' });
+    inactivePolicyIds.mockResolvedValueOnce(new Set(['p-off']));
+    const { status, body } = await get({ sub: 'u-1', organizationId: 'org-team' });
+    expect(status).toHaveBeenCalledWith(200);
+    expect(body.data.rule).toMatchObject({ id: RULE_ID, policyInactive: true });
+  });
+
+  it('a rule of an active policy carries no stamp', async () => {
+    findById.mockResolvedValueOnce({ id: RULE_ID, orgId: 'org-team', name: 'r', isActive: true, policyId: 'p-on' });
+    const { body } = await get({ sub: 'u-1', organizationId: 'org-team' });
+    expect(body.data.rule.policyInactive).toBeUndefined();
   });
 });

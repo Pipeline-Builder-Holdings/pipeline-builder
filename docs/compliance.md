@@ -152,14 +152,14 @@ Cron expressions use standard 5-field format (`minute hour dayOfMonth month dayO
 
 ### Policies
 
-Policies are named groups of rules (e.g. SOC2, Security Baseline) so a team can manage a whole compliance standard as one unit.
+Policies are named groups of rules (e.g. SOC2, Security Baseline) so a team can manage a whole compliance standard as one unit. Deactivating a policy (`PUT /compliance/policies/:id` with `isActive: false`) stops every rule in it from being enforced — by live validation, dry-runs, scans and entity events — while each rule keeps its own `isActive`; rule reads mark such rules `policyInactive: true`. Activating or deactivating a policy queues a rule-change rescan, as a rule edit does.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/compliance/policies` | List policies (filterable, paginated) |
 | `GET` | `/compliance/policies/:id` | Get policy by ID |
 | `POST` | `/compliance/policies` | Create policy |
-| `PUT` | `/compliance/policies/:id` | Update policy |
+| `PUT` | `/compliance/policies/:id` | Update policy (`isActive: false` switches its rules off) |
 | `DELETE` | `/compliance/policies/:id` | Soft-delete policy |
 | `GET` | `/compliance/policies/deleted` | The org's soft-deleted policies, most recent first |
 | `POST` | `/compliance/policies/:id/restore` | Restore a soft-deleted policy (`compliance:write` + step-up) |
@@ -219,13 +219,13 @@ The webhook signing secret is never returned — reads expose only a `hasWebhook
 
 | Operator | Description |
 |----------|-------------|
-| `eq` / `neq` | Equals / not equals |
+| `eq` / `neq` | Equals / not equals. Values compare as text, except that a boolean rule value matches a boolean-like string in any case and ignoring surrounding spaces (`true` matches `"TRUE"` and `" true "`) |
 | `gt` / `gte` / `lt` / `lte` | Numeric comparison. A value that isn't a number (absent, `null`, `''`, a boolean) fails |
 | `contains` / `notContains` | String or array contains |
 | `in` / `notIn` | Value in set |
 | `regex` | Pattern match (pattern length capped, default 100 chars, `COMPLIANCE_MAX_REGEX_LENGTH`; each match is cut off after `COMPLIANCE_REGEX_TIMEOUT_MS`, default 50 ms). A pattern that is too long, invalid or times out counts as a violation |
 | `exists` / `notExists` | Field presence |
-| `notEmpty` | Field present and not empty (`''`, `0`, `false` count as empty) |
+| `notEmpty` | Field present and not empty (`null`, `''`, a whitespace-only string, `0`, `false`, `[]` and `{}` count as empty) |
 | `countGt` / `countLt` | Array/object count |
 | `lengthGt` / `lengthLt` | String length |
 

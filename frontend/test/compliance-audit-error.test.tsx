@@ -30,6 +30,7 @@ jest.mock('@/lib/api', () => ({
   default: {
     getComplianceAuditLog: (...a: unknown[]) => getComplianceAuditLog(...(a as [{ result?: string }])),
     getComplianceRules: (...a: unknown[]) => getComplianceRules(...a),
+    getEnforcedRules: async () => ({ success: true, data: { rules: [], total: 0 } }),
   },
 }));
 

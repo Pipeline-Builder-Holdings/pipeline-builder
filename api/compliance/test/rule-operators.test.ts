@@ -389,3 +389,50 @@ describe('isFieldPresent', () => {
     expect(isFieldPresent({ metadata: { 'aws:cdk:codebuild:buildenvironment:privileged': true } }, 'metadata.aws:cdk:codebuild:buildenvironment:privileged')).toBe(true);
   });
 });
+
+describe('a boolean rule value matches a boolean-string field case-insensitively', () => {
+  // Plugin metadata stores booleans as strings, and pipeline-core's `isTrue`
+  // reads "TRUE" / "True" as enabled. `neq true` compared "TRUE" with "true"
+  // byte-for-byte, so the shipped "must not run privileged" rule passed a
+  // plugin whose build container IS privileged.
+  const PRIVILEGED = 'metadata.aws:cdk:codebuild:buildenvironment:privileged';
+
+  it('neq true is violated by "TRUE" and "True"', () => {
+    expect(evaluateOperator('neq', 'TRUE', true)).toBe(false);
+    expect(evaluateOperator('neq', 'True', true)).toBe(false);
+    expect(evaluateOperator('neq', getFieldValue({ metadata: { 'aws:cdk:codebuild:buildenvironment:privileged': 'TRUE' } }, PRIVILEGED), true)).toBe(false);
+  });
+
+  it('eq true is satisfied by "TRUE", eq false by "False"', () => {
+    expect(evaluateOperator('eq', 'TRUE', true)).toBe(true);
+    expect(evaluateOperator('eq', 'False', false)).toBe(true);
+  });
+
+  it('still tells true from false, and a non-boolean string from either', () => {
+    expect(evaluateOperator('eq', 'FALSE', true)).toBe(false);
+    expect(evaluateOperator('neq', 'yes', true)).toBe(true);
+    expect(evaluateOperator('eq', 'Hello', 'hello')).toBe(false);
+  });
+});
+
+describe('notEmpty refuses values with nothing in them', () => {
+  // `notEmpty` backs the shipped "require description / owner / environment"
+  // rules; a single space, an empty list or an empty object satisfied them.
+  it('a whitespace-only string is empty', () => {
+    expect(evaluateOperator('notEmpty', '   ', undefined)).toBe(false);
+    expect(evaluateOperator('notEmpty', '\n\t', undefined)).toBe(false);
+  });
+
+  it('an empty array or object is empty', () => {
+    expect(evaluateOperator('notEmpty', [], undefined)).toBe(false);
+    expect(evaluateOperator('notEmpty', {}, undefined)).toBe(false);
+  });
+
+  it('real content still passes', () => {
+    expect(evaluateOperator('notEmpty', ' a ', undefined)).toBe(true);
+    expect(evaluateOperator('notEmpty', [0], undefined)).toBe(true);
+    expect(evaluateOperator('notEmpty', { a: 1 }, undefined)).toBe(true);
+    expect(evaluateOperator('notEmpty', 7, undefined)).toBe(true);
+    expect(evaluateOperator('notEmpty', true, undefined)).toBe(true);
+  });
+});

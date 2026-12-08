@@ -135,7 +135,7 @@ const recipient = (over: Record<string, unknown> = {}) => ({
   unsubscribedAt: null,
   bounceCount: 0,
   lastBounceAt: null,
-  approvedBy: null,
+  approvedBy: 'user-lead',
   createdBy: 'user-lead',
   createdAt: NOW,
   deletedAt: null,
@@ -360,10 +360,10 @@ describe('StakeholderReportStore', () => {
       expect(await store.nextVersion('def-1', NOW)).toBe(1);
     });
 
-    it('supersede points the old run at the new one', async () => {
-      tx.queue([]);
-      await store.supersede(ORG, 'run-1', 'run-2');
-      expect((tx.of('update')[0].arg('set') as Record<string, unknown>).supersededBy).toBe('run-2');
+    it('supersedeEarlierVersions points every earlier unreplaced version of the period at the new run', async () => {
+      tx.queue([{ id: 'run-1' }, { id: 'run-2' }]);
+      expect(await store.supersedeEarlierVersions(ORG, 'def-1', NOW, 3, 'run-3')).toBe(2);
+      expect((tx.of('update')[0].arg('set') as Record<string, unknown>).supersededBy).toBe('run-3');
     });
 
     it('lists runs newest period first', async () => {
@@ -765,6 +765,9 @@ describe('StakeholderReportStore', () => {
       ['an unsubscribed address', recipient({ unsubscribedAt: NOW }), false, 'unsubscribed'],
       ['an unverified address', recipient({ verifiedAt: null }), false, 'pending_verification'],
       ['a bouncing address', recipient({ bounceCount: MAX_REPORT_BOUNCES }), false, 'bouncing'],
+      // Stored unapproved because the org requires an admin's approval for external
+      // addresses: confirming the address by email must not be enough to receive reports.
+      ['a verified address still awaiting admin approval', recipient({ approvedBy: null }), false, 'pending_approval'],
     ])('deliverability of %s', (_case, row, deliverable, reason) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       expect(store.deliverability(row as any)).toEqual(reason ? { deliverable, reason } : { deliverable });

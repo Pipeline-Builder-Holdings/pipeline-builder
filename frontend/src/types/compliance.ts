@@ -70,6 +70,9 @@ export interface ComplianceRule {
   sourceOrgId?: string;
   /** Display name of {@link sourceOrgId}, when the API could resolve it. */
   sourceOrgName?: string;
+  /** Rule reads only: the rule's policy is deactivated, so the rule is not
+   *  enforced whatever its own `isActive` says. */
+  policyInactive?: true;
 }
 
 export interface ComplianceRuleHistoryEntry {

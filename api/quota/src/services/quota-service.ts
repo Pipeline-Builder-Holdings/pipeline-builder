@@ -234,6 +234,64 @@ function poolIncrementStage(quotaType: QuotaType, amount: number, resetDays: num
   };
 }
 
+/** `$expr`: has the root's pooled counter for `quotaType` started (its `resetAt` is a date)? */
+function poolStartedExpr(quotaType: QuotaType): Record<string, unknown> {
+  return { $eq: [{ $type: `$poolUsage.${quotaType}.resetAt` }, 'date'] };
+}
+
+/**
+ * Replace `poolUsage.<type>` with `next` ONLY when that counter has started;
+ * otherwise leave the whole `poolUsage` field exactly as it was. Written over
+ * the top-level field on purpose: a dotted `$set` whose value is missing still
+ * materialises empty parent objects, which would stamp `poolUsage: { <type>: {} }`
+ * onto every flat org a refund or increment touched.
+ */
+function onStartedPoolStage(quotaType: QuotaType, next: unknown): Record<string, unknown> {
+  return {
+    $set: {
+      poolUsage: {
+        $cond: {
+          if: poolStartedExpr(quotaType),
+          then: { $mergeObjects: ['$poolUsage', { [quotaType]: next }] },
+          else: '$poolUsage',
+        },
+      },
+    },
+  };
+}
+
+/**
+ * The flat-path increment's companion: when the org still holds a STARTED
+ * pooled counter, move it by the same `amount` (rolling an expired period
+ * exactly as {@link poolIncrementStage} does). No enforcement — the flat path
+ * binds on the org's own row — only bookkeeping.
+ *
+ * A root drops to the flat path while it holds a pool counter whenever it has
+ * no live teams for a moment (its last team was deleted or moved out) and when
+ * its pooled resolution failed (`resolveIncrementRoot` → own limits). The
+ * counter is NOT reseeded when the root is pooled again (it is already
+ * started), so every unit charged on the flat path in between was missing from
+ * it: a root at 60 own / pool 50 that re-gained a team was admitted 50 more
+ * against a cap of 100 — the account ended the period at 110+.
+ */
+function followStartedPoolStage(quotaType: QuotaType, amount: number, resetDays: number): Record<string, unknown> {
+  const pool = `poolUsage.${quotaType}`;
+  const { $set } = poolIncrementStage(quotaType, amount, resetDays) as { $set: Record<string, unknown> };
+  return onStartedPoolStage(quotaType, {
+    used: $set[`${pool}.used`],
+    resetAt: $set[`${pool}.resetAt`],
+    limitAtPeriodStart: $set[`${pool}.limitAtPeriodStart`],
+  });
+}
+
+/** Subtract `amount` from a STARTED pooled counter (floored at 0); an unstarted one is left alone. */
+function subtractStartedPoolStage(quotaType: QuotaType, amount: number): Record<string, unknown> {
+  const pool = `poolUsage.${quotaType}`;
+  return onStartedPoolStage(quotaType, {
+    $mergeObjects: [`$${pool}`, { used: { $max: [0, { $subtract: [{ $ifNull: [`$${pool}.used`, 0] }, amount] }] } }],
+  });
+}
+
 /**
  * The filter `$expr` admitting a pooled increment: the ROOT's limit (its tier's
  * preset when unset) is unlimited, or the pool's CURRENT usage — 0 for an
@@ -387,8 +445,15 @@ export class QuotaService {
     for (const [rootOrgId, group] of pools) {
       const root = byId.get(rootOrgId);
       if (!root) continue;
+      // A root with no live teams is FLAT: the gate (`getQuotaStatus`) and the
+      // increment bind on its own row. Its pooled counter may still be started
+      // (its last team was deleted or moved out mid-period) and carries the
+      // departed team's units — reading it reported a flat org at its old pooled
+      // figure, flagging an idle account or missing one at its real cap.
+      // So a lone root is judged exactly as the gate judges it.
+      const flat = group.length === 1;
       for (const type of VALID_QUOTA_TYPES) {
-        const status = pooledStatusFromRows(group, rootOrgId, type);
+        const status = flat ? QuotaService.ownStatus(root, type) : pooledStatusFromRows(group, rootOrgId, type);
         if (!status || status.unlimited) continue;
         const percent = atRiskPercent(status);
         if (isAtRisk(status, threshold)) {
@@ -559,15 +624,7 @@ export class QuotaService {
     const pooled = await pooledStatusOrFallback(orgId, lookup, quotaType);
     if (pooled) return quotaType === 'storageBytes' ? this.withAccountStorage(orgId, pooled) : pooled;
 
-    const org = lookup.self;
-    const limit = org?.quotas?.[quotaType] ?? defaultLimitFor(org?.tier, quotaType);
-    const stored = org?.usage?.[quotaType];
-    // `limitAtPeriodStart` rides along: dropping it here made this — the gate
-    // read every service's `checkQuota` makes — ignore the period snapshot the
-    // dashboard honours, so the two disagreed after a mid-period downgrade.
-    const usage = stored
-      ? { used: stored.used ?? 0, resetAt: stored.resetAt ?? nextQuotaResetDate(periodDaysFor(quotaType)), limitAtPeriodStart: stored.limitAtPeriodStart }
-      : { used: 0, resetAt: nextQuotaResetDate(periodDaysFor(quotaType)) };
+    const own = QuotaService.ownStatus(lookup.self, quotaType);
 
     // Storage is MEASURED, so the stored counter is structurally 0 and this
     // single-type path would report "0 bytes used" to every caller — including
@@ -577,10 +634,24 @@ export class QuotaService {
     // enforcement reads, with the quota service's own per-org cache amortising
     // the fan-out. Fail-soft: an unmeasurable registry leaves the 0, and the
     // gate's own fail-closed rule decides what to do about it.
-    if (quotaType === 'storageBytes') {
-      return this.withAccountStorage(orgId, computeQuotaStatus(limit, usage, quotaType));
-    }
+    if (quotaType === 'storageBytes') return this.withAccountStorage(orgId, own);
+    return own;
+  }
 
+  /**
+   * One org's OWN status for one type — its stored limit (or tier preset)
+   * against its own counter, the period snapshot honoured. What the gate reads
+   * for a flat org, and what the at-risk scan judges a lone root by.
+   */
+  private static ownStatus(org: PoolRow | null | undefined, quotaType: QuotaType): QuotaStatus {
+    const limit = org?.quotas?.[quotaType] ?? defaultLimitFor(org?.tier, quotaType);
+    const stored = org?.usage?.[quotaType];
+    // `limitAtPeriodStart` rides along: dropping it here made this — the gate
+    // read every service's `checkQuota` makes — ignore the period snapshot the
+    // dashboard honours, so the two disagreed after a mid-period downgrade.
+    const usage = stored
+      ? { used: stored.used ?? 0, resetAt: stored.resetAt ?? nextQuotaResetDate(periodDaysFor(quotaType)), limitAtPeriodStart: stored.limitAtPeriodStart }
+      : { used: 0, resetAt: nextQuotaResetDate(periodDaysFor(quotaType)) };
     return computeQuotaStatus(limit, usage, quotaType);
   }
 
@@ -820,7 +891,9 @@ export class QuotaService {
           ],
         },
       },
-      [resetIfExpiredStage(quotaType, amount, resetDays)],
+      // A started pooled counter on this row follows the increment (see
+      // followStartedPoolStage) so it is still right when the org pools again.
+      [resetIfExpiredStage(quotaType, amount, resetDays), followStartedPoolStage(quotaType, amount, resetDays)],
       // `updatePipeline: true` is REQUIRED for aggregation-pipeline (array)
       // updates as of Mongoose 9 — without it the driver throws "Cannot pass an
       // array to query updates", which surfaces as a 500 on every increment.
@@ -1002,9 +1075,24 @@ export class QuotaService {
   ): Promise<IncrementOutcome | null> {
     const pool = `poolUsage.${quotaType}`;
     const filter: Record<string, unknown> = { _id: toOrgId(rootOrgId) };
-    if (resetAtSnapshot) filter.$expr = { $eq: [`$${pool}.resetAt`, new Date(resetAtSnapshot)] };
     const isRoot = rootOrgId === orgId;
-    const stages = [QuotaService.subtractStage(pool, amount)];
+    if (resetAtSnapshot) {
+      const snap = new Date(resetAtSnapshot);
+      // A pool that has NOT started yet means the reservation was taken while
+      // the org was still flat (its first team arrived in between): the unit
+      // sits in the root's OWN counter, under the own period's `resetAt` — the
+      // very counter the pool will be seeded from. Matching only the pool's
+      // `resetAt` (absent) dropped the refund, so the unit leaked into the seed
+      // and stayed charged for the rest of the period.
+      filter.$expr = {
+        $cond: {
+          if: poolStartedExpr(quotaType),
+          then: { $eq: [`$${pool}.resetAt`, snap] },
+          else: isRoot ? { $eq: [`$usage.${quotaType}.resetAt`, snap] } : false,
+        },
+      };
+    }
+    const stages = [subtractStartedPoolStage(quotaType, amount)];
     if (isRoot) stages.push(QuotaService.subtractStage(`usage.${quotaType}`, amount));
 
     const root = await Organization.findOneAndUpdate(filter, stages, { returnDocument: 'after', updatePipeline: true });
@@ -1030,7 +1118,10 @@ export class QuotaService {
     }
     // The EFFECTIVE pooled limit (the pool period's snapshot honoured), as the
     // increment and read paths report it — not the raw stored cap.
-    const p = root.poolUsage?.[quotaType];
+    // An unstarted pool was refunded through the root's own counter (the seed),
+    // so that counter is the state to report.
+    const started = root.poolUsage?.[quotaType]?.resetAt instanceof Date;
+    const p = started ? root.poolUsage?.[quotaType] : (isRoot ? root.usage?.[quotaType] : undefined);
     const limit = effectiveLimit(root.quotas?.[quotaType] ?? defaultLimitFor(root.tier, quotaType), p?.limitAtPeriodStart);
     return { ...buildReserveResult(quotaType, limit, p?.used ?? 0, p?.resetAt, 'allowed'), rootOrgId, applied: true };
   }
@@ -1052,7 +1143,9 @@ export class QuotaService {
 
     const org = await Organization.findOneAndUpdate(
       filter,
-      [QuotaService.subtractStage(usagePath, amount)],
+      // A started pooled counter gave the unit on the flat path too
+      // (followStartedPoolStage), so it gives it back here.
+      [QuotaService.subtractStage(usagePath, amount), subtractStartedPoolStage(quotaType, amount)],
       // Pipeline (array) update — see incrementUsage: Mongoose 9 requires
       // `updatePipeline: true` or it throws "Cannot pass an array to query updates".
       { returnDocument: 'after', updatePipeline: true },

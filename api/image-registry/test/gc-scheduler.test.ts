@@ -25,8 +25,11 @@ interface CapturedSchedulerOpts {
   intervalMs: number;
   startupDelayMs?: number;
   lock?: { redis: () => unknown; key: string; ttlMs: number };
-  run: () => Promise<void>;
+  run: (r: { signal: AbortSignal }) => Promise<void>;
 }
+
+/** A scheduler cycle's `run` argument whose signal never fires. */
+const liveRun = () => ({ signal: new AbortController().signal });
 
 const createScheduler = jest.fn<(opts: CapturedSchedulerOpts) => { start: () => void; stop: () => void }>(
   () => ({ start: jest.fn(), stop: jest.fn() }),
@@ -43,9 +46,9 @@ const listRepositoriesUnderPrefix = jest.fn<(p: string) => Promise<string[]>>(as
 jest.unstable_mockModule('../src/services/registry-client.js', () => ({
   listRepositoriesUnderPrefix,
 }));
-const runQuarantineGc = jest.fn(async () => ({ reposScanned: 0, deleted: 0, skippedNoTimestamp: 0 }));
+const runQuarantineGc = jest.fn(async (_o?: { signal?: AbortSignal }) => ({ reposScanned: 0, deleted: 0, skippedNoTimestamp: 0 }));
 interface FakeGcResult { candidates: number; deleted: number; reposScanned: number; companionsDeleted: number; failedRepos: number }
-const runRegistryGc = jest.fn<(o: { prefix: string }) => Promise<FakeGcResult>>(
+const runRegistryGc = jest.fn<(o: { prefix: string; signal?: AbortSignal }) => Promise<FakeGcResult>>(
   async () => ({ candidates: 0, deleted: 0, reposScanned: 1, companionsDeleted: 0, failedRepos: 0 }),
 );
 jest.unstable_mockModule('../src/services/registry-gc.js', () => ({
@@ -180,7 +183,7 @@ describe('startQuarantineGcScheduler', () => {
     expect(opts.name).toBe('quarantine-gc');
     expect(opts.lock?.key).toBe('image-registry:quarantine-gc:leader');
     expect(opts.lock?.key).not.toBe('image-registry:gc-scheduler:leader');
-    await opts.run();
+    await opts.run(liveRun());
     expect(runQuarantineGc).toHaveBeenCalledTimes(1);
   });
 
@@ -201,7 +204,7 @@ describe('startQuarantineGcScheduler', () => {
     // every failed sweep look like a success.
     startQuarantineGcScheduler();
     runQuarantineGc.mockRejectedValueOnce(new Error('registry down'));
-    await expect(createScheduler.mock.calls[0][0].run()).rejects.toThrow('registry down');
+    await expect(createScheduler.mock.calls[0][0].run(liveRun())).rejects.toThrow('registry down');
   });
 
   it('sweeps every 6h by default and honours REGISTRY_QUARANTINE_GC_INTERVAL_MS, capped at a day', () => {
@@ -242,6 +245,37 @@ describe('org sweep storage invalidation', () => {
     await sweepOnceForTests(30);
     expect(runRegistryGc).toHaveBeenCalledTimes(2);
     expect(invalidateStorageCache).not.toHaveBeenCalled();
+  });
+});
+
+// The scheduler aborts a cycle's signal when its leader lock is lost (another
+// pod may now be sweeping) or the pod is shutting down. A destructive sweep that
+// ignored it kept deleting alongside the new leader, or until SIGKILL cut it off
+// between an index and its children.
+describe('sweeps honour the scheduler\'s abort signal', () => {
+  it('the org sweep hands the signal to each namespace and starts no namespace after it fires', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-b/y']);
+    const controller = new AbortController();
+    runRegistryGc.mockImplementationOnce(async () => {
+      controller.abort('lock lost');
+      return { candidates: 0, deleted: 0, reposScanned: 1, companionsDeleted: 0, failedRepos: 0 };
+    });
+    await sweepOnceForTests(30, controller.signal);
+    expect(runRegistryGc).toHaveBeenCalledTimes(1);
+    expect(runRegistryGc.mock.calls[0][0]).toMatchObject({ prefix: 'org-a/', signal: controller.signal });
+  });
+
+  it('both schedulers pass the cycle\'s signal to their sweep', async () => {
+    process.env.REGISTRY_GC_ENABLED = 'true';
+    startGcScheduler();
+    startQuarantineGcScheduler();
+    const byName = new Map(createScheduler.mock.calls.map((c) => [c[0].name, c[0]]));
+    const run = liveRun();
+    await byName.get('quarantine-gc')!.run(run);
+    expect(runQuarantineGc).toHaveBeenCalledWith({ signal: run.signal });
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x']);
+    await byName.get('gc-scheduler')!.run(run);
+    expect(runRegistryGc.mock.calls[0][0]).toMatchObject({ signal: run.signal });
   });
 });
 

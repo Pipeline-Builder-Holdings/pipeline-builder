@@ -33,6 +33,12 @@ jest.mock('@/lib/api', () => ({
   },
 }));
 
+const invalidateComplianceRules = jest.fn<AnyFn>();
+jest.mock('@/lib/api-cache', () => {
+  const actual = jest.requireActual<typeof import('../src/lib/api-cache')>('../src/lib/api-cache');
+  return { __esModule: true, ...actual, invalidate: { ...actual.invalidate, complianceRules: () => invalidateComplianceRules() } };
+});
+
 function policy(over: Partial<CompliancePolicy>): CompliancePolicy {
   return {
     id: 'p1', orgId: 'o1', name: 'Baseline', version: '1.0.0', isActive: true,
@@ -101,4 +107,12 @@ it('offers Retry for a failed load, which recovers the list', async () => {
   fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Baseline')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('toggling a policy re-reads every rule view: its rules leave or rejoin the enforced set', async () => {
+  render(<PolicyManager />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+  updateCompliancePolicy.mockResolvedValueOnce({ success: true, data: { policy: policy({ isActive: false }) } });
+  fireEvent.click(screen.getByRole('button', { name: 'Deactivate policy' }));
+  await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
 });

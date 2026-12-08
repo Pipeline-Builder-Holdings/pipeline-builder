@@ -15,7 +15,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/glo
 import { ConcurrencyConflictError, ConflictError } from '@pipeline-builder/api-core';
 import { asTenantContext, bootTenantDb, type TenantTestDb } from '@pipeline-builder/pipeline-data/testing';
 
-const { complianceRuleService, InvalidRuleRegexError } = await import('../src/services/compliance-rule-service.js');
+const { complianceRuleService, InvalidRuleRegexError, UnknownRulePolicyError } = await import('../src/services/compliance-rule-service.js');
 const { evaluateEntity } = await import('../src/helpers/evaluate-entity.js');
 const { compliancePolicyService } = await import('../src/services/policy-service.js');
 
@@ -245,5 +245,92 @@ describe('policy create links rules like any other rule mutation (real Postgres,
     const policy = await createPolicy(['project-must-be-web']);
     await new Promise((r) => setTimeout(r, 50));
     expect((await violation())?.policyId).toBe(policy.id);
+  });
+});
+
+describe('a rule links only to a live policy of its own org (real Postgres, RLS)', () => {
+  // `policyId` was only shape-checked: an id naming no policy tripped the
+  // foreign key (a 500), and another tenant's policy id — the FK check ignores
+  // RLS — linked this org's rule to it, so that tenant deleting its policy
+  // rewrote this org's rule.
+  const policyOf = async (orgId: string) => (await as(() => compliancePolicyService.createWithRules(
+    { orgId, name: `p-${orgId}`, version: '1.0.0', createdBy: USER } as never, [], USER,
+  ), orgId)).id;
+
+  it('refuses a policy id that names no policy with a 400-class error, not an FK 500', async () => {
+    await expect(as(() => complianceRuleService.create(ruleInput({ policyId: '00000000-0000-4000-8000-000000000000' }) as never, USER)))
+      .rejects.toBeInstanceOf(UnknownRulePolicyError);
+  });
+
+  it('refuses another org\'s policy, on create and on update', async () => {
+    const foreign = await policyOf(OTHER);
+    await expect(as(() => complianceRuleService.create(ruleInput({ policyId: foreign }) as never, USER)))
+      .rejects.toBeInstanceOf(UnknownRulePolicyError);
+    const rule = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    await expect(as(() => complianceRuleService.update(rule.id, { policyId: foreign }, ORG, USER)))
+      .rejects.toBeInstanceOf(UnknownRulePolicyError);
+    const { rows } = await owner((q) => q.query<{ policy_id: string | null }>('SELECT policy_id FROM compliance_rules WHERE id = $1', [rule.id]));
+    expect(rows[0]?.policy_id).toBeNull();
+  });
+
+  it('accepts its own policy, and clearing the link', async () => {
+    const own = await policyOf(ORG);
+    const rule = await as(() => complianceRuleService.create(ruleInput({ policyId: own }) as never, USER));
+    expect(rule.policyId).toBe(own);
+    const cleared = await as(() => complianceRuleService.update(rule.id, { policyId: null }, ORG, USER));
+    expect(cleared?.policyId).toBeNull();
+  });
+});
+
+describe('an inactive policy switches its rules off (real Postgres, RLS)', () => {
+  // The UI's "Deactivate policy" toggle promised this, but enforcement never
+  // read the policy: every rule of a deactivated policy kept blocking.
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const verdict = () => as(async () => {
+    const rules = await complianceRuleService.findActiveByOrgAndTarget(ORG, 'pipeline');
+    return (await evaluateEntity({ target: 'pipeline', rules, attributes: { project: 'api' }, orgId: ORG })).result;
+  });
+  const ruleChangeScans = () => owner((q) => q.query<{ n: number }>(
+    "SELECT COUNT(*)::int AS n FROM compliance_scans WHERE org_id = $1 AND triggered_by = 'rule-change'", [ORG],
+  )).then((r) => r.rows[0]!.n);
+
+  async function linkedRule() {
+    const policy = await as(() => compliancePolicyService.createWithRules(
+      { orgId: ORG, name: 'gated', version: '1.0.0', createdBy: USER } as never, [], USER,
+    ));
+    const rule = await as(() => complianceRuleService.create(ruleInput({ policyId: policy.id }) as never, USER));
+    await settle();
+    return { policy, rule };
+  }
+
+  it('deactivating the policy stops enforcement (validate, dry-run, scans and events all read this set); reactivating restores it', async () => {
+    const { policy, rule } = await linkedRule();
+    expect((await verdict()).blocked).toBe(true);
+
+    await as(() => compliancePolicyService.update(policy.id, { isActive: false }, ORG, USER));
+    await settle();
+    expect((await verdict()).blocked).toBe(false);
+    const enforced = await as(() => complianceRuleService.findAllEnforced(ORG));
+    expect(enforced.map((r) => r.id)).not.toContain(rule.id);
+
+    await as(() => compliancePolicyService.update(policy.id, { isActive: true }, ORG, USER));
+    await settle();
+    expect((await verdict()).blocked).toBe(true);
+  });
+
+  it('a toggle queues a rule-change scan, as a rule change does', async () => {
+    const { policy } = await linkedRule();
+    await owner((q) => q.exec('DELETE FROM compliance_scans'));
+    await as(() => compliancePolicyService.update(policy.id, { isActive: false }, ORG, USER));
+    await settle();
+    expect(await ruleChangeScans()).toBe(1);
+  });
+
+  it('marks the rules of an inactive policy so a rule list cannot read them as enforced', async () => {
+    const { policy, rule } = await linkedRule();
+    await as(() => compliancePolicyService.update(policy.id, { isActive: false }, ORG, USER));
+    const inactive = await as(() => complianceRuleService.inactivePolicyIds([policy.id, null]));
+    expect([...inactive]).toEqual([policy.id]);
+    expect(rule.policyId).toBe(policy.id);
   });
 });

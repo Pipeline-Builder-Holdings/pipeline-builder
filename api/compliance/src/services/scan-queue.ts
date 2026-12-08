@@ -12,6 +12,13 @@ type ScanRow = typeof schema.complianceScan.$inferSelect;
  * run or real) is already pending or running, in which case that scan is
  * returned with `created: false`.
  *
+ * A RULE-CHANGE scan folds into a pending scan only. A running scan loaded its
+ * rules when it reached the target, before this change, so folding into it left
+ * the change unevaluated until some later scan happened to run — a new blocking
+ * rule could sit unscanned for a whole schedule interval. The scheduler runs
+ * pending scans one after another, so the queued one starts once the running one
+ * ends.
+ *
  * Every path that queues a scan (rule change, schedule, manual) goes through
  * here. A per-(org, target) advisory lock serializes the check and the insert,
  * so two concurrent callers under READ COMMITTED can't both see "none in
@@ -31,7 +38,7 @@ export async function queueScanInTx(
     .where(and(
       eq(schema.complianceScan.orgId, orgId),
       eq(schema.complianceScan.target, target),
-      inArray(schema.complianceScan.status, ['pending', 'running']),
+      inArray(schema.complianceScan.status, triggeredBy === 'rule-change' ? ['pending'] : ['pending', 'running']),
       sameKind,
     ))
     .limit(1);

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  AppError,
   sendSuccess,
   sendBadRequest,
   ErrorCode,
@@ -121,7 +122,19 @@ async function runValidation(
   // production, KEV versions) are resolved here, never taken from the caller,
   // and only when a rule reads them. A plugin payload is live: the plugin
   // service sends its image facts itself.
-  const { result } = await evaluateEntity({ target, rules, attributes, orgId, parentOrgId, exemptions, deferredFields });
+  const evaluated = await evaluateEntity({ target, rules, attributes, orgId, parentOrgId, exemptions, deferredFields });
+  const { result } = evaluated;
+
+  // A fact compliance derives itself (a pipeline's `stepFacts`) that it could
+  // not resolve leaves the rules reading it SKIPPED. Only the caller's own
+  // `deferredFields` are re-checked later; nobody re-evaluates these, so passing
+  // here would let every entity saved during the outage through those rules.
+  // That is compliance being unavailable — a 503, which the caller treats as
+  // such (fail closed unless its operator opted into a bypass).
+  const unresolved = evaluated.deferredFields.filter((f) => !deferredFields.includes(f));
+  if (unresolved.length > 0) {
+    throw new AppError(503, ErrorCode.SERVICE_UNAVAILABLE, `Compliance could not resolve ${unresolved.join(', ')}; retry`);
+  }
 
   // Write audit log (skip for dry-runs). Log failures but don't block.
   if (!isDryRun) {

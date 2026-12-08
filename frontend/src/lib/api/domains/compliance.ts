@@ -252,8 +252,8 @@ export function complianceApi(core: ApiCore) {
     },
 
     /** Get all enforced rules (org + active subscribed) */
-    getEnforcedRules: async (params?: { target?: string }) => {
-      return core.request<ApiResponse<{ rules: ComplianceRule[]; total: number }>>(`/api/compliance/subscriptions/enforced${buildQuery(params)}`);
+    getEnforcedRules: async (params?: { target?: string }, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ rules: ComplianceRule[]; total: number }>>(`/api/compliance/subscriptions/enforced${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Pin subscription to current rule version */

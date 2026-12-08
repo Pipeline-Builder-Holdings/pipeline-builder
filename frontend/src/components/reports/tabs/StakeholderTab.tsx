@@ -423,6 +423,7 @@ export function StakeholderTab({
             recipients={recipients.data ?? []}
             policy={policy.data ?? null}
             canAuthor={canAuthor}
+            canApprove={canAdmin}
             readOnly={readOnly}
             onChanged={() => { void recipients.refetch(); }}
           />

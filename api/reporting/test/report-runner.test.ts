@@ -36,7 +36,7 @@ const store = {
   nextVersion: jest.fn<AnyFn>(),
   completeRun: jest.fn<AnyFn>(),
   failRun: jest.fn<AnyFn>(),
-  supersede: jest.fn<AnyFn>(),
+  supersedeEarlierVersions: jest.fn<AnyFn>(),
   listRuns: jest.fn<AnyFn>(),
 };
 
@@ -105,7 +105,7 @@ beforeEach(() => {
   store.completeRun.mockResolvedValue(run({ snapshot: { sections: [] } }));
   store.nextVersion.mockResolvedValue(2);
   store.failRun.mockResolvedValue(undefined);
-  store.supersede.mockResolvedValue(undefined);
+  store.supersedeEarlierVersions.mockResolvedValue(1);
   store.listRuns.mockResolvedValue([]);
 });
 
@@ -203,14 +203,29 @@ describe('composeRun', () => {
     expect(store.nextVersion).toHaveBeenCalledWith('def-1', PERIOD.start);
     // Points the old row at the new one rather than overwriting it, so a manager who read
     // v1 can still see exactly what they read.
-    expect(store.supersede).toHaveBeenCalledWith('acme', 'run-1', 'run-2');
+    expect(store.supersedeEarlierVersions).toHaveBeenCalledWith('acme', 'def-1', PERIOD.start, 2, 'run-2');
   });
 
-  it('does not supersede when there is no prior version to point at', async () => {
-    store.createRun.mockResolvedValue({ run: run({ version: 2 }), created: true });
-    store.listRuns.mockResolvedValue([]);
+  it('supersedes the published v1 when the regenerate in between FAILED (v2 failed, v3 composed)', async () => {
+    store.nextVersion.mockResolvedValue(3);
+    store.createRun.mockResolvedValue({ run: run({ id: 'run-3', version: 3 }), created: true });
+    store.completeRun.mockResolvedValue(run({ id: 'run-3', version: 3 }));
+    store.listRuns.mockResolvedValue([
+      run({ id: 'run-2', version: 2, periodLabel: '2026-W38', status: 'failed' }),
+      run({ id: 'run-1', version: 1, periodLabel: '2026-W38', status: 'published' }),
+    ]);
     await composeRun({ definition: definition(), features: [], regenerate: true });
-    expect(store.supersede).not.toHaveBeenCalled();
+    // Every earlier, not-yet-replaced version of the period — the published v1
+    // included — now points at v3. Superseding only `version - 1` (the failed v2)
+    // left v1 looking like the current report, still redeliverable.
+    expect(store.supersedeEarlierVersions).toHaveBeenCalledWith('acme', 'def-1', PERIOD.start, 3, 'run-3');
+  });
+
+  it('does not supersede on a first version (nothing earlier to replace)', async () => {
+    store.nextVersion.mockResolvedValue(1);
+    store.createRun.mockResolvedValue({ run: run({ version: 1 }), created: true });
+    await composeRun({ definition: definition(), features: [] });
+    expect(store.supersedeEarlierVersions).not.toHaveBeenCalled();
   });
 
   it('marks the run FAILED and returns the refusal when the composer throws', async () => {

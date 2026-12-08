@@ -288,7 +288,7 @@ describe('Entity Events Route', () => {
       entityId: 'id-3',
       orgId: 'org-3',
       target: 'plugin',
-      eventType: 'deleted',
+      eventType: 'updated',
     }), res);
 
     expect(sendError).toHaveBeenCalledWith(res, 500, expect.any(String), expect.anything());

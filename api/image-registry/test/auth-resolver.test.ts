@@ -109,9 +109,14 @@ describe('resolveIdentity', () => {
     });
   });
 
-  it('does NOT grant push to a service-account token scoped to something else', async () => {
-    const token = await signServiceAccountJwt({ sub: 'sa-2', organizationId: 'acme', scope: 'reporting:ingest' });
-    expect(await resolveIdentity('acme', token)).toMatchObject({ canWritePlugins: false });
+  it('REFUSES a token scoped to another surface — no push and no pull of the org\'s images', async () => {
+    // A `scim` / `reporting:ingest` key "can never read or write anything else"
+    // (api-core TOKEN_SCOPES); projected onto an org-member identity it would
+    // still mint pull tokens for every `org-acme/*` image.
+    for (const scope of ['reporting:ingest', 'scim']) {
+      const token = await signServiceAccountJwt({ sub: 'sa-2', organizationId: 'acme', scope });
+      expect(await resolveIdentity('acme', token)).toBeNull();
+    }
   });
 
   it('a registry:push scope never confers admin or cross-org authority', async () => {

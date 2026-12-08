@@ -69,13 +69,19 @@ export function createExecutionReportRoutes(): Router {
 
   router.get('/count', withRoute(async ({ req, res, orgId }) => {
     // Optional [from,to] window (same parsing/cap as the sibling reports) so the
-    // count honors the dashboard date-range picker; omitted range = all-time.
+    // count honors the dashboard date-range picker; an omitted range is everything
+    // the org's plan RETAINS — floored at its event-retention horizon, never
+    // all-time: DORA-source rows (pipeline events carrying a commit timestamp)
+    // outlive the event window on the longer DORA one, so an unfloored count read
+    // past the org's entitlement. Unlimited retention (floor 0) stays all-time.
     const scope = await resolveReportScope(req, orgId, 'event');
     if ('error' in scope) return sendBadRequest(res, scope.error, ErrorCode.VALIDATION_ERROR);
-    const { range, orgIds } = scope;
+    const { range, orgIds, minFromMs } = scope;
     const hasRange = typeof req.query.from === 'string' && typeof req.query.to === 'string';
+    // Both bounds: the service applies a window only when it has from AND to.
+    const retained = minFromMs > 0 ? { from: new Date(minFromMs).toISOString(), to: new Date().toISOString() } : undefined;
     sendSuccess(res, 200, {
-      pipelines: await reportingService.getExecutionCount(orgId, orgIds, hasRange ? range : undefined),
+      pipelines: await reportingService.getExecutionCount(orgId, orgIds, hasRange ? range : retained),
     });
   }));
 

@@ -185,6 +185,36 @@ describe('notifyThresholds', () => {
     expect(sendSystemNotification).toHaveBeenCalledTimes(2);
     expect(noticeCreate.mock.calls.filter((c) => (c[0] as { threshold: number }).threshold === 100)).toHaveLength(2);
   });
+
+  it('a released 80% claim is retried by the NEXT counted write above 80%, not lost until the cap', async () => {
+    // The write that crossed 80% hit a message-service blip: the claim is given back.
+    sendSystemNotification.mockResolvedValueOnce(false);
+    await notifyThresholds({ ...base, used: 80, amount: 1 });
+    expect(noticeDeleteOne).toHaveBeenCalledWith(expect.objectContaining({ threshold: 80 }));
+
+    // The next increment (81%) crossed nothing, but the 80% notice is still owed.
+    await notifyThresholds({ ...base, used: 81, amount: 1 });
+    expect(sendSystemNotification).toHaveBeenCalledTimes(2);
+    expect(sendSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ subject: 'API call quota at 80%' }));
+  });
+
+  it('a banded type\'s released 100% claim is retried inside the grace band (no refusal needed)', async () => {
+    const auto = { rootOrgId: 'root', quotaType: 'automationCalls' as const, limit: 100, resetAt: RESET };
+    sendSystemNotification.mockResolvedValueOnce(false);
+    await notifyThresholds({ ...auto, used: 100, amount: 1 });
+    // Still admitted (the soft band), so no refusal will report 100% for a while.
+    await notifyThresholds({ ...auto, used: 101, amount: 1 });
+    expect(sendSystemNotification).toHaveBeenCalledTimes(2);
+    expect(sendSystemNotification).toHaveBeenLastCalledWith(expect.objectContaining({ priority: 'high' }));
+  });
+
+  it('an opted-out account counts opted_out once per crossing, not on every write above the line', async () => {
+    settingsFindOne.mockResolvedValue({ orgId: 'root', enabled: false });
+    await notifyThresholds({ ...base, used: 80, amount: 1 });
+    await notifyThresholds({ ...base, used: 81, amount: 1 });
+    await notifyThresholds({ ...base, used: 82, amount: 1 });
+    expect(emitCounter.mock.calls.filter((c) => (c[1] as { outcome?: string }).outcome === 'opted_out')).toHaveLength(1);
+  });
 });
 
 describe('notice text + payload', () => {

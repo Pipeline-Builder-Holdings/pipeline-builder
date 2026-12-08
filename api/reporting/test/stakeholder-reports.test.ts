@@ -48,7 +48,7 @@ const store = {
   nextVersion: jest.fn<AnyFn>(),
   completeRun: jest.fn<AnyFn>(),
   failRun: jest.fn<AnyFn>(),
-  supersede: jest.fn<AnyFn>(),
+  supersedeEarlierVersions: jest.fn<AnyFn>(),
   getRun: jest.fn<AnyFn>(),
   requireRun: jest.fn<AnyFn>(),
   setRunNotes: jest.fn<AnyFn>(),
@@ -767,7 +767,7 @@ describe('stakeholder report routes', () => {
       store.listRuns.mockResolvedValue([run({ id: 'run-2', version: 2 }), run({ id: 'run-1', version: 1 })]);
       await call('/definitions/:id/runs', 'post', { params: { id: 'def-1' }, body: { regenerate: true } });
       expect(store.createRun.mock.calls[0][0].version).toBe(2);
-      expect(store.supersede).toHaveBeenCalledWith('acme', 'run-1', 'run-2');
+      expect(store.supersedeEarlierVersions).toHaveBeenCalledWith('acme', 'def-1', expect.any(Date), 2, 'run-2');
     });
 
     /** The run row STAYS, marked failed, so the lead sees why a report is missing. */

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/compliance.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4881bba71837491e67f12ac9e42def4d9d48a7d07b3113ba2eeda8e8f9eb2687
+// SOURCE-SHA256: 18d151351714830e41ba022f33e0248560386ba4475875f8033acd61e2e5435e
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -402,7 +402,7 @@ export const complianceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Policies are named groups of rules (e.g. SOC2, Security Baseline) so a team can manage a whole compliance standard as one unit."
+          "content": "Policies are named groups of rules (e.g. SOC2, Security Baseline) so a team can manage a whole compliance standard as one unit. Deactivating a policy (PUT /compliance/policies/:id with isActive: false) stops every rule in it from being enforced — by live validation, dry-runs, scans and entity events — while each rule keeps its own isActive; rule reads mark such rules policyInactive: true. Activating or deactivating a policy queues a rule-change rescan, as a rule edit does."
         },
         {
           "type": "table",
@@ -430,7 +430,7 @@ export const complianceTopic: HelpTopic = {
             [
               "PUT",
               "/compliance/policies/:id",
-              "Update policy"
+              "Update policy (isActive: false switches its rules off)"
             ],
             [
               "DELETE",
@@ -652,7 +652,7 @@ export const complianceTopic: HelpTopic = {
           "rows": [
             [
               "eq / neq",
-              "Equals / not equals"
+              "Equals / not equals. Values compare as text, except that a boolean rule value matches a boolean-like string in any case and ignoring surrounding spaces (true matches \"TRUE\" and \" true \")"
             ],
             [
               "gt / gte / lt / lte",
@@ -676,7 +676,7 @@ export const complianceTopic: HelpTopic = {
             ],
             [
               "notEmpty",
-              "Field present and not empty ('', 0, false count as empty)"
+              "Field present and not empty (null, '', a whitespace-only string, 0, false, [] and {} count as empty)"
             ],
             [
               "countGt / countLt",

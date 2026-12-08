@@ -2714,7 +2714,10 @@ check), so a token carrying one scope can never satisfy another, and an
 none of them. `registry:push` grants the raw-image write that `plugins:write`
 grants a person, and nothing else: the namespace rules in image-registry key off
 `organizationId` and `isSuperAdmin`, neither of which a scoped mint can raise, so
-a leaked push credential reaches its own org's namespace and stops there.
+a leaked push credential reaches its own org's namespace and stops there. The
+other scopes are not registry credentials at all: image-registry's `/token`
+refuses a token carrying `reporting:ingest` or `scim` (401), so a leaked ingest
+or SCIM key cannot pull the org's images either.
 
 Set it when the key is issued:
 

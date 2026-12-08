@@ -159,6 +159,11 @@ export function crossedThresholds(limit: number, used: number, amount: number): 
   return QUOTA_NOTICE_THRESHOLDS.filter((t) => used * 100 >= t * limit && (amount === 0 || before * 100 < t * limit));
 }
 
+/** Every line `used` is at or past (`t% ≤ used`); none for an unlimited or zero limit. */
+export function reachedThresholds(limit: number, used: number): QuotaNoticeThreshold[] {
+  return crossedThresholds(limit, used, 0);
+}
+
 function isDuplicateKey(err: unknown): boolean {
   return (err as { code?: number } | null)?.code === 11000;
 }
@@ -211,7 +216,7 @@ export function thresholdNoticeText(input: ThresholdInput, threshold: QuotaNotic
 }
 
 /**
- * Send whichever notices `input` crossed. Fire-and-forget at the call site:
+ * Send whichever notices `input` has reached and are not yet claimed. Fire-and-forget at the call site:
  * resolves after every send attempt, never rejects.
  */
 export async function notifyThresholds(input: ThresholdInput): Promise<void> {
@@ -225,16 +230,26 @@ export async function notifyThresholds(input: ThresholdInput): Promise<void> {
   // accrual test would have silenced every one of them.
   const fromSweep = input.source === 'sweep';
   if (fromSweep !== (quotaObservation(input.quotaType) === 'measured')) return;
-  // Already-claimed notices are dropped before any read. A refusal (nothing
-  // counted) can only ever report 100%, so once that is claimed this period an
-  // org pinned at its cap costs nothing here.
-  const thresholds = crossedThresholds(input.limit, input.used, input.amount)
+  // EVERY line the counter is at or past, not only the ones this write crossed:
+  // the claim row is the dedupe, so a line already sent costs a memo hit here
+  // (or, on a pod that has not seen it, one duplicate-key insert per period).
+  // Crossing-only lost a notice whose inbox delivery failed — the claim is
+  // given back for a retry, but the writes after the crossing had crossed
+  // nothing, so 80% was never retried, and a banded type's 100% only once its
+  // grace band ran out. Already-claimed notices are dropped before any read, so
+  // an org pinned at its cap costs nothing here once both lines are claimed.
+  const thresholds = reachedThresholds(input.limit, input.used)
     .filter((t) => !claimedNotices.has(noticeKey(input, t)));
   if (thresholds.length === 0) return;
   try {
     const settings = await noticeSettings(input.rootOrgId);
     if (settings && settings.enabled === false) {
-      for (const t of thresholds) emitCounter(NOTICES_METRIC, { type: input.quotaType, threshold: String(t), outcome: 'opted_out' });
+      // Counted at the CROSSING only: an opted-out account above a line would
+      // otherwise count one opt-out per write.
+      const crossed = crossedThresholds(input.limit, input.used, input.amount);
+      for (const t of thresholds) {
+        if (crossed.includes(t)) emitCounter(NOTICES_METRIC, { type: input.quotaType, threshold: String(t), outcome: 'opted_out' });
+      }
       return;
     }
     // Highest first: a write that jumps straight past 100% sends the "reached"

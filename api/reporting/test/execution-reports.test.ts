@@ -170,6 +170,30 @@ describe('Execution Report Routes', () => {
       expect(mockGetExecutionCount).toHaveBeenCalledWith('acme', undefined,
         { from: '2026-06-01', to: '2026-07-01' });
     });
+
+    it('an omitted range is "everything RETAINED", floored at the org\'s event-retention horizon', async () => {
+      // A 30-day event window: DORA-source rows (pipeline events carrying a commit
+      // timestamp) outlive it on the longer DORA window, so an unfloored "all-time"
+      // count read past the org's entitlement.
+      const { reportingService } = await import('@pipeline-builder/pipeline-data');
+      (reportingService.getReportingSettings as jest.Mock<(...a: unknown[]) => Promise<unknown>>).mockResolvedValueOnce({
+        incidentWindowHours: null,
+        defaultWindowHours: 24,
+        eventRetentionDays: 30,
+        doraRetentionDays: 180,
+        defaultEventRetentionDays: 30,
+        defaultDoraRetentionDays: 180,
+      });
+      mockGetExecutionCount.mockResolvedValue([]);
+      const before = Date.now();
+      await getHandler('/count')({ query: {} }, {});
+      const window = mockGetExecutionCount.mock.calls[0]?.[2] as { from?: string; to?: string } | undefined;
+      // Both bounds — the service applies a window only when it has from AND to.
+      expect(Date.parse(window?.to ?? '')).toBeGreaterThanOrEqual(before);
+      const fromMs = Date.parse(window?.from ?? '');
+      expect(fromMs).toBeGreaterThanOrEqual(before - 30 * 86_400_000 - 1000);
+      expect(fromMs).toBeLessThanOrEqual(Date.now() - 30 * 86_400_000 + 1000);
+    });
   });
 
   describe('GET /success-rate', () => {

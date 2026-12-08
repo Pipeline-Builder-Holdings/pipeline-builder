@@ -41,6 +41,32 @@ export class UnknownRuleFieldError extends ValidationError {
   }
 }
 
+/**
+ * Thrown by `create`/`update` when `policyId` names no live policy of the
+ * rule's own org. Without the check an unknown id tripped the foreign key (a
+ * 500), and another tenant's policy id passed it — foreign keys ignore RLS — so
+ * that tenant deleting its policy rewrote this org's rule. Extends
+ * `ValidationError`, so `withRoute` answers it as a 400.
+ */
+export class UnknownRulePolicyError extends ValidationError {
+  constructor(policyId: string) {
+    super(`Unknown compliance policy: ${policyId}`);
+    this.name = 'UnknownRulePolicyError';
+  }
+}
+
+/** Refuse a `policyId` that is not a live policy owned by `orgId` (null/absent clears or keeps the link). */
+async function assertOwnPolicy(policyId: unknown, orgId: string): Promise<void> {
+  if (typeof policyId !== 'string') return;
+  const policy = schema.compliancePolicy;
+  const rows = await withTenantTx(async (tx) => tx
+    .select({ id: policy.id })
+    .from(policy)
+    .where(and(eq(policy.id, policyId), eq(policy.orgId, orgId), isNull(policy.deletedAt)))
+    .limit(1));
+  if (rows.length === 0) throw new UnknownRulePolicyError(policyId);
+}
+
 /** Why the first unreadable field of `data` (its own, or a condition's) is unreadable for `target`, or null. */
 function unknownRuleFieldMessage(target: RuleTarget, data: { field?: unknown; conditions?: unknown }): string | null {
   const conditionFields = Array.isArray(data.conditions)
@@ -316,8 +342,50 @@ export class ComplianceRuleService extends CrudService<
         merged.push(effective);
         seenIds.add(rule.id);
       }
-      return merged;
+      // A rule grouped under a DEACTIVATED policy is not enforced: that is what
+      // the policy's "Deactivate" toggle promises. Every enforcement path
+      // (validate, dry-run, scans, entity events) and every enforced-set read
+      // (`/enforced`, the reporting posture) reads this set, so they agree.
+      const inactive = await this.inactivePolicyIds(merged.map((r) => r.policyId));
+      return inactive.size === 0 ? merged : merged.filter((r) => !r.policyId || !inactive.has(r.policyId));
     });
+  }
+
+  /**
+   * The ids among `policyIds` that name a deactivated policy. Read under
+   * sysadmin scope: a team's inherited rules and subscribed published rules
+   * point at their owner's policies, outside the caller's RLS scope.
+   */
+  async inactivePolicyIds(policyIds: ReadonlyArray<string | null | undefined>): Promise<Set<string>> {
+    const ids = [...new Set(policyIds.filter((id): id is string => typeof id === 'string' && id !== ''))];
+    if (ids.length === 0) return new Set();
+    const policy = schema.compliancePolicy;
+    const rows = await runWithTenantContext({ isSuperAdmin: true }, () =>
+      withTenantTx(async (tx) => tx
+        .select({ id: policy.id })
+        .from(policy)
+        .where(and(inArray(policy.id, ids), eq(policy.isActive, false)))));
+    return new Set(rows.map((r: { id: string }) => r.id));
+  }
+
+  /**
+   * A policy was activated or deactivated: its rules entered or left the
+   * enforced set, exactly as if each had been switched on or off. Drop the
+   * cached rule sets (the owner's, its teams', and for a system policy every
+   * subscriber's) and queue the same rule-change rescan a rule edit queues.
+   */
+  async onPolicyActivationChanged(policyId: string, orgId: string, userId: string): Promise<void> {
+    const rules = await runWithTenantContext({ isSuperAdmin: true }, () =>
+      withTenantTx(async (tx) => tx
+        .select({ id: schema.complianceRule.id, target: schema.complianceRule.target, scope: schema.complianceRule.scope })
+        .from(schema.complianceRule)
+        .where(and(eq(schema.complianceRule.policyId, policyId), isNull(schema.complianceRule.deletedAt)))));
+    await this.invalidateRulesCache(orgId);
+    await Promise.all(rules
+      .filter((r: { scope: string }) => r.scope === 'published')
+      .map((r: { id: string }) => this.invalidateSubscriberCaches(r.id)));
+    const targets = [...new Set(rules.map((r: { target: string }) => r.target as RuleTarget))];
+    for (const target of targets) await this.triggerRuleChangeScan(orgId, target, userId);
   }
 
   /**
@@ -472,8 +540,9 @@ export class ComplianceRuleService extends CrudService<
    * Fire-and-forget: create a pending scan triggered by a rule change.
    * The scan scheduler picks it up and executes it automatically.
    *
-   * Coalesces by (orgId, target) through {@link queueScanInTx}: an in-flight
-   * scan for the pair absorbs the change. Avoids backlog buildup when many
+   * Coalesces by (orgId, target) through {@link queueScanInTx}: a PENDING scan
+   * for the pair absorbs the change (a running one already read its rules, so
+   * it does not). Avoids backlog buildup when many
    * rules are mutated in quick succession (e.g. bulk imports).
    *
    * Never for the system org: its rules (the published library, templates) are
@@ -682,6 +751,7 @@ export class ComplianceRuleService extends CrudService<
       const setTagError = invalidSetTagMessage((data as { tags?: unknown }).tags);
       if (setTagError) throw new InvalidSetTagError(setTagError);
     }
+    await assertOwnPolicy((data as { policyId?: unknown }).policyId, data.orgId as string);
     // Never overwrites: a live same-name rule, or a deleted one (which comes back
     // through restore, behind step-up), is a 409 — see CrudService.create.
     const created = await super.create(data, userId).catch((err: unknown) => {
@@ -731,6 +801,7 @@ export class ComplianceRuleService extends CrudService<
       const setTagError = invalidSetTagMessage((data as { tags?: unknown }).tags);
       if (setTagError) throw new InvalidSetTagError(setTagError);
     }
+    if (existing) await assertOwnPolicy((data as { policyId?: unknown }).policyId, orgId);
     // History (with `existing` as the prior state) is written in the update
     // transaction by onUpdateInTx; a stale `expectedUpdatedAt` is a 412.
     const updated = await previousStateCtx.run({ id, previousState: existing }, () => super.update(id, data, orgId, userId, options));

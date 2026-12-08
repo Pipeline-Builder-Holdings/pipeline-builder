@@ -295,7 +295,15 @@ describe('team org', () => {
 
     const [filter] = findOneAndUpdate.mock.calls[0] as [Record<string, unknown>];
     expect(filter._id).toBe('root');
-    expect(filter.$expr).toEqual({ $eq: ['$poolUsage.plugins.resetAt', future] });
+    // A started pool matches on its own period; an unstarted one never matches
+    // for a TEAM (only the root's own counter can hold a pre-pool reservation).
+    expect(filter.$expr).toEqual({
+      $cond: {
+        if: { $eq: [{ $type: '$poolUsage.plugins.resetAt' }, 'date'] },
+        then: { $eq: ['$poolUsage.plugins.resetAt', future] },
+        else: false,
+      },
+    });
     expect(updateOne).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ applied: true, rootOrgId: 'root', quota: { used: 89 } });
   });

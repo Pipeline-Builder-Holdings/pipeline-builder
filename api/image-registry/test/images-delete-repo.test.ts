@@ -415,3 +415,77 @@ describe('an image a pipeline references is never deleted', () => {
     expect(invalidateOrgStorageCache).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * A multi-arch INDEX lists its per-architecture manifests by digest; deleting
+ * the index leaves them as UNTAGGED manifests. The blob GC runs without
+ * `--delete-untagged` and no app-level sweep can list untagged manifests, so
+ * children a manual delete leaves behind hold their layers on disk forever.
+ */
+describe('a deleted multi-arch index takes its no-longer-needed children with it', () => {
+  const IDX_MT = 'application/vnd.oci.image.index.v1+json';
+  const IMG_MT = 'application/vnd.oci.image.manifest.v1+json';
+  const A = `sha256:${'a'.repeat(64)}`;
+  const B = `sha256:${'b'.repeat(64)}`;
+  const IDX1 = `sha256:${'1'.repeat(64)}`;
+  const IDX2 = `sha256:${'2'.repeat(64)}`;
+  const notFound = () => Object.assign(new Error('nope'), { response: { status: 404 } });
+  type M = { digest: string; body?: unknown; mediaType?: string };
+  const manifest = getManifest as unknown as jest.Mock<(name: string, ref: string) => Promise<M>>;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getManifest.mockReset();
+    listTags.mockReset();
+    deleteManifest.mockReset();
+    deleteManifest.mockResolvedValue(undefined);
+  });
+
+  it('DELETE a repo deletes the children of its indexes too', async () => {
+    listTags.mockResolvedValue({ tags: ['1.0'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0' || ref === IDX1) return { digest: IDX1, mediaType: IDX_MT, body: { manifests: [{ digest: A }, { digest: B }] } };
+      throw notFound();
+    });
+
+    const { status, body } = await del('org-acme/multi');
+
+    expect(status).toBe(200);
+    expect(deleteManifest.mock.calls.map((c) => c[1]).sort()).toEqual([A, B, IDX1].sort());
+    expect(body.data).toEqual({ name: 'org-acme/multi', deletedManifests: 3, deletedTags: 1 });
+  });
+
+  it('DELETE a repo refuses when a pipeline pins one of an index\'s CHILDREN (a per-arch digest)', async () => {
+    listTags.mockResolvedValue({ tags: ['1.0'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0') return { digest: IDX1, mediaType: IDX_MT, body: { manifests: [{ digest: A }] } };
+      throw notFound();
+    });
+    pipelineRefs.mockImplementation(async (digests) => digests.filter((d) => d === A).map((digest) => ({
+      digest, pipelineCount: 1, pipelines: [{ id: 'p-1', name: 'arm-only', orgId: 'acme', sources: ['deployed'], deleted: false }],
+    })));
+
+    const { status } = await del('org-acme/multi');
+
+    expect(status).toBe(409);
+    expect(deleteManifest).not.toHaveBeenCalled();
+  });
+
+  it('DELETE an index manifest deletes the children no surviving tag still needs', async () => {
+    // 1.0 → IDX1 [A, B]; 2.0 → IDX2 [B]. Deleting 1.0 frees A; B is still 2.0's.
+    listTags.mockResolvedValue({ tags: ['1.0', '2.0'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0' || ref === IDX1) return { digest: IDX1, mediaType: IDX_MT, body: { manifests: [{ digest: A }, { digest: B }] } };
+      if (ref === '2.0' || ref === IDX2) return { digest: IDX2, mediaType: IDX_MT, body: { manifests: [{ digest: B }] } };
+      if (ref === A || ref === B) return { digest: ref, mediaType: IMG_MT, body: { layers: [] } };
+      throw notFound();
+    });
+
+    const res = await fetch(`${baseUrl}/api/images/${encodeURIComponent('org-acme/multi')}/manifests/1.0`, { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(deleteManifest.mock.calls.map((c) => c[1])).toEqual([IDX1, A]);
+    // The pipelines check covers the child about to go, not only the index.
+    expect([...pipelineRefs.mock.calls[0]![0]].sort()).toEqual([A, IDX1].sort());
+  });
+});

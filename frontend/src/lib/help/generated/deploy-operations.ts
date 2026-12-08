@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 827fd93805bc61f3bbc62485bb06c1044361b769a6bce4281f473d109b989693
+// SOURCE-SHA256: 94c2b1bd2a043ecb7682e205c6eae02848ba4ac4cb451f27a4a2e1738862848e
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -698,7 +698,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "It never passes --delete-untagged. Pipelines pin plugin images by digest, and the storage prune and the public yank deliberately remove a TAG while leaving the manifest pullable. Untagged manifests are reclaimed only when image-registry deletes them (the age GC deletes a stale index's untagged children with it, and an org teardown deletes everything)."
+          "content": "It never passes --delete-untagged. Pipelines pin plugin images by digest, and the storage prune and the public yank deliberately remove a TAG while leaving the manifest pullable. Untagged manifests are reclaimed only when image-registry deletes them by digest: the age GC and a manual image or repository delete take a deleted index's untagged children with it, the plugin service's purge of a version deletes that version's image, and an org teardown deletes every tagged manifest (and its index's children) at once while the org's plugin rows are tombstoned for the retention sweep, whose purge then deletes each row's image by digest — so a version a storage prune had already untagged goes too."
         },
         {
           "type": "text",
