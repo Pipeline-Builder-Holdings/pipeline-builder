@@ -99,6 +99,28 @@ export interface ResolvedContractPlugin {
   vulnHighFixable?: number | null;
   /** For a flagged listed version: the newest unflagged one the install allows. */
   suggestedVersion?: string | null;
+  /**
+   * The REQUIRED secrets the version declares — the ones synth wires as
+   * SECRETS_MANAGER variables (`pipeline-builder/<orgId>/<name>`), so the deploy
+   * stops with ACCOUNT_SECRETS_MISSING when the account lacks one.
+   */
+  requiredSecrets?: string[];
+}
+
+/** The names of the REQUIRED entries of a plugin's `secrets` declaration (optional ones are never wired). */
+export function requiredSecretNames(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((s) => {
+    const e = s as { name?: unknown; required?: unknown } | null;
+    return e && typeof e.name === 'string' && e.name.length > 0 && e.required === true ? [e.name] : [];
+  });
+}
+
+/** A resolved step whose plugin needs secrets in the account it deploys to. */
+export interface StepSecretNeeds {
+  step: string;
+  plugin: string;
+  secrets: string[];
 }
 
 /** One step's vulnerability grade at save time — never a refusal. */
@@ -200,6 +222,7 @@ async function resolveManagedContractPlugin(name: ManagedToolchainPlugin, filter
       pluginType: row.pluginType,
       scannedAt: row.scannedAt,
       vulnHighFixable: row.vulnHighFixable,
+      requiredSecrets: requiredSecretNames(row.secrets),
       scan: { imageDigest: row.imageDigest ?? null, scanSummary: row.scanSummary, scanFlag: row.scanFlag, scanFlaggedAt: row.scanFlaggedAt },
     },
   };
@@ -251,6 +274,7 @@ async function resolveOwnRow(filter: Partial<PluginFilter>, orgId: string, paren
       scanSummary: schema.plugin.scanSummary,
       scanFlag: schema.plugin.scanFlag,
       scanFlaggedAt: schema.plugin.scanFlaggedAt,
+      secrets: schema.plugin.secrets,
     })
     .from(schema.plugin)
     .where(and(...conditions))
@@ -262,10 +286,15 @@ async function resolveOwnRow(filter: Partial<PluginFilter>, orgId: string, paren
   // A parent-org row sits outside the caller's RLS scope; the access-control
   // WHERE above is the gate for it (same as the plugin service's reads).
   const rows = parentOrgId ? await runWithTenantContext({ isSuperAdmin: true }, read) : await read();
-  const row = rows[0] as (Omit<ResolvedContractPlugin, 'publisher' | 'scan'> & { scanSummary: unknown; scanFlag: unknown; scanFlaggedAt: Date | null }) | undefined;
+  const row = rows[0] as (Omit<ResolvedContractPlugin, 'publisher' | 'scan' | 'requiredSecrets'> & { scanSummary: unknown; scanFlag: unknown; scanFlaggedAt: Date | null; secrets?: unknown }) | undefined;
   if (!row) return null;
-  const { scanSummary, scanFlag, scanFlaggedAt, ...plugin } = row;
-  return { ...plugin, publisher: null, scan: { imageDigest: plugin.imageDigest ?? null, scanSummary, scanFlag, scanFlaggedAt } };
+  const { scanSummary, scanFlag, scanFlaggedAt, secrets, ...plugin } = row;
+  return {
+    ...plugin,
+    publisher: null,
+    requiredSecrets: requiredSecretNames(secrets),
+    scan: { imageDigest: plugin.imageDigest ?? null, scanSummary, scanFlag, scanFlaggedAt },
+  };
 }
 
 /**
@@ -320,6 +349,7 @@ export async function resolveContractPlugin(
       scannedAt: res.version.scannedAt,
       vulnHighFixable: res.version.vulnHighFixable,
       suggestedVersion: res.suggestedVersion,
+      requiredSecrets: requiredSecretNames(record.secrets),
       scan: {
         imageDigest: res.version.imageDigest,
         scanSummary: res.version.scanSummary,
@@ -447,9 +477,9 @@ export async function checkPluginContracts(
   orgId: string,
   parentOrgId?: string,
   opts: { pipelineId?: string } = {},
-): Promise<{ violations: StepContractViolation[]; vulnerabilities: StepVulnWarnings[]; unresolved: UnresolvedPluginStep[] }> {
+): Promise<{ violations: StepContractViolation[]; vulnerabilities: StepVulnWarnings[]; unresolved: UnresolvedPluginStep[]; secretNeeds: StepSecretNeeds[] }> {
   const steps = collectPluginSteps(props);
-  if (steps.length === 0) return { violations: [], vulnerabilities: [], unresolved: [] };
+  if (steps.length === 0) return { violations: [], vulnerabilities: [], unresolved: [], secretNeeds: [] };
   const scope = pipelineContractScope((props ?? {}) as ContractScopeProps);
   const releasePin = toolchainReleasePin(props);
 
@@ -500,7 +530,10 @@ export async function checkPluginContracts(
     if (issues.length > 0) violations.push(toViolation(step.path, step.label, resolution.plugin, issues));
   }
   const vulnerabilities = await gradeSteps(resolvedSteps, orgId, parentOrgId, opts.pipelineId);
-  return { violations, vulnerabilities, unresolved };
+  const secretNeeds = resolvedSteps.flatMap(({ step, plugin }) => ((plugin.requiredSecrets ?? []).length > 0
+    ? [{ step, plugin: plugin.publisher ? `${plugin.publisher}/${plugin.name}` : plugin.name, secrets: plugin.requiredSecrets! }]
+    : []));
+  return { violations, vulnerabilities, unresolved, secretNeeds };
 }
 
 /** One-line-per-step summary for the 400 message. */

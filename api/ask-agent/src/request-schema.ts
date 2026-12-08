@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES } from '@pipeline-builder/api-core';
+import { AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, oneReadMode, RepositoryReadShape } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /**
@@ -33,12 +33,22 @@ export const AskBodySchema = z.object({
    * context, so the model can neither see nor echo it.
    */
   repoToken: z.string().min(1).max(500).optional(),
+  /**
+   * How `propose_pipeline_from_repo` reads a repository that can't be read
+   * anonymously — the org's stored GitHub token (`stored_token`), a CodeConnections
+   * connection (`connection` + `connectionArn`), or not at all (`skip`) — and the
+   * runner / region that reads it. The same fields, and the same rule (a token or
+   * a read mode, never both), as the generator it delegates to. Set by the create
+   * dialog from the person's choice and handed to the tool out-of-band like
+   * `repoToken`: the model never sees or chooses them.
+   */
+  ...RepositoryReadShape,
   history: z
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) }))
     .max(20)
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
-});
+}).superRefine(oneReadMode);
 
 /**
  * `POST /ask-agent/feedback` — a reader rating an answer, or a help search that found

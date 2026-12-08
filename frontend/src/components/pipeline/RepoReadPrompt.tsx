@@ -55,8 +55,6 @@ interface RepoReadPromptProps {
   block: RepoReadBlock | null;
   /** The stored-token answer (github.com only); null: not offered. */
   storedToken: StoredTokenChoice | null;
-  /** False through the Ask agent, whose tool forwards only the URL (and a pasted token). */
-  offerStoredAndSkip: boolean;
   /** A runner is chosen under "Deploy with" (a stored-token read goes through it). */
   runnerChosen?: boolean;
   /** The account's AVAILABLE connections that match the repository; empty / null: no connection choice. */
@@ -97,7 +95,7 @@ interface RepoReadPromptProps {
  * doesn't vanish once the retry with it succeeds.
  */
 export function RepoReadPrompt({
-  block, storedToken, offerStoredAndSkip, runnerChosen = false, connections = null, connectionArn = '', onConnectionChange, connectionProblem = null,
+  block, storedToken, runnerChosen = false, connections = null, connectionArn = '', onConnectionChange, connectionProblem = null,
   mode, onModeChange, token, onTokenChange, disabled,
 }: RepoReadPromptProps) {
   const name = useId();
@@ -116,8 +114,8 @@ export function RepoReadPrompt({
   if (!block) return token ? <div>{tokenField}</div> : null;
 
   const notInspected = block.kind === 'not_inspected';
-  const offerStored = offerStoredAndSkip && !notInspected && storedTokenOffered(storedToken);
-  const offerConnection = offerStoredAndSkip && !!connections && connections.length > 0;
+  const offerStored = !notInspected && storedTokenOffered(storedToken);
+  const offerConnection = !!connections && connections.length > 0;
   // Several runners could read with it and none was named: "Deploy with" names one —
   // and lists them only once a draft exists, so before one it says how to get there.
   const chooseRunner = offerStored && storedToken?.reason === 'runner_choice_required'
@@ -126,7 +124,7 @@ export function RepoReadPrompt({
       : 'Several pipeline runners can read it — choose one under "Deploy with", then Generate again. "Deploy with" lists them once there is a draft: generate without inspecting first if there is none yet.')
     : null;
   // Why the stored token isn't a choice (only where it would have been one).
-  const unavailable = offerStoredAndSkip && storedToken && !storedTokenOffered(storedToken) && storedToken.reason
+  const unavailable = storedToken && !storedTokenOffered(storedToken) && storedToken.reason
     ? STORED_TOKEN_UNAVAILABLE_COPY[storedToken.reason as keyof typeof STORED_TOKEN_UNAVAILABLE_COPY] ?? null
     : null;
   const radio = (value: RepoReadMode, label: string) => (
@@ -166,7 +164,7 @@ export function RepoReadPrompt({
       )}
       {!notInspected && radio('token', 'Paste a token for this one inspection')}
       {!notInspected && mode === 'token' && <div className="pl-6">{tokenField}</div>}
-      {offerStoredAndSkip && radio('skip', notInspected ? 'Keep the draft generated from the URL alone' : 'Generate without inspecting (less accurate)')}
+      {radio('skip', notInspected ? 'Keep the draft generated from the URL alone' : 'Generate without inspecting (less accurate)')}
       {unavailable && (
         <p className="text-xs text-fg-subtle" data-testid="stored-token-unavailable">
           {unavailable}

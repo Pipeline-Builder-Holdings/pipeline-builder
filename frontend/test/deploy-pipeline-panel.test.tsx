@@ -51,6 +51,7 @@ const api = {
   cancelPipelineDeploy: jest.fn<AnyFn>(),
   getPipelineById: jest.fn<AnyFn>(),
   testPipelineRunner: jest.fn<AnyFn>(),
+  getSourceOptions: jest.fn<AnyFn>(),
 };
 jest.mock('@/lib/api', () => ({
   __esModule: true,
@@ -376,9 +377,19 @@ describe('the Deployed callout: DORA lead time for a GitHub repository', () => {
     api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'deployed', stage: 'done' }) });
   };
   const SECRET = /store a GitHub token at pipeline-builder\/org-42\/github-token in this AWS account/;
+  /** The deploying runner's answer: whether the org's GitHub token secret is in its account. */
+  const tokenInAccount = (stored: boolean) => api.getSourceOptions.mockResolvedValue({
+    success: true,
+    data: {
+      available: true, runnerId: 'r1', region: 'us-east-1', runnerAccountId: '123456789012', connections: [], truncated: false,
+      lastUsedConnectionArn: null, defaultSkipped: null,
+      githubToken: stored ? { secretName: 'pipeline-builder/org-42/github-token', scope: 'org', lastChangedDate: '2026-08-19T23:29:48Z' } : null,
+    },
+  });
 
   it('a GitHub source (the create flow names the provider of a CodeConnections source) names the org\'s token secret and links the DORA topic', async () => {
     deployed();
+    tokenInAccount(false);
     api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1', orgId: 'org-42', props: { synth: { source: { type: 'codestar', options: { repo: 'acme/web', trigger: 'AUTO' } } } } } } });
     const { unmount } = render(<DeployPipelinePanel pipelineId="p1" sourceProvider="github" />);
     expect(await screen.findByText(SECRET)).toBeInTheDocument();
@@ -390,6 +401,29 @@ describe('the Deployed callout: DORA lead time for a GitHub repository', () => {
     api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1', orgId: 'org-42', props: { synth: { source: { type: 'github', options: { repo: 'acme/web' } } } } } } });
     render(<DeployPipelinePanel pipelineId="p1" />);
     expect(await screen.findByText(SECRET)).toBeInTheDocument();
+  });
+
+  it('is not shown when the token is already in the account (QA 2026-12-07), and asks the deploying runner', async () => {
+    deployed();
+    tokenInAccount(true);
+    api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1', orgId: 'org-42', props: { synth: { source: { type: 'codestar', options: { repo: 'kgumbs/ciflex-samples2', trigger: 'AUTO' } } } } } } });
+    render(<DeployPipelinePanel pipelineId="p1" sourceProvider="github" />);
+    expect(await screen.findByText(/runs on every push/)).toBeInTheDocument();
+    await waitFor(() => expect(api.getSourceOptions).toHaveBeenCalledWith(
+      { gitUrl: 'https://github.com/kgumbs/ciflex-samples2', runnerId: 'r1', region: 'us-east-1' }, expect.anything(),
+    ));
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
+    expect(screen.queryByText(/store-github-token/)).not.toBeInTheDocument();
+  });
+
+  it('says nothing about the token when the runner can\'t be asked', async () => {
+    deployed();
+    api.getSourceOptions.mockRejectedValue(new Error('runner unreachable'));
+    api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline: { id: 'p1', orgId: 'org-42', props: { synth: { source: { type: 'github', options: { repo: 'acme/web' } } } } } } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    expect(await screen.findByText(/See its runs/)).toBeInTheDocument();
+    await waitFor(() => expect(api.getSourceOptions).toHaveBeenCalled());
+    expect(screen.queryByText(SECRET)).not.toBeInTheDocument();
   });
 
   it.each(['gitlab', 'bitbucket'])('is not shown for a %s repository', async (provider) => {

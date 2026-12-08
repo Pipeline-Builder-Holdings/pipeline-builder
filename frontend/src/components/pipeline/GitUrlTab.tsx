@@ -301,7 +301,6 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
           block={readBlock}
           runnerChosen={!!deployTarget}
           storedToken={storedToken}
-          offerStoredAndSkip={!routesViaAskAgent(ai.selectedProvider)}
           connections={readConnections}
           connectionArn={readConnectionArn}
           onConnectionChange={setReadConnectionArn}
@@ -406,6 +405,21 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
                   <Input type="text" value={target.subdirectory} onChange={(e) => updateTarget({ subdirectory: e.target.value })} placeholder="services/api" className="text-sm" disabled={disabled || generating} />
                 </FormField>
               </div>
+              {/* No project at the root, several in subdirectories: say so, and let one be picked
+                  (QA 2026-12-07 — a samples repository was built from its empty root). */}
+              {analysis && !analysis.subdirectory && (analysis.projectDirectories?.length ?? 0) > 0 && (
+                <div className="rounded-lg bg-info-bg border border-info-border p-3 text-xs text-info-strong" data-testid="project-directories">
+                  <p>This repository has no project at its root. It holds separate projects in:</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {analysis.projectDirectories!.map((dir) => (
+                      <Button key={dir} variant="secondary" size="sm" onClick={() => updateTarget({ subdirectory: dir })} disabled={disabled || generating}>
+                        {dir}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="mt-2">The draft builds one of them. Pick the one to build, then Regenerate.</p>
+                </div>
+              )}
               <div className="flex items-center gap-3">
                 <Switch id={`${uid}-run-on-push`} checked={target.runOnPush} onChange={(runOnPush) => updateTarget({ runOnPush })} aria-label="Run on push" disabled={disabled || generating} />
                 <label htmlFor={`${uid}-run-on-push`} className="text-sm text-fg-muted">

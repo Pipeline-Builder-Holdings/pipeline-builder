@@ -198,6 +198,25 @@ describe('GitUrlTab inside the create modal', () => {
   });
 });
 
+describe('GitUrlTab: a repository with no project at its root (QA 2026-12-07)', () => {
+  it('lists its project directories; picking one sets Subdirectory and offers to regenerate', async () => {
+    apiFn('streamPipelineFromUrl').mockImplementation(() => stream([
+      { type: 'analyzed', data: { owner: 'kgumbs', repo: 'ciflex-samples2', provider: 'github', defaultBranch: 'main', branch: 'main', subdirectory: '', projectDirectories: ['python-pip', 'python-poetry'], inspected: true, visibility: 'public', projectType: 'python', languages: { Python: 100 }, frameworks: [], packageManager: 'unknown', hasDockerfile: false, hasCdkJson: false, description: '' } },
+      { type: 'done', data: { props: { ...GENERATED }, description: 'd', keywords: [] } },
+    ]));
+    renderModal();
+    fireEvent.change(await screen.findByLabelText('Git repository URL'), { target: { value: 'https://github.com/kgumbs/ciflex-samples2' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate from URL/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
+
+    const note = await screen.findByTestId('project-directories');
+    expect(note).toHaveTextContent('no project at its root');
+    fireEvent.click(within(note).getByRole('button', { name: 'python-poetry' }));
+    expect(screen.getByLabelText('Subdirectory')).toHaveValue('python-poetry');
+    expect(await screen.findByRole('button', { name: 'Regenerate with these' })).toBeInTheDocument();
+  });
+});
+
 describe('GitUrlTab default provider: Local model, routed by a live check of the Ask agent', () => {
   const LOCAL = { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen', name: 'Qwen 2.5 7B Instruct' }] };
 
@@ -213,6 +232,30 @@ describe('GitUrlTab default provider: Local model, routed by a live check of the
     expect(apiFn('getAskAvailability')).toHaveBeenCalledWith({ probe: true, provider: 'openai-compatible' });
     expect(screen.getByRole('option', { name: 'Local model — default' })).toBeInTheDocument();
     expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
+  });
+
+  it('asks how to read a private repository through the Ask agent too, and reads it with the stored token (QA 2026-12-07)', async () => {
+    // With "Local model" the tab routes via the Ask agent; a private repository
+    // used to end in the agent's prose, with no way to use the stored token.
+    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
+    apiFn('getSourceOptions').mockResolvedValue({ success: true, data: { available: false } });
+    apiFn('askAgentStream').mockImplementationOnce(() => stream([
+      { type: 'proposal', data: { kind: 'pipeline', error: 'The repository is private.', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } } },
+    ])).mockImplementationOnce(() => stream([
+      { type: 'proposal', data: { kind: 'pipeline', props: { ...GENERATED }, description: 'd' } },
+    ]));
+    renderModal();
+    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('ask-agent'));
+    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/private-app' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Generate from URL/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
+
+    const stored = await screen.findByRole('radio', { name: /Use the stored GitHub token/ });
+    expect(stored).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
+    await waitFor(() => expect(apiFn('askAgentStream')).toHaveBeenCalledTimes(2));
+    expect(apiFn('askAgentStream').mock.calls[1]![1]).toMatchObject({ repoRead: 'stored_token' });
+    expect(apiFn('askAgentStream').mock.calls[1]![1]).not.toHaveProperty('repoToken');
   });
 
   it('routes Local model straight to the local provider, with no warning, when the Ask agent\'s model is not responding', async () => {

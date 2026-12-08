@@ -832,6 +832,29 @@ describe('create proposals', () => {
     expect(String(out.error)).not.toContain('400');
   });
 
+  it('a refused repository read keeps its code and allowlisted details, for the create dialog\'s read prompt (QA 2026-12-07)', async () => {
+    pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 400', 400, 'REPOSITORY_NOT_ACCESSIBLE', { storedToken: { available: true } }));
+    const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
+    expect(out).toMatchObject({ kind: 'pipeline', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } });
+  });
+
+  it('a read the person chose that failed (409 REPOSITORY_CONNECTION_READ_FAILED) DECLINES with its code, not a crash', async () => {
+    pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 409', 409, 'REPOSITORY_CONNECTION_READ_FAILED', { reason: 'clone_failed' }));
+    const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
+    expect(out).toMatchObject({ kind: 'pipeline', code: 'REPOSITORY_CONNECTION_READ_FAILED', details: { reason: 'clone_failed' }, error: expect.stringContaining('couldn\'t clone') });
+  });
+
+  it('forwards the request\'s read choice to the generator, never from the model', async () => {
+    pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
+    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
+    const tools = makeTools({ defaults: { provider: 'anthropic', model: 'claude-sonnet-5', repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1' } });
+    await tools.propose_pipeline_from_repo.execute({ gitUrl: 'https://github.com/o/app' }, {});
+    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate/from-url', {
+      gitUrl: 'https://github.com/o/app', provider: 'anthropic', model: 'claude-sonnet-5', repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1',
+    }, GEN);
+    expect(Object.keys(tools.propose_pipeline_from_repo.inputSchema.shape ?? {})).toEqual(['gitUrl']);
+  });
+
   it.each(['propose_pipeline_from_repo', 'propose_plugin_from_repo'])('%s DECLINES a refused URL (400 VALIDATION_ERROR) saying what URL to give', async (toolName) => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/x -> 400', 400, 'VALIDATION_ERROR'));
     const out = await call(toolName, { gitUrl: 'https://user:tok@github.com/o/app' });

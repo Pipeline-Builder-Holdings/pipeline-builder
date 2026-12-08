@@ -54,6 +54,16 @@ function DeployedCallout({ pipelineId, deploy, sourceProvider }: { pipelineId: s
   // without it the lookups go unauthenticated and are rate-limited.
   const onGitHub = source?.type === 'github' || (source?.type === 'codestar' && sourceProvider === 'github');
   const orgId = pipeline.data?.orgId;
+  // Whether that token is ALREADY stored, asked of the runner that deployed it
+  // (the same account and region). The hint is shown only when the runner says
+  // it isn't there: QA 2026-12-07 saw it asked for while the secret existed.
+  const repo = (source as { options?: { repo?: unknown } } | undefined)?.options?.repo;
+  const tokenStored = useFetch(async (signal) => {
+    if (!onGitHub || typeof repo !== 'string' || !repo.includes('/')) return null;
+    const res = await api.getSourceOptions({ gitUrl: `https://github.com/${repo}`, runnerId: deploy.runnerId, region: deploy.region }, { signal });
+    return res.data?.available ? res.data.githubToken !== null : null;
+  }, [onGitHub, repo, deploy.runnerId, deploy.region]);
+  const askForToken = onGitHub && !!orgId && tokenStored.data === false;
   return (
     <Callout variant="success" title={`Deployed to ${deploy.runnerLabel} (${deploy.region}).`}>
       <p>
@@ -61,13 +71,13 @@ function DeployedCallout({ pipelineId, deploy, sourceProvider }: { pipelineId: s
         {source ? ` ${deployedTriggerCopy(source)}` : ''}
       </p>
       <p className="mt-1"><Link href={pipelineRunsHref(pipelineId)} className="action-link">See its runs →</Link></p>
-      {onGitHub && orgId && (
+      {askForToken && (
         <p className="mt-1 text-xs" data-testid="dora-github-token">
           For DORA lead time, store a GitHub token at {githubTokenSecretName(orgId)} in this AWS account.{' '}
           <Link href={DORA_HELP_HREF} className="action-link">DORA metrics help</Link>
         </p>
       )}
-      {onGitHub && orgId && (
+      {askForToken && (
         <CodeBlock className="mt-1" code={githubTokenStoreCommand(undefined, deploy.region || undefined)} language="bash" />
       )}
     </Callout>

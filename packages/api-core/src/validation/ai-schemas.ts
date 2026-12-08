@@ -162,7 +162,7 @@ export type RepositoryReadMode = (typeof REPOSITORY_READ_MODES)[number];
  *  - `skip` — don't read it: generate from the URL alone.
  * Absent: anonymously, or with `repoToken` when one is sent.
  */
-const RepositoryReadShape = {
+export const RepositoryReadShape = {
   repoRead: z.enum(REPOSITORY_READ_MODES).optional(),
   runnerId: z.string().uuid('runnerId must be a runner id').optional(),
   region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region').optional(),
@@ -180,7 +180,7 @@ const GitUrlSchema = z.string()
   .refine((url) => gitUrlCredentialProblem(url) === null, GIT_URL_CREDENTIALS_MESSAGE);
 
 /** A pasted token IS the read mode: it can't ride along with another one. A read through a connection names it. */
-function oneReadMode(body: { repoToken?: string; repoRead?: RepositoryReadMode; connectionArn?: string }, ctx: z.RefinementCtx): void {
+export function oneReadMode(body: { repoToken?: string; repoRead?: RepositoryReadMode; connectionArn?: string }, ctx: z.RefinementCtx): void {
   if (body.repoToken && body.repoRead) {
     ctx.addIssue({ code: 'custom', path: ['repoRead'], message: 'Send either repoToken or repoRead, not both.' });
   }

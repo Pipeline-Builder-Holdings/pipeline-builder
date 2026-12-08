@@ -6,6 +6,7 @@ import { PUBLISHER_TIERS, type PublisherTier } from '@pipeline-builder/api-core/
 import { OFFICIAL_PUBLISHER_HANDLE, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { and, isNull, ne, notInArray } from 'drizzle-orm';
 import { availablePluginConditions, findResolvableListings } from './plugin-lookup-service.js';
+import { requiredSecretNames } from '../helpers/plugin-contract-check.js';
 
 /** `PluginType.BUILD_IMAGE`: the managed build image a pipeline runs ON — never offered as a step. */
 const BUILD_IMAGE: PluginType = 'BuildImage';
@@ -34,6 +35,13 @@ export interface PluginSummary {
   category: string;
   metadata: Record<string, string | number | boolean>;
   env: Record<string, string>;
+  /**
+   * The REQUIRED secrets the plugin reads from the deploy account
+   * (`pipeline-builder/<orgId>/<name>`). The prompt marks them, so the model
+   * avoids such a plugin unless it is asked for: a draft using one deploys only
+   * once the account holds the secret.
+   */
+  requiredSecrets?: string[];
   /**
    * Who stands behind it: `own` for the org's own (or
    * parent's shared) plugin, otherwise the trust tier — a system-org catalog
@@ -195,6 +203,7 @@ async function getAvailablePlugins(orgId: string): Promise<PluginSummary[]> {
         category: l.category,
         metadata: record(s.metadata),
         env: record(s.env),
+        requiredSecrets: requiredSecretNames(s.secrets),
         tier,
         ratingBayes: l.ratingBayes,
         healthScore: l.healthScore,
@@ -224,6 +233,7 @@ async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
       category: schema.plugin.category,
       metadata: schema.plugin.metadata,
       env: schema.plugin.env,
+      secrets: schema.plugin.secrets,
       buildType: schema.plugin.buildType,
       imageDigest: schema.plugin.imageDigest,
       scannedAt: schema.plugin.scannedAt,
@@ -241,15 +251,21 @@ async function getAvailablePluginRows(orgId: string): Promise<PluginSummary[]> {
       isNull(schema.plugin.yankedAt),
       notInArray(schema.plugin.lifecycle, ['deprecated', 'yanked']),
       ne(schema.plugin.pluginType, BUILD_IMAGE),
-    ))) as Array<Omit<PluginSummary, 'tier'> & ScanColumns & { orgId?: string | null }>;
+    ))) as Array<Omit<PluginSummary, 'tier'> & ScanColumns & { orgId?: string | null; secrets?: unknown }>;
   // The system org's shared catalog rows are the Official plugins; the rest are
   // the org's own. Flagged / KEV versions are dropped here (a jsonb `kev` count
   // is simpler to read in code than to index), unscanned / stale ones carry the caveat.
   const now = new Date();
-  return rows.flatMap(({ orgId: rowOrg, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary, ...p }) => {
+  return rows.flatMap(({ orgId: rowOrg, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary, secrets, ...p }) => {
     const standing = scanStanding({ name: p.name, version: p.version, pluginType: p.pluginType, buildType, imageDigest, scannedAt, scanFlaggedAt, scanFlag, scanSummary }, now);
     if (standing === 'exclude') return [];
-    return [{ ...p, tier: rowOrg && isSystemOrgId(rowOrg) ? 'official' as const : 'own' as const, lifecycle: 'active' as const, ...scanCaveat(standing) }];
+    return [{
+      ...p,
+      requiredSecrets: requiredSecretNames(secrets),
+      tier: rowOrg && isSystemOrgId(rowOrg) ? 'official' as const : 'own' as const,
+      lifecycle: 'active' as const,
+      ...scanCaveat(standing),
+    }];
   });
 }
 

@@ -10,8 +10,20 @@
  * Its own module so the tool layer can recognise it without loading the HTTP
  * client and its config.
  */
+/**
+ * The few STRUCTURED fields of a peer's error kept beside its code — each a flag
+ * or a short identifier, never free text (see `errorDetailsOf`). A repository
+ * refusal needs them so the create dialog can ask how to read the repository:
+ * whether the org's stored GitHub token is on offer, and why a read failed.
+ */
+export interface DownstreamErrorDetails {
+  storedToken?: { available: boolean; reason?: string };
+  reason?: string;
+  resetAt?: string;
+}
+
 export class DownstreamError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string) {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly details?: DownstreamErrorDetails) {
     super(message);
     this.name = 'DownstreamError';
   }

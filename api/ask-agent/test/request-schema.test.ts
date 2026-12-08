@@ -26,6 +26,16 @@ describe('AskBodySchema history', () => {
 });
 
 describe('AskBodySchema model selection', () => {
+  it('accepts the repository read choice the create dialog sends, by the generator\'s own rules', () => {
+    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'stored_token', runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' }).success).toBe(true);
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection', connectionArn: arn }).success).toBe(true);
+    // A pasted token IS the read mode; a connection read names its connection.
+    expect(AskBodySchema.safeParse({ query: 'q', repoToken: 'ghp_x', repoRead: 'stored_token' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection' }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'anything' }).success).toBe(false);
+  });
+
   it('bounds provider, model and apiKey so an oversized value is a 400, not a provider call', () => {
     expect(AskBodySchema.safeParse({ query: 'q', provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'k'.repeat(200) }).success).toBe(true);
     expect(AskBodySchema.safeParse({ query: 'q', provider: 'p'.repeat(65) }).success).toBe(false);

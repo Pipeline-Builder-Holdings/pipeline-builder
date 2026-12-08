@@ -74,6 +74,14 @@ export interface RepoAnalysis {
   languages: Record<string, number>;
   /** Notable entries of the analyzed directory (the subdirectory, else the root). */
   detectedFiles: string[];
+  /**
+   * When the analyzed root holds no project of its own: the top-level
+   * subdirectories that each do (a manifest `isProjectManifest` knows), at most
+   * `MAX_PROJECT_DIRECTORIES`. Empty otherwise. A multi-project repository
+   * (QA 2026-12-07: kgumbs/ciflex-samples2 — python-pip, python-poetry,
+   * springboot-*) was built from its root, where there is nothing to build.
+   */
+  projectDirectories: string[];
   /** Inferred project type (e.g. "nodejs", "python", "go"). */
   projectType: string;
   /** Whether a Dockerfile exists. */
@@ -112,6 +120,11 @@ const PROJECT_TYPE_FILES: Record<string, string> = {
   'CMakeLists.txt': 'cpp',
   'Makefile': 'generic',
 };
+
+/** Whether `name` is a file that marks a buildable project (a manifest {@link inferProjectType} knows). */
+export function isProjectManifest(name: string): boolean {
+  return Object.hasOwn(PROJECT_TYPE_FILES, name);
+}
 
 /** Lock / manifest files to the package manager they mean and its project type, in priority order. */
 const PACKAGE_MANAGER_FILES: ReadonlyArray<{ file: string; manager: string; projectType: string }> = [
@@ -263,6 +276,7 @@ export function buildAnalysis(
     files: RepoFile[];
     inspected?: boolean;
     visibility?: RepoVisibility;
+    projectDirectories?: string[];
   },
 ): RepoAnalysis {
   const languages = languageShares(raw.languages);
@@ -282,6 +296,7 @@ export function buildAnalysis(
     topics: raw.topics,
     languages,
     detectedFiles: raw.detectedFiles,
+    projectDirectories: raw.projectDirectories ?? [],
     projectType,
     hasDockerfile: raw.detectedFiles.some((f) => f === 'Dockerfile'),
     hasCdkJson: raw.detectedFiles.some((f) => f === 'cdk.json'),

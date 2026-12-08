@@ -26,6 +26,16 @@ export interface AskStreamOptions {
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
+  /**
+   * How the agent's repo-analysis tool reads a repository that can't be read
+   * anonymously — the org's stored GitHub token, a CodeConnections connection
+   * (`connectionArn`), or not at all — and the runner / region that reads it. The
+   * person's choice in the create dialog, never shown to the model. Never with `repoToken`.
+   */
+  repoRead?: 'stored_token' | 'connection' | 'skip';
+  connectionArn?: string;
+  runnerId?: string;
+  region?: string;
   /** Aborts the stream (see `streamRequest`). */
   signal?: AbortSignal;
 }
@@ -128,6 +138,10 @@ export function askApi(core: ApiCore) {
         ...(opts.apiKey ? { apiKey: opts.apiKey } : {}),
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
+        ...(opts.repoRead ? { repoRead: opts.repoRead } : {}),
+        ...(opts.connectionArn ? { connectionArn: opts.connectionArn } : {}),
+        ...(opts.runnerId ? { runnerId: opts.runnerId } : {}),
+        ...(opts.region ? { region: opts.region } : {}),
       }, { signal: opts.signal });
     },
   };

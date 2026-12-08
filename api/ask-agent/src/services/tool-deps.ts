@@ -7,7 +7,7 @@
  */
 
 import type { GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import type { Permission } from '@pipeline-builder/api-core';
+import type { Permission, RepositoryReadMode } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import type { EmailSwitch, ServiceClient } from './internal-http.js';
@@ -47,7 +47,21 @@ export interface AgentToolDeps {
    * token for the from-repo tools. Never exposed to the model as tool input, never
    * logged — they ride only in the body of the delegated generator call.
    */
-  defaults: { provider?: string; model?: string; apiKey?: string; repoToken?: string };
+  /**
+   * Out-of-band request values a tool adds to its peer call — never model input.
+   * `repoRead` / `connectionArn` / `runnerId` / `region`: how a repository that
+   * can't be read anonymously is read (see `AskBodySchema`).
+   */
+  defaults: {
+    provider?: string;
+    model?: string;
+    apiKey?: string;
+    repoToken?: string;
+    repoRead?: RepositoryReadMode;
+    connectionArn?: string;
+    runnerId?: string;
+    region?: string;
+  };
   /**
    * The turn's own abort signal (client disconnect). In-process generations combine
    * it with the AI request timeout (`aiCallSettings`).

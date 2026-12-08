@@ -1107,6 +1107,7 @@ describe('POST /generate/from-url/stream', () => {
       defaultBranch: 'main',
       branch: 'main',
       subdirectory: '',
+      projectDirectories: [],
       inspected: true,
       filesRead: [],
       projectType: 'nodejs',

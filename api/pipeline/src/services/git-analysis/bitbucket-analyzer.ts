@@ -62,7 +62,7 @@ export async function analyzeBitbucketRepo(parsed: ParsedGitUrl, target: Analysi
     const res = await fetchWithTimeout(`${srcBase}/${encodePath(path)}`, { headers, maxResponseBytes: MAX_FILE_RESPONSE_BYTES });
     return res.ok ? res.text() : null;
   };
-  const { detectedFiles, files } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
+  const { detectedFiles, files, projectDirectories } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
 
   // Bitbucket doesn't have a languages endpoint like GitHub — use the top-level language field
   const languages: Record<string, number> = {};
@@ -77,6 +77,7 @@ export async function analyzeBitbucketRepo(parsed: ParsedGitUrl, target: Analysi
     topics: [],
     languages,
     detectedFiles,
+    projectDirectories,
     files,
   });
 }

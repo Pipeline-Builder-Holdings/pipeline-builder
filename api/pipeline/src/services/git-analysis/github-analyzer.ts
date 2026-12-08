@@ -156,7 +156,7 @@ export async function analyzeGitHubRepo(
     if (item.type !== 'file' || item.encoding !== 'base64' || typeof item.content !== 'string') return null;
     return Buffer.from(item.content, 'base64').toString('utf8');
   };
-  const { detectedFiles, files } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
+  const { detectedFiles, files, projectDirectories } = await readRepoContents({ branch, defaultBranch, subdirectory, list, read });
 
   return buildAnalysis(parsed, {
     defaultBranch,
@@ -167,6 +167,7 @@ export async function analyzeGitHubRepo(
     topics: (repoData.topics as string[]) || [],
     languages,
     detectedFiles,
+    projectDirectories,
     files,
   });
 }

@@ -23,6 +23,7 @@ import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
 import { checkDraft, checkPipelineDraft, pipelineAttributes, pluginAttributes } from './compliance.js';
+import { DownstreamError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
@@ -105,7 +106,12 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       return { data };
     } catch (err) {
       const refusal = peerRefusal(err, opts);
-      if (refusal) return { declined: declined(kind, refusal) };
+      // A repository refusal keeps its code and allowlisted details, so the
+      // create dialog can ask how to read the repository instead of only showing prose.
+      if (refusal) {
+        const code = opts.repository && err instanceof DownstreamError ? err.code : undefined;
+        return { declined: declined(kind, refusal, code ? { code, details: (err as DownstreamError).details } : undefined) };
+      }
       throw err;
     }
   };
@@ -204,8 +210,14 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ gitUrl }) => {
         if (!generations.claim('propose_pipeline_from_repo')) return declined('pipeline', GENERATION_BUDGET_SPENT);
         const body = generationBody({ gitUrl });
-        // Private-repo token comes from the request, never from the model.
+        // How a private repository is read comes from the request (the person's
+        // choice in the create dialog), never from the model: a pasted token, or
+        // the stored token / a CodeConnections connection through a runner.
         if (defaults.repoToken) body.repoToken = defaults.repoToken;
+        if (defaults.repoRead) body.repoRead = defaults.repoRead;
+        if (defaults.connectionArn) body.connectionArn = defaults.connectionArn;
+        if (defaults.runnerId) body.runnerId = defaults.runnerId;
+        if (defaults.region) body.region = defaults.region;
         const generated = await delegate('pipeline', 'propose_pipeline_from_repo', pipeline, '/pipelines/generate/from-url', body, { repository: true });
         if ('declined' in generated) return generated.declined;
         const { data } = generated;

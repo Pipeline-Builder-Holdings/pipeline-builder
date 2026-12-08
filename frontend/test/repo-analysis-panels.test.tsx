@@ -131,7 +131,7 @@ describe('PluginStatusPanel', () => {
 });
 
 describe('RepoReadPrompt', () => {
-  const base = { block: { kind: 'not_accessible' } as RepoReadBlock | null, storedToken: { available: true }, offerStoredAndSkip: true, mode: 'stored_token' as const, token: '', onModeChange: jest.fn<AnyFn>(), onTokenChange: jest.fn<AnyFn>() };
+  const base = { block: { kind: 'not_accessible' } as RepoReadBlock | null, storedToken: { available: true }, mode: 'stored_token' as const, token: '', onModeChange: jest.fn<AnyFn>(), onTokenChange: jest.fn<AnyFn>() };
 
   it('shows nothing while the repository was readable and no token is typed', () => {
     render(<RepoReadPrompt {...base} block={null} />);
@@ -195,9 +195,11 @@ describe('RepoReadPrompt', () => {
     expect(screen.getByText('It resets at 13:00 UTC.')).toBeInTheDocument();
   });
 
-  it('through the Ask agent only the pasted token is offered', () => {
-    render(<RepoReadPrompt {...base} mode="token" offerStoredAndSkip={false} />);
-    expect(screen.getAllByRole('radio')).toHaveLength(1);
+  it('offers the stored token, a pasted token and no read — whichever route generates (QA 2026-12-07)', () => {
+    // Through the Ask agent ("Local model") only a pasted token used to be offered,
+    // so a private repository could not be read with the org's stored token.
+    render(<RepoReadPrompt {...base} mode="token" />);
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('value'))).toEqual(expect.arrayContaining(['stored_token', 'token', 'skip']));
   });
 
   it('keeps a typed token visible once the repository becomes readable', () => {
@@ -214,7 +216,7 @@ describe('RepoReadPrompt: reading through a CodeConnections connection', () => {
     { arn: ARN_B, name: 'acme-gitlab-2', providerType: 'GitLab' as const, status: 'AVAILABLE' as const },
   ];
   const base = {
-    block: { kind: 'not_accessible' } as RepoReadBlock | null, storedToken: null, offerStoredAndSkip: true, mode: 'connection' as const,
+    block: { kind: 'not_accessible' } as RepoReadBlock | null, storedToken: null, mode: 'connection' as const,
     token: '', onModeChange: jest.fn<AnyFn>(), onTokenChange: jest.fn<AnyFn>(),
     connections, connectionArn: ARN_A, onConnectionChange: jest.fn<AnyFn>(),
   };
@@ -229,10 +231,8 @@ describe('RepoReadPrompt: reading through a CodeConnections connection', () => {
     expect(onConnectionChange).toHaveBeenCalledWith(ARN_B);
   });
 
-  it('offers no connection choice when the account has none, or through the Ask agent', () => {
-    const { rerender } = render(<RepoReadPrompt {...base} mode="token" connections={[]} />);
-    expect(screen.queryByRole('radio', { name: /CodeConnections/ })).not.toBeInTheDocument();
-    rerender(<RepoReadPrompt {...base} mode="token" offerStoredAndSkip={false} />);
+  it('offers no connection choice when the account has none', () => {
+    render(<RepoReadPrompt {...base} mode="token" connections={[]} />);
     expect(screen.queryByRole('radio', { name: /CodeConnections/ })).not.toBeInTheDocument();
   });
 

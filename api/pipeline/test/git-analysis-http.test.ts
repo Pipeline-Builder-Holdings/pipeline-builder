@@ -466,6 +466,79 @@ describe('the languages read is optional', () => {
   });
 });
 
+describe('a repository with no project at its root (QA 2026-12-07)', () => {
+  // kgumbs/ciflex-samples2: python-pip, python-poetry and springboot-* projects in
+  // subdirectories; the draft was built from the root, where there is nothing to build.
+  const github = { host: 'github.com', owner: 'kgumbs', repo: 'ciflex-samples2', provider: 'github' } as any;
+  const ok = (body: unknown) => ({ ok: true, status: 200, statusText: 'OK', json: <T>() => body as T });
+  const dir = (name: string) => ({ name, type: 'dir' });
+  const file = (name: string) => ({ name, type: 'file' });
+  const tree: Record<string, Array<{ name: string; type: string }>> = {
+    '': [file('README.md'), file('LICENSE'), dir('_includes'), dir('.github'), dir('bin'), dir('docs'), dir('plugins'),
+      dir('python-pip'), dir('python-poetry'), dir('springboot-maven')],
+    'python-pip': [file('requirements.txt'), dir('app')],
+    'python-poetry': [file('pyproject.toml'), file('poetry.lock')],
+    'springboot-maven': [file('pom.xml')],
+  };
+  const reader = (root = tree) => {
+    const listed: string[] = [];
+    return {
+      listed,
+      reader: {
+        authenticated: false,
+        repo: async () => ok({ default_branch: 'main' }),
+        languages: async () => ok({ Python: 60, Java: 40 }),
+        contents: async (path: string) => { listed.push(path); return root[path] ? ok(root[path]) : { ok: false, status: 404, statusText: '', json: <T>() => ({}) as T }; },
+      },
+    };
+  };
+
+  it('lists the subdirectories that each hold a project, skipping docs, tooling and dot/underscore directories', async () => {
+    const { reader: r, listed } = reader();
+    const a = await analyzeGitHubRepo(github, {}, r as any);
+    expect(a.projectDirectories).toEqual(['python-pip', 'python-poetry', 'springboot-maven']);
+    for (const skipped of ['docs', 'bin', 'plugins', '_includes']) expect(listed).not.toContain(skipped);
+  });
+
+  it('lists none when the root is itself a project', async () => {
+    const { reader: r } = reader({ ...tree, '': [...tree['']!, file('package.json')] });
+    expect((await analyzeGitHubRepo(github, {}, r as any)).projectDirectories).toEqual([]);
+  });
+
+  it('lists none when a subdirectory was chosen', async () => {
+    const { reader: r } = reader();
+    expect((await analyzeGitHubRepo(github, { subdirectory: 'python-pip' }, r as any)).projectDirectories).toEqual([]);
+  });
+
+  it('tells the model to build ONE of them, inside its directory', () => {
+    const prompt = buildEnhancedPrompt({
+      owner: 'kgumbs',
+      repo: 'ciflex-samples2',
+      host: 'github.com',
+      provider: 'github',
+      defaultBranch: 'main',
+      branch: 'main',
+      subdirectory: '',
+      inspected: true,
+      visibility: 'public',
+      files: [],
+      description: '',
+      topics: [],
+      languages: { Python: 100 },
+      detectedFiles: ['README.md'],
+      projectDirectories: ['python-pip', 'python-poetry'],
+      projectType: 'python',
+      hasDockerfile: false,
+      hasCdkJson: false,
+      packageManager: 'unknown',
+      frameworks: [],
+    } as any);
+    expect(prompt).toContain('no project at its root');
+    expect(prompt).toContain('"python-pip", "python-poetry"');
+    expect(prompt).toContain('preCommands ["cd <that directory>"]');
+  });
+});
+
 describe('a renamed or moved repository (a redirect)', () => {
   const github = { host: 'github.com', owner: 'acme', repo: 'old-name', provider: 'github' } as any;
   const ok = (body: unknown) => ({ ok: true, status: 200, statusText: 'OK', json: <T>() => body as T });

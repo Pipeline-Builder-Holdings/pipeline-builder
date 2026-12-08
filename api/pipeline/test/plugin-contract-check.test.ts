@@ -48,7 +48,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   },
 }));
 
-const { checkPluginContracts, formatContractViolations, recordPipelineResolution, resolveContractPlugin, setContractListingSourceForTests } =
+const { checkPluginContracts, formatContractViolations, recordPipelineResolution, requiredSecretNames, resolveContractPlugin, setContractListingSourceForTests } =
   await import('../src/helpers/plugin-contract-check.js');
 
 /** The refusing half of the save-time check. */
@@ -82,7 +82,7 @@ describe('resolveContractPlugin', () => {
   it('matches the exact name among visible live rows, own org first, then default, then highest semver', async () => {
     results = [[plugin()]];
     await expect(resolveContractPlugin({ name: 'helm-deploy', isActive: true, isDefault: true }, 'org-a')).resolves.toEqual({
-      plugin: { ...plugin(), publisher: null, scan: expect.objectContaining({ imageDigest: plugin().imageDigest ?? null }) },
+      plugin: { ...plugin(), publisher: null, requiredSecrets: [], scan: expect.objectContaining({ imageDigest: plugin().imageDigest ?? null }) },
     });
 
     const { sql, params } = render(captured[0]!);
@@ -191,6 +191,8 @@ describe('listed plugins', () => {
         requiredVars: [],
         metadataTypes: {},
         varsTypes: {},
+        // The listing declares no required secret.
+        requiredSecrets: [],
         // Carried for exposure tracking (the declared side of the vulnerability report).
         imageDigest: null,
         scan: expect.objectContaining({ imageDigest: null }),
@@ -288,6 +290,16 @@ describe('checkPluginContracts violations', () => {
     expect(formatContractViolations(violations)).toBe(
       'Pipeline does not meet the contract of 1 plugin step:\n  • synth (helm-deploy@1.2.0): missing vars.cluster',
     );
+  });
+
+  it('lists the REQUIRED secrets each resolved step needs in the deploy account (QA 2026-12-07)', async () => {
+    // A generated draft with snyk-python passed the Check and failed only at the
+    // deploy's synth (ACCOUNT_SECRETS_MISSING: SNYK_TOKEN).
+    results = [[plugin({ name: 'snyk-python', secrets: [{ name: 'SNYK_TOKEN', required: true }, { name: 'SNYK_ORG', required: false }] })]];
+    const { secretNeeds } = await checkPluginContracts({
+      stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'snyk-python' } }] }],
+    }, 'org-a');
+    expect(secretNeeds).toEqual([{ step: 'Security/snyk-python', plugin: 'snyk-python', secrets: ['SNYK_TOKEN'] }]);
   });
 
   it('does nothing for props without plugin steps', async () => {
@@ -419,5 +431,18 @@ describe('managed cdk-synth', () => {
     await recordPipelineResolution('pipe-1', 'org-a', undefined, { toolchain: { release: '1.3.0' }, synth: { plugin: { name: 'cdk-synth' } } });
     expect(mockManagedHalf).toHaveBeenCalledWith({ orgId: 'org-a' }, 'cdk-synth', { releasePin: '1.3.0' });
     expect(mockReplaceResolution).toHaveBeenCalledWith('pipe-1', [expect.objectContaining({ pluginName: 'cdk-synth', resolvedVersion: '1.3.0' })]);
+  });
+});
+
+describe('requiredSecretNames', () => {
+  it('keeps only REQUIRED, named entries — optional secrets are never wired, so never needed', () => {
+    expect(requiredSecretNames([
+      { name: 'SNYK_TOKEN', required: true },
+      { name: 'NVD_API_KEY', required: false },
+      { name: '', required: true },
+      { required: true },
+      'nonsense',
+    ])).toEqual(['SNYK_TOKEN']);
+    expect(requiredSecretNames(null)).toEqual([]);
   });
 });

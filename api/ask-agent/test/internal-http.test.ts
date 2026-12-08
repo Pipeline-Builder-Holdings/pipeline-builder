@@ -170,6 +170,33 @@ describe('internal-http error surface', () => {
     expect(err).toMatchObject({ status: 400, code: 'REPOSITORY_NOT_ACCESSIBLE', message: 'POST /pipelines/generate/from-url -> 400' });
   });
 
+  it('keeps only the allowlisted structured details of a coded refusal — flags and identifiers, never text', async () => {
+    // The create dialog needs the stored-token offer to ask how to read a private
+    // repository (QA 2026-12-07); nothing a peer wrote as text may ride along.
+    handler = reply({
+      success: false,
+      message: 'repo o/secret-name is private',
+      code: 'REPOSITORY_NOT_ACCESSIBLE',
+      details: {
+        storedToken: { available: true, reason: 'runner_choice_required', token: 'ghp_never' },
+        reason: 'clone failed: fatal: o/secret-name',
+        resetAt: '2026-12-08T03:00:00.000Z',
+        sql: 'SELECT * FROM secrets',
+      },
+    }, 400);
+    const err = await pipelineClient('Bearer USER').post('/pipelines/generate/from-url', {}, { generation: true }).catch((e: unknown) => e);
+    expect((err as InstanceType<typeof DownstreamError>).details).toEqual({
+      storedToken: { available: true, reason: 'runner_choice_required' },
+      resetAt: '2026-12-08T03:00:00.000Z',
+    });
+  });
+
+  it('keeps no details on an uncoded failure', async () => {
+    handler = reply({ details: { storedToken: { available: true } } }, 500);
+    const err = await pipelineClient('Bearer USER').get('/x').catch((e: unknown) => e);
+    expect((err as InstanceType<typeof DownstreamError>).details).toBeUndefined();
+  });
+
   it('a transport failure names no internal address — the message reaches the model (and the user)', async () => {
     // A port nothing listens on: the raw error is `connect ECONNREFUSED 127.0.0.1:<port>`.
     const dead = await new Promise<number>((resolve) => {

@@ -146,6 +146,7 @@ function urlOnlyAnalysis(parsed: ParsedGitUrl, target: AnalysisTarget): RepoAnal
     topics: [],
     languages: {},
     detectedFiles: [],
+    projectDirectories: [],
     projectType: 'unknown',
     hasDockerfile: false,
     hasCdkJson: false,
@@ -249,6 +250,15 @@ export function buildEnhancedPrompt(analysis: RepoAnalysis, opts: { maxChars?: n
   if (analysis.subdirectory) {
     const dir = asPromptData(analysis.subdirectory, 200);
     lines.push(`The application lives in the repository subdirectory ${dir}. Every build and test step must run there: begin each stage step with preCommands ["cd ${analysis.subdirectory}"]. The synth step stays at the repository root.`);
+  }
+
+  // No project at the root, several in subdirectories (a samples repo, a monorepo):
+  // building at the root builds nothing. Build one, inside its directory.
+  if (!analysis.subdirectory && (analysis.projectDirectories ?? []).length > 0) {
+    const dirs = analysis.projectDirectories.map((d) => asPromptData(d, 100)).join(', ');
+    lines.push(`The repository has no project at its root; it holds separate projects in these subdirectories: ${dirs}. `
+      + 'Build ONE of them — the one that best fits the request, else the first listed: begin each stage step with preCommands ["cd <that directory>"] '
+      + '(the synth step stays at the repository root), choose plugins for THAT project, and name the directory in the description.');
   }
 
   if (analysis.description) {
