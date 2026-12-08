@@ -66,6 +66,24 @@ describe('evaluateEntityEvent', () => {
     });
   });
 
+  it('does not evaluate a DELETED entity: there is nothing left to be compliant, and a verdict row would be fabricated', async () => {
+    mockFindActiveByOrgAndTarget.mockResolvedValue([{ id: 'r1' }]);
+    mockEvaluateRules.mockReturnValue({ blocked: true, violations: [{}], warnings: [], rulesEvaluated: 1 });
+
+    const result = await evaluateEntityEvent({
+      entityId: 'e1',
+      orgId: 'org-1',
+      target: 'plugin',
+      eventType: 'deleted',
+      attributes: { name: 'gone' },
+    });
+
+    expect(result).toEqual({ evaluated: false, reason: 'entity deleted' });
+    expect(mockEvaluateRules).not.toHaveBeenCalled();
+    expect(mockLogComplianceCheck).not.toHaveBeenCalled();
+    expect(mockResolveParentOrgId).not.toHaveBeenCalled();
+  });
+
   it('returns evaluated:false for unknown target', async () => {
     const result = await evaluateEntityEvent({
       entityId: 'e1',
@@ -181,7 +199,7 @@ describe('evaluateEntityEvent', () => {
       entityId: 'e1',
       orgId: 'org-1',
       target: 'plugin',
-      eventType: 'deleted',
+      eventType: 'updated',
     });
 
     expect(mockEvaluateRules).toHaveBeenCalledWith([{ id: 'r1' }], { signed: false, scanned: false, tags: [] }, [], ['packages']);

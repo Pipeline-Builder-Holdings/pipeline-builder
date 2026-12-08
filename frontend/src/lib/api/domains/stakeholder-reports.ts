@@ -161,7 +161,10 @@ export interface ReportRecipient {
   approvedBy: string | null;
   /** Whether a send would actually be attempted right now. */
   deliverable: boolean;
-  /** Why not, when it would not: `pending_verification`, `unsubscribed`, `bouncing`, `removed`. */
+  /**
+   * Why not, when it would not: `pending_verification`, `pending_approval` (an external
+   * address the org requires an administrator to approve), `unsubscribed`, `bouncing`, `removed`.
+   */
   blockedReason?: string;
   createdAt: string;
 }

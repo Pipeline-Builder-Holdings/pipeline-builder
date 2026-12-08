@@ -275,6 +275,41 @@ describe('runRegistryGc — Fix 2: retention safeguards (no live-tag data loss)'
     expect(incCounter).toHaveBeenCalledWith('gc_skipped_protected_total', { reason: 'in_use' });
   });
 
+  // ko, Nix dockerTools, Bazel rules_oci / rules_docker and any build under
+  // SOURCE_DATE_EPOCH=0 stamp `created` as the Unix epoch (or 1970-01-01T00:00:01Z).
+  // That is "no build time recorded", not "built 56 years ago": aging it deleted
+  // such an image on the first sweep after it was pushed.
+  it.each([
+    ['the Unix epoch', '1970-01-01T00:00:00Z'],
+    ['Nix dockerTools\' default', '1970-01-01T00:00:01Z'],
+    ['the zero time', '0001-01-01T00:00:00Z'],
+  ])('never age-deletes an image whose build time is a reproducible-build sentinel (%s)', async (_label, created) => {
+    listRepositoriesUnderPrefix.mockResolvedValue(['org-acme/app']);
+    listTags.mockResolvedValue({ tags: ['v1.0.0'] });
+    getManifest.mockResolvedValue({ body: { created }, digest: 'sha256:repro', mediaType: IMG });
+
+    const result = await runRegistryGc({ prefix: 'org-acme/', dryRun: false });
+
+    expect(deleteManifest).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ candidates: 0, deleted: 0 });
+    expect(incCounter).toHaveBeenCalledWith('gc_skipped_no_timestamp_total', { reason: 'no_created' });
+  });
+
+  it('stops between repositories once the scheduler aborts the sweep (lock lost / shutdown)', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValue(['org-acme/a', 'org-acme/b']);
+    listTags.mockResolvedValue({ tags: ['v0.9.0'] });
+    getManifest.mockResolvedValue({ body: { created: STALE }, digest: 'sha256:old', mediaType: IMG });
+    const controller = new AbortController();
+    // The first repository's delete is the moment the lock is lost.
+    deleteManifest.mockImplementationOnce(async () => { controller.abort('lock lost'); });
+
+    const result = await runRegistryGc({ prefix: 'org-acme/', dryRun: false, signal: controller.signal });
+
+    expect(deleteManifest.mock.calls.map((c) => c[0])).toEqual(['org-acme/a']);
+    expect(result.aborted).toBe(true);
+    expect(result.perRepo.map((r) => r.repo)).toEqual(['org-acme/a']);
+  });
+
   it('FAILS SAFE: deletes nothing when the in-use references cannot be read', async () => {
     listRepositoriesUnderPrefix.mockResolvedValue(['org-acme/app']);
     listTags.mockResolvedValue({ tags: ['v0.9.0'] });
@@ -596,6 +631,32 @@ describe('runQuarantineGc', () => {
     expect(result.skippedNoTimestamp).toBe(2);
     expect(deleteManifest).not.toHaveBeenCalled();
     expect(incCounter).toHaveBeenCalledWith('gc_skipped_no_timestamp_total', { reason: 'quarantine_no_created' });
+  });
+
+  it('keeps a submission built reproducibly (epoch `created`) instead of expiring it on the next sweep', async () => {
+    // A ko / Nix / Bazel image submitted minutes ago carries 1970 as its build
+    // time; the 30-day bound must not read that as 56 years old and delete it
+    // while it awaits moderation (the plugin's terminal-state hook removes it).
+    getManifest.mockImplementation(async (name, ref) => ({
+      body: { created: name === NEW ? '1970-01-01T00:00:00Z' : RECENT },
+      digest: `sha256:${name.split('/')[1]}-${ref}`,
+      mediaType: IMAGE_MT,
+    }));
+    const result = await runQuarantineGc();
+    expect(result).toEqual({ reposScanned: 2, deleted: 0, skippedNoTimestamp: 1 });
+    expect(deleteManifest).not.toHaveBeenCalled();
+  });
+
+  it('stops between repositories once the scheduler aborts the sweep', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValue([OLD, `${OLD}-2`]);
+    getManifest.mockImplementation(async (name, ref) => ({ body: { created: STALE }, digest: `sha256:${name.split('/')[1]}-${ref}`, mediaType: IMAGE_MT }));
+    const controller = new AbortController();
+    deleteManifest.mockImplementation(async () => { controller.abort('shutdown'); });
+
+    const result = await runQuarantineGc({ signal: controller.signal });
+
+    expect(new Set(deleteManifest.mock.calls.map((c) => c[0]))).toEqual(new Set([OLD]));
+    expect(result.deleted).toBe(1);
   });
 });
 

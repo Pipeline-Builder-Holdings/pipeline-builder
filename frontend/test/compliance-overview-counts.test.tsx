@@ -21,11 +21,13 @@ const getComplianceAuditLog = jest.fn<AnyFn>((params?: { result?: string }) => {
   return Promise.resolve({ success: true, data: { entries: [], pagination: { limit: 25, offset: 0, total: 0 } } });
 });
 const getComplianceRules = jest.fn<AnyFn>();
+const getEnforcedRules = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getComplianceAuditLog: (...a: unknown[]) => getComplianceAuditLog(...(a as [{ result?: string }])),
     getComplianceRules: (...a: unknown[]) => getComplianceRules(...a),
+    getEnforcedRules: (...a: unknown[]) => getEnforcedRules(...a),
   },
 }));
 
@@ -33,7 +35,10 @@ const total = (n: number) => () => Promise.resolve({ success: true, data: { entr
 
 beforeEach(() => {
   counts = { pass: total(12), warn: total(0), block: total(0) };
-  getComplianceRules.mockReset().mockResolvedValue({ success: true, data: { rules: [], pagination: { total: 4 } } });
+  // The org's rule LIST (10, including a deactivated policy's rules) is not the
+  // enforced set (4): "Active rules" must count what is actually enforced.
+  getComplianceRules.mockReset().mockResolvedValue({ success: true, data: { rules: [], pagination: { total: 10 } } });
+  getEnforcedRules.mockReset().mockResolvedValue({ success: true, data: { rules: [], total: 4 } });
 });
 
 describe('ComplianceOverview counts', () => {
@@ -61,9 +66,15 @@ describe('ComplianceOverview counts', () => {
     expect(screen.queryByText('All clear')).not.toBeInTheDocument();
   });
 
+  it('"Active rules" counts the enforced set, not the rule list', async () => {
+    render(<ComplianceDashboard />);
+    await waitFor(() => expect(screen.getByText('Active rules').previousElementSibling).toHaveTextContent('4'));
+    expect(screen.queryByText('10')).not.toBeInTheDocument();
+  });
+
   it('a failed rules count shows a dash, and Retry re-reads', async () => {
-    getComplianceRules.mockReset().mockResolvedValueOnce({ success: false, message: 'rules down' })
-      .mockResolvedValue({ success: true, data: { rules: [], pagination: { total: 7 } } });
+    getEnforcedRules.mockReset().mockResolvedValueOnce({ success: false, message: 'rules down' })
+      .mockResolvedValue({ success: true, data: { rules: [], total: 7 } });
     render(<ComplianceDashboard />);
     expect(await screen.findByText(/rules down/)).toBeInTheDocument();
     expect(screen.getByText('Active rules').previousElementSibling).toHaveTextContent('—');

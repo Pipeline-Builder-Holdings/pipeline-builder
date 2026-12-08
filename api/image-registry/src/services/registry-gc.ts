@@ -77,6 +77,32 @@ export interface GcOptions {
    * never lands in anyone's trail.
    */
   actorOrgId?: string;
+  /**
+   * The scheduler cycle's abort signal: fired when the cycle's leader lock is
+   * lost (another pod may now be sweeping) or the pod is shutting down. Checked
+   * between repositories, so a repository's deletes (an index and its children)
+   * are never split by it.
+   */
+  signal?: AbortSignal;
+}
+
+/**
+ * The earliest build time the age sweeps believe. ko, Nix dockerTools, Bazel
+ * rules_oci / rules_docker and any build under `SOURCE_DATE_EPOCH=0` stamp
+ * `created` as the Unix epoch (or a second after it), and cosign's companions
+ * carry the zero time — "no build time recorded", not "built decades ago".
+ * Read literally, such an image is past every cutoff the moment it is pushed,
+ * so an age sweep deleted it on its first pass (a quarantined submission
+ * within hours, before anyone moderated it). Anything before Docker existed is
+ * treated as unresolvable: kept and counted under `gc_skipped_no_timestamp_total`.
+ */
+const MIN_BELIEVABLE_BUILD_TIME_MS = Date.UTC(2013, 0, 1);
+
+/** A resolved `created` as epoch ms, or null when it is missing, unparseable or a sentinel. */
+function believableBuildTime(created: string | undefined): number | null {
+  if (!created) return null;
+  const ts = Date.parse(created);
+  return Number.isFinite(ts) && ts >= MIN_BELIEVABLE_BUILD_TIME_MS ? ts : null;
 }
 
 /** Counter: manifests the age GC deleted, by `kind` (`image` | `companion` | `index_child`). */
@@ -175,6 +201,8 @@ export interface GcResult {
   failedRepos: number;
   /** Per-repo breakdown for the operator's run log. */
   perRepo: Array<{ repo: string; scanned: number; deleted: number }>;
+  /** True when {@link GcOptions.signal} stopped the sweep before every repository was walked. */
+  aborted?: boolean;
 }
 
 /**
@@ -278,7 +306,7 @@ async function resolveCreated(
  *  - the admin `POST /api/admin/gc` endpoint for manual one-off runs.
  */
 export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
-  const { prefix, maxAgeDays = 30, dryRun = false, actorId, actorEmail, actorOrgId } = opts;
+  const { prefix, maxAgeDays = 30, dryRun = false, actorId, actorEmail, actorOrgId, signal } = opts;
   // defense-in-depth: prefix is required by callers (Zod-validated at the
   // route layer, but this function is also invoked directly by the
   // in-process scheduler).
@@ -292,6 +320,7 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
   let companionsDeleted = 0;
   let companionCandidates = 0;
   let failedRepos = 0;
+  let aborted = false;
   // What was deleted, for the audit row (capped at `REGISTRY_GC_AUDIT_DIGEST_CAP`).
   const deletedRefs: Array<{ repo: string; digest: string; tags: string[] }> = [];
 
@@ -318,6 +347,13 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
   };
 
   for (const repo of repos) {
+    if (signal?.aborted) {
+      aborted = true;
+      logger.info('GC: sweep aborted (leader lock lost or shutting down); remaining repositories left for the next pass', {
+        prefix, remaining: repos.length - perRepo.length,
+      });
+      break;
+    }
     let scanned = 0;
     let repoDeleted = 0;
     let tags: string[];
@@ -388,12 +424,12 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       // Emit a counter when no age is resolvable so operators can spot the
       // manifests we silently skip.
       const created = await resolveCreated(repo, info.body, info.mediaType);
-      if (!created) {
+      const ts = believableBuildTime(created);
+      if (ts === null) {
         incCounter('gc_skipped_no_timestamp_total', { reason: 'no_created' });
         continue;
       }
-      const ts = Date.parse(created);
-      if (!Number.isFinite(ts) || ts > cutoffMs) continue;
+      if (ts > cutoffMs) continue;
 
       // RETENTION SAFEGUARDS (see runRegistryGc doc): never age-delete a
       // digest that is pinned by a floating tag, shared by multiple tags,
@@ -576,6 +612,7 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
     companionsDeleted: dryRun ? companionCandidates : companionsDeleted,
     failedRepos,
     perRepo,
+    ...(aborted && { aborted }),
   };
 }
 
@@ -741,8 +778,8 @@ export interface QuarantineGcResult {
  * deletion is the whole repo. A repo with no resolvable build time is kept and
  * counted; the plugin service's terminal-state hook still removes it.
  */
-export async function runQuarantineGc(opts: { maxAgeDays?: number; dryRun?: boolean } = {}): Promise<QuarantineGcResult> {
-  const { maxAgeDays = QUARANTINE_MAX_AGE_DAYS, dryRun = false } = opts;
+export async function runQuarantineGc(opts: { maxAgeDays?: number; dryRun?: boolean; signal?: AbortSignal } = {}): Promise<QuarantineGcResult> {
+  const { maxAgeDays = QUARANTINE_MAX_AGE_DAYS, dryRun = false, signal } = opts;
   const cutoffMs = Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
   let repos: string[];
   try {
@@ -756,6 +793,12 @@ export async function runQuarantineGc(opts: { maxAgeDays?: number; dryRun?: bool
   let remaining = 0;
 
   for (const repo of repos) {
+    // Lock lost or shutting down: stop between repositories (see GcOptions.signal).
+    if (signal?.aborted) {
+      logger.info('Quarantine GC: sweep aborted; remaining repositories left for the next pass', { deleted });
+      // The gauges describe a whole sweep; a partial one would under-report them.
+      return { reposScanned: repos.length, deleted, skippedNoTimestamp };
+    }
     let newest: number | null = null;
     let tagged = 0;
     try {
@@ -766,9 +809,8 @@ export async function runQuarantineGc(opts: { maxAgeDays?: number; dryRun?: bool
         tagged++;
         try {
           const m = await getManifest(repo, tag);
-          const created = await resolveCreated(repo, m.body as ManifestBody, m.mediaType);
-          const ts = created ? Date.parse(created) : NaN;
-          if (Number.isFinite(ts)) newest = newest === null ? ts : Math.max(newest, ts);
+          const ts = believableBuildTime(await resolveCreated(repo, m.body as ManifestBody, m.mediaType));
+          if (ts !== null) newest = newest === null ? ts : Math.max(newest, ts);
         } catch (err) {
           if (!isNotFound(err)) throw err;
         }

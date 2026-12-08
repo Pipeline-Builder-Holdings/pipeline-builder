@@ -150,3 +150,11 @@ describe('DELETE /:id — delete emits compliance.policy.delete', () => {
     expect(recordAuditMock).not.toHaveBeenCalled();
   });
 });
+
+describe('policy update bounds', () => {
+  it('caps the description like create does (2000), so an update cannot store an unbounded one', async () => {
+    const { CompliancePolicyUpdateSchema } = await import('../src/routes/update-policies.js');
+    expect(CompliancePolicyUpdateSchema.safeParse({ description: 'x'.repeat(2000) }).success).toBe(true);
+    expect(CompliancePolicyUpdateSchema.safeParse({ description: 'x'.repeat(2001) }).success).toBe(false);
+  });
+});

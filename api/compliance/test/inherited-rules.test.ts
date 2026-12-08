@@ -70,6 +70,7 @@ jest.unstable_mockModule('../src/services/compliance-rule-service.js', () => ({
     isInheritedRule: (...a: unknown[]) => isInheritedRuleMock(...a),
     findAllEnforced: (...a: unknown[]) => findAllEnforcedMock(...a),
     findPaginated: (...a: unknown[]) => findPaginatedMock(...a),
+    inactivePolicyIds: async () => new Set<string>(),
     listPublishedCatalog: (...a: unknown[]) => listPublishedCatalogMock(...a),
   },
 }));

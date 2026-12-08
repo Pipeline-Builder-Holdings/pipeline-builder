@@ -21,6 +21,12 @@ interface ReportRecipientsProps {
   policy: ReportPolicy | null;
   /** `reports:write` — may add and remove addresses. */
   canAuthor: boolean;
+  /**
+   * `org_settings:write` (with `reports:write`) — may approve an external address the
+   * org requires approval for. Approving is the add route called by an approver: the
+   * server upserts the existing address and stamps them as its approver.
+   */
+  canApprove?: boolean;
   readOnly?: boolean;
   onChanged: () => void;
 }
@@ -32,7 +38,7 @@ interface ReportRecipientsProps {
  * confirmed is how a report silently reaches nobody — so every row says whether a
  * send would actually be attempted, and why not when it wouldn't.
  */
-export function ReportRecipients({ recipients, policy, canAuthor, readOnly = false, onChanged }: ReportRecipientsProps) {
+export function ReportRecipients({ recipients, policy, canAuthor, canApprove = false, readOnly = false, onChanged }: ReportRecipientsProps) {
   const form = useFormState();
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -78,6 +84,18 @@ export function ReportRecipients({ recipients, policy, canAuthor, readOnly = fal
         if (!res.data?.confirmationSent) throw new Error('The confirmation email could not be sent — try again later');
       },
       { onSuccess: () => { setNotice('Confirmation sent again.'); onChanged(); } },
+    );
+  };
+
+  const approve = async (r: ReportRecipient) => {
+    setNotice(null);
+    await form.run(
+      async () => {
+        const res = await api.addReportRecipient({ email: r.email, ...(r.displayName ? { displayName: r.displayName } : {}) });
+        if (!res.success || !res.data) throw new Error('Could not approve the address');
+        if (res.data.pendingApproval) throw new Error('The address is still awaiting approval — an administrator must approve it');
+      },
+      { onSuccess: () => { setNotice('Approved. It receives reports from the next delivery.'); onChanged(); } },
     );
   };
 
@@ -144,7 +162,13 @@ export function ReportRecipients({ recipients, policy, canAuthor, readOnly = fal
                   {r.deliverable ? <Badge color="green">Ready</Badge>
                     : r.unsubscribed ? <Badge color="gray">Unsubscribed</Badge>
                       : !r.verified ? <Badge color="yellow">Awaiting confirmation</Badge>
-                        : <Badge color="red">Bouncing</Badge>}
+                        : r.blockedReason === 'pending_approval' ? <Badge color="yellow">Awaiting approval</Badge>
+                          : <Badge color="red">Bouncing</Badge>}
+                  {canAuthor && canApprove && r.blockedReason === 'pending_approval' && (
+                    <Button size="xs" variant="secondary" onClick={() => approve(r)} loading={form.loading} readOnly={readOnly}>
+                      Approve<span className="sr-only"> {r.email}</span>
+                    </Button>
+                  )}
                   {canAuthor && !r.verified && !r.unsubscribed && (
                     <Button size="xs" variant="secondary" onClick={() => resend(r.id)} loading={form.loading} readOnly={readOnly}>
                       Resend

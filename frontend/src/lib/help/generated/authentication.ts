@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8fe189c62d594b3b753eaf5a2f5e4ecd42f4e9f344bceea1b15b094d37a8d971
+// SOURCE-SHA256: 5da96ed2869846cf41bb4b40b5f36672ba3a01191ba0e4664fc6f5f77d2e490c
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -4229,7 +4229,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The scope is checked by the consuming route (hasScope, a single-value equality check), so a token carrying one scope can never satisfy another, and an unscoped key — even one on an account holding the org admin Role — satisfies none of them. registry:push grants the raw-image write that plugins:write grants a person, and nothing else: the namespace rules in image-registry key off organizationId and isSuperAdmin, neither of which a scoped mint can raise, so a leaked push credential reaches its own org's namespace and stops there."
+          "content": "The scope is checked by the consuming route (hasScope, a single-value equality check), so a token carrying one scope can never satisfy another, and an unscoped key — even one on an account holding the org admin Role — satisfies none of them. registry:push grants the raw-image write that plugins:write grants a person, and nothing else: the namespace rules in image-registry key off organizationId and isSuperAdmin, neither of which a scoped mint can raise, so a leaked push credential reaches its own org's namespace and stops there. The other scopes are not registry credentials at all: image-registry's /token refuses a token carrying reporting:ingest or scim (401), so a leaked ingest or SCIM key cannot pull the org's images either."
         },
         {
           "type": "text",

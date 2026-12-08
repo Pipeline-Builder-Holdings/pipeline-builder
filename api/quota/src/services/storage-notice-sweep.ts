@@ -228,6 +228,19 @@ export async function sweepStorageNotices(opts: SweepOptions): Promise<StorageSw
       const rootOrgId = orgId;
       const band = storageBand(used, limit);
 
+      // A PARTIAL reading (some namespace in the pool unmeasured) is a LOWER
+      // bound: good enough to notify the band it reached, never to CLEAR a claim
+      // above it — clearing on an under-count re-sent the same notices on the
+      // next complete pass, inside the reminder window. Readings are cached per
+      // org, so this second, strict sum costs no registry call.
+      const complete = scope.length <= 1 || (await fetchStorageBytes(scope, { requireAll: true })) !== null;
+
+      if (band === null && !complete) {
+        result.unknown += 1;
+        emitCounter(SWEEP_METRIC, { outcome: 'unknown' });
+        continue;
+      }
+
       if (band === null) {
         // Under every band: drop this account's claims so a later crossing
         // notifies at once instead of waiting out the reminder window.
@@ -245,8 +258,10 @@ export async function sweepStorageNotices(opts: SweepOptions): Promise<StorageSw
       // Claims above the CURRENT band go too: an account that fell from full
       // back to 85% should hear about 100% again if it refills, and should not
       // be re-told "80%" in the meantime (that threshold stays claimed).
-      await QuotaNotice.deleteMany({ rootOrgId, quotaType: 'storageBytes', threshold: { $gt: band } });
-      forgetClaimedNotices(rootOrgId, 'storageBytes', band);
+      if (complete) {
+        await QuotaNotice.deleteMany({ rootOrgId, quotaType: 'storageBytes', threshold: { $gt: band } });
+        forgetClaimedNotices(rootOrgId, 'storageBytes', band);
+      }
 
       await notifyThresholds({
         rootOrgId,

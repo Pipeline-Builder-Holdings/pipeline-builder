@@ -20,6 +20,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const evaluateEntityMock = jest.fn(async (..._a: unknown[]) => ({
   result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 0, exemptionsApplied: [] },
+  deferredFields: [] as string[],
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -76,5 +77,46 @@ describe('POST /validate/{target} — deferredFields is service-only', () => {
     const { status } = await validate('plugin', SERVICE, { attributes: {}, deferredFields: ['signed', 'scanned'] });
     expect(status).toHaveBeenCalledWith(200);
     expect(evaluateEntityMock).toHaveBeenCalledWith(expect.objectContaining({ deferredFields: ['signed', 'scanned'] }));
+  });
+});
+
+describe('POST /validate/{target} — facts compliance itself could not resolve fail the check, never pass it', () => {
+  // A pipeline's `stepFacts` are resolved here. When that resolution fails the
+  // rules reading them are skipped — and on the live check nobody evaluates them
+  // later (unlike a plugin's deferred image facts), so a "require a security
+  // scanner" rule silently passed every pipeline saved during the outage.
+  const unresolved = {
+    result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 1, exemptionsApplied: [] },
+    attributes: {},
+    deferredFields: ['stepFacts'],
+  };
+
+  it('answers 503 (compliance unavailable), not a 200 pass', async () => {
+    evaluateEntityMock.mockResolvedValueOnce(unresolved as never);
+    await expect(validate('pipeline', SERVICE, { attributes: { props: {} } })).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('a field the CALLER deferred is still skipped, not refused', async () => {
+    evaluateEntityMock.mockResolvedValueOnce({ ...unresolved, deferredFields: ['signed'] } as never);
+    const { status } = await validate('plugin', SERVICE, { attributes: {}, deferredFields: ['signed'] });
+    expect(status).toHaveBeenCalledWith(200);
+  });
+});
+
+describe('POST /validate/{target}/dry-run — an unresolved fact is a 503 there too', () => {
+  it('answers 503 rather than previewing a pass that skipped the rules reading it', async () => {
+    evaluateEntityMock.mockResolvedValueOnce({
+      result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 1, exemptionsApplied: [] },
+      attributes: {},
+      deferredFields: ['stepFacts'],
+    } as never);
+    const router = createValidateRoutes();
+    const layer = (router.stack as any[]).find((l) => l.route?.path === '/pipeline/dry-run' && l.route?.methods?.post);
+    const json = jest.fn();
+    const status = jest.fn().mockReturnValue({ json });
+    const handle = layer.route.stack[layer.route.stack.length - 1].handle;
+    await expect(handle({ body: { attributes: { props: {} } }, user: { sub: 'u-1', organizationId: 'org-a' } } as any, { status, json } as any))
+      .rejects.toMatchObject({ statusCode: 503 });
+    expect(status).not.toHaveBeenCalledWith(200);
   });
 });

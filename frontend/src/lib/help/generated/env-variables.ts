@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 992a888b9bf8b6c8c20c481b99c583227f92fbfe249843cb50891df5c97c9036
+// SOURCE-SHA256: 15526f206eb8fa68702917daa7ecb11f3af49736c64df91782ca75ab9b34b8ce
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1855,7 +1855,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_GC_MAX_AGE_DAYS",
               "30",
-              "Manifests older than this many days are pruned. Minimum 1."
+              "Manifests older than this many days are pruned. Minimum 1. Age is the image's build time (created); one before 2013 — the Unix-epoch or zero time ko, Nix, Bazel and SOURCE_DATE_EPOCH=0 builds stamp — means no build time was recorded, so the image is never age-pruned (counted in gc_skipped_no_timestamp_total). The quarantine sweep applies the same rule."
             ],
             [
               "REGISTRY_GC_PROTECTED_TAGS",

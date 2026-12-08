@@ -164,9 +164,11 @@ export async function composeRun(opts: ComposeRunOptions): Promise<RunResult> {
       snapshot as unknown as Record<string, unknown>,
     );
     if (version > 1) {
-      const prior = (await stakeholderReportStore.listRuns(definition.orgId, definition.id))
-        .find((r) => r.periodLabel === period.label && r.version === version - 1);
-      if (prior) await stakeholderReportStore.supersede(definition.orgId, prior.id, completed.id);
+      // EVERY earlier, not-yet-replaced version of the period, matched in SQL — not
+      // `version - 1` looked up in the capped run list: a failed regenerate in between
+      // (v2 failed, v3 composed) left the published v1 looking current, and a period
+      // more than a page of runs old was never superseded at all.
+      await stakeholderReportStore.supersedeEarlierVersions(definition.orgId, definition.id, period.start, version, completed.id);
     }
     emitCounter('report_run_composed_total', { cadence: definition.cadence });
     return { ok: true, run: completed, period, reused: false };

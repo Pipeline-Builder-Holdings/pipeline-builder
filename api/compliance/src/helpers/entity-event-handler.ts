@@ -53,6 +53,12 @@ export async function evaluateEntityEvent(event: EntityEventInput): Promise<Eval
   if (!ruleTarget) {
     return { evaluated: false, reason: 'non-compliance target' };
   }
+  // A deleted entity has nothing left to be compliant: evaluating its last
+  // attributes wrote a `block` / `warn` check row (read by the compliance trend)
+  // for an entity that no longer exists.
+  if (event.eventType === 'deleted') {
+    return { evaluated: false, reason: 'entity deleted' };
+  }
 
   try {
     // The owning org's parent, resolved from the org hierarchy rather than

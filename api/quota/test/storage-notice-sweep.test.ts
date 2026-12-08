@@ -28,7 +28,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ emitC
 // one namespace — the limit is pooled at the root and the dashboard already
 // reports the subtree against it, so a notice measured on one namespace would
 // disagree with the figure the recipient is looking at.
-const fetchStorageBytes = jest.fn<(orgIds: string[]) => Promise<number | null>>();
+const fetchStorageBytes = jest.fn<(orgIds: string[], opts?: { requireAll?: boolean }) => Promise<number | null>>();
 jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ fetchStorageBytes }));
 
 const expandOrgScope = jest.fn<(orgId: string) => Promise<string[]>>();
@@ -179,6 +179,27 @@ describe('sweepStorageNotices', () => {
     // refill's notice before it ever reaches the deleted claim.
     expect(forgetClaimedNotices).toHaveBeenCalledWith('org-1', 'storageBytes');
     expect(notifyThresholds).not.toHaveBeenCalled();
+  });
+
+  it('never clears claims on a PARTIAL reading (a team namespace unmeasured), only on a complete one', async () => {
+    // Root + team; the team's namespace is unmeasurable this pass, so the sum is
+    // an under-count. Clearing on it deleted the account's claims, and the next
+    // complete sweep re-sent the same notices inside the reminder window.
+    orgs([{ id: 'root-1', limit: 25 * GB }]);
+    expandOrgScope.mockResolvedValue(['root-1', 'team-a']);
+    fetchStorageBytes.mockImplementation(async (_ids, opts) => (opts?.requireAll ? null : 5 * GB));
+
+    const r = await sweep();
+    expect(r.cleared).toBe(0);
+    expect(deleteMany).not.toHaveBeenCalled();
+    expect(forgetClaimedNotices).not.toHaveBeenCalled();
+
+    // Part-way too: a partial 85% reading must not drop the 100% claim.
+    fetchStorageBytes.mockImplementation(async (_ids, opts) => (opts?.requireAll ? null : 21 * GB));
+    await sweep();
+    expect(deleteMany).not.toHaveBeenCalled();
+    // A partial reading is still a LOWER bound, so the band it reached is notified.
+    expect(notifyThresholds).toHaveBeenCalledWith(expect.objectContaining({ rootOrgId: 'root-1', used: 21 * GB }));
   });
 
   it('drops only the claims ABOVE the current band when usage falls part-way', async () => {

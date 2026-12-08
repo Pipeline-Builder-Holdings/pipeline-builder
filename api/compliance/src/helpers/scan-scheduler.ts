@@ -31,7 +31,7 @@ const UNPARSEABLE_CRON_FALLBACK_MS = 60 * 60 * 1000;
 async function sweep(): Promise<void> {
   await runWithTenantContext({ isSuperAdmin: true }, async () => {
     // Fail orphaned `running` scans first (crashed executor) so they don't sit
-    // in-progress forever or block rule-change re-scan coalescing. Best-effort:
+    // in-progress forever or block manual/scheduled scan coalescing. Best-effort:
     // a failure here must not stop pending scans / due schedules from running.
     await recoverStaleScans().catch((err) => logger.error('Stale scan recovery failed', { error: errorMessage(err) }));
     await processPendingScans();

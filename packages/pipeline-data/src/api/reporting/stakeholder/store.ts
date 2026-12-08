@@ -29,7 +29,7 @@
 
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import { NotFoundError, ConflictError, ErrorCode, type WeekStart } from '@pipeline-builder/api-core';
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import { schema } from '../../../database/drizzle-schema.js';
 import type {
   ReportCadence,
@@ -366,11 +366,35 @@ export class StakeholderReportStore {
     return (top?.version ?? 0) + 1;
   }
 
-  /** Point an older run at the version that replaced it. */
-  async supersede(orgId: string, oldRunId: string, newRunId: string): Promise<void> {
-    await withTenantTx((tx) => tx.update(schema.reportRun)
+  /**
+   * Point every EARLIER version of a period that nothing has replaced yet at the
+   * version that now replaces it.
+   *
+   * Every earlier version, not just `version - 1`: when a regenerate fails (v2 is a
+   * `failed` row) and the next one succeeds (v3), the published v1 is the run v3
+   * actually replaces — superseding only v2 left v1 looking current, still
+   * redeliverable and listed as the live report. Matched in SQL on
+   * (definition, period, version) rather than looked up in a capped run list, so an
+   * older period is superseded however many runs sit above it.
+   */
+  async supersedeEarlierVersions(
+    orgId: string,
+    definitionId: string,
+    periodStart: Date,
+    version: number,
+    newRunId: string,
+  ): Promise<number> {
+    const rows = await withTenantTx((tx) => tx.update(schema.reportRun)
       .set({ supersededBy: newRunId, updatedAt: new Date() })
-      .where(and(eq(schema.reportRun.id, oldRunId), eq(schema.reportRun.orgId, orgId))));
+      .where(and(
+        eq(schema.reportRun.orgId, orgId),
+        eq(schema.reportRun.definitionId, definitionId),
+        eq(schema.reportRun.periodStart, periodStart),
+        lt(schema.reportRun.version, version),
+        isNull(schema.reportRun.supersededBy),
+      ))
+      .returning({ id: schema.reportRun.id }));
+    return (rows as unknown[]).length;
   }
 
   async listRuns(orgId: string, definitionId: string, limit = 50): Promise<ReportRun[]> {
@@ -956,6 +980,11 @@ export class StakeholderReportStore {
     if (recipient.deletedAt) return { deliverable: false, reason: 'removed' };
     if (recipient.unsubscribedAt) return { deliverable: false, reason: 'unsubscribed' };
     if (!recipient.verifiedAt) return { deliverable: false, reason: 'pending_verification' };
+    // `approved_by` is NULL only for an external address the org's policy says an admin
+    // must approve (members and no-approval-needed addresses are stamped with the adder
+    // at insert). The recipient confirming their own address is not that approval, so
+    // a verified-but-unapproved address stays undeliverable until an admin (re-)adds it.
+    if (!recipient.approvedBy) return { deliverable: false, reason: 'pending_approval' };
     if (recipient.bounceCount >= MAX_REPORT_BOUNCES) return { deliverable: false, reason: 'bouncing' };
     return { deliverable: true };
   }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { SYSTEM_ACTOR_ID, ConflictError, createLogger, logFields } from '@pipeline-builder/api-core';
-import { CrudService, buildCompliancePolicyConditions, schema, withTenantTx, type CompliancePolicyFilter } from '@pipeline-builder/pipeline-data';
+import { CrudService, buildCompliancePolicyConditions, schema, withTenantTx, type CompliancePolicyFilter, type UpdateOptions } from '@pipeline-builder/pipeline-data';
 import { SQL, and, eq, inArray, isNull } from 'drizzle-orm';
 import type { AnyColumn } from 'drizzle-orm/column';
 import type { PgTable } from 'drizzle-orm/pg-core';
@@ -49,6 +49,27 @@ export class CompliancePolicyService extends CrudService<
 
   protected get conflictTarget(): AnyColumn[] {
     return [schema.compliancePolicy.orgId, schema.compliancePolicy.name, schema.compliancePolicy.version];
+  }
+
+  /**
+   * Update a policy. Flipping `isActive` switches its rules in or out of
+   * enforcement (see `findActiveByOrgAndTarget`), so the cached rule sets are
+   * dropped and a rule-change rescan queued, exactly as for a rule edit.
+   */
+  async update(
+    id: string,
+    data: Partial<CompliancePolicyUpdate>,
+    orgId: string,
+    userId: string,
+    options: UpdateOptions = {},
+  ): Promise<CompliancePolicy | null> {
+    const before = data.isActive === undefined ? null : await this.findById(id, orgId);
+    const updated = await super.update(id, data, orgId, userId, options);
+    if (updated && before && before.isActive !== updated.isActive) {
+      await complianceRuleService.onPolicyActivationChanged(updated.id, updated.orgId, userId).catch((err) =>
+        logger.warn('Failed to apply policy activation change', { policyId: updated.id, orgId: updated.orgId, ...logFields.failure(err) }));
+    }
+    return updated;
   }
 
   /**

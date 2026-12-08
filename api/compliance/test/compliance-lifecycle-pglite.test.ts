@@ -31,6 +31,8 @@ const { expireLapsedExemptions, warnExpiringExemptions } = await import('../src/
 const { checkDueSchedules } = await import('../src/helpers/scan-scheduler.js');
 const { complianceScanService } = await import('../src/services/compliance-scan-service.js');
 const { executeScan } = await import('../src/helpers/scan-executor.js');
+const { queueScanInTx } = await import('../src/services/scan-queue.js');
+const { withTenantTx } = await import('@pipeline-builder/pipeline-data');
 
 let tdb: TenantTestDb;
 type PGlite = TenantTestDb['pglite'];
@@ -176,6 +178,24 @@ describe('manual scan coalescing', () => {
     expect(dry.created).toBe(true);
     const { rows } = await owner((q) => q.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM compliance_scans WHERE org_id = $1', [ORG]));
     expect(rows[0]?.n).toBe(2);
+  });
+});
+
+describe('rule-change scan coalescing', () => {
+  const queueRuleChange = () => asOrg(() => withTenantTx((tx) => queueScanInTx(tx, { orgId: ORG, target: 'pipeline', triggeredBy: 'rule-change', userId: REVIEWER })));
+
+  it('queues a fresh scan behind a RUNNING one: the running scan loaded its rules before the change', async () => {
+    await owner((q) => q.query("INSERT INTO compliance_scans (org_id, target, status, triggered_by, user_id, started_at) VALUES ($1, 'pipeline', 'running', 'manual', 'u', now())", [ORG]));
+    const queued = await queueRuleChange();
+    expect(queued.created).toBe(true);
+    const { rows } = await owner((q) => q.query<{ status: string; triggered_by: string }>('SELECT status, triggered_by FROM compliance_scans ORDER BY created_at'));
+    expect(rows).toEqual([{ status: 'running', triggered_by: 'manual' }, { status: 'pending', triggered_by: 'rule-change' }]);
+  });
+
+  it('still folds into a PENDING scan, which will read the changed rules when it runs', async () => {
+    const first = await asOrg(() => complianceScanService.create(ORG, REVIEWER, 'pipeline', false));
+    const queued = await queueRuleChange();
+    expect(queued).toEqual({ scan: expect.objectContaining({ id: first.scan.id }), created: false });
   });
 });
 

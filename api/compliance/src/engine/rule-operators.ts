@@ -207,6 +207,33 @@ function numeric(test: (a: number, b: number) => boolean): (fv: unknown, rv: unk
 }
 
 /**
+ * Equality as the rules mean it. Values compare by their string form (a rule
+ * authored as `"42"` matches a numeric 42), except that a BOOLEAN on either side
+ * matches a `"true"` / `"false"` string case-insensitively: plugin metadata
+ * stores booleans as strings, and pipeline-core's `isTrue` reads `"TRUE"` as
+ * enabled, so a byte-for-byte compare let `privileged: "TRUE"` through a
+ * `neq true` rule.
+ */
+function looseEquals(fv: unknown, rv: unknown): boolean {
+  if (fv === rv) return true;
+  if (typeof rv === 'boolean' && typeof fv === 'string') return fv.trim().toLowerCase() === String(rv);
+  if (typeof fv === 'boolean' && typeof rv === 'string') return rv.trim().toLowerCase() === String(fv);
+  return String(fv) === String(rv);
+}
+
+/**
+ * Whether a value carries content: not null/undefined, `''`, whitespace only,
+ * `0`, `false`, an empty array or an empty object.
+ */
+function hasContent(fv: unknown): boolean {
+  if (fv === null || fv === undefined || fv === 0 || fv === false) return false;
+  if (typeof fv === 'string') return fv.trim() !== '';
+  if (Array.isArray(fv)) return fv.length > 0;
+  if (typeof fv === 'object') return Object.keys(fv).length > 0;
+  return true;
+}
+
+/**
  * Operator lookup table — each entry returns true if condition is SATISFIED.
  * Keyed by api-core's `RuleOperator`, so an operator added to `RULE_OPERATORS`
  * (and so accepted by the rule schemas) without an implementation here is a
@@ -214,8 +241,8 @@ function numeric(test: (a: number, b: number) => boolean): (fv: unknown, rv: unk
  */
 const OPERATORS: Readonly<Record<RuleOperator, (fv: unknown, rv: unknown) => boolean>> = {
   // Equality
-  eq: (fv, rv) => fv === rv || String(fv) === String(rv),
-  neq: (fv, rv) => fv !== rv && String(fv) !== String(rv),
+  eq: looseEquals,
+  neq: (fv, rv) => !looseEquals(fv, rv),
   // String / array containment
   contains: evalContains,
   notContains: (fv, rv) => !evalContains(fv, rv),
@@ -232,10 +259,11 @@ const OPERATORS: Readonly<Record<RuleOperator, (fv: unknown, rv: unknown) => boo
   // Existence
   exists: (fv) => fv !== null && fv !== undefined,
   notExists: (fv) => fv === null || fv === undefined,
-  // Truthy presence — stricter than `exists`: empty string, 0, and false are
-  // treated as not present. Useful for required-but-non-empty checks where
-  // `exists` would still pass on `field: ''`.
-  notEmpty: (fv) => fv !== null && fv !== undefined && fv !== '' && fv !== 0 && fv !== false,
+  // Content presence — stricter than `exists`: an empty or whitespace-only
+  // string, 0, false, and an empty array or object are treated as not present.
+  // Backs the required-but-non-empty checks (`description`, `ownerId`) where
+  // `exists` would still pass on `field: ''` — and a lone space passed this too.
+  notEmpty: hasContent,
   // Count/length aliases (used with computed $count/$length fields)
   countGt: numeric((a, b) => a > b),
   countLt: numeric((a, b) => a < b),

@@ -234,10 +234,41 @@ export async function deliverPublishedRun(
   const recipients = (await stakeholderReportStore.getRecipients(definition.orgId, definition.recipients))
     .filter((r) => !already.recipientIds.has(r.id));
   const deliverable: ReportRecipient[] = [];
+  const policy = recipients.length > 0 ? await stakeholderReportStore.getReportPolicy(definition.orgId) : null;
+  let outOfPolicy = 0;
+  let unconfirmed = 0;
   for (const r of recipients) {
     const check = stakeholderReportStore.deliverability(r);
-    if (check.deliverable) deliverable.push(r);
-    else outcome.email.skipped += 1;
+    if (!check.deliverable) { outcome.email.skipped += 1; continue; }
+    // The org's recipient policy is re-applied AT SEND TIME, not only when the address
+    // was added: an admin who narrows the allowed domains, or a member who leaves the
+    // org (members are admitted without a domain check), must stop receiving the org's
+    // numbers from the next send — the same rule turning external sharing off applies
+    // to links already handed out.
+    const admitted = policy ? await stillAdmitted(definition.orgId, r, policy) : true;
+    if (admitted === true) {
+      deliverable.push(r);
+    } else if (admitted === false) {
+      outcome.email.skipped += 1;
+      outOfPolicy += 1;
+    } else {
+      unconfirmed += 1;
+    }
+  }
+  if (outOfPolicy > 0) {
+    outcome.notes.push(
+      `${outOfPolicy} recipient(s) were not emailed: the address is no longer allowed by this organization's `
+      + 'recipient policy (its domain is not on the allowed list and it is not a member).',
+    );
+  }
+  if (unconfirmed > 0) {
+    // FAILED, not skipped: the address may well be a member, and a redelivery (which
+    // re-asks) reaches it once platform answers. Sending without the answer would let
+    // an outage widen the audience; skipping silently would lose the report.
+    outcome.email.failed += unconfirmed;
+    outcome.notes.push(
+      `${unconfirmed} recipient(s) were not emailed: their membership could not be confirmed. Redeliver to try again.`,
+    );
   }
   if (!outcome.emailAvailable) {
     if (deliverable.length > 0) {
@@ -300,6 +331,22 @@ export async function deliverPublishedRun(
  * the run says so (`inApp` stays 0, so the delivery reads as incomplete and a
  * redelivery tries again). `inApp` stays 0/1 on the wire: 1 once any notice landed.
  */
+/**
+ * Is this (otherwise deliverable) address still admissible under the org's CURRENT
+ * policy? `true` when an allowed domain covers it, or platform says it belongs to a
+ * member; `false` when neither; `null` when the domain does not cover it and platform
+ * could not say — the caller fails that send rather than guess in either direction.
+ */
+async function stillAdmitted(
+  orgId: string,
+  recipient: ReportRecipient,
+  policy: Awaited<ReturnType<typeof stakeholderReportStore.getReportPolicy>>,
+): Promise<boolean | null> {
+  if (stakeholderReportStore.admitRecipient(recipient.email, policy, new Set()).admitted) return true;
+  const check = await reportIdentity().recipientCheck(orgId, recipient.email);
+  return check ? check.member : null;
+}
+
 async function sendInAppNotices(
   definition: ReportDefinition,
   run: ReportRun,

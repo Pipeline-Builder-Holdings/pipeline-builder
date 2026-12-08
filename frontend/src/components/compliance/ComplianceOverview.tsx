@@ -145,9 +145,12 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
     ]);
     return { pass, warn, block };
   }, []);
+  // The ENFORCED set (own active rules, active subscriptions, inherited rules,
+  // minus any whose policy is deactivated), not the rule list, which also holds
+  // rules a deactivated policy has switched off.
   const rulesQ = useFetch(async (signal) => {
-    const res = await api.getComplianceRules({ limit: 1 }, { signal });
-    const total = res.success ? res.data?.pagination?.total : undefined;
+    const res = await api.getEnforcedRules(undefined, { signal });
+    const total = res.success ? res.data?.total : undefined;
     if (typeof total !== 'number') throw new Error(res.message || 'Could not count the rules');
     return total;
   }, [], { tags: [queryTags.complianceRules] });

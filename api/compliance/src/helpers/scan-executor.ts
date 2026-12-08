@@ -58,9 +58,9 @@ const STALE_SCAN_TIMEOUT_MS = config.scan.staleTimeoutMs;
  *
  * The executor only leaves `running` through its own terminal UPDATEs, so a
  * process crash mid-scan would strand the row in `running` forever — shown as
- * in-progress in the UI and (because rule-change scans coalesce on an existing
- * pending/running scan for the org+target) silently suppressing every later
- * rule-change re-scan for that org. Called at the start
+ * in-progress in the UI and (because manual and scheduled scans coalesce on an
+ * existing pending/running scan for the org+target) silently suppressing every
+ * later manual and scheduled scan for that org. Called at the start
  * of each scheduler sweep. The UPDATE is conditional on `status='running'`, so it
  * can't clobber a scan that finished or was cancelled concurrently; a live scan
  * that genuinely outruns the timeout sees its next progress write match zero

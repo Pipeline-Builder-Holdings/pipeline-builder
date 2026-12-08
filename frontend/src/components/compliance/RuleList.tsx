@@ -169,8 +169,9 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
       id: 'status',
       header: 'Status',
       render: (rule) => (
-        <StatusPill className={rule.isActive ? 'bg-success-bg text-success' : 'bg-surface-muted text-fg-muted'}>
-          {rule.isActive ? 'Active' : 'Inactive'}
+        // A deactivated policy switches its rules off whatever their own toggle says.
+        <StatusPill className={rule.isActive && !rule.policyInactive ? 'bg-success-bg text-success' : 'bg-surface-muted text-fg-muted'}>
+          {rule.policyInactive ? 'Inactive (policy off)' : rule.isActive ? 'Active' : 'Inactive'}
         </StatusPill>
       ),
     },

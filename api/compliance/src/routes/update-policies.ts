@@ -9,9 +9,10 @@ import { auditedChanges } from '../helpers/audit-changes.js';
 import { uuidParam } from '../helpers/uuid-param.js';
 import { compliancePolicyService } from '../services/policy-service.js';
 
-const CompliancePolicyUpdateSchema = z.object({
+export const CompliancePolicyUpdateSchema = z.object({
   name: z.string().min(1).max(255).optional(),
-  description: z.string().optional(),
+  // Same bound as create: the update path took any length.
+  description: z.string().max(2000).optional(),
   version: z.string().max(50).optional(),
   isActive: z.boolean().optional(),
   /** Optimistic concurrency: the `updatedAt` the editor loaded (absent → last write wins; stale → 412). */

@@ -72,7 +72,7 @@ function readConfig(): SchedulerOptions {
  * every namespace failed, so the scheduler records no success and
  * SchedulerJobStale fires — a registry that is down must not look swept.
  */
-async function sweepOnce(maxAgeDays: number): Promise<void> {
+async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void> {
   const startMs = Date.now();
   let repos: string[];
   try {
@@ -107,9 +107,18 @@ async function sweepOnce(maxAgeDays: number): Promise<void> {
   let totalCandidates = 0;
   let totalDeleted = 0;
   let failedNamespaces = 0;
+  let swept = 0;
   for (const prefix of orgPrefixes) {
+    // The leader lock was lost (another pod may be sweeping now) or the pod is
+    // shutting down: start no further namespace. runRegistryGc itself stops
+    // between repositories. The scheduler stamps no success for an aborted cycle.
+    if (signal?.aborted) {
+      logger.info('GC sweep aborted (leader lock lost or shutting down)', { swept, remaining: orgPrefixes.size - swept });
+      return;
+    }
+    swept++;
     try {
-      const result = await runRegistryGc({ prefix, maxAgeDays });
+      const result = await runRegistryGc({ prefix, maxAgeDays, signal });
       totalCandidates += result.candidates;
       totalDeleted += result.deleted;
       // A namespace none of whose repositories could be walked failed as a whole.
@@ -178,7 +187,7 @@ export function startGcScheduler(): void {
     name: 'gc-scheduler',
     intervalMs: cfg.intervalMs,
     startupDelayMs: cfg.startupDelayMs,
-    run: () => sweepOnce(cfg.maxAgeDays),
+    run: ({ signal }) => sweepOnce(cfg.maxAgeDays, signal),
     ...(lockClient ? { lock: { redis: () => lockClient, key: LOCK_KEY, ttlMs: cfg.lockTtlMs } } : {}),
   });
   scheduler.start();
@@ -213,8 +222,8 @@ export function startQuarantineGcScheduler(): void {
     startupDelayMs: tunables.quarantineGc.startupDelayMs,
     // Not caught here: a throw is what keeps the scheduler from stamping a
     // success, so SchedulerJobStale can see a sweep that keeps failing.
-    run: async () => {
-      await runQuarantineGc();
+    run: async ({ signal }) => {
+      await runQuarantineGc({ signal });
     },
     ...(lockClient ? { lock: { redis: () => lockClient, key: QUARANTINE_LOCK_KEY, ttlMs: tunables.quarantineGc.lockTtlMs } } : {}),
   });

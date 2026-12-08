@@ -38,9 +38,14 @@ const mockClaimDelivery = jest.fn<AnyFn>();
 
 const mockWarn = jest.fn<AnyFn>();
 const mockReaders = jest.fn<AnyFn>();
+const mockRecipientCheck = jest.fn<AnyFn>();
+const mockPolicy = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('../src/services/report-identity.js', () => ({
-  reportIdentity: () => ({ readers: (...a: unknown[]) => mockReaders(...a) }),
+  reportIdentity: () => ({
+    readers: (...a: unknown[]) => mockReaders(...a),
+    recipientCheck: (...a: unknown[]) => mockRecipientCheck(...a),
+  }),
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -64,6 +69,14 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
     deliverability: (...a: unknown[]) => mockDeliverability(...a),
     recordDelivery: (...a: unknown[]) => mockRecordDelivery(...a),
     claimDelivery: (...a: unknown[]) => mockClaimDelivery(...a),
+    getReportPolicy: (...a: unknown[]) => mockPolicy(...a),
+    // The store's own domain rule, reduced to what these cases exercise.
+    admitRecipient: (email: string, policy: { recipientDomains: string[] | null }) => {
+      const domain = email.slice(email.lastIndexOf('@') + 1);
+      return (policy.recipientDomains ?? []).includes(domain)
+        ? { admitted: true, member: false, needsApproval: false }
+        : { admitted: false, reason: 'not an allowed domain' };
+    },
   },
 }));
 
@@ -117,6 +130,8 @@ beforeEach(() => {
   mockWebhookDeliver.mockResolvedValue({ ok: true, code: 200 });
   mockRecordDelivery.mockResolvedValue(undefined);
   mockClaimDelivery.mockResolvedValue(true);
+  mockPolicy.mockResolvedValue({ externalSharing: false, recipientDomains: ['acme.test'], requireApproval: false });
+  mockRecipientCheck.mockResolvedValue({ member: false });
 });
 
 describe('emailAvailable', () => {
@@ -271,6 +286,41 @@ describe('deliverPublishedRun', () => {
     // An unsubscribe is honoured across every definition, so it has to be honoured here
     // rather than only in the UI that set it.
     expect(body.reportRecipients).toHaveLength(1);
+  });
+
+  describe('the org\'s CURRENT recipient policy', () => {
+    it('stops emailing an address the allowed domains no longer cover, when it is not a member', async () => {
+      // The admin narrowed the list after the address was added (or the member left).
+      mockPolicy.mockResolvedValue({ externalSharing: false, recipientDomains: ['partner.test'], requireApproval: false });
+      mockRecipientCheck.mockResolvedValue({ member: false });
+      const outcome = await delivery.deliverPublishedRun(definition(), run());
+      expect(mockPost).not.toHaveBeenCalled();
+      expect(outcome.email.skipped).toBe(1);
+      expect(outcome.delivered.recipientIds).toEqual([]);
+      expect(outcome.notes.join(' ')).toContain('recipient policy');
+    });
+
+    it('keeps emailing a MEMBER whose domain is not on the external list', async () => {
+      mockPolicy.mockResolvedValue({ externalSharing: false, recipientDomains: null, requireApproval: true });
+      mockRecipientCheck.mockResolvedValue({ member: true });
+      const outcome = await delivery.deliverPublishedRun(definition(), run());
+      expect(mockRecipientCheck).toHaveBeenCalledWith('acme', 'manager@acme.test');
+      expect(outcome.delivered.recipientIds).toEqual(['rec-1']);
+    });
+
+    it('does not ask platform about an address the allowed domains already cover', async () => {
+      await delivery.deliverPublishedRun(definition(), run());
+      expect(mockRecipientCheck).not.toHaveBeenCalled();
+    });
+
+    it('an UNCONFIRMABLE membership is a failed send (redeliverable), never a silent send or skip', async () => {
+      mockPolicy.mockResolvedValue({ externalSharing: false, recipientDomains: null, requireApproval: true });
+      mockRecipientCheck.mockResolvedValue(null);
+      const outcome = await delivery.deliverPublishedRun(definition(), run());
+      expect(mockPost).not.toHaveBeenCalled();
+      expect(outcome.email.failed).toBe(1);
+      expect(outcome.state).toBe('failed');
+    });
   });
 
   it('records a bounce for each address the transport refused', async () => {

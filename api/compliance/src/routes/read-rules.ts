@@ -35,6 +35,18 @@ const RuleListQuerySchema = z.object({
   tag: z.string().max(255).optional(),
 });
 
+/**
+ * Stamp `policyInactive: true` on rules grouped under a deactivated policy.
+ * Such a rule keeps its own `isActive` but is not enforced (see
+ * `findActiveByOrgAndTarget`), so a list showing it as "Active" would claim
+ * enforcement that is not happening.
+ */
+async function withPolicyState<T extends { policyId?: string | null }>(rules: T[]): Promise<Array<T & { policyInactive?: true }>> {
+  const inactive = await complianceRuleService.inactivePolicyIds(rules.map((r) => r.policyId));
+  if (inactive.size === 0) return rules;
+  return rules.map((r) => (r.policyId && inactive.has(r.policyId) ? { ...r, policyInactive: true as const } : r));
+}
+
 export function createReadRuleRoutes(): Router {
   const router = Router();
 
@@ -57,7 +69,7 @@ export function createReadRuleRoutes(): Router {
     const result = await complianceRuleService.findPaginated(
       filter, orgId, { limit, offset, sortBy: sortBy || 'priority', sortOrder: sortOrder || 'desc', includeTotal: true }, parentOrgId,
     );
-    const rules = await withInheritedSource(result.data, parentOrgId);
+    const rules = await withPolicyState(await withInheritedSource(result.data, parentOrgId));
 
     ctx.log('COMPLETED', 'Listed compliance rules', { count: rules.length });
     return sendPaginatedNested(res, 'rules', rules, {
@@ -87,7 +99,7 @@ export function createReadRuleRoutes(): Router {
     const found = await complianceRuleService.findById(id, orgId, parentOrgId);
     if (!found) return sendEntityNotFound(res, 'Rule');
 
-    const [rule] = await withInheritedSource([found], parentOrgId);
+    const [rule] = await withPolicyState(await withInheritedSource([found], parentOrgId));
     return sendSuccess(res, 200, { rule });
   }));
 

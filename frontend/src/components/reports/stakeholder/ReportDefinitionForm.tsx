@@ -63,6 +63,7 @@ function timezoneOptions(): string[] {
 /** Why an address would be skipped, in words a lead can act on. */
 export function blockedLabel(reason?: string): string {
   if (reason === 'pending_verification') return 'not confirmed yet';
+  if (reason === 'pending_approval') return 'awaiting admin approval';
   if (reason === 'unsubscribed') return 'unsubscribed';
   if (reason === 'bouncing') return 'bouncing';
   if (reason === 'removed') return 'removed';
