@@ -121,7 +121,9 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
           </button>
           <span className="text-2xs text-fg-muted">
             {!allowed ? blockedReason
-              : ready ? meta.reviewHint : 'Draft incomplete'}
+              : ready ? meta.reviewHint
+                : proposal.validation?.valid === false ? 'Creating it as drafted would be refused (see above).'
+                  : 'Draft incomplete'}
           </span>
         </div>
       )}

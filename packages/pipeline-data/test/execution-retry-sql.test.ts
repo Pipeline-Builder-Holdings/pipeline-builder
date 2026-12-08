@@ -297,3 +297,40 @@ describe('DORA: a deploy stage that passed on retry', () => {
     expect(rows.map((r) => r.succeeded)).toEqual([true]);
   });
 });
+
+/**
+ * A run stopped while Build ran (QA 2026-12-07, execution b2c6ce27 on
+ * system-spring_boot_java-pipeline). AWS sends STOPPING, then STOPPED; the Build
+ * action that was running still reports SUCCEEDED in between. The list used to
+ * read only FAILED / SUCCEEDED / CANCELED as an outcome, so the run showed as
+ * in-progress for good and the Runs tab kept offering Cancel.
+ */
+const stoppedDuringBuild: Ev[] = [
+  { type: 'PIPELINE', status: 'STARTED', start: RUN_START },
+  { type: 'STAGE', status: 'SUCCEEDED', stage: 'Source', start: t('19:53:41'), end: t('19:53:50'), durationMs: 9_000 },
+  { type: 'PIPELINE', status: 'STOPPING', start: RUN_START },
+  { type: 'STAGE', status: 'STOPPING', stage: 'Build', start: t('19:53:51') },
+  { type: 'ACTION', status: 'SUCCEEDED', stage: 'Build', action: SYNTH, start: t('19:53:52'), end: t('19:54:30'), durationMs: 38_000 },
+  { type: 'STAGE', status: 'STOPPED', stage: 'Build', start: t('19:53:51'), end: t('19:54:40'), durationMs: 49_000 },
+  { type: 'PIPELINE', status: 'STOPPED', start: RUN_START, end: t('19:54:40'), durationMs: 60_000 },
+];
+
+describe('a run stopped while it ran (QA 2026-12-07)', () => {
+  it('lists it as stopped, not in-progress', async () => {
+    await seed('exec-stopped', stoppedDuringBuild);
+    expect(await list()).toEqual([expect.objectContaining({ execution_id: 'exec-stopped', status: 'stopped', failing_stage: null })]);
+  });
+
+  it('is still in-progress while only STOPPING has arrived', async () => {
+    await seed('exec-stopping', stoppedDuringBuild.filter((e) => e.status !== 'STOPPED'));
+    expect((await list())[0]).toMatchObject({ status: 'in-progress' });
+  });
+
+  it('lists a run a newer one replaced as superseded', async () => {
+    await seed('exec-superseded', [
+      { type: 'PIPELINE', status: 'STARTED', start: RUN_START },
+      { type: 'PIPELINE', status: 'SUPERSEDED', start: RUN_START, end: t('19:54:00'), durationMs: 20_000 },
+    ]);
+    expect((await list())[0]).toMatchObject({ status: 'superseded' });
+  });
+});

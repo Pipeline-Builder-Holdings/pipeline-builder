@@ -485,6 +485,49 @@ describe('a renamed or moved repository (a redirect)', () => {
     expect(await analyzeGitHubRepo(github).catch((e: unknown) => e)).toBeInstanceOf(RepositoryMovedError);
   });
 
+  /**
+   * QA 2026-12-07: the old URL of the rails sample (m9rc1n/hello-world-rails) gave
+   * REPOSITORY_MOVED with no hint of where it went. GitHub's redirect names only the
+   * repository's numeric id; one read of /repositories/<id> gives its current name.
+   */
+  it('names the current URL, read from the numeric id GitHub\'s redirect points to (never following it)', async () => {
+    const { RepositoryMovedError } = await import('../src/services/git-analysis/analysis-core.js');
+    const urls: string[] = [];
+    mockSafeFetch.mockImplementation(async (url: string) => {
+      urls.push(url);
+      if (url === 'https://api.github.com/repositories/1257784624') return safeRes(JSON.stringify({ full_name: 'm9sh/hello-world-rails' }));
+      return safeRes('', { ok: false, status: 301, statusText: 'Moved Permanently', redirected: true, headers: { Location: 'https://api.github.com/repositories/1257784624' } });
+    });
+    const err = await analyzeGitHubRepo({ host: 'github.com', owner: 'm9rc1n', repo: 'hello-world-rails', provider: 'github' } as any).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RepositoryMovedError);
+    expect((err as InstanceType<typeof RepositoryMovedError>).currentUrl).toBe('https://github.com/m9sh/hello-world-rails');
+    expect((err as Error).message).toBe('This repository was renamed or moved — its current URL is https://github.com/m9sh/hello-world-rails. Use it and Generate again.');
+    // Only the vetted API host, and only a URL this service built from the id.
+    expect(urls.every((u) => u.startsWith('https://api.github.com/'))).toBe(true);
+  });
+
+  it('falls back to "use its current URL" when the redirect is not GitHub\'s numeric-id form', async () => {
+    const { RepositoryMovedError } = await import('../src/services/git-analysis/analysis-core.js');
+    const urls: string[] = [];
+    mockSafeFetch.mockImplementation(async (url: string) => {
+      urls.push(url);
+      return safeRes('', { ok: false, status: 301, statusText: 'Moved Permanently', redirected: true, headers: { location: 'https://evil.example/repositories/1' } });
+    });
+    const err = await analyzeGitHubRepo(github).catch((e: unknown) => e) as InstanceType<typeof RepositoryMovedError>;
+    expect(err).toBeInstanceOf(RepositoryMovedError);
+    expect(err.currentUrl).toBeUndefined();
+    expect(err.message).toBe('This repository was renamed or moved — use its current URL and Generate again.');
+    expect(urls.some((u) => u.includes('evil.example'))).toBe(false);
+  });
+
+  it('refuses a current name that is not a plain owner/name', async () => {
+    mockSafeFetch.mockImplementation(async (url: string) => (url.endsWith('/repositories/42')
+      ? safeRes(JSON.stringify({ full_name: 'acme/web) [click](https://evil.example' }))
+      : safeRes('', { ok: false, status: 301, statusText: 'Moved Permanently', redirected: true, headers: { location: 'https://api.github.com/repositories/42' } })));
+    const err = await analyzeGitHubRepo(github).catch((e: unknown) => e) as { currentUrl?: string };
+    expect(err.currentUrl).toBeUndefined();
+  });
+
   it('a 3xx on a listing or file read is treated as missing: the analysis still answers', async () => {
     const reader = {
       authenticated: true,

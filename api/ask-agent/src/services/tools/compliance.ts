@@ -25,7 +25,7 @@ import { pickRuleAttributes, RULE_TARGETS, type RuleTarget } from '@pipeline-bui
 import { deployedPipelineNames, replaceNonAlphanumeric } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
-import type { ComplianceFinding, ComplianceNote } from '../proposals.js';
+import type { ComplianceFinding, ComplianceNote, PipelineDraftValidation } from '../proposals.js';
 import type { AgentToolDeps } from '../tool-deps.js';
 import { asArray, asRecord, unwrap } from '../tool-helpers.js';
 
@@ -94,6 +94,56 @@ export async function checkDraft(
       warnings: [],
       unavailable: err instanceof Error ? err.message : 'compliance dry-run unavailable',
     };
+  }
+}
+
+/** What the pipeline service's Check answers (`POST /pipelines/validate`). */
+interface CheckReport {
+  valid?: boolean;
+  problems?: unknown[];
+}
+
+/**
+ * Run the platform's create Check on a pipeline draft — the same checks the
+ * create route runs (`POST /pipelines/validate`, which writes nothing) — so the
+ * proposal says whether creating it will be refused, and why.
+ *
+ * WHY. A pipeline draft used to carry only the compliance dry-run. For an org
+ * with no rules that reads as a clean pass, so Ask called a draft "compliant and
+ * ready" that the create route then refused (QA 2026-12-07: a draft from a Git
+ * URL has no source connection — PIPELINE_SOURCE_INVALID). Apply commits straight
+ * to create, so the refusal surfaced only after the click.
+ *
+ * Never throws: an unreachable Check is `checked: false`, and the card says so.
+ */
+export async function checkPipelineDraft(
+  deps: Pick<AgentToolDeps, 'pipeline'>,
+  props: unknown,
+  description?: string,
+): Promise<PipelineDraftValidation> {
+  const p = asRecord(props);
+  const project = typeof p.project === 'string' ? p.project : '';
+  try {
+    const res = await deps.pipeline.post('/pipelines/validate', {
+      project,
+      props,
+      // The visibility Apply creates it with (proposal-commit's commitCreate).
+      visibility: 'private',
+      ...(description ? { description } : {}),
+    });
+    const data = unwrap<CheckReport>(res) ?? {};
+    const errors = asArray(data.problems).slice(0, MAX_FINDINGS).map((raw) => {
+      const pr = asRecord(raw);
+      const details = asRecord(pr.details);
+      return {
+        ...(typeof details.field === 'string' ? { field: details.field } : {}),
+        ...(typeof details.code === 'string' ? { code: details.code } : {}),
+        message: typeof pr.message === 'string' ? pr.message : 'Refused by the create check',
+      };
+    });
+    return { checked: true, valid: data.valid !== false && errors.length === 0, errors };
+  } catch (err) {
+    return { checked: false, errors: [], unavailable: err instanceof Error ? err.message : 'the create check is unavailable' };
   }
 }
 

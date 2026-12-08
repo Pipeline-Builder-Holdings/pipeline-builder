@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 6d46851afcc903aa0597e5a9519df6be7833317bf42807ef65906d854ba1e126
+// SOURCE-SHA256: 4bb0f8663e450146005b9d8b56223f116a48d951626a90c4bf43d8a33c4163ad
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2182,7 +2182,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "note",
-          "content": "The pipeline ARN and AWS account number never leave AWS — the Lambda attributes events via the pipeline's pb.pipeline-id tag (= the opaque pipelineId), so nothing sensitive is stored and there is no masking key to manage. The Lambda's execution role needs codepipeline:ListTagsForResource."
+          "content": "The pipeline ARN and AWS account number never leave AWS — the Lambda attributes events via the pipeline's pb.pipeline-id tag (= the opaque pipelineId), so nothing sensitive is stored and there is no masking key to manage. The Lambda's execution role needs codepipeline:ListTagsForResource, and codepipeline:GetPipelineExecution for DORA lead time (CodePipeline's deploy-stage events carry no commit, so the Lambda reads the execution's source revision)."
         },
         {
           "type": "note",

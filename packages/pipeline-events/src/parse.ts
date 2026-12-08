@@ -5,7 +5,7 @@ import type { SQSRecord } from 'aws-lambda';
 import { loadEventsConfig } from './config.js';
 import { codeBuildIdOf, readBuildCompute, readSynthFailure, type BuildPhases } from './failure-reason.js';
 import { classifySource, resolveCommitInfo } from './scm.js';
-import { MAX_ATTR, resolvePipeline } from './tags.js';
+import { getExecutionRevision, MAX_ATTR, resolvePipeline } from './tags.js';
 import { log, partitionForRegion } from './util.js';
 
 // Event parsing: an SQS record → the normalized reporting event.
@@ -127,19 +127,31 @@ function firstAttr(...vals: unknown[]): string | undefined {
  * ARN/account id: only revision/branch/url string fields are read; the revisionUrl
  * is consumed in-account (source classification) and never forwarded on its own.
  */
-function extractCommit(detail: Record<string, unknown>): { commitSha?: string; commitRef?: string; revisionUrl?: string } {
+function extractCommit(detail: Record<string, unknown>): { commitSha?: string; commitRef?: string; revisionUrl?: string; revisionSummary?: string } {
   // `source-revisions` (kebab, EventBridge) / `sourceRevisions` (camel) — first entry.
   const revs = (detail['source-revisions'] ?? detail.sourceRevisions) as
     | Array<Record<string, unknown>> | undefined;
   const firstRev = Array.isArray(revs) ? revs[0] : undefined;
   // On source actions the revision id can also ride on `execution-result`.
   const execResult = detail['execution-result'] as Record<string, unknown> | undefined;
+  // What CodePipeline actually sends for a SOURCE action: the commit as
+  // `execution-result.external-execution-id` and its page as
+  // `external-execution-url` (e.g. https://github.com/<owner>/<repo>/commit/<sha>).
+  // Only a Source action's id is a commit — on a build action the same field is
+  // the CodeBuild build id.
+  const isSourceAction = (detail.type as { category?: unknown } | undefined)?.category === 'Source';
+  const sourceSha = isSourceAction ? execResult?.['external-execution-id'] : undefined;
+  const sourceUrl = isSourceAction ? execResult?.['external-execution-url'] : undefined;
+  // A CodeConnections source's summary names the Git host ({"ProviderType":"GitHub",…}),
+  // which its console-redirect URL does not (see classifySource).
+  const sourceSummary = isSourceAction ? execResult?.['external-execution-summary'] : undefined;
 
   const commitSha = firstAttr(
     detail.commitId,
     detail.revisionId,
     firstRev?.revisionId,
     execResult?.revisionId,
+    sourceSha,
   );
   const commitRef = firstAttr(
     detail.commitRef,
@@ -148,9 +160,17 @@ function extractCommit(detail: Record<string, unknown>): { commitSha?: string; c
     firstRev?.branchName,
     firstRev?.branch,
   );
-  const revisionUrl = typeof firstRev?.revisionUrl === 'string' ? firstRev.revisionUrl : undefined;
+  const revisionUrl = typeof firstRev?.revisionUrl === 'string' ? firstRev.revisionUrl
+    : typeof sourceUrl === 'string' ? sourceUrl : undefined;
 
-  return { ...(commitSha && { commitSha }), ...(commitRef && { commitRef }), ...(revisionUrl && { revisionUrl }) };
+  const revisionSummary = typeof sourceSummary === 'string' ? sourceSummary : undefined;
+
+  return {
+    ...(commitSha && { commitSha }),
+    ...(commitRef && { commitRef }),
+    ...(revisionUrl && { revisionUrl }),
+    ...(revisionSummary && { revisionSummary }),
+  };
 }
 
 function classifyEvent(detailType: string): { eventType: string; eventSource: string } {
@@ -305,7 +325,9 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
 
   // DORA deploy attribution — all optional: omitted (undefined) when the
   // event/pipeline doesn't carry them.
-  const { commitSha, commitRef, revisionUrl } = extractCommit(detail);
+  const extracted = extractCommit(detail);
+  let { commitSha, revisionUrl, revisionSummary } = extracted;
+  const { commitRef } = extracted;
 
   const executionId = detail['execution-id'] as string | undefined;
   const stageName = detail.stage as string | undefined;
@@ -315,6 +337,20 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
   // pipeline's pb.deploys tag. PIPELINE events have no stage → never a deploy.
   const environment = stageName ? deploys.get(stageName) : undefined;
 
+  // A deploy that ENDED needs the commit it shipped: it bounds the next deploy's
+  // range and measures lead time. CodePipeline's stage events never carry one
+  // (only the Source action's event does), so ask for the execution's revision.
+  // Terminal deploy stages only — the rows the deploy rollup counts — so a run
+  // costs one lookup, not one per event.
+  if (!commitSha && eventType === 'STAGE' && environment && executionId && TERMINAL_STATES.has(state)) {
+    const rev = await getExecutionRevision(event.region, pipelineName, executionId);
+    if (rev) {
+      commitSha = rev.revisionId;
+      revisionUrl ??= rev.revisionUrl;
+      revisionSummary ??= rev.revisionSummary;
+    }
+  }
+
   // Resolve the commit range (oldest-unshipped timestamp + count) for any
   // event carrying a commit. Best-effort/in-account; omitted on any failure.
   // GATED on `DORA_ENABLED` (set by `setup-account --dora`): DORA lead time is an
@@ -323,7 +359,7 @@ export async function parseRecord(record: SQSRecord): Promise<ParsedEvent | null
   let commitTimestamp: string | undefined;
   let commitCount: number | undefined;
   if (commitSha && loadEventsConfig().doraEnabled) {
-    const src = classifySource(revisionUrl);
+    const src = classifySource(revisionUrl, revisionSummary);
     // Only a SUCCESSFUL DEPLOY advances the pipeline's "last shipped" range bound —
     // the same predicate the reporting deploy rollup uses for a succeeded deploy
     // (a STAGE event in a pb.deploys stage, SUCCEEDED). A source event, a failed

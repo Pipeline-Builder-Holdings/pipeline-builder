@@ -329,8 +329,16 @@ export class RepositoryRateLimitedError extends Error {
  * a missing entry.
  */
 export class RepositoryMovedError extends Error {
-  constructor() {
-    super('This repository was renamed or moved — use its current URL and Generate again.');
+  /**
+   * @param location - Where the provider's redirect pointed (`Location`), read but never followed.
+   * @param currentUrl - The repository's current web URL, when the provider could say
+   *   (GitHub: resolved from the numeric id its redirect names). Absent, the person
+   *   is told only that it moved.
+   */
+  constructor(readonly location?: string, readonly currentUrl?: string) {
+    super(currentUrl
+      ? `This repository was renamed or moved — its current URL is ${currentUrl}. Use it and Generate again.`
+      : 'This repository was renamed or moved — use its current URL and Generate again.');
     this.name = 'RepositoryMovedError';
   }
 }
@@ -340,7 +348,8 @@ export async function metadataRead<T>(read: Promise<T>): Promise<T> {
   try {
     return await read;
   } catch (err) {
-    if ((err as { name?: unknown } | null)?.name === 'UpstreamRedirectError') throw new RepositoryMovedError();
+    const e = err as { name?: unknown; location?: unknown } | null;
+    if (e?.name === 'UpstreamRedirectError') throw new RepositoryMovedError(typeof e.location === 'string' ? e.location : undefined);
     throw err;
   }
 }
@@ -371,7 +380,7 @@ export function assertRepoReadable(
   token: string | undefined,
 ): void {
   if (res.ok) return;
-  if (res.status >= 300 && res.status < 400) throw new RepositoryMovedError();
+  if (res.status >= 300 && res.status < 400) throw new RepositoryMovedError(header(res, 'location'));
   if (res.status === 429 || (res.status === 403 && header(res, 'x-ratelimit-remaining') === '0')) {
     throw new RepositoryRateLimitedError(providerName, rateLimitReset(res));
   }

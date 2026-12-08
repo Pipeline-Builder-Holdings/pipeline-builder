@@ -109,6 +109,7 @@ The execution role (granted on the events stack — `pipeline-manager/src/templa
 | Action | Resource | Used by |
 |---|---|---|
 | `codepipeline:ListTagsForResource` | the pipelines | Tag resolution. An `AccessDenied` here is logged as an error and **fails the batch**, so a missing grant is visible rather than silent. |
+| `codepipeline:GetPipelineExecution` | the pipelines | The commit a finished deploy stage shipped (`artifactRevisions`): CodePipeline's stage events carry none, and DORA lead time needs it. Best-effort: an `AccessDenied` (a connector from before this grant) is logged once and the deploy forwards without a commit. |
 | `secretsmanager:GetSecretValue` | `pipeline-builder/*/platform-*` | Platform JWT (auth). |
 | `secretsmanager:GetSecretValue` | `pipeline-builder/*/github-token-*`, `pipeline-builder/*/github-token/*` | GitHub/Bitbucket commit resolution (Phase 4): the repository owner's `github-token/<owner>` first, then the org default `github-token`. Best-effort: neither present/readable ⇒ unauthenticated fallback. |
 | `codecommit:GetCommit` | the CodeCommit source repositories | CodeCommit commit resolution (Phase 4). Best-effort. |

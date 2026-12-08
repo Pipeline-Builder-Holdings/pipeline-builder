@@ -186,7 +186,7 @@ spec:
             failureThreshold: 3
       containers:
         - name: plugin
-          image: ghcr.io/mwashburn160/plugin:6.5.9@sha256:509d5012914f77e8a99941766cd67667dd2b1a17e643f333803dcf4e2d483754
+          image: ghcr.io/mwashburn160/plugin:6.5.9@sha256:107d86d664c9e2ac045bfc62aa32444f35fb61f8564b1f74f6d776afccd02bd6
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

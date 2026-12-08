@@ -22,7 +22,7 @@ import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, InstantiateTemplateS
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
-import { checkDraft, pipelineAttributes, pluginAttributes } from './compliance.js';
+import { checkDraft, checkPipelineDraft, pipelineAttributes, pluginAttributes } from './compliance.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
@@ -170,7 +170,9 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       description:
         'Generate a PROPOSED pipeline configuration from a natural-language description. '
         + 'This does NOT create anything — it returns a draft the user must review and confirm. '
-        + "The draft is dry-run against the organization's compliance rules and reports any rule it breaks. "
+        + "The draft is dry-run against the organization's compliance rules and the platform's create check; "
+        + 'when `validation.valid` is false, creating it as drafted will be refused — tell the user why (validation.errors) '
+        + 'and never call it ready. '
         + 'Use it when the user asks to create or build a pipeline. Never claim the pipeline was created.',
       inputSchema: z.object({ prompt: GeneratePrompt.describe('What the pipeline should do') }),
       execute: async ({ prompt }) => {
@@ -184,6 +186,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           description: data.description,
           keywords: data.keywords,
           compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
+          validation: await checkPipelineDraft(deps, data.props, data.description),
           refusedFields: [],
           provenance: ASK_PROVENANCE,
         };
@@ -194,7 +197,9 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       description:
         'Generate a PROPOSED pipeline for a Git repository by analyzing it (languages, frameworks, '
         + 'package manager, Dockerfile/CDK) — prefer this over propose_pipeline whenever the user gives a '
-        + 'repository URL. Draft only: nothing is created until the user reviews and confirms it.',
+        + 'repository URL. Draft only: nothing is created until the user reviews and confirms it. '
+        + 'When `validation.valid` is false, creating it as drafted will be refused: say why (validation.errors; '
+        + 'a draft from a URL usually still needs a source connection, chosen in Create pipeline → Git URL) and never call it ready.',
       inputSchema: z.object({ gitUrl: RepositoryUrl }),
       execute: async ({ gitUrl }) => {
         if (!generations.claim('propose_pipeline_from_repo')) return declined('pipeline', GENERATION_BUDGET_SPENT);
@@ -211,6 +216,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           keywords: data.keywords,
           analysis: data.analysis,
           compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
+          validation: await checkPipelineDraft(deps, data.props, data.description),
           refusedFields: [],
           provenance: ASK_PROVENANCE,
         };
@@ -381,6 +387,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
           props: data.props,
           description: data.description,
           compliance: await checkDraft(deps, 'pipeline', await pipelineAttributes(deps, data.props)),
+          validation: await checkPipelineDraft(deps, data.props, data.description),
           refusedFields: [],
           provenance: ASK_PROVENANCE,
         };

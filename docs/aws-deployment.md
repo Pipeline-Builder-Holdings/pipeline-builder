@@ -1223,7 +1223,7 @@ Store   → Reporting API matches the registry by pipelineId → inserts into pi
 View    → Dashboard Reports page or GET /api/reports/...
 ```
 
-> The pipeline ARN and AWS account number **never leave AWS** — the Lambda attributes events via the pipeline's `pb.pipeline-id` tag (= the opaque `pipelineId`), so nothing sensitive is stored and there is no masking key to manage. The Lambda's execution role needs `codepipeline:ListTagsForResource`.
+> The pipeline ARN and AWS account number **never leave AWS** — the Lambda attributes events via the pipeline's `pb.pipeline-id` tag (= the opaque `pipelineId`), so nothing sensitive is stored and there is no masking key to manage. The Lambda's execution role needs `codepipeline:ListTagsForResource`, and `codepipeline:GetPipelineExecution` for DORA lead time (CodePipeline's deploy-stage events carry no commit, so the Lambda reads the execution's source revision).
 
 > Plugin Docker builds are captured automatically by the plugin service (no EventBridge needed).
 
