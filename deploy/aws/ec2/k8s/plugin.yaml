@@ -303,7 +303,7 @@ spec:
             # plugin_vuln_db_cache_limit_bytes so PluginVulnDbCacheNearLimit can
             # warn BEFORE the kubelet evicts the pod. Keep equal to the sizeLimit.
             - name: PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES
-              value: "12884901888"
+              value: "21474836480"
           volumeMounts:
             # This pod's OWN internal-token signing key and the PUBLIC
             # bundle it verifies its peers with. One private key per pod — that
@@ -346,9 +346,9 @@ spec:
               cpu: "300m"
               memory: 1024Mi
               # Reserve node disk for the grype-db emptyDir's refresh peak
-              # (~7.3 GiB), so the scheduler counts it instead of discovering it
+              # (~9 GiB at a 4.5 GiB DB, 2026-12-08), so the scheduler counts it instead of discovering it
               # as node disk pressure. Not counted by the ResourceQuota.
-              ephemeral-storage: 8Gi
+              ephemeral-storage: 10Gi
           readinessProbe:
             exec:
               command: ["node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -432,7 +432,7 @@ spec:
         # (EKS does the same: a per-pod emptyDir, auto-updated in place.)
         - name: grype-db
           emptyDir:
-            sizeLimit: 12Gi
+            sizeLimit: 20Gi
         - name: buildkitd-config
           configMap:
             name: buildkitd-config
