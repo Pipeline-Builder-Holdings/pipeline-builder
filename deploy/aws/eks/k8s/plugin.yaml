@@ -394,6 +394,9 @@ spec:
               # Reserve node disk for the grype-db emptyDir's refresh peak
               # (~9 GiB at a 4.5 GiB DB, 2026-12-08), so the scheduler counts it instead of discovering it
               # as node disk pressure.
+              # Raise this with the DB: the peak is ~1.9x the installed DB, so by
+              # the time PluginVulnDbCacheNearLimit fires (~7.3 GiB installed) it
+              # is ~14 GiB, and a 10Gi reservation undercounts it.
               ephemeral-storage: 10Gi
           readinessProbe:
             exec:

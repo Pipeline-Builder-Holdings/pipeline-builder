@@ -265,7 +265,7 @@ spec:
             # plugin_vuln_db_cache_limit_bytes so PluginVulnDbCacheNearLimit can
             # warn BEFORE the kubelet evicts the pod. Keep equal to the sizeLimit.
             - name: PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES
-              value: "12884901888"
+              value: "21474836480"
           volumeMounts:
             # This pod's OWN internal-token signing key and the PUBLIC
             # bundle it verifies its peers with. One private key per pod — that
@@ -376,11 +376,16 @@ spec:
         # pods again. 12Gi leaves ~60% headroom over that peak. The plugin service
         # also deletes download dirs an interrupted update left behind before
         # each refresh (removeOrphanDownloads), which 5Gi could not absorb either.
-        # PluginVulnDbCacheNearLimit warns when the projected peak nears 12Gi.
+        #
+        # 20Gi, not 12Gi (2026-12-08), the same as eks and ec2: every target
+        # downloads the same DB. It grew to ~4.5 GiB, so the refresh peaks
+        # around 9 GiB and PluginVulnDbCacheNearLimit fired at 12Gi. At 20Gi the
+        # alert next fires when the installed DB passes ~7.3 GiB. sizeLimit is a
+        # cap, not a reservation: the ~9 GiB actually used fits the 30g VM disk.
         # (EKS does the same: a per-pod emptyDir, auto-updated in place.)
         - name: grype-db
           emptyDir:
-            sizeLimit: 12Gi
+            sizeLimit: 20Gi
         - name: buildkit-cache
           emptyDir:
             sizeLimit: 20Gi
