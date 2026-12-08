@@ -2,6 +2,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { formatError } from '@/lib/constants';
+import { localDay, localDaysBack } from '@/lib/local-day';
 import Link from 'next/link';
 import {
   GitBranch, ArrowRight, Upload, Wand2, Puzzle, Activity, CheckCircle2,
@@ -121,16 +122,17 @@ export default function DashboardPage() {
   // timeline in place (best-effort panel).
   const timelineQ = useFetch(async (signal) => {
     if (!isAuthenticated) return [];
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - trendRange);
-    // UTC dates on purpose: `/reports/success-rate` buckets by UTC day (the route
-    // passes no zone), so the range must name UTC days too, not the viewer's.
-    const res = await api.getSuccessRate({
-      interval: 'day',
-      from: from.toISOString().slice(0, 10),
-      to: to.toISOString().slice(0, 10),
-    }, { signal });
+    // The last `trendRange` LOCAL days, today included: `to` is the day AFTER
+    // today because the API reads a date-only bound as that day's midnight (in
+    // `tz`), and `tz` makes both the bounds and the day buckets the viewer's
+    // own days. UTC dates with no zone cut "today" at UTC midnight, so today's
+    // runs never showed.
+    const { from } = localDaysBack(trendRange - 1);
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    let tz = 'UTC';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { /* keep UTC */ }
+    const res = await api.getSuccessRate({ interval: 'day', from, to: localDay(tomorrow), tz }, { signal });
     return (res.data?.timeline || []).slice(-trendRange);
   }, [isAuthenticated, trendRange, orgId]);
 

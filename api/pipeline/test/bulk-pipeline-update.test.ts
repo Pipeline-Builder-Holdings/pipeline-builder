@@ -471,6 +471,26 @@ describe('PUT /pipelines/bulk/update — plugin security fixes election', () => 
     expect(mockUpdate).not.toHaveBeenCalled();
   });
 
+  it('does not refuse re-sending the value every row already holds (single PUT parity)', async () => {
+    mockElectionRefusal.mockResolvedValue('not allowed');
+    mockFindByIds.mockResolvedValueOnce([{ id: ID1, remediationUpgrades: 'apply' }, { id: ID2, remediationUpgrades: 'apply' }]);
+    mockUpdate.mockImplementation(async (id: string, data: any) => ({ id, pipelineName: 'p', remediationUpgrades: data.remediationUpgrades ?? 'apply' }));
+    const res = mockRes();
+    await handler(mockReq({ ids: [ID1, ID2], data: { remediationUpgrades: 'apply' } }), res);
+    expect(res.status).not.toHaveBeenCalledWith(403);
+    expect(mockElectionRefusal).not.toHaveBeenCalled();
+    expect(mockUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('still refuses when any row would change to a forbidden value', async () => {
+    mockElectionRefusal.mockResolvedValue('not allowed');
+    mockFindByIds.mockResolvedValueOnce([{ id: ID1, remediationUpgrades: 'apply' }, { id: ID2, remediationUpgrades: 'inherit' }]);
+    const res = mockRes();
+    await handler(mockReq({ ids: [ID1, ID2], data: { remediationUpgrades: 'apply' } }), res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
   it('writes the election and audits each row whose value changed, with before / after', async () => {
     mockFindByIds.mockResolvedValueOnce([{ id: ID1, remediationUpgrades: 'inherit' }, { id: ID2, remediationUpgrades: 'off' }]);
     mockUpdate.mockImplementation(async (id: string, data: any) => ({ id, pipelineName: 'p', remediationUpgrades: data.remediationUpgrades }));

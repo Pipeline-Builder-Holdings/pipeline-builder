@@ -13,6 +13,7 @@
  *  - role homes: sysadmin and org admin (fresh account → onboarding).
  */
 
+import { localDay } from '../src/lib/local-day';
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { GIT_URL_CREDENTIALS_MESSAGE } from '@pipeline-builder/api-core/pipeline-source';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -91,6 +92,16 @@ describe('dashboard home — member', () => {
     expect(await screen.findByText(/Execution Trend \(last 30 days\)/)).toBeInTheDocument();
     await waitFor(() => expect(apiFn('getSuccessRate')).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('button', { name: '30d' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('the trend covers the last N LOCAL days including today, bucketed in the viewer\'s zone', async () => {
+    // It sent UTC days with no zone: `to` = today's UTC date, which the API reads
+    // as UTC midnight — today's runs never showed, and the buckets were UTC days.
+    render(<DashboardPage />);
+    await waitFor(() => expect(apiFn('getSuccessRate')).toHaveBeenCalled());
+    const arg = apiFn('getSuccessRate').mock.calls[0]![0] as { from: string; to: string; tz?: string };
+    const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return localDay(d); };
+    expect(arg).toMatchObject({ from: day(-6), to: day(1), tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
   it('both headline reads failing is a load error with Retry, not a fresh org', async () => {

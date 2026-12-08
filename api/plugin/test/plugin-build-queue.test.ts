@@ -1135,6 +1135,27 @@ describe('plugin-build-queue', () => {
         expect(mockIncCounter).toHaveBeenCalledWith('plugin_refused_image_discards_total', { outcome: 'discarded' });
       });
 
+      it('REGRESSION: an image whose version store is REFUSED (a permanent 4xx) is discarded too, and the refusal still surfaces', async () => {
+        build();
+        mockEstablishImageFacts.mockResolvedValueOnce(SCANNED_FACTS);
+        const { AppError } = await import('@pipeline-builder/api-core') as any;
+        mockDeployVersion.mockRejectedValueOnce(new AppError(409, 'PLUGIN_NAME_LOCKED', 'Plugin "my-plugin" is locked'));
+        const err = await getMainProcessor()(makeJob(makeJobData())).catch((e: unknown) => e);
+        expect(err).toMatchObject({ code: 'PLUGIN_NAME_LOCKED' });
+        expect(mockDiscardPluginImage).toHaveBeenCalledWith(expect.objectContaining({
+          digest: DIGEST,
+          context: expect.objectContaining({ refusalCode: 'PLUGIN_NAME_LOCKED' }),
+        }));
+      });
+
+      it('keeps the image when the store fails with a retryable error (the retry stores it)', async () => {
+        build();
+        mockEstablishImageFacts.mockResolvedValueOnce(SCANNED_FACTS);
+        mockDeployVersion.mockRejectedValueOnce(new Error('connection reset'));
+        await getMainProcessor()(makeJob(makeJobData())).catch(() => undefined);
+        expect(mockDiscardPluginImage).not.toHaveBeenCalled();
+      });
+
       it('a failed discard is counted and NEVER replaces the original refusal', async () => {
         build();
         mockDiscardPluginImage.mockRejectedValueOnce(new Error('image-registry 503'));
@@ -1814,6 +1835,15 @@ describe('plugin-build-queue', () => {
       expect(mockIncrementQuota).not.toHaveBeenCalled();
     });
 
+    it('releasePluginQuota is a no-op once the version was stored (the row owns the slot)', () => {
+      const quota = makeQuotaService();
+      const job = makeJob(makeJobData({ reservedResetAt: '2026-02-01T00:00:00.000Z', versionStored: true }));
+
+      buildQuotaModule.releasePluginQuota(job as never, quota);
+
+      expect(mockIncrementQuota).not.toHaveBeenCalled();
+    });
+
     it('retryFailedJob threads the FRESH reserved resetAt onto the re-enqueued job', async () => {
       const quota = makeQuotaService();
       const failedJob = {
@@ -1929,6 +1959,22 @@ describe('plugin-build-queue', () => {
 
       expect(auditActions()).toContain('plugin.build.completed');
       expect(terminalFailedEmits()).toHaveLength(0);
+    });
+
+    it('marks the job versionStored once the version is stored, so a later failure refunds nothing', async () => {
+      const quota = makeQuotaService();
+      queueModule.startWorker(makeSseManager(), quota);
+
+      mockBuildAndPush.mockResolvedValue({ fullImage: 'img' });
+      mockDeployVersion.mockResolvedValue({ id: 'plugin-1', name: 'my-plugin', version: '1.0.0' });
+      const job = makeJob(makeJobData());
+
+      await getMainProcessor()(job);
+
+      expect(job.data.versionStored).toBe(true);
+      mockIncrementQuota.mockClear();
+      buildQuotaModule.releasePluginQuota(job as never, quota);
+      expect(mockIncrementQuota).not.toHaveBeenCalled();
     });
 
     it('does NOT emit a terminal failed when a final tier attempt is retryable and hands off to the DLQ', async () => {
@@ -2551,6 +2597,8 @@ describe('plugin-build-queue', () => {
   describe('cross-replica rehydrate', () => {
     const recordedDirs = (job: { updateData: jest.Mock<(...args: any[]) => any> }) =>
       job.updateData.mock.calls
+        // The stored-version marker re-persists the whole job; it records no dir.
+        .filter((c) => !(c[0] as PluginBuildJobData | undefined)?.versionStored)
         .map((c) => (c[0] as PluginBuildJobData | undefined)?.buildRequest?.contextDir)
         .filter((d): d is string => typeof d === 'string');
 

@@ -400,6 +400,8 @@ export async function updateReview(caller: Caller, id: string, body: unknown) {
  * the author's to withdraw: re-posting re-runs the same check.
  */
 const MODERATED_HOLDS: ReadonlySet<ReviewHoldReason> = new Set(['reports', 'security', 'moderator']);
+/** The automatic holds — a person's report (security, enough reports) upgrades them to its own. */
+const AUTOMATIC_HOLDS: readonly ReviewHoldReason[] = ['burst', 'filter'];
 
 /** DELETE /plugins/reviews/:id — the author deletes (reply, votes, reports and history go with it). */
 export async function deleteReview(caller: Caller, id: string) {
@@ -412,7 +414,7 @@ export async function deleteReview(caller: Caller, id: string) {
   if (review.status === 'held' && review.holdReason && MODERATED_HOLDS.has(review.holdReason)) {
     throw new EcosystemError(ErrorCode.CONFLICT, 'This review is waiting for a moderator; it can be deleted once they decide.');
   }
-  if (!await reviews.remove(review.id, review.status)) {
+  if (!await reviews.remove(review.id, review.status, review.holdReason ?? null)) {
     throw new EcosystemError(ErrorCode.CONFLICT, 'The review was moderated meanwhile; reload it.');
   }
   ecosystemAudit({ action: 'plugin.review.delete', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, rating: review.rating } });
@@ -484,9 +486,13 @@ export async function reportReview(caller: Caller, id: string, body: unknown) {
   ecosystemAudit({ action: 'plugin.review.report', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: ref, category: input.category } });
 
   let hold: ReviewHoldReason | null = null;
+  // Held only AUTOMATICALLY (burst / filter): a person's report still decides the
+  // hold reason, or the author could delete the review — and the reports, a
+  // security report's evidence included, cascade with it.
+  const autoHeld = review.status === 'held' && !!review.holdReason && AUTOMATIC_HOLDS.includes(review.holdReason);
   if (input.category === 'security') {
     hold = 'security';
-  } else if (review.status === 'published') {
+  } else if (review.status === 'published' || autoHeld) {
     // The listing owner's own members don't count: otherwise an org could hold
     // an unfavourable review of its own listing with a handful of reports.
     const owner = publisher.ownerOrgId?.toLowerCase();
@@ -496,7 +502,13 @@ export async function reportReview(caller: Caller, id: string, body: unknown) {
   }
   // Guarded on `published`: a moderator who removed or held it meanwhile keeps
   // their decision (an unguarded write turned a removed review back into a held one).
-  if (hold && review.status === 'published' && await reviews.transition(review.id, 'published', { status: 'held', holdReason: hold })) {
+  const held = hold && (review.status === 'published'
+    ? await reviews.transition(review.id, 'published', { status: 'held', holdReason: hold })
+    : autoHeld ? await reviews.escalateHold(review.id, AUTOMATIC_HOLDS, hold) : null);
+  // An escalated automatic hold was already off the listing and already announced.
+  if (hold && held && review.status !== 'published') {
+    ecosystemAudit({ action: 'plugin.review.hold', actor: SYSTEM_ACTOR_ID, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: ref, reason: hold, trigger: input.category === 'security' ? 'security_report' : 'reports', from: review.holdReason } });
+  } else if (hold && held) {
     ecosystemAudit({ action: 'plugin.review.hold', actor: SYSTEM_ACTOR_ID, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: ref, reason: hold, trigger: input.category === 'security' ? 'security_report' : 'reports' } });
     await refreshListingRating(listing.id);
     if (hold !== 'security') await announceHold(publisher, listing, hold);

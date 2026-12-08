@@ -9,6 +9,7 @@
  */
 
 import {
+  CommandGroup,
   FormBuilderState,
   FormNetworkConfig,
   FormSecurityGroupConfig,
@@ -45,6 +46,14 @@ function parseMetadataEntries(obj: unknown): MetadataEntry[] {
 function parseEnvEntries(obj: unknown): EnvEntry[] {
   if (!obj || typeof obj !== 'object') return [];
   return Object.entries(obj as AnyRecord).map(([key, value]) => ({ key, value: String(value) }));
+}
+
+/** A step's `pre…` / `post…` command arrays as a {@link CommandGroup} (a missing or malformed side is empty). */
+function parseCommandGroup(pre: unknown, post: unknown): CommandGroup {
+  return {
+    pre: Array.isArray(pre) ? pre.map(String) : [],
+    post: Array.isArray(post) ? post.map(String) : [],
+  };
 }
 
 /** Converts an API plugin object into FormPluginOptions, falling back to an empty plugin. */
@@ -161,18 +170,8 @@ function parseSteps(steps: unknown[]): FormStep[] {
       metadata: parseMetadataEntries(step.metadata),
       networkType,
       network,
-      installCommands: {
-        position: Array.isArray(step.postInstallCommands) && step.postInstallCommands.length > 0 ? 'post' : 'pre',
-        commands: Array.isArray(step.postInstallCommands) && step.postInstallCommands.length > 0
-          ? step.postInstallCommands.map(String)
-          : Array.isArray(step.preInstallCommands) ? step.preInstallCommands.map(String) : [],
-      },
-      buildCommands: {
-        position: Array.isArray(step.postCommands) && step.postCommands.length > 0 ? 'post' : 'pre',
-        commands: Array.isArray(step.postCommands) && step.postCommands.length > 0
-          ? step.postCommands.map(String)
-          : Array.isArray(step.preCommands) ? step.preCommands.map(String) : [],
-      },
+      installCommands: parseCommandGroup(step.preInstallCommands, step.postInstallCommands),
+      buildCommands: parseCommandGroup(step.preCommands, step.postCommands),
       env: parseEnvEntries(step.env),
       position: step.position === 'post' ? 'post' : 'pre',
       inputArtifact: step.inputArtifact ? artifactKeyToString(step.inputArtifact) : '',
@@ -182,6 +181,11 @@ function parseSteps(steps: unknown[]): FormStep[] {
     };
   });
 }
+
+/** The top-level props keys the form state models; anything else goes to `passthrough`. */
+const MODELED_TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
+  'project', 'organization', 'pipelineName', 'global', 'vars', 'toolchain', 'defaults', 'role', 'synth', 'stages',
+]);
 
 /**
  * Converts a raw BuilderProps object from the API into a fully populated FormBuilderState
@@ -214,6 +218,9 @@ export function propsToFormState(input: object): FormBuilderState {
 
   // Toolchain release pin
   base.toolchainRelease = toolchainReleasePin(rawProps) ?? '';
+
+  // Every other top-level key, kept as it is (assembly writes it back).
+  base.passthrough = Object.fromEntries(Object.entries(rawProps).filter(([key]) => !MODELED_TOP_LEVEL_KEYS.has(key)));
 
   // Defaults
   if (rawProps.defaults) {
@@ -317,6 +324,11 @@ export function propsToFormState(input: object): FormBuilderState {
       base.synth.networkType = networkType;
       base.synth.network = network;
     }
+    // The synth step's own commands and env: the wizard has no field for them,
+    // but they are re-assembled on save — unparsed, every edit erased them.
+    base.synth.installCommands = parseCommandGroup(synth.preInstallCommands, synth.postInstallCommands);
+    base.synth.buildCommands = parseCommandGroup(synth.preCommands, synth.postCommands);
+    base.synth.env = parseEnvEntries(synth.env);
   }
 
   // Stages

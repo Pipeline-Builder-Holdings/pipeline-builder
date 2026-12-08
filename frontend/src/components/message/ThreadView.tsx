@@ -105,9 +105,10 @@ interface ThreadViewProps {
    */
   readOnly?: boolean;
   /**
-   * The latest MESSAGE_EDITED frame from the live stream (useMessages'
-   * `lastEdit`). When it names this thread, the thread re-reads so an edit
-   * made elsewhere shows without reopening it.
+   * The latest MESSAGE_EDITED or NEW_MESSAGE-reply frame from the live stream
+   * (useMessages' `lastEdit`). When it names this thread, the thread re-reads
+   * so an edit made elsewhere, or the other party's reply, shows without
+   * reopening it.
    */
   lastEdit?: MessageEdit | null;
 }
@@ -237,16 +238,24 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
     [rootMessage.id],
     {
       // The local copy is what the optimistic reply bubbles are appended to.
-      onSuccess: (messages) => setThread(messages),
+      // The composer is live while the thread loads, so keep any reply sent
+      // meanwhile (still sending, failed, or already confirmed but newer than
+      // this read): replacing the list would drop it, and a send still out
+      // would reconcile against nothing (a failure left with no retry).
+      onSuccess: (messages) => setThread((prev) => {
+        const loaded = new Set(messages.map((m) => m.id));
+        return [...messages, ...prev.filter((m) => !loaded.has(m.id))];
+      }),
       // A failed read still shows the message that opened the thread.
       onError: () => setThread([rootMessage]),
     },
   );
   const loading = threadQ.loading;
 
-  // A live edit in THIS thread: re-read it, and swap each edited row in place
-  // by id — so an optimistic reply still sending (or failed) keeps its bubble,
-  // and the list does not flash back to the loading state.
+  // A live edit or reply in THIS thread: re-read it, swap each known row in
+  // place by id and append the rows this view has not seen (a reply from the
+  // other party) — so an optimistic reply still sending (or failed) keeps its
+  // bubble, and the list does not flash back to the loading state.
   const editSeq = lastEdit?.seq ?? 0;
   const editHere = !!lastEdit && (lastEdit.threadId === rootMessage.id || lastEdit.threadId === rootMessage.threadId);
   useEffect(() => {
@@ -254,8 +263,12 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
     const controller = new AbortController();
     api.getThread(rootMessage.id, { signal: controller.signal })
       .then((res) => {
-        const fresh = new Map((res.data?.messages ?? []).map((m) => [m.id, m]));
-        setThread((prev) => prev.map((m) => fresh.get(m.id) ?? m));
+        const rows = res.data?.messages ?? [];
+        const fresh = new Map(rows.map((m) => [m.id, m]));
+        setThread((prev) => {
+          const known = new Set(prev.map((m) => m.id));
+          return [...prev.map((m) => fresh.get(m.id) ?? m), ...rows.filter((m) => !known.has(m.id))];
+        });
       })
       .catch(() => { /* best-effort: the thread keeps what it shows */ });
     return () => controller.abort();
@@ -290,8 +303,11 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
         setThread((prev) => prev.filter((m) => m.id !== tempId));
         onFollowUpCreated?.(row);
       } else if (row) {
-        // Swap the temp bubble for the authoritative server row (real id/author/time).
-        setThread((prev) => prev.map((m) => (m.id === tempId ? row : m)));
+        // Swap the temp bubble for the authoritative server row (real id/author/time)
+        // — or just drop it when a live re-read already brought that row in.
+        setThread((prev) => (prev.some((m) => m.id === row.id)
+          ? prev.filter((m) => m.id !== tempId)
+          : prev.map((m) => (m.id === tempId ? row : m))));
       } else {
         markFailed(tempId);
       }

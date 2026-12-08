@@ -92,8 +92,8 @@ describe('props ⇄ wizard state round trip', () => {
       { stages: [{ stageName: 'Prod', alias: 'p', environment: 'prod', steps: [step] }] },
     ));
     const s = at(at(state.stages, 0).steps, 0);
-    expect(s.installCommands).toEqual({ position: 'pre', commands: ['npm ci'] });
-    expect(s.buildCommands).toEqual({ position: 'post', commands: ['./smoke.sh'] });
+    expect(s.installCommands).toEqual({ pre: ['npm ci'], post: [] });
+    expect(s.buildCommands).toEqual({ pre: [], post: ['./smoke.sh'] });
     expect(s.inputArtifact).toBe('Build::cdk-synth:synth:cdk.out');
     expect(s.additionalInputArtifacts).toEqual([{ path: 'extra', key: 'Build::lint::' }]);
     // A stage saved without steps opens with one empty step to fill in.
@@ -103,6 +103,41 @@ describe('props ⇄ wizard state round trip', () => {
     const outStep = out.stages[0].steps[0];
     expect(outStep).toMatchObject({ preInstallCommands: ['npm ci'], postCommands: ['./smoke.sh'], env: { NODE_ENV: 'production' }, failureBehavior: 'warn' });
     expect(outStep.inputArtifact).toMatchObject({ stageName: 'Build', pluginName: 'cdk-synth', outputDirectory: 'cdk.out' });
+  });
+
+  it('keeps a step\'s commands on BOTH sides of the plugin\'s (pre and post install, pre and post build)', () => {
+    const step = {
+      plugin: { name: 'deploy' },
+      preInstallCommands: ['npm ci'], postInstallCommands: ['npx playwright install'],
+      preCommands: ['./before.sh'], postCommands: ['./after.sh'],
+    };
+    const { out } = roundTrip(base({ source: { type: 'github', options: { repo: 'acme/web' } } }, { stages: [{ stageName: 'Test', steps: [step] }] }));
+    expect(out.stages[0].steps[0]).toMatchObject({
+      preInstallCommands: ['npm ci'], postInstallCommands: ['npx playwright install'],
+      preCommands: ['./before.sh'], postCommands: ['./after.sh'],
+    });
+  });
+
+  it('keeps the synth step\'s own commands and env', () => {
+    const { out } = roundTrip(base({
+      source: { type: 'github', options: { repo: 'acme/web' } },
+      preInstallCommands: ['corepack enable'], postInstallCommands: ['pnpm fetch'],
+      preCommands: ['pnpm lint'], postCommands: ['pnpm test'],
+      env: { CI: 'true' },
+    }));
+    expect(out.synth).toMatchObject({
+      preInstallCommands: ['corepack enable'], postInstallCommands: ['pnpm fetch'],
+      preCommands: ['pnpm lint'], postCommands: ['pnpm test'],
+      env: { CI: 'true' },
+    });
+  });
+
+  it('keeps top-level fields the wizard has no section for (environment, schedule, tags)', () => {
+    const { out } = roundTrip(base(
+      { source: { type: 'github', options: { repo: 'acme/web' } } },
+      { environment: 'production', schedule: 'rate(1 day)', tags: { team: 'core' } },
+    ));
+    expect(out).toMatchObject({ environment: 'production', schedule: 'rate(1 day)', tags: { team: 'core' } });
   });
 
   it('tolerates a sparse or malformed payload', () => {

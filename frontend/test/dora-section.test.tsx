@@ -393,6 +393,34 @@ describe('DORA helpers (unit)', () => {
     expect(fmtWindow(undefined)).toBe('');
   });
 
+  it('fmtWindow names the days the API read: a date-only from as itself, an exclusive to as the day before', () => {
+    // The API reads date-only bounds as UTC days and the page sends the day
+    // AFTER the last picked day as `to`. Rendered as local dates west of UTC,
+    // Dec 2 → Dec 9 read "Dec 1 – Dec 8": the from day was a day early.
+    expect(fmtWindow({ from: '2026-12-02', to: '2026-12-09' })).toBe('Dec 2 – Dec 8, 2026');
+  });
+
+  it('fmtWindow names an INSTANT window (the server default: now − 30d → now) in the viewer\'s local days', () => {
+    // With no range picked the server answers with instants. 20:00 on Dec 8 in
+    // Chicago is 02:00Z on Dec 9; naming it as a UTC day said the window ran
+    // through tomorrow.
+    const from = new Date(2026, 10, 8, 20, 0).toISOString();
+    const to = new Date(2026, 11, 8, 20, 0).toISOString();
+    expect(fmtWindow({ from, to })).toBe('Nov 8 – Dec 8, 2026');
+  });
+
+  it('fmtWindow names a picked range the server resolved to local midnights: the exclusive end is the day before', () => {
+    // The server now reads `2026-12-02`..`2026-12-09` (exclusive) in the
+    // request's tz and echoes instants: Chicago midnights.
+    expect(fmtWindow({ from: '2026-12-02T06:00:00.000Z', to: '2026-12-09T06:00:00.000Z' })).toBe('Dec 2 – Dec 8, 2026');
+  });
+
+  it('fmtWindow names the days in the REPORTING timezone when given one', () => {
+    // An org whose reporting zone is Berlin, viewed from Chicago: Berlin
+    // midnights must still read as Dec 2 – Dec 8, not Dec 1 – Dec 8.
+    expect(fmtWindow({ from: '2026-12-01T23:00:00.000Z', to: '2026-12-08T23:00:00.000Z' }, 'Europe/Berlin')).toBe('Dec 2 – Dec 8, 2026');
+  });
+
   it('doraLevelBadge returns null for an unrated (null) level', () => {
     expect(doraLevelBadge(null)).toBeNull();
   });

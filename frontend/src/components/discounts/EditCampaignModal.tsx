@@ -15,6 +15,7 @@ import { InlineLoading } from '@/components/ui/Loading';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
+import { formatCents, minorUnitsToInput, toMinorUnits } from '@/lib/format';
 import { localDay, localDayEndIso, localDayStartIso } from '@/lib/local-day';
 
 interface EditCampaignModalProps {
@@ -24,10 +25,6 @@ interface EditCampaignModalProps {
   onSaved: () => void;
 }
 
-/** Cents → `$1,234.56`. */
-function money(cents: number): string {
-  return `$${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 /** ISO instant → the LOCAL `YYYY-MM-DD` an `<input type="date">` holds (the
  *  UTC slice would read as the next day for an end-of-day instant west of UTC). */
@@ -59,7 +56,9 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
   }, [campaign.id]);
 
   const [name, setName] = useState(campaign.name);
-  const [budget, setBudget] = useState(campaign.budgetCents != null ? String(campaign.budgetCents / 100) : '');
+  // Amounts are in the campaign's own currency (BILLING_CURRENCY), typed in major units.
+  const money = (cents: number) => formatCents(cents, campaign.currency);
+  const [budget, setBudget] = useState(campaign.budgetCents != null ? minorUnitsToInput(campaign.budgetCents, campaign.currency) : '');
   const [exclusive, setExclusive] = useState(!!campaign.exclusive);
   const [startsAt, setStartsAt] = useState(dateField(campaign.startsAt));
   const [endsAt, setEndsAt] = useState(dateField(campaign.endsAt));
@@ -76,7 +75,7 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
       form.setError('Budget must be a positive amount.');
       return;
     }
-    const cents = dollars !== undefined ? Math.round(dollars * 100) : undefined;
+    const cents = dollars !== undefined ? toMinorUnits(dollars, campaign.currency) : undefined;
     if (cents === undefined && campaign.budgetCents != null) body.budgetCents = null;
     else if (cents !== undefined && cents !== campaign.budgetCents) body.budgetCents = cents;
 
@@ -152,7 +151,7 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
         </div>
 
         <div className="space-y-1">
-          <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-budget`}>Budget</label>
+          <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-budget`}>Budget ({campaign.currency.toUpperCase()})</label>
           <Input id={`${uid}-budget`} type="number" min="0" step="0.01" placeholder="Unlimited"
             value={budget} onChange={(e) => setBudget(e.target.value)} className="text-sm" disabled={form.loading} />
           <p className="text-xs text-fg-subtle">

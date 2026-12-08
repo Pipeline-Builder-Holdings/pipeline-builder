@@ -30,6 +30,16 @@ describe('plugin remediation copy', () => {
     expect(findingRemediationMarker({ packageType: 'conan', packageVersion: '1.0', fixedIn: ['1.0.1'] })?.kind).toBe('not_patchable');
   });
 
+  it('reads a multi-branch fix list from the installed release line upward, as the server does', () => {
+    // One fix per release line: 1.2.5 is below the installed 2.0.0, so the
+    // upgrade remediation would take is 3.0.1, a major one.
+    expect(findingRemediationMarker({ packageType: 'npm', packageVersion: '2.0.0', fixedIn: ['1.2.5', '3.0.1'] }))
+      .toEqual({ kind: 'major', requirement: 'major', fixVersion: '3.0.1' });
+    expect(lowestFixVersion(['1.2.5', '3.0.1', '2.0.4'], 'npm', '2.0.0')).toBe('2.0.4');
+    // Nothing above the installed version: the lowest of them all, as before.
+    expect(lowestFixVersion(['1.2.5', '1.9.0'], 'npm', '2.0.0')).toBe('1.2.5');
+  });
+
   it('picks the lowest fixed version by the package type ordering', () => {
     expect(lowestFixVersion(['2.10.0', '2.9.1'], 'npm')).toBe('2.9.1');
     expect(lowestFixVersion([], 'npm')).toBeNull();

@@ -7,6 +7,7 @@ import api from '@/lib/api/session-client';
 import { ApiError, MfaRequiredError, StepUpRequiredError } from '@/lib/api/errors';
 import { clearAttachmentImageCache } from '@/lib/attachment-image-cache';
 import { syncAdminConsoleCookie } from '@/lib/admin-console';
+import { decodeJwt } from '@/lib/jwt';
 import { clearQueryCache } from '@/lib/query-cache';
 import { isEnrolmentPendingSession } from '@/lib/enrolment-session';
 import { setUnreadCount } from '@/lib/unread-count-store';
@@ -388,6 +389,28 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
   useEffect(() => api.onAccessTokenChange(syncAdminConsoleCookie), []);
 
   /**
+   * The session became a DIFFERENT PERSON's with no sign-out in between — a
+   * sign-in from `/auth/register` (open to a signed-in visitor, OAuth buttons
+   * included), or a sibling tab's sign-in handed over on the auth channel
+   * (which only reloads on an org change, and two people can share an org).
+   * Nothing else drops the previous person's cached reads and Ask transcript,
+   * and the shell's remount would repaint them from the cache. Keyed on the
+   * token's `sub`: a refresh or org switch keeps the person, a sign-out (null)
+   * has already cleared, and an impersonation start is `onIdentityChange`'s.
+   */
+  const tokenSubjectRef = useRef<string | null>(null);
+  useEffect(() => api.onAccessTokenChange((token) => {
+    const sub = token ? decodeJwt(token)?.payload.sub : null;
+    const subject = typeof sub === 'string' && sub ? sub : null;
+    const previous = tokenSubjectRef.current;
+    tokenSubjectRef.current = subject;
+    if (!subject || !previous || subject === previous || api.isImpersonating()) return;
+    abandonInFlightRefresh();
+    clearSessionCaches();
+    void refreshUser({ force: true });
+  }), [refreshUser, abandonInFlightRefresh]);
+
+  /**
    * A sibling tab switched org: its token (now this tab's) names the new org,
    * so drop the previous org's caches and reload the profile under it — the
    * same two steps `switchOrganization` takes for this tab's own switch.
@@ -416,8 +439,25 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
    * Handle session expiry — API client fires this when refresh fails.
    * Redirects to login page and clears local state.
    */
+  const endingImpersonationRef = useRef(false);
   useEffect(() => {
     return api.onSessionExpired((reason, detail) => {
+      // Still holding an impersonation token means IT ran out (every other end
+      // clears the token before telling us). It is not refreshable, but the
+      // operator's own session never left its cookie: end the impersonation
+      // and go back to it, as the banner's Stop does, instead of a sign-in
+      // page claiming they were signed out. Once, however many requests 401.
+      // A dead operator cookie makes `endImpersonation` sign out and go to '/'.
+      // Checked first: `endImpersonation` drops the token at once, so a 401 of
+      // the same expiry arriving meanwhile no longer looks like one.
+      if (endingImpersonationRef.current) return;
+      if (api.isImpersonating()) {
+        endingImpersonationRef.current = true;
+        void api.endImpersonation()
+          .then(() => { if (api.isAuthenticated()) void router.push('/dashboard'); }, () => undefined)
+          .finally(() => { endingImpersonationRef.current = false; });
+        return;
+      }
       // A session that ran its course (maximum age / idle timeout) says so in
       // plain words; any other rejection keeps the generic notice.
       // An inactivity sign-out (here or in another tab) says how long it was.
@@ -430,7 +470,16 @@ export function AuthProvider({ children, deferInit = false }: { children: ReactN
       clearSessionCaches();
       setUser(null);
       setOrganizations([]);
-      // Remember where they were so signing back in returns them there.
+      // Remember where they were so signing back in returns them there —
+      // unless another tab signed out ON PURPOSE: then the next person to sign
+      // in here must not land on this one's page. The guarded page's bounce
+      // remembers it as `user` clears, so it is dropped (claim included) once
+      // the navigation has happened, as this tab's own sign-out does.
+      if (detail?.deliberate) {
+        forgetReturnPath();
+        void Promise.resolve(router.push(target)).finally(forgetReturnPath);
+        return;
+      }
       rememberReturnPath(router.asPath);
       void router.push(target);
     });

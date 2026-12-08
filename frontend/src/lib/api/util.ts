@@ -30,10 +30,19 @@ export function parseRetryAfterSeconds(raw: string | null | undefined): number |
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined;
 }
 
+/**
+ * Decode a base64url segment (a JWT's header or claims) to text. The bytes are
+ * UTF-8 — the token carries the username, email and organization name — so
+ * `atob`'s one-char-per-byte string is decoded, not returned as is (which
+ * turned "Société" into "SociÃ©tÃ©"). A malformed sequence throws, like a
+ * malformed segment.
+ */
 export function base64UrlDecode(str: string): string {
   let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
   while (base64.length % 4) base64 += '=';
-  return atob(base64);
+  // Percent-escape each byte and let decodeURIComponent read them as UTF-8
+  // (no TextDecoder: it is missing from the jsdom build the suites run under).
+  return decodeURIComponent(Array.from(atob(base64), (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`).join(''));
 }
 
 /**

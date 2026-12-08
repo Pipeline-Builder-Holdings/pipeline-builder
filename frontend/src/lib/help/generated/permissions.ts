@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 0cf5f9201052352c8949a5e02ffd38943d1d69420d232b0f4670b4df84dd32ba
+// SOURCE-SHA256: b4f4115e29bbb6c7dff70267153057924c34efdd7da304b75e2768b6be07350b
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1207,7 +1207,7 @@ export const permissionsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Tenancy. The issued token is built from the target's identity, so it carries no isSuperAdmin claim — which means the x-org-id override is unavailable during impersonation. The session is pinned to one organization (today, the target's active org) and resolved strictly: if the target has no live membership there — or that org is soft-deleted — the token is issued with no organization context rather than falling back to some other org they belong to. An operator who asked to view a specific organization is never silently placed in a different one. It is not a way to roam between tenants."
+          "content": "Tenancy. The issued token is built from the target's identity, so it carries no isSuperAdmin claim — which means the x-org-id override is unavailable during impersonation. The session is pinned to one organization — the one the operator names, which must be an org the target is an active member of, or else the target's active org if they hold a live membership row there (a team a parent admin only entered on inherited authority doesn't count), else their earliest live membership — and authority is checked against that org. It is then resolved strictly at issuance: if the target has no live membership there — or that org is soft-deleted — the token is issued with no organization context rather than falling back to some other org they belong to. An operator who asked to view a specific organization is never silently placed in a different one. It is not a way to roam between tenants."
         },
         {
           "type": "text",

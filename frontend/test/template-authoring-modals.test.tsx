@@ -124,6 +124,16 @@ describe('CreateTemplateModal', () => {
     expect(at(apiFn('createPipelineTemplate').mock.calls, 0)[0]).toMatchObject({ name: 'web-template', visibility: 'private', inputs: [], props: PROPS });
   });
 
+  it('refuses a number input whose default is not a number, sending nothing (it was sent as null and refused)', async () => {
+    renderCreate({ pipeline: PIPELINE as never });
+    await screen.findByDisplayValue('repo');
+    fireEvent.change(screen.getByLabelText('Input type'), { target: { value: 'number' } });
+    fireEvent.change(screen.getByLabelText('Input default'), { target: { value: 'three' } });
+    fireEvent.click(createBtn());
+    expect(await screen.findByText('The default of input "repo" must be a number.')).toBeInTheDocument();
+    expect(apiFn('createPipelineTemplate')).not.toHaveBeenCalled();
+  });
+
   it('removing an input row above the focused one keeps focus and values on the right row', async () => {
     renderCreate({ pipeline: PIPELINE as never });
     await screen.findByDisplayValue('repo');
@@ -269,6 +279,16 @@ describe('EditTemplateModal', () => {
     await toLast();
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(apiFn('updatePipelineTemplate')).toHaveBeenCalledTimes(1));
+  });
+
+  it('refuses a reserved input name with a message, sending nothing', async () => {
+    renderEdit();
+    await screen.findByLabelText('Project *');
+    fireEvent.change(screen.getByLabelText('Input name'), { target: { value: 'constructor' } });
+    await toLast();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Input name "constructor" is reserved; choose another.')).toBeInTheDocument();
+    expect(apiFn('updatePipelineTemplate')).not.toHaveBeenCalled();
   });
 
   // Regression: the edit modal bounced to step one on an invalid name with no message.

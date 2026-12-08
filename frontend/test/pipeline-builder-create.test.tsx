@@ -248,9 +248,9 @@ describe('pipeline builder — the assembled create request', () => {
     change(screen.getByLabelText('Failure behavior'), 'warn');
     change(screen.getByLabelText('Step plugin Name *'), 'cdk-deploy');
     const install = section('Install commands');
-    click(install.getByRole('button', { name: '+ Add Command' }));
-    change(install.getByPlaceholderText('npm ci'), 'npm ci');
-    change(install.getByLabelText('Position'), 'post');
+    // After the plugin's own install commands.
+    click(at(install.getAllByRole('button', { name: '+ Add Command' }), 1));
+    change(install.getByLabelText('After plugin install commands 1'), 'npm ci');
     const env = section('Environment variables');
     click(env.getByRole('button', { name: '+ Add Variable' }));
     change(env.getByPlaceholderText('KEY'), 'NODE_ENV');

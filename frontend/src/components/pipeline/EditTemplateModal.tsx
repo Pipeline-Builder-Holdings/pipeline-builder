@@ -25,7 +25,7 @@ import CollapsibleSection from './editors/CollapsibleSection';
 import { WIZARD_STEPS } from '@/lib/wizard-validation';
 import { useIsDirty } from '@/hooks/useIsDirty';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
-import { BLANK_EDITABLE_INPUT, INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { BLANK_EDITABLE_INPUT, templateInputsProblem, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
 import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
 
 /** Props for {@link EditTemplateModal}. */
@@ -139,12 +139,11 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       formRef.current?.goToStep(0);
       return;
     }
-    for (const r of inputs) {
-      if (r.name.trim() && !INPUT_NAME_RE.test(r.name.trim())) {
-        setValidationError(`Input name "${r.name.trim()}" must be a valid identifier (letters, digits and underscores, not starting with a digit).`);
-        formRef.current?.goToStep(0);
-        return;
-      }
+    const inputsProblem = templateInputsProblem(inputs);
+    if (inputsProblem) {
+      setValidationError(inputsProblem);
+      formRef.current?.goToStep(0);
+      return;
     }
 
     const parsedProps = resolveProps();

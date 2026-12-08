@@ -1439,8 +1439,11 @@ own fetch was: opening the dialog spends one request of it even when another
 factor is then used.
 
 Enrolment and removal additionally require an **interactive session**: never an
-access key, never a scoped machine credential, and never an impersonated session,
-so an operator viewing an account can't leave a credential behind in it.
+access key, never a machine credential (`generate-token`, scoped or not — an
+unscoped one is recognised by its session slot, since its claims read like a
+device's), and never an impersonated session, so an operator viewing an account
+can't leave a credential behind in it, and a stored credential can't add or strip
+a factor (`403 INTERACTIVE_SESSION_REQUIRED`).
 
 Every passkey is created as **discoverable** (`residentKey: required`) with
 **user verification required**. Discoverable is what lets sign-in work before the
@@ -1642,7 +1645,7 @@ another live code to guess — so it stays at one, i.e. a code is good for at mo
 ### Turning it on
 
 Enrolment is two steps, and is **step-up gated** plus restricted to an
-**interactive session** (never an API key, a scoped machine token, or an
+**interactive session** (never an API key, a machine token, scoped or not, or an
 impersonated session — an operator viewing an account must not be able to leave a
 factor behind in it, or take one away):
 

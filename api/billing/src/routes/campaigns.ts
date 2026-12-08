@@ -30,6 +30,7 @@ import {
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
+import { BILLING_CURRENCY } from '../config/currency.js';
 import { aggregateCampaignLedgerSpend, endCampaign, normalizeCampaignId } from '../helpers/campaign.js';
 import { discountsEnabled } from '../helpers/discount-helpers.js';
 import { Campaign } from '../models/campaign.js';
@@ -51,6 +52,8 @@ function toCampaignResponse(c: CampaignDocument): Record<string, unknown> {
     budgetCents: c.budgetCents,
     spentCents: c.spentCents,
     remainingCents: c.budgetCents == null ? null : Math.max(0, c.budgetCents - c.spentCents),
+    /** The currency of the cent amounts (lower-case ISO 4217). */
+    currency: BILLING_CURRENCY,
     grantsCount: c.grantsCount,
     exclusive: c.exclusive,
     startsAt: c.startsAt?.toISOString(),

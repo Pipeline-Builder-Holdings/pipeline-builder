@@ -500,7 +500,7 @@ describe('Toolchain console: Canary', () => {
     fireEvent.change(screen.getByLabelText('Add canary org'), { target: { value: 'org-c' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add to canary' }));
     confirmStepUp();
-    await waitFor(() => expect(fns.setToolchainRollout).toHaveBeenCalledWith('1.5.0', ['org-a', 'org-b', 'org-c'], 'step-up-token'));
+    await waitFor(() => expect(fns.setToolchainRollout).toHaveBeenCalledWith('1.5.0', ['org-a', 'org-b', 'org-c'], ['org-a', 'org-b'], 'step-up-token'));
     expect(pageToast.warning).toHaveBeenCalledWith('Gamma has its own default — canary has no effect.');
   });
 
@@ -508,7 +508,17 @@ describe('Toolchain console: Canary', () => {
     await openCanary();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Acme' }));
     confirmStepUp();
-    await waitFor(() => expect(fns.setToolchainRollout).toHaveBeenCalledWith('1.5.0', ['org-b'], 'step-up-token'));
+    await waitFor(() => expect(fns.setToolchainRollout).toHaveBeenCalledWith('1.5.0', ['org-b'], ['org-a', 'org-b'], 'step-up-token'));
+  });
+
+  it('a change made from a stale read (412: another operator changed the canary) re-reads it and says so', async () => {
+    await openCanary();
+    fns.setToolchainRollout.mockRejectedValueOnce(new ApiError('The 1.5.0 canary changed since it was read.', 412, 'PRECONDITION_FAILED', { currentOrgIds: ['org-a', 'org-b', 'org-d'] }));
+    const reads = fns.getToolchainCanary.mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Acme' }));
+    confirmStepUp();
+    expect(await screen.findByText(/Someone else changed the 1\.5\.0 canary since it was loaded/)).toBeInTheDocument();
+    await waitFor(() => expect(fns.getToolchainCanary.mock.calls.length).toBeGreaterThan(reads));
   });
 
   it('applied thresholds re-read the gate with them and carry into the promotion', async () => {

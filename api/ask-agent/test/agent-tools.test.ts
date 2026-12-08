@@ -76,6 +76,7 @@ const client = () => ({ get: jest.fn<AnyFn>(), post: jest.fn<AnyFn>() });
 const pipeline = client();
 const plugin = client();
 const platform = client();
+const opsCenter = client();
 const compliance = client();
 const reporting = client();
 const quota = client();
@@ -103,6 +104,7 @@ const makeTools = (overrides: Partial<Parameters<typeof buildAgentTools>[0]> = {
     pipeline: pipeline as never,
     plugin: plugin as never,
     platform: platform as never,
+    opsCenter: opsCenter as never,
     compliance: compliance as never,
     reporting: reporting as never,
     quota: quota as never,
@@ -123,7 +125,7 @@ const makeTools = (overrides: Partial<Parameters<typeof buildAgentTools>[0]> = {
 const call = (name: string, input: unknown) => makeTools()[name].execute(input, {});
 
 /** Every mutating verb any tool could reach, across every client. */
-const ALL_CLIENTS = { pipeline, plugin, platform, compliance, reporting, quota };
+const ALL_CLIENTS = { pipeline, plugin, platform, opsCenter, compliance, reporting, quota };
 function postedPaths(): string[] {
   return Object.values(ALL_CLIENTS).flatMap((c) => c.post.mock.calls.map((args: unknown[]) => String(args[0])));
 }
@@ -340,6 +342,11 @@ describe('diagnosis — diagnose_notifications', () => {
   const wire = (configEmail: boolean) => {
     platform.get.mockImplementation(async (path: string) => {
       if (path === '/config') return { data: { serviceFeatures: { email: configEmail, billing: true } } };
+      throw new Error(`GET ${path} -> 404`);
+    });
+    // The alert destinations are ops-center's (/observability/*), not platform's.
+    opsCenter.get.mockImplementation(async (path: string) => {
+      if (path !== '/observability/alert-destinations') throw new Error(`GET ${path} -> 404`);
       return {
         data: {
           destinations: [
@@ -431,6 +438,7 @@ describe('diagnosis — diagnose_notifications', () => {
     // to an operator to turn on a switch that may already be on.
     emailStatus.mockResolvedValue('unknown');
     platform.get.mockRejectedValue(new Error('GET /config -> 503'));
+    opsCenter.get.mockRejectedValue(new Error('GET /observability/alert-destinations -> 503'));
     plugin.get.mockRejectedValue(new Error('GET /plugins/security-notifications -> 403'));
     compliance.get.mockRejectedValue(new Error('GET /compliance/notification-preferences -> 403'));
     const out = await call('diagnose_notifications', {});
@@ -450,8 +458,9 @@ describe('diagnosis — diagnose_notifications', () => {
       // /config answers, but without the email switch in it — the exact
       // narrowing this tool used to depend on silently.
       if (path === '/config') return { data: { serviceFeatures: { billing: true } } };
-      return { data: { destinations: [{ id: 'd1', channel: 'email', enabled: true }] } };
+      throw new Error(`GET ${path} -> 404`);
     });
+    opsCenter.get.mockResolvedValue({ data: { destinations: [{ id: 'd1', channel: 'email', enabled: true }] } });
     const out = await call('diagnose_notifications', {});
     expect(out.platform).toMatchObject({ email: 'unknown' });
     expect((out.finding as { severity: string }).severity).toBe('unknown');

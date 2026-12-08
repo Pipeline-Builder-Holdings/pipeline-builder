@@ -76,10 +76,11 @@ export function useMyPluginsList({ isAuthenticated, mineActive, favorites, seedQ
       const response = await api.listPlugins(p, { signal });
       return { items: response.data?.plugins || [], pagination: response.data?.pagination };
     },
-    // Only the "My plugins" tab reads (and URL-syncs) the list: its write-back
-    // replaces the whole query and would drop another tab's `?tab=`.
+    // Only the "My plugins" tab reads (and URL-syncs) the list.
     enabled: isAuthenticated && mineActive,
     urlSync: mineActive,
+    // `?q=` only seeds the name filter (below); the filter's own key carries it after.
+    consumedQueryKeys: ['q'],
     // A plugin write anywhere (upload, build, install change) re-reads the page.
     tags: [queryTags.plugins],
   });

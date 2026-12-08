@@ -13,8 +13,8 @@ import { readPreferences, setPreference, usePreferences } from '@/lib/preference
 
 /**
  * Flip `pluginId` in the scope's favorites. Applies immediately, then writes
- * through to the server best-effort (a failure keeps the local state — the next
- * load reseeds an empty server from it). Returns whether it is now a favorite.
+ * through to the server best-effort (a failure keeps the local state until the
+ * next load, where the server's set wins). Returns whether it is now a favorite.
  */
 export function toggleFavorite(userId: string | undefined, orgId: string | undefined, pluginId: string): boolean {
   const next = new Set(readPreferences(userId, orgId).favorites);

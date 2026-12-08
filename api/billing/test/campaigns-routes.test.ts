@@ -167,6 +167,13 @@ describe('GET /admin/campaigns', () => {
     expect(body.pagination).toMatchObject({ total: 2, limit: 10, offset: 0 });
   });
 
+  it('names the currency of its cent amounts (BILLING_CURRENCY), so the console never assumes dollars', async () => {
+    listed = [seed()];
+    await call(handler('get', '/admin/campaigns'), { query: {} });
+    const [, , body] = mockSendSuccess.mock.calls[0] as [unknown, number, { campaigns: Row[] }];
+    expect(body.campaigns[0]).toMatchObject({ currency: 'usd' });
+  });
+
   it('derives budgetExhausted / open from the numbers', async () => {
     listed = [seed({ spentCents: 10_000 })];
     await call(handler('get', '/admin/campaigns'), { query: { active: 'false' } });

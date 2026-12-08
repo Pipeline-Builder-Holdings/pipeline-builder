@@ -38,7 +38,7 @@ import { askQuotaDetail, servedByOf, type AskQuotaDetail } from './ask.js';
 import { buildAgentTools } from '../services/agent-tools.js';
 import { addTokens, NO_TOKENS, recordAi, recordAiTokens, type TurnTokens } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
-import { complianceClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
+import { complianceClient, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
 import { sendAskFailure } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
@@ -258,6 +258,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         pipeline: pipelineClient(userAuth, onBehalf, turnSignal),
         plugin: pluginClient(userAuth, onBehalf, turnSignal),
         platform: platformClient(userAuth, onBehalf, turnSignal),
+        opsCenter: opsCenterClient(userAuth, onBehalf, turnSignal),
         compliance: complianceClient(userAuth, onBehalf, turnSignal),
         reporting: reportingClient(userAuth, onBehalf, turnSignal),
         quota: quotaClient(userAuth, onBehalf, turnSignal),

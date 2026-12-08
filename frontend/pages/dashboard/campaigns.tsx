@@ -20,13 +20,10 @@ import { Pagination } from '@/components/ui/Pagination';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
+import { formatCents } from '@/lib/format';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
 
-/** Cents → `$1,234.56`, so a budget reads as money rather than an integer. */
-function money(cents: number): string {
-  return `$${(cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 /**
  * Campaigns page (system admin only) — the identity a set of discount codes and
@@ -129,8 +126,8 @@ export default function CampaignsPage() {
           ? <span className="text-fg-subtle">Unlimited</span>
           : (
             <div className="tabular-nums">
-              <div>{money(c.spentCents)} <span className="text-fg-subtle">of {money(c.budgetCents)}</span></div>
-              <div className="text-xs text-fg-subtle">{money(c.remainingCents ?? 0)} left</div>
+              <div>{formatCents(c.spentCents, c.currency)} <span className="text-fg-subtle">of {formatCents(c.budgetCents, c.currency)}</span></div>
+              <div className="text-xs text-fg-subtle">{formatCents(c.remainingCents ?? 0, c.currency)} left</div>
             </div>
           )
       ),

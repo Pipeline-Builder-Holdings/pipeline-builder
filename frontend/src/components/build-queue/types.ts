@@ -40,3 +40,13 @@ export interface DlqJob extends FailedJob {
   createdAt?: string;
 }
 
+
+/**
+ * A failed job's identity on screen: its tier queue AND its id. BullMQ mints ids
+ * per tier queue, so the failed listing (which spans every tier) can hold two
+ * rows with the same id — keyed by id alone, an action on one row ran against
+ * the other's tier (a Retry re-ran, a Dismiss deleted, someone else's build).
+ */
+export function failedJobKey(job: Pick<FailedJob, 'id' | 'tier'>): string {
+  return `${job.tier ?? ''}/${job.id}`;
+}

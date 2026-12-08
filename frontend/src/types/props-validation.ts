@@ -39,6 +39,8 @@ export function validateFormState(state: FormBuilderState): Record<string, strin
       break;
     case 'codestar':
       if (!state.synth.codestar.repo.trim()) errors['synth.codestar.repo'] = 'Repository is required';
+      // The service refuses a codestar repo without "/" (PIPELINE_SOURCE_INVALID); a template's `{{ vars.* }}` is baked at instantiate.
+      else if (!state.synth.codestar.repo.includes('{{') && !state.synth.codestar.repo.includes('/')) errors['synth.codestar.repo'] = 'Format: owner/repo';
       if (!state.synth.codestar.connectionArn.trim()) errors['synth.codestar.connectionArn'] = 'Connection ARN is required';
       // The service's rule (PIPELINE_SOURCE_INVALID); a template's `{{ vars.* }}` is baked at instantiate.
       else if (!state.synth.codestar.connectionArn.includes('{{') && !isConnectionArn(state.synth.codestar.connectionArn)) errors['synth.codestar.connectionArn'] = CONNECTION_ARN_MESSAGE;

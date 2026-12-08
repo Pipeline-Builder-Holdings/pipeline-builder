@@ -105,6 +105,25 @@ describe('review moderation races', () => {
     expect(review.status).toBe('removed');
   });
 
+  it('a security report on an automatically held (burst) review upgrades the hold, so the author cannot delete the report away', async () => {
+    const review = seedReview('held');
+    await reviewsSvc.reportReview(REVIEWER({ userId: 'u-sec', orgId: 'org-s' }), review.id as string, { category: 'security' });
+    expect(review).toMatchObject({ status: 'held', holdReason: 'security' });
+    expect(await code(reviewsSvc.deleteReview(REVIEWER(), review.id as string))).toBe('CONFLICT');
+  });
+
+  it('an author delete that read an automatic hold loses to a security report that upgraded it meanwhile', async () => {
+    const review = seedReview('held');
+    const real = store.reviews.byId;
+    jest.spyOn(store.reviews, 'byId').mockImplementationOnce(async (id: string) => {
+      const row = await real(id);
+      return row ? { ...row, holdReason: 'burst' } as typeof row : row;
+    });
+    review.holdReason = 'security';
+    expect(await code(reviewsSvc.deleteReview(REVIEWER(), review.id as string))).toBe('CONFLICT');
+    expect(await store.reviews.byId(review.id as string)).not.toBeNull();
+  });
+
   it('an author edit that read "published" does not rewrite (or re-hold) a review removed meanwhile', async () => {
     const review = seedReview('removed');
     staleRead(review, 'published');

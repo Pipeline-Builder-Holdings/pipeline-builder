@@ -103,8 +103,13 @@ jest.unstable_mockModule('../src/controllers/token-exchange.js', () => ({
   revokeKey: tagged('revokeKey'),
 }));
 
+// The gate reads the session's slot: an interactive one unless a test says otherwise.
+jest.unstable_mockModule('../src/services/session/session-store.js', () => ({
+  findSlot: async () => ({ id: 'sess-1', kind: 'interactive' }),
+}));
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const webauthnRouter = (await import('../src/routes/webauthn.js')).default as any;
+const webauthnRouter =(await import('../src/routes/webauthn.js')).default as any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const authRouter = (await import('../src/routes/auth.js')).default as any;
 const { requireInteractiveSession } = await import('../src/middleware/require-interactive-session.js');
@@ -185,16 +190,16 @@ describe('passkey route gates', () => {
 });
 
 describe('requireInteractiveSession', () => {
-  const run = (user: Record<string, unknown> | undefined) => {
+  const run = async (user: Record<string, unknown> | undefined) => {
     const next = jest.fn();
-    requireInteractiveSession({ user } as never, {} as never, next);
+    await requireInteractiveSession({ user } as never, {} as never, next);
     return next.mock.calls.length > 0;
   };
 
   const session = { sub: 'u1', sid: 'sess-1', principalType: 'user', token_use: 'access' };
 
-  it('admits a person\'s own signed-in session', () => {
-    expect(run(session)).toBe(true);
+  it('admits a person\'s own signed-in session', async () => {
+    expect(await run(session)).toBe(true);
   });
 
   it.each([
@@ -202,9 +207,9 @@ describe('requireInteractiveSession', () => {
     ['a scoped machine credential', { ...session, scope: 'reporting:ingest' }],
     ['an impersonated session', { ...session, impersonatorId: 'admin-1' }],
     ['no credential at all', undefined],
-  ])('refuses %s', (_label, user) => {
+  ])('refuses %s', async (_label, user) => {
     (sendError as jest.Mock<AnyFn>).mockClear();
-    expect(run(user as Record<string, unknown> | undefined)).toBe(false);
+    expect(await run(user as Record<string, unknown> | undefined)).toBe(false);
     expect(sendError).toHaveBeenCalledWith(expect.anything(), 403, expect.any(String), 'INTERACTIVE_SESSION_REQUIRED');
   });
 });

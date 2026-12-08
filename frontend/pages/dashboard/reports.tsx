@@ -81,35 +81,47 @@ const DATE_PRESETS: { label: string; days: number }[] = [
   { label: 'Last 365d', days: 365 },
 ];
 
-/** Rolling window ending today, `days` back. */
-const presetRange = (days: number) => localDaysBack(days);
+/** Rolling window of `days` calendar days ending (and including) today. */
+const presetRange = (days: number) => localDaysBack(days - 1);
 
-/** Parse a `YYYY-MM-DD` string as LOCAL midnight (matches `localDay`), so
- *  clamp arithmetic doesn't drift by a day against the native date inputs. */
-function parseDay(s: string): Date {
-  return new Date(`${s}T00:00:00`);
+const DAY_MS = 86_400_000;
+
+/** `YYYY-MM-DD` as a calendar-day number (UTC epoch days: no DST, no zone). */
+function dayNumber(s: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS : Number.NaN;
 }
 
-/** Whole days between a `YYYY-MM-DD` bound and an anchor date (anchor − from). */
-function spanDays(from: string, anchor: Date): number {
-  return Math.round((anchor.getTime() - parseDay(from).getTime()) / 86_400_000);
+/** The calendar day `n` days after `s` (`YYYY-MM-DD`). */
+function addDays(s: string, n: number): string {
+  return new Date((dayNumber(s) + n) * DAY_MS).toISOString().slice(0, 10);
 }
 
 /**
- * Clamp a requested `from` to the tab's effective cap so the frontend never
- * issues an over-range request. Returns the (possibly narrowed) `from` and
- * whether it was clamped. An empty `from` is left as-is (the backend applies its
- * default window, which is within retention).
+ * The `to` the reports API is sent: the day AFTER the last picked day. The API
+ * reads a date-only bound as that day's START (`started_at <= to` at midnight,
+ * or `< to` at local midnight in the bucketing zone), so sending the picked
+ * "To" day itself dropped that whole day — and every preset ends today, so
+ * today's runs never showed. A `from` with no `to` runs through today. Both
+ * empty: no bound (the backend's default window).
  */
-function clampFrom(from: string, to: string, maxDays: number): { from: string; clamped: boolean } {
-  if (!from) return { from: '', clamped: false };
-  const anchor = to ? parseDay(to) : new Date();
-  if (Number.isNaN(anchor.getTime()) || Number.isNaN(parseDay(from).getTime())) return { from, clamped: false };
-  if (spanDays(from, anchor) > maxDays) {
-    const c = new Date(anchor);
-    c.setDate(c.getDate() - maxDays);
-    return { from: localDay(c), clamped: true };
-  }
+function requestTo(from: string, to: string, today: string): string {
+  if (to) return addDays(to, 1);
+  return from ? addDays(today, 1) : '';
+}
+
+/**
+ * Clamp a requested `from` so the window `[from, endExclusive)` the API reads
+ * spans at most `maxDays` — the frontend never issues an over-range request.
+ * Returns the (possibly narrowed) `from` and whether it was clamped. An empty
+ * `from` is left as-is (the backend applies its default window, which is within
+ * retention).
+ */
+function clampFrom(from: string, endExclusive: string, maxDays: number): { from: string; clamped: boolean } {
+  if (!from || !endExclusive) return { from, clamped: false };
+  const span = dayNumber(endExclusive) - dayNumber(from);
+  if (Number.isNaN(span)) return { from, clamped: false };
+  if (span > maxDays) return { from: addDays(endExclusive, -maxDays), clamped: true };
   return { from, clamped: false };
 }
 
@@ -181,7 +193,8 @@ export default function ReportsPage() {
   const effectiveMax = serverCap[topTab] != null ? Math.min(baseMax, serverCap[topTab]) : baseMax;
 
   // Clamp the requested range to the tab cap so no over-range request is issued.
-  const { from: clampedFrom, clamped } = clampFrom(dateFrom, dateTo, effectiveMax);
+  const sentTo = requestTo(dateFrom, dateTo, localDay(new Date()));
+  const { from: clampedFrom, clamped } = clampFrom(dateFrom, sentTo, effectiveMax);
 
   // Safety net: if a range error still comes back (retention estimate was too
   // generous), record the backend's tighter cap → re-clamp → the active tab
@@ -207,8 +220,8 @@ export default function ReportsPage() {
   // ONE scope for every panel: the rollup switch is threaded through every
   // rollup-aware report on every tab, not just some of them.
   const filters: SharedFilters = useMemo(
-    () => ({ dateFrom: clampedFrom, dateTo, interval: timeInterval, includeDescendants, systemAdmin: isSuperAdmin }),
-    [clampedFrom, dateTo, timeInterval, includeDescendants, isSuperAdmin],
+    () => ({ dateFrom: clampedFrom, dateTo: sentTo, interval: timeInterval, includeDescendants, systemAdmin: isSuperAdmin }),
+    [clampedFrom, sentTo, timeInterval, includeDescendants, isSuperAdmin],
   );
 
   // The rollup toggle only shows when the active org parents teams — there's

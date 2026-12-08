@@ -23,6 +23,7 @@ const mockEnqueueBuild = jest.fn<(...a: any[]) => Promise<void>>(async () => und
 const mockDeployVersion = jest.fn<(...a: any[]) => Promise<any>>(async () => ({ id: 'p-1' }));
 const mockSubmitAfterBuild = jest.fn<(...a: any[]) => Promise<any>>(async () => ({ ok: true, message: 'Publish request submitted', requestId: 'r-1', status: 'pending' }));
 const producesImage = { value: false };
+const mockDecrementQuota = jest.fn<(...a: any[]) => Promise<void>>(async () => undefined);
 const spec = { value: { name: 'lint', version: '1.0.0', commands: ['lint'], description: 'Lints.' } as Record<string, unknown> };
 const mockOrgId = { value: 'org-1' };
 const mockPutPluginArtifact = jest.fn<(...a: any[]) => Promise<void>>(async () => undefined);
@@ -44,7 +45,7 @@ jest.unstable_mockModule('../src/queue/build-credits.js', () => ({
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   reserveQuota: async () => ({ exceeded: false, quota: { resetAt: '2026-09-24T00:00:00.000Z', used: 1, limit: 10 } }),
-  decrementQuota: jest.fn(),
+  decrementQuota: (...a: any[]) => mockDecrementQuota(...a),
   resolveVisibility: (_req: unknown, v: string | undefined) => v ?? 'org',
   userHasPermission: (req: any, p: string) => (req.user?.permissions ?? []).includes(p),
   createComplianceClient: () => ({ validatePlugin: async () => ({ blocked: false, violations: [], warnings: [] }) }),
@@ -179,6 +180,27 @@ describe('POST /plugins with publishRequest=true', () => {
     await done;
     expect(res.status).toHaveBeenCalledWith(201);
     expect(mockSubmitAfterBuild).not.toHaveBeenCalled();
+  });
+});
+
+// A metadata-only upload stores its version in `deployVersion`. A step after
+// that throwing (the source record, the publish request) used to refund the
+// `plugins` slot the stored row was charged to — the row stayed, its quota unit
+// came back, and the version's later delete refunded it a second time.
+describe('POST /plugins (metadata_only) — quota after the version is stored', () => {
+  it('keeps the plugins slot when a post-store step throws', async () => {
+    mockKeepVersionSource.mockRejectedValueOnce(new Error('db blip'));
+    const { done } = call({ visibility: 'org' }, ['plugins:write']);
+    await expect(done).rejects.toThrow('db blip');
+    expect(mockDeployVersion).toHaveBeenCalledTimes(1);
+    expect(mockDecrementQuota).not.toHaveBeenCalled();
+  });
+
+  it('still refunds when the deploy itself fails (nothing stored)', async () => {
+    mockDeployVersion.mockRejectedValueOnce(new Error('deploy failed'));
+    const { done } = call({ visibility: 'org' }, ['plugins:write']);
+    await expect(done).rejects.toThrow('deploy failed');
+    expect(mockDecrementQuota).toHaveBeenCalledTimes(1);
   });
 });
 

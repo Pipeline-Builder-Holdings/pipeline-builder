@@ -16,8 +16,8 @@ import { useMutation } from '@/hooks/useMutation';
 import { MfaRequiredError } from '@/lib/api/errors';
 import type { SupportFloorUpdate } from '@/lib/api/domains/billing';
 import { formatError } from '@/lib/constants';
-import { formatCents } from '@/lib/format';
-import type { Subscription } from '@/types';
+import { formatCents, minorUnitExponent, minorUnitsToInput, toMinorUnits } from '@/lib/format';
+import type { Subscription, SupportFloorAgreement } from '@/types';
 
 /** What the route keeps of a note. */
 const NOTE_MAX = 500;
@@ -48,12 +48,14 @@ export function SupportFloorModal({ subscription, onClose, onSaved }: Props) {
   const toast = useToast();
   const current = subscription.supportFloorOverride ?? null;
   const [seats, setSeats] = useState(current ? String(current.seats) : '');
-  const [floor, setFloor] = useState(current ? (current.floorCents / 100).toFixed(2) : '');
+  const currency = subscription.currency || 'usd';
+  // The floor is typed in MAJOR units of the account's currency; JPY has no
+  // minor unit and KWD has three, so the conversion follows the currency.
+  const [floor, setFloor] = useState(current ? minorUnitsToInput(current.floorCents, currency) : '');
   const [note, setNote] = useState(current?.note ?? '');
   const [seatsError, setSeatsError] = useState<string | null>(null);
   const [floorError, setFloorError] = useState<string | null>(null);
   const [pending, setPending] = useState<SupportFloorUpdate | null>(null);
-  const currency = subscription.currency || 'usd';
 
   const save = useMutation({
     fn: async (body: SupportFloorUpdate, stepUpToken: string) => {
@@ -63,26 +65,30 @@ export function SupportFloorModal({ subscription, onClose, onSaved }: Props) {
     },
     scopeKey: subscription.id,
     formatError: (e) => (e instanceof MfaRequiredError ? '' : formatError(e, 'Could not change the support floor')),
-    onSuccess: (agreement) => {
-      toast.success(agreement
-        ? `Support floor set to ${formatCents(agreement.floorCents, currency)} a month, agreed at ${agreement.seats.toLocaleString('en-US')} seats`
-        : 'Support floor cleared. The account is back on the computed ramp.');
-      onSaved();
-      onClose();
-    },
+    onSuccess: (agreement) => saved(agreement),
+    // Refused again for step-up (the token raced its expiry): the global dialog
+    // replayed the PUT, so the floor IS set — land it like a direct save.
+    onStepUpResumed: (replay) => saved((replay as Awaited<ReturnType<typeof api.setSupportFloor>>).data?.supportFloorOverride ?? null),
   });
+  function saved(agreement: SupportFloorAgreement | null) {
+    toast.success(agreement
+      ? `Support floor set to ${formatCents(agreement.floorCents, currency)} a month, agreed at ${agreement.seats.toLocaleString('en-US')} seats`
+      : 'Support floor cleared. The account is back on the computed ramp.');
+    onSaved();
+    onClose();
+  }
 
   const submit = () => {
     save.reset();
     const s = seats.trim() === '' ? NaN : Number(seats);
     const f = floor.trim() === '' ? NaN : Number(floor);
     const badSeats = !Number.isInteger(s) || s < 0 || s > MAX_SEATS;
-    const badFloor = !Number.isFinite(f) || f < 0 || Math.round(f * 100) > MAX_FLOOR_CENTS;
+    const badFloor = !Number.isFinite(f) || f < 0 || toMinorUnits(f, currency) > MAX_FLOOR_CENTS;
     setSeatsError(badSeats ? `Enter the seat count this price was agreed at (a whole number from 0 to ${MAX_SEATS.toLocaleString('en-US')}).` : null);
     setFloorError(badFloor ? `Enter a monthly floor of 0 or more, up to ${formatCents(MAX_FLOOR_CENTS, currency)}.` : null);
     if (badSeats || badFloor) return;
     const trimmed = note.trim();
-    setPending({ seats: s, floorCents: Math.round(f * 100), ...(trimmed ? { note: trimmed } : {}) });
+    setPending({ seats: s, floorCents: toMinorUnits(f, currency), ...(trimmed ? { note: trimmed } : {}) });
   };
 
   const clear = () => {
@@ -136,7 +142,7 @@ export function SupportFloorModal({ subscription, onClose, onSaved }: Props) {
               <Input type="number" min={0} step={1} inputMode="numeric" value={seats} onChange={(e) => setSeats(e.target.value)} />
             </FormField>
             <FormField label={`Monthly floor (${currency.toUpperCase()})`} error={floorError ?? undefined}>
-              <Input type="number" min={0} step="0.01" inputMode="decimal" value={floor} onChange={(e) => setFloor(e.target.value)} />
+              <Input type="number" min={0} step={10 ** -minorUnitExponent(currency)} inputMode="decimal" value={floor} onChange={(e) => setFloor(e.target.value)} />
             </FormField>
           </div>
           <div className="mt-3">

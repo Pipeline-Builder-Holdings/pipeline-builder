@@ -195,3 +195,44 @@ describe('a dependency check that never answers', () => {
     expect(res.status).toHaveBeenCalledWith(503);
   });
 });
+
+describe('a slow dependency check that answers within its own budget', () => {
+  // The built-in postgres probe waits up to HEALTH_POSTGRES_TIMEOUT_MS (3 s by
+  // default) before it calls the database disconnected. A bound below that on
+  // /ready turned a database answering in 2.5 s into a 503 on every pod at
+  // once — the readiness probes themselves allow 5 s or more.
+  const slow = {
+    serviceName: 'test-service',
+    checkDependencies: () => new Promise<Record<string, 'connected'>>((resolve) => {
+      setTimeout(() => resolve({ postgres: 'connected', redis: 'connected' }), 2_500);
+    }),
+  };
+
+  it('/ready reports it ready, with every dependency\'s status', async () => {
+    jest.useFakeTimers();
+    try {
+      const res = mockRes();
+      const pending = createReadinessCheck(slow)(mockReq(), res);
+      await jest.advanceTimersByTimeAsync(2_500);
+      await pending;
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ dependencies: { postgres: 'connected', redis: 'connected' } }));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('/health still answers within the startup probe (3 s): unknown past 2 s', async () => {
+    jest.useFakeTimers();
+    try {
+      const res = mockRes();
+      const pending = createHealthCheck(slow)(mockReq(), res);
+      await jest.advanceTimersByTimeAsync(2_000);
+      await pending;
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ dependencies: { check: 'unknown' } }));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

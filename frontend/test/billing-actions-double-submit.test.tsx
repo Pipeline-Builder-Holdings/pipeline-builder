@@ -126,3 +126,29 @@ describe('billing writes are single-flight', () => {
     expect(result.current.committing).toBe(false);
   });
 });
+
+describe('cancel — step-up replay', () => {
+  it('a cancel the global step-up dialog replays reloads the page when it lands, rather than showing the plan still active', async () => {
+    // The StepUpModal's token raced its expiry: the server refused again, the
+    // global dialog took over and REPLAYED the cancel. The plan was cancelled,
+    // but the page never reloaded and kept showing it active.
+    const { StepUpRequiredError } = jest.requireActual<typeof import('../src/lib/api/errors')>('../src/lib/api/errors');
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true }));
+    cancelSubscription.mockRejectedValue(err);
+    const onReload = jest.fn();
+    const { result } = renderHook(() => useBillingActions({
+      subscription: SUB,
+      plans: [FREE_PLAN] as never,
+      bundles: [],
+      billingInterval: 'monthly',
+      billingProvider: 'stripe',
+      onReload,
+      changeTab: jest.fn(),
+    }));
+    act(() => { result.current.setConfirmCancel(true); });
+    await act(async () => { await result.current.handleCancel('tok'); await Promise.resolve(); await Promise.resolve(); });
+    expect(onReload).toHaveBeenCalledTimes(1);
+    expect(result.current.confirmCancel).toBe(false);
+  });
+});

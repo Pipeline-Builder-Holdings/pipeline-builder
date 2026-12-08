@@ -98,6 +98,31 @@ describe('ApiCore stream abort', () => {
   });
 });
 
+describe('ApiCore stream after a refresh into another identity', () => {
+  /** A decodable access token for `sub` in `organizationId`. */
+  const token = (sub: string, organizationId: string) =>
+    `h.${Buffer.from(JSON.stringify({ sub, organizationId, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.s`;
+
+  afterEach(() => { localStorage.clear(); });
+
+  it('does not re-open a stream under the org a sibling tab switched to', async () => {
+    const core = new ApiCore();
+    core.setTokens({ accessToken: token('u1', 'org-1') });
+    let streams = 0;
+    global.fetch = jest.fn<AnyFn>(async (url: string) => {
+      if (url.endsWith('/api/auth/refresh')) return res(200, { data: { accessToken: token('u1', 'org-2') } });
+      streams += 1;
+      return res(401, { code: 'TOKEN_EXPIRED', message: 'Token has expired' });
+    }) as unknown as typeof fetch;
+
+    const err = await core.streamRequest('/api/ai/generate', {}).next().catch((e: unknown) => e) as ApiError;
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.code).toBe('SESSION_IDENTITY_CHANGED');
+    expect(streams).toBe(1);
+  });
+});
+
 describe('registry error narrowing', () => {
   it('turns a 409 into a ConflictError with its reason', () => {
     const narrowed = toRegistryError(new ApiError('exists', 409, 'CONFLICT', { reason: 'target-exists' }));

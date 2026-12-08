@@ -114,6 +114,7 @@ export function DoraTab({ filters, enabled, canMark, markReadOnly = false, onSta
         markReadOnly={markReadOnly}
         onMarkOutcome={handleMarkOutcome}
         requestedFrom={filters.dateFrom}
+        windowTz={data.tz}
         doraScope={{
           pipelineId,
           environment,

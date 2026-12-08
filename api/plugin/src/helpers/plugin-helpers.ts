@@ -205,6 +205,12 @@ export interface PluginBuildJobData {
    */
   slotHandedOff?: boolean;
   /**
+   * Set once the build stored its version (`persistVersion`'s `onStored`): the
+   * reserved slot is then the stored row's, so a step after the store failing
+   * the job must not release it (see `releasePluginQuota`).
+   */
+  versionStored?: boolean;
+  /**
    * Set once the build context (local scratch dir + staged object) has been
    * deleted, which the terminal failure path does. A job carrying this can never
    * be retried — `ensureLocalBuildContext` has nothing left to rehydrate from —

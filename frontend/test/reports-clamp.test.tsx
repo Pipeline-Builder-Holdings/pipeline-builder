@@ -14,6 +14,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ReportsPage from '../pages/dashboard/reports';
+import { localDay } from '../src/lib/local-day';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 
@@ -100,6 +101,47 @@ describe('ReportsPage — per-tab date-range clamp', () => {
       .map((c) => callSpanDays(c[0] as { from?: string; to?: string }))
       .filter((n): n is number => n != null);
     expect(spans.every((s) => s <= 7)).toBe(true);
+    expect(screen.queryByText(/maximum for pipeline reports/i)).not.toBeInTheDocument();
+  });
+
+  it('a preset ending today covers today: the API is sent the day after as the exclusive end', async () => {
+    // The server reads a date-only bound as that day's START (UTC midnight for
+    // `started_at <= to`, local midnight in `tz` for `< to`), so sending the
+    // picked "To" day itself excluded that whole day — every preset, all of
+    // which end today, hid today's runs.
+    render(<ReportsPage />);
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    getExecutionCount.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Last 7d' }));
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    const arg = getExecutionCount.mock.calls.at(-1)![0] as { from: string; to: string };
+    // `to` is the day AFTER today (the exclusive end the API reads); `from` is
+    // six days back: seven days, today included — not eight, and not today-less.
+    const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return localDay(d); };
+    expect(arg.to).toBe(day(1));
+    expect(arg.from).toBe(day(-6));
+    expect(callSpanDays(arg)).toBe(7);
+  });
+
+  it('sends the bucketing timezone with a range, so the API reads its date-only days as LOCAL days', async () => {
+    // Without `tz` the execution routes read `YYYY-MM-DD` as UTC midnight, so a
+    // Chicago viewer's day ended at 18:00 and the evening's runs fell out.
+    render(<ReportsPage />);
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    getExecutionCount.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Last 7d' }));
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    const arg = getExecutionCount.mock.calls.at(-1)![0] as { tz?: string };
+    expect(arg.tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  });
+
+  it('a preset of exactly the cap is sent whole and not clamped', async () => {
+    render(<ReportsPage />);
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    getExecutionCount.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Last 30d' }));
+    await waitFor(() => expect(getExecutionCount).toHaveBeenCalled());
+    expect(callSpanDays(getExecutionCount.mock.calls.at(-1)![0] as { from: string; to: string })).toBe(30);
     expect(screen.queryByText(/maximum for pipeline reports/i)).not.toBeInTheDocument();
   });
 

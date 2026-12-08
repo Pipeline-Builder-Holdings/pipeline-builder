@@ -44,8 +44,9 @@ interface ExemptionManagerProps {
  */
 function toExpiryInstant(cell: string): string | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(cell)) {
+    // A day off the calendar (`2027-02-30`) passes through unconverted.
     const iso = localDayEndIso(cell);
-    return Number.isNaN(Date.parse(iso)) ? null : iso;
+    return iso === cell ? null : iso;
   }
   const ms = Date.parse(cell);
   return Number.isNaN(ms) ? null : new Date(ms).toISOString();
@@ -212,13 +213,20 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
       // that local day (as the extend form does); any other parseable date is
       // normalised to its ISO instant; anything else refuses the file by row.
       const badExpiry: number[] = [];
+      // A PARTLY filled row is refused by row, not dropped: dropping it left the
+      // result reading "Imported N" with the missing row never mentioned. A
+      // wholly blank row (a spreadsheet's trailing `,,,`) is no row at all.
+      const incomplete: number[] = [];
       const parsedExemptions = parsed.rows
         .map((r, i) => ({ r, row: i + 2 })) // +2: 1-based, after the header
         .flatMap(({ r, row }) => {
           const ruleId = r.ruleId?.trim();
           const entityId = r.entityId?.trim();
           const reason = r.reason?.trim();
-          if (!ruleId || !entityId || !reason) return [];
+          if (!ruleId || !entityId || !reason) {
+            if (Object.values(r).some((v) => v.trim() !== '')) incomplete.push(row);
+            return [];
+          }
           const entityType = (r.entityType ?? '').trim().toLowerCase();
           if (entityType !== 'plugin' && entityType !== 'pipeline') badType.push(row);
           const expiresRaw = r.expiresAt?.trim();
@@ -233,6 +241,14 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
             expiresAt,
           }];
         });
+
+      if (incomplete.length > 0) {
+        setBulkError(
+          `A row is missing ruleId, entityId or reason — check row(s) ${incomplete.slice(0, 10).join(', ')}`
+          + `${incomplete.length > 10 ? ` and ${incomplete.length - 10} more` : ''}. Nothing was imported.`,
+        );
+        return;
+      }
 
       if (badType.length > 0) {
         setBulkError(

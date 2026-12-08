@@ -4,7 +4,7 @@
 import { ASK_AGENT_PROPOSER } from '@pipeline-builder/api-core/ask-proposals';
 import { config } from '../../config';
 import { ApiError, MfaRequiredError, QuotaExceededError, StepUpRequiredError } from '../errors';
-import { API_URL, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds, type ProposedByOptions } from '../util';
+import { API_URL, decodeTokenClaims, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds, type ProposedByOptions } from '../util';
 import { ImpersonatingClient } from './impersonation';
 import { CLIENT_TYPE, CLIENT_TYPE_HEADER, type ApiRequestOptions } from './shared';
 
@@ -39,6 +39,33 @@ function isMutatingMethod(method: string | undefined): boolean {
   return /POST|PUT|PATCH|DELETE/i.test(method ?? '');
 }
 
+/** `code` of the refusal to re-send a write under another identity (see `send`). */
+const SESSION_IDENTITY_CHANGED = 'SESSION_IDENTITY_CHANGED';
+
+/**
+ * Whether two access tokens speak for the same person in the same org. A
+ * token that will not decode is not evidence of a change.
+ */
+export function sameIdentity(a: string | null, b: string | null): boolean {
+  if (!a || !b) return a === b;
+  try {
+    const x = decodeTokenClaims(a);
+    const y = decodeTokenClaims(b);
+    return x.sub === y.sub && x.organizationId === y.organizationId;
+  } catch {
+    return true;
+  }
+}
+
+/** The refusal itself: the 401 means the server never ran the request. */
+export function identityChangedError(): ApiError {
+  return new ApiError(
+    'Your session moved to a different organization or account while this was being sent, so it was not applied. Check the page and try again.',
+    409,
+    SESSION_IDENTITY_CHANGED,
+  );
+}
+
 /**
  * The request layer of the api client: one request/response contract for
  * every call — auth headers, timeout and cancellation, the 401 refresh-and-
@@ -58,7 +85,9 @@ export class RequestClient extends ImpersonatingClient {
    *  - On a 401 that says the access token is no good (`TOKEN_EXPIRED`,
    *    `TOKEN_INVALID`, `TOKEN_MISSING`, `TOKEN_REVOKED`): transparently
    *    refreshes the access token once and retries. Any other 401 — a refused
-   *    credential above all — is thrown as itself, never re-sent.
+   *    credential above all — is thrown as itself, never re-sent. A write is
+   *    not re-sent when the refresh came back for another person or org: it
+   *    throws 409 `SESSION_IDENTITY_CHANGED` instead.
    *  - On 503: retries up to 2 times with backoff (read-only requests only).
    *  - On success (2xx): returns the parsed JSON envelope — typically
    *    `ApiResponse<X>` with `success: true` and `data: X`.
@@ -215,6 +244,13 @@ export class RequestClient extends ImpersonatingClient {
     // instead of duplicating a one-shot fetch here.
     if (tokenRefused && this.canRefresh() && !endpoint.includes('/auth/refresh') && !_refreshed) {
       const refreshed = await this.refreshAccessToken();
+      // The refresh can succeed for ANOTHER identity: a sibling tab's org
+      // switch (or sign-in) moved the shared session before this 401 came
+      // back, so the cookie now renews into that org. A write is never re-sent
+      // under an identity it was not made as — the 401 means it never ran.
+      if (refreshed && isMutatingMethod(options.method) && !sameIdentity(sentToken, this.accessToken)) {
+        throw identityChangedError();
+      }
       if (refreshed) {
         // Reuse `_retryCount`: this is a re-auth, not an overload retry, so it
         // must not be charged against the 503 budget. The `_refreshed` flag

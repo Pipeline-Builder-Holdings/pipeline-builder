@@ -1,6 +1,6 @@
 // GENERATED FROM docs/billing-discounts.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 97c2adbd389c160b46ca0c5f902c77720ce955b40d8828ecf68ba95d6c6abba3
+// SOURCE-SHA256: e8d7df630cd641bd8ef1eaed3c4ac8f4dbe4d836fc449975709447562b51f3f0
 // SPDX-License-Identifier: Apache-2.0
 import { BadgePercent } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -552,7 +552,7 @@ export const billingDiscountsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Each grant atomically reserves from budgetCents (a guarded $inc), then applies the credit idempotently per (promotion, org) via a creditLedger.dedupeKey. Any failure after reservation compensates ($inc -cents) — so concurrent triggers can never overspend, and the bias is always under-spend."
+          "content": "Each grant atomically reserves from budgetCents (a guarded $inc), then applies the credit idempotently per (promotion, org) via a creditLedger.dedupeKey — across all of the org's subscriptions, so cancelling and resubscribing does not earn a one-time promotion again. Any failure after reservation compensates ($inc -cents) — so concurrent triggers can never overspend, and the bias is always under-spend."
         },
         {
           "type": "text",

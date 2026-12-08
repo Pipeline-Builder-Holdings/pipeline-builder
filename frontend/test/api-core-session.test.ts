@@ -401,6 +401,38 @@ describe('ApiCore request(): a 401 that lands across an identity change', () => 
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('never re-issues a mutation whose refresh came back for another org (the switch landed before the 401)', async () => {
+    const core = signedInCore();
+    // A sibling tab moved the shared session to org-2 while the POST was out:
+    // the refresh cookie now renews into org-2, so the refresh "succeeds" with
+    // a token for the other tenant.
+    let first = true;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/api/auth/refresh')) return Promise.resolve(res(200, { data: { accessToken: accessToken('u1', 3600, 'org-2') } }));
+      if (first) { first = false; return Promise.resolve(res(401, { code: 'TOKEN_EXPIRED', message: 'Token has expired' })); }
+      return Promise.resolve(res(201, { success: true }));
+    });
+
+    const err = await run(core.request('/api/pipelines', { method: 'POST', body: '{}' }).catch((e) => e), () => undefined);
+
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).code).toBe('SESSION_IDENTITY_CHANGED');
+    const writes = fetchMock.mock.calls.filter(([u]) => !(u as string).endsWith('/api/auth/refresh'));
+    expect(writes).toHaveLength(1);
+  });
+
+  it('still re-sends a mutation after a refresh that kept the same person and org', async () => {
+    const core = signedInCore();
+    let first = true;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith('/api/auth/refresh')) return Promise.resolve(res(200, { data: { accessToken: accessToken('u1', 7200, 'org-1') } }));
+      if (first) { first = false; return Promise.resolve(res(401, { code: 'TOKEN_EXPIRED', message: 'Token has expired' })); }
+      return Promise.resolve(res(201, { success: true }));
+    });
+
+    await expect(run(core.request('/api/pipelines', { method: 'POST', body: '{}' }), () => undefined)).resolves.toEqual({ success: true });
+  });
+
   it('does not retry after a logout: no token, the 401 surfaces', async () => {
     const core = signedInCore();
     const land = scenario(core, () => core.clearTokens());
@@ -606,6 +638,23 @@ describe('ApiCore cross-tab coordination', () => {
 
     expect(tabB.getAccessToken()).toBeNull();
     expect(expiredInB).toHaveBeenCalledTimes(1);
+  });
+
+  // A deliberate sign-out tells the other tabs so, so they do not keep their
+  // page as the NEXT person's return path; a refused session still says nothing.
+  it('marks a deliberate sign-out as such on the other tabs, and only that', () => {
+    const tabA = new ApiCore();
+    const tabB = new ApiCore();
+    tabA.setTokens(FIRST);
+    const expiredInB = jest.fn<AnyFn>();
+    tabB.onSessionExpired(expiredInB);
+
+    tabA.clearTokens(undefined, { deliberate: true });
+    expect(expiredInB).toHaveBeenLastCalledWith(undefined, { deliberate: true });
+
+    tabA.setTokens(FIRST);
+    tabA.clearTokens();
+    expect(expiredInB).toHaveBeenLastCalledWith(undefined);
   });
 });
 

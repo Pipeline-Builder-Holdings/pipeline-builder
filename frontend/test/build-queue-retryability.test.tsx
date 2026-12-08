@@ -14,7 +14,7 @@
 
 import { it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import BuildQueuePage from '../pages/dashboard/build-queue';
 
@@ -25,11 +25,13 @@ jest.mock('@/hooks/usePolling', () => ({ __esModule: true, usePolling: () => {} 
 
 const getQueueStatus = jest.fn<AnyFn>();
 const getQueueFailed = jest.fn<AnyFn>();
+const retryFailedJob = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getQueueStatus: (...a: unknown[]) => getQueueStatus(...a),
     getQueueFailed: (...a: unknown[]) => getQueueFailed(...a),
+    retryFailedJob: (...a: unknown[]) => retryFailedJob(...a),
     getQueueDlq: () => Promise.resolve({ data: { jobs: [], pagination: { total: 0, limit: 25, offset: 0, hasMore: false } } }),
   },
 }));
@@ -110,4 +112,20 @@ it('keeps Retry when the server does not report the field (DLQ replay path)', as
   render(<BuildQueuePage />);
   fireEvent.click(await screen.findByRole('button', { name: 'View Failed Jobs' }));
   expect(await screen.findByRole('button', { name: /retry/i })).toBeInTheDocument();
+});
+
+it('retries the job of the row clicked when two tier queues hold the same job id', async () => {
+  // BullMQ ids are minted per tier queue: job "7" can fail in the free AND the pro queue.
+  getQueueFailed.mockImplementation(() => page([
+    { id: '7', tier: 'pro', pluginName: 'rust', failedAt: '2026-01-02T00:00:00Z', contextAvailable: true },
+    { id: '7', tier: 'free', pluginName: 'python', failedAt: '2026-01-01T00:00:00Z', contextAvailable: true },
+  ]));
+  retryFailedJob.mockResolvedValue({ data: { newJobId: 'n1' } });
+  render(<BuildQueuePage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'View Failed Jobs' }));
+  await screen.findByText('python');
+  const row = screen.getByText('python').closest('tr') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: /retry/i }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry build' }));
+  await waitFor(() => expect(retryFailedJob).toHaveBeenCalledWith('7', 'free'));
 });

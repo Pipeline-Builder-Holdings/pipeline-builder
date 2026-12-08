@@ -17,13 +17,19 @@ import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatBytes } from '@/lib/format';
+import { localDay } from '@/lib/local-day';
 import {
   AUTO_TIDY_MODE_LABELS, TIDY_SKIP_REASON_LABELS, TIDY_STALE_MIN_DAYS,
   type AutoTidyMode, type TidyPreviewView, type TidySettingsWrite, type TidyVersionEntry,
 } from '@/types/plugin-tidy';
 
 const MODES: AutoTidyMode[] = ['off', 'notify', 'on'];
-const DAY = (iso?: string | null) => (iso ? iso.slice(0, 10) : '—');
+/** The viewer's LOCAL day of an instant — slicing the ISO string gave the UTC
+ *  day, a day late for an evening instant anywhere west of UTC. */
+const DAY = (iso?: string | null) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? localDay(d) : '—';
+};
 
 /** What the next pass does with one version, in words. */
 function tidyStateLabel(v: TidyVersionEntry): string {

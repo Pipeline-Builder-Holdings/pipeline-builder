@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5da96ed2869846cf41bb4b40b5f36672ba3a01191ba0e4664fc6f5f77d2e490c
+// SOURCE-SHA256: 27e27c36d02af3b7fa72880e0814afdaa1da4c13a0f577c895c0c21938dc9dea
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2245,7 +2245,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Enrolment and removal additionally require an interactive session: never an access key, never a scoped machine credential, and never an impersonated session, so an operator viewing an account can't leave a credential behind in it."
+          "content": "Enrolment and removal additionally require an interactive session: never an access key, never a machine credential (generate-token, scoped or not — an unscoped one is recognised by its session slot, since its claims read like a device's), and never an impersonated session, so an operator viewing an account can't leave a credential behind in it, and a stored credential can't add or strip a factor (403 INTERACTIVE_SESSION_REQUIRED)."
         },
         {
           "type": "text",
@@ -2517,7 +2517,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Enrolment is two steps, and is step-up gated plus restricted to an interactive session (never an API key, a scoped machine token, or an impersonated session — an operator viewing an account must not be able to leave a factor behind in it, or take one away):"
+          "content": "Enrolment is two steps, and is step-up gated plus restricted to an interactive session (never an API key, a machine token, scoped or not, or an impersonated session — an operator viewing an account must not be able to leave a factor behind in it, or take one away):"
         },
         {
           "type": "list",

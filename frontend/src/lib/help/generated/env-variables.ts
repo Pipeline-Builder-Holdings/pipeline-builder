@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ab0a2f21f071d7ba152026ebee8305b1bcfa94598fe272c7b0452f651ad59e7b
+// SOURCE-SHA256: b11004980e8c839ad75ba91c3a7ab7a2c8b2280ec8438e4b7a1f94c63b480797
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -3550,7 +3550,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "OPS_CENTER_SERVICE_HOST",
               "ops-center",
-              "ops-center hostname (platform: the cascade outbox's org-purge leg)"
+              "ops-center hostname (platform: the cascade outbox's org-purge leg; ask-agent: the notification diagnosis's alert-destination read, forwarded on the caller's token)"
             ],
             [
               "OPS_CENTER_SERVICE_PORT",

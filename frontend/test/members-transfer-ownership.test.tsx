@@ -17,6 +17,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import type { OrganizationMember } from '@/types';
 import MembersPage from '../src/components/members/MembersTab';
+import { StepUpRequiredError } from '../src/lib/api/errors';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -112,6 +113,23 @@ describe('transfer ownership is one dialog', () => {
 
     expect(await screen.findByText(/not the owner/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /transfer ownership\?/i })).not.toBeInTheDocument());
+  });
+
+  it('a refusal the global step-up dialog replays is not an error, and the session is re-read when it lands', async () => {
+    // The token raced its expiry: the global dialog takes the refusal over and
+    // replays the PATCH. Before, the page showed "Failed to transfer ownership"
+    // for a transfer that then went through, and never re-read the session, so
+    // the demoted owner kept owner-only controls on screen.
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true }));
+    mockApi.transferOrgOwnership = jest.fn<AnyFn>().mockRejectedValue(err);
+    await openTransfer();
+
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /transfer ownership\?/i })).getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => expect(refreshUser).toHaveBeenCalled());
+    expect(pageToast.success).toHaveBeenCalledWith('Ownership transferred to bee');
+    expect(screen.queryByText(/confirm it is you/i)).not.toBeInTheDocument();
   });
 
   it('is not offered to a non-owner', async () => {

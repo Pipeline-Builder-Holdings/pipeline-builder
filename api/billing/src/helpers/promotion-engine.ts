@@ -32,7 +32,7 @@ import { config } from '../config.js';
 import { createBillingEvent, getBundleCatalog } from './billing-helpers.js';
 import { releaseCampaignBudget, reserveCampaignBudget } from './campaign.js';
 import { postPendingCreditDebit } from './credit-debits.js';
-import { discountFloorBreach, recurringDiscountStandingCents } from './credit-floor.js';
+import { discountFloorBreach, floorHeadroomCents, recurringDiscountStandingCents } from './credit-floor.js';
 import { creditLedgerEntry, isCarryRow } from './credit-ledger-compaction.js';
 import { aggregateLedgerSpend, type LedgerSpend } from './ledger-spend.js';
 import { evaluateUsage, type ProfileLike } from './offers-rules.js';
@@ -194,8 +194,11 @@ function promotionFloorBreach(
   planPriceCents: number,
   /** Other promotion credit already standing against the same invoice (the per-period pass). */
   otherPromotionCents = 0,
+  /** The recurring discount as this period actually grants it (the per-period pass — see grantRecurringPromotions); default: unclamped. */
+  recurringDiscountCents?: number,
 ): { listCents: number; standingCreditCents: number; budgetCents: number } | null {
-  const standingExtraCents = recurringDiscountStandingCents(subscription, planPriceCents, getBundleCatalog()) + otherPromotionCents;
+  const discountCents = recurringDiscountCents ?? recurringDiscountStandingCents(subscription, planPriceCents, getBundleCatalog());
+  const standingExtraCents = discountCents + otherPromotionCents;
   const breach = discountFloorBreach(
     { planPriceCents, addons: subscription.addons ?? [], interval: subscription.interval, bundles: getBundleCatalog(), standingExtraCents },
     cents,
@@ -215,6 +218,8 @@ interface GrantOptions {
   details?: Record<string, unknown>;
   /** Other promotion credit already standing against the same invoice (the per-period pass). */
   otherPromotionCents?: number;
+  /** The recurring discount's credit for this period, when it is clamped (the per-period pass). */
+  recurringDiscountCents?: number;
 }
 
 /**
@@ -231,7 +236,7 @@ async function reserveAndGrant(
   orgId: string,
   cents: number,
   dedupeKey: string,
-  { planPriceCents, actorId, details = {}, otherPromotionCents = 0 }: GrantOptions,
+  { planPriceCents, actorId, details = {}, otherPromotionCents = 0, recurringDiscountCents }: GrantOptions,
 ): Promise<PromotionGrantResult> {
   const provider = getPaymentProvider();
 
@@ -249,6 +254,14 @@ async function reserveAndGrant(
   if (subscription.creditLedger?.some((l) => l.dedupeKey === dedupeKey)) {
     return { promotionId: promo._id, granted: false, reason: 'already_granted' };
   }
+  // Once per ORG, not per subscription row: a resubscribe starts a new row with
+  // an empty ledger, and the grant (or its clawback tombstone, which keeps the
+  // key for exactly this) sits on the ended one. Without this, cancel and
+  // resubscribe re-earned every one-time promotion. Only one manageable row
+  // exists per org, so the atomic guard below still settles concurrent grants.
+  if (await Subscription.exists({ '_id': { $ne: subscription._id }, orgId, 'creditLedger.dedupeKey': dedupeKey })) {
+    return { promotionId: promo._id, granted: false, reason: 'already_granted' };
+  }
 
   // THE AGGREGATE FLOOR. Checked here because nothing checked it before: the
   // floor lived in `discount-helpers` and `discountFloorBreach` appeared ZERO
@@ -259,7 +272,7 @@ async function reserveAndGrant(
   // so both kinds are inside the floor by its own rule.
   //
   // Before the reserve, so a refusal does not have to be compensated.
-  const breach = promotionFloorBreach(promo, subscription, cents, planPriceCents, otherPromotionCents);
+  const breach = promotionFloorBreach(promo, subscription, cents, planPriceCents, otherPromotionCents, recurringDiscountCents);
   if (breach) {
     logger.warn('Promotion skipped — would breach the aggregate credit floor', {
       promotionId: promo._id, orgId, cents, ...breach,
@@ -696,6 +709,18 @@ export async function grantRecurringPromotions(subscription: SubscriptionDocumen
   // promotion is floored against it, or two that each fit alone are both granted
   // when together they breach the floor.
   let periodPromotionCents = 0;
+  // The recurring DISCOUNT as this period grants it: its re-grant
+  // (discount-helpers.grantPeriodicCredits) clamps to the floor headroom these
+  // same eligible promotions leave, shrinking to make room for them. Counted
+  // unclamped here, the room it gave up read as taken and the promotion it was
+  // clamped for was refused. The same inputs as that clamp, so the two agree.
+  const bundles = getBundleCatalog();
+  const standingPromotions = promos.reduce((n, p) => n + Math.max(0, promotionCreditCents(p, ctx.planPriceCents)), 0);
+  const discountHeadroom = floorHeadroomCents(
+    { planPriceCents: ctx.planPriceCents, addons: subscription.addons ?? [], interval: subscription.interval, bundles, standingExtraCents: standingPromotions },
+    'recurring',
+  );
+  const recurringDiscountCents = Math.min(recurringDiscountStandingCents(subscription, ctx.planPriceCents, bundles), discountHeadroom);
   for (const promo of promos) {
     const dedupeKey = `promo:${promo._id}:${subscription.orgId}:${periodKey}`;
     const cents = promotionCreditCents(promo, ctx.planPriceCents);
@@ -709,7 +734,7 @@ export async function grantRecurringPromotions(subscription: SubscriptionDocumen
     // the compensation of every failure. FAIL-SOFT per promotion.
     try {
       const r = await reserveAndGrant(promo, subscription, subscription.orgId, cents, dedupeKey, {
-        planPriceCents: ctx.planPriceCents, details: { periodKey }, otherPromotionCents: periodPromotionCents,
+        planPriceCents: ctx.planPriceCents, details: { periodKey }, otherPromotionCents: periodPromotionCents, recurringDiscountCents,
       });
       if (r.granted) periodPromotionCents += cents;
     } catch (err) {

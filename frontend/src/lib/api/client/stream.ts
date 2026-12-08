@@ -3,7 +3,7 @@
 
 import { ApiError, StepUpRequiredError } from '../errors';
 import { API_URL, isAccessTokenRefusal, isMfaErrorCode, isStepUpErrorCode, parseRetryAfterSeconds } from '../util';
-import { RequestClient, stripTags } from './request';
+import { RequestClient, identityChangedError, sameIdentity, stripTags } from './request';
 import { CLIENT_TYPE, CLIENT_TYPE_HEADER } from './shared';
 
 /** SSE event received from AI streaming endpoints. */
@@ -77,6 +77,8 @@ export class StreamingClient extends RequestClient {
     _refreshed: boolean,
     controller: AbortController,
   ): AsyncGenerator<StreamEvent> {
+    // The credential this attempt goes out with (see the refresh branch below).
+    const sentToken = this.accessToken;
     const response = await fetch(`${API_URL}${endpoint}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', [CLIENT_TYPE_HEADER]: CLIENT_TYPE, ...this.authHeaders() },
@@ -107,6 +109,9 @@ export class StreamingClient extends RequestClient {
       const tokenRefused = response.status === 401 && isAccessTokenRefusal(data.code);
       if (tokenRefused && this.canRefresh() && !endpoint.includes('/auth/refresh') && !_refreshed) {
         const refreshed = await this.refreshAccessToken();
+        // A refresh that came back for another org or person (a sibling tab
+        // moved the shared session) must not re-run the stream there.
+        if (refreshed && !sameIdentity(sentToken, this.accessToken)) throw identityChangedError();
         if (refreshed) {
           yield* this.streamRequest(endpoint, body, opts, true);
           return;

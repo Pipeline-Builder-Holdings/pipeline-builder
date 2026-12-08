@@ -31,6 +31,14 @@ describe('UsageCard — seats', () => {
     expect(screen.getByText(/\(30%\)/)).toBeInTheDocument();
   });
 
+  it('never reads 100% while a seat is still free (999 of 1000)', () => {
+    // 100% means AT the cap; rounding 99.9 up told an admin with a seat left
+    // that every seat was taken (the shared `pct` ladder already caps at 99).
+    render(<UsageCard rollup={baseRollup({ used: 999, limit: 1000 })} />);
+    expect(screen.getByText(/\(99%\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/\(100%\)/)).not.toBeInTheDocument();
+  });
+
   it('renders "Unlimited" for a -1 seat limit', () => {
     render(<UsageCard rollup={baseRollup({ used: 12, limit: -1 })} />);
     expect(screen.getByText('Seats')).toBeInTheDocument();

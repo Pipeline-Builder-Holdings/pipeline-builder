@@ -93,6 +93,8 @@ export {
   AuditActivityResult,
   ECOSYSTEM_DECISION_PERMISSIONS,
   REPORT_EMAIL_MAX_RECIPIENTS,
+  SINGLE_EMAIL_ADDRESS_PATTERN,
+  isSingleEmailAddress,
   notifyAlertEmailSchema,
   notifyEmailLegOf,
   notifyEmailSchema,

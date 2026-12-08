@@ -61,9 +61,13 @@ export interface SessionIdleState {
   idleExpiresAt: number;
 }
 
-/** Extra detail about why a session ended (with {@link SessionEndReason} `idle`). */
+/** Extra detail about why a session ended. */
 export interface SessionEndDetail {
+  /** With {@link SessionEndReason} `idle`: the timeout that ran out. */
   idleTimeoutMinutes?: number;
+  /** Another tab signed out on purpose (not an expiry): the page this tab is on
+   *  is not a return path for whoever signs in next. */
+  deliberate?: boolean;
 }
 
 /** `ApiError.code` when a request needed a token refresh that failed transiently. */

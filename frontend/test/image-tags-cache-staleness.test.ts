@@ -76,4 +76,19 @@ describe('useImageTags cache boundaries', () => {
     expect(result.current.tags).toEqual(['v2']);
     expect(result.current.loading).toBe(false);
   });
+  it('a remount while the listing is still out shows it when it lands (no stuck spinner)', async () => {
+    // Leave the registry page and come back before the tag listing answers:
+    // the new mount reuses the in-flight entry instead of re-reading, so the
+    // settle must re-render IT, not only the instance that started the read.
+    const pending = deferred<unknown>();
+    listImageTags.mockReturnValueOnce(pending.promise);
+    const first = renderHook(() => useImageTags('app'));
+    first.unmount();
+
+    const second = renderHook(() => useImageTags('app'));
+    expect(second.result.current.loading).toBe(true);
+    await act(async () => { pending.resolve({ data: { tags: ['v1'] } }); });
+    expect(second.result.current.tags).toEqual(['v1']);
+    expect(second.result.current.loading).toBe(false);
+  });
 });

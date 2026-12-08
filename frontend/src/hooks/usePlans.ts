@@ -31,3 +31,14 @@ export function usePlans(enabled = true): { plans: Plan[]; loading: boolean } {
 
   return { plans, loading };
 }
+
+/**
+ * The deployment's billing currency (lower-case ISO 4217, `BILLING_CURRENCY`),
+ * read off the plan catalog — every plan carries it. For forms that author an
+ * amount before any record exists to name its currency (a new campaign's
+ * budget, a new promotion's grant). `usd` until the catalog arrives.
+ */
+export function useBillingCurrency(): string {
+  const { plans } = usePlans();
+  return plans[0]?.currency ?? 'usd';
+}

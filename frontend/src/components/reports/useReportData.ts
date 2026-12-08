@@ -147,6 +147,8 @@ export function useReportBucketing(): ReportBucketing & { ready: boolean } {
 export interface SharedFilters {
   /** Clamped `YYYY-MM-DD` window start, or '' (omitted ⇒ backend default). */
   dateFrom: string;
+  /** EXCLUSIVE `YYYY-MM-DD` end — the day after the last picked day (the API
+   *  reads a date-only bound as that day's start), or '' (backend default). */
   dateTo: string;
   interval: 'day' | 'week' | 'month';
   /** Org → team rollup. Sent to EVERY rollup-aware report, so all panels share one scope. */
@@ -157,13 +159,20 @@ export interface SharedFilters {
   systemAdmin?: boolean;
 }
 
-/** The `{from,to,includeDescendants}` query bag, omitting empty/false values. */
-interface RangeParams { from?: string; to?: string; includeDescendants?: boolean }
+/** The `{from,to,tz,includeDescendants}` query bag, omitting empty/false values. */
+interface RangeParams { from?: string; to?: string; tz?: string; includeDescendants?: boolean }
 
-function rangeParamsOf({ dateFrom, dateTo, includeDescendants }: SharedFilters): RangeParams {
+/**
+ * `tz` rides along whenever a bound does: the API reads a date-only bound as
+ * that day's midnight in `tz` (UTC without it), so a range-only report — the
+ * execution and plugin reads that take no buckets — ends the viewer's day at
+ * local midnight rather than at UTC midnight (18:00 in Chicago).
+ */
+function rangeParamsOf({ dateFrom, dateTo, includeDescendants }: SharedFilters, tz: string): RangeParams {
   const p: RangeParams = {};
   if (dateFrom) p.from = dateFrom;
   if (dateTo) p.to = dateTo;
+  if (dateFrom || dateTo) p.tz = tz;
   if (includeDescendants) p.includeDescendants = true;
   return p;
 }
@@ -240,13 +249,13 @@ export interface PipelinesDataOptions {
 }
 
 export function usePipelinesData(subTab: PipelineSubTab, filters: SharedFilters, options: PipelinesDataOptions = {}): PipelinesData {
-  const range = rangeParamsOf(filters);
+  const { ready: bucketReady, ...bucket } = useReportBucketing();
+  const range = rangeParamsOf(filters, bucket.tz);
   const key = JSON.stringify(range);
   const { interval } = filters;
   const overview = subTab === 'overview';
   const performance = subTab === 'performance';
   const failures = subTab === 'failures';
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
 
   // Execution counts are shared with the executions page / DORA tab via the cache.
   const exec = useQuery(!failures ? queries.executionCount(range) : null);
@@ -332,12 +341,12 @@ export function joinPluginRuntime(
 export function usePluginsData(subTab: PluginSubTab, filters: SharedFilters): PluginsData {
   // Build reports are rollup-aware; the inventory reports (summary /
   // distribution / versions) are single-org by design and take no range.
-  const range = rangeParamsOf(filters);
+  const { ready: bucketReady, ...bucket } = useReportBucketing();
+  const range = rangeParamsOf(filters, bucket.tz);
   const key = JSON.stringify(range);
   const { interval } = filters;
   const overview = subTab === 'overview';
   const builds = subTab === 'builds';
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
 
   const summary = useSlice(overview, '', async (signal) =>
     (await api.getPluginSummary({ signal })).data?.summary ?? null);
@@ -400,11 +409,14 @@ export interface DoraData extends TabDataStatus {
   environmentOptions: string[];
   deployments: DeploymentRow[];
   buildHealth: BuildHealth | null;
+  /** The reporting timezone the window's bounds were cut in (names its days). */
+  tz: string;
 }
 
 export function useDoraData(filters: DoraFilters): DoraData {
   const { interval, enabled, pipelineId, environmentApplied } = filters;
-  const range = rangeParamsOf(filters);
+  const { ready: bucketReady, ...bucket } = useReportBucketing();
+  const range = rangeParamsOf(filters, bucket.tz);
   const key = JSON.stringify(range);
   const scope: { pipelineId?: string; environment?: string } = {};
   if (pipelineId) scope.pipelineId = pipelineId;
@@ -413,7 +425,6 @@ export function useDoraData(filters: DoraFilters): DoraData {
   // Per-pipeline aux reads (deploy list + build health) key on a pipelineId, so
   // they only fire once a single pipeline is scoped.
   const scoped = enabled && !!pipelineId;
-  const { ready: bucketReady, ...bucket } = useReportBucketing();
 
   // Non-entitled: the tab renders the upsell teaser — no read fires (avoids a
   // pointless 403), and there is nothing to load.
@@ -451,6 +462,7 @@ export function useDoraData(filters: DoraFilters): DoraData {
   return {
     dora: dora.data ?? null,
     doraTrend: doraTrend.data ?? [],
+    tz: bucket.tz,
     executions: exec.data?.data?.pipelines ?? [],
     pipelineOptions,
     environmentOptions: environments.error ? [] : environments.data ?? [],

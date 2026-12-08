@@ -125,6 +125,7 @@ const mockMfaResetDeleteMany = jest.fn<AnyFn>();
 const mockImpersonationDeleteMany = jest.fn<AnyFn>();
 const mockRoleAssignmentDeleteMany = jest.fn<AnyFn>();
 const mockSamlSessionDeleteMany = jest.fn<AnyFn>();
+const mockUserPreferencesDeleteMany = jest.fn<AnyFn>();
 
 /**
  * Mongoose query stub covering every chain the cascade + export use
@@ -149,6 +150,7 @@ const mongoFinds = {
   userOrganization: jest.fn(() => findChain()),
   roleAssignment: jest.fn(() => findChain()),
   role: jest.fn(() => findChain()),
+  userPreferences: jest.fn(() => findChain()),
 };
 
 jest.unstable_mockModule('../src/models/org-domain.js', () => ({
@@ -199,6 +201,13 @@ jest.unstable_mockModule('../src/models/user-organization.js', () => ({
   default: { find: mongoFinds.userOrganization },
 }));
 
+// Members' per-org favorites / recents / notification opt-outs: personal data
+// keyed on (userId, organizationId), so it goes with the org.
+jest.unstable_mockModule('../src/models/user-preferences.js', () => ({
+  __esModule: true,
+  default: { deleteMany: mockUserPreferencesDeleteMany, find: mongoFinds.userPreferences },
+}));
+
 jest.unstable_mockModule('../src/config/index.js', () => mockConfig({
   audit: { retentionDays: 90 },
 }));
@@ -231,6 +240,7 @@ beforeEach(() => {
   mockOrgDomainDeleteMany.mockResolvedValue({ deletedCount: 0 });
   mockJoinRequestDeleteMany.mockResolvedValue({ deletedCount: 0 });
   mockSamlSessionDeleteMany.mockResolvedValue({ deletedCount: 0 });
+  mockUserPreferencesDeleteMany.mockResolvedValue({ deletedCount: 0 });
   for (const find of Object.values(mongoFinds)) find.mockImplementation(() => findChain());
   // One service account with two keys, so the purge's teardown leg is exercised.
   mockServiceAccountFind.mockReturnValue(findChain([{ _id: 'sa-1' }]));
@@ -333,6 +343,19 @@ describe('cascadeDeleteOrg', () => {
     expect(report.mongo).toMatchObject({ personalAccessTokens: 3, mfaResetRequests: 1, impersonationRequests: 2 });
   });
 
+  it("deletes members' per-org preferences (favorites, recents, notification opt-outs) and exports them", async () => {
+    mockUserPreferencesDeleteMany.mockResolvedValue({ deletedCount: 4 });
+    mongoFinds.userPreferences.mockReturnValue(findChain([{ userId: 'u1', recents: ['pipelines'] }]));
+
+    const report = await cascadeDeleteOrg('org-acme', '000000000000000000000001');
+    const dump = await exportOrg('org-acme', '000000000000000000000001');
+
+    // `organizationId` is a STRING on this model, so the filter must be the string id.
+    expect(mockUserPreferencesDeleteMany).toHaveBeenCalledWith({ organizationId: 'org-acme' });
+    expect(report.mongo).toMatchObject({ userPreferences: 4 });
+    expect(dump.mongo.userPreferences).toHaveLength(1);
+  });
+
   it('reports every failed Mongo leg in mongoFailures (the purge defers on it)', async () => {
     mockSamlSessionDeleteMany.mockRejectedValue(new Error('mongo blip'));
     mockServiceAccountFind.mockImplementation(() => { throw new Error('sa blip'); });
@@ -363,6 +386,7 @@ describe('cascadeDeleteOrg', () => {
       personalAccessTokens: 0,
       mfaResetRequests: 0,
       impersonationRequests: 0,
+      userPreferences: 0,
       // Service accounts are org property — the purge takes them and their keys.
       serviceAccounts: 1,
       serviceAccountKeys: 2,

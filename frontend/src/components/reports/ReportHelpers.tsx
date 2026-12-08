@@ -172,8 +172,9 @@ export function DateRangePicker({ from, to, onFromChange, onToChange, maxRangeDa
   // Warn (don't block) when the chosen span exceeds the effective cap — the
   // backend floors the window at the retention horizon, so a wider pick silently
   // returns less than asked; the truncation banner on the report explains it.
+  // Inclusive: the reports API is sent the whole "To" day, so Jan 1 → Jan 31 is 31 days.
   const spanDays =
-    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) : 0;
+    from && to ? Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000) + 1 : 0;
   const overCap = spanDays > maxRangeDays;
   return (
     <div className="flex items-center gap-2">

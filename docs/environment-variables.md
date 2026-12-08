@@ -982,7 +982,7 @@ Public directory API tuning (plugin service; all optional):
 | `IMAGE_REGISTRY_SERVICE_PORT` | `3000` | image-registry API port. 1–65535; outside that refuses startup. |
 | `REPORTING_SERVICE_HOST` | `reporting` | Reporting service hostname |
 | `REPORTING_SERVICE_PORT` | `3000` | Reporting service port. 1–65535; outside that refuses startup. |
-| `OPS_CENTER_SERVICE_HOST` | `ops-center` | ops-center hostname (platform: the cascade outbox's org-purge leg) |
+| `OPS_CENTER_SERVICE_HOST` | `ops-center` | ops-center hostname (platform: the cascade outbox's org-purge leg; ask-agent: the notification diagnosis's alert-destination read, forwarded on the caller's token) |
 | `OPS_CENTER_SERVICE_PORT` | `3000` | ops-center port. 1–65535; outside that refuses startup. |
 | `ASK_AGENT_SERVICE_HOST` | in-cluster FQDN | Where **nginx** proxies `/api/ask-agent`. Unlike the pairs above — which the api-core service clients read so one service can call another — nothing in the fleet calls Ask: the browser reaches it through nginx. So nginx is its only caller, and these are honoured there, rendered by `pb_nginx_config` into the `upstream pb_ask_agent` block `nginx.conf` includes. Unset = the address that used to be hard-coded, so leaving it alone changes nothing. Kubernetes targets only; on docker the host is the compose service name, fixed by the compose file. |
 | `ASK_AGENT_SERVICE_PORT` | `3000` | Port for the above. Rejected at deploy time if not numeric; a host that is not a bare hostname is rejected too, since both are rendered into nginx config. 1–65535; outside that refuses startup. |

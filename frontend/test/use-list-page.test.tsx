@@ -29,6 +29,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 jest.mock('next/router', () => require('./helpers/pageMocks').routerModule());
 
 import { useListPage } from '../src/hooks/useListPage';
+import { mockRouter } from './helpers/pageMocks';
 import { at } from './helpers/at';
 
 const FIELDS = [
@@ -152,5 +153,50 @@ describe('useListPage', () => {
     act(() => { result.current.clearFilters(); });
     await waitFor(() => expect(result.current.hasActiveFilters).toBe(false));
     expect(result.current.filters).toEqual({ search: '', status: 'all' });
+  });
+  describe('urlSync', () => {
+    /** The `query` of every `router.replace` the hook issued. */
+    const replacedQueries = (replace: jest.Mock<AnyFn>) =>
+      replace.mock.calls.map((c) => (c[0] as { query: Record<string, string> }).query);
+
+    it("keeps query keys it does not own (a page's ?view= tab) when it writes the list state back", async () => {
+      // /dashboard/pipelines?view=deleted: `view` belongs to useUrlTab. Writing
+      // the list state as the WHOLE query dropped it, so the Recently-deleted
+      // tab bounced back to the active list on load and on every filter change.
+      const replace = jest.fn<AnyFn>();
+      mockRouter({ isReady: true, pathname: '/dashboard/pipelines', query: { view: 'deleted' }, replace });
+      const { fn } = recordingFetcher();
+      const { result } = renderHook(() => useListPage<string>({ fields: FIELDS, fetcher: fn, urlSync: true }));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      act(() => { result.current.updateFilter('status', 'active'); });
+      await waitFor(() => expect(replacedQueries(replace).some((q) => q.status === 'active')).toBe(true));
+      for (const q of replacedQueries(replace)) expect(q.view).toBe('deleted');
+    });
+
+    it('drops a consumed seed key (?q=) on write-back, so a reload does not re-apply it', async () => {
+      const replace = jest.fn<AnyFn>();
+      mockRouter({ isReady: true, pathname: '/dashboard/plugins', query: { tab: 'mine', q: 'old' }, replace });
+      const { fn } = recordingFetcher();
+      const { result } = renderHook(() => useListPage<string>({ fields: FIELDS, fetcher: fn, urlSync: true, consumedQueryKeys: ['q'] }));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      act(() => { result.current.updateFilter('status', 'active'); });
+      await waitFor(() => expect(replace).toHaveBeenCalled());
+      expect(replacedQueries(replace).at(-1)).toEqual({ tab: 'mine', status: 'active' });
+    });
+
+    it('does not write the un-hydrated defaults over a deep link', async () => {
+      // The hydration commit used to mirror the DEFAULT state (before the
+      // hydrated values applied), replacing `?status=active&offset=25` with an
+      // empty query for a moment.
+      const replace = jest.fn<AnyFn>();
+      mockRouter({ isReady: true, pathname: '/dashboard/pipelines', query: { status: 'active', offset: '25' }, replace });
+      const fn = jest.fn<AnyFn>(async (params: Record<string, string>) => ({ items: ['row'], pagination: { total: 500, offset: Number(params.offset ?? 0) } }));
+      const { result } = renderHook(() => useListPage<string>({ fields: FIELDS, fetcher: fn, urlSync: true }));
+      await waitFor(() => expect(result.current.filters.status).toBe('active'));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      for (const q of replacedQueries(replace)) expect(q).toMatchObject({ status: 'active', offset: '25' });
+    });
   });
 });

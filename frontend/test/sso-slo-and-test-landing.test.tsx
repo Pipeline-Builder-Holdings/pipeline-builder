@@ -67,6 +67,16 @@ describe('sign-out with Single Logout', () => {
     expect((core as unknown as { clearTokens: jest.Mock<AnyFn> }).clearTokens).toHaveBeenCalled();
     expect(window.location.hash).toBe('');
   });
+
+  // Sibling tabs must not keep their page as the next person's return path.
+  it('tells the other tabs a chosen sign-out was deliberate; an idle one is not', async () => {
+    const { core } = fakeCore({ '/api/auth/sso/logout': { success: true, data: { redirectUrl: null } } });
+    const clear = (core as unknown as { clearTokens: jest.Mock<AnyFn> }).clearTokens;
+    await authApi(core).logout();
+    expect(clear).toHaveBeenLastCalledWith(undefined, { deliberate: true });
+    await authApi(core).logout({ reason: 'idle', idleTimeoutMinutes: 15 });
+    expect(clear).toHaveBeenLastCalledWith({ reason: 'idle', idleTimeoutMinutes: 15 }, { deliberate: false });
+  });
 });
 
 describe('SAML landing page — a test connection', () => {

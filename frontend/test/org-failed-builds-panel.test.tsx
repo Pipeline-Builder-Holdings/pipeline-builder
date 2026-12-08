@@ -72,6 +72,22 @@ describe('OrgFailedBuildsPanel', () => {
     expect(api.replayDlqJob).not.toHaveBeenCalled();
   });
 
+  it('two rows sharing a job id in different tier queues: each row acts on ITS tier (ids are minted per tier)', async () => {
+    const FREE = { ...FAILED, tier: 'free', pluginName: 'python' };
+    api.getQueueFailed.mockImplementation(() => tenantPage([FAILED, FREE]));
+    render(<OrgFailedBuildsPanel />);
+    await screen.findByText('python');
+    // Retry on the SECOND row (tier free).
+    fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[1]!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Retry build' }));
+    await waitFor(() => expect(api.retryFailedJob).toHaveBeenCalledWith(FAILED.id, 'free'));
+    // Dismiss on the second row deletes the free tier's build, not the pro one's context.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('button', { name: /Dismiss failed build/ })[1]!);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(api.dismissFailedJob).toHaveBeenCalledWith(FAILED.id, 'free'));
+  });
+
   it('a double confirm re-enqueues the build once', async () => {
     render(<OrgFailedBuildsPanel />);
     await screen.findByText('rust');

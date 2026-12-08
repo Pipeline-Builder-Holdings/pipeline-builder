@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4cc7f3c1c0e090c82725ae25a63408a7c363383fa2e8ba809d7608ccc5e098e9
+// SOURCE-SHA256: d6d57c6ebc56b69ad5e6ba1a2c75b8085d45eeb2c1982e45fc87fb53c5c5d248
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -112,7 +112,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "ConcurrencyConflictError",
               "412",
-              "PRECONDITION_FAILED — an optimistic-concurrency write lost; details carries expectedUpdatedAt / currentUpdatedAt"
+              "PRECONDITION_FAILED — an optimistic-concurrency write lost; details carries expectedUpdatedAt / currentUpdatedAt. System org: replacing a toolchain release's canary set (PUT /plugins/toolchain/releases/:v/rollout, body { orgIds, expectedOrgIds }) when the stored set is not expectedOrgIds — another operator changed it; nothing is written and details.currentOrgIds holds the set as it is now"
             ],
             [
               "AIDisabledError",

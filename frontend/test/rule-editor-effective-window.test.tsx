@@ -9,7 +9,7 @@
 
 import { describe, it, expect, jest } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import RuleEditor from '@/components/compliance/RuleEditor';
 import type { ComplianceRule } from '@/types/compliance';
 
@@ -31,6 +31,21 @@ describe('RuleEditor effective window', () => {
     fireEvent.click(screen.getByRole('button', { name: /save|update/i }));
     expect(await screen.findByText(/Effective until must be on or after Effective from/)).toBeInTheDocument();
     expect(updateComplianceRule).not.toHaveBeenCalled();
+  });
+
+  it('an edit that leaves the window alone does not rewrite it', async () => {
+    // The stored bounds are instants; the inputs hold local days. Re-sending
+    // the day's bounds on every save moved a noon-UTC expiry to the end of the
+    // editor's local day (and, for an editor in another zone, onto another day).
+    updateComplianceRule.mockResolvedValue({ success: true, data: { rule } });
+    render(<RuleEditor rule={{ ...rule, effectiveFrom: '2026-12-01T05:00:00.000Z', effectiveUntil: '2026-12-31T12:00:00.000Z' }} onSave={() => {}} onCancel={() => {}} />);
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: /save|update/i }));
+    await waitFor(() => expect(updateComplianceRule).toHaveBeenCalled());
+    const body = updateComplianceRule.mock.calls[0]![1] as Record<string, unknown>;
+    expect(body.name).toBe('Renamed');
+    expect(body.effectiveFrom).toBeUndefined();
+    expect(body.effectiveUntil).toBeUndefined();
   });
 
   it('bounds each date input by the other', () => {

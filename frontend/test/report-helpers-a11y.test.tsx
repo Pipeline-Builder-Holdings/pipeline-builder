@@ -34,6 +34,13 @@ describe('DateRangePicker', () => {
       .toHaveAttribute('href', '/dashboard/billing?highlight=retention_pack');
   });
 
+  it('counts both picked days: 31 days (Jan 1 → Jan 31) is past a 30-day cap', () => {
+    // The API is sent the whole "To" day, so the span is inclusive. Counting
+    // to − from called this 30 days and promised no cap that then applied.
+    render(<DateRangePicker from="2026-01-01" to="2026-01-31" onFromChange={noop} onToChange={noop} maxRangeDays={30} />);
+    expect(screen.getByText(/>30d — will be capped/)).toBeInTheDocument();
+  });
+
   it('does not warn within the cap', () => {
     render(<DateRangePicker from="2026-01-01" to="2026-01-20" onFromChange={noop} onToChange={noop} maxRangeDays={30} extendHref="/x" />);
     expect(screen.queryByText(/will be capped/)).not.toBeInTheDocument();

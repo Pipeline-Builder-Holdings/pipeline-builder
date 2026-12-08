@@ -126,44 +126,42 @@ export default function StepEditor({
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Install commands" hasContent={step.installCommands.commands.length > 0}>
-        <div className="mt-3 space-y-2">
-          <FormField label="Position">
-            <Select
-              value={step.installCommands.position}
-              onChange={(e) => updateCommandGroup('installCommands', { ...step.installCommands, position: e.target.value as 'pre' | 'post' })}
-              disabled={disabled}
-            >
-              <option value="pre">Before plugin install commands</option>
-              <option value="post">After plugin install commands</option>
-            </Select>
-          </FormField>
+      <CollapsibleSection title="Install commands" hasContent={step.installCommands.pre.length + step.installCommands.post.length > 0}>
+        <div className="mt-3 space-y-3">
           <StringArrayEditor
-            value={step.installCommands.commands}
-            onChange={(commands) => updateCommandGroup('installCommands', { ...step.installCommands, commands })}
+            label="Before plugin install commands"
+            value={step.installCommands.pre}
+            onChange={(pre) => updateCommandGroup('installCommands', { ...step.installCommands, pre })}
             placeholder="npm ci"
+            disabled={disabled}
+            addLabel="+ Add Command"
+          />
+          <StringArrayEditor
+            label="After plugin install commands"
+            value={step.installCommands.post}
+            onChange={(post) => updateCommandGroup('installCommands', { ...step.installCommands, post })}
+            placeholder="npx playwright install"
             disabled={disabled}
             addLabel="+ Add Command"
           />
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Build commands" hasContent={step.buildCommands.commands.length > 0}>
-        <div className="mt-3 space-y-2">
-          <FormField label="Position">
-            <Select
-              value={step.buildCommands.position}
-              onChange={(e) => updateCommandGroup('buildCommands', { ...step.buildCommands, position: e.target.value as 'pre' | 'post' })}
-              disabled={disabled}
-            >
-              <option value="pre">Before plugin build commands</option>
-              <option value="post">After plugin build commands</option>
-            </Select>
-          </FormField>
+      <CollapsibleSection title="Build commands" hasContent={step.buildCommands.pre.length + step.buildCommands.post.length > 0}>
+        <div className="mt-3 space-y-3">
           <StringArrayEditor
-            value={step.buildCommands.commands}
-            onChange={(commands) => updateCommandGroup('buildCommands', { ...step.buildCommands, commands })}
+            label="Before plugin build commands"
+            value={step.buildCommands.pre}
+            onChange={(pre) => updateCommandGroup('buildCommands', { ...step.buildCommands, pre })}
             placeholder="echo 'starting...'"
+            disabled={disabled}
+            addLabel="+ Add Command"
+          />
+          <StringArrayEditor
+            label="After plugin build commands"
+            value={step.buildCommands.post}
+            onChange={(post) => updateCommandGroup('buildCommands', { ...step.buildCommands, post })}
+            placeholder="./smoke-test.sh"
             disabled={disabled}
             addLabel="+ Add Command"
           />

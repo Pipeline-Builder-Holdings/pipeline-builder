@@ -137,8 +137,23 @@ export const impersonateUser = withController('Impersonate user', async (req, re
     }
     sessionOrgIdStr = requestedOrgId;
   } else {
+    // The target's active org — but only one they hold a live membership row
+    // in, the same bar a named org must clear. `lastActiveOrgId` can name a team
+    // a parent admin merely ENTERED on inherited authority (switch-org); pinning
+    // there would let another admin of that parent, whose ancestor authority
+    // covers the team, view a peer admin without consent. Otherwise: their
+    // earliest live membership.
     const lastActive = (target as { lastActiveOrgId?: unknown }).lastActiveOrgId;
-    sessionOrgIdStr = lastActive != null ? String(lastActive) : undefined;
+    const lastActiveIsMember = lastActive != null && !!await UserOrganization.findOne({
+      userId: targetUserId, organizationId: toOrgId(String(lastActive)), isActive: true,
+    }).select('_id').lean();
+    if (lastActiveIsMember) {
+      sessionOrgIdStr = String(lastActive);
+    } else {
+      const first = await UserOrganization.findOne({ userId: targetUserId, isActive: true })
+        .sort({ joinedAt: 1 }).select('organizationId').lean();
+      sessionOrgIdStr = first?.organizationId != null ? String(first.organizationId) : undefined;
+    }
   }
 
   // Authority is resolved against the PINNED org, so the check and the token's

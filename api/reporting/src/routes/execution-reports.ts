@@ -77,8 +77,10 @@ export function createExecutionReportRoutes(): Router {
     const scope = await resolveReportScope(req, orgId, 'event');
     if ('error' in scope) return sendBadRequest(res, scope.error, ErrorCode.VALIDATION_ERROR);
     const { range, orgIds, minFromMs } = scope;
-    const hasRange = typeof req.query.from === 'string' && typeof req.query.to === 'string';
-    // Both bounds: the service applies a window only when it has from AND to.
+    // EITHER bound narrows: the parsed range fills the other side (to = now,
+    // from = its default look-back), so a lone `from` is no longer ignored.
+    const hasRange = typeof req.query.from === 'string' || typeof req.query.to === 'string';
+    // Both bounds are always sent: the service applies a window only when it has from AND to.
     const retained = minFromMs > 0 ? { from: new Date(minFromMs).toISOString(), to: new Date().toISOString() } : undefined;
     sendSuccess(res, 200, {
       pipelines: await reportingService.getExecutionCount(orgId, orgIds, hasRange ? range : retained),

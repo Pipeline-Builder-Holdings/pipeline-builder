@@ -11,7 +11,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { Pagination, type PaginationState } from '@/components/ui/Pagination';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { SearchInput } from '@/components/ui/SearchInput';
-import type { DlqJob, FailedJob } from './types';
+import { failedJobKey, type DlqJob, type FailedJob } from './types';
 import { buildFailureInfo } from '@/lib/plugin-vulns';
 import { RemediationJobLabel, remediationJobOf } from './remediation-job';
 
@@ -43,9 +43,9 @@ export interface FailedJobsTableProps {
   loading?: boolean;
   title: string;
   showCategory?: boolean;
-  /** When provided, renders a per-row action button (DLQ Replay / failed-build Retry). */
-  onAction?: (jobId: string) => void;
-  /** Job IDs with an in-flight action — disables their button. */
+  /** When provided, renders a per-row action button (DLQ Replay / failed-build Retry), given the row's job (its tier included). */
+  onAction?: (job: FailedJob) => void;
+  /** {@link failedJobKey}s of jobs with an in-flight action — disables their buttons. */
   actionPendingIds?: Set<string>;
   /** Button label for the idle / pending states. */
   actionLabel?: string;
@@ -58,7 +58,7 @@ export interface FailedJobsTableProps {
    * Retry AND beside the re-upload links: a build that can only be re-uploaded
    * is exactly the one a caller may want gone.
    */
-  onDismiss?: (jobId: string) => void;
+  onDismiss?: (job: FailedJob) => void;
 }
 
 /**
@@ -217,11 +217,11 @@ export function FailedJobsTable({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => onAction(job.id)}
-            disabled={actionPendingIds?.has(job.id)}
+            onClick={() => onAction(job)}
+            disabled={actionPendingIds?.has(failedJobKey(job))}
             title={actionTitle}
           >
-            {actionPendingIds?.has(job.id) ? (actionPendingLabel ?? 'Working…') : (actionLabel ?? 'Retry')}
+            {actionPendingIds?.has(failedJobKey(job)) ? (actionPendingLabel ?? 'Working…') : (actionLabel ?? 'Retry')}
           </Button>
         )}
         {onDismiss && (
@@ -229,8 +229,8 @@ export function FailedJobsTable({
             tone="danger"
             title="Dismiss this failed build"
             aria-label={`Dismiss failed build ${job.id}`}
-            onClick={() => onDismiss(job.id)}
-            disabled={actionPendingIds?.has(job.id)}
+            onClick={() => onDismiss(job)}
+            disabled={actionPendingIds?.has(failedJobKey(job))}
           >
             <Trash2 className="h-4 w-4" />
           </IconButton>
@@ -311,7 +311,7 @@ export function FailedJobsTable({
           data={filtered}
           columns={columns}
           isLoading={!!loading && jobs.length === 0}
-          getRowKey={(job) => job.id}
+          getRowKey={failedJobKey}
           defaultSortColumn="failedAt"
           defaultSortDirection="desc"
           emptyState={{

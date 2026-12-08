@@ -3,7 +3,7 @@
 
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { BillingDashboard } from '../src/components/billing/BillingDashboard';
 import { mockOrgHierarchy } from './helpers/pageMocks';
 
@@ -47,6 +47,20 @@ beforeEach(() => {
 });
 
 describe('BillingDashboard', () => {
+  it('sends the range as the viewer\'s whole LOCAL days, so an invoice starting on the To day is included', async () => {
+    // The ledger filters `periodStart <= to`. A bare `2026-03-15` parses as UTC
+    // midnight, so the invoice whose period began at 10:00 on the 15th — the To
+    // day — fell outside the range the person picked.
+    getBillingSummary.mockResolvedValue(summary(1));
+    render(<BillingDashboard />);
+    await screen.findByText('Amounts billed');
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-15' } });
+    const range = { from: new Date(2026, 2, 1).toISOString(), to: new Date(2026, 2, 15, 23, 59, 59, 999).toISOString() };
+    await waitFor(() => expect(getBillingSummary).toHaveBeenLastCalledWith(range, expect.anything()));
+    await waitFor(() => expect(listBillingInvoices).toHaveBeenLastCalledWith(expect.objectContaining(range), expect.anything()));
+  });
+
   it('renders the stat cards, timeline, and invoice table with billing history', async () => {
     getBillingSummary.mockResolvedValue(summary(1));
     render(<BillingDashboard />);
@@ -156,7 +170,6 @@ describe('BillingDashboard', () => {
 
 describe('BillingDashboard — invoice paging', () => {
   it('pages the invoice table through the server', async () => {
-    const { fireEvent } = await import('@testing-library/react');
     getBillingSummary.mockResolvedValue(summary(30));
     listBillingInvoices.mockResolvedValue({ data: { invoices: invoices.data.invoices, pagination: { total: 30, limit: 24, offset: 0 } } });
     render(<BillingDashboard />);

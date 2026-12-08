@@ -15,9 +15,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 const createCampaign = jest.fn<AnyFn>();
 const getCampaign = jest.fn<AnyFn>();
 const updateCampaign = jest.fn<AnyFn>();
+const getPlans = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
+    getPlans: (...a: unknown[]) => getPlans(...a),
     createCampaign: (...a: unknown[]) => createCampaign(...a),
     getCampaign: (...a: unknown[]) => getCampaign(...a),
     updateCampaign: (...a: unknown[]) => updateCampaign(...a),
@@ -31,7 +33,7 @@ import { at } from './helpers/at';
 
 const campaign = (over: Partial<Campaign> = {}): Campaign => ({
   id: 'summer-26', name: 'Summer 26', budgetCents: 50_000, spentCents: 12_000, remainingCents: 38_000,
-  grantsCount: 3, exclusive: false, startsAt: '2026-06-01T00:00:00.000Z', endsAt: '2026-08-31T00:00:00.000Z',
+  currency: 'usd', grantsCount: 3, exclusive: false, startsAt: '2026-06-01T00:00:00.000Z', endsAt: '2026-08-31T00:00:00.000Z',
   isActive: true, ...over,
 });
 const detail = (over: { ledgerCents?: number } = {}) => ({
@@ -48,6 +50,22 @@ beforeEach(() => {
   createCampaign.mockResolvedValue({ success: true, data: { campaign: campaign() } });
   getCampaign.mockResolvedValue(detail());
   updateCampaign.mockResolvedValue({ success: true, data: { campaign: campaign() } });
+  getPlans.mockResolvedValue({ success: true, data: { plans: [{ id: 'pro', currency: 'usd' }], total: 1 } });
+});
+
+describe('campaign money is in the billing currency, not always dollars', () => {
+  it('Edit shows the cached and ledger spend in the campaign\'s currency', async () => {
+    getCampaign.mockResolvedValue({ ...detail(), data: { ...detail().data, campaign: campaign({ currency: 'eur' }) } });
+    render(<EditCampaignModal campaign={campaign({ currency: 'eur' })} onClose={jest.fn<AnyFn>()} onSaved={jest.fn<AnyFn>()} />);
+    expect((await screen.findAllByText(/€120\.00/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/\$120\.00/)).not.toBeInTheDocument();
+  });
+
+  it('Create names the budget\'s currency from the plan catalog', async () => {
+    getPlans.mockResolvedValue({ success: true, data: { plans: [{ id: 'pro', currency: 'eur' }], total: 1 } });
+    render(<CreateCampaignModal onClose={jest.fn<AnyFn>()} onCreated={jest.fn<AnyFn>()} />);
+    expect(await screen.findByLabelText(/Budget.*EUR/)).toBeInTheDocument();
+  });
 });
 
 describe('CreateCampaignModal', () => {
@@ -116,7 +134,7 @@ describe('EditCampaignModal', () => {
   it('sends only the changed fields', async () => {
     const onSaved = jest.fn<AnyFn>();
     render(<EditCampaignModal campaign={campaign()} onClose={jest.fn<AnyFn>()} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '750' } });
+    fireEvent.change(screen.getByLabelText(/^Budget/), { target: { value: '750' } });
     fireEvent.click(screen.getByLabelText('One redemption per account'));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
@@ -127,7 +145,7 @@ describe('EditCampaignModal', () => {
     updateCampaign.mockRejectedValue(new Error('Budget cannot be set below the 12000c already committed'));
     const onSaved = jest.fn<AnyFn>();
     render(<EditCampaignModal campaign={campaign()} onClose={jest.fn<AnyFn>()} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText(/^Budget/), { target: { value: '50' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText(/below the 12000c already committed/)).toBeInTheDocument();
     expect(onSaved).not.toHaveBeenCalled();
@@ -136,7 +154,7 @@ describe('EditCampaignModal', () => {
   it('clears an emptied budget and an emptied date by sending null', async () => {
     const onSaved = jest.fn<AnyFn>();
     render(<EditCampaignModal campaign={campaign()} onClose={jest.fn<AnyFn>()} onSaved={onSaved} />);
-    fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/^Budget/), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Ends'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());

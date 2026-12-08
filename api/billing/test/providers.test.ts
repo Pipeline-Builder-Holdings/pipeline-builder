@@ -903,6 +903,39 @@ describe('StripeProvider', () => {
       });
     });
 
+    // Stripe refuses a subscription whose items bill at different intervals, so
+    // swapping only the base item on a monthly→annual change was refused for
+    // every account holding a priced add-on (and the add-on re-cadence after it
+    // never ran). The bundle items move to the new interval in the SAME update.
+    it('re-cadences the bundle line items in the same update on an interval change', async () => {
+      const p = new StripeProvider({ ...stripeConfig, priceToPlanMap: { ...stripeConfig.priceToPlanMap, seat_monthly: 'price_seat_mo', seat_annual: 'price_seat_yr' } });
+      mockStripeSubscriptionsRetrieve.mockResolvedValue({
+        items: { data: [{ id: 'si_base', price: { id: 'price_pro_mo' } }, { id: 'si_seat', price: { id: 'price_seat_mo' }, quantity: 3 }] },
+        metadata: { interval: 'monthly' },
+      });
+      mockStripeSubscriptionsUpdate.mockResolvedValue({});
+
+      await p.updateSubscription('sub_stripe_789', 'pro', 'annual');
+      expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledTimes(1);
+      expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledWith('sub_stripe_789', expect.objectContaining({
+        items: [{ id: 'si_base', price: 'price_pro_yr' }, { id: 'si_seat', price: 'price_seat_yr', quantity: 3 }],
+      }));
+    });
+
+    it('leaves bundle items alone on a plan-only change (same interval)', async () => {
+      const p = new StripeProvider({ ...stripeConfig, priceToPlanMap: { ...stripeConfig.priceToPlanMap, seat_monthly: 'price_seat_mo', seat_annual: 'price_seat_yr' } });
+      mockStripeSubscriptionsRetrieve.mockResolvedValue({
+        items: { data: [{ id: 'si_base', price: { id: 'price_dev_mo' } }, { id: 'si_seat', price: { id: 'price_seat_mo' }, quantity: 3 }] },
+        metadata: { interval: 'monthly' },
+      });
+      mockStripeSubscriptionsUpdate.mockResolvedValue({});
+
+      await p.updateSubscription('sub_stripe_789', 'pro', 'monthly');
+      expect(mockStripeSubscriptionsUpdate).toHaveBeenCalledWith('sub_stripe_789', expect.objectContaining({
+        items: [{ id: 'si_base', price: 'price_pro_mo' }],
+      }));
+    });
+
     it('throws when subscription has no items', async () => {
       mockStripeSubscriptionsRetrieve.mockResolvedValue({
         items: { data: [] },

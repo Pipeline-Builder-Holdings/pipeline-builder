@@ -123,6 +123,7 @@ export async function cascadeDeleteOrg(orgId: string, actorOrgId: string): Promi
       personalAccessTokens: 0,
       mfaResetRequests: 0,
       impersonationRequests: 0,
+      userPreferences: 0,
       serviceAccounts: 0,
       serviceAccountKeys: 0,
     },

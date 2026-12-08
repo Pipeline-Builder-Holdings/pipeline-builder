@@ -128,7 +128,7 @@ const mockSubFindOneAndUpdate = jest.fn(async (filter: any, update: any) => {
 const mockSubUpdateOne = jest.fn(async (..._args: unknown[]) => ({ acknowledged: true, modifiedCount: 1 }));
 const mockSubFindOne = jest.fn(async () => ({ _id: 'sub_ref', externalCustomerId: 'cus_ref', creditLedger: [] as LedgerRow[], planId: 'plan_1', interval: 'monthly' }));
 jest.unstable_mockModule('../src/models/subscription.js', () => ({
-  Subscription: { findOneAndUpdate: mockSubFindOneAndUpdate, updateOne: mockSubUpdateOne, findOne: mockSubFindOne, find: jest.fn<AnyFn>(), countDocuments: jest.fn<AnyFn>(), aggregate: jest.fn<AnyFn>() },
+  Subscription: { findOneAndUpdate: mockSubFindOneAndUpdate, updateOne: mockSubUpdateOne, findOne: mockSubFindOne, find: jest.fn<AnyFn>(), countDocuments: jest.fn<AnyFn>(), aggregate: jest.fn<AnyFn>(), exists: jest.fn<AnyFn>(async () => null) },
 }));
 
 const { grantPromotionToOrg, clawbackRecentPromotions, regrantDisputeClawback, processReferralSignup, qualifyReferral, standingRecurringPromotionCents, grantRecurringPromotions } = await import('../src/helpers/promotion-engine.js');

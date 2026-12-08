@@ -17,6 +17,7 @@ import { QUOTA_KEYS, buildTierPresets } from '@/components/quotas/constants';
 import { QuotasReadOnly, type AtRiskDimension } from '@/components/quotas/QuotasReadOnly';
 import { QuotasAdmin } from '@/components/quotas/QuotasAdmin';
 import api from '@/lib/api';
+import { continueAfterStepUp } from '@/lib/api/errors';
 import { queries } from '@/lib/api-cache';
 import { useMutation } from '@/hooks/useMutation';
 
@@ -279,11 +280,24 @@ export default function QuotasTab() {
   // propagate so the modal can surface them and stay open.
   async function handleResetUsage(stepUpToken: string) {
     if (!orgData) return;
-    const res = await api.resetOrgQuota(orgData.orgId, undefined, stepUpToken);
-    const updated = (res.data?.quota || res.data) as OrgQuotaResponse;
-    applyWriteResult(updated, orgData);
-    toast.success('Usage counters reset');
-    void fetchAtRisk();
+    const from = orgData;
+    type ResetResult = Awaited<ReturnType<typeof api.resetOrgQuota>>;
+    const applied = (res: ResetResult) => {
+      const updated = (res.data?.quota || res.data) as OrgQuotaResponse;
+      applyWriteResult(updated, from);
+      toast.success('Usage counters reset');
+      void fetchAtRisk();
+    };
+    let res: ResetResult;
+    try {
+      res = await api.resetOrgQuota(from.orgId, undefined, stepUpToken);
+    } catch (err) {
+      // Refused again for step-up (the token raced its expiry): the global
+      // dialog replays the reset, and its result is what the page must show.
+      if (continueAfterStepUp<ResetResult>(err, applied)) return;
+      throw err;
+    }
+    applied(res);
   }
 
   const filteredOrgs = platformOrgs.filter((o) => {

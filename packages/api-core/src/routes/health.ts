@@ -8,22 +8,31 @@ import { sendSuccess, sendError } from '../utils/response.js';
 const startTime = Date.now();
 
 /**
- * Longest a probe waits for `checkDependencies`. Below the shortest probe
- * timeout the deploys configure (the 3 s startup probe), so a hung check —
- * an exhausted pool, a half-open socket — answers instead of hanging: /health
+ * Longest a probe waits for `checkDependencies`, so a hung check — an
+ * exhausted pool, a half-open socket — answers instead of hanging: /health
  * stays 200 (`check: 'unknown'`), /ready answers 503.
+ *
+ * Two budgets, each below the shortest timeout the deploys give that probe:
+ *  - /health (liveness AND the 3 s startup probe): 2 s. Its answer is 200
+ *    either way, so cutting the wait short costs nothing.
+ *  - /ready (readiness probes: 5 s at the shortest): 4.5 s. It must outlast the
+ *    built-in probes' own budgets (`HEALTH_POSTGRES_TIMEOUT_MS`, 3 s by
+ *    default; redis 2 s): bounded at 2 s, a database answering in 2.5 s — which
+ *    its probe calls connected — made every pod not-ready at once.
  */
-const DEPENDENCY_CHECK_TIMEOUT_MS = 2_000;
+const LIVENESS_CHECK_TIMEOUT_MS = 2_000;
+const READINESS_CHECK_TIMEOUT_MS = 4_500;
 
 const TIMED_OUT = Symbol('dependency-check-timed-out');
 
 /** `checkDependencies()`, or {@link TIMED_OUT} once the budget is spent. */
 async function boundedCheck(
   check: NonNullable<HealthCheckOptions['checkDependencies']>,
+  timeoutMs: number,
 ): Promise<Record<string, 'connected' | 'disconnected' | 'unknown'> | typeof TIMED_OUT> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(TIMED_OUT), DEPENDENCY_CHECK_TIMEOUT_MS);
+    timer = setTimeout(() => resolve(TIMED_OUT), timeoutMs);
     timer.unref?.();
   });
   try {
@@ -49,7 +58,7 @@ export interface HealthCheckOptions {
  * Build a HealthCheckResponse + collect dependency status.
  * Shared between /health (liveness) and /ready (readiness).
  */
-async function buildHealthResponse(options: HealthCheckOptions): Promise<{
+async function buildHealthResponse(options: HealthCheckOptions, timeoutMs: number): Promise<{
   response: HealthCheckResponse;
   hasDisconnected: boolean;
 }> {
@@ -67,7 +76,7 @@ async function buildHealthResponse(options: HealthCheckOptions): Promise<{
   }
 
   try {
-    const result = await boundedCheck(checkDependencies);
+    const result = await boundedCheck(checkDependencies, timeoutMs);
     if (result === TIMED_OUT) {
       // Unknown, and therefore not ready: liveness still answers 200 (the
       // process responded), readiness 503 (nothing proved the deps are up).
@@ -95,7 +104,7 @@ async function buildHealthResponse(options: HealthCheckOptions): Promise<{
  */
 export function createHealthCheck(options: HealthCheckOptions) {
   return async (_req: Request, res: Response): Promise<void> => {
-    const { response } = await buildHealthResponse(options);
+    const { response } = await buildHealthResponse(options, LIVENESS_CHECK_TIMEOUT_MS);
     sendSuccess(res, 200, response);
   };
 }
@@ -110,7 +119,7 @@ export function createHealthCheck(options: HealthCheckOptions) {
  */
 export function createReadinessCheck(options: HealthCheckOptions) {
   return async (_req: Request, res: Response): Promise<void> => {
-    const { response, hasDisconnected } = await buildHealthResponse(options);
+    const { response, hasDisconnected } = await buildHealthResponse(options, READINESS_CHECK_TIMEOUT_MS);
     if (hasDisconnected) {
       response.status = 'unhealthy';
       sendError(res, 503, 'Service not ready', undefined, response);

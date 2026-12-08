@@ -65,8 +65,8 @@ describe('createEmptyStep', () => {
     expect(step.plugin.name).toBe('');
     expect(step.metadata).toEqual([]);
     expect(step.networkType).toBe('none');
-    expect(step.installCommands).toEqual({ position: 'pre', commands: [] });
-    expect(step.buildCommands).toEqual({ position: 'pre', commands: [] });
+    expect(step.installCommands).toEqual({ pre: [], post: [] });
+    expect(step.buildCommands).toEqual({ pre: [], post: [] });
     expect(step.env).toEqual([]);
     expect(step.position).toBe('pre');
     expect(step.inputArtifact).toBe('');

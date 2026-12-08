@@ -12,6 +12,7 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { StatCard } from '@/components/ui/StatCard';
 import { RetryError } from '@/components/ui/RetryError';
 import { formatCents as money, formatMonthYear } from '@/lib/format';
+import { localDayEndIso, localDayStartIso } from '@/lib/local-day';
 import type { BillingSummary, BillingInvoiceRow, BillingAllocation } from '@/lib/api/domains/billing';
 
 type AllocationRow = BillingAllocation['rows'][number];
@@ -49,11 +50,14 @@ export function BillingDashboard() {
   // picker) mounted — so a range filter that yields nothing can still be widened
   // again. Brand-new accounts with no history ever stay invisible (return null).
   const [hasHistory, setHasHistory] = useState(false);
-  // Applied historical range (ISO `yyyy-mm-dd`); empty string = unbounded on that side.
+  // Applied historical range (the date inputs' `yyyy-mm-dd`); empty string = unbounded on that side.
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const invoicePage = usePagination(INVOICE_PAGE_SIZE);
-  const range = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  // Sent as the viewer's whole LOCAL days: the ledger filters `periodStart <=
+  // to`, and a bare `yyyy-mm-dd` is UTC midnight there, which dropped an
+  // invoice whose period began later on the To day.
+  const range = { ...(from ? { from: localDayStartIso(from) } : {}), ...(to ? { to: localDayEndIso(to) } : {}) };
 
   // Summary + cost-by-team for the range. useFetch drops a superseded range's
   // late answer, so a rapid range change can't paint stale totals.

@@ -148,7 +148,7 @@ const READS: Array<[string, Fn]> = [
   [`${T}/cleanup`, 'getCleanupCandidates'],
 ];
 const WRITES: Array<[string, string, unknown, Fn]> = [
-  ['PUT', `${T}/releases/1.1.0/rollout`, { orgIds: [TENANT] }, 'replaceRollout'],
+  ['PUT', `${T}/releases/1.1.0/rollout`, { orgIds: [TENANT], expectedOrgIds: [] }, 'replaceRollout'],
   ['POST', `${T}/releases/1.1.0/default`, { expectedCurrentDefault: '1.0.0' }, 'promoteRelease'],
   ['PATCH', `${T}/releases/1.1.0`, { releaseNotes: 'n' }, 'setReleaseNotes'],
   ['POST', `${T}/releases/1.1.0/deprecate`, {}, 'deprecateConsoleRelease'],
@@ -197,8 +197,9 @@ describe('writes: + requireStepUp, routed to the service with the caller as acto
 
   it('passes the bodies through and answers the contract shapes', async () => {
     const s = () => ({ stepUp: stepUpToken() });
-    expect((await call('PUT', `${T}/releases/1.1.0/rollout`, token(OPERATOR), { body: { orgIds: [TENANT] }, ...s() })).body.data).toEqual(MEMBERS);
-    expect(svc.replaceRollout).toHaveBeenCalledWith('1.1.0', [TENANT], 'u-op');
+    expect((await call('PUT', `${T}/releases/1.1.0/rollout`, token(OPERATOR), { body: { orgIds: [TENANT], expectedOrgIds: [] }, ...s() })).body.data).toEqual(MEMBERS);
+    // The set the change was made from goes through: the service refuses a stale one (412).
+    expect(svc.replaceRollout).toHaveBeenCalledWith('1.1.0', [TENANT], 'u-op', []);
 
     const promoted = await call('POST', `${T}/releases/1.1.0/default`, token(OPERATOR), {
       body: { expectedCurrentDefault: '1.0.0', overrideReason: 'hotfix', canaryGate: { n: 5, m: 1, t: 2 } }, ...s(),
@@ -220,12 +221,14 @@ describe('writes: + requireStepUp, routed to the service with the caller as acto
     expect((await call('POST', `${T}/affected/notify`, token(OPERATOR), { body: { releaseVersion: '1.1.0' }, ...s() })).body.data).toEqual({ notifiedOrgs: 1, notifiedPipelines: 2 });
   });
 
-  it('400 on invalid bodies (expectedCurrentDefault required, a yank reason, strict shapes)', async () => {
+  it('400 on invalid bodies (expectedCurrentDefault / expectedOrgIds required, a yank reason, strict shapes)', async () => {
     const s = () => ({ stepUp: stepUpToken() });
     expect((await call('POST', `${T}/releases/1.1.0/default`, token(OPERATOR), { body: {}, ...s() })).status).toBe(400);
     expect((await call('POST', `${T}/releases/1.1.0/default`, token(OPERATOR), { body: { expectedCurrentDefault: '1.0.0', overrideReason: ' ' }, ...s() })).status).toBe(400);
     expect((await call('POST', `${T}/releases/1.1.0/yank`, token(OPERATOR), { body: {}, ...s() })).status).toBe(400);
     expect((await call('PUT', `${T}/releases/1.1.0/rollout`, token(OPERATOR), { body: { orgIds: 'x' }, ...s() })).status).toBe(400);
+    // A replace must say what it was made from (the canary write is conditional).
+    expect((await call('PUT', `${T}/releases/1.1.0/rollout`, token(OPERATOR), { body: { orgIds: [TENANT] }, ...s() })).status).toBe(400);
     expect((await call('PATCH', `${T}/releases/1.1.0`, token(OPERATOR), { body: { releaseNotes: 'n', extra: 1 }, ...s() })).status).toBe(400);
     expect((await call('POST', `${T}/affected/notify`, token(OPERATOR), { body: { releaseVersion: 'latest' }, ...s() })).status).toBe(400);
     expect(svc.promoteRelease).not.toHaveBeenCalled();

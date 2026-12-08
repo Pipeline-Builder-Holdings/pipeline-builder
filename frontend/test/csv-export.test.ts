@@ -45,6 +45,16 @@ describe('downloadCsv — formula injection', () => {
     expect(parseCsv(csv).rows[0]!.msg).toBe(payload);
   });
 
+  it('leaves a negative NUMBER as a number (no apostrophe), but still guards a string starting with -', async () => {
+    // The failure-analysis export carries `change` as a signed delta. A real
+    // number can never be a formula, yet the guard turned -3 into the text
+    // "'-3", which a spreadsheet shows with the apostrophe and won't sum.
+    const csv = await exported([{ change: -3, note: '-cmd' }], ['change', 'note']);
+    const row = parseCsv(csv).rows[0]!;
+    expect(row.change).toBe('-3');
+    expect(row.note).toBe("'-cmd");
+  });
+
   it('still neutralises a leading formula character', async () => {
     const csv = await exported([{ name: '=cmd|\'/c calc\'' }], ['name']);
     expect(parseCsv(csv).rows[0]!.name).toBe("'=cmd|'/c calc'");

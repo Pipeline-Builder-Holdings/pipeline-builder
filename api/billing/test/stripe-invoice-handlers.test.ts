@@ -233,6 +233,33 @@ describe('handlePaymentSucceeded', () => {
     expect(grantRecurringPromotions).toHaveBeenCalledWith(sub, '2026-08-01');
   });
 
+  // A late payment of an open invoice on a sub that already ENDED (unpaid →
+  // canceled) used to post the period's combo / volume / recurring-promotion
+  // credits to the Stripe balance of a subscription that no longer exists — to
+  // pay down a future resubscribe. The mirror still follows Stripe.
+  it('grants no period credits for a subscription that has already ended', async () => {
+    const sub = makeSub({ status: 'canceled' });
+    findSubscriptionByStripeId.mockResolvedValue(sub);
+    reconcileDiscountsOnInvoice.mockClear();
+    grantRecurringPromotions.mockClear();
+
+    await handlePaymentSucceeded(makeInvoice(), EVT);
+
+    expect(reconcileDiscountsOnInvoice).toHaveBeenCalledWith(sub, expect.anything(), { regrant: false });
+    expect(grantRecurringPromotions).not.toHaveBeenCalled();
+  });
+
+  it('grants them for a live subscription', async () => {
+    const sub = makeSub({ status: 'past_due' });
+    findSubscriptionByStripeId.mockResolvedValue(sub);
+    reconcileDiscountsOnInvoice.mockClear();
+
+    await handlePaymentSucceeded(makeInvoice(), EVT);
+
+    expect(reconcileDiscountsOnInvoice).toHaveBeenCalledWith(sub, expect.anything(), { regrant: true });
+    expect(grantRecurringPromotions).toHaveBeenCalled();
+  });
+
   it('resets the grace-period counters on every successful payment', async () => {
     const sub = makeSub({ failedPaymentAttempts: 2, firstFailedAt: new Date('2026-08-10T00:00:00Z') });
     findSubscriptionByStripeId.mockResolvedValue(sub);
@@ -398,7 +425,7 @@ describe('handlePaymentSucceeded', () => {
     await handlePaymentSucceeded(invoice, EVT);
 
     expect(ingestStripeInvoice).toHaveBeenCalledWith('org-1', invoice);
-    expect(reconcileDiscountsOnInvoice).toHaveBeenCalledWith(sub, invoice);
+    expect(reconcileDiscountsOnInvoice).toHaveBeenCalledWith(sub, invoice, { regrant: true });
     // Out of order, so the period was not adopted, but the credit still keys on
     // the period the invoice's recurring charge opens (2026-01-01).
     expect(grantRecurringPromotions).toHaveBeenCalledWith(sub, '2026-01-01');

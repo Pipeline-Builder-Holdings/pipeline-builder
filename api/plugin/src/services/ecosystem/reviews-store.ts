@@ -23,6 +23,7 @@ import {
   type PluginReviewReportInsert,
   type PluginStats,
   type PluginStatsInsert,
+  type ReviewHoldReason,
   type ReviewStatus,
 } from '@pipeline-builder/pipeline-data';
 import { and, count, desc, eq, gte, inArray, isNull } from 'drizzle-orm';
@@ -100,8 +101,22 @@ export const reviews = {
    * as {@link reviews.transition}: a moderator's removal or hold in the meantime
    * wins); replies, reports, votes and history cascade. False when nothing matched.
    */
-  remove: (id: string, fromStatus: ReviewStatus): Promise<boolean> =>
-    elevated(async (tx) => (await tx.delete(RV()).where(and(eq(RV().id, id), eq(RV().status, fromStatus))).returning()).length > 0),
+  remove: (id: string, fromStatus: ReviewStatus, fromHoldReason: ReviewHoldReason | null): Promise<boolean> =>
+    elevated(async (tx) => (await tx.delete(RV()).where(and(
+      eq(RV().id, id),
+      eq(RV().status, fromStatus),
+      // The hold REASON as read too: a security report that upgraded an
+      // automatic hold meanwhile makes the review the moderator's, not the author's.
+      fromHoldReason === null ? isNull(RV().holdReason) : eq(RV().holdReason, fromHoldReason),
+    )).returning()).length > 0),
+  /**
+   * Upgrade an AUTOMATIC hold (`fromReasons`, e.g. `burst` / `filter`) to a
+   * person's hold (`security`, `reports`), guarded on the review still being
+   * held for one of those reasons — a moderator's decision meanwhile wins.
+   */
+  escalateHold: (id: string, fromReasons: readonly ReviewHoldReason[], reason: ReviewHoldReason): Promise<PluginReview | null> =>
+    elevated(async (tx) => first(await tx.update(RV()).set({ holdReason: reason, updatedAt: new Date() })
+      .where(and(eq(RV().id, id), eq(RV().status, 'held'), inArray(RV().holdReason, [...fromReasons]))).returning())),
 };
 
 export const reviewHistory = {

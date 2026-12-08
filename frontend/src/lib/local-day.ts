@@ -25,7 +25,10 @@ export function localDaysBack(days: number, now: Date = new Date()): { from: str
 function parseDay(day: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
   if (!m) return null;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  // `Date` rolls an impossible day over (`2027-02-30` → 2 March); a day that
+  // isn't on the calendar is malformed (passed through), not next month.
+  return localDay(d) === day ? d : null;
 }
 
 /** 00:00:00.000 local on `day`. */

@@ -115,6 +115,18 @@ describe('templates: Use template', () => {
     })));
   });
 
+  it('seeds a boolean input whose stored default is the string "false" unchecked, and sends false', async () => {
+    api.listPipelineTemplates.mockResolvedValue({ success: true, data: { templates: [template({ inputs: [{ name: 'canary', type: 'boolean', default: 'false' }, { name: 'audit', type: 'boolean', default: '1' }] })], pagination: { total: 1 } } });
+    const dialog = await openFirst();
+    expect(within(dialog).getByLabelText(/^canary/)).not.toBeChecked();
+    expect(within(dialog).getByLabelText(/^audit/)).toBeChecked();
+    fireEvent.change(within(dialog).getByLabelText(/^Project/), { target: { value: 'svc' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create pipeline' }));
+    await waitFor(() => expect(api.instantiatePipelineTemplate).toHaveBeenCalledWith('t1', expect.objectContaining({
+      inputs: { canary: false, audit: true },
+    })));
+  });
+
   it('shows the render refusal, and the create refusal verbatim', async () => {
     api.instantiatePipelineTemplate.mockResolvedValueOnce({ success: false, message: 'Input tier invalid' });
     const dialog = await openFirst();

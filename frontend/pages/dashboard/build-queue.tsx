@@ -25,7 +25,7 @@ import type { QueueStatus } from '@/types';
 import api from '@/lib/api';
 import { formatTime } from '@/lib/format';
 import { FailedJobsTable } from '@/components/build-queue/FailedJobsTable';
-import type { DlqJob, FailedJob } from '@/components/build-queue/types';
+import { failedJobKey, type DlqJob, type FailedJob } from '@/components/build-queue/types';
 import { toServerPage } from '@/components/build-queue/server-page';
 import { useMutation } from '@/hooks/useMutation';
 
@@ -103,8 +103,8 @@ export default function BuildQueuePage() {
   // Confirmation targets — queue actions route through a confirm modal instead
   // of a bare window.confirm (ConfirmDialog for per-row replay/retry, StepUpModal
   // for the fleet-wide DLQ purge).
-  const [replayTarget, setReplayTarget] = useState<string | null>(null);
-  const [retryTarget, setRetryTarget] = useState<string | null>(null);
+  const [replayTarget, setReplayTarget] = useState<FailedJob | null>(null);
+  const [retryTarget, setRetryTarget] = useState<FailedJob | null>(null);
   const [pendingPurge, setPendingPurge] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
@@ -140,10 +140,11 @@ export default function BuildQueuePage() {
 
   // Re-enqueue a single DLQ job onto the main build queue, then refetch the
   // DLQ list so the replayed row drops out. Mirrors the triage page's replay.
-  const handleReplayDlq = useCallback(async (jobId: string) => {
-    setReplayingIds((prev) => new Set(prev).add(jobId));
+  const handleReplayDlq = useCallback(async (job: FailedJob) => {
+    const key = failedJobKey(job);
+    setReplayingIds((prev) => new Set(prev).add(key));
     try {
-      const res = await api.replayDlqJob(jobId);
+      const res = await api.replayDlqJob(job.id);
       const newJobId = res.data?.newJobId ?? '?';
       toast.success(`Re-enqueued as job ${newJobId}`);
       refetchDlq();
@@ -152,7 +153,7 @@ export default function BuildQueuePage() {
     } finally {
       setReplayingIds((prev) => {
         const next = new Set(prev);
-        next.delete(jobId);
+        next.delete(key);
         return next;
       });
     }
@@ -161,11 +162,12 @@ export default function BuildQueuePage() {
   // Re-enqueue a single failed build onto the main build queue, then refetch
   // the failed list + aggregate status so the retried row drops out. Mirrors
   // the DLQ replay handler above.
-  const handleRetryFailed = useCallback(async (jobId: string) => {
-    setRetryingIds((prev) => new Set(prev).add(jobId));
+  const handleRetryFailed = useCallback(async (job: FailedJob) => {
+    const key = failedJobKey(job);
+    setRetryingIds((prev) => new Set(prev).add(key));
     try {
-      // Name the tier queue: the same job id can exist in several tiers.
-      const res = await api.retryFailedJob(jobId, failed.items?.find((j) => j.id === jobId)?.tier);
+      // Name the row's tier queue: the same job id can exist in several tiers.
+      const res = await api.retryFailedJob(job.id, job.tier);
       const newJobId = res.data?.newJobId ?? '?';
       toast.success(`Re-enqueued as job ${newJobId}`);
       refetchFailed();
@@ -175,11 +177,11 @@ export default function BuildQueuePage() {
     } finally {
       setRetryingIds((prev) => {
         const next = new Set(prev);
-        next.delete(jobId);
+        next.delete(key);
         return next;
       });
     }
-  }, [toast, refetchFailed, fetchStatus, failed.items]);
+  }, [toast, refetchFailed, fetchStatus]);
 
   // Purge the ENTIRE dead-letter queue — destructive, sysadmin-only. Strong
   // confirm, then refresh the aggregate status + (if open) the DLQ list.
@@ -341,7 +343,7 @@ export default function BuildQueuePage() {
               onPageChange={failed.setOffset}
               loading={failed.loading}
               title="failed jobs"
-              onAction={(id) => setRetryTarget(id)}
+              onAction={setRetryTarget}
               actionPendingIds={retryingIds}
               actionLabel="Retry"
               actionPendingLabel="Retrying…"
@@ -389,7 +391,7 @@ export default function BuildQueuePage() {
               loading={dlq.loading}
               title="DLQ jobs"
               showCategory
-              onAction={(id) => setReplayTarget(id)}
+              onAction={setReplayTarget}
               actionPendingIds={replayingIds}
               actionLabel="Replay"
               actionPendingLabel="Replaying…"
@@ -404,12 +406,12 @@ export default function BuildQueuePage() {
         <ConfirmDialog
           title="Replay DLQ job?"
           confirmLabel="Replay"
-          loading={replayingIds.has(replayTarget)}
+          loading={replayingIds.has(failedJobKey(replayTarget))}
           onConfirm={async () => { await handleReplayDlq(replayTarget); setReplayTarget(null); }}
           onCancel={() => setReplayTarget(null)}
         >
           <p>
-            Job <span className="font-mono">{replayTarget.slice(0, 12)}</span> will be re-enqueued onto the main build
+            Job <span className="font-mono">{replayTarget.id.slice(0, 12)}</span> will be re-enqueued onto the main build
             queue and run again.
           </p>
         </ConfirmDialog>
@@ -420,12 +422,12 @@ export default function BuildQueuePage() {
         <ConfirmDialog
           title="Retry failed build?"
           confirmLabel="Retry build"
-          loading={retryingIds.has(retryTarget)}
+          loading={retryingIds.has(failedJobKey(retryTarget))}
           onConfirm={async () => { await handleRetryFailed(retryTarget); setRetryTarget(null); }}
           onCancel={() => setRetryTarget(null)}
         >
           <p>
-            Job <span className="font-mono">{retryTarget.slice(0, 12)}</span> will be re-enqueued as a new build.
+            Job <span className="font-mono">{retryTarget.id.slice(0, 12)}</span> will be re-enqueued as a new build.
           </p>
         </ConfirmDialog>
       )}

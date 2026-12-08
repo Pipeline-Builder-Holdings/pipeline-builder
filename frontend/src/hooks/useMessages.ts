@@ -13,7 +13,7 @@ import { formatError } from '@/lib/constants';
 import { continueAfterStepUp } from '@/lib/api/errors';
 import type { MessageListFilters } from '@/lib/api/domains/messages';
 import type { Message, MessageType, MessagePriority } from '@/types';
-import { acquireLiveUnreadSource, setUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
+import { acquireLiveUnreadSource, refreshUnreadCount, setUnreadCount, useUnreadCount } from '@/lib/unread-count-store';
 import { useMessageNotifications } from './useMessageNotifications';
 import { usePolling } from './usePolling';
 
@@ -91,14 +91,15 @@ interface UseMessagesReturn {
    */
   deleteMessage: (id: string, onDeleted?: () => void) => Promise<boolean>;
   /**
-   * The latest MESSAGE_EDITED frame (a message or an announcement edited
-   * elsewhere), so an open thread can re-read; `seq` changes on every frame.
-   * Null until one arrives.
+   * The latest frame that changed a thread's contents — MESSAGE_EDITED (a
+   * message or an announcement edited elsewhere) or a NEW_MESSAGE reply — so
+   * an open thread can re-read; `seq` changes on every frame. Null until one
+   * arrives.
    */
   lastEdit: MessageEdit | null;
 }
 
-/** One MESSAGE_EDITED frame: the edited message and the thread it belongs to. */
+/** One thread-changing frame (an edit or a reply): the message and the thread it belongs to. */
 export interface MessageEdit {
   messageId: string;
   threadId: string;
@@ -239,17 +240,12 @@ export function useMessages(orgId?: string | null, search = '', view: MessageVie
     }
   }, [messages.length, fetchPage]);
 
-  const fetchUnreadCount = useCallback(async (): Promise<number | null> => {
-    try {
-      const result = await api.getUnreadCount();
-      const count = result.data?.count || 0;
-      setUnreadCount(count);
-      return count;
-    } catch {
-      // Silently fail — unread count is non-critical
-      return null;
-    }
-  }, []);
+  // Through the store, so a read that resolves after a newer count was
+  // published (or after an org switch / sign-out reset it) does not land.
+  const fetchUnreadCount = useCallback(
+    (): Promise<number | null> => refreshUnreadCount(async () => (await api.getUnreadCount()).data?.count || 0),
+    [],
+  );
 
   const sendMessageRequest = useCallback(async (data: SendMessageInput): Promise<Message | null> => {
     // A support send goes to its OWN route, whose recipient the server forces:
@@ -366,10 +362,15 @@ export function useMessages(orgId?: string | null, search = '', view: MessageVie
 
     const unsub = onNotification((notification) => {
       switch (notification.data?.action) {
-        case 'NEW_MESSAGE':
+        case 'NEW_MESSAGE': {
           void fetchMessages();
           void fetchUnreadCount();
+          // A REPLY (it names its thread): tell an open thread to re-read, or
+          // the other party's answer never shows in the conversation on screen.
+          const { messageId, threadId } = notification.data;
+          if (messageId && threadId) setLastEdit(prev => ({ messageId, threadId, seq: (prev?.seq ?? 0) + 1 }));
           break;
+        }
         case 'UNREAD_COUNT':
           // A signal only: the count is per-viewer and the channel per-org, so
           // the frame cannot carry a number that is right for every recipient.

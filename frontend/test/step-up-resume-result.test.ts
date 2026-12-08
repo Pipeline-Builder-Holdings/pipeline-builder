@@ -24,7 +24,8 @@ import { StepUpRequiredError, withStepUpResume, continueAfterStepUp } from '../s
 
 type Detail = { retry?: (t: string) => Promise<unknown>; cancel?: () => void };
 /** The non-replayable key/ceremony methods, untyped (the suite asserts on transport, not signatures). */
-type NonReplayableApi = Record<'createAccessKey' | 'createServiceAccountKey' | 'regenerateRecoveryCodes' | 'enrolTotp' | 'getPasskeyRegistrationOptions', AnyFn>;
+type NonReplayableApi = Record<'createAccessKey' | 'createServiceAccountKey' | 'regenerateRecoveryCodes' | 'enrolTotp' | 'getPasskeyRegistrationOptions'
+  | 'impersonateUser' | 'redeemImpersonationRequest' | 'breakglassImpersonation', AnyFn>;
 
 const originalFetch = global.fetch;
 afterEach(() => { global.fetch = originalFetch; });
@@ -141,6 +142,12 @@ describe('calls whose result is a one-time secret or a ceremony are never replay
     ['regenerateRecoveryCodes', (api: NonReplayableApi) => api.regenerateRecoveryCodes('t')],
     ['enrolTotp', (api: NonReplayableApi) => api.enrolTotp('t')],
     ['getPasskeyRegistrationOptions', (api: NonReplayableApi) => api.getPasskeyRegistrationOptions('t')],
+    // Each answers with an impersonation session token. Replayed by the global
+    // dialog, the session was minted (an approved request CONSUMED) and its
+    // token handed to callers that ignore the replay, so nobody could open it.
+    ['impersonateUser', (api: NonReplayableApi) => api.impersonateUser('u', 't')],
+    ['redeemImpersonationRequest', (api: NonReplayableApi) => api.redeemImpersonationRequest('r', 't')],
+    ['breakglassImpersonation', (api: NonReplayableApi) => api.breakglassImpersonation('u', 'because', 't')],
   ])('%s is marked non-replayable', async (_name, call) => {
     mockFetch(1);
     const { default: api } = await import('../src/lib/api');

@@ -137,12 +137,17 @@ export function TeamsCard({
     const team = pendingRestore;
     setPendingRestore(null);
     if (!team) return;
-    try {
-      await api.restoreOrganization(team.orgId, stepUpToken);
+    const done = async () => {
       toast.success(`Restored ${team.orgName}`);
       invalidate.organizations();
       await onChanged();
+    };
+    try {
+      await api.restoreOrganization(team.orgId, stepUpToken);
     } catch (e) {
+      // Refused again for step-up (the token raced its expiry): the global
+      // dialog replays it — not a failure, and the list must catch up.
+      if (continueAfterStepUp(e, () => { void done(); })) return;
       if (e instanceof ApiError && e.code === ORG_RESTORE_PLATFORM_DELETED) {
         // The list said restorable but the platform took it down since: say so
         // and re-read it, so the row shows why Restore is off.
@@ -151,7 +156,9 @@ export function TeamsCard({
         return;
       }
       toast.error(formatError(e, `Failed to restore ${team.orgName}`));
+      return;
     }
+    await done();
   };
 
   return (

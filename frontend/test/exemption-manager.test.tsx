@@ -201,6 +201,32 @@ describe('ExemptionManager', () => {
     expect(rows.map((r) => r.expiresAt)).toEqual([localDayEndIso('2027-01-31'), '2027-02-01T08:00:00.000Z', undefined]);
   });
 
+  it('bulk import refuses an impossible calendar day instead of rolling it into the next month', async () => {
+    // `2027-02-30` matched the YYYY-MM-DD shape and `new Date(2027, 1, 30)`
+    // silently became 2 March — an exemption that outlives the date typed.
+    const { container } = render(<ExemptionManager />);
+    await screen.findByText('trivy-scan');
+    fireEvent.change(fileInput(container), { target: { files: [csvFile('ruleId,entityType,entityId,reason,expiresAt\nr1,plugin,p1,why,2027-02-30\n')] } });
+    expect(await screen.findByText(/expiresAt must be a date .* row\(s\) 2/)).toBeInTheDocument();
+    expect(bulkCreateExemptions).not.toHaveBeenCalled();
+  });
+
+  it('bulk import refuses a partly filled row (naming it) rather than dropping it silently, but ignores blank rows', async () => {
+    // A row missing its reason was dropped before the send, and the result
+    // read "Imported 1 exemption." — the dropped row was never mentioned.
+    const { container } = render(<ExemptionManager />);
+    await screen.findByText('trivy-scan');
+    fireEvent.change(fileInput(container), { target: { files: [csvFile('ruleId,entityType,entityId,reason\nr1,plugin,p1,why\nr2,plugin,p2,\n,,,\n')] } });
+    expect(await screen.findByText(/missing ruleId, entityId or reason — check row\(s\) 3\b/)).toBeInTheDocument();
+    expect(bulkCreateExemptions).not.toHaveBeenCalled();
+
+    // The trailing all-blank row (a spreadsheet export artefact) alone is fine.
+    fireEvent.change(fileInput(container), { target: { files: [csvFile('ruleId,entityType,entityId,reason\nr1,plugin,p1,why\n,,,\n')] } });
+    await waitFor(() => expect(bulkCreateExemptions).toHaveBeenCalledWith([
+      { ruleId: 'r1', entityType: 'plugin', entityId: 'p1', entityName: undefined, reason: 'why', expiresAt: undefined },
+    ]));
+  });
+
   it('bulk import refuses an unreadable expiresAt, naming the row', async () => {
     const { container } = render(<ExemptionManager />);
     await screen.findByText('trivy-scan');

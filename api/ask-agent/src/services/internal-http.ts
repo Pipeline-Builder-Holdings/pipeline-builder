@@ -18,7 +18,8 @@
 // Base URLs come from the typed `server.services` config (PIPELINE_SERVICE_HOST/PORT,
 // PLUGIN_SERVICE_HOST/PORT, PLATFORM_SERVICE_HOST/PORT, COMPLIANCE_SERVICE_HOST/PORT,
 // REPORTING_SERVICE_HOST/PORT, QUOTA_SERVICE_HOST/PORT) — the same discovery config
-// every other service uses.
+// every other service uses — and, for ops-center (which that typed config does
+// not carry), api-core's `serviceEndpoint` (OPS_CENTER_SERVICE_HOST/PORT).
 
 import { AI_REQUEST_TIMEOUT_MS } from '@pipeline-builder/ai-core';
 import {
@@ -31,6 +32,7 @@ import {
   onBehalfHeaders,
   parseContractResponse,
   PLATFORM_INTERNAL,
+  serviceEndpoint,
   SYSTEM_ORG_ID,
 } from '@pipeline-builder/api-core';
 import type { OnBehalfSubject } from '@pipeline-builder/api-core';
@@ -205,8 +207,9 @@ export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, sig
  * Client for the platform service, forwarding the user token.
  *
  * Reachable with a USER token: `/config` (the public instance switches) and
- * `/observability/alert-destinations` + `/organization/*` (the caller's own
- * permissions decide). Platform's `/internal/*` routes are service-token-only
+ * `/organization/*` (the caller's own permissions decide). The operations
+ * surface (`/observability/*`, `/dashboards`) is NOT platform's — it is served
+ * by ops-center, through {@link opsCenterClient}. Platform's `/internal/*` routes are service-token-only
  * and are NOT reachable this way. The ONE internal route this service calls
  * goes through {@link readInstanceEmailStatus}, on ask-agent's own service identity —
  * see the reasoning there.
@@ -214,6 +217,16 @@ export function pluginClient(authHeader: string, onBehalf?: OnBehalfSubject, sig
 export function platformClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
   const { platformHost, platformPort } = Config.get('server').services;
   return makeClient(platformHost, platformPort, authHeader, onBehalf, signal);
+}
+
+/**
+ * Client for the ops-center service (`/observability/*` — alert destinations,
+ * rules, dashboards), forwarding the user token. That surface was split out of
+ * platform; asking platform for it answers 404 on every call.
+ */
+export function opsCenterClient(authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
+  const { host, port } = serviceEndpoint('ops-center');
+  return makeClient(host, port, authHeader, onBehalf, signal);
 }
 
 /** Client for the compliance service (`/compliance/*`), forwarding the user token. */

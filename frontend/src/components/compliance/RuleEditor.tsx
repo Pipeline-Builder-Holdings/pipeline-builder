@@ -177,6 +177,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
         : undefined;
 
       if (isEdit) {
+        const baseForm = ruleToForm(baseRule);
         const data: ComplianceRuleUpdate = {
           name: form.name,
           description: form.description || undefined,
@@ -187,8 +188,13 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           propagateToChildren: form.propagateToChildren,
           // The API takes ISO instants (a bare `YYYY-MM-DD` is a 400): the
           // window runs from the start of its first local day to the end of its last.
-          effectiveFrom: form.effectiveFrom ? localDayStartIso(form.effectiveFrom) : null,
-          effectiveUntil: form.effectiveUntil ? localDayEndIso(form.effectiveUntil) : null,
+          // A bound whose DAY is unchanged is not sent: re-deriving it from the
+          // day would move a stored instant (noon UTC → the end of this
+          // viewer's local day, or onto another day for a viewer in another zone).
+          effectiveFrom: form.effectiveFrom === baseForm.effectiveFrom ? undefined
+            : form.effectiveFrom ? localDayStartIso(form.effectiveFrom) : null,
+          effectiveUntil: form.effectiveUntil === baseForm.effectiveUntil ? undefined
+            : form.effectiveUntil ? localDayEndIso(form.effectiveUntil) : null,
           conditionMode: form.useConditions ? form.conditionMode : undefined,
           conditions,
           ...(!form.useConditions ? {

@@ -3,6 +3,8 @@
 
 import { useState, useId } from 'react';
 import { useFormState } from '@/hooks/useFormState';
+import { useBillingCurrency } from '@/hooks/usePlans';
+import { toMinorUnits } from '@/lib/format';
 import { Modal } from '@/components/ui/Modal';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Input } from '@/components/ui/Input';
@@ -39,6 +41,8 @@ export function CreateCampaignModal({ onClose, onCreated }: CreateCampaignModalP
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
   const form = useFormState();
+  // Typed in major units of the deployment's billing currency.
+  const currency = useBillingCurrency();
 
   const slug = id.trim().toLowerCase();
 
@@ -61,7 +65,7 @@ export function CreateCampaignModal({ onClose, onCreated }: CreateCampaignModalP
     await form.run(() => api.createCampaign({
       id: slug,
       name: name.trim(),
-      ...(dollars !== undefined && { budgetCents: Math.round(dollars * 100) }),
+      ...(dollars !== undefined && { budgetCents: toMinorUnits(dollars, currency) }),
       ...(exclusive && { exclusive: true }),
       // Local days, and the end day inclusive — the server ends a campaign once
       // `endsAt < now`, so midnight would cut the last day off.
@@ -111,12 +115,12 @@ export function CreateCampaignModal({ onClose, onCreated }: CreateCampaignModalP
 
         <div className="space-y-1">
           <label className="block text-xs font-medium text-fg-muted" htmlFor={`${uid}-budget`}>
-            Budget <span className="text-fg-subtle">(optional)</span>
+            Budget ({currency.toUpperCase()}) <span className="text-fg-subtle">(optional)</span>
           </label>
           <Input id={`${uid}-budget`} type="number" min="0" step="0.01" placeholder="Unlimited"
             value={budget} onChange={(e) => setBudget(e.target.value)} className="text-sm" disabled={form.loading} />
           <p className="text-xs text-fg-subtle">
-            Total dollars every code in this campaign may give away, together.
+            The total every code in this campaign may give away, together.
             Committed as codes are redeemed, so concurrent redemptions cannot
             overshoot it. Blank = unlimited.
           </p>

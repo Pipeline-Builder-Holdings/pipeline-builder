@@ -162,13 +162,28 @@ describe('Execution Report Routes', () => {
       expect(sendSuccess).toHaveBeenCalled();
     });
 
+    it('applies the range when only ONE bound is given (a lone `from` was ignored)', async () => {
+      mockGetExecutionCount.mockResolvedValue([]);
+      await getHandler('/count')({ query: { from: '2026-06-01' } }, {});
+      const [, , range] = mockGetExecutionCount.mock.calls[0] as [string, unknown, { from: string; to: string } | undefined];
+      expect(range?.from).toBe('2026-06-01T00:00:00.000Z');
+      expect(range?.to).toBeDefined();
+    });
+
+    it('reads date-only bounds as midnight in the request\'s `tz`', async () => {
+      mockGetExecutionCount.mockResolvedValue([]);
+      await getHandler('/count')({ query: { from: '2026-06-01', to: '2026-07-01', tz: 'America/Chicago' } }, {});
+      expect(mockGetExecutionCount).toHaveBeenCalledWith('acme', undefined,
+        { from: '2026-06-01T05:00:00.000Z', to: '2026-07-01T05:00:00.000Z' });
+    });
+
     it('passes the [from,to] window when the query supplies from+to', async () => {
       mockGetExecutionCount.mockResolvedValue([]);
       const handler = getHandler('/count');
       await handler({ query: { from: '2026-06-01', to: '2026-07-01' } }, {});
 
       expect(mockGetExecutionCount).toHaveBeenCalledWith('acme', undefined,
-        { from: '2026-06-01', to: '2026-07-01' });
+        { from: '2026-06-01T00:00:00.000Z', to: '2026-07-01T00:00:00.000Z' });
     });
 
     it('an omitted range is "everything RETAINED", floored at the org\'s event-retention horizon', async () => {
@@ -205,7 +220,7 @@ describe('Execution Report Routes', () => {
 
       await handler(req, res);
 
-      expect(mockGetSuccessRate).toHaveBeenCalledWith('acme', 'month', '2026-01-01', '2026-03-15', undefined,
+      expect(mockGetSuccessRate).toHaveBeenCalledWith('acme', 'month', '2026-01-01T00:00:00.000Z', '2026-03-15T00:00:00.000Z', undefined,
         { tz: 'UTC', weekStart: 'monday' });
     });
 
@@ -306,7 +321,7 @@ describe('Execution Report Routes', () => {
       await handler({ query: { pipelineId: 'p1', from: '2026-06-01', to: '2026-07-01', limit: '25' } }, {});
       // (orgId, pipelineId, orgIds=undefined, range, limit)
       expect(mockListPipelineExecutions).toHaveBeenCalledWith(
-        'acme', 'p1', undefined, { from: '2026-06-01', to: '2026-07-01' }, 25,
+        'acme', 'p1', undefined, { from: '2026-06-01T00:00:00.000Z', to: '2026-07-01T00:00:00.000Z' }, 25,
       );
       expect(sendSuccess).toHaveBeenCalled();
     });
@@ -390,7 +405,7 @@ describe('Execution Report Routes', () => {
       const handler = getHandler('/dora');
       await handler({ query: { from: '2026-06-01', to: '2026-07-01' } }, {});
 
-      expect(mockGetDoraMetrics).toHaveBeenCalledWith('acme', '2026-06-01', '2026-07-01', undefined, noScope);
+      expect(mockGetDoraMetrics).toHaveBeenCalledWith('acme', '2026-06-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z', undefined, noScope);
       expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), 200, { dora: sampleDora });
     });
 
@@ -442,7 +457,7 @@ describe('Execution Report Routes', () => {
       const handler = getHandler('/dora/trend');
       await handler({ query: { interval: 'day', from: '2026-06-01', to: '2026-07-01' } }, {});
 
-      expect(mockGetDoraTrend).toHaveBeenCalledWith('acme', 'day', '2026-06-01', '2026-07-01', undefined,
+      expect(mockGetDoraTrend).toHaveBeenCalledWith('acme', 'day', '2026-06-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z', undefined,
         { pipelineId: undefined, environment: undefined, incidentWindowHours: undefined, tz: 'UTC', weekStart: 'monday' });
       expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), 200, { trend: sampleTrend });
     });
@@ -482,7 +497,7 @@ describe('Execution Report Routes', () => {
       const handler = getHandler('/build-health');
       await handler({ query: { pipelineId: 'p-1', from: '2026-06-01', to: '2026-07-01' } }, {});
 
-      expect(mockGetBuildHealth).toHaveBeenCalledWith('acme', 'p-1', '2026-06-01', '2026-07-01', undefined);
+      expect(mockGetBuildHealth).toHaveBeenCalledWith('acme', 'p-1', '2026-06-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z', undefined);
       expect(sendSuccess).toHaveBeenCalledWith(expect.anything(), 200, { buildHealth: sample });
     });
 
@@ -558,7 +573,7 @@ describe('Execution Report Routes', () => {
       await handler({ query: { limit: '5', from: '2026-01-01', to: '2026-01-31' } }, {});
 
       expect(mockGetPlatformErrors).not.toHaveBeenCalled();
-      expect(mockGetErrorCategories).toHaveBeenCalledWith('acme', '2026-01-01', '2026-01-31', 5, undefined);
+      expect(mockGetErrorCategories).toHaveBeenCalledWith('acme', '2026-01-01T00:00:00.000Z', '2026-01-31T00:00:00.000Z', 5, undefined);
       const body = (sendSuccess as any).mock.calls[0][2];
       expect(body.categories[0].patterns[0].error_pattern).not.toContain('hunter2');
       expect(body.categories[0]).toMatchObject({ category: 'unit_test', occurrences: 2 });
@@ -589,7 +604,7 @@ describe('Execution Report Routes', () => {
       mockGetFlakyStages.mockResolvedValue([{ pipeline_id: 'p1', stage_name: 'Build', flaky_runs: 2, runs: 4, flake_pct: 50 }]);
       const handler = getHandler('/flaky-stages');
       await handler({ query: { from: '2026-01-01', to: '2026-01-31' } }, {});
-      expect(mockGetFlakyStages).toHaveBeenCalledWith('acme', '2026-01-01', '2026-01-31', undefined, 50);
+      expect(mockGetFlakyStages).toHaveBeenCalledWith('acme', '2026-01-01T00:00:00.000Z', '2026-01-31T00:00:00.000Z', undefined, 50);
       expect((sendSuccess as any).mock.calls[0][2]).toEqual({ stages: [expect.objectContaining({ flake_pct: 50 })] });
     });
 

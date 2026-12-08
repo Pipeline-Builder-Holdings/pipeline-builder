@@ -1007,6 +1007,8 @@ describe('impersonateUser — consent enforcement', () => {
 
   it('refuses a target with no organization', async () => {
     mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue({ ...target, lastActiveOrgId: undefined }) });
+    // No live membership anywhere.
+    mockUOFindOne.mockReturnValue({ sort: () => ({ select: () => ({ lean: () => Promise.resolve(null) }) }) });
 
     const res = await start();
 
@@ -1071,7 +1073,31 @@ describe('impersonateUser — explicit organization', () => {
   it('falls back to the target\'s active org when none is named', async () => {
     await start({});
     expect(mockResolveAuthority).toHaveBeenCalledWith(expect.anything(), 'org-parent');
-    expect(mockUOFindOne).not.toHaveBeenCalled();
+    expect(mockCreateRequest).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-parent' }));
+  });
+
+  it('does not pin to a last-active team the target only entered on inherited authority', async () => {
+    // The target is a PEER admin of the parent who switched into a team: their
+    // last active org is that team, where they hold no membership row. Pinning
+    // there would let another parent admin (ancestor authority over the team)
+    // view a peer without consent — the explicit `orgId: team` path refuses it.
+    mockUserFindById.mockReturnValue({
+      select: jest.fn<AnyFn>().mockResolvedValue({ ...target, lastActiveOrgId: 'team-1' }),
+    });
+    mockUOFindOne.mockImplementation((filter: any) => {
+      if (filter.organizationId === 'team-1') return { select: () => ({ lean: () => Promise.resolve(null) }) };
+      // The target's own (earliest) membership: the parent.
+      return { sort: () => ({ select: () => ({ lean: () => Promise.resolve({ organizationId: 'org-parent' }) }) }) };
+    });
+    mockResolveAuthority.mockImplementation(async (_req: unknown, orgId: unknown) =>
+      (orgId === 'team-1' ? { kind: 'ancestor', viaOrgId: 'org-parent' } : { kind: 'none' }));
+
+    const res = await start({});
+
+    expect(mockResolveAuthority).not.toHaveBeenCalledWith(expect.anything(), 'team-1');
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockCreateRequest).not.toHaveBeenCalled();
+    expect(mockIssueImpersonation).not.toHaveBeenCalled();
   });
 });
 

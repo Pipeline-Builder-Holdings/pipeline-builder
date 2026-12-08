@@ -60,7 +60,7 @@ const IsoInstant = z.string().datetime().describe('ISO-8601 timestamp');
 const isSet = (v: unknown): boolean => typeof v === 'string' && v.length > 0;
 
 export function diagnoseTools(deps: AgentToolDeps): ToolSet {
-  const { pipeline, plugin, platform, reporting, quota, emailStatus } = deps;
+  const { pipeline, plugin, platform, opsCenter, reporting, quota, emailStatus } = deps;
 
   return {
     inspect_pipeline_run: tool({
@@ -204,7 +204,7 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
           // SECONDARY source for email: used only when the authoritative read
           // failed, and always labelled as such in the answer below.
           settle(async () => unwrap<{ serviceFeatures?: Record<string, unknown> }>(await platform.get('/config'))),
-          settle(async () => unwrap<{ destinations?: unknown[] }>(await platform.get('/observability/alert-destinations'))),
+          settle(async () => unwrap<{ destinations?: unknown[] }>(await opsCenter.get('/observability/alert-destinations'))),
           settle(async () => unwrap<Record<string, unknown>>(await plugin.get('/plugins/security-notifications'))),
           settle(async () => unwrap<Record<string, unknown>>(await deps.compliance.get('/compliance/notification-preferences'))),
         ]);

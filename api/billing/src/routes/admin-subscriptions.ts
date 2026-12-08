@@ -478,9 +478,9 @@ export function createAdminSubscriptionRoutes(): Router {
         await run();
       }
 
-      // Re-cadence add-on line items on an interval change — updateSubscription
-      // swaps only the base item, so bundles would otherwise stay on the old
-      // cadence's price (matches the user PUT path).
+      // Re-sync add-on line items on an interval change from the current add-on
+      // set (updateSubscription moved the existing ones with the base; this makes
+      // the set match the account — as the user PUT path does).
       if (intervalChanged && subscription.addons?.length) {
         await syncProviderAddons(
           subscription.externalId, subscription.addons, subscription.interval, orgId,

@@ -568,6 +568,39 @@ describe('round 8 regressions', () => {
 
   });
 
+  it('a slow cancel answer for a deploy that already ended does not pull the panel off the NEW deploy a Retry started', async () => {
+    jest.useFakeTimers();
+    api.getDeployTargets.mockResolvedValue(targets([runner()]));
+    api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'deploying', stage: 'deploying' }) });
+    api.getPipelineDeploy.mockImplementation(async (_p: unknown, id: unknown) => ({
+      success: true,
+      data: id === 'd1'
+        ? deploy({ status: 'failed', stage: 'deploying', errorCode: 'DEPLOY_TIMED_OUT', failureClass: 'timeout', retryable: true })
+        : deploy({ requestId: 'd2', status: 'deploying', stage: 'synthesizing' }),
+    }));
+    let answerCancel: (v: unknown) => void = () => {};
+    api.cancelPipelineDeploy.mockImplementationOnce(() => new Promise((resolve) => { answerCancel = resolve; }));
+    api.startPipelineDeploy.mockResolvedValue({ success: true, data: { ...QUEUED.data, requestId: 'd2' } });
+    render(<DeployPipelinePanel pipelineId="p1" />);
+    await act(async () => { await jest.advanceTimersByTimeAsync(10); });
+    // Cancel d1; its answer is slow. Meanwhile d1 fails on its own and the person retries.
+    fireEvent.click(screen.getByRole('button', { name: /Cancel deploy/ }));
+    await act(async () => { await jest.advanceTimersByTimeAsync(2500); });
+    fireEvent.click(screen.getByRole('button', { name: /^Retry/ }));
+    fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
+    await act(async () => { await jest.advanceTimersByTimeAsync(2500); });
+    expect(screen.getByTestId('deploy-progress')).toBeInTheDocument();
+    // The cancel answer for d1 lands now.
+    await act(async () => { answerCancel({ success: true, data: deploy({ status: 'cancelled', errorCode: 'DEPLOY_CANCELLED', failureClass: 'cancelled', retryable: true }) }); });
+    await act(async () => { await jest.advanceTimersByTimeAsync(10); });
+    expect(screen.getByTestId('deploy-progress')).toBeInTheDocument();
+    expect(screen.queryByTestId('deploy-failure')).not.toBeInTheDocument();
+    // …and d2 is still the one being read.
+    const d2Reads = api.getPipelineDeploy.mock.calls.filter((c) => c[1] === 'd2').length;
+    await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
+    expect(api.getPipelineDeploy.mock.calls.filter((c) => c[1] === 'd2').length).toBeGreaterThan(d2Reads);
+  });
+
   it('a queued deploy cancelled by the answer is shown cancelled without waiting for the next read', async () => {
     jest.useFakeTimers();
     api.getDeployTargets.mockResolvedValue(targets([runner()]));

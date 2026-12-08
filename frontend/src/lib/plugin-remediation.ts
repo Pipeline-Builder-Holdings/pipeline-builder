@@ -158,10 +158,17 @@ export type FindingRemediationMarker =
   | { kind: 'not_patchable'; why: string }
   | null;
 
-/** The lowest fixed version, by the package type's own ordering. */
-export function lowestFixVersion(fixedIn: readonly string[], type: GrypePackageType): string | null {
-  if (fixedIn.length === 0) return null;
-  return [...fixedIn].sort((a, b) => comparePackageVersions(a, b, type))[0] ?? null;
+/**
+ * The lowest fixed version, by the package type's own ordering. Given the
+ * installed version, only fixes above it count when any are (a multi-branch
+ * advisory lists one fix per release line, and the older lines' fixes are not
+ * upgrades) — the same pick as api-core's `chooseFixVersion`.
+ */
+export function lowestFixVersion(fixedIn: readonly string[], type: GrypePackageType, installed?: string | null): string | null {
+  const above = installed ? fixedIn.filter((v) => comparePackageVersions(v, installed, type) > 0) : [];
+  const pool = above.length > 0 ? above : fixedIn;
+  if (pool.length === 0) return null;
+  return [...pool].sort((a, b) => comparePackageVersions(a, b, type))[0] ?? null;
 }
 
 /**
@@ -181,7 +188,7 @@ export function findingRemediationMarker(f: {
   if (spec.sourcePatch === 'no' && !spec.overlay) {
     return { kind: 'not_patchable', why: type === 'other' ? 'Package type has no patcher' : 'Cannot be patched automatically' };
   }
-  const fix = lowestFixVersion(f.fixedIn, type);
+  const fix = lowestFixVersion(f.fixedIn, type, f.packageVersion);
   if (!fix || !f.packageVersion) return null;
   const requirement = libraryUpgradeRequirement(f.packageVersion, fix, type);
   if (requirement === 'major' || requirement === 'owner') return { kind: 'major', requirement, fixVersion: fix };

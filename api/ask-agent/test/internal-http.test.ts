@@ -24,7 +24,7 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse, s: Seen) =>
 const ok: Handler = (_req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); };
 let handler: Handler = ok;
 
-const servers = await Promise.all(Array.from({ length: 6 }, () => new Promise<http.Server>((resolve) => {
+const servers = await Promise.all(Array.from({ length: 7 }, () => new Promise<http.Server>((resolve) => {
   const srv = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c: Buffer) => { body += c.toString('utf8'); });
@@ -36,9 +36,9 @@ const servers = await Promise.all(Array.from({ length: 6 }, () => new Promise<ht
   });
   srv.listen(0, '127.0.0.1', () => resolve(srv));
 })));
-const [PIPELINE, PLUGIN, PLATFORM, COMPLIANCE, REPORTING, QUOTA] = servers.map((s) => (s.address() as AddressInfo).port) as [number, number, number, number, number, number];
+const [PIPELINE, PLUGIN, PLATFORM, COMPLIANCE, REPORTING, QUOTA, OPS_CENTER] = servers.map((s) => (s.address() as AddressInfo).port) as [number, number, number, number, number, number, number];
 
-for (const [name, port] of [['PIPELINE', PIPELINE], ['PLUGIN', PLUGIN], ['PLATFORM', PLATFORM], ['COMPLIANCE', COMPLIANCE], ['REPORTING', REPORTING], ['QUOTA', QUOTA]] as const) {
+for (const [name, port] of [['PIPELINE', PIPELINE], ['PLUGIN', PLUGIN], ['PLATFORM', PLATFORM], ['COMPLIANCE', COMPLIANCE], ['REPORTING', REPORTING], ['QUOTA', QUOTA], ['OPS_CENTER', OPS_CENTER]] as const) {
   process.env[`${name}_SERVICE_HOST`] = '127.0.0.1';
   process.env[`${name}_SERVICE_PORT`] = String(port);
 }
@@ -50,7 +50,7 @@ process.env.ASK_HTTP_TIMEOUT_MS = '400';
 process.env.ASK_HTTP_MAX_RESPONSE_BYTES = '4096';
 
 const {
-  pipelineClient, pluginClient, platformClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
+  pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
   GENERATION_TIMEOUT_MS, HTTP_TIMEOUT_MS,
 } = await import('../src/services/internal-http.js');
 const { DownstreamError } = await import('../src/services/downstream-error.js');
@@ -127,6 +127,8 @@ describe('internal-http — the diagnosis clients', () => {
    */
   it.each([
     ['platformClient', () => platformClient('Bearer USER'), '/config', PLATFORM],
+    // The alert-destination read: ops-center serves /observability/*, not platform.
+    ['opsCenterClient', () => opsCenterClient('Bearer USER'), '/observability/alert-destinations', OPS_CENTER],
     ['complianceClient', () => complianceClient('Bearer USER'), '/compliance/notification-preferences', COMPLIANCE],
     ['reportingClient', () => reportingClient('Bearer USER'), '/reports/execution/dora', REPORTING],
     ['quotaClient', () => quotaClient('Bearer USER'), '/quotas', QUOTA],

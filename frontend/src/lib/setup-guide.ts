@@ -28,6 +28,8 @@
  *  4. `setup-account` (± `--dora`).
  */
 
+import { localDay } from './local-day';
+
 /**
  * MAJOR.MINOR of the CLI's `engines.node` floor (packages/pipeline-manager).
  * A frontend test reads that package.json and fails when this drifts.
@@ -126,7 +128,10 @@ export function keyStatus(accounts: ReadonlyArray<SetupAccountLike> | null, acco
   const live = account.keys.filter((k) => k.status === 'active');
   if (live.length === 0) return { state: 'attention', detail: 'No active key — it expired or was revoked. Run store-token again.' };
   const latest = live.reduce((a, b) => (Date.parse(b.expiresAt) > Date.parse(a.expiresAt) ? b : a));
-  return { state: 'done', detail: `Active key, expires ${latest.expiresAt.slice(0, 10)}.` };
+  // The viewer's LOCAL day — slicing the ISO string named the UTC one, a day late
+  // for an evening expiry west of UTC.
+  const expires = new Date(latest.expiresAt);
+  return { state: 'done', detail: `Active key, expires ${Number.isNaN(expires.getTime()) ? latest.expiresAt : localDay(expires)}.` };
 }
 
 // ---------------------------------------------------------------------------

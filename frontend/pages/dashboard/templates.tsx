@@ -52,6 +52,15 @@ function coerceValue(type: TemplateInput['type'], raw: string | boolean): string
   return String(raw);
 }
 
+/** A boolean input's stored default as the checkbox's state. The schema lets a default be a
+ *  string (an imported or API-written template), and instantiate reads "false" / "0" as false —
+ *  `Boolean("false")` would seed the box checked and send true. */
+function booleanDefault(value: string | number | boolean): boolean {
+  if (typeof value === 'boolean') return value;
+  const v = String(value).trim().toLowerCase();
+  return v === 'true' || v === '1';
+}
+
 /**
  * Golden-path templates gallery. Browse the shared catalog, fill a template's
  * declared inputs, and instantiate it into a real pipeline (the instantiate
@@ -138,7 +147,7 @@ export default function TemplatesPage() {
     // Seed input values from declared defaults.
     const seed: Record<string, string | boolean> = {};
     for (const inp of t.inputs || []) {
-      if (inp.default !== undefined) seed[inp.name] = inp.type === 'boolean' ? Boolean(inp.default) : String(inp.default);
+      if (inp.default !== undefined) seed[inp.name] = inp.type === 'boolean' ? booleanDefault(inp.default) : String(inp.default);
       else if (inp.type === 'boolean') seed[inp.name] = false;
       else seed[inp.name] = '';
     }

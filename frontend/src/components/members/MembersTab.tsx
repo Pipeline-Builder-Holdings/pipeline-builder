@@ -41,6 +41,7 @@ import { MfaResetPanel } from '@/components/members/MfaResetPanel';
 import { POOLING_TITLE, poolingExplanation } from '@/components/quotas/constants';
 import api from '@/lib/api';
 import { invalidate, queryTags } from '@/lib/api-cache';
+import { continueAfterStepUp } from '@/lib/api/errors';
 import { tierAllowsTeams, seatRemedy } from '@pipeline-builder/api-core/tier-limits';
 import { seatRemedyLabel, seatsAtCapacity } from '@/lib/tiers';
 import type { OrganizationMember } from '@/types';
@@ -224,15 +225,22 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   const executeTransfer = async (stepUpToken: string) => {
     if (!orgId || !pendingTransfer) return;
     const target = pendingTransfer;
-    try {
-      const res = await api.transferOrgOwnership(orgId, target.id, stepUpToken);
-      if (!res.success) throw new Error(res.message || 'Transfer failed');
+    const done = async (res: Awaited<ReturnType<typeof api.transferOrgOwnership>>) => {
+      if (!res.success) { list.setError(res.message || 'Failed to transfer ownership'); return; }
       toast.success(`Ownership transferred to ${target.username}`);
       // The current user is no longer owner — refresh their role + the roster.
       await refreshUser();
       refreshRoster();
+    };
+    try {
+      await done(await api.transferOrgOwnership(orgId, target.id, stepUpToken));
     } catch (err) {
-      list.setError(formatError(err, 'Failed to transfer ownership'));
+      // Refused again for step-up (the token raced its expiry): the global
+      // dialog replays it, so this is not a failure — and when the replay lands
+      // the demoted owner's session must still be re-read.
+      if (!continueAfterStepUp<Awaited<ReturnType<typeof api.transferOrgOwnership>>>(err, (res) => { void done(res); })) {
+        list.setError(formatError(err, 'Failed to transfer ownership'));
+      }
     } finally {
       setPendingTransfer(null);
     }

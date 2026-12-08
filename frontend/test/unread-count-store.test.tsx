@@ -158,11 +158,50 @@ describe('unread-count store', () => {
     getUnreadCount.mockReturnValueOnce(new Promise((r) => { resolve = r; }));
     const { result } = renderHook(() => useUnreadCount());
 
-    let pending!: Promise<void>;
+    let pending!: Promise<unknown>;
     act(() => { pending = refreshUnreadCount(); });
     act(() => { setUnreadCount(5); }); // newer count arrives over SSE
     await act(async () => { resolve({ data: { count: 2 } }); await pending; });
 
     expect(result.current.unreadCount).toBe(5);
+  });
+
+  it("the messages page's count read does not land over a reset made while it was out (org switch / sign-out)", async () => {
+    let resolve!: (v: unknown) => void;
+    getUnreadCount.mockReturnValue(new Promise((r) => { resolve = r; }));
+    const counts = renderHook(() => useUnreadCount());
+    renderHook(() => useMessages('org-1'));
+    await act(async () => { await Promise.resolve(); });
+    expect(getUnreadCount).toHaveBeenCalled();
+
+    // clearSessionCaches: the previous identity's count is gone.
+    act(() => { setUnreadCount(0); });
+    await act(async () => { resolve({ data: { count: 8 } }); await Promise.resolve(); await Promise.resolve(); });
+
+    expect(counts.result.current.unreadCount).toBe(0);
+  });
+
+  it('of two overlapping reads, the later-started one wins even when it resolves last', async () => {
+    const counts = renderHook(() => useUnreadCount());
+    let first!: (v: number) => void;
+    let second!: (v: number) => void;
+    let a!: Promise<unknown>;
+    let b!: Promise<unknown>;
+    act(() => {
+      a = refreshUnreadCount(() => new Promise<number>((r) => { first = r; }));
+      b = refreshUnreadCount(() => new Promise<number>((r) => { second = r; }));
+    });
+    await act(async () => { first(3); await a; });
+    await act(async () => { second(4); await b; });
+    expect(counts.result.current.unreadCount).toBe(4);
+
+    // ...and an earlier-started read landing after a later one is dropped.
+    act(() => {
+      a = refreshUnreadCount(() => new Promise<number>((r) => { first = r; }));
+      b = refreshUnreadCount(() => new Promise<number>((r) => { second = r; }));
+    });
+    await act(async () => { second(6); await b; });
+    await act(async () => { first(5); await a; });
+    expect(counts.result.current.unreadCount).toBe(6);
   });
 });
