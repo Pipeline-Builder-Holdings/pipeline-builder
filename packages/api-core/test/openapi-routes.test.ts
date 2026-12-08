@@ -31,3 +31,25 @@ describe('generated OpenAPI spec coverage', () => {
     }
   });
 });
+
+describe('generated OpenAPI spec matches the billing routes', () => {
+  const spec = generateOpenApiSpec();
+  const ops = (path: string): string[] => Object.keys((spec.paths ?? {})[path] ?? {});
+
+  // Billing cancels with POST /billing/subscriptions/:id/cancel (at period end,
+  // step-up gated); there is no DELETE on a subscription.
+  it('documents cancel as POST …/subscriptions/{id}/cancel, not DELETE', () => {
+    expect(ops('/billing/subscriptions/{id}')).not.toContain('delete');
+    expect(ops('/billing/subscriptions/{id}/cancel')).toEqual(['post']);
+  });
+
+  // Billing serves the marketplace as resolve / claim / sns / entitlements;
+  // a bare POST /billing/marketplace answers 404.
+  it('documents the AWS Marketplace routes billing actually serves', () => {
+    expect(ops('/billing/marketplace')).toEqual([]);
+    expect(ops('/billing/marketplace/resolve')).toEqual(['post']);
+    expect(ops('/billing/marketplace/claim')).toEqual(['post']);
+    expect(ops('/billing/marketplace/sns')).toEqual(['post']);
+    expect(ops('/billing/marketplace/entitlements')).toEqual(['get']);
+  });
+});

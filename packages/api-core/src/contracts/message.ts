@@ -28,6 +28,9 @@ import { MESSAGE_SUBJECT_MAX } from '../validation/message-schemas.js';
  */
 export const NOTIFY_CONTENT_MAX = 10000;
 
+/** `recipient_org_id` / `recipient_user_id` are VARCHAR(255). */
+const NOTIFY_RECIPIENT_ID_MAX = 255;
+
 /**
  * The error code a notify-body issue maps to — carried on the zod issue's
  * `params.errorCode`, so the route answers the same code it always did
@@ -76,6 +79,10 @@ const NotifyBodySchema = z.preprocess(
   }
   // '*' is the announcement-broadcast recipient — a notification is a concrete DM.
   if (recipient === '*') return fail('recipientOrgId "*" is reserved for announcements', 'VALIDATION_ERROR');
+  // Refused here, not by the INSERT (which answered 500 for an over-long id).
+  if (recipient.length > NOTIFY_RECIPIENT_ID_MAX || (str(b.recipientUserId)?.length ?? 0) > NOTIFY_RECIPIENT_ID_MAX) {
+    return fail(`recipientOrgId and recipientUserId must be at most ${NOTIFY_RECIPIENT_ID_MAX} characters`, 'VALIDATION_ERROR');
+  }
   if (subject.length > MESSAGE_SUBJECT_MAX || content.length > NOTIFY_CONTENT_MAX) {
     return fail('subject or content exceeds the maximum length', 'VALIDATION_ERROR');
   }

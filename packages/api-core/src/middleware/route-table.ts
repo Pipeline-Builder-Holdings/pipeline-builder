@@ -475,8 +475,12 @@ function walk(stack: Layer[], prefix: string, inherited: Candidate[], out: Route
           // First registration wins, as in Express: a later duplicate is unreachable.
           if (seen.has(key)) continue;
           seen.add(key);
+          // A `.all()` layer (no method) runs for every method; a method-bound
+          // layer only for its own. The `*` entry stands for the methods that
+          // reach ONLY the `.all()` layers, so it must not be credited with a
+          // gate registered for, say, GET alone.
           const routeFns = layer.route.stack
-            .filter((l) => l.method === undefined || l.method.toUpperCase() === method || method === '*')
+            .filter((l) => l.method === undefined || l.method.toUpperCase() === method)
             .map((l) => l.handle);
           out.push(toEntry(method, full, collectGates([...chain, ...routeFns])));
         }

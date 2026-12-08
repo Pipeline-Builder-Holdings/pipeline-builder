@@ -21,6 +21,15 @@ const BAD: Array<[string, string]> = [
   ['PLATFORM_SERVICE_PORT', 'http'], // read per internal client
   ['QUOTA_SERVICE_PORT', '70000'], // a port outside 1-65535
   ['SUPPORT_BUSINESS_HOURS_END_HOUR', '25'], // read per SLA computation
+  // Past Node's 2^31-1 ms timer ceiling a delay fires after 1 ms: every fetch
+  // would time out at once, and the dead-man switch would beat in a hot loop.
+  ['JWKS_FETCH_TIMEOUT_MS', '3000000000'],
+  ['API_KEY_EXCHANGE_TIMEOUT_MS', '3000000000'],
+  ['ONCALL_EVENTS_TIMEOUT_MS', '3000000000'],
+  ['ONCALL_DEADMAN_INTERVAL_MS', '3000000000'],
+  // A typo'd provider must not silently resolve to PagerDuty's endpoint with
+  // this deployment's routing key.
+  ['ONCALL_PROVIDER', 'custon'],
 ];
 
 afterEach(() => {

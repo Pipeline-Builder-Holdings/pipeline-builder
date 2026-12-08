@@ -24,7 +24,7 @@
  * other api-core module imports it, so anything heavier would create cycles.
  */
 
-import { envBool, envInt } from './utils/env.js';
+import { MAX_TIMER_MS, envBool, envInt } from './utils/env.js';
 
 export interface ApiCoreConfig {
   /** Offset/limit paging bounds shared by every list route and `CrudService`. */
@@ -97,7 +97,7 @@ export interface ApiCoreConfig {
   };
   /** Cache lifetimes of the org AI reads from platform. */
   orgAi: {
-    /** An org's AI switch + provider list, ms (`ORG_AI_ACCESS_TTL_MS`). */
+    /** An org's AI switch + provider list, ms (`ORG_AI_ACCESS_TTL_MS`; at most 5 minutes, like the key). */
     accessTtlMs: number;
     /** A decrypted org key, ms; `0` disables caching (`ORG_AI_KEY_TTL_MS`). */
     keyTtlMs: number;
@@ -108,9 +108,9 @@ export interface ApiCoreConfig {
     streamMaxLen: number;
     /** Entries read per `XREADGROUP` (`EVENT_BUS_BATCH_SIZE`). */
     batchSize: number;
-    /** How long one read blocks waiting for entries, ms (`EVENT_BUS_BLOCK_MS`). */
+    /** How long one read blocks waiting for entries, ms (`EVENT_BUS_BLOCK_MS`; at least 1 — `BLOCK 0` waits forever). */
     blockMs: number;
-    /** Idle time before a peer's pending entry is claimed, ms (`EVENT_BUS_MIN_IDLE_MS`). */
+    /** Idle time before a peer's pending entry is claimed, ms (`EVENT_BUS_MIN_IDLE_MS`; at least 1 s, or a peer's in-flight entry is stolen). */
     minIdleMs: number;
     /** Deliveries before an entry is dead-lettered (`EVENT_BUS_MAX_DELIVERIES`). */
     maxDeliveries: number;
@@ -189,13 +189,13 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
     maxOffset: () => envInt('MAX_PAGE_OFFSET', 100000, { min: 0 }),
   },
   httpClient: {
-    timeoutMs: () => envInt('HTTP_CLIENT_TIMEOUT_MS', 5000, { min: 1 }),
+    timeoutMs: () => envInt('HTTP_CLIENT_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     maxSockets: () => envInt('HTTP_CLIENT_MAX_SOCKETS', 64, { min: 1 }),
     maxResponseBytes: () => envInt('HTTP_CLIENT_MAX_RESPONSE_BYTES', 10 * 1024 * 1024, { min: 1 }),
     maxRetries: () => envInt('HTTP_CLIENT_MAX_RETRIES', 2, { min: 0 }),
-    retryDelayMs: () => envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200, { min: 0 }),
+    retryDelayMs: () => envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200, { min: 0, max: MAX_TIMER_MS }),
     maxRateLimitRetries: () => envInt('HTTP_CLIENT_MAX_RATE_LIMIT_RETRIES', 4, { min: 0 }),
-    maxRetryAfterMs: () => envInt('HTTP_CLIENT_MAX_RETRY_AFTER_MS', 60_000, { min: 1 }),
+    maxRetryAfterMs: () => envInt('HTTP_CLIENT_MAX_RETRY_AFTER_MS', 60_000, { min: 1, max: MAX_TIMER_MS }),
   },
   circuitBreaker: {
     failureThreshold: () => envInt('S2S_BREAKER_THRESHOLD', 5, { min: 1 }),
@@ -203,8 +203,8 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
     enabled: () => envBool('S2S_BREAKER_ENABLED', true),
   },
   quota: {
-    checkTimeoutMs: () => envInt('QUOTA_CHECK_TIMEOUT_MS', 300, { min: 1 }),
-    requestTimeoutMs: () => envInt('QUOTA_SERVICE_TIMEOUT_MS', 5000, { min: 1 }),
+    checkTimeoutMs: () => envInt('QUOTA_CHECK_TIMEOUT_MS', 300, { min: 1, max: MAX_TIMER_MS }),
+    requestTimeoutMs: () => envInt('QUOTA_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     reserveFailOpen: () => envBool('QUOTA_RESERVE_FAIL_OPEN', false),
     incrementFlushMs: () => envInt('QUOTA_INCREMENT_FLUSH_MS', 1000, { min: 0, max: 60_000 }),
     incrementBufferMax: () => envInt('QUOTA_INCREMENT_BUFFER_MAX', 10_000, { min: 1 }),
@@ -218,31 +218,31 @@ export const apiCoreConfig: ApiCoreConfig = lazyTree<ApiCoreConfig>({
   },
   compliance: {
     bypass: () => envBool('COMPLIANCE_BYPASS', false),
-    validateTimeoutMs: () => envInt('COMPLIANCE_VALIDATE_TIMEOUT_MS', 4000, { min: 1 }),
+    validateTimeoutMs: () => envInt('COMPLIANCE_VALIDATE_TIMEOUT_MS', 4000, { min: 1, max: MAX_TIMER_MS }),
   },
   orgAi: {
-    accessTtlMs: () => envInt('ORG_AI_ACCESS_TTL_MS', 30_000, { min: 0 }),
+    accessTtlMs: () => envInt('ORG_AI_ACCESS_TTL_MS', 30_000, { min: 0, max: 300_000 }),
     keyTtlMs: () => envInt('ORG_AI_KEY_TTL_MS', 60_000, { min: 0, max: 300_000 }),
   },
   eventBus: {
     streamMaxLen: () => envInt('EVENT_BUS_STREAM_MAXLEN', 100_000, { min: 1 }),
     batchSize: () => envInt('EVENT_BUS_BATCH_SIZE', 16, { min: 1 }),
-    blockMs: () => envInt('EVENT_BUS_BLOCK_MS', 5_000, { min: 0 }),
-    minIdleMs: () => envInt('EVENT_BUS_MIN_IDLE_MS', 60_000, { min: 0 }),
+    blockMs: () => envInt('EVENT_BUS_BLOCK_MS', 5_000, { min: 1 }),
+    minIdleMs: () => envInt('EVENT_BUS_MIN_IDLE_MS', 60_000, { min: 1_000 }),
     maxDeliveries: () => envInt('EVENT_BUS_MAX_DELIVERIES', 10, { min: 1 }),
     lagCheckIntervalMs: () => envInt('EVENT_BUS_LAG_CHECK_INTERVAL_MS', 60_000, { min: 1 }),
   },
   auditSpool: {
     maxDepth: () => envInt('AUDIT_SPOOL_MAX_DEPTH', 10_000, { min: 1 }),
     staleOwnerMs: () => envInt('AUDIT_SPOOL_STALE_OWNER_MS', 10 * 60_000, { min: 1 }),
-    drainIntervalMs: () => envInt('AUDIT_SPOOL_DRAIN_INTERVAL_MS', 30_000, { min: 1 }),
+    drainIntervalMs: () => envInt('AUDIT_SPOOL_DRAIN_INTERVAL_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
   },
   leaderLock: {
-    defaultTtlMs: () => envInt('LEADER_LOCK_DEFAULT_TTL_MS', 120_000, { min: 1_000 }),
-    readyTimeoutMs: () => envInt('LEADER_LOCK_READY_TIMEOUT_MS', 10_000, { min: 1 }),
+    defaultTtlMs: () => envInt('LEADER_LOCK_DEFAULT_TTL_MS', 120_000, { min: 1_000, max: MAX_TIMER_MS }),
+    readyTimeoutMs: () => envInt('LEADER_LOCK_READY_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   },
   redis: {
-    requestReadyTimeoutMs: () => envInt('REDIS_REQUEST_READY_TIMEOUT_MS', 2_000, { min: 1 }),
+    requestReadyTimeoutMs: () => envInt('REDIS_REQUEST_READY_TIMEOUT_MS', 2_000, { min: 1, max: MAX_TIMER_MS }),
   },
   apiKeyExchange: {
     cacheMax: () => envInt('API_KEY_EXCHANGE_CACHE_MAX', 1000, { min: 1 }),

@@ -25,6 +25,7 @@ import { useMutation } from '@/hooks/useMutation';
 import { BLANK_EDITABLE_INPUT, INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
 import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
 import { draftTemplate } from '@/lib/draft-template';
+import { PIPELINE_DESCRIPTION_MAX } from '@/lib/pipeline-naming';
 
 /** How each rung reads back in the post-save confirmation. */
 const VISIBILITY_BLURB: Record<TemplateVisibility, string> = {
@@ -322,7 +323,7 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
         </div>
 
         <FormField label="Description">
-          <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this starter sets up" disabled={saving} />
+          <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PIPELINE_DESCRIPTION_MAX} placeholder="What this starter sets up" disabled={saving} />
         </FormField>
 
         <FormField label="Keywords" hint="comma-separated (optional)">

@@ -59,6 +59,34 @@ describe('ORG_DATA_OWNERSHIP', () => {
     expect(uncovered).toEqual([]);
   });
 
+  it('owns EVERY table with an org_id column in the SHIPPED database, not just the Drizzle schema', async () => {
+    // The Drizzle reflection above only sees tables Drizzle declares; a table
+    // created in postgres-init.sql and queried with raw SQL (the compliance
+    // entitlement watermark was one) escaped it, and a deleted org's rows
+    // outlived it. The real catalog is the source of truth.
+    const { rows } = await owner((q) => q.query<{ table_name: string }>(
+      `SELECT c.table_name FROM information_schema.columns c
+         JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public' AND c.column_name = 'org_id' AND t.table_type = 'BASE TABLE'
+        ORDER BY 1`));
+    expect(rows.length).toBeGreaterThan(40);
+    expect(rows.map((r) => r.table_name).filter((name) => !ORG_SCOPED_TABLE_NAMES.has(name))).toEqual([]);
+  });
+
+  it('removes the purged org\'s compliance entitlement watermark, and nobody else\'s', async () => {
+    await owner((q) => q.query(
+      'INSERT INTO compliance_entitlement_watermark (org_id, last_occurred_at) VALUES ($1, now()), ($2, now())', [ORG, OTHER]));
+    try {
+      const result = await purgeOrgData('compliance', ORG);
+      expect(result.failed).toEqual([]);
+      expect(result.tables.compliance_entitlement_watermark).toEqual({ ok: true, rowCount: 1 });
+      const left = await owner((q) => q.query<{ org_id: string }>('SELECT org_id FROM compliance_entitlement_watermark'));
+      expect(left.rows.map((r) => r.org_id)).toEqual([OTHER]);
+    } finally {
+      await owner((q) => q.exec('DELETE FROM compliance_entitlement_watermark'));
+    }
+  });
+
   it('gives each table exactly ONE owner, under its real Postgres name', () => {
     const all = allOrgScopedTables();
     expect(new Set(all.map((t) => t.name)).size).toBe(all.length);

@@ -130,19 +130,22 @@ export function dockerfileViolations(dockerfile: string): string[] {
 /**
  * The draft is deployed through `POST /plugins/deploy-generated`
  * ({@link PluginDeployGeneratedSchema}), so the fields that validator constrains
- * — the name and version grammar (a registry repository and tag) and at least
- * one command — are ITS field schemas here. A looser shape let the model answer
- * with a draft the deploy then refused.
+ * — the name and version grammar (a registry repository and tag), the catalog
+ * bounds on description and keywords, and at least one command — are ITS field
+ * schemas here. A looser shape let the model answer with a draft the deploy then
+ * refused; now the bounds ride in the JSON schema the model answers in, and an
+ * answer past them is an AIOutputInvalidError (`schema-mismatch`) the user can
+ * retry, never a draft that cannot be deployed.
  */
 const deployField = PluginDeployGeneratedSchema.shape;
 
 const PluginGenerationSchema = z.object({
   name: deployField.name.describe('Plugin name (lowercase, alphanumeric with hyphens, e.g. "nodejs-build")'),
-  description: z.string().optional().describe('Human-readable description of what this plugin does'),
+  description: deployField.description.describe('Human-readable description of what this plugin does'),
   version: deployField.version.describe('Semantic version (e.g. "1.0.0")'),
   pluginType: z.enum(STEP_PLUGIN_TYPES).describe('Plugin execution type'),
   computeType: z.enum(PLUGIN_COMPUTE_TYPES).describe('AWS CodeBuild compute size'),
-  keywords: z.array(z.string()).describe('Keywords for categorizing this plugin'),
+  keywords: deployField.keywords.unwrap().unwrap().describe('Keywords for categorizing this plugin (at most 10, each at most 32 characters)'),
   primaryOutputDirectory: z.string().optional().describe('Primary output directory path (e.g. "dist", "build", "cdk.out")'),
   installCommands: z.array(z.string()).describe('Commands to install dependencies (run before build commands)'),
   commands: deployField.commands.describe('Build/execution commands (at least one)'),

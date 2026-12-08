@@ -25,6 +25,14 @@ describe('routeLabel', () => {
     expect(routeLabel({ baseUrl: '/api/v2/plugins', route: { path: '/' } } as never)).toBe('/api/v2/plugins/');
   });
 
+  it('REGRESSION: folds the mount path\'s case — Express matches mounts case-insensitively', () => {
+    // `app.use('/pipelines', router)` also serves `/PIPELINES/x`, `/PiPeLiNeS/x`, …
+    // and `req.baseUrl` echoes the caller's spelling, so every case variant was
+    // a new never-expiring series on one route.
+    expect(routeLabel({ baseUrl: '/PiPeLiNeS', route: { path: '/:pipelineId' } } as never)).toBe('/pipelines/:pipelineId');
+    expect(routeLabel({ baseUrl: '/PIPELINES', route: undefined } as never)).toBe('/pipelines/*');
+  });
+
   it('collapses an unmatched request to its mount, or to <unmatched>', () => {
     expect(routeLabel({ baseUrl: '/pipelines', route: undefined } as never)).toBe('/pipelines/*');
     expect(routeLabel({ baseUrl: '', route: undefined } as never)).toBe('<unmatched>');

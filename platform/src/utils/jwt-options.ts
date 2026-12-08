@@ -22,7 +22,7 @@
  * real api-core functions so the two can't drift.
  */
 
-import { decodeJwtHeader, isServiceKid, verifyServiceJwt } from '@pipeline-builder/api-core';
+import { assertServiceKeysReadable, decodeJwtHeader, isServiceKid, verifyServiceJwt } from '@pipeline-builder/api-core';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
 import { verifyUserJwtSync } from '../services/token-signing/index.js';
@@ -31,7 +31,9 @@ import { verifyUserJwtSync } from '../services/token-signing/index.js';
  * Verify any bearer token platform receives.
  *
  * A `kid` published in the per-service bundle → the SERVICE chain, verified with
- * that service's key and required to name it in `sub`. Anything else → the user
+ * that service's key and required to name it in `sub`. A token claiming
+ * `principalType: 'service'` with any other `kid` → refused (`ServiceKeyError`
+ * when the bundle cannot be read, else an invalid token). Anything else → the user
  * chain (and a token claiming `principalType: 'service'` is refused there: an
  * internal identity may not ride the user signing key).
  */
@@ -46,6 +48,17 @@ export function verifyPlatformJwt<T>(token: string): T {
       throw new jwt.JsonWebTokenError('A service signing key may only mint a service principal');
     }
     return claims;
+  }
+
+  // A token that CLAIMS to be a service principal but whose `kid` the bundle
+  // does not publish — the same branch as api-core's `verifyBearerToken`. The
+  // claim is unverified; it only picks WHICH refusal to give (the user chain
+  // below refuses a service principal too). An unreadable bundle throws
+  // `ServiceKeyError` (the caller answers a retryable 503); a readable one that
+  // lacks the kid is a plain invalid token, refused before the user chain.
+  if ((jwt.decode(token, { json: true }) as { principalType?: unknown } | null)?.principalType === 'service') {
+    assertServiceKeysReadable();
+    throw new jwt.JsonWebTokenError('No published service key for this token');
   }
 
   const claims = verifyUserJwtSync<T>(token);

@@ -11,6 +11,15 @@ import {
 } from '../src/validation/plugin-schemas.js';
 
 describe('PluginFilterSchema', () => {
+  // Plugin rows carry lifecycle 'yanked' (the column's CHECK, `PluginLifecycle`)
+  // and the plugin query builder filters on it, but the shared catalog enum
+  // refused `?lifecycle=yanked` with a 400.
+  it('accepts lifecycle=yanked (a plugin-only lifecycle stage)', () => {
+    const result = PluginFilterSchema.safeParse({ lifecycle: 'yanked' });
+    expect(result.success).toBe(true);
+    expect(PluginFilterSchema.safeParse({ lifecycle: 'retired' }).success).toBe(false);
+  });
+
   it('accepts valid filter', () => {
     const result = PluginFilterSchema.safeParse({
       name: 'my-plugin',

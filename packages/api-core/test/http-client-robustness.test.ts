@@ -98,3 +98,16 @@ describe('InternalHttpClient — breaker per route class', () => {
     expect(circuitBreakerKey('h:1', 'audit')).toBe('h:1#audit');
   });
 });
+
+describe('InternalHttpClient — a path Node cannot send is a caller bug', () => {
+  it('rejects an unescaped space / non-latin1 char up front: no retry, no breaker failure', async () => {
+    const target = `127.0.0.1:${port}`;
+    for (let i = 0; i < 10; i++) {
+      await expect(client().get('/orgs/acme corp')).rejects.toThrow(/Invalid request path/);
+      await expect(client().get('/orgs/☃')).rejects.toThrow(/Invalid request path/);
+    }
+    // Twenty malformed calls must not have opened the breaker for a healthy peer.
+    expect(getCircuitBreaker(circuitBreakerKey(target)).getState()).toBe('closed');
+    await expect(client().get('/ok')).resolves.toMatchObject({ statusCode: 200 });
+  });
+});

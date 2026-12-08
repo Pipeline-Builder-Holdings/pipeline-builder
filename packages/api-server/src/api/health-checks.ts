@@ -67,19 +67,18 @@ export function redisHealthCheck(source: RedisClientSource, timeoutMs = apiServe
  * runs them IN PARALLEL and merges their results. A slow/failed probe can't
  * delay the others or time out the whole `/ready` response.
  *
- * CONTRACT: each probe must CATCH internally and RETURN its `{ name: status }`
- * (as the built-in postgres/redis/mongo probes do). A probe that THROWS is
- * merged as `{}` — its dependency then vanishes from the map and `/ready`
- * reports 200 with the dep simply absent (a silent false-healthy), rather than
- * surfacing it as `disconnected`. The `.catch(() => ({}))` below only exists so
- * one misbehaving probe can't take down the others, NOT as a substitute for a
- * probe returning its own disconnected status.
+ * Each probe should CATCH internally and RETURN its `{ name: status }` (as the
+ * built-in postgres/redis/mongo probes do). A probe that THROWS anyway is
+ * reported as `probe<N>: 'disconnected'` (N its 1-based position): its
+ * dependency's name is unknown, but leaving it out of the map would answer
+ * `/ready` 200 for a dependency whose check failed.
  */
 export function combineHealthChecks(
   ...checks: Array<() => Promise<HealthResult>>
 ): () => Promise<HealthResult> {
   return async () => {
-    const results = await Promise.all(checks.map((check) => check().catch(() => ({} as HealthResult))));
+    const results = await Promise.all(checks.map((check, i) =>
+      Promise.resolve().then(check).catch((): HealthResult => ({ [`probe${i + 1}`]: 'disconnected' }))));
     return Object.assign({}, ...results) as HealthResult;
   };
 }

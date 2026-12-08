@@ -120,6 +120,19 @@ describe('createRedisAuditSpool', () => {
     expect((await survivor.take(10)).map((e) => e.serviceName)).toEqual(['a', 'b']);
   });
 
+  it('keeps a dead owner registered when its list was not fully drained this pass', async () => {
+    // recover() caps the moves per owner per pass. Forgetting the owner once
+    // the cap was hit stranded whatever was left on its in-progress list for
+    // good: no later recover() would ever look at that list again.
+    const redis = fakeRedis();
+    await redis.zadd(`${KEY}:owners`, Date.now() - 5000, 'pod-dead');
+    const realMove = redis.lmove.bind(redis);
+    redis.lmove = async (src, dst, from, to) => (src === INFLIGHT('pod-dead') ? 'x' : realMove(src, dst, from, to));
+    const survivor = spoolOf(redis, 'pod-2', { staleOwnerMs: 1000 });
+    expect(await survivor.recover()).toBe(100_000);
+    expect(redis._zset().has('pod-dead')).toBe(true);
+  });
+
   it('recover NEVER takes a LIVE owner\u2019s in-flight batch (no duplicate delivery)', async () => {
     const redis = fakeRedis();
     const busy = spoolOf(redis, 'pod-busy');

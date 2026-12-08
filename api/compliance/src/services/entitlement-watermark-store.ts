@@ -19,8 +19,9 @@ const logger = createLogger('entitlement-watermark');
  * only after a successful reconcile.
  *
  * The store lives in a tiny standalone table (`compliance_entitlement_watermark`,
- * one row per org) — no RLS policy (it carries no tenant content, only sync
- * metadata) and reachable from this service alone. The table is owned by the
+ * one row per org) — org-scoped under RLS like every tenant table, carrying only
+ * sync metadata, reachable from this service alone, and removed by the org
+ * purge (pipeline-data's `ORG_DATA_OWNERSHIP`, compliance slice). The table is owned by the
  * schema bootstrap (`postgres-init.sql`), NOT created here: services connect as
  * a non-superuser app role with no DDL rights on `public`, so a runtime
  * `CREATE TABLE IF NOT EXISTS` fails with "permission denied for schema public". Both methods run on the CALLER's transaction: the entitlement

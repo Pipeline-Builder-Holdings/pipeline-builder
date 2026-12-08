@@ -311,13 +311,14 @@ describe('contacts', () => {
   it('designateSupportContact is idempotent rather than erroring on a repeat', async () => {
     // The unique index is partial on is_active, so re-designating someone
     // previously revoked inserts a fresh row — the revoked row stays as the
-    // record that they once held it — while a repeat of a LIVE designation does
-    // nothing.
+    // record that they once held it — while a repeat of a LIVE designation
+    // writes nothing but a requested premium upgrade (pinned on Postgres in
+    // support-cases-paging-sql.test.ts).
     await expect(svc.designateSupportContact('org-1', 'u1', 'admin-1', false, UNCAPPED)).resolves.toBe('designated');
     const [insert] = tx.of('insert');
     expect(insert).toBeDefined();
     expect(insert!.arg('values')).toMatchObject({ orgId: 'org-1', userId: 'u1', designatedBy: 'admin-1' });
-    expect(insert!.calls.map((c) => c.method)).toContain('onConflictDoNothing');
+    expect(insert!.calls.map((c) => c.method)).toContain('onConflictDoUpdate');
   });
 
   it('revokeSupportContact returns the open cases so the caller can reassign them', async () => {

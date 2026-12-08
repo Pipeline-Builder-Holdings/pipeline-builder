@@ -37,7 +37,7 @@
  * paging". Failures come back as a typed result and are counted.
  */
 
-import { envBool, envInt, envStr } from '../utils/env.js';
+import { MAX_TIMER_MS, envBool, envInt, envOneOf, envStr } from '../utils/env.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
 import { errorMessage } from '../utils/response.js';
@@ -181,7 +181,10 @@ function onCallCoherentlyEnabled(): boolean {
 }
 
 export function pagerDutyConfig(): PagerDutyConfig {
-  const provider = envStr('ONCALL_PROVIDER', 'pagerduty') === 'custom' ? 'custom' : 'pagerduty';
+  // Strict: a typo ('custon') used to read as `pagerduty`, sending this
+  // deployment's routing key to PagerDuty's endpoint when the operator meant a
+  // custom provider. Recorded instead, so the boot is refused naming it.
+  const provider = envOneOf<OnCallProvider>('ONCALL_PROVIDER', ['pagerduty', 'custom'], 'pagerduty');
   return {
     enabled: onCallCoherentlyEnabled(),
     // Read from the environment rather than a mounted file: unlike the
@@ -190,7 +193,7 @@ export function pagerDutyConfig(): PagerDutyConfig {
     routingKey: envStr('PAGERDUTY_ROUTING_KEY', ''),
     provider,
     endpoint: resolveEventsEndpoint(provider, envStr('ONCALL_EVENTS_URL', '')),
-    timeoutMs: envInt('ONCALL_EVENTS_TIMEOUT_MS', 5000, { min: 1 }),
+    timeoutMs: envInt('ONCALL_EVENTS_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
   };
 }
 

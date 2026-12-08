@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Textarea } from '@/components/ui/Textarea';
-import { derivedPipelineNamePreview } from '@/lib/pipeline-naming';
+import { derivedPipelineNamePreview, PIPELINE_DESCRIPTION_MAX } from '@/lib/pipeline-naming';
 
 /** Props for {@link PipelineConfigSection}. */
 interface PipelineConfigSectionProps {
@@ -93,9 +93,10 @@ export default function PipelineConfigSection({
       </div>
 
       {onDescriptionChange && (
-        <FormField label="Description">
+        <FormField label="Description" error={errors.description}>
           <Textarea
             value={description ?? ''}
+            maxLength={PIPELINE_DESCRIPTION_MAX}
             onChange={(e) => onDescriptionChange(e.target.value)}
             rows={2}
             placeholder="Brief description of this pipeline"
@@ -105,7 +106,7 @@ export default function PipelineConfigSection({
       )}
 
       {onKeywordsChange && (
-        <FormField label="Keywords (comma-separated)">
+        <FormField label="Keywords (comma-separated)" error={errors.keywords}>
           <Input
             type="text"
             value={keywords ?? ''}

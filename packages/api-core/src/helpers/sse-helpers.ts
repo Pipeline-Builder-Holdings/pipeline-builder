@@ -4,7 +4,16 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/app-errors.js';
 import { ErrorCode } from '../types/error-codes.js';
+import { createLogger } from '../utils/logger.js';
 import { errorMessage, sendError } from '../utils/response.js';
+
+const logger = createLogger('ai-error');
+
+/** The answer to an AI misconfiguration that is not one of our AppErrors. */
+const AI_CONFIG_MESSAGE = 'AI is not configured correctly for this request (a provider, its API key or its endpoint is missing or was rejected). '
+  + 'Check the AI settings, or the service log for the reason.';
+/** The answer to a model the chosen provider does not offer. */
+const AI_MODEL_UNAVAILABLE_MESSAGE = 'The requested model is not available for the selected AI provider. Choose another model.';
 
 /**
  * Set the four standard SSE response headers (does NOT flush — the caller flushes
@@ -128,9 +137,14 @@ function isTimeout(error: unknown): boolean {
  *  - 529 / 5xx → 503 (with `Retry-After`): the provider is overloaded or down.
  *  - 401 / 403 → 502: the provider refused the credential (a BYO or org key is wrong).
  *  - a timeout signal → 504.
- *  - an {@link AppError} (AIDisabledError, AIConfigurationError, …) → its own status and message.
- *  - otherwise the configuration messages the registry writes (they name env vars,
- *    never values) keep their text; anything else gets `fallbackMessage`.
+ *  - an {@link AppError} (AIDisabledError, AIConfigurationError, …) → its own status and
+ *    message: those messages are OURS (the provider registry's configuration errors
+ *    are AIConfigurationErrors naming env vars, never values).
+ *  - anything else — a plain Error or string, whose text may be a provider's and
+ *    can carry a key ("Incorrect API key provided: sk-…") — is matched only to pick
+ *    its CLASS and answered with that class's FIXED sentence: a configuration
+ *    failure → 500, an unavailable model → 400, otherwise `fallbackMessage`. Its
+ *    raw text is logged server-side (see {@link handleAIError}), never sent.
  */
 function classifyAIError(error: unknown, fallbackMessage: string): AIErrorResponse {
   if (error instanceof AppError) {
@@ -170,16 +184,10 @@ function classifyAIError(error: unknown, fallbackMessage: string): AIErrorRespon
 
   const message = typeof error === 'string' ? error : errorMessage(error);
   if (message.includes('not configured') || message.includes('API key')) {
-    // Surface the ORIGINAL message. Only the registry's own configuration errors
-    // reach here (a provider's response carries a status and was handled above):
-    // they name the MISSING CONFIGURATION — "no provider API key is set and
-    // OPENAI_COMPATIBLE_BASE_URL is unset", or which env var a named provider
-    // wants — never a secret VALUE, and are the only thing that makes this error
-    // actionable.
-    return { status: 500, code: ErrorCode.INTERNAL_ERROR, message };
+    return { status: 500, code: ErrorCode.INTERNAL_ERROR, message: AI_CONFIG_MESSAGE };
   }
   if (message.includes('not available for provider')) {
-    return { status: 400, code: ErrorCode.VALIDATION_ERROR, message };
+    return { status: 400, code: ErrorCode.VALIDATION_ERROR, message: AI_MODEL_UNAVAILABLE_MESSAGE };
   }
   return { status: 500, code: ErrorCode.INTERNAL_ERROR, message: fallbackMessage };
 }
@@ -187,11 +195,21 @@ function classifyAIError(error: unknown, fallbackMessage: string): AIErrorRespon
 /**
  * Answer an AI generation failure: an HTTP error before the stream started, or an
  * SSE `error` event (then end) once it has. Takes the ERROR, not its message — the
- * provider status is what decides the answer (see {@link classifyAIError}); a string
- * is still accepted for the registry's configuration messages.
+ * provider status is what decides the answer (see {@link classifyAIError}). A string
+ * is still accepted; like any non-AppError, only its class reaches the client and its
+ * text goes to the log.
  */
 export function handleAIError(res: Response, error: unknown, fallbackMessage: string): void {
   const answer = classifyAIError(error, fallbackMessage);
+  // The client gets a sentence of ours; the raw failure (which may be a
+  // provider's text) is kept here so it stays diagnosable.
+  if (!(error instanceof AppError)) {
+    logger.warn('AI request failed', {
+      status: answer.status,
+      code: answer.code,
+      error: typeof error === 'string' ? error : errorMessage(error),
+    });
+  }
   if (!res.headersSent) {
     if (answer.retryAfterSeconds !== undefined) res.setHeader('Retry-After', String(answer.retryAfterSeconds));
     return sendError(res, answer.status, answer.message, answer.code);

@@ -44,7 +44,7 @@ import { PLATFORM_AUTH_BREAKER_CLASS } from '../services/circuit-breaker.js';
 import { InternalHttpClient } from '../services/http-client.js';
 import { serviceIdentity } from '../services/service-keys.js';
 import { hashApiKey } from '../utils/api-key.js';
-import { envInt } from '../utils/env.js';
+import { MAX_TIMER_MS, envInt } from '../utils/env.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter } from '../utils/metric-emitter.js';
 import { errorMessage } from '../utils/response.js';
@@ -115,7 +115,7 @@ export function setApiKeyExchangeServiceName(name: string): void {
 
 /** Budget of one key-exchange call to platform, ms (`API_KEY_EXCHANGE_TIMEOUT_MS`). Read per call. */
 export function apiKeyExchangeTimeoutMs(): number {
-  return envInt('API_KEY_EXCHANGE_TIMEOUT_MS', 3000, { min: 1 });
+  return envInt('API_KEY_EXCHANGE_TIMEOUT_MS', 3000, { min: 1, max: MAX_TIMER_MS });
 }
 
 /** Platform's in-cluster address — the same env pair every other caller uses. */

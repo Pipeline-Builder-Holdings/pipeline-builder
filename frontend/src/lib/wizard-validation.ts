@@ -14,7 +14,7 @@ export const WIZARD_STEPS = [
 export const SOURCE_WIZARD_STEP = 1;
 
 const STEP_PREFIXES: string[][] = [
-  ['project', 'organization', 'pipelineName', 'role'],
+  ['project', 'organization', 'pipelineName', 'description', 'keywords', 'role'],
   ['synth'],
   ['stages'],
 ];

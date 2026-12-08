@@ -11,8 +11,19 @@ export const DEFAULT_MAX_RETRIES = apiCoreConfig.httpClient.maxRetries;
 export const DEFAULT_RETRY_DELAY_MS = apiCoreConfig.httpClient.retryDelayMs;
 export const DEFAULT_MAX_RATE_LIMIT_RETRIES = apiCoreConfig.httpClient.maxRateLimitRetries;
 
-/** Max Retry-After value we'll honor (`HTTP_CLIENT_MAX_RETRY_AFTER_MS`, 60 seconds). */
+/**
+ * Longest single wait between attempts (`HTTP_CLIENT_MAX_RETRY_AFTER_MS`, 60
+ * seconds): a peer's `Retry-After` is capped to it, and so is the computed
+ * exponential back-off. Without the second cap a raised retry budget doubled
+ * past any sane wait (attempt 12 of a 429 is ~55 minutes) and, beyond 2^31 ms,
+ * Node's `setTimeout` fires after 1 ms instead — a hammering retry loop.
+ */
 const MAX_RETRY_AFTER_MS = apiCoreConfig.httpClient.maxRetryAfterMs;
+
+/** Jitter a computed back-off, then hold it to {@link MAX_RETRY_AFTER_MS}. */
+function cappedDelay(rawDelay: number): number {
+  return Math.min(addJitter(rawDelay), MAX_RETRY_AFTER_MS);
+}
 
 /** HTTP status codes considered transient server errors eligible for retry. */
 const TRANSIENT_STATUS_CODES = [502, 503, 504];
@@ -126,7 +137,7 @@ export function getRetryDecision(
     const rawDelay = retryAfter ?? (config.retryDelayMs * 4 * Math.pow(2, attempt));
     return {
       shouldRetry: true,
-      delayMs: addJitter(rawDelay),
+      delayMs: cappedDelay(rawDelay),
       reason: 'Rate limited (429)',
     };
   }
@@ -136,7 +147,7 @@ export function getRetryDecision(
     const rawDelay = calculateBackoff(config.retryDelayMs, attempt);
     return {
       shouldRetry: true,
-      delayMs: addJitter(rawDelay),
+      delayMs: cappedDelay(rawDelay),
       reason: `Transient server error (${statusCode})`,
     };
   }
@@ -159,7 +170,7 @@ export function getErrorRetryDecision(
     const rawDelay = calculateBackoff(config.retryDelayMs, attempt);
     return {
       shouldRetry: true,
-      delayMs: addJitter(rawDelay),
+      delayMs: cappedDelay(rawDelay),
       reason: 'Connection or timeout error',
     };
   }

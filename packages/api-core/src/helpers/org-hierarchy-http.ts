@@ -86,20 +86,28 @@ function buildRequest(
 /**
  * Resolve an org's direct parent id via platform's
  * `GET /organization/:id/parent`. Returns `undefined` for a root org. A non-2xx
- * response resolves to `undefined` by default, or THROWS when
- * `throwOnHttpError` is set. Always throws on a transport failure
+ * response (or a 2xx whose body is not `{ data: { parentOrgId: string | null } }`)
+ * resolves to `undefined` by default, or THROWS when `throwOnHttpError` is set. Always throws on a transport failure
  * (connection/timeout) so the caller can apply its own fallback.
  */
 export async function fetchParentOrgId(orgId: string, opts: OrgHierarchyHttpOptions = {}): Promise<string | undefined> {
   const { client, path, headers } = buildRequest(orgId, 'parent', opts);
-  const res = await client.get<{ data?: { parentOrgId?: string | null } }>(path, { headers, timeout: opts.timeout });
+  const res = await client.get<{ data?: { parentOrgId?: unknown } }>(path, { headers, timeout: opts.timeout });
   if (res.statusCode >= 400) {
     if (opts.throwOnHttpError) {
       throw new Error(`parent-org lookup failed for ${orgId}: HTTP ${res.statusCode}`);
     }
     return undefined;
   }
-  return res.body?.data?.parentOrgId ?? undefined;
+  const parent = res.body?.data?.parentOrgId;
+  if (typeof parent === 'string' && parent) return parent;
+  // Platform answers a root org with an EXPLICIT `null`. A strict caller must
+  // not read anything else (no data, a missing field, a non-string) as "root":
+  // a team treated as parent-less silently skips its parent's inherited rules.
+  if (parent !== null && opts.throwOnHttpError) {
+    throw new Error(`parent-org lookup failed for ${orgId}: malformed body`);
+  }
+  return undefined;
 }
 
 /**

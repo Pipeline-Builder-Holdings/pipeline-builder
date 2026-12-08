@@ -345,11 +345,44 @@ describe('ai-plugin-generation-service', () => {
         { version: 'v1' },
         { version: 'latest' },
         { commands: [] },
+        // The catalog bounds the deploy applies (PLUGIN_DESCRIPTION_MAX, PLUGIN_KEYWORDS_MAX, PLUGIN_KEYWORD_MAX_LENGTH).
+        { description: 'd'.repeat(2001) },
+        { keywords: Array.from({ length: 11 }, (_, i) => `k${i}`) },
+        { keywords: ['k'.repeat(33)] },
       ]) {
         const draft = { ...mockAIOutput, ...bad };
         expect(PluginDeployGeneratedSchema.safeParse(draft).success).toBe(false);
         expect(generation.safeParse(draft).success).toBe(false);
       }
+    });
+
+    it('tells the model the deploy bounds, and answers an answer past them as AI_OUTPUT_INVALID schema-mismatch', async () => {
+      const { z } = await import('zod');
+      streamReturning(mockAIOutput);
+      await generatePluginConfig(baseRequest, CALL);
+      const json = z.toJSONSchema(mockStreamText.mock.calls[0][0].output.schema) as any;
+      expect(json.properties.description.maxLength).toBe(2000);
+      expect(json.properties.keywords.maxItems).toBe(10);
+      expect(json.properties.keywords.items.maxLength).toBe(32);
+
+      // The SDK refuses an answer that fails the schema with NoObjectGeneratedError
+      // (cause: the type validation); the service surfaces it as the typed 502.
+      mockStreamText.mockReset();
+      mockStreamText.mockImplementation((args: any) => {
+        async function* partials() { args.onChunk?.({ chunk: { type: 'text-delta', delta: '{' } }); yield {}; }
+        const output = Promise.reject(new NoObjectGeneratedError({
+          message: 'No object generated: response did not match schema.',
+          cause: new Error('Type validation failed: keywords: Too big'),
+          text: JSON.stringify({ ...mockAIOutput, keywords: Array.from({ length: 11 }, (_, i) => `k${i}`) }),
+          finishReason: 'stop',
+          usage: { inputTokens: 900, outputTokens: 300 },
+        }));
+        output.catch(() => undefined);
+        return { partialOutputStream: partials(), output, totalUsage: Promise.resolve({}) };
+      });
+      const failure: any = await generatePluginConfig(baseRequest, CALL).catch((e) => e);
+      expect(failure.code).toBe('AI_OUTPUT_INVALID');
+      expect(failure.reason).toBe('schema-mismatch');
     });
 
     it('throws a typed AIEmptyOutputError when AI returns null output', async () => {

@@ -64,13 +64,13 @@ export const DEFAULT_PAGE_LIMIT = apiCoreConfig.pagination.defaultLimit;
 export const MAX_PAGE_OFFSET = apiCoreConfig.pagination.maxOffset;
 
 /**
- * Boolean query parameter schema
- * Handles string "true"/"false" and boolean values
+ * Boolean query parameter schema: a boolean, or the strings "true" / "false".
+ * Any other string is refused — reading it as `false` turned `?isActive=1`
+ * into a filter for the INACTIVE rows.
  */
 export const BooleanQuerySchema = z.union([
   z.boolean(),
   z.enum(['true', 'false']).transform(val => val === 'true'),
-  z.string().transform(val => val === 'true'),
 ]);
 
 /**

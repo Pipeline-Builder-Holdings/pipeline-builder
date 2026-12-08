@@ -189,3 +189,25 @@ describe('every waiter eventually runs', () => {
     expect(gate.state()).toEqual({ inFlight: 0, waiting: 0, perKey: new Map() });
   });
 });
+
+describe('a raised limit admits everyone it now has room for', () => {
+  it('fills every newly freed slot on the next release, not one per later release', async () => {
+    // The count gate already does this; the keyed gate admitted ONE waiter per
+    // release, so after the limit rose from 1 to 4 three callers sat queued
+    // beside three idle slots until two more releases came along.
+    let limit = 1;
+    const gate = createKeyedConcurrencyGate<string>({ limit: () => limit, admits: () => true });
+    const ts = [task(), task(), task(), task()];
+    ts.forEach((t, i) => { void gate.run(`k${i}`, t.run); });
+    await settle();
+    expect(ts.filter((t) => t.started())).toHaveLength(1);
+
+    limit = 4;
+    ts[0].release();
+    await settle();
+    expect(ts.slice(1).every((t) => t.started())).toBe(true);
+    expect(gate.state()).toMatchObject({ inFlight: 3, waiting: 0 });
+    ts.slice(1).forEach((t) => t.release());
+    await settle();
+  });
+});

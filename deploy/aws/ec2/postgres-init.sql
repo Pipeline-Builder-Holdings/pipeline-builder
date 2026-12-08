@@ -3916,38 +3916,22 @@ DECLARE
 BEGIN
     FOR t IN
         SELECT unnest(ARRAY[
-            -- NOTE: `messages`, `message_attachments`, `dashboard_panels` and
-            -- `pipeline_templates` are intentionally ABSENT here — they get
-            -- dedicated policies below (recipient carve-out, parent-join scope,
-            -- and the public-only system catalog respectively).
-            'plugins', 'pipelines',
-            'pipeline_registry', 'pipeline_events',
-            'deployment_outcomes', 'ingest_health', 'incidents', 'dora_settings',
-            'dashboards', 'org_alert_destinations', 'org_alert_rules', 'alert_destination_status',
+            -- ONLY tables whose system-org rows are shared content every org
+            -- reads: the system org's published compliance policies / rules
+            -- (and their history), the kept setup images it builds for every
+            -- org, and support contacts. Everything else is ABSENT on purpose:
+            -- `messages`, `message_attachments`, `dashboard_panels` and
+            -- `pipeline_templates` get dedicated policies below (recipient
+            -- carve-out, parent-join scope, and the public-only system catalog
+            -- respectively); so do the visibility-ladder catalog entities
+            -- (`pipelines`, `plugins`, `dashboards`: public-only system
+            -- catalog). An org's private configuration, tokens and operational
+            -- data are OWN ORG ONLY (see below). `support_case_notes` is
+            -- staff-only (see below).
             'compliance_policies', 'compliance_rules', 'compliance_rule_history',
-            'compliance_audit_log', 'compliance_exemptions', 'compliance_rule_subscriptions',
-            'compliance_scans', 'compliance_scan_schedules',
-            'compliance_notification_preferences', 'compliance_notification_log',
             'compliance_entitlement_watermark',
-            -- Stakeholder reports (scheduled manager-facing reports).
-            'report_definitions', 'report_runs', 'report_share_links', 'report_recipients',
-            -- Reporting analytics layer. All four are org-scoped and DERIVED, and
-            -- they are exactly what a cross-tenant read would be most valuable to
-            -- an attacker: another org's deploy cadence, failure mix and known
-            -- plugin vulnerabilities.
-            'dora_deployments', 'execution_daily_rollups',
-            'pipeline_plugin_resolution', 'plugin_vuln_exposure',
-            'pipeline_step_lookups', 'pipeline_security_reports',
-            -- Plugin ecosystem, org-scoped half (the global half is below).
-            'pipeline_step_manifests', 'plugin_installs', 'plugin_install_policies',
-            'plugin_advisory_deliveries', 'plugin_security_notification_prefs',
             'plugin_kept_setup_images',
-            -- Support cases. Org-scoped on the TENANT org: a case's `org_id` is
-            -- never the system org, so the system-org read carve-out in the
-            -- generic policy matches nothing here, and staff reach every
-            -- tenant's cases through `current_is_sysadmin()` instead.
-            -- `support_case_notes` is deliberately NOT in this list — see below.
-            'support_cases', 'support_case_counters', 'support_contacts'
+            'support_contacts'
         ])
     LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -3973,6 +3957,96 @@ BEGIN
             'USING (current_is_sysadmin() OR org_id = current_org_id())',
             t
         );
+    END LOOP;
+END $$;
+
+-- Catalog entities on the three-rung `visibility` ladder (pipelines, plugins,
+-- dashboards): like `pipeline_templates` below, the system-org read carve-out is
+-- limited to the system org's PUBLIC rows — the shared catalog. The generic
+-- carve-out ("every org reads every system-org row") exposed the system org's
+-- private and org-rung rows to every tenant: a pipeline's `props` carries source
+-- tokens and env, a plugin row its build configuration. The app layer never
+-- shows another org's row below the public rung either. A team reading its
+-- parent's public rows goes through the sysadmin-scoped widened read
+-- (CrudService.runRead). Writes are own-org only.
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['pipelines', 'plugins', 'dashboards']
+    LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+        PERFORM pb_reset_policies(t);
+        EXECUTE format(
+            'CREATE POLICY rls_org_read ON %I FOR SELECT '
+            'USING (current_is_sysadmin() OR org_id = current_org_id() '
+            'OR (org_id = ''000000000000000000000001'' AND visibility = ''public''))',
+            t
+        );
+        EXECUTE format(
+            'CREATE POLICY rls_org_insert ON %I FOR INSERT '
+            'WITH CHECK (current_is_sysadmin() OR org_id = current_org_id())',
+            t
+        );
+        EXECUTE format(
+            'CREATE POLICY rls_org_update ON %I FOR UPDATE '
+            'USING (current_is_sysadmin() OR org_id = current_org_id()) '
+            'WITH CHECK (current_is_sysadmin() OR org_id = current_org_id())',
+            t
+        );
+        EXECUTE format(
+            'CREATE POLICY rls_org_delete ON %I FOR DELETE '
+            'USING (current_is_sysadmin() OR org_id = current_org_id())',
+            t
+        );
+    END LOOP;
+END $$;
+
+-- An org's private configuration, delivery state, live tokens and operational
+-- data: OWN ORG ONLY, with NO system-org read carve-out. None of these is shared
+-- catalog content, and the system org's rows are its own business like any
+-- other org's:
+--   * alert destination targets are Slack / webhook URLs (bearer-equivalent);
+--     notification preferences carry webhook secrets and external addresses; a
+--     report recipient row carries its plaintext unsubscribe token, a share
+--     link its token hash;
+--   * the reporting analytics layer, security reports, step lookups and
+--     manifests are exactly what a cross-tenant read is most valuable for
+--     (deploy cadence, failure mix, known vulnerabilities, findings that name
+--     the org's code);
+--   * installs, consumption policy, advisory deliveries, compliance scans,
+--     exemptions and subscriptions, support cases and their counters, the
+--     pipeline registry and the org's alert rules and audit trail.
+-- Every cross-org reader (alert relay and materializer, delivery health, digest
+-- scheduler, token lookups, event ingest, the rollups, the advisory fan-out,
+-- the staff support queue) runs under sysadmin scope, never through this policy.
+DO $$
+DECLARE
+    t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[
+        'org_alert_destinations', 'alert_destination_status', 'org_alert_rules',
+        'compliance_notification_preferences', 'compliance_notification_log',
+        'compliance_audit_log', 'compliance_exemptions', 'compliance_rule_subscriptions',
+        'compliance_scans', 'compliance_scan_schedules',
+        'plugin_security_notification_prefs',
+        'report_definitions', 'report_runs', 'report_share_links', 'report_recipients',
+        'pipeline_registry', 'pipeline_events',
+        'deployment_outcomes', 'ingest_health', 'incidents', 'dora_settings',
+        'dora_deployments', 'execution_daily_rollups',
+        'pipeline_plugin_resolution', 'plugin_vuln_exposure',
+        'pipeline_step_lookups', 'pipeline_security_reports',
+        'pipeline_step_manifests', 'plugin_installs', 'plugin_install_policies',
+        'plugin_advisory_deliveries',
+        'support_cases', 'support_case_counters'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+        PERFORM pb_reset_policies(t);
+        EXECUTE format('CREATE POLICY rls_own_org_read ON %I FOR SELECT USING (current_is_sysadmin() OR org_id = current_org_id())', t);
+        EXECUTE format('CREATE POLICY rls_own_org_insert ON %I FOR INSERT WITH CHECK (current_is_sysadmin() OR org_id = current_org_id())', t);
+        EXECUTE format('CREATE POLICY rls_own_org_update ON %I FOR UPDATE USING (current_is_sysadmin() OR org_id = current_org_id()) WITH CHECK (current_is_sysadmin() OR org_id = current_org_id())', t);
+        EXECUTE format('CREATE POLICY rls_own_org_delete ON %I FOR DELETE USING (current_is_sysadmin() OR org_id = current_org_id())', t);
     END LOOP;
 END $$;
 
@@ -4090,13 +4164,18 @@ CREATE POLICY rls_staff_delete ON support_case_notes FOR DELETE
 -- (`read_by`) are stamped — but only the columns the guard trigger below
 -- allows: nothing a recipient can do changes who sent it, to whom, or what it
 -- says. A recipient can never DELETE the row.
+--
+-- There is deliberately NO system-org read carve-out: a message the system org
+-- sends (a staff reply on a support case, a targeted notice) is addressed to
+-- ONE org, which reads it through the recipient leg; announcements go to '*'.
+-- "Every org reads every system-org row" handed one tenant's support
+-- conversation to every other tenant.
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
 SELECT pb_reset_policies('messages');
 CREATE POLICY rls_org_read ON messages FOR SELECT
     USING (
         current_is_sysadmin()
         OR org_id = current_org_id()
-        OR org_id = '000000000000000000000001'
         OR recipient_org_id = current_org_id()
         OR recipient_org_id = '*'
     );
@@ -4158,15 +4237,15 @@ CREATE TRIGGER messages_participant_update_guard
 -- whose `message_id` is NULL, for which the EXISTS below is false. A recipient
 -- sees an attachment IFF it can see the linked message (recipient org, or a '*'
 -- broadcast). The subquery is itself filtered by `messages`' policy above, so it
--- can only confirm a message the caller is already permitted to read. Writes
--- are the uploader org's only.
+-- can only confirm a message the caller is already permitted to read. Like
+-- `messages`, no system-org carve-out: a staff attachment is read by the org its
+-- message is addressed to. Writes are the uploader org's only.
 ALTER TABLE message_attachments ENABLE ROW LEVEL SECURITY;
 SELECT pb_reset_policies('message_attachments');
 CREATE POLICY rls_org_read ON message_attachments FOR SELECT
     USING (
         current_is_sysadmin()
         OR org_id = current_org_id()
-        OR org_id = '000000000000000000000001'
         OR EXISTS (
             SELECT 1 FROM messages m
             WHERE m.id = message_attachments.message_id
@@ -4183,7 +4262,9 @@ CREATE POLICY rls_org_delete ON message_attachments FOR DELETE
 
 -- `dashboard_panels` doesn't have an `org_id` column — it inherits scoping
 -- from its parent `dashboards` row. Policy joins through the FK. Reads see the
--- system org's panels; writes only the caller's own dashboards' panels.
+-- panels of the system org's PUBLIC dashboards (the dashboards policy's own
+-- carve-out, stated here too rather than inherited); writes only the caller's
+-- own dashboards' panels.
 ALTER TABLE dashboard_panels ENABLE ROW LEVEL SECURITY;
 SELECT pb_reset_policies('dashboard_panels');
 CREATE POLICY rls_org_read ON dashboard_panels FOR SELECT
@@ -4192,7 +4273,7 @@ CREATE POLICY rls_org_read ON dashboard_panels FOR SELECT
         OR EXISTS (
             SELECT 1 FROM dashboards d
             WHERE d.id = dashboard_panels.dashboard_id
-              AND (d.org_id = current_org_id() OR d.org_id = '000000000000000000000001')
+              AND (d.org_id = current_org_id() OR (d.org_id = '000000000000000000000001' AND d.visibility = 'public'))
         )
     );
 CREATE POLICY rls_org_insert ON dashboard_panels FOR INSERT
@@ -4488,7 +4569,9 @@ DROP FUNCTION pb_reset_policies(TEXT);
 \echo ' - messages (+ recipient read-state update), message_attachments, pipeline_registry'
 \echo ' - pipeline_runners, pipeline_run_requests, pipeline_runner_deploys, pipeline_runner_signing_keys, pipeline_runner_key_settings, pipeline_runner_defaults (own org only, no system-org read)'
 \echo ' - pipeline_runner_platform_settings (system org only)'
-\echo ' - pipeline_templates, all compliance_* tables incl. compliance_entitlement_watermark'
+\echo ' - pipeline_templates, pipelines, plugins, dashboards (system org: PUBLIC rows only), all compliance_* tables incl. compliance_entitlement_watermark'
+\echo ' - org-private config, tokens and operational data (alert destinations/rules, notification prefs + logs, reports,'
+\echo '   DORA + analytics, registry, events, security reports, installs, compliance scans, support cases): own org only'
 \echo ' - plugins, pipelines, pipeline_events, DORA tables (hot path)'
 \echo ' - pipeline_step_manifests, plugin_installs, plugin_install_policies, plugin_advisory_deliveries,'
 \echo '   plugin_security_notification_prefs, plugin_kept_setup_images'

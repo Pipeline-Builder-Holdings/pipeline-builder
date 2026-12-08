@@ -122,10 +122,11 @@ describe('ecosystem schema matches the shipped DDL', () => {
 });
 
 describe('ecosystem RLS split', () => {
-  const orgScopedLoop = arrayAfter('SELECT unnest(ARRAY[');
+  // The org-scoped half is OWN ORG ONLY (no system-org read carve-out).
+  const orgScopedLoop = arrayAfter("An org's private configuration, delivery state, live tokens and operational");
   const globalLoop = arrayAfter('Plugin ecosystem, GLOBAL half');
 
-  it('tables with org_id are exactly the org-scoped set, and get the rls_org_* policies + FORCE', () => {
+  it('tables with org_id are exactly the org-scoped set, and get the own-org policies + FORCE', () => {
     const withOrgId = ECO_TABLES
       .filter((t) => getTableConfig(t).columns.some((c) => c.name === 'org_id'))
       .map((t) => getTableConfig(t).name);

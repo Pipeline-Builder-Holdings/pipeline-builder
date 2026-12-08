@@ -59,7 +59,7 @@ const PROVIDER_FACTORIES: Record<string, (key?: string) => (modelId: string) => 
   [OPENAI_COMPATIBLE_PROVIDER_ID]: (key) => {
     const baseURL = aiCoreConfig.openAiCompatibleBaseUrl;
     if (!baseURL) {
-      throw new Error('OPENAI_COMPATIBLE_BASE_URL is not set; cannot build the local (OpenAI-compatible) provider.');
+      throw new AIConfigurationError('OPENAI_COMPATIBLE_BASE_URL is not set; cannot build the local (OpenAI-compatible) provider.', 500, ErrorCode.INTERNAL_ERROR);
     }
     const provider = createOpenAICompatible({
       name: OPENAI_COMPATIBLE_PROVIDER_ID,
@@ -197,17 +197,17 @@ export function getProviderModels(providerId: string): AIModelInfo[] {
  * @param providerId - Provider identifier
  * @param modelId - Model identifier
  * @returns LanguageModel instance
- * @throws Error if provider is not configured or model is invalid
+ * @throws AIConfigurationError if provider is not configured (500) or model is invalid (400)
  */
 export function resolveModel(providerId: string, modelId: string): LanguageModel {
   initRegistry();
   const entry = registry.get(providerId);
   if (!entry) {
-    throw new Error(`AI provider "${providerId}" is not configured. Set the corresponding API key environment variable.`);
+    throw new AIConfigurationError(`AI provider "${providerId}" is not configured. Set the corresponding API key environment variable.`, 500, ErrorCode.INTERNAL_ERROR);
   }
   if (!entry.info.models.some((m) => m.id === modelId)) {
     const available = entry.info.models.map((m) => m.id).join(', ');
-    throw new Error(`Model "${modelId}" is not available for provider "${providerId}". Available models: ${available}`);
+    throw new AIConfigurationError(`Model "${modelId}" is not available for provider "${providerId}". Available models: ${available}`, 400, ErrorCode.VALIDATION_ERROR);
   }
   return entry.createModel(modelId);
 }
@@ -219,19 +219,19 @@ export function resolveModel(providerId: string, modelId: string): LanguageModel
  * @param modelId - Model identifier
  * @param apiKey - Custom API key
  * @returns LanguageModel instance
- * @throws Error if provider or model is unknown
+ * @throws AIConfigurationError (400) if provider or model is unknown
  */
 export function createModelWithKey(providerId: string, modelId: string, apiKey: string): LanguageModel {
   const models = getAIProviderModels(providerId);
   if (models.length === 0) {
-    throw new Error(`Unknown AI provider "${providerId}". Supported: ${Object.keys(AI_PROVIDER_CATALOG).join(', ')}`);
+    throw new AIConfigurationError(`Unknown AI provider "${providerId}". Supported: ${Object.keys(AI_PROVIDER_CATALOG).join(', ')}`, 400, ErrorCode.VALIDATION_ERROR);
   }
   if (!models.some((m) => m.id === modelId)) {
-    throw new Error(`Model "${modelId}" is not available for provider "${providerId}". Available: ${models.map((m) => m.id).join(', ')}`);
+    throw new AIConfigurationError(`Model "${modelId}" is not available for provider "${providerId}". Available: ${models.map((m) => m.id).join(', ')}`, 400, ErrorCode.VALIDATION_ERROR);
   }
 
   const factory = PROVIDER_FACTORIES[providerId];
-  if (!factory) throw new Error(`Unsupported AI provider "${providerId}"`);
+  if (!factory) throw new AIConfigurationError(`Unsupported AI provider "${providerId}"`, 400, ErrorCode.VALIDATION_ERROR);
 
   // Keyless providers (Bedrock) authenticate via the RUNTIME's IAM role and have
   // no key to bring: honouring a "bring-your-own key" request there would serve
@@ -290,17 +290,17 @@ export function resolveModelSelection(selection: ModelSelection): ResolvedModelS
 
   if (!provider) {
     if (model) {
-      throw new Error('A `model` was supplied without a `provider` — specify both, or neither.');
+      throw new AIConfigurationError('A `model` was supplied without a `provider` — specify both, or neither.', 400, ErrorCode.VALIDATION_ERROR);
     }
     if (apiKey) {
       // Never resolve a caller's key onto the platform's: it would be dropped
       // and the request served (and billed) as keySource 'platform'.
-      throw new Error('An `apiKey` was supplied without a `provider` — name the provider the key belongs to.');
+      throw new AIConfigurationError('An `apiKey` was supplied without a `provider` — name the provider the key belongs to.', 400, ErrorCode.VALIDATION_ERROR);
     }
     const first = getAvailableProviders()[0];
     const firstModel = first?.models[0]?.id;
     if (!first || !firstModel) {
-      throw new Error('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.');
+      throw new AIConfigurationError('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.', 500, ErrorCode.INTERNAL_ERROR);
     }
     return { model: resolveModel(first.id, firstModel), provider: first.id, modelId: firstModel, keySource: 'platform' };
   }
@@ -308,7 +308,7 @@ export function resolveModelSelection(selection: ModelSelection): ResolvedModelS
   try {
     const modelId = model ?? getProviderModels(provider)[0]?.id;
     if (!modelId) {
-      throw new Error(`AI provider "${provider}" has no configured models.`);
+      throw new AIConfigurationError(`AI provider "${provider}" has no configured models.`, 500, ErrorCode.INTERNAL_ERROR);
     }
     const resolved = apiKey ? createModelWithKey(provider, modelId, apiKey) : resolveModel(provider, modelId);
     return { model: resolved, provider, modelId, keySource: apiKey ? 'request' : 'platform' };
