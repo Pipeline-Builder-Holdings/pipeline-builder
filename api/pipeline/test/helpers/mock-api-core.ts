@@ -70,8 +70,10 @@ const pipelineDefaults = (): Record<string, unknown> => ({
   // Template visibility gates — the pipeline-template routes link against
   // these. Defaults allow the write and echo the requested rung.
   requireVisibilityWriteAccess: () => true,
-  resolveVisibility: (_req: unknown, requested?: string) =>
-    (requested === 'public' || requested === 'org' ? requested : 'private'),
+  // The real signature's `fallback` is honoured (pipelines default to `org`):
+  // ignoring it made a create without a visibility read as `private` here.
+  resolveVisibility: (_req: unknown, requested?: string, _perm?: string, fallback = 'private') =>
+    (requested === 'public' || requested === 'org' || requested === 'private' ? requested : fallback),
   // Pipeline-template Zod schemas — the template routes import them as values.
   // (The update schema stays REAL: the route extends it at module load.)
   PipelineTemplateFilterSchema: {},

@@ -34,6 +34,7 @@ import {
   DEFAULT_REMEDIATION_TOOLCHAINS,
   envBool,
   envInt,
+  MAX_TIMER_MS,
   envOneOf,
   envParsed,
   envStr,
@@ -174,7 +175,7 @@ export const config = {
     get autoTidyEnabled(): boolean { return envBool('PLUGIN_AUTO_TIDY_ENABLED', true); },
     /** How often (ms) stuck managed-toolchain fix publishes are resumed (at least 30 s). */
     get toolchainFixResumeIntervalMs(): number {
-      return envInt('TOOLCHAIN_FIX_RESUME_INTERVAL_MS', TOOLCHAIN_FIX_RESUME_INTERVAL.default, { min: TOOLCHAIN_FIX_RESUME_INTERVAL.min });
+      return envInt('TOOLCHAIN_FIX_RESUME_INTERVAL_MS', TOOLCHAIN_FIX_RESUME_INTERVAL.default, { min: TOOLCHAIN_FIX_RESUME_INTERVAL.min, max: MAX_TIMER_MS });
     },
   },
 
@@ -190,7 +191,7 @@ export const config = {
     /** Persist a version whose build-time scan could not run. */
     get allowUnscanned(): boolean { return envBool('PLUGIN_ALLOW_UNSCANNED', false); },
     /** One `crane` call (base-image digest / config reads against a registry). */
-    get craneTimeoutMs(): number { return envInt('PLUGIN_CRANE_TIMEOUT_MS', 30_000, { min: 1_000 }); },
+    get craneTimeoutMs(): number { return envInt('PLUGIN_CRANE_TIMEOUT_MS', 30_000, { min: 1_000, max: MAX_TIMER_MS }); },
     /**
      * A tier's build-worker concurrency: `PLUGIN_BUILD_CONCURRENCY_<TIER>` over
      * the catalog's ladder row. A key-built name, so a function rather than a
@@ -205,28 +206,28 @@ export const config = {
     /** Concurrent builds the system org may hold (it waits rather than fails past it). */
     get systemOrgMaxBuilds(): number { return envInt('PLUGIN_SYSTEM_ORG_MAX_BUILDS', 12, { min: 1 }); },
     /** First wait (ms) before a denied build retries; doubles up to `maxDelayMs`. */
-    get delayMs(): number { return envInt('PLUGIN_ORG_SLOT_DELAY_MS', 10000, { min: 1 }); },
+    get delayMs(): number { return envInt('PLUGIN_ORG_SLOT_DELAY_MS', 10000, { min: 1, max: MAX_TIMER_MS }); },
     /** Slot counter TTL (s): a crash-recovery window, not a build-duration cap. */
     get ttlSeconds(): number { return orgSlotTtlSeconds(); },
     /** Derived from `ttlSeconds` (a third, at least 1 s) so the two cannot drift. Not an env var. */
     get heartbeatMs(): number { return orgSlotHeartbeatMs(); },
     /** Longest wait (ms) between slot retries. */
-    get maxDelayMs(): number { return envInt('PLUGIN_ORG_SLOT_MAX_DELAY_MS', 60_000, { min: 1 }); },
+    get maxDelayMs(): number { return envInt('PLUGIN_ORG_SLOT_MAX_DELAY_MS', 60_000, { min: 1, max: MAX_TIMER_MS }); },
     /** Elapsed time (ms) a tenant build may wait for a slot before failing terminally. */
-    get maxWaitMs(): number { return envInt('PLUGIN_ORG_SLOT_MAX_WAIT_MS', 1_800_000, { min: 1 }); },
+    get maxWaitMs(): number { return envInt('PLUGIN_ORG_SLOT_MAX_WAIT_MS', 1_800_000, { min: 1, max: MAX_TIMER_MS }); },
     /** Reconciliation interval (ms) for the slot scrub; defaults to the heartbeat. */
-    get scrubMs(): number { return envInt('PLUGIN_ORG_SLOT_SCRUB_MS', orgSlotHeartbeatMs(), { min: 1_000 }); },
+    get scrubMs(): number { return envInt('PLUGIN_ORG_SLOT_SCRUB_MS', orgSlotHeartbeatMs(), { min: 1_000, max: MAX_TIMER_MS }); },
   },
 
   queue: {
     /** Minimum gap (ms) between DLQ max-size enforcement scans. */
-    get dlqScanIntervalMs(): number { return envInt('PLUGIN_DLQ_SCAN_INTERVAL_MS', 5000, { min: 1 }); },
+    get dlqScanIntervalMs(): number { return envInt('PLUGIN_DLQ_SCAN_INTERVAL_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
     /** Queue-depth gauge scrape interval (ms). */
-    get metricsIntervalMs(): number { return envInt('PLUGIN_QUEUE_METRICS_INTERVAL_MS', 15000, { min: 1 }); },
+    get metricsIntervalMs(): number { return envInt('PLUGIN_QUEUE_METRICS_INTERVAL_MS', 15000, { min: 1, max: MAX_TIMER_MS }); },
     /** How long (ms) an org's resolved tier is cached for queue routing. */
-    get tierCacheTtlMs(): number { return envInt('PLUGIN_TIER_CACHE_TTL_MS', 300000, { min: 1 }); },
+    get tierCacheTtlMs(): number { return envInt('PLUGIN_TIER_CACHE_TTL_MS', 300000, { min: 1, max: MAX_TIMER_MS }); },
     /** TTL (ms) of the `/triage` summary memo. */
-    get triageCacheTtlMs(): number { return envInt('PLUGIN_TRIAGE_CACHE_TTL_MS', 5000, { min: 1 }); },
+    get triageCacheTtlMs(): number { return envInt('PLUGIN_TRIAGE_CACHE_TTL_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
     /** Distinct `/triage` memo keys kept before the oldest is evicted. */
     get triageCacheMaxEntries(): number { return envInt('PLUGIN_TRIAGE_CACHE_MAX_ENTRIES', 500, { min: 1 }); },
     /** Deepest row a caller may page to on GET /failed and GET /dlq. */
@@ -255,7 +256,7 @@ export const config = {
     get schedule(): string { return envParsed('PLUGIN_RESCAN_SCHEDULE', DEFAULT_RESCAN_SCHEDULE, parseRescanSchedule); },
     /** The IANA zone the schedule is read in (default UTC); unknown → refuses the boot. */
     get timeZone(): string { return envParsed('PLUGIN_RESCAN_TIMEZONE', 'UTC', parseRescanTimeZone); },
-    get lockTtlMs(): number { return envInt('PLUGIN_RESCAN_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1 }); },
+    get lockTtlMs(): number { return envInt('PLUGIN_RESCAN_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1, max: MAX_TIMER_MS }); },
     /** Versions read per page of the pass (each one's SBOM is then rescanned). */
     get pageSize(): number { return envInt('PLUGIN_RESCAN_PAGE_SIZE', 100, { min: 1, max: 1000 }); },
     /** Days a finished rescan run's record is kept. */
@@ -263,11 +264,11 @@ export const config = {
   },
 
   vulnScan: {
-    get scanTimeoutMs(): number { return envInt('PLUGIN_VULN_SCAN_TIMEOUT_MS', 300_000, { min: 1 }); },
-    get dbUpdateTimeoutMs(): number { return envInt('PLUGIN_GRYPE_DB_UPDATE_TIMEOUT_MS', 600_000, { min: 1 }); },
-    get dbUpdateIntervalMs(): number { return envInt('PLUGIN_GRYPE_DB_UPDATE_INTERVAL_MS', 3_600_000, { min: 1 }); },
+    get scanTimeoutMs(): number { return envInt('PLUGIN_VULN_SCAN_TIMEOUT_MS', 300_000, { min: 1, max: MAX_TIMER_MS }); },
+    get dbUpdateTimeoutMs(): number { return envInt('PLUGIN_GRYPE_DB_UPDATE_TIMEOUT_MS', 600_000, { min: 1, max: MAX_TIMER_MS }); },
+    get dbUpdateIntervalMs(): number { return envInt('PLUGIN_GRYPE_DB_UPDATE_INTERVAL_MS', 3_600_000, { min: 1, max: MAX_TIMER_MS }); },
     /** `grype db status` (reads the local DB's build time; no network). */
-    get dbStatusTimeoutMs(): number { return envInt('PLUGIN_GRYPE_DB_STATUS_TIMEOUT_MS', 30_000, { min: 1_000 }); },
+    get dbStatusTimeoutMs(): number { return envInt('PLUGIN_GRYPE_DB_STATUS_TIMEOUT_MS', 30_000, { min: 1_000, max: MAX_TIMER_MS }); },
     /** In-process `grype db update` (default on). */
     get dbAutoUpdate(): boolean { return envBool('PLUGIN_GRYPE_DB_AUTO_UPDATE', true); },
     /** Oldest grype DB a scan result is trusted from, in ms (env is hours). */
@@ -286,7 +287,7 @@ export const config = {
     /** Multer's staging directory for the incoming ZIP. */
     get dir(): string { return envStr('PLUGIN_UPLOAD_DIR', '/opt/pipeline/pipeline-data/plugins-data'); },
     /** Socket timeout (ms) on the upload and inspect routes. */
-    get timeoutMs(): number { return envInt('PLUGIN_UPLOAD_TIMEOUT_MS', 900_000, { min: 1 }); },
+    get timeoutMs(): number { return envInt('PLUGIN_UPLOAD_TIMEOUT_MS', 900_000, { min: 1, max: MAX_TIMER_MS }); },
     get maxUploadMb(): number { return envInt('PLUGIN_MAX_UPLOAD_MB', 4096, { min: 1 }); },
     get maxExtractRatio(): number { return envInt('PLUGIN_MAX_EXTRACT_RATIO', 50, { min: 1 }); },
     /** Defaults to `maxUploadMb` MiB × `maxExtractRatio`. */
@@ -306,7 +307,7 @@ export const config = {
     /** How long (days) a kept setup image waits for promotion. */
     get keptSetupImageTtlDays(): number { return envInt('PLUGIN_KEPT_SETUP_IMAGE_TTL_DAYS', 30, { min: 1 }); },
     /** image-registry's storage-breakdown / reclaim-plan calls. */
-    get reclaimTimeoutMs(): number { return envInt('PLUGIN_STORAGE_RECLAIM_TIMEOUT_MS', 60_000, { min: 1_000 }); },
+    get reclaimTimeoutMs(): number { return envInt('PLUGIN_STORAGE_RECLAIM_TIMEOUT_MS', 60_000, { min: 1_000, max: MAX_TIMER_MS }); },
   },
 
   registry: {
@@ -351,19 +352,19 @@ export const config = {
     /** Distinct open reports (from outside the listing owner's org) that auto-hold a review. */
     get reviewAutoHoldReports(): number { return envInt('REVIEW_AUTO_HOLD_REPORTS', 3, { min: 1 }); },
     /** How often (ms) the notification dispatcher flushes due rows to the relay. */
-    get notifyIntervalMs(): number { return envInt('ECOSYSTEM_NOTIFY_INTERVAL_MS', 60_000, { min: 1_000 }); },
+    get notifyIntervalMs(): number { return envInt('ECOSYSTEM_NOTIFY_INTERVAL_MS', 60_000, { min: 1_000, max: MAX_TIMER_MS }); },
     /** Rows the dispatcher claims per tick (a larger digest flushes over several). */
     get notifyBatch(): number { return envInt('ECOSYSTEM_NOTIFY_BATCH', 200, { min: 1, max: 5_000 }); },
     /** Send attempts before a queued notice is given up on. */
     get notifyMaxAttempts(): number { return envInt('ECOSYSTEM_NOTIFY_MAX_ATTEMPTS', 8, { min: 1, max: 50 }); },
     /** How often (ms) directory stats (ratings, installs, adoption) are recomputed. */
-    get statsIntervalMs(): number { return envInt('ECOSYSTEM_STATS_INTERVAL_MS', 15 * 60_000, { min: 60_000 }); },
+    get statsIntervalMs(): number { return envInt('ECOSYSTEM_STATS_INTERVAL_MS', 15 * 60_000, { min: 60_000, max: MAX_TIMER_MS }); },
     /** How often (ms) the upkeep pass (Verified grace periods, re-sign jobs) runs. */
-    get maintenanceIntervalMs(): number { return envInt('ECOSYSTEM_MAINTENANCE_INTERVAL_MS', 15 * 60_000, { min: 60_000 }); },
+    get maintenanceIntervalMs(): number { return envInt('ECOSYSTEM_MAINTENANCE_INTERVAL_MS', 15 * 60_000, { min: 60_000, max: MAX_TIMER_MS }); },
     /** How often (ms) approved publish requests due a retry are swept. */
-    get executionIntervalMs(): number { return envInt('ECOSYSTEM_EXECUTION_INTERVAL_MS', 30_000, { min: 5_000 }); },
+    get executionIntervalMs(): number { return envInt('ECOSYSTEM_EXECUTION_INTERVAL_MS', 30_000, { min: 5_000, max: MAX_TIMER_MS }); },
     /** How often (ms) the ecosystem gauges are sampled. */
-    get metricsIntervalMs(): number { return envInt('ECOSYSTEM_METRICS_INTERVAL_MS', 60_000, { min: 5_000 }); },
+    get metricsIntervalMs(): number { return envInt('ECOSYSTEM_METRICS_INTERVAL_MS', 60_000, { min: 5_000, max: MAX_TIMER_MS }); },
     /** Anonymous submissions per rolling 24 h, per verified email and per client IP. */
     get submissionsPerDay(): number { return envInt('PLUGIN_SUBMISSIONS_PER_DAY', 3, { min: 1 }); },
     /** Anonymous dry-run inspections per rolling 24 h, per client IP. */

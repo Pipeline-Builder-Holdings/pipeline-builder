@@ -1,9 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BROAD_PERMISSIONS_HINT, findBroadRolePermissions } from '@pipeline-builder/api-core';
-import { Duration, Token } from 'aws-cdk-lib';
+import { BROAD_PERMISSIONS_HINT, findBroadRolePermissions, isUnscopedOidcSubjectCondition } from '@pipeline-builder/api-core';
+import { Aws, Duration, Token } from 'aws-cdk-lib';
 import {
+  CompositePrincipal,
   Effect,
   type IOpenIdConnectProvider,
   type IRole,
@@ -12,6 +13,7 @@ import {
   OpenIdConnectProvider,
   PolicyStatement,
   Role,
+  ServicePrincipal,
 } from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
 import { UniqueId } from './id-generator.js';
@@ -86,8 +88,16 @@ function createOidcRole(
   const trustConditions = buildOidcTrustConditions(options);
   const principal = new OpenIdConnectPrincipal(provider, trustConditions);
 
+  // The role is the PIPELINE role (BuilderProps.role), so CodePipeline itself
+  // must be able to assume it — CreatePipeline refuses a role it cannot. The
+  // service trust is pinned to this account (aws:SourceAccount) so no other
+  // account's pipeline can use it as a confused deputy.
+  const pipelineService = new ServicePrincipal('codepipeline.amazonaws.com', {
+    conditions: { StringEquals: { 'aws:SourceAccount': Aws.ACCOUNT_ID } },
+  });
+
   const role = new Role(scope, id.generate('role:oidc'), {
-    assumedBy: principal,
+    assumedBy: new CompositePrincipal(principal, pipelineService),
     ...(options.roleName && { roleName: options.roleName }),
     ...(options.description && { description: options.description }),
     ...(options.maxSessionDuration && {
@@ -167,16 +177,6 @@ function oidcConditionHost(options: OidcRoleOptions): string | undefined {
 }
 
 /**
- * True when a condition matches any subject: it has no values, or ANY of its
- * values is a bare wildcard (`*`) — a multi-valued condition is any-of, so one
- * `*` among scoped values still admits every subject.
- */
-function isWildcardOnly(value: string | string[]): boolean {
-  const values = Array.isArray(value) ? value : [value];
-  return values.length === 0 || values.some((v) => /^\*+$/.test(v.trim()));
-}
-
-/**
  * Build the trust-policy conditions for an OIDC role, failing closed.
  *
  * Without a `<host>:sub` condition, `sts:AssumeRoleWithWebIdentity` is granted to
@@ -204,10 +204,10 @@ function buildOidcTrustConditions(options: OidcRoleOptions): Record<string, Reco
       "Example: conditions: { 'token.actions.githubusercontent.com:sub': 'repo:acme/app:ref:refs/heads/main' }",
     );
   }
-  if (subEntries.every(([, value]) => isWildcardOnly(value))) {
+  if (subEntries.every(([, value]) => isUnscopedOidcSubjectCondition(value))) {
     throw new Error(
-      `OIDC role config '${exampleHost}:sub' condition must not be a bare '*' wildcard — it matches ` +
-      "every subject. Scope it, e.g. conditionsLike: { 'token.actions.githubusercontent.com:sub': 'repo:acme/*' }",
+      `OIDC role config '${exampleHost}:sub' condition must not be a bare '*' wildcard, or a pattern ` +
+      "that names only the claim kind (e.g. 'repo:*') — it matches every subject. Scope it, e.g. conditionsLike: { 'token.actions.githubusercontent.com:sub': 'repo:acme/*' }",
     );
   }
 

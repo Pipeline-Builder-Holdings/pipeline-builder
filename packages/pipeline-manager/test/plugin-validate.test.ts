@@ -14,6 +14,7 @@ import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals
 
 jest.unstable_mockModule('../src/utils/output-utils.js', () => ({
   __esModule: true,
+  printBlank: jest.fn(),
   printSuccess: jest.fn(),
   printWarning: jest.fn(),
   printInfo: jest.fn(),
@@ -96,6 +97,25 @@ describe('validatePluginDir — server checks', () => {
     expect(problems.join('\n')).toMatch(/pipeline\.metadata\.env is not declared in .requiredMetadata./);
     expect(problems.join('\n')).toMatch(/declared type is 'string'/);
     expect(problems.join('\n')).toMatch(/template \[commands\[0\]:1:\d+\] .*unknown scope root 'bogus'/);
+  });
+});
+
+/**
+ * Regression: `plugin validate` said "valid" for a directory that `plugin publish`
+ * (and the upload) then refused — a credential file or a symlink in the package.
+ * Validate now applies the packaging rules the upload enforces.
+ */
+describe('validatePluginDir — packaging rules', () => {
+  it('reports a credential file the upload would refuse', async () => {
+    const r = await validatePluginDir(write({ 'plugin-spec.yaml': SPEC, 'Dockerfile': 'FROM x\n', '.env': 'A=1\n' }), { lint: false });
+    expect(r.problems.join('\n')).toMatch(/Refusing to package \.env/);
+  });
+
+  it('reports a symlink the upload would refuse', async () => {
+    const dir = write({ 'plugin-spec.yaml': SPEC, 'Dockerfile': 'FROM x\n' });
+    fs.symlinkSync('/etc/hosts', path.join(dir, 'hosts'));
+    const r = await validatePluginDir(dir, { lint: false });
+    expect(r.problems.join('\n')).toMatch(/symlink: hosts/);
   });
 });
 

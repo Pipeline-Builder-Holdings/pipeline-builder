@@ -8,7 +8,7 @@ import { Command } from 'commander';
 import pico from 'picocolors';
 import { assertCredentialTlsAllowed, switchOrganization } from '../utils/auth-utils.js';
 import { printCommandHeader, printExecutionSummary, printSslWarning, validateEntityId, withSslOptions } from '../utils/command-utils.js';
-import { getApiConfig, httpTimeoutMs } from '../utils/config-loader.js';
+import { httpTimeoutMs, resolvePlatformUrl } from '../utils/config-loader.js';
 import { beginDeviceApproval, pollForDeviceToken } from '../utils/device-auth.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
 import { printDebug, printError, printInfo, printKeyValue, printSection, printSuccess, printWarning } from '../utils/output-utils.js';
@@ -71,7 +71,7 @@ export function orgExport(program: Command): void {
         // The device poll returns a session and a step-up token: never over an
         // unverified connection in production (same guard as `auth pat`).
         assertCredentialTlsAllowed(options.verifySsl);
-        const url: string = options.url ?? getApiConfig().api.baseUrl;
+        const url = resolvePlatformUrl(options.url);
 
         const orgId = validateEntityId(options.id, 'Organization');
         const outputPath = options.output

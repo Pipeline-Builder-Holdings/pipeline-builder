@@ -116,6 +116,27 @@ export function isSelfUpdate(argv: string[]): boolean {
   return argv.some((a) => a === '--upgrade' || a === '--upgrade-check' || a.startsWith('--upgrade=') || a.startsWith('--upgrade-check='));
 }
 
+/** The `--format` values that produce a document a program reads (not a table). */
+const MACHINE_FORMATS = new Set(['json', 'yaml', 'csv']);
+
+/**
+ * Whether this invocation's stdout is meant for a program, so the startup
+ * chrome (banner, environment warnings) must stay off it. Decided from argv
+ * because it runs BEFORE Commander parses:
+ * - `--quiet`, and `--token` (a bare token for `$(…)` capture);
+ * - `--json`, and `-f/--format json|yaml|csv` (`-f` is also `--file` on some
+ *   commands, so only a machine format VALUE counts, never a file name);
+ * - the runner's `pipeline deploy-job`, which is machine-run (and `--protocol`
+ *   prints a bare number for a toolchain release to record).
+ */
+export function isQuietInvocation(argv: string[]): boolean {
+  return argv.some((a, i) => {
+    if (a === '--quiet' || a === '--token' || a === '--json' || a === 'deploy-job') return true;
+    if (a.startsWith('--format=')) return MACHINE_FORMATS.has(a.slice('--format='.length));
+    return (a === '-f' || a === '--format') && MACHINE_FORMATS.has(argv[i + 1] ?? '');
+  });
+}
+
 /**
  * Check environment and display warnings
  */
@@ -125,9 +146,20 @@ function checkEnvironment({ signInRelevant = true }: { signInRelevant?: boolean 
   // Not signed in AT ALL: neither an explicit token nor a stored browser
   // sign-in. Either alone is enough, so the warning only fires when both are
   // missing — otherwise `auth login` users would be nagged on every command.
-  if (signInRelevant && !cliEnv('PLATFORM_TOKEN') && !loadSession(getApiConfig().api.baseUrl)) {
-    warnings.push('Not signed in (no PLATFORM_TOKEN, no stored session)');
-    warnings.push('Run "pipeline-manager auth login" — API operations will fail until you do');
+  if (signInRelevant && !cliEnv('PLATFORM_TOKEN')) {
+    // An unusable configuration (e.g. a plain-http base URL) is reported by the
+    // command that needs it, with its exit code — not here, where throwing would
+    // break `--help`, `completions` and every command that never calls the platform.
+    let baseUrl: string | undefined;
+    try {
+      baseUrl = getApiConfig().api.baseUrl;
+    } catch (error) {
+      warnings.push(`Configuration problem: ${errorMessage(error)}`);
+    }
+    if (baseUrl !== undefined && !loadSession(baseUrl)) {
+      warnings.push('Not signed in (no PLATFORM_TOKEN, no stored session)');
+      warnings.push('Run "pipeline-manager auth login" — API operations will fail until you do');
+    }
   }
 
   // Check Node version
@@ -661,12 +693,9 @@ if (isMainModule) {
   // Parse CLI options from environment or command line
   const options: CliOptions = {
     debug: cliEnv('DEBUG') === 'true',
-    // `--token` prints a bare token for `$(…)` capture, so the banner and the
-    // startup chrome must not reach stdout either. Scanned from argv like
-    // `--quiet` is, because this runs BEFORE Commander parses. The runner's
-    // `pipeline deploy-job` is machine-run (and `--protocol` prints a bare
-    // number for a toolchain release to record): no chrome either.
-    quiet: process.argv.includes('--quiet') || process.argv.includes('--token') || process.argv.includes('deploy-job'),
+    // Machine output (`--json`, `-f json`, `--token`, …) gets no banner or
+    // startup chrome on stdout — see isQuietInvocation.
+    quiet: isQuietInvocation(process.argv.slice(2)),
     verbose: process.argv.includes('--verbose'),
     noColor: process.argv.includes('--no-color') || process.env.NO_COLOR === '1',
     selfUpdate: isSelfUpdate(process.argv.slice(2)),

@@ -20,7 +20,7 @@
  * without touching `process.env`.
  */
 
-import { envBool, envInt } from '@pipeline-builder/api-core';
+import { envBool, envInt, MAX_TIMER_MS } from '@pipeline-builder/api-core';
 
 export interface PipelineServiceConfig {
   scorecard: {
@@ -93,10 +93,10 @@ export const config: PipelineServiceConfig = {
   pluginService: {
     // 30s: these calls are sometimes slow because plugin upload responses
     // include build queue results.
-    get timeoutMs() { return envInt('PIPELINE_PLUGIN_SERVICE_TIMEOUT_MS', 30000, { min: 1 }); },
+    get timeoutMs() { return envInt('PIPELINE_PLUGIN_SERVICE_TIMEOUT_MS', 30000, { min: 1, max: MAX_TIMER_MS }); },
   },
   gitAnalysis: {
-    get timeoutMs() { return envInt('PIPELINE_GIT_HTTP_TIMEOUT_MS', 5000, { min: 500 }); },
+    get timeoutMs() { return envInt('PIPELINE_GIT_HTTP_TIMEOUT_MS', 5000, { min: 500, max: MAX_TIMER_MS }); },
     get retries() { return envInt('PIPELINE_GIT_HTTP_RETRIES', 2, { min: 0, max: 5 }); },
   },
   deploySession: {
@@ -110,14 +110,14 @@ export const config: PipelineServiceConfig = {
   remediation: {
     get enabled() { return envBool('PLUGIN_REMEDIATION_ENABLED', true); },
     rollout: {
-      get intervalMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_INTERVAL_MS', 60_000, { min: 1_000 }); },
-      get startupDelayMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_STARTUP_DELAY_MS', 15_000, { min: 0 }); },
+      get intervalMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_INTERVAL_MS', 60_000, { min: 1_000, max: MAX_TIMER_MS }); },
+      get startupDelayMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_STARTUP_DELAY_MS', 15_000, { min: 0, max: MAX_TIMER_MS }); },
       // A CRASH-RECOVERY window: withLeaderLock heartbeats while a tick runs.
-      get lockTtlMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_LOCK_TTL_MS', 5 * 60_000, { min: 1_000 }); },
-      get runnerRetryMs() { return envInt('PLUGIN_REMEDIATION_RUNNER_RETRY_MS', 3_600_000, { min: 60_000 }); },
+      get lockTtlMs() { return envInt('PLUGIN_REMEDIATION_ROLLOUT_LOCK_TTL_MS', 5 * 60_000, { min: 1_000, max: MAX_TIMER_MS }); },
+      get runnerRetryMs() { return envInt('PLUGIN_REMEDIATION_RUNNER_RETRY_MS', 3_600_000, { min: 60_000, max: MAX_TIMER_MS }); },
       get runnerRetryMaxAgeMs() { return envInt('PLUGIN_REMEDIATION_RUNNER_RETRY_MAX_AGE_MS', 7 * 86_400_000, { min: 3_600_000 }); },
       // At least a minute: past the start path's duplicate window, so a retry is never deduplicated away.
-      get redeployRetryMs() { return envInt('PLUGIN_REMEDIATION_REDEPLOY_RETRY_MS', 10 * 60_000, { min: 60_000 }); },
+      get redeployRetryMs() { return envInt('PLUGIN_REMEDIATION_REDEPLOY_RETRY_MS', 10 * 60_000, { min: 60_000, max: MAX_TIMER_MS }); },
       get redeployMaxAttempts() { return envInt('PLUGIN_REMEDIATION_REDEPLOY_MAX_ATTEMPTS', 6, { min: 1, max: 50 }); },
     },
   },

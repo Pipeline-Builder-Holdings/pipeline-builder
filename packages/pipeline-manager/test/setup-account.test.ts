@@ -298,6 +298,32 @@ describe('setup-account: a new connector', () => {
     expect(b.calls).toContain('runBootstrap');
   });
 
+  it('resumes the pending connector an interrupted install in THIS account left (its name is the one this run would give)', async () => {
+    const f = fakeDeps({ own: [{ id: 'run-p', label: '111111111111 · us-east-1', status: 'pending' }] });
+    const r = await setupAccountFlow(basePlan(), f.deps);
+    expect(f.calls).not.toContain('POST /api/pipelines/runners');
+    expect((f.detail.deployStack as any[])[0].stackName).toBe('pipeline-builder-runner-run-p');
+    expect(r).toMatchObject({ runnerId: 'run-p', action: 'updated' });
+  });
+
+  it('never adopts a pending connector of ANOTHER install (another account\'s default name, or another --name): registers its own', async () => {
+    // An install in account 222222222222 was interrupted after registering; this
+    // account must not take over its id (both stacks would answer for one connector).
+    const other = { id: 'run-p', label: '222222222222 · us-east-1', status: 'pending' };
+    const f = fakeDeps({ own: [other] });
+    const r = await setupAccountFlow(basePlan(), f.deps);
+    expect(f.calls).toContain('POST /api/pipelines/runners');
+    expect((f.detail.deployStack as any[])[0].stackName).toBe('pipeline-builder-runner-run-1');
+    expect(r).toMatchObject({ runnerId: 'run-1', action: 'created' });
+
+    const named = fakeDeps({ own: [{ ...other, label: 'Staging' }] });
+    await setupAccountFlow(basePlan({ name: 'Prod' }), named.deps);
+    expect(named.calls).toContain('POST /api/pipelines/runners');
+    // Naming it is how to resume it on purpose.
+    const resumed = fakeDeps({ own: [{ ...other, label: 'Staging' }] });
+    expect((await setupAccountFlow(basePlan({ name: 'Staging' }), resumed.deps)).runnerId).toBe('run-p');
+  });
+
   it('a --name names the new connector', async () => {
     const f = fakeDeps();
     await setupAccountFlow(basePlan({ name: 'Prod — US East' }), f.deps);

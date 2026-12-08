@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { CACHE_TTL_BILLING_PLANS_SECS, envBool, envInt, envStr } from '@pipeline-builder/api-core';
+import { CACHE_TTL_BILLING_PLANS_SECS, envBool, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 import { SUPPORT_LEVELS } from './support-levels.js';
 
 /**
@@ -88,8 +88,8 @@ export const tunables: BillingTunables = {
     maxNetworkRetries: envInt('BILLING_STRIPE_MAX_NETWORK_RETRIES', 2, { min: 0, max: STRIPE_MAX_NETWORK_RETRIES_CEILING }),
   },
   snsHttpTimeoutMs: envInt('BILLING_SNS_HTTP_TIMEOUT_MS', 5000, { min: 100, max: 60_000 }),
-  stripeWebhookReconcileIntervalMs: envInt('BILLING_STRIPE_WEBHOOK_RECONCILE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000 }),
-  entitlementDriftRetryBaseMs: envInt('BILLING_ENTITLEMENT_DRIFT_RETRY_BASE_MS', 15 * 60 * 1000, { min: 1000 }),
+  stripeWebhookReconcileIntervalMs: envInt('BILLING_STRIPE_WEBHOOK_RECONCILE_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
+  entitlementDriftRetryBaseMs: envInt('BILLING_ENTITLEMENT_DRIFT_RETRY_BASE_MS', 15 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
   get discountKeys() {
     return envStr('BILLING_DISCOUNT_KEYS', '');
   },

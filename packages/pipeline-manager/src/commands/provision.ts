@@ -16,7 +16,6 @@ import {
   bootstrapAndLocate,
   buildParams,
   confirm,
-  ensureLocalEnvFile,
   offerToolFetch,
   preflightPorts,
   printPlan,
@@ -333,7 +332,8 @@ export function provision(program: Command): void {
             await recheckPluginPrereqs(target, wantBootstrap, prereqs, options.yes);
           }
         }
-        await ensureLocalEnvFile(target, spec, cwd, options.yes);
+        // docker/minikube: setup.sh seeds a missing .env itself (canonical secret
+        // generator, host-arch PUBLISH_PLATFORM), so provision never pre-creates it.
 
         // 7c. Run the deploy with a bounded auto-fix + retry loop (see runDeployWithRetry).
         const { succeeded, runParams } = await runDeployWithRetry(spec, url, cwd, params, aiOpts, options);

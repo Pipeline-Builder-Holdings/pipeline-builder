@@ -7,7 +7,7 @@ import { createAuthenticatedClient, printCommandHeader, printSslWarning } from '
 import { type Config } from '../utils/config-loader.js';
 import { ERROR_CODES, handleError } from '../utils/error-handler.js';
 import { buildCommonFilters, type CommonFilterParams, displayListResults, displayPaginationInfo } from '../utils/list-command-utils.js';
-import { outputData, printInfo, printKeyValue, printSection } from '../utils/output-utils.js';
+import { outputData, printBlank, printInfo, printKeyValue, printSection, setMachineOutput } from '../utils/output-utils.js';
 import { extractListResponse } from '../utils/response-utils.js';
 
 /**
@@ -45,7 +45,13 @@ export async function runListEntity<TItem, TFilter extends CommonFilterParams>(
   options: Record<string, unknown> & { format?: OutputFormat; output?: string; verifySsl?: boolean },
   spec: ListEntitySpec<TItem, TFilter>,
 ): Promise<void> {
-  const executionId = printCommandHeader(`List ${spec.labelPlural}`, `Query ${spec.labelPlural}`);
+  // A json/yaml/csv document headed for STDOUT is the whole output: every
+  // other line (header, filters, pagination, summary) goes to stderr so
+  // `pipeline list -f json | jq` parses. A table, or a document written to
+  // --output, keeps its chrome on stdout.
+  const machine = options.format !== undefined && options.format !== 'table' && !options.output;
+  if (machine) setMachineOutput(true);
+  const executionId = printCommandHeader(`List ${spec.labelPlural}`, `Query ${spec.labelPlural}`, { quiet: machine });
   const startTime = Date.now();
 
   try {
@@ -70,7 +76,7 @@ export async function runListEntity<TItem, TFilter extends CommonFilterParams>(
     const config = client.getConfig();
 
     // Query
-    console.log('');
+    printBlank();
     printSection(`Querying ${spec.labelPlural}`);
     printInfo('Sending request to API...');
 
@@ -84,7 +90,7 @@ export async function runListEntity<TItem, TFilter extends CommonFilterParams>(
     // Handle response
     const { items, total, hasMore } = extractListResponse<TItem>(response, spec.responseKey);
 
-    console.log('');
+    printBlank();
     printSection('✓ Query Complete');
 
     // Display results summary
@@ -94,14 +100,14 @@ export async function runListEntity<TItem, TFilter extends CommonFilterParams>(
     if (items.length > 0 && options.format === 'table') {
       const stats = spec.statistics?.(items);
       if (stats) {
-        console.log('');
+        printBlank();
         printInfo('Statistics');
         printKeyValue(stats);
       }
     }
 
     // Output data in requested format
-    console.log('');
+    printBlank();
     if (options.output) {
       printInfo('Saving to file', { path: options.output, format: options.format });
     }
@@ -112,13 +118,13 @@ export async function runListEntity<TItem, TFilter extends CommonFilterParams>(
     });
 
     // Performance metrics
-    console.log('');
+    printBlank();
     printKeyValue({
       'Execution ID': executionId,
       'Total Duration': formatDuration(Date.now() - startTime),
     });
 
-    console.log('');
+    printBlank();
   } catch (error) {
     handleError(error, ERROR_CODES.API_REQUEST, {
       debug: program.opts().debug,

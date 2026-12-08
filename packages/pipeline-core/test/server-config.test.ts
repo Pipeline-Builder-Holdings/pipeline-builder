@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
-import { apiCoreMock } from './helpers/mock-api-core.js';
+import { apiCoreMock, loggerMock } from './helpers/mock-api-core.js';
 
-jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
+const log = loggerMock();
+jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ createLogger: () => log }));
 
 const {
   loadServerConfig,
@@ -57,6 +58,25 @@ describe('loadServerConfig', () => {
     process.env.PLATFORM_BASE_URL = 'https://app.example.com/';
 
     expect(loadServerConfig().cors.origin).toEqual(['https://app.example.com']);
+  });
+
+  it('reduces each entry to the origin a browser sends (no path, default port, lower-case host)', () => {
+    // The browser's `Origin` header is scheme://host[:port] — a PLATFORM_BASE_URL
+    // served under a path, or an explicit `:443`, used to allow an origin no
+    // browser ever sends, failing every credentialed request.
+    delete process.env.CORS_ORIGIN;
+    process.env.PLATFORM_BASE_URL = 'https://App.Example.com:443/platform/';
+    expect(loadServerConfig().cors.origin).toEqual(['https://app.example.com']);
+
+    process.env.CORS_ORIGIN = 'https://A.com:443, http://localhost:3000/, *';
+    expect(loadServerConfig().cors.origin).toEqual(['https://a.com', 'http://localhost:3000', '*']);
+  });
+
+  it('refuses a CORS_ORIGIN entry that is not an http(s) origin, as platform does', () => {
+    for (const bad of ['https://a.com/app', 'a.com', 'ftp://a.com', 'https://a.com/?x=1']) {
+      process.env.CORS_ORIGIN = `https://ok.com, ${bad}`;
+      expect(() => loadServerConfig()).toThrow(/is not an http\(s\) origin/);
+    }
   });
 
   it('rejects a CORS_ORIGIN that lists no origin at all', () => {
@@ -208,5 +228,29 @@ describe('validateServerConfig', () => {
       }),
     ).not.toThrow();
   });
-});
 
+  it('warns about plain HTTP on a host that merely CONTAINS "localhost"', () => {
+    // A substring check let `http://localhost.example.com` (a real remote host)
+    // skip the insecure-transport warning.
+    for (const [platformUrl, warns] of [
+      ['http://localhost.example.com', true],
+      ['http://example.com/?next=localhost', true],
+      ['http://localhost:8443', false],
+      ['http://127.0.0.1:8443', false],
+      ['http://[::1]:8443', false],
+    ] as const) {
+      log.warn.mockClear();
+      validateServerConfig({
+        port: 3000,
+        cors: { credentials: true, origin: ['https://example.com'] },
+        trustProxy: 1,
+        platformUrl,
+        httpClient: defaultHttpClient,
+        sse: defaultSse,
+        services: defaultServices,
+      });
+      const warned = log.warn.mock.calls.some(([m]) => String(m).includes('HTTP instead of HTTPS'));
+      expect([platformUrl, warned]).toEqual([platformUrl, warns]);
+    }
+  });
+});

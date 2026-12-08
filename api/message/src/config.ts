@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envInt, envStr } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The message service's operator-tunable settings, in one place.
@@ -75,11 +75,11 @@ export const SUPPORT_RESPONSE_MAX_BYTES = 64 * 1024;
 export const config: AppConfig = {
   send: {
     rateMax: envInt('MESSAGE_SEND_RATE_MAX', 60, { min: 1 }),
-    rateWindowMs: envInt('MESSAGE_SEND_RATE_WINDOW_MS', 60000, { min: 1000 }),
+    rateWindowMs: envInt('MESSAGE_SEND_RATE_WINDOW_MS', 60000, { min: 1000, max: MAX_TIMER_MS }),
   },
   attachments: {
     uploadRateMax: envInt('MESSAGE_ATTACHMENT_RATE_MAX', 30, { min: 1 }),
-    uploadRateWindowMs: envInt('MESSAGE_ATTACHMENT_RATE_WINDOW_MS', 60000, { min: 1000 }),
+    uploadRateWindowMs: envInt('MESSAGE_ATTACHMENT_RATE_WINDOW_MS', 60000, { min: 1000, max: MAX_TIMER_MS }),
     bucket: envStr('S3_BUCKET', 'message-attachments'),
     thumbnailMaxDim: envInt('MESSAGE_THUMBNAIL_MAX_DIM', 320, { min: 48 }),
     get pendingTtlHours() {
@@ -92,7 +92,7 @@ export const config: AppConfig = {
   support: {
     caseAllowancePerContact: envInt('SUPPORT_CASE_ALLOWANCE_PER_CONTACT', 5, { min: 0 }),
     caseAllowanceWindowDays: envInt('SUPPORT_CASE_ALLOWANCE_WINDOW_DAYS', 30, { min: 1 }),
-    entitlementTimeoutMs: envInt('SUPPORT_ENTITLEMENT_TIMEOUT_MS', 3000, { min: 1 }),
+    entitlementTimeoutMs: envInt('SUPPORT_ENTITLEMENT_TIMEOUT_MS', 3000, { min: 1, max: MAX_TIMER_MS }),
     entitlementCacheTtlSeconds: envInt('SUPPORT_ENTITLEMENT_CACHE_TTL_SECONDS', 900, { min: 1 }),
     incidentTimeoutMs: envInt('SUPPORT_INCIDENT_TIMEOUT_MS', 3000, { min: 250, max: 30_000 }),
     // A send waits on these attempts, so the cap keeps the worst case at
@@ -102,9 +102,9 @@ export const config: AppConfig = {
   },
   oncallSweep: {
     caseLeadMinutes: envInt('ONCALL_CASE_LEAD_MINUTES', 120, { min: 1 }),
-    intervalMs: envInt('ONCALL_SWEEP_INTERVAL_MS', 300_000, { min: 10_000 }),
+    intervalMs: envInt('ONCALL_SWEEP_INTERVAL_MS', 300_000, { min: 10_000, max: MAX_TIMER_MS }),
     batchSize: envInt('ONCALL_SWEEP_BATCH_SIZE', 100, { min: 1 }),
-    lockTtlMs: envInt('ONCALL_SWEEP_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }),
-    startupDelayMs: envInt('ONCALL_SWEEP_STARTUP_DELAY_MS', 60_000, { min: 0 }),
+    lockTtlMs: envInt('ONCALL_SWEEP_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }),
+    startupDelayMs: envInt('ONCALL_SWEEP_STARTUP_DELAY_MS', 60_000, { min: 0, max: MAX_TIMER_MS }),
   },
 };

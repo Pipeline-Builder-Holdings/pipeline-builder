@@ -51,6 +51,14 @@ export interface TableColumn {
 let diagnosticsToStderr = false;
 export function setMachineOutput(on: boolean): void { diagnosticsToStderr = on; }
 
+/** Where a non-document line goes: stderr in machine-output mode, else stdout. */
+function chrome(...args: unknown[]): void {
+  (diagnosticsToStderr ? console.error : console.log)(...args);
+}
+
+/** A blank separator line (kept off stdout in machine-output mode). */
+export function printBlank(): void { chrome(''); }
+
 function logOutput(level: LogLevel, message: string, data?: unknown): void {
   const colors = { info: cyan, success: green, warn: yellow, error: red, debug: magenta };
   const prefixes = { info: 'ℹ', success: '✓', warn: '⚠', error: '✗', debug: '●' };
@@ -287,11 +295,11 @@ export function fileExists(filePath: string): boolean {
 
 export function printSection(title: string, subtitle?: string): void {
   const width = process.stdout.columns || 80;
-  console.log('');
-  console.log(cyan('═'.repeat(width)));
-  console.log(cyan(bold(title)));
-  if (subtitle) console.log(dim(subtitle));
-  console.log(cyan('═'.repeat(width)));
+  chrome('');
+  chrome(cyan('═'.repeat(width)));
+  chrome(cyan(bold(title)));
+  if (subtitle) chrome(dim(subtitle));
+  chrome(cyan('═'.repeat(width)));
 }
 
 export function printKeyValue(
@@ -306,11 +314,11 @@ export function printKeyValue(
     const paddedKey = key.padEnd(maxKeyLength);
     const formattedValue = typeof value === 'object' && value !== null
       ? JSON.stringify(value) : String(value);
-    console.log(`${indentStr}${dim(paddedKey)} ${cyan(separator)} ${white(formattedValue)}`);
+    chrome(`${indentStr}${dim(paddedKey)} ${cyan(separator)} ${white(formattedValue)}`);
   });
 }
 
 export function printDivider(char: string = '─', width?: number): void {
   const effectiveWidth = width || process.stdout.columns || 80;
-  console.log(dim(char.repeat(effectiveWidth)));
+  chrome(dim(char.repeat(effectiveWidth)));
 }

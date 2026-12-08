@@ -47,12 +47,11 @@ function buildProgram(): { program: Command; seen: { quiet: boolean } } {
 }
 
 describe('auth login --token', () => {
-  it('suppresses the banner, because the banner is decided from argv before parsing', () => {
+  it('suppresses the banner, because the banner is decided from argv before parsing', async () => {
     // cli.ts's entry scans argv directly; if --token is not in that scan the
     // ASCII banner reaches stdout and `$(…)` captures art instead of a token.
-    const argv = ['node', 'pipeline-manager', 'auth', 'login', '--token'];
-    const quiet = argv.includes('--quiet') || argv.includes('--token');
-    expect(quiet).toBe(true);
+    const { isQuietInvocation } = await import('../src/cli.js');
+    expect(isQuietInvocation(['auth', 'login', '--token'])).toBe(true);
   });
 
   it('is exposed as a flag Commander can bind', async () => {

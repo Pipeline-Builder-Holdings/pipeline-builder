@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import * as os from 'os';
 import * as path from 'path';
 import { errorMessage } from '@pipeline-builder/api-core';
-import { envIntStrict, envStr } from '@pipeline-builder/api-core/env';
+import { envIntStrict, envStr, MAX_TIMER_MS } from '@pipeline-builder/api-core/env';
 import { platformTlsVerify } from '@pipeline-builder/pipeline-core';
 import * as yaml from 'yaml';
 import { activePlatform, isSessionUsable, loadSession } from './credential-store.js';
-import { AuthenticationError } from './error-handler.js';
+import { AuthenticationError, ConfigurationError } from './error-handler.js';
 import { printDebug, printError, printWarning } from './output-utils.js';
 import { assertSslDisableAllowed, isProductionEnv } from './tls.js';
 import { cliEnv } from '../config/cli.constants.js';
@@ -63,6 +63,47 @@ function loadConfigFile(filePath: string, config: Omit<Config, 'auth'>): Omit<Co
     });
     return config;
   }
+}
+
+/** Hosts a plain-http platform URL may name: this machine (a dev stack, a port-forward). */
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]'
+    || hostname === 'host.docker.internal' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
+/**
+ * Check a platform base URL before any credential is sent to it, and return it
+ * without a trailing slash (every caller appends `/api/...`).
+ *
+ * It must be an absolute `https://` URL. Plain `http://` is accepted only for a
+ * loopback host — a local dev stack or a port-forward, where nothing crosses a
+ * network. Anything else would put the bearer token (and, for `auth login`,
+ * the whole session) on the wire in cleartext.
+ *
+ * @throws ConfigurationError for a value that is not such a URL.
+ */
+export function assertPlatformBaseUrl(url: string, source = 'The platform base URL'): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new ConfigurationError(`${source} is not an absolute URL (got ${JSON.stringify(url)}) — expected https://<host>`);
+  }
+  const plainLoopback = parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !plainLoopback) {
+    throw new ConfigurationError(
+      `${source} must use https:// (got ${parsed.protocol}//${parsed.host}) — credentials are never sent over plain http except to localhost`,
+    );
+  }
+  return url.trim().replace(/\/+$/, '');
+}
+
+/**
+ * The platform a credential command talks to: its `--url` when given (checked
+ * like every other source), else the base URL every command resolves.
+ */
+export function resolvePlatformUrl(optionUrl: string | undefined): string {
+  return optionUrl !== undefined ? assertPlatformBaseUrl(optionUrl, '--url') : getApiConfig().api.baseUrl;
 }
 
 /**
@@ -124,6 +165,9 @@ export function getApiConfig(): Omit<Config, 'auth'> {
     printDebug('Using PLATFORM_BASE_URL from environment', { baseUrl: config.api.baseUrl });
   }
 
+  // Whichever layer supplied it, the base URL is where the bearer token goes.
+  config.api.baseUrl = assertPlatformBaseUrl(config.api.baseUrl);
+
   // `PLATFORM_TLS_VERIFY` (pipeline-core's platform-tls) is the one knob:
   // `false` turns verification off for a dev platform on a self-signed
   // certificate. `NODE_TLS_REJECT_UNAUTHORIZED=0` counts as `false` — it is how
@@ -143,7 +187,7 @@ export function getApiConfig(): Omit<Config, 'auth'> {
   // otherwise only show up as a large upload timing out at the default.
   const uploadTimeout = envStr('UPLOAD_TIMEOUT_MS', '').trim() === ''
     ? undefined
-    : envIntStrict('UPLOAD_TIMEOUT_MS', 1, { min: 1 });
+    : envIntStrict('UPLOAD_TIMEOUT_MS', 1, { min: 1, max: MAX_TIMER_MS });
   if (uploadTimeout !== undefined) {
     config.api.uploadTimeout = uploadTimeout;
     printDebug('Using UPLOAD_TIMEOUT_MS from environment', { uploadTimeout: `${uploadTimeout}ms` });

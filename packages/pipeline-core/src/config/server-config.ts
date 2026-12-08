@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, envBool, envInt, envStr, serviceEndpoint, type InternalService } from '@pipeline-builder/api-core';
+import { createLogger, envBool, envInt, envStr, MAX_TIMER_MS, serviceEndpoint, type InternalService } from '@pipeline-builder/api-core';
 import { CoreConstants } from './app-config.js';
 import type { ServerConfig, RateLimitConfig } from './config-types.js';
 
@@ -37,15 +37,15 @@ export function loadServerConfig(): ServerConfig {
     platformUrl,
 
     httpClient: {
-      timeout: envInt('HTTP_CLIENT_TIMEOUT_MS', 5_000, { min: 1 }),
+      timeout: envInt('HTTP_CLIENT_TIMEOUT_MS', 5_000, { min: 1, max: MAX_TIMER_MS }),
       maxRetries: envInt('HTTP_CLIENT_MAX_RETRIES', 2, { min: 0 }),
-      retryDelayMs: envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200, { min: 0 }),
+      retryDelayMs: envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200, { min: 0, max: MAX_TIMER_MS }),
     },
 
     sse: {
       maxClientsPerRequest: envInt('SSE_MAX_CLIENTS_PER_REQUEST', 10, { min: 1 }),
-      clientTimeoutMs: envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1 }),
-      cleanupIntervalMs: envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1 }),
+      clientTimeoutMs: envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1, max: MAX_TIMER_MS }),
+      cleanupIntervalMs: envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1, max: MAX_TIMER_MS }),
     },
 
     services: {
@@ -59,28 +59,52 @@ export function loadServerConfig(): ServerConfig {
       ...endpoint('quota', 'quota'),
       ...endpoint('reporting', 'reporting'),
       ...endpoint('ask-agent', 'askAgent'),
-      billingTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000, { min: 1 }),
+      billingTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     },
   };
 }
 
 /**
  * The allowed CORS origins: `CORS_ORIGIN`'s comma-separated entries, else the
- * platform URL. An origin is compared VERBATIM with the browser's `Origin`
- * header, which never carries a path or a trailing slash — so each entry is
- * trimmed, a trailing `/` is dropped (`PLATFORM_BASE_URL=https://app.example.com/`
- * used to allow an origin no browser sends, failing every credentialed request),
- * and empty entries from a stray comma are skipped rather than allowed as `''`.
+ * ORIGIN of the platform URL. An origin is compared VERBATIM with the browser's
+ * `Origin` header — `scheme://host[:port]`, lower-case host, no default port, no
+ * path — so each value is stored in exactly that form. A `PLATFORM_BASE_URL`
+ * served under a path (`https://app.example.com/platform/`) or with an explicit
+ * default port used to allow an origin no browser sends, failing every
+ * credentialed request. An explicit `CORS_ORIGIN` entry must already BE an
+ * http(s) origin (a trailing `/` is fine; a path, query or other scheme throws),
+ * as platform's own `CORS_ORIGIN` parse requires; `*` passes through for
+ * {@link validateServerConfig} to judge. Empty entries from a stray comma are
+ * skipped rather than allowed as `''`.
  */
 function parseCorsOrigins(raw: string, platformUrl: string): string[] {
-  const entries = (raw.trim() === '' ? [platformUrl] : raw.split(','))
-    .map((o) => o.trim())
-    .map((o) => (o === '*' ? o : o.replace(/\/+$/, '')))
-    .filter(Boolean);
+  if (raw.trim() === '') return [urlOrigin(platformUrl) ?? platformUrl.replace(/\/+$/, '')];
+  const entries = raw.split(',').map((o) => o.trim()).filter(Boolean).map((entry) => {
+    if (entry === '*') return entry;
+    const origin = urlOrigin(entry, true);
+    if (!origin) throw new Error(`CORS_ORIGIN entry "${entry}" is not an http(s) origin (scheme://host[:port], no path)`);
+    return origin;
+  });
   if (entries.length === 0) {
     throw new Error(`CORS_ORIGIN must list at least one origin (got "${raw}")`);
   }
   return entries;
+}
+
+/**
+ * The canonical origin of an http(s) URL, or null when it is not one. With
+ * `bare`, a URL carrying a path, query or fragment is not an origin either.
+ */
+function urlOrigin(value: string, bare = false): string | null {
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return null;
+  if (bare && (u.pathname !== '/' || u.search || u.hash)) return null;
+  return u.origin;
 }
 
 /**
@@ -95,8 +119,19 @@ function parseCorsOrigins(raw: string, platformUrl: string): string[] {
 export function loadRateLimitConfig(): RateLimitConfig {
   return {
     max: envInt('LIMITER_MAX', 100, { min: 1 }),
-    windowMs: envInt('LIMITER_WINDOW_MS', 900_000, { min: 1 }),
+    windowMs: envInt('LIMITER_WINDOW_MS', 900_000, { min: 1, max: MAX_TIMER_MS }),
   };
+}
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Does `url` point at this machine (`localhost`, `127.0.0.1`, `[::1]`)? Unparseable → false. */
+function isLoopbackUrl(url: string): boolean {
+  try {
+    return LOOPBACK_HOSTNAMES.has(new URL(url).hostname);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -121,9 +156,9 @@ export function validateServerConfig(config: ServerConfig): void {
     );
   }
 
-  // Check platform URL uses HTTPS
-  if (config.platformUrl.startsWith('http://') &&
-    !config.platformUrl.includes('localhost')) {
+  // Check platform URL uses HTTPS. Loopback is exempt — by parsed HOSTNAME, not
+  // substring: `http://localhost.example.com` is a remote host.
+  if (config.platformUrl.startsWith('http://') && !isLoopbackUrl(config.platformUrl)) {
     warnings.push('Platform URL uses HTTP instead of HTTPS - insecure for production');
   }
 

@@ -17,6 +17,7 @@ import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals
 
 jest.unstable_mockModule('../src/utils/output-utils.js', () => ({
   __esModule: true,
+  printBlank: jest.fn(),
   printSuccess: jest.fn(),
   printWarning: jest.fn(),
   printInfo: jest.fn(),

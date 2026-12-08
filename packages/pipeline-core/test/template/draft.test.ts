@@ -80,7 +80,27 @@ describe('validateTemplateDraft — the draft cannot be created', () => {
   });
 
   it('leaves a non-self-referencing field free to use other roots', () => {
-    expect(kinds({ props: { synth: { source: { url: '{{ pipeline.orgId }}' } } } })).toEqual([]);
+    expect(kinds({ props: { synth: { image: '{{ pipeline.orgId }}', source: { options: { token: 'pb/{{ pipeline.vars.orgId }}/t' } } } } })).toEqual([]);
+  });
+
+  it('rejects a non-vars root in a synth.source identity field, as template create does', () => {
+    // Template create (`validatePipelineProps(…, { template: true })`) allows
+    // only `{{ vars.* }}` there — instantiate bakes it against vars.
+    const result = validateTemplateDraft({ props: { synth: { source: { type: 'github', options: { repo: '{{ pipeline.orgId }}', branch: '{{ metadata.b }}' } } } } });
+    expect(result.valid).toBe(false);
+    expect(result.problems.map((p) => [p.kind, p.field, p.path])).toEqual([
+      ['unknown-scope', 'synth.source.options.repo', 'pipeline.orgId'],
+      ['unknown-scope', 'synth.source.options.branch', 'metadata.b'],
+    ]);
+  });
+
+  it('detects a cycle between nested vars, as template create does', () => {
+    // The create path keys each field by its full path (`vars.a.b`); keying by
+    // the first segment (`vars.a`) hid this loop from the draft check.
+    const props = { vars: { a: { b: '{{ vars.c }}' }, c: '{{ vars.a.b }}' } };
+    const result = validateTemplateDraft({ props, inputs: [] });
+    expect(result.problems.map((p) => p.kind)).toContain('cycle');
+    expect(result.valid).toBe(false);
   });
 
   it('detects a reference cycle', () => {

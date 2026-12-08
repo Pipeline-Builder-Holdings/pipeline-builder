@@ -53,10 +53,15 @@ function canBind(port: number, host: string): Promise<boolean> {
  * 127.0.0.1 still succeeds. Only checking both reliably catches the real conflict (a
  * port-forward on 8443, AirPlay on 5000, …). For a pre-flight, a false positive
  * (over-cautious) beats a false negative (miss it → the deploy fails mid-way).
+ *
+ * The two probes run ONE AFTER THE OTHER, never together: on Linux, while this
+ * process's own probe listens on 0.0.0.0:<port>, binding 127.0.0.1:<port> fails
+ * with EADDRINUSE (SO_REUSEADDR does not relax that there), so parallel probes
+ * reported every free port as taken.
  */
 async function isPortFree(port: number): Promise<boolean> {
-  const [allIfaces, loopback] = await Promise.all([canBind(port, '0.0.0.0'), canBind(port, '127.0.0.1')]);
-  return allIfaces && loopback;
+  if (!(await canBind(port, '0.0.0.0'))) return false;
+  return canBind(port, '127.0.0.1');
 }
 
 /**

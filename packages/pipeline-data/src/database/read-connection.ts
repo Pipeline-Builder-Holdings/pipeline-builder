@@ -27,7 +27,7 @@
  * by name.
  */
 
-import { createLogger, envInt, envStr, isReadReplicaConfigured } from '@pipeline-builder/api-core';
+import { createLogger, envInt, MAX_TIMER_MS, envStr, isReadReplicaConfigured } from '@pipeline-builder/api-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
 import { pipelineDataConfig } from '../config.js';
@@ -54,8 +54,8 @@ export function readPoolSettings(): { port: number; max: number; idleTimeoutMill
     // exhaust connections the write path needs, and the replica has its own
     // max_connections budget which is NOT the primary's.
     max: envInt('DB_READ_MAX_POOL_SIZE', 10, { min: 1 }),
-    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1 }),
-    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
+    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
+    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   };
 }
 

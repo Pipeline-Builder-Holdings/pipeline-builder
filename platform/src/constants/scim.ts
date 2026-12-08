@@ -23,7 +23,7 @@
  * (decimals, garbage, bounds) is the same one every other knob gets, and so the
  * env-documented guard can see these names.
  */
-import { envInt } from '@pipeline-builder/api-core/env';
+import { envInt, MAX_TIMER_MS } from '@pipeline-builder/api-core/env';
 
 /** The media type RFC 7644 §3.1 requires on every SCIM request and response. */
 export const SCIM_CONTENT_TYPE = 'application/scim+json';
@@ -57,5 +57,5 @@ export const SCIM_MAX_MEMBERS_PER_REQUEST = envInt('SCIM_MAX_MEMBERS_PER_REQUEST
  * steady-state delta sync are orders of magnitude apart, and the docs previously
  * had to tell operators that changing this was a CODE change, not configuration.
  */
-export const SCIM_RATE_LIMIT_WINDOW_MS = envInt('SCIM_RATE_LIMIT_WINDOW_MS', 60 * 1000, { min: 1000 });
+export const SCIM_RATE_LIMIT_WINDOW_MS = envInt('SCIM_RATE_LIMIT_WINDOW_MS', 60 * 1000, { min: 1000, max: MAX_TIMER_MS });
 export const SCIM_RATE_LIMIT_MAX = envInt('SCIM_RATE_LIMIT_MAX', 600, { min: 1 });

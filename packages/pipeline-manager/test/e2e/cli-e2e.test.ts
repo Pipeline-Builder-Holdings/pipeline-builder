@@ -182,9 +182,9 @@ describe('pipeline-manager e2e (stub platform)', () => {
       project: 'checkout',
       organization: 'acme',
       // No pipelineName: the platform derives the default from the org's identity.
+      // No visibility / isActive either: unset flags are omitted, so the platform
+      // applies its defaults (and an --upsert keeps the stored values).
       props,
-      visibility: 'org',
-      isActive: true,
     });
     pipelineId = [...stub.state.pipelines.keys()][0]!;
     expect(res.stdout).toContain(pipelineId);

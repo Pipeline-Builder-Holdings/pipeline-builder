@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5884f4cceae0f5eb95f2254eeb90c00874655c70d52d173084fb273a0e6826e3
+// SOURCE-SHA256: 8c869b1c25c38adfbdbce5d3d7bcb572c901f81852eab21579692434a5de46b3
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -541,7 +541,7 @@ export const cdkUsageTopic: HelpTopic = {
             ],
             [
               "oidc",
-              "Create new role with OIDC federated trust"
+              "Create new role with OIDC federated trust (also trusted by codepipeline.amazonaws.com, pinned to the account with aws:SourceAccount)"
             ]
           ]
         }
@@ -611,7 +611,7 @@ export const cdkUsageTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "stages: [\n  {\n    stageName: 'Build',\n    steps: [{\n      plugin: { name: 'nodejs', alias: 'build-app' },\n      // Output goes to primaryOutputDirectory (e.g., 'dist')\n    }],\n  },\n  {\n    stageName: 'Deploy',\n    steps: [{\n      plugin: { name: 'cdk-deploy' },\n      inputArtifact: {\n        stageName: 'Build',\n        stageAlias: 'Build',\n        pluginName: 'nodejs',\n        pluginAlias: 'build-app',\n        outputDirectory: 'dist',\n      },\n    }],\n  },\n],",
+          "content": "stages: [\n  {\n    stageName: 'Build',\n    steps: [{\n      plugin: { name: 'nodejs', alias: 'build-app' },\n      // Output goes to primaryOutputDirectory (e.g., 'dist')\n    }],\n  },\n  {\n    stageName: 'Deploy',\n    steps: [{\n      plugin: { name: 'cdk-deploy' },\n      inputArtifact: {\n        stageName: 'Build',\n        stageAlias: 'Build-alias', // the stage's `alias`, else `<stageName>-alias`\n        pluginName: 'nodejs',\n        pluginAlias: 'build-app',\n        outputDirectory: 'dist',\n      },\n    }],\n  },\n],",
           "language": "typescript"
         }
       ]

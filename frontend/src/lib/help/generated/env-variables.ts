@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 15526f206eb8fa68702917daa7ecb11f3af49736c64df91782ca75ab9b34b8ce
+// SOURCE-SHA256: 9e37d56688c4b0a16a5dd51b7930f780f07a66345bd7681906c9121fe6b5a778
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -196,7 +196,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "CORS_ORIGIN",
               "PLATFORM_BASE_URL (platform: the origin of PLATFORM_FRONTEND_URL)",
-              "CORS allowed origins (optional), comma-separated; a trailing / on each is trimmed, and a list with no origin at all (for example only commas) refuses startup. Unset or blank allows PLATFORM_BASE_URL (on platform, the origin of PLATFORM_FRONTEND_URL). Platform also normalises each entry to its origin (scheme + host + port) and refuses an entry with a path or a non-http(s) scheme. Elsewhere * is accepted but refuses startup together with CORS_CREDENTIALS=true"
+              "CORS allowed origins (optional), comma-separated. Each entry is normalised to its origin (scheme + host + port; a trailing / is fine), and an entry with a path, a query or a non-http(s) scheme refuses startup, as does a list with no origin at all (for example only commas). Unset or blank allows the origin of PLATFORM_BASE_URL (on platform, the origin of PLATFORM_FRONTEND_URL). Outside platform * is accepted but refuses startup together with CORS_CREDENTIALS=true"
             ]
           ]
         }
@@ -342,17 +342,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PASSWORD_BREACH_CHECK_TIMEOUT_MS",
               "2000",
-              "Per-check timeout; past it the check fails open. At least 1; a smaller value refuses startup."
+              "Per-check timeout; past it the check fails open. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PASSWORD_CHANGE_CHALLENGE_TTL_MS",
               "600000",
-              "Lifetime (ms, at least 60000) of the forced-password-change handle a sign-in returns when the account must change its password before it gets a session. Platform"
+              "Lifetime (ms, at least 60000) of the forced-password-change handle a sign-in returns when the account must change its password before it gets a session. Platform. At most 2147483647; a larger value refuses startup."
             ],
             [
               "MFA_RESET_REQUEST_TTL_MS",
               "86400000 (24 h)",
-              "How long an admin's request to reset a member's MFA waits for the second admin's approval before it can no longer be approved. Minimum 60000"
+              "How long an admin's request to reset a member's MFA waits for the second admin's approval before it can no longer be approved. Minimum 60000. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ACCESS_KEY_MAX_ACTIVE_PER_USER",
@@ -372,7 +372,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LOGIN_ACCOUNT_LIMITER_WINDOW_MS",
               "900000",
-              "Per-account sign-in throttle window (15 min). At least 1; a smaller value refuses startup."
+              "Per-account sign-in throttle window (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "LOGIN_ACCOUNT_LOCKOUT_MAX_FAILURES",
@@ -382,12 +382,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LOGIN_ACCOUNT_LOCKOUT_WINDOW_MS",
               "LOGIN_ACCOUNT_LIMITER_WINDOW_MS",
-              "Window those failures are counted in. At least 1; a smaller value refuses startup."
+              "Window those failures are counted in. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "LOGIN_ACCOUNT_LOCKOUT_MS",
               "LOGIN_ACCOUNT_LIMITER_WINDOW_MS",
-              "How long the lockout lasts (a password reset lifts it early). At least 1; a smaller value refuses startup."
+              "How long the lockout lasts (a password reset lifts it early). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "BOOTSTRAP_SUPERADMIN_EMAILS",
@@ -519,7 +519,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "KMS_VERIFY_INTERVAL_MS",
               "60000",
-              "How often (ms, at least 1000) the platform sweep that checks each org's own KMS configuration runs (SECRET_ENCRYPTION_PER_ORG_KMS). Leader-locked"
+              "How often (ms, at least 1000) the platform sweep that checks each org's own KMS configuration runs (SECRET_ENCRYPTION_PER_ORG_KMS). Leader-locked. At most 2147483647; a larger value refuses startup."
             ],
             [
               "KMS_VERIFY_BATCH_SIZE",
@@ -529,17 +529,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "KMS_VERIFY_LEASE_MS",
               "300000",
-              "How long (ms, at least 10000) a claimed KMS check is held before it comes due again, so a crashed pass never loses an org"
+              "How long (ms, at least 10000) a claimed KMS check is held before it comes due again, so a crashed pass never loses an org. At most 2147483647; a larger value refuses startup."
             ],
             [
               "RUNNER_KEY_REENCRYPT_TIMEOUT_MS",
               "120000",
-              "Timeout (ms, at least 1000) for platform's call asking the pipeline service to re-encrypt an org's runner signing keys after its KMS configuration changes"
+              "Timeout (ms, at least 1000) for platform's call asking the pipeline service to re-encrypt an org's runner signing keys after its KMS configuration changes. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_SECRET_REENCRYPT_TIMEOUT_MS",
               "120000",
-              "Timeout (ms, at least 1000) for the reencrypt-secrets script's call asking the plugin service to re-encrypt the secrets it stores (notification webhook secrets and emails, submission emails) after a SECRET_ENCRYPTION_KEY rotation"
+              "Timeout (ms, at least 1000) for the reencrypt-secrets script's call asking the plugin service to re-encrypt the secrets it stores (notification webhook secrets and emails, submission emails) after a SECRET_ENCRYPTION_KEY rotation. At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -583,7 +583,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUDIT_HEAD_EXPORT_S3_TIMEOUT_MS",
               "10000",
-              "Deadline for one chain-head PUT/GET. The export runs in a leader-locked background job, which is where an untimed request hides: the job keeps its lock, the anchor silently stops being published, and the symptom is a head that is weeks old. A bounded request fails and the next tick retries. Minimum 1."
+              "Deadline for one chain-head PUT/GET. The export runs in a leader-locked background job, which is where an untimed request hides: the job keeps its lock, the anchor silently stops being published, and the symptom is a head that is weeks old. A bounded request fails and the next tick retries. Minimum 1, maximum 2147483647."
             ],
             [
               "AUDIT_HEAD_EXPORT_S3_ACCESS_KEY_ID",
@@ -613,7 +613,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUDIT_HEAD_EXPORT_INTERVAL_MS",
               "300000",
-              "Export period (min 10000)."
+              "Export period (min 10000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "AUDIT_SPOOL_DRAIN_INTERVAL_MS",
@@ -628,7 +628,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUDIT_SPOOL_STALE_OWNER_MS",
               "600000",
-              "Heartbeat age (ms) after which another replica reclaims a spooled batch whose drainer died mid-flush. Every service. Minimum 1."
+              "Heartbeat age (ms) after which another replica reclaims a spooled batch whose drainer died mid-flush. Every service. Minimum 1, maximum 2147483647."
             ]
           ]
         },
@@ -725,7 +725,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ONCALL_SWEEP_INTERVAL_MS",
               "300000",
-              "Cadence of the sweep in the message service (the service that owns support_cases). Every tick re-derives the whole set from the table and re-sends trigger on the key case:<id>, which PagerDuty collapses onto one incident — so a tick is idempotent, a repeat is not a second page, and a missed tick costs lead time and nothing else. That idempotence is why the sweep keeps no paged_at column and no ledger. Minimum 10000."
+              "Cadence of the sweep in the message service (the service that owns support_cases). Every tick re-derives the whole set from the table and re-sends trigger on the key case:<id>, which PagerDuty collapses onto one incident — so a tick is idempotent, a repeat is not a second page, and a missed tick costs lead time and nothing else. That idempotence is why the sweep keeps no paged_at column and no ledger. Minimum 10000, maximum 2147483647."
             ],
             [
               "ONCALL_SWEEP_BATCH_SIZE",
@@ -735,12 +735,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ONCALL_SWEEP_STARTUP_DELAY_MS",
               "60000",
-              "Settle before the first tick. Paging on a half-booted replica's first database read is how a deploy becomes a page. Minimum 0."
+              "Settle before the first tick. Paging on a half-booted replica's first database read is how a deploy becomes a page. Minimum 0, maximum 2147483647."
             ],
             [
               "ONCALL_SWEEP_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL — a crash-recovery window only, since withLeaderLock heartbeats for as long as a tick runs. Without Redis the sweep runs on every replica, and that is deliberate: the tick is idempotent on case:<id>, so duplicates are harmless, where failing closed would let a cache outage silence the pager. Minimum 1000."
+              "Leader-lock TTL — a crash-recovery window only, since withLeaderLock heartbeats for as long as a tick runs. Without Redis the sweep runs on every replica, and that is deliberate: the tick is idempotent on case:<id>, so duplicates are harmless, where failing closed would let a cache outage silence the pager. Minimum 1000, maximum 2147483647."
             ],
             [
               "ONCALL_PROVIDER",
@@ -776,7 +776,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ONCALL_ROTA_INTERVAL_MS",
               "900000",
-              "How often the coverage gauge is refreshed. The answer cannot change faster than a human edits a schedule, and the API is rate-limited and billed per seat rather than per call. Minimum 60000."
+              "How often the coverage gauge is refreshed. The answer cannot change faster than a human edits a schedule, and the API is rate-limited and billed per seat rather than per call. Minimum 60000, maximum 2147483647."
             ],
             [
               "ALERT_WEBHOOK_INSTANCE_TOKEN_PREVIOUS",
@@ -853,12 +853,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "OAUTH_STATE_TTL_MS",
               "600000",
-              "OAuth state (CSRF) token TTL (10 min). At least 1; a smaller value refuses startup."
+              "OAuth state (CSRF) token TTL (10 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "OAUTH_CLEANUP_INTERVAL_MS",
               "60000",
-              "Stale state cleanup interval. At least 1; a smaller value refuses startup."
+              "Stale state cleanup interval. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "OAUTH_MAX_PENDING_STATES",
@@ -868,37 +868,37 @@ export const envVariablesTopic: HelpTopic = {
             [
               "OIDC_DOC_CACHE_TTL_MS",
               "3600000",
-              "OIDC discovery / JWKS document cache TTL"
+              "OIDC discovery / JWKS document cache TTL. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_CLOCK_SKEW_MS",
               "60000",
-              "Skew tolerated on a SAML assertion's NotBefore / NotOnOrAfter. Sized for ordinary NTP drift between the IdP and this deployment — raising it accepts staler assertions"
+              "Skew tolerated on a SAML assertion's NotBefore / NotOnOrAfter. Sized for ordinary NTP drift between the IdP and this deployment — raising it accepts staler assertions. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_REQUEST_TTL_MS",
               "600000",
-              "How long an unanswered SAML AuthnRequest stays valid — i.e. how long a person has to finish signing in at their IdP"
+              "How long an unanswered SAML AuthnRequest stays valid — i.e. how long a person has to finish signing in at their IdP. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_ASSERTION_REPLAY_TTL_MS",
               "600000",
-              "Floor on how long a spent assertion id is remembered for replay refusal. The real window is the assertion's own NotOnOrAfter when that is longer (capped at 12 h)"
+              "Floor on how long a spent assertion id is remembered for replay refusal. The real window is the assertion's own NotOnOrAfter when that is longer (capped at 12 h). At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_HANDOFF_TTL_MS",
               "120000",
-              "Lifetime of the one-time handoff the SAML ACS hands the browser — the few seconds it takes to follow one redirect"
+              "Lifetime of the one-time handoff the SAML ACS hands the browser — the few seconds it takes to follow one redirect. At most 2147483647; a larger value refuses startup."
             ],
             [
               "OAUTH_PROVIDER_FETCH_TIMEOUT_MS",
               "10000",
-              "Timeout (ms, at least 1000) for one call to an OAuth provider (token exchange or user info). Platform"
+              "Timeout (ms, at least 1000) for one call to an OAuth provider (token exchange or user info). Platform. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_METADATA_FETCH_TIMEOUT_MS",
               "5000",
-              "Timeout (ms, at least 500) for fetching an org's SAML IdP metadata URL during SSO self-setup. Platform"
+              "Timeout (ms, at least 500) for fetching an org's SAML IdP metadata URL during SSO self-setup. Platform. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SAML_SLO_REVOKE_BATCH_SIZE",
@@ -931,7 +931,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DEVICE_CODE_TTL_MS",
               "600000",
-              "How long a device code and its short user code stay valid (10 min). At least 1; a smaller value refuses startup."
+              "How long a device code and its short user code stay valid (10 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DEVICE_CODE_INTERVAL_SECONDS",
@@ -946,7 +946,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DEVICE_APPROVAL_GRACE_MS",
               "300000",
-              "How long an approval's step-up proof remains good for the step-up token auth pat collects on its next poll. At least 1; a smaller value refuses startup."
+              "How long an approval's step-up proof remains good for the step-up token auth pat collects on its next poll. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DEVICE_MAX_PENDING",
@@ -1060,12 +1060,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "WEBAUTHN_CHALLENGE_TTL_MS",
               "120000",
-              "How long (ms, at least 1000) a ceremony may take between /options and /verify (2 min): enrolment, step-up and the sign-in page's autofill request. Challenges are single-use and held in the shared Redis"
+              "How long (ms, at least 1000) a ceremony may take between /options and /verify (2 min): enrolment, step-up and the sign-in page's autofill request. Challenges are single-use and held in the shared Redis. At most 2147483647; a larger value refuses startup."
             ],
             [
               "WEBAUTHN_LOGIN_BUTTON_TTL_MS",
               "300000",
-              "Lifetime (ms, at least 1000) of the sign-in page's \"Sign in with a passkey\" challenge (5 min). Longer than WEBAUTHN_CHALLENGE_TTL_MS because the button is how a person uses a passkey on another device (a QR code, a phone), which takes longer. Sent as the challenge's timeout, and the stored ceremony lives exactly as long; the page's own watchdog ends the wait at the same moment plus 2 s"
+              "Lifetime (ms, at least 1000) of the sign-in page's \"Sign in with a passkey\" challenge (5 min). Longer than WEBAUTHN_CHALLENGE_TTL_MS because the button is how a person uses a passkey on another device (a QR code, a phone), which takes longer. Sent as the challenge's timeout, and the stored ceremony lives exactly as long; the page's own watchdog ends the wait at the same moment plus 2 s. At most 2147483647; a larger value refuses startup."
             ],
             [
               "WEBAUTHN_AUTOFILL_ENABLED",
@@ -1090,17 +1090,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "FIDO_MDS_FETCH_TIMEOUT_MS",
               "10000",
-              "Blob fetch timeout. After a failed load, loads are not retried for FIDO_MDS_RETRY_AFTER_FAILURE_MS (a stale snapshot, if any, keeps serving). At least 1; a smaller value refuses startup."
+              "Blob fetch timeout. After a failed load, loads are not retried for FIDO_MDS_RETRY_AFTER_FAILURE_MS (a stale snapshot, if any, keeps serving). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "FIDO_MDS_RETRY_AFTER_FAILURE_MS",
               "300000",
-              "After a failed metadata load, how long (ms, at least 1000) before loading is tried again (5 min)"
+              "After a failed metadata load, how long (ms, at least 1000) before loading is tried again (5 min). At most 2147483647; a larger value refuses startup."
             ],
             [
               "FIDO_MDS_REFRESH_MS",
               "86400000",
-              "How long a loaded blob is cached before it is re-read (24 h). At least 1; a smaller value refuses startup."
+              "How long a loaded blob is cached before it is re-read (24 h). At least 1, at most 2147483647; a value outside that refuses startup."
             ]
           ]
         },
@@ -1141,12 +1141,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "TOTP_LOCKOUT_MS",
               "900000",
-              "How long that lockout lasts (15 min). Applies to sign-in and step-up alike, and to recovery codes. At least 1; a smaller value refuses startup."
+              "How long that lockout lasts (15 min). Applies to sign-in and step-up alike, and to recovery codes. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "TOTP_LOGIN_CHALLENGE_TTL_MS",
               "300000",
-              "Lifetime of the sign-in MFA challenge — the handle a password sign-in returns instead of a session (5 min). Held in the shared Redis. At least 1; a smaller value refuses startup."
+              "Lifetime of the sign-in MFA challenge — the handle a password sign-in returns instead of a session (5 min). Held in the shared Redis. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "TOTP_MAX_PENDING_CHALLENGES",
@@ -1369,12 +1369,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DB_READ_LAG_SAMPLE_MS",
               "5000",
-              "How often replay lag is re-sampled. Sampling is debounced and fire-and-forget from the read path, so this is an upper bound on how stale the circuit's view can be in normal operation. A sample older than 3x this value is treated as no sample, which fails closed to the primary — that is what stops a sampler which has quietly stopped running from freezing the circuit at its last healthy reading. At least 1; a smaller value refuses startup."
+              "How often replay lag is re-sampled. Sampling is debounced and fire-and-forget from the read path, so this is an upper bound on how stale the circuit's view can be in normal operation. A sample older than 3x this value is treated as no sample, which fails closed to the primary — that is what stops a sampler which has quietly stopped running from freezing the circuit at its last healthy reading. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DB_READ_LAG_SAMPLE_TIMEOUT_MS",
               "5000",
-              "How long one lag sample may take before it is abandoned. Not a performance knob — it is what makes the sampler recoverable. Nothing else bounds a running query on the read pool (connectionTimeoutMillis bounds acquiring a connection; idleTimeoutMillis evicts idle ones), so a wedged connection would leave the in-flight guard set forever and no further sample would be taken for the life of the process: the reading goes stale, the circuit opens, and every read falls back to the primary permanently — safe, but unrecoverable without a restart. At least 1; a smaller value refuses startup."
+              "How long one lag sample may take before it is abandoned. Not a performance knob — it is what makes the sampler recoverable. Nothing else bounds a running query on the read pool (connectionTimeoutMillis bounds acquiring a connection; idleTimeoutMillis evicts idle ones), so a wedged connection would leave the in-flight guard set forever and no further sample would be taken for the life of the process: the reading goes stale, the circuit opens, and every read falls back to the primary permanently — safe, but unrecoverable without a restart. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DB_READ_WRITE_PIN_TTL_SECONDS",
@@ -1399,12 +1399,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DRIZZLE_IDLE_TIMEOUT_MS",
               "30000 (10000 in a Lambda)",
-              "Idle connection timeout (ms). The default is 10000 when AWS_LAMBDA_FUNCTION_NAME is set. At least 1; a smaller value refuses startup."
+              "Idle connection timeout (ms). The default is 10000 when AWS_LAMBDA_FUNCTION_NAME is set. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DRIZZLE_CONNECTION_TIMEOUT_MS",
               "10000",
-              "Connection timeout (ms). At least 1; a smaller value refuses startup."
+              "Connection timeout (ms). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DB_MAX_RETRIES",
@@ -1414,7 +1414,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DB_RETRY_DELAY_MS",
               "1000",
-              "Retry delay (ms). At least 0; a negative value refuses startup."
+              "Retry delay (ms). At least 0, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DATABASE",
@@ -1424,12 +1424,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DB_CLOSE_TIMEOUT_MS",
               "5000",
-              "Pool close timeout on shutdown (ms). At least 1; a smaller value refuses startup."
+              "Pool close timeout on shutdown (ms). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DB_STATEMENT_TIMEOUT_MS",
               "30000",
-              "Per-transaction statement_timeout set with the RLS context; a runaway query is cancelled instead of pinning a pooled connection. 0 disables it; a negative or non-integer value refuses startup"
+              "Per-transaction statement_timeout set with the RLS context; a runaway query is cancelled instead of pinning a pooled connection. 0 disables it; a negative or non-integer value refuses startup. At most 2147483647; a larger value refuses startup."
             ],
             [
               "DB_SSL",
@@ -1464,12 +1464,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SOFT_DELETE_PURGE_STARTUP_DELAY_MS",
               "120000",
-              "Delay before the first sweep after boot. Minimum 0."
+              "Delay before the first sweep after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "SOFT_DELETE_PURGE_LOCK_TTL_MS",
               "120000",
-              "Purge-sweep leader-lock TTL (the shared crash-recovery window); only one replica sweeps at a time. Minimum 1000."
+              "Purge-sweep leader-lock TTL (the shared crash-recovery window); only one replica sweeps at a time. Minimum 1000, maximum 2147483647."
             ],
             [
               "ECOSYSTEM_PUBLIC_READER_PASSWORD",
@@ -1643,7 +1643,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_TOKEN_RATE_LIMIT_WINDOW_MS",
               "60000",
-              "image-registry /token rate-limit window (ms). Minimum 1."
+              "image-registry /token rate-limit window (ms). Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_TOKEN_RATE_LIMIT_MAX_BUCKETS",
@@ -1668,7 +1668,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_BLOB_STREAM_TIMEOUT_MS",
               "30000",
-              "Read timeout (ms) for image-registry's blob streaming from the upstream registry — short so a stuck upstream connection fails fast. Minimum 1."
+              "Read timeout (ms) for image-registry's blob streaming from the upstream registry — short so a stuck upstream connection fails fast. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_MAX_BLOB_PROXY_BYTES",
@@ -1688,27 +1688,27 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_STORAGE_CACHE_TTL_MS",
               "60000",
-              "Namespace storage rollup and per-version breakdown cache (ms) — short enough that a cleanup shows freed bytes promptly, long enough that a dashboard auto-refresh doesn't walk the registry each time. Per-org totals come from the storage snapshot below. Minimum 1."
+              "Namespace storage rollup and per-version breakdown cache (ms) — short enough that a cleanup shows freed bytes promptly, long enough that a dashboard auto-refresh doesn't walk the registry each time. Per-org totals come from the storage snapshot below. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_STORAGE_BREAKDOWN_MAX_STALE_MS",
               "600000",
-              "How long a complete per-version breakdown (the Storage page) is still served once past REGISTRY_STORAGE_CACHE_TTL_MS, while a refresh runs in the background. A breakdown walks the whole catalog and can outlast the page's 25s deadline, so recomputing on every view past the TTL meant the page never loaded. A prune or delete still evicts it at once. Minimum 1."
+              "How long a complete per-version breakdown (the Storage page) is still served once past REGISTRY_STORAGE_CACHE_TTL_MS, while a refresh runs in the background. A breakdown walks the whole catalog and can outlast the page's 25s deadline, so recomputing on every view past the TTL meant the page never loaded. A prune or delete still evicts it at once. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_STORAGE_SNAPSHOT_INTERVAL_MS",
               "600000",
-              "Per-org storage snapshot cadence (ms, min 60000). Always on: one replica (leader lock) walks the catalog once and measures every org; the push gate and the quota service read the stored totals instead of scanning. A snapshot older than 2 × this + the last run's duration reads as unknown (the gate refuses, fail-closed). A delete or prune re-measures that org immediately; a new push is counted at the next run. A cycle that finds a run (on any replica) started within 90% of this skips, so the fleet walks the registry once per interval. RegistryStorageSnapshotStale fires at 1.5 × this (+5 min), before the gate's cut-off"
+              "Per-org storage snapshot cadence (ms, min 60000). Always on: one replica (leader lock) walks the catalog once and measures every org; the push gate and the quota service read the stored totals instead of scanning. A snapshot older than 2 × this + the last run's duration reads as unknown (the gate refuses, fail-closed). A delete or prune re-measures that org immediately; a new push is counted at the next run. A cycle that finds a run (on any replica) started within 90% of this skips, so the fleet walks the registry once per interval. RegistryStorageSnapshotStale fires at 1.5 × this (+5 min), before the gate's cut-off. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REGISTRY_STORAGE_SNAPSHOT_STARTUP_DELAY_MS",
               "30000",
-              "Delay (ms) before the first snapshot run after boot. Until a snapshot exists, capped orgs' pushes read as unknown (fail-closed); unlimited orgs are unaffected. Minimum 0."
+              "Delay (ms) before the first snapshot run after boot. Until a snapshot exists, capped orgs' pushes read as unknown (fail-closed); unlimited orgs are unaffected. Minimum 0, maximum 2147483647."
             ],
             [
               "REGISTRY_STORAGE_SNAPSHOT_LOCK_TTL_MS",
               "120000",
-              "Snapshot leader-lock TTL (ms): the crash-recovery window — the lock is heartbeated while a run is in progress. Minimum 1."
+              "Snapshot leader-lock TTL (ms): the crash-recovery window — the lock is heartbeated while a run is in progress. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_STORAGE_SCAN_CONCURRENCY",
@@ -1718,22 +1718,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_PUBLICATION_CACHE_TTL_MS",
               "60000",
-              "Cache (ms) of the public/* repository → billed-org publication-record rollup used for storage attribution and the push gate. Minimum 1."
+              "Cache (ms) of the public/* repository → billed-org publication-record rollup used for storage attribution and the push gate. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_PUBLICATION_LOCK_TTL_MS",
               "60000",
-              "TTL (ms, at least 1000) of the lock that serialises publishing into one public/* repository"
+              "TTL (ms, at least 1000) of the lock that serialises publishing into one public/* repository. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REGISTRY_PARENT_PUBLIC_CACHE_TTL_MS",
               "60000",
-              "Cache (ms) of a parent org's public plugins, read when a team pulls one. Minimum 1."
+              "Cache (ms) of a parent org's public plugins, read when a team pulls one. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_PARENT_PUBLIC_FAILURE_TTL_MS",
               "10000",
-              "How long (ms) a FAILED parent public-plugin read is cached before it is retried. Minimum 1."
+              "How long (ms) a FAILED parent public-plugin read is cached before it is retried. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_PARENT_PUBLIC_CACHE_MAX_ENTRIES",
@@ -1758,7 +1758,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_CLIENT_CACHE_TTL_MS",
               "60000",
-              "TTL (ms, min 1000) of a cached registry management client"
+              "TTL (ms, min 1000) of a cached registry management client. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REGISTRY_CATALOG_PAGE_SIZE",
@@ -1798,7 +1798,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PUBLIC_VERIFY_CACHE_TTL_MS",
               "60000",
-              "Per-pod cache (ms) of POSITIVE signature/trust-tier verification results for public plugin images. A resign/yank/GC (or POST …/verify-cache/invalidate) clears the pod it runs on; this TTL bounds how long another replica can serve stale annotations"
+              "Per-pod cache (ms) of POSITIVE signature/trust-tier verification results for public plugin images. A resign/yank/GC (or POST …/verify-cache/invalidate) clears the pod it runs on; this TTL bounds how long another replica can serve stale annotations. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PUBLIC_VERIFY_CACHE_MAX_ENTRIES",
@@ -1870,7 +1870,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_GC_STARTUP_DELAY_MS",
               "300000",
-              "Delay (ms, 5 min) before the first sweep after boot, so the registry settles first (0 = sweep immediately)"
+              "Delay (ms, 5 min) before the first sweep after boot, so the registry settles first (0 = sweep immediately). At most 2147483647; a larger value refuses startup."
             ],
             [
               "REGISTRY_QUARANTINE_GC_INTERVAL_MS",
@@ -1880,12 +1880,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_QUARANTINE_GC_STARTUP_DELAY_MS",
               "300000",
-              "Delay (ms) before the first quarantine sweep after boot. Minimum 0."
+              "Delay (ms) before the first quarantine sweep after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "REGISTRY_QUARANTINE_GC_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL (ms, min 1000) of the quarantine sweep"
+              "Leader-lock TTL (ms, min 1000) of the quarantine sweep. At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -1927,7 +1927,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_SIGNING_TIMEOUT_MS",
               "120000",
-              "Upper bound on one cosign invocation (sign / attest). Minimum 1."
+              "Upper bound on one cosign invocation (sign / attest). Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_SIGN_MAX_CONCURRENT",
@@ -1986,7 +1986,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DOCKER_BUILD_TIMEOUT_MS",
               "900000",
-              "Build timeout (15 min). At least 1; a smaller value refuses startup."
+              "Build timeout (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DOCKER_BUILD_TEMP_ROOT",
@@ -2001,12 +2001,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DOCKER_PUSH_TIMEOUT_MS",
               "300000",
-              "Push timeout (5 min). At least 1; a smaller value refuses startup."
+              "Push timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PLUGIN_UPLOAD_TIMEOUT_MS",
               "900000",
-              "Upload HTTP timeout (15 min) — overrides the 25 s default request timeout for the upload route. Kept equal to nginx's upload-route proxy timeouts and the loader's UPLOAD_TIMEOUT_SECONDS (see Plugin Upload Timeout Chain). Minimum 1."
+              "Upload HTTP timeout (15 min) — overrides the 25 s default request timeout for the upload route. Kept equal to nginx's upload-route proxy timeouts and the loader's UPLOAD_TIMEOUT_SECONDS (see Plugin Upload Timeout Chain). Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_UPLOAD_DIR",
@@ -2021,12 +2021,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_CRANE_TIMEOUT_MS",
               "30000",
-              "Timeout (ms, at least 1000) of one crane registry call (base-image reads)"
+              "Timeout (ms, at least 1000) of one crane registry call (base-image reads). At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_STORAGE_RECLAIM_TIMEOUT_MS",
               "60000",
-              "Timeout (ms, at least 1000) of the image-registry storage-breakdown and reclaim calls the plugin service makes"
+              "Timeout (ms, at least 1000) of the image-registry storage-breakdown and reclaim calls the plugin service makes. At most 2147483647; a larger value refuses startup."
             ],
             [
               "GRYPE_DB_CACHE_DIR",
@@ -2041,22 +2041,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_GRYPE_DB_UPDATE_INTERVAL_MS",
               "3600000",
-              "Minimum time between DB refreshes before a build scan (1 h)"
+              "Minimum time between DB refreshes before a build scan (1 h). At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_GRYPE_DB_UPDATE_TIMEOUT_MS",
               "600000",
-              "Bound on one DB refresh (10 min). Minimum 1."
+              "Bound on one DB refresh (10 min). Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_GRYPE_DB_STATUS_TIMEOUT_MS",
               "30000",
-              "Timeout (ms, at least 1000) of the fallback grype db status call used to read the DB age"
+              "Timeout (ms, at least 1000) of the fallback grype db status call used to read the DB age. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_VULN_SCAN_TIMEOUT_MS",
               "300000",
-              "Bound on one grype scan of an image's SBOM (5 min). Minimum 1."
+              "Bound on one grype scan of an image's SBOM (5 min). Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES",
@@ -2081,7 +2081,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_RESCAN_LOCK_TTL_MS",
               "120000",
-              "Rescan leader-lock crash-recovery window (the shared leader-lock default). Minimum 1."
+              "Rescan leader-lock crash-recovery window (the shared leader-lock default). Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_RESCAN_PAGE_SIZE",
@@ -2216,27 +2216,27 @@ export const envVariablesTopic: HelpTopic = {
             [
               "TOOLCHAIN_FIX_RESUME_INTERVAL_MS",
               "120000",
-              "How often (ms, at least 30000) the plugin service resumes an approved toolchain fix whose publish crashed part-way and whose 5-minute lease has passed — the same idempotent publish as Resume publish, under the same release version. Leader-locked (one replica per tick); not started while PLUGIN_REMEDIATION_ENABLED=false or PLUGIN_REMEDIATION_TOOLCHAINS=off. The nightly remediation pass also resumes them as a backstop. Counts toolchain_fix_resume_runs_total{outcome} (resumed, idle, skipped, error). Plugin service"
+              "How often (ms, at least 30000) the plugin service resumes an approved toolchain fix whose publish crashed part-way and whose 5-minute lease has passed — the same idempotent publish as Resume publish, under the same release version. Leader-locked (one replica per tick); not started while PLUGIN_REMEDIATION_ENABLED=false or PLUGIN_REMEDIATION_TOOLCHAINS=off. The nightly remediation pass also resumes them as a backstop. Counts toolchain_fix_resume_runs_total{outcome} (resumed, idle, skipped, error). Plugin service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_ROLLOUT_INTERVAL_MS",
               "60000",
-              "Tick (ms, at least 1000) of the remediation rollout worker that moves pipelines onto fixed plugin versions. Pipeline service"
+              "Tick (ms, at least 1000) of the remediation rollout worker that moves pipelines onto fixed plugin versions. Pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_ROLLOUT_STARTUP_DELAY_MS",
               "15000",
-              "Delay (ms) before the first rollout tick after boot. Pipeline service. Minimum 0."
+              "Delay (ms) before the first rollout tick after boot. Pipeline service. Minimum 0, maximum 2147483647."
             ],
             [
               "PLUGIN_REMEDIATION_ROLLOUT_LOCK_TTL_MS",
               "300000",
-              "Leader-lock crash-recovery TTL (ms, at least 1000) for the rollout worker. Pipeline service"
+              "Leader-lock crash-recovery TTL (ms, at least 1000) for the rollout worker. Pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_RUNNER_RETRY_MS",
               "3600000",
-              "How often (ms, at least 60000) a move skipped because its runner was unhealthy is retried. Pipeline service"
+              "How often (ms, at least 60000) a move skipped because its runner was unhealthy is retried. Pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_RUNNER_RETRY_MAX_AGE_MS",
@@ -2246,7 +2246,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_REMEDIATION_REDEPLOY_RETRY_MS",
               "600000",
-              "How often (ms, at least 60000) a redeploy that did not start is retried. Pipeline service"
+              "How often (ms, at least 60000) a redeploy that did not start is retried. Pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_REDEPLOY_MAX_ATTEMPTS",
@@ -2387,7 +2387,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_ORG_SLOT_MAX_DELAY_MS",
               "60000",
-              "Longest gap between slot retries. The interval BACKS OFF from PLUGIN_ORG_SLOT_DELAY_MS, doubling to this cap, because a fixed 10s poll is waste once an org is parked at its cap — 569 waiting jobs is ~57 Redis acquire attempts a second, every one known to fail, for builds that take minutes. At 60s the churn drops ~6x and the worst case is a minute of extra latency on a job already waiting an hour. The wait BUDGET is PLUGIN_ORG_SLOT_MAX_WAIT_MS measured as elapsed time, not as a count of attempts — with a backoff the two diverge. Minimum 1."
+              "Longest gap between slot retries. The interval BACKS OFF from PLUGIN_ORG_SLOT_DELAY_MS, doubling to this cap, because a fixed 10s poll is waste once an org is parked at its cap — 569 waiting jobs is ~57 Redis acquire attempts a second, every one known to fail, for builds that take minutes. At 60s the churn drops ~6x and the worst case is a minute of extra latency on a job already waiting an hour. The wait BUDGET is PLUGIN_ORG_SLOT_MAX_WAIT_MS measured as elapsed time, not as a count of attempts — with a backoff the two diverge. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_BUILDKIT_ADDR_<TIER>",
@@ -2402,7 +2402,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_ORG_SLOT_DELAY_MS",
               "10000",
-              "How long (ms) a job that couldn't get an org slot waits before retrying. Minimum 1."
+              "How long (ms) a job that couldn't get an org slot waits before retrying. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_ORG_SLOT_TTL_SECONDS",
@@ -2412,17 +2412,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_ORG_SLOT_MAX_WAIT_MS",
               "1800000",
-              "How long (ms) a build may wait for an org slot before failing terminally with a 503. A slot delay spends no BullMQ attempt, so this budget is what stops a starved job bouncing forever. Minimum 1."
+              "How long (ms) a build may wait for an org slot before failing terminally with a 503. A slot delay spends no BullMQ attempt, so this budget is what stops a starved job bouncing forever. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_ORG_SLOT_SCRUB_MS",
               "PLUGIN_ORG_SLOT_TTL_SECONDS / 3",
-              "How often leaked org build slots are reconciled against live BullMQ state. Minimum 1000."
+              "How often leaked org build slots are reconciled against live BullMQ state. Minimum 1000, maximum 2147483647."
             ],
             [
               "PLUGIN_TIER_CACHE_TTL_MS",
               "300000",
-              "Per-pod cache (ms) of each org's tier, used to route a build to its tier queue; a stale entry only misroutes to a neighbouring queue until expiry. Minimum 1."
+              "Per-pod cache (ms) of each org's tier, used to route a build to its tier queue; a stale entry only misroutes to a neighbouring queue until expiry. Minimum 1, maximum 2147483647."
             ]
           ]
         },
@@ -2529,7 +2529,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_BUILD_BACKOFF_DELAY_MS",
               "5000",
-              "Backoff delay between retries (ms). At least 0; a negative value refuses startup."
+              "Backoff delay between retries (ms). At least 0, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PLUGIN_BUILD_COMPLETED_RETENTION_SECS",
@@ -2544,7 +2544,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_BUILD_WORKER_TIMEOUT_MS",
               "10000",
-              "Worker ready timeout (ms). At least 1; a smaller value refuses startup."
+              "Worker ready timeout (ms). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PLUGIN_DLQ_MAX_ATTEMPTS",
@@ -2554,7 +2554,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_DLQ_BACKOFF_BASE_MS",
               "300000",
-              "DLQ backoff base delay (5 min); each retry waits base × 3^(attempt−1) — 5m, 15m, 45m at the default. At least 0; a negative value refuses startup."
+              "DLQ backoff base delay (5 min); each retry waits base × 3^(attempt−1) — 5m, 15m, 45m at the default. At least 0, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PLUGIN_DLQ_MAX_SIZE",
@@ -2564,12 +2564,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_DLQ_SCAN_INTERVAL_MS",
               "5000",
-              "Minimum interval (ms) between DLQ max-size enforcement scans. Minimum 1."
+              "Minimum interval (ms) between DLQ max-size enforcement scans. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_QUEUE_METRICS_INTERVAL_MS",
               "15000",
-              "How often (ms) the build-queue job counts are scraped into Prometheus metrics. Minimum 1."
+              "How often (ms) the build-queue job counts are scraped into Prometheus metrics. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_QUEUE_MAX_PAGE_DEPTH",
@@ -2584,7 +2584,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_TRIAGE_CACHE_TTL_MS",
               "5000",
-              "Memo TTL (ms) for the queue GET /triage aggregate, collapsing a dashboard's repeated polls into one scan. Minimum 1."
+              "Memo TTL (ms) for the queue GET /triage aggregate, collapsing a dashboard's repeated polls into one scan. Minimum 1, maximum 2147483647."
             ],
             [
               "PLUGIN_TRIAGE_CACHE_MAX_ENTRIES",
@@ -2594,7 +2594,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "TEMP_DIR_MAX_AGE_MS",
               "14400000",
-              "Stale temp dir cleanup threshold (4 hours). At least 1; a smaller value refuses startup."
+              "Stale temp dir cleanup threshold (4 hours). At least 1, at most 2147483647; a value outside that refuses startup."
             ]
           ]
         }
@@ -2660,12 +2660,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_CHECK_CACHE_TTL_MS",
               "5000",
-              "Per-pod reuse of an ALLOWED quota check per (org, quota type), only while the pod has passed fewer requests than the reading's headroom. 0 disables the cache"
+              "Per-pod reuse of an ALLOWED quota check per (org, quota type), only while the pod has passed fewer requests than the reading's headroom. 0 disables the cache. At most 2147483647; a larger value refuses startup."
             ],
             [
               "QUOTA_CHECK_DENIED_CACHE_MS",
               "60000",
-              "Longest a DENIED check is reused (never past the period reset) — an upgrade, bundle or operator reset is honoured within this window. 0 never caches a denial"
+              "Longest a DENIED check is reused (never past the period reset) — an upgrade, bundle or operator reset is honoured within this window. 0 never caches a denial. At most 2147483647; a larger value refuses startup."
             ],
             [
               "QUOTA_CHECK_CACHE_MAX_ENTRIES",
@@ -2715,12 +2715,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_STORAGE_SWEEP_STARTUP_DELAY_MS",
               "120000",
-              "Delay before the first sweep after boot, so a rolling restart doesn't have every replica racing for the leader lock at once. Minimum 0."
+              "Delay before the first sweep after boot, so a rolling restart doesn't have every replica racing for the leader lock at once. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_STORAGE_SWEEP_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL for the sweep — a crash-recovery window, not a run-duration cover (the lock heartbeats while the pass runs). Minimum 1000."
+              "Leader-lock TTL for the sweep — a crash-recovery window, not a run-duration cover (the lock heartbeats while the pass runs). Minimum 1000, maximum 2147483647."
             ],
             [
               "QUOTA_STORAGE_SWEEP_MAX_ORGS",
@@ -2760,7 +2760,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LIMITER_WINDOW_MS",
               "900000",
-              "Global rate limit window (15 min). At least 1; a smaller value refuses startup."
+              "Global rate limit window (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "REGISTRY_TOKEN_RATE_LIMIT_MAX",
@@ -2775,7 +2775,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REGISTRY_TOKEN_RATE_LIMIT_WINDOW_MS",
               "60000",
-              "image-registry /token rate-limit window (ms). Minimum 1."
+              "image-registry /token rate-limit window (ms). Minimum 1, maximum 2147483647."
             ],
             [
               "AUTH_LIMITER_MAX",
@@ -2785,7 +2785,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUTH_LIMITER_WINDOW_MS",
               "900000",
-              "Window for AUTH_LIMITER_MAX (15 min). At least 1; a smaller value refuses startup."
+              "Window for AUTH_LIMITER_MAX (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "AUTH_DISCOVERY_LIMITER_MAX",
@@ -2795,7 +2795,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUTH_DISCOVERY_LIMITER_WINDOW_MS",
               "60000",
-              "Window for AUTH_DISCOVERY_LIMITER_MAX (1 min). At least 1; a smaller value refuses startup."
+              "Window for AUTH_DISCOVERY_LIMITER_MAX (1 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "ACCOUNT_SECURITY_LIMITER_MAX",
@@ -2805,7 +2805,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ACCOUNT_SECURITY_LIMITER_WINDOW_MS",
               "900000",
-              "Window for ACCOUNT_SECURITY_LIMITER_MAX (15 min). At least 1; a smaller value refuses startup."
+              "Window for ACCOUNT_SECURITY_LIMITER_MAX (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "MESSAGE_SEND_RATE_MAX",
@@ -2815,7 +2815,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MESSAGE_SEND_RATE_WINDOW_MS",
               "60000",
-              "Per-org message-send window (1 min). Minimum 1000."
+              "Per-org message-send window (1 min). Minimum 1000, maximum 2147483647."
             ],
             [
               "MESSAGE_ATTACHMENT_RATE_MAX",
@@ -2825,7 +2825,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MESSAGE_ATTACHMENT_RATE_WINDOW_MS",
               "60000",
-              "Per-org attachment-upload window (1 min). Minimum 1000."
+              "Per-org attachment-upload window (1 min). Minimum 1000, maximum 2147483647."
             ],
             [
               "SUPPORT_ENABLED",
@@ -2840,12 +2840,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "OFFERS_PROFILE_INTERVAL_MS",
               "86400000",
-              "How often the usage-PROFILE collector runs (24 h; floor 60 s). Its rows are the one thing in the offers feature that cannot be backfilled, so this keeps running when OFFERS_ENABLED=false — the switch gates the grant, not the observation. Daily is the natural cadence because a billing period is days long; running it faster writes rows the trajectory cannot distinguish, and the unique (orgId, period) index makes the extra passes no-ops."
+              "How often the usage-PROFILE collector runs (24 h; floor 60 s). Its rows are the one thing in the offers feature that cannot be backfilled, so this keeps running when OFFERS_ENABLED=false — the switch gates the grant, not the observation. Daily is the natural cadence because a billing period is days long; running it faster writes rows the trajectory cannot distinguish, and the unique (orgId, period) index makes the extra passes no-ops. At most 2147483647; a larger value refuses startup."
             ],
             [
               "OFFERS_CYCLE_INTERVAL_MS",
               "86400000",
-              "How often the offer-DECISION cycle runs (24 h; floor 60 s). It does not govern how often an account hears anything — the 45-day quiet period does that — only how promptly an account that just became eligible is noticed. Running it faster makes no more offers: the decision slot is keyed on the profile PERIOD, so extra passes re-read every profile to reach the same answer. Gated on OFFERS_ENABLED && BILLING_ENABLED, re-read each tick."
+              "How often the offer-DECISION cycle runs (24 h; floor 60 s). It does not govern how often an account hears anything — the 45-day quiet period does that — only how promptly an account that just became eligible is noticed. Running it faster makes no more offers: the decision slot is keyed on the profile PERIOD, so extra passes re-read every profile to reach the same answer. Gated on OFFERS_ENABLED && BILLING_ENABLED, re-read each tick. At most 2147483647; a larger value refuses startup."
             ],
             [
               "OFFERS_HOLDOUT_PERCENT",
@@ -2910,7 +2910,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SUPPORT_ENTITLEMENT_TIMEOUT_MS",
               "3000",
-              "Timeout for the message service's support-entitlement read from platform (GET /internal/support/entitlement/:orgId). Bounded so a hung platform cannot wedge a support send behind it; on timeout the send still succeeds and only the CASE RECORD is skipped. Minimum 1."
+              "Timeout for the message service's support-entitlement read from platform (GET /internal/support/entitlement/:orgId). Bounded so a hung platform cannot wedge a support send behind it; on timeout the send still succeeds and only the CASE RECORD is skipped. Minimum 1, maximum 2147483647."
             ],
             [
               "SUPPORT_INCIDENT_TIMEOUT_MS",
@@ -3029,7 +3029,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SCIM_RATE_LIMIT_WINDOW_MS",
               "60000",
-              "Window for the above (min 1000)"
+              "Window for the above (min 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "SCIM_DEFAULT_COUNT",
@@ -3049,17 +3049,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "IMPERSONATION_SESSION_TTL_MS",
               "900000 (15 min)",
-              "How long an issued impersonation session token lives. A policy knob: an org under a strict access-review regime wants minutes. Floored at 60000 — a window shorter than the sign-in it authorizes is unusable"
+              "How long an issued impersonation session token lives. A policy knob: an org under a strict access-review regime wants minutes. Floored at 60000 — a window shorter than the sign-in it authorizes is unusable. At most 2147483647; a larger value refuses startup."
             ],
             [
               "IMPERSONATION_REQUEST_TTL_MS",
               "3600000 (1 h)",
-              "How long an impersonation approval (or pending request) stays redeemable. Floored at 60000"
+              "How long an impersonation approval (or pending request) stays redeemable. Floored at 60000. At most 2147483647; a larger value refuses startup."
             ],
             [
               "IMPERSONATION_REAPER_INTERVAL_MS",
               "300000 (5 min)",
-              "How often platform marks lapsed pending or approved impersonation requests expired. Keep it well under IMPERSONATION_REQUEST_TTL_MS. Floored at 1000"
+              "How often platform marks lapsed pending or approved impersonation requests expired. Keep it well under IMPERSONATION_REQUEST_TTL_MS. Floored at 1000. At most 2147483647; a larger value refuses startup."
             ],
             [
               "IMPERSONATION_BREAKGLASS_WINDOW_DAYS",
@@ -3330,7 +3330,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ECOSYSTEM_NOTIFY_INTERVAL_MS",
               "60000",
-              "How often (ms, at least 1000) queued ecosystem notices are flushed to the notification relay"
+              "How often (ms, at least 1000) queued ecosystem notices are flushed to the notification relay. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ECOSYSTEM_NOTIFY_BATCH",
@@ -3370,22 +3370,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ECOSYSTEM_STATS_INTERVAL_MS",
               "900000",
-              "Interval (ms, at least 60000) of the public directory stats recompute"
+              "Interval (ms, at least 60000) of the public directory stats recompute. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ECOSYSTEM_MAINTENANCE_INTERVAL_MS",
               "900000",
-              "Interval (ms, at least 60000) of the ecosystem upkeep pass (Verified grace, re-sign jobs)"
+              "Interval (ms, at least 60000) of the ecosystem upkeep pass (Verified grace, re-sign jobs). At most 2147483647; a larger value refuses startup."
             ],
             [
               "ECOSYSTEM_EXECUTION_INTERVAL_MS",
               "30000",
-              "Sweep interval (ms, at least 5000) for approved publish requests due a retry"
+              "Sweep interval (ms, at least 5000) for approved publish requests due a retry. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ECOSYSTEM_METRICS_INTERVAL_MS",
               "60000",
-              "Ecosystem gauge sampling interval (ms, at least 5000)"
+              "Ecosystem gauge sampling interval (ms, at least 5000). At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -3414,12 +3414,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PUBLIC_DIRECTORY_QUERY_TIMEOUT_MS",
               "5000",
-              "Client-side bound on one directory query (pgbouncer's transaction mode can't carry statement_timeout). Minimum 1."
+              "Client-side bound on one directory query (pgbouncer's transaction mode can't carry statement_timeout). Minimum 1, maximum 2147483647."
             ],
             [
               "PUBLIC_DIRECTORY_IDLE_TIMEOUT_MS",
               "30000",
-              "Idle timeout (ms) of a connection in the view-only reader pool. Minimum 1."
+              "Idle timeout (ms) of a connection in the view-only reader pool. Minimum 1, maximum 2147483647."
             ]
           ]
         }
@@ -3495,7 +3495,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "API_KEY_EXCHANGE_NEGATIVE_TTL_MS",
               "30000",
-              "How long (ms) a REJECTED access key is remembered, so a bad key in a loop does not hit platform on every request. 0 disables"
+              "How long (ms) a REJECTED access key is remembered, so a bad key in a loop does not hit platform on every request. 0 disables. At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_SERVICE_HOST",
@@ -3599,7 +3599,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PIPELINE_GIT_HTTP_TIMEOUT_MS",
               "5000",
-              "Per-attempt timeout (ms, at least 500) of one Git provider API call from the pipeline service"
+              "Per-attempt timeout (ms, at least 500) of one Git provider API call from the pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PIPELINE_GIT_HTTP_RETRIES",
@@ -3743,12 +3743,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SCAN_SCHEDULER_INTERVAL_MS",
               "60000",
-              "Compliance scan scheduler interval (ms, at least 1000)"
+              "Compliance scan scheduler interval (ms, at least 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "SCAN_LOCK_TTL_MS",
               "120000",
-              "Scan scheduler cross-pod leader-lock TTL (ms, at least 1000); only one replica sweeps per tick"
+              "Scan scheduler cross-pod leader-lock TTL (ms, at least 1000); only one replica sweeps per tick. At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_SCAN_SWEEP_BATCH_SIZE",
@@ -3758,17 +3758,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_SCAN_STALE_TIMEOUT_MS",
               "7200000",
-              "Mark a scan failed once it has been running this long (min 60000)"
+              "Mark a scan failed once it has been running this long (min 60000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "DIGEST_SCHEDULER_INTERVAL_MS",
               "3600000",
-              "How often the notification digest scheduler checks for due daily/weekly digests (ms, at least 1000)"
+              "How often the notification digest scheduler checks for due daily/weekly digests (ms, at least 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "DIGEST_LOCK_TTL_MS",
               "120000",
-              "Digest scheduler cross-pod leader-lock TTL (ms, at least 1000)"
+              "Digest scheduler cross-pod leader-lock TTL (ms, at least 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_DIGEST_PAGE_SIZE",
@@ -3819,7 +3819,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "EMAIL_SEND_TIMEOUT_MS",
               "10000",
-              "Upper bound per send phase — SES connect/request, SMTP connect/greeting (socket idle is 1.5×). Sends are awaited inline on request paths; a timed-out send returns false and counts platform_email_send_total{outcome=\"failure\"}. At least 1; a smaller value refuses startup."
+              "Upper bound per send phase — SES connect/request, SMTP connect/greeting (socket idle is 1.5×). Sends are awaited inline on request paths; a timed-out send returns false and counts platform_email_send_total{outcome=\"failure\"}. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "SMTP_HOST",
@@ -3919,7 +3919,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_LIFECYCLE_CHECK_INTERVAL_MS",
               "3600000",
-              "Subscription lifecycle check interval (1 hour). Minimum 1000."
+              "Subscription lifecycle check interval (1 hour). Minimum 1000, maximum 2147483647."
             ],
             [
               "BILLING_USAGE_FALLBACK_DAYS",
@@ -3993,7 +3993,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_STRIPE_WEBHOOK_RECONCILE_INTERVAL_MS",
               "86400000",
-              "Cadence (ms, at least 60000) of the check that keeps that endpoint's enabled_events complete"
+              "Cadence (ms, at least 60000) of the check that keeps that endpoint's enabled_events complete. At most 2147483647; a larger value refuses startup."
             ],
             [
               "STRIPE_PRICE_MAP",
@@ -4085,7 +4085,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_PROMOTION_BACKFILL_INTERVAL_MS",
               "3600000",
-              "Backfill-cron cadence (1h). Re-scans eligible-but-ungranted orgs so a transient failure or a late-activated campaign still lands. Leader-locked; idempotent. Minimum 1000."
+              "Backfill-cron cadence (1h). Re-scans eligible-but-ungranted orgs so a transient failure or a late-activated campaign still lands. Leader-locked; idempotent. Minimum 1000, maximum 2147483647."
             ],
             [
               "BILLING_PROMOTION_CLAWBACK_WINDOW_MS",
@@ -4122,7 +4122,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_METERING_INTERVAL_MS",
               "3600000",
-              "Metering cycle cadence (1 hour). AWS BatchMeterUsage dedupes by (customer, dimension, hour). Minimum 1000."
+              "Metering cycle cadence (1 hour). AWS BatchMeterUsage dedupes by (customer, dimension, hour). Minimum 1000, maximum 2147483647."
             ],
             [
               "BILLING_METERING_DRAWDOWN_DRYRUN",
@@ -4256,27 +4256,27 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SCM_FETCH_TIMEOUT_MS",
               "3000",
-              "Event-ingestion Lambda. Deadline (ms, positive integer) for one GitHub or Bitbucket call during commit-range resolution"
+              "Event-ingestion Lambda. Deadline (ms, positive integer) for one GitHub or Bitbucket call during commit-range resolution. At most 2147483647; a larger value refuses startup."
             ],
             [
               "SCM_COOLDOWN_MS",
               "120000",
-              "Event-ingestion Lambda. After a Git host answers 403 or 429, how long (ms, positive integer) the Lambda stops calling it"
+              "Event-ingestion Lambda. After a Git host answers 403 or 429, how long (ms, positive integer) the Lambda stops calling it. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_LAST_STAMP_INTERVAL_MS",
               "60000",
-              "Event-ingestion Lambda. Minimum gap (ms, positive integer) between the last-event stamps one container writes to LAST_EVENT_PARAMETER"
+              "Event-ingestion Lambda. Minimum gap (ms, positive integer) between the last-event stamps one container writes to LAST_EVENT_PARAMETER. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_HEALTH_INTERVAL_MS",
               "60000",
-              "Event-ingestion Lambda. Minimum gap (ms) between ingest-health posts to the reporting service"
+              "Event-ingestion Lambda. Minimum gap (ms) between ingest-health posts to the reporting service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_DLQ_REDRIVE_INTERVAL_MS",
               "300000",
-              "Event-ingestion Lambda. Minimum gap (ms) between DLQ → main-queue redrive attempts"
+              "Event-ingestion Lambda. Minimum gap (ms) between DLQ → main-queue redrive attempts. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_DLQ_REDRIVE_MAX_AGE_SEC",
@@ -4286,12 +4286,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "EVENT_TAG_CACHE_TTL_MS",
               "900000",
-              "Event-ingestion Lambda. How long (ms) a resolved pipeline's tag lookup is reused"
+              "Event-ingestion Lambda. How long (ms) a resolved pipeline's tag lookup is reused. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_TAG_MISS_CACHE_TTL_MS",
               "300000",
-              "Event-ingestion Lambda. How long (ms) an untagged-pipeline result is reused"
+              "Event-ingestion Lambda. How long (ms) an untagged-pipeline result is reused. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REPORTING_DORA_RETENTION_DAYS",
@@ -4316,12 +4316,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORTING_ROLLUP_STARTUP_DELAY_MS",
               "60000",
-              "Settle time before the first rollup pass after boot. Minimum 0."
+              "Settle time before the first rollup pass after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORTING_ROLLUP_LOCK_TTL_MS",
               "shared crash-recovery window",
-              "Leader-lock TTL for the rollup pass (the lock heartbeats while a pass runs). Minimum 1000."
+              "Leader-lock TTL for the rollup pass (the lock heartbeats while a pass runs). Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORTING_ROLLUP_SETTLE_HOURS",
@@ -4341,17 +4341,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_SCHEDULER_INTERVAL_MS",
               "300000",
-              "How often the leader-locked report scheduler looks for due definitions. Only one replica runs per window. Minimum 1000."
+              "How often the leader-locked report scheduler looks for due definitions. Only one replica runs per window. Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORT_SCHEDULER_STARTUP_DELAY_MS",
               "60000",
-              "Settle time before the first cycle, so a booting pod is not composing reports while its dependencies are still coming up. Minimum 0."
+              "Settle time before the first cycle, so a booting pod is not composing reports while its dependencies are still coming up. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORT_SCHEDULER_LOCK_TTL_MS",
               "120000",
-              "Crash-recovery window for the scheduler's leader lock — how long a dead pod parks the job. Not a run-duration cover: the lock heartbeats for as long as the sweep runs. Minimum 1000."
+              "Crash-recovery window for the scheduler's leader lock — how long a dead pod parks the job. Not a run-duration cover: the lock heartbeats for as long as the sweep runs. Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORT_SCHEDULER_BATCH",
@@ -4366,7 +4366,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_RUN_TIMEOUT_MS",
               "120000",
-              "Per-run wall clock. A pathological org's compose is abandoned rather than holding the cycle. Minimum 1000."
+              "Per-run wall clock. A pathological org's compose is abandoned rather than holding the cycle. Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORT_SETTLE_HOURS",
@@ -4376,7 +4376,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_JITTER_MS",
               "1800000",
-              "Maximum per-definition offset added to a report's due time, so the whole fleet's weekly reports do not compose at the same calendar instant. Derived from the definition id, not random, so a report lands in roughly the same slot every period. Minimum 0."
+              "Maximum per-definition offset added to a report's due time, so the whole fleet's weekly reports do not compose at the same calendar instant. Derived from the definition id, not random, so a report lands in roughly the same slot every period. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORT_CATCHUP_MAX",
@@ -4396,7 +4396,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_PDF_TIMEOUT_MS",
               "20000",
-              "Wall clock for one render — launch, layout and print together, not per step. Exceeding it SIGKILLs the browser rather than only rejecting the promise: an abandoned Chromium keeps its memory, which is the thing the cap exists to bound. Minimum 1000."
+              "Wall clock for one render — launch, layout and print together, not per step. Exceeding it SIGKILLs the browser rather than only rejecting the promise: an abandoned Chromium keeps its memory, which is the thing the cap exists to bound. Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORT_PDF_CONCURRENCY",
@@ -4411,7 +4411,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_PDF_QUEUE_WAIT_MS",
               "5000",
-              "How long a queued render waits for a slot, separately from the render budget. Separate on purpose: sharing one budget makes total latency twice it, and makes \"busy\" versus \"timeout\" depend on which timer fires first. Minimum 0."
+              "How long a queued render waits for a slot, separately from the render budget. Separate on purpose: sharing one budget makes total latency twice it, and makes \"busy\" versus \"timeout\" depend on which timer fires first. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORT_PDF_HEAP_MB",
@@ -4426,7 +4426,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_DELIVERY_TIMEOUT_MS",
               "5000",
-              "Per-destination delivery timeout (ms, at least 500) for a Slack, Teams or webhook report delivery"
+              "Per-destination delivery timeout (ms, at least 500) for a Slack, Teams or webhook report delivery. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REPORT_DELIVERY_IN_APP_CONCURRENCY",
@@ -4436,17 +4436,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORT_DELIVERY_STALE_MS",
               "900000",
-              "How long (ms, at least 60000) a delivery record in delivering blocks a redelivery of the same run; past it the run may be delivered again"
+              "How long (ms, at least 60000) a delivery record in delivering blocks a redelivery of the same run; past it the run may be delivered again. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REPORT_EMAIL_STATUS_CACHE_MS",
               "60000",
-              "How long (ms) the instance-wide email switch is cached. Minimum 0."
+              "How long (ms) the instance-wide email switch is cached. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORT_PDF_AVAILABILITY_CACHE_MS",
               "60000",
-              "How long (ms) the \"can this instance render a PDF?\" probe is cached. Minimum 0."
+              "How long (ms) the \"can this instance render a PDF?\" probe is cached. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORT_PUBLIC_READ_RATE_LIMIT_PER_MIN",
@@ -4540,7 +4540,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORTING_FETCH_TIMEOUT_MS",
               "5000",
-              "Event-forwarder Lambda. Deadline for one outbound call to the reporting service (the batch POST, the ingest-health signal, the last-deploy-commit lookup). A Lambda has no supervisor to notice it is stuck: an untimed request holds the invocation until the FUNCTION timeout, burning the whole budget, returning no batch response, and letting SQS redeliver the same records to the same wedged endpoint. Third-party forge calls keep their own tighter deadline (SCM_FETCH_TIMEOUT_MS). Must be a positive whole number; anything else stops the Lambda."
+              "Event-forwarder Lambda. Deadline for one outbound call to the reporting service (the batch POST, the ingest-health signal, the last-deploy-commit lookup). A Lambda has no supervisor to notice it is stuck: an untimed request holds the invocation until the FUNCTION timeout, burning the whole budget, returning no batch response, and letting SQS redeliver the same records to the same wedged endpoint. Third-party forge calls keep their own tighter deadline (SCM_FETCH_TIMEOUT_MS). Must be a positive whole number; anything else stops the Lambda. At most 2147483647; a larger value refuses startup."
             ]
           ]
         }
@@ -4692,7 +4692,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "IDEMPOTENCY_TTL_MS",
               "300000",
-              "How long a completed Idempotency-Key response is replayed. Billing's POST /billing/subscriptions keeps its own 24 h, the window platform retries a paid signup in. At least 1; a smaller value refuses startup."
+              "How long a completed Idempotency-Key response is replayed. Billing's POST /billing/subscriptions keeps its own 24 h, the window platform retries a paid signup in. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "IDEMPOTENCY_MAX_STORE_SIZE",
@@ -4702,17 +4702,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "IDEMPOTENCY_CLEANUP_INTERVAL_MS",
               "60000",
-              "Sweep interval for expired keys in the per-process idempotency store. At least 1; a smaller value refuses startup."
+              "Sweep interval for expired keys in the per-process idempotency store. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "IDEMPOTENCY_PENDING_TTL_MS",
               "120000",
-              "How long an in-flight Idempotency-Key reservation holds the key if the process dies mid-request (retries get 409 IDEMPOTENCY_IN_PROGRESS until then). Must exceed the slowest handler; a client disconnect no longer releases the key — the handler's own result settles it. At least 1; a smaller value refuses startup."
+              "How long an in-flight Idempotency-Key reservation holds the key if the process dies mid-request (retries get 409 IDEMPOTENCY_IN_PROGRESS until then). Must exceed the slowest handler; a client disconnect no longer releases the key — the handler's own result settles it. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "REGISTRY_GC_LOCK_TTL_MS",
               "120000 (api-core's default leader-lock TTL)",
-              "Image-registry GC leader-lock TTL (ms); only one replica runs the destructive GC sweep at a time. This is the CRASH-RECOVERY window only — the holder heartbeats the lock for as long as a sweep runs, so it need not outlast one; keep it well under the sweep interval. Minimum 1."
+              "Image-registry GC leader-lock TTL (ms); only one replica runs the destructive GC sweep at a time. This is the CRASH-RECOVERY window only — the holder heartbeats the lock for as long as a sweep runs, so it need not outlast one; keep it well under the sweep interval. Minimum 1, maximum 2147483647."
             ],
             [
               "LEADER_LOCK_DEFAULT_TTL_MS",
@@ -4737,12 +4737,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "EVENT_BUS_BLOCK_MS",
               "5000",
-              "How long (ms) one event-bus read blocks waiting for entries. Every service. Minimum 1 (0 would mean \"block forever\": no reclaim, no dead-lettering, no clean stop)."
+              "How long (ms) one event-bus read blocks waiting for entries. Every service. Minimum 1 (0 would mean \"block forever\": no reclaim, no dead-lettering, no clean stop). At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_BUS_MIN_IDLE_MS",
               "60000",
-              "Idle time (ms) before a peer's unacknowledged entry is claimed by another consumer. Every service. Minimum 1000 — keep it above your slowest handler, or a peer's in-flight entry is redelivered concurrently and dead-lettered early."
+              "Idle time (ms) before a peer's unacknowledged entry is claimed by another consumer. Every service. Minimum 1000 — keep it above your slowest handler, or a peer's in-flight entry is redelivered concurrently and dead-lettered early. At most 2147483647; a larger value refuses startup."
             ],
             [
               "EVENT_BUS_MAX_DELIVERIES",
@@ -4752,7 +4752,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "EVENT_BUS_LAG_CHECK_INTERVAL_MS",
               "60000",
-              "How often (ms) a consumer compares its lag with the stream cap and warns before entries would be trimmed unread. Every service. Minimum 1."
+              "How often (ms) a consumer compares its lag with the stream cap and warns before entries would be trimmed unread. Every service. Minimum 1, maximum 2147483647."
             ]
           ]
         }
@@ -4773,17 +4773,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_UPLOAD_TIMEOUT_MS",
               "900000",
-              "Upload route timeout override (15 min). Minimum 1."
+              "Upload route timeout override (15 min). Minimum 1, maximum 2147483647."
             ],
             [
               "DOCKER_BUILD_TIMEOUT_MS",
               "900000",
-              "Docker build timeout (15 min). At least 1; a smaller value refuses startup."
+              "Docker build timeout (15 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DOCKER_PUSH_TIMEOUT_MS",
               "300000",
-              "Docker push timeout (5 min). At least 1; a smaller value refuses startup."
+              "Docker push timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "HTTP_CLIENT_TIMEOUT_MS",
@@ -4813,7 +4813,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REQUEST_TIMEOUT_MS",
               "25000",
-              "Request deadline (ms) every api service applies before answering 503. Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1."
+              "Request deadline (ms) every api service applies before answering 503. Keep it below the gateway's proxy read timeout; individual routes (plugin upload) override it. Minimum 1, maximum 2147483647."
             ],
             [
               "REDIS_REQUEST_READY_TIMEOUT_MS",
@@ -4823,22 +4823,22 @@ export const envVariablesTopic: HelpTopic = {
             [
               "HEALTH_POSTGRES_TIMEOUT_MS",
               "3000",
-              "Budget (ms) of the /ready Postgres probe. Minimum 1."
+              "Budget (ms) of the /ready Postgres probe. Minimum 1, maximum 2147483647."
             ],
             [
               "HEALTH_REDIS_TIMEOUT_MS",
               "2000",
-              "Budget (ms) of the /ready Redis PING. Minimum 1."
+              "Budget (ms) of the /ready Redis PING. Minimum 1, maximum 2147483647."
             ],
             [
               "REPORTING_HTTP_TIMEOUT_MS",
               "3000",
-              "Timeout (ms) for reporting's outbound org-hierarchy lookups to platform. Deliberately TIGHTER than HTTP_CLIENT_TIMEOUT_MS: a report that degrades fast beats a dashboard that hangs. Minimum 1."
+              "Timeout (ms) for reporting's outbound org-hierarchy lookups to platform. Deliberately TIGHTER than HTTP_CLIENT_TIMEOUT_MS: a report that degrades fast beats a dashboard that hangs. Minimum 1, maximum 2147483647."
             ],
             [
               "REGISTRY_HTTP_TIMEOUT_MS",
               "30000",
-              "Timeout (ms) for image-registry's management calls to the upstream OCI registry. Deliberately LONGER than HTTP_CLIENT_TIMEOUT_MS because catalog, manifest and blob operations are slow. Minimum 1."
+              "Timeout (ms) for image-registry's management calls to the upstream OCI registry. Deliberately LONGER than HTTP_CLIENT_TIMEOUT_MS because catalog, manifest and blob operations are slow. Minimum 1, maximum 2147483647."
             ],
             [
               "QUOTA_SERVICE_TIMEOUT_MS",
@@ -4848,12 +4848,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_SERVICE_TIMEOUT_MS",
               "5000",
-              "Billing service call timeout"
+              "Billing service call timeout. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "PIPELINE_PLUGIN_SERVICE_TIMEOUT_MS",
               "30000",
-              "Timeout (ms) for the pipeline service's calls into the plugin service — long because a plugin upload response includes build-queue results. Minimum 1."
+              "Timeout (ms) for the pipeline service's calls into the plugin service — long because a plugin upload response includes build-queue results. Minimum 1, maximum 2147483647."
             ]
           ]
         },
@@ -4955,7 +4955,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MANAGED_TOOLCHAIN_PARENT_CACHE_TTL_MS",
               "30000",
-              "How long (ms) a parent-org lookup is reused when resolving managed toolchains (every service that resolves them). Minimum 0."
+              "How long (ms) a parent-org lookup is reused when resolving managed toolchains (every service that resolves them). Minimum 0, maximum 2147483647."
             ],
             [
               "MANAGED_TOOLCHAIN_PARENT_CACHE_MAX",
@@ -4965,7 +4965,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS",
               "5000",
-              "Deadline (ms) for one parent-org lookup. Minimum 1."
+              "Deadline (ms) for one parent-org lookup. Minimum 1, maximum 2147483647."
             ]
           ]
         }
@@ -4991,17 +4991,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SSE_CLIENT_TIMEOUT_MS",
               "1800000",
-              "SSE client timeout (30 min). At least 1; a smaller value refuses startup."
+              "SSE client timeout (30 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "SSE_CLEANUP_INTERVAL_MS",
               "300000",
-              "SSE cleanup interval (5 min). At least 1; a smaller value refuses startup."
+              "SSE cleanup interval (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "SSE_STREAM_TIMEOUT_MS",
               "300000",
-              "SSE stream timeout (5 min). At least 1; a smaller value refuses startup."
+              "SSE stream timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "SSE_BACKPRESSURE_THRESHOLD",
@@ -5031,17 +5031,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SSE_SUBSCRIBE_RETRY_MIN_MS",
               "500",
-              "First retry delay (ms) when the SSE relay fails to SUBSCRIBE to Redis; doubles per attempt. Minimum 1."
+              "First retry delay (ms) when the SSE relay fails to SUBSCRIBE to Redis; doubles per attempt. Minimum 1, maximum 2147483647."
             ],
             [
               "SSE_SUBSCRIBE_RETRY_MAX_MS",
               "30000",
-              "Cap (ms) on that retry delay. Minimum 1."
+              "Cap (ms) on that retry delay. Minimum 1, maximum 2147483647."
             ],
             [
               "SSE_STREAM_OWNER_TTL_MS",
               "86400000",
-              "TTL (ms, at least 60000) of a build-log stream's ownership record. Must cover the longest build plus its wait for a build slot"
+              "TTL (ms, at least 60000) of a build-log stream's ownership record. Must cover the longest build plus its wait for a build slot. At most 2147483647; a larger value refuses startup."
             ]
           ]
         }
@@ -5106,12 +5106,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PROMETHEUS_QUERY_TIMEOUT_MS",
               "15000",
-              "Timeout (ms) of one Prometheus query from ops-center. Minimum 1."
+              "Timeout (ms) of one Prometheus query from ops-center. Minimum 1, maximum 2147483647."
             ],
             [
               "LOKI_QUERY_TIMEOUT_MS",
               "30000",
-              "Timeout (ms) of one Loki query from ops-center. Minimum 1."
+              "Timeout (ms) of one Loki query from ops-center. Minimum 1, maximum 2147483647."
             ],
             [
               "LOG_EXPORT_MAX_BYTES",
@@ -5126,7 +5126,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LOG_EXPORT_DEADLINE_MS",
               "60000",
-              "Wall-clock deadline (ms, at least 1000) of one log export"
+              "Wall-clock deadline (ms, at least 1000) of one log export. At most 2147483647; a larger value refuses startup."
             ],
             [
               "LOG_EXPORT_PAGE_SIZE",
@@ -5136,7 +5136,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "K8S_REQUEST_TIMEOUT_MS",
               "10000",
-              "Timeout (ms) of ops-center's in-cluster Kubernetes API calls (Postgres rung, PVC autoexpand). Minimum 1."
+              "Timeout (ms) of ops-center's in-cluster Kubernetes API calls (Postgres rung, PVC autoexpand). Minimum 1, maximum 2147483647."
             ],
             [
               "KUBERNETES_SERVICE_HOST",
@@ -5250,7 +5250,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PVC_AUTOEXPAND_DRIFT_INTERVAL_MS",
               "600000",
-              "How often pvc_autoexpand_template_drift is recomputed from the cluster (10 min). Runs on every ops-center replica, only when PVC_AUTOEXPAND_ENABLED=true. Minimum 60000."
+              "How often pvc_autoexpand_template_drift is recomputed from the cluster (10 min). Runs on every ops-center replica, only when PVC_AUTOEXPAND_ENABLED=true. Minimum 60000, maximum 2147483647."
             ],
             [
               "NODE_DISK_AUTOEXPAND_ENABLED",
@@ -5423,7 +5423,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AI_REQUEST_TIMEOUT_MS",
               "120000",
-              "Wall-clock bound on one AI call, SDK retries included. A stalled provider aborts with a timeout (answered 504) instead of holding the request — or a scheduled report run — open. Minimum 1000."
+              "Wall-clock bound on one AI call, SDK retries included. A stalled provider aborts with a timeout (answered 504) instead of holding the request — or a scheduled report run — open. Minimum 1000, maximum 2147483647."
             ],
             [
               "AI_MAX_OUTPUT_TOKENS",
@@ -5916,7 +5916,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "UPLOAD_TIMEOUT_MS",
               "900000",
-              "Plugin-upload request timeout (ms). Must be a positive whole number; anything else stops the command"
+              "Plugin-upload request timeout (ms). Must be a positive whole number; anything else stops the command. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PIPELINE_ID",
@@ -6108,17 +6108,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERTMANAGER_TIMEOUT_MS",
               "5000",
-              "Per-request timeout for Alertmanager queries. Minimum 1."
+              "Per-request timeout for Alertmanager queries. Minimum 1, maximum 2147483647."
             ],
             [
               "ALERT_DELIVERY_TIMEOUT_MS",
               "5000",
-              "Bounded timeout for one alert-destination delivery (and for a manual test send). Minimum 1."
+              "Bounded timeout for one alert-destination delivery (and for a manual test send). Minimum 1, maximum 2147483647."
             ],
             [
               "ALERT_EMAIL_DEDUPE_TTL_MS",
               "600000",
-              "At-least-once dedupe window for alert email. Alertmanager retries its webhook, so an identical (alert, recipient) inside this window is suppressed. Minimum 0."
+              "At-least-once dedupe window for alert email. Alertmanager retries its webhook, so an identical (alert, recipient) inside this window is suppressed. Minimum 0, maximum 2147483647."
             ],
             [
               "ALERT_DESTINATION_MAX_LABEL",
@@ -6138,7 +6138,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERT_WEBHOOK_LIMITER_WINDOW_MS",
               "60000",
-              "Rate-limit window for the Alertmanager relay endpoint. Minimum 1000."
+              "Rate-limit window for the Alertmanager relay endpoint. Minimum 1000, maximum 2147483647."
             ],
             [
               "OBSERVABILITY_LIMITER_MAX",
@@ -6148,7 +6148,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "OBSERVABILITY_LIMITER_WINDOW_MS",
               "60000",
-              "Rate-limit window for the observability query endpoints. Minimum 1000."
+              "Rate-limit window for the observability query endpoints. Minimum 1000, maximum 2147483647."
             ],
             [
               "CLIENT_VITALS_LIMITER_USER_MAX",
@@ -6168,12 +6168,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "CLIENT_VITALS_LIMITER_WINDOW_MS",
               "60000",
-              "Rate-limit window (ms, at least 1000) shared by the browser-telemetry buckets"
+              "Rate-limit window (ms, at least 1000) shared by the browser-telemetry buckets. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ALERT_EMAIL_STATUS_TTL_MS",
               "300000",
-              "How long (ms, at least 1000) the \"can this instance send email?\" answer is cached"
+              "How long (ms, at least 1000) the \"can this instance send email?\" answer is cached. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ALERT_DELIVERY_FAILURE_NOTIFY_THRESHOLD",
@@ -6183,12 +6183,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERT_DELIVERY_HEALTH_WINDOW_MS",
               "3600000",
-              "Window (ms, at least 60000) the delivery-health gauge covers"
+              "Window (ms, at least 60000) the delivery-health gauge covers. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ALERT_DELIVERY_HEALTH_INTERVAL_MS",
               "300000",
-              "How often (ms, at least 10000) that gauge is recomputed"
+              "How often (ms, at least 10000) that gauge is recomputed. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ALERT_DELIVERY_STATUS_TTL_MS",
@@ -6198,32 +6198,32 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ALERT_DELIVERY_STATUS_RETENTION_INTERVAL_MS",
               "21600000",
-              "Cadence (ms, at least 60000) of the delivery-status retention sweep"
+              "Cadence (ms, at least 60000) of the delivery-status retention sweep. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLATFORM_SCRAPER_INTERVAL_MS",
               "60000",
-              "Interval for platform's own metrics scrape loop (org/user counts from its Mongo store; stays on platform). At least 1; a smaller value refuses startup."
+              "Interval for platform's own metrics scrape loop (org/user counts from its Mongo store; stays on platform). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "READINESS_MONITOR_INTERVAL_MS",
               "15000",
-              "Interval at which a service re-probes its dependencies for the readiness endpoint. At least 1; a smaller value refuses startup."
+              "Interval at which a service re-probes its dependencies for the readiness endpoint. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "READINESS_RETRY_BASE_MS",
               "1000",
-              "First delay (ms) before a failed dependency is retried during readiness checks; doubles per attempt. Minimum 1."
+              "First delay (ms) before a failed dependency is retried during readiness checks; doubles per attempt. Minimum 1, maximum 2147483647."
             ],
             [
               "READINESS_RETRY_MAX_MS",
               "10000",
-              "Cap (ms) on that retry delay. Minimum 1."
+              "Cap (ms) on that retry delay. Minimum 1, maximum 2147483647."
             ],
             [
               "SHUTDOWN_TIMEOUT_MS",
               "15000",
-              "Grace period for in-flight requests during coordinated shutdown before the process exits. Honoured by every service. At least 1; a smaller value refuses startup."
+              "Grace period for in-flight requests during coordinated shutdown before the process exits. Honoured by every service. At least 1, at most 2147483647; a value outside that refuses startup."
             ]
           ]
         },
@@ -6242,12 +6242,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUTH_VERIFICATION_TOKEN_TTL_MS",
               "86400000",
-              "Lifetime of an email-verification link (24h). At least 1; a smaller value refuses startup."
+              "Lifetime of an email-verification link (24h). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "AUTH_PASSWORD_RESET_TOKEN_TTL_MS",
               "3600000",
-              "Lifetime of a forgot-password link (1h). Single-use and stored only as a SHA-256; shorter than the verification link because it sets a credential. A reset ends every session and revokes every access key. At least 1; a smaller value refuses startup."
+              "Lifetime of a forgot-password link (1h). Single-use and stored only as a SHA-256; shorter than the verification link because it sets a credential. A reset ends every session and revokes every access key. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "SESSION_REVOCATION_TTL_SECONDS",
@@ -6262,7 +6262,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUDIT_RETENTION_PRUNE_INTERVAL_MS",
               "3600000",
-              "How often the audit retention prune runs (min 60000)"
+              "How often the audit retention prune runs (min 60000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "LOG_RETENTION_HOURS",
@@ -6282,17 +6282,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MONGO_SERVER_SELECTION_MS",
               "5000",
-              "Mongo server-selection timeout. At least 1; a smaller value refuses startup."
+              "Mongo server-selection timeout. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "MONGO_CONNECT_RETRY_BASE_MS",
               "1000",
-              "First backoff delay (ms, at least 100) for platform's boot-time Mongo connect retry; doubles per attempt"
+              "First backoff delay (ms, at least 100) for platform's boot-time Mongo connect retry; doubles per attempt. At most 2147483647; a larger value refuses startup."
             ],
             [
               "MONGO_CONNECT_RETRY_MAX_MS",
               "10000",
-              "Backoff cap (ms, at least 100) for that retry"
+              "Backoff cap (ms, at least 100) for that retry. At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -6311,7 +6311,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "INVITATION_SWEEP_INTERVAL_MS",
               "3600000",
-              "Interval of the expired-invitation reaper (leader-locked). At least 1; a smaller value refuses startup."
+              "Interval of the expired-invitation reaper (leader-locked). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "INVITATION_REAP_BATCH_SIZE",
@@ -6331,7 +6331,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_PURGE_SWEEP_INTERVAL_MS",
               "3600000",
-              "Interval of the org-purge sweep (leader-locked). At least 1; a smaller value refuses startup."
+              "Interval of the org-purge sweep (leader-locked). At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "ORG_PURGE_AUDIT_ARCHIVE_BATCH_SIZE",
@@ -6361,7 +6361,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_PURGE_CLAIM_STALE_MS",
               "1800000 (30 min)",
-              "How long a purge sweep's claim on an org is honoured before another sweep may take it over. Must exceed the slowest live cascade; short enough that a pod dying mid-purge does not park the org. Minimum 60000"
+              "How long a purge sweep's claim on an org is honoured before another sweep may take it over. Must exceed the slowest live cascade; short enough that a pod dying mid-purge does not park the org. Minimum 60000. At most 2147483647; a larger value refuses startup."
             ],
             [
               "JOIN_REQUEST_PENDING_TTL_DAYS",
@@ -6376,17 +6376,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_MEMBER_SEARCH_MAX_TIME_MS",
               "5000",
-              "Mongo maxTimeMS (at least 500) on the member roster search"
+              "Mongo maxTimeMS (at least 500, at most 2147483647) on the member roster search"
             ],
             [
               "ORG_CASCADE_HTTP_TIMEOUT_MS",
               "5000",
-              "Per-call timeout for a cascade-outbox delivery to a downstream service. At least 1; a smaller value refuses startup."
+              "Per-call timeout for a cascade-outbox delivery to a downstream service. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "CASCADE_OUTBOX_INTERVAL_MS",
               "30000",
-              "Tick of the leader-locked cascade outbox dispatcher, which delivers every downstream leg of an org purge / user erasure (pipeline, plugin, compliance, message + blobs, reporting, quota, billing, registry) to the owning service's idempotent endpoint. Minimum 1000."
+              "Tick of the leader-locked cascade outbox dispatcher, which delivers every downstream leg of an org purge / user erasure (pipeline, plugin, compliance, message + blobs, reporting, quota, billing, registry) to the owning service's idempotent endpoint. Minimum 1000, maximum 2147483647."
             ],
             [
               "CASCADE_OUTBOX_BATCH_SIZE",
@@ -6401,17 +6401,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "CASCADE_OUTBOX_BACKOFF_BASE_MS",
               "30000",
-              "First retry delay; doubles per failed attempt. Minimum 1."
+              "First retry delay; doubles per failed attempt. Minimum 1, maximum 2147483647."
             ],
             [
               "CASCADE_OUTBOX_BACKOFF_MAX_MS",
               "21600000",
-              "Cap on the retry delay (6h). Minimum 1."
+              "Cap on the retry delay (6h). Minimum 1, maximum 2147483647."
             ],
             [
               "CASCADE_OUTBOX_LEASE_MS",
               "600000",
-              "How long a leg in delivery is leased before another pass may retry it; must exceed the slowest leg's timeout. Minimum 1000."
+              "How long a leg in delivery is leased before another pass may retry it; must exceed the slowest leg's timeout. Minimum 1000, maximum 2147483647."
             ],
             [
               "PIPELINE_SERVICE_HOST / PIPELINE_SERVICE_PORT",
@@ -6426,12 +6426,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_CASCADE_REGISTRY_HTTP_TIMEOUT_MS",
               "120000",
-              "Timeout for the org-delete cascade's registry leg, which purges the deleted org's private org-<id>/* images. Slower in kind than the other legs (it walks every repo's tags and deletes per manifest), so it gets its own budget rather than failing a correct purge on the shared one. Published public/* copies are never removed — other organizations install them. At least 1; a smaller value refuses startup."
+              "Timeout for the org-delete cascade's registry leg, which purges the deleted org's private org-<id>/* images. Slower in kind than the other legs (it walks every repo's tags and deletes per manifest), so it gets its own budget rather than failing a correct purge on the shared one. Published public/* copies are never removed — other organizations install them. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "DOMAIN_REVERIFY_INTERVAL_MS",
               "86400000",
-              "Interval of the domain-ownership re-verification sweep"
+              "Interval of the domain-ownership re-verification sweep. At most 2147483647; a larger value refuses startup."
             ],
             [
               "DOMAIN_REVERIFY_STALE_MS",
@@ -6446,7 +6446,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "DOMAIN_DNS_TIMEOUT_MS",
               "4000",
-              "Timeout (ms, at least 500) of the domain-ownership DNS TXT lookup"
+              "Timeout (ms, at least 500) of the domain-ownership DNS TXT lookup. At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -6470,12 +6470,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_PROVISION_RETRY_BASE_MS",
               "200",
-              "Base backoff between those attempts (linear: base, 2×base, …)"
+              "Base backoff between those attempts (linear: base, 2×base, …). At most 2147483647; a larger value refuses startup."
             ],
             [
               "BILLING_RECONCILE_INTERVAL_MS",
               "300000",
-              "Interval of platform's leader-locked billing-reconcile sweep, which retries every org whose signup subscription is still pending; it also runs once at start. 0 disables the sweep entirely (markers then stay, and BillingReconcileStuck fires)"
+              "Interval of platform's leader-locked billing-reconcile sweep, which retries every org whose signup subscription is still pending; it also runs once at start. 0 disables the sweep entirely (markers then stay, and BillingReconcileStuck fires). At most 2147483647; a larger value refuses startup."
             ],
             [
               "BILLING_RECONCILE_BATCH_SIZE",
@@ -6485,17 +6485,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_RECONCILE_JITTER_MS",
               "250",
-              "Random per-org delay inside a sweep, so a recovering billing service isn't hit all at once"
+              "Random per-org delay inside a sweep, so a recovering billing service isn't hit all at once. At most 2147483647; a larger value refuses startup."
             ],
             [
               "BILLING_PLAN_NOT_FOUND_RETRY_MS",
               "86400000 (24 h)",
-              "How long a 404 \"plan not found\" keeps being retried, from the org's first attempt, before it counts as a refusal (at least 60000). Covers a plan catalog still seeding on a fresh install, or a plan being renamed"
+              "How long a 404 \"plan not found\" keeps being retried, from the org's first attempt, before it counts as a refusal (at least 60000, at most 2147483647). Covers a plan catalog still seeding on a fresh install, or a plan being renamed"
             ],
             [
               "BILLING_ENTITLEMENT_DRIFT_INTERVAL_MS",
               "86400000 (1 day)",
-              "Interval of the billing service's own entitlement-drift sweep. Minimum 0."
+              "Interval of the billing service's own entitlement-drift sweep. Minimum 0, maximum 2147483647."
             ],
             [
               "BILLING_ENTITLEMENT_DRIFT_MAX_PER_TICK",
@@ -6505,7 +6505,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BILLING_ENTITLEMENT_DRIFT_RETRY_BASE_MS",
               "900000",
-              "Base backoff (ms, at least 1000) before a failed drift check is retried; doubles per failure"
+              "Base backoff (ms, at least 1000) before a failed drift check is retried; doubles per failure. At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -6529,12 +6529,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_REGEX_TIMEOUT_MS",
               "50",
-              "Hard wall-clock deadline for one rule-authored regex match. A match that exceeds it is aborted and treated as a violation (fail-closed). Minimum 1."
+              "Hard wall-clock deadline for one rule-authored regex match. A match that exceeds it is aborted and treated as a violation (fail-closed). Minimum 1, maximum 2147483647."
             ],
             [
               "COMPLIANCE_NOTIFY_TIMEOUT_MS",
               "5000",
-              "Per-channel timeout for a compliance notification delivery. Minimum 1."
+              "Per-channel timeout for a compliance notification delivery. Minimum 1, maximum 2147483647."
             ],
             [
               "COMPLIANCE_AUDIT_RETENTION_DAYS",
@@ -6544,17 +6544,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS",
               "86400000",
-              "Cadence (ms, at least 60000) of that retention prune"
+              "Cadence (ms, at least 60000) of that retention prune. At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS",
               "60000",
-              "Delay (ms) before the first prune after boot. Minimum 0."
+              "Delay (ms) before the first prune after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL (ms) for the prune cycle (min 1000)"
+              "Leader-lock TTL (ms) for the prune cycle (min 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE",
@@ -6569,17 +6569,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS",
               "86400000",
-              "Cadence (ms, at least 60000) of the exemption expiry sweep"
+              "Cadence (ms, at least 60000) of the exemption expiry sweep. At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS",
               "90000",
-              "Delay (ms) before the first expiry sweep after boot. Minimum 0."
+              "Delay (ms) before the first expiry sweep after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL (ms) for the expiry sweep (min 1000)"
+              "Leader-lock TTL (ms) for the expiry sweep (min 1000). At most 2147483647; a larger value refuses startup."
             ],
             [
               "COMPLIANCE_MAX_ATTRIBUTE_DEPTH",
@@ -6624,17 +6624,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_SERVICE_TIMEOUT_MS",
               "5000",
-              "Platform's timeout when calling the compliance service"
+              "Platform's timeout when calling the compliance service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "MESSAGE_SERVICE_TIMEOUT_MS",
               "5000",
-              "Platform's timeout when calling the message service"
+              "Platform's timeout when calling the message service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "REPORTING_SERVICE_TIMEOUT_MS",
               "5000",
-              "Platform's timeout when telling reporting that a member left (so the stakeholder reports they owned stop)"
+              "Platform's timeout when telling reporting that a member left (so the stakeholder reports they owned stop). At most 2147483647; a larger value refuses startup."
             ]
           ]
         },
@@ -6708,12 +6708,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_AT_RISK_CACHE_TTL_MS",
               "60000",
-              "TTL of the \"orgs near their limit\" summary cache. Minimum 0."
+              "TTL of the \"orgs near their limit\" summary cache. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_POOL_FALLBACK_TTL_MS",
               "60000",
-              "TTL of the cached pooled-root fallback used when the hierarchy lookup fails. Minimum 0."
+              "TTL of the cached pooled-root fallback used when the hierarchy lookup fails. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_USAGE_EVENT_RETENTION_DAYS",
@@ -6728,7 +6728,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_STORAGE_USAGE_CACHE_TTL_MS",
               "60000",
-              "How long the quota service keeps a registry storage-usage reading (and a failed one) for the dashboard's storageBytes.used. Minimum 0."
+              "How long the quota service keeps a registry storage-usage reading (and a failed one) for the dashboard's storageBytes.used. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_CACHE_MAX_ENTRIES",
@@ -6738,17 +6738,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_AI_CONTROLS_CACHE_TTL_MS",
               "30000",
-              "How long (ms) an org's AI controls are cached. Minimum 0."
+              "How long (ms) an org's AI controls are cached. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_NOTICE_SETTINGS_CACHE_TTL_MS",
               "60000",
-              "How long (ms) an org's quota-notice settings are cached. Minimum 0."
+              "How long (ms) an org's quota-notice settings are cached. Minimum 0, maximum 2147483647."
             ],
             [
               "QUOTA_STORAGE_USAGE_TIMEOUT_MS",
               "3000",
-              "Timeout (ms) of the registry storage-usage read. Minimum 1."
+              "Timeout (ms) of the registry storage-usage read. Minimum 1, maximum 2147483647."
             ]
           ]
         },
@@ -6839,12 +6839,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REPORTING_RETENTION_STARTUP_DELAY_MS",
               "120000",
-              "Delay before the first retention sweep after boot. Minimum 0."
+              "Delay before the first retention sweep after boot. Minimum 0, maximum 2147483647."
             ],
             [
               "REPORTING_RETENTION_LOCK_TTL_MS",
               "120000",
-              "Leader-lock TTL held while a retention sweep runs. Minimum 1000."
+              "Leader-lock TTL held while a retention sweep runs. Minimum 1000, maximum 2147483647."
             ],
             [
               "REPORTING_RETENTION_BATCH_SIZE",
@@ -6883,12 +6883,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "S2S_BREAKER_COOLDOWN_MS",
               "10000",
-              "How long the breaker stays open before a trial request. Minimum 1."
+              "How long the breaker stays open before a trial request. Minimum 1, maximum 2147483647."
             ],
             [
               "ASK_HTTP_TIMEOUT_MS",
               "30000",
-              "Timeout for the ask agent's ordinary internal HTTP calls (reads, compliance dry-runs). A DELEGATED generation (/pipelines/generate, /plugins/generate, …) waits AI_REQUEST_TIMEOUT_MS + 30s instead (never less than this value), because the peer has already reserved an aiCalls slot for it. Every call is also cancelled when the client disconnects. Minimum 1."
+              "Timeout for the ask agent's ordinary internal HTTP calls (reads, compliance dry-runs). A DELEGATED generation (/pipelines/generate, /plugins/generate, …) waits AI_REQUEST_TIMEOUT_MS + 30s instead (never less than this value), because the peer has already reserved an aiCalls slot for it. Every call is also cancelled when the client disconnects. Minimum 1, maximum 2147483647."
             ],
             [
               "ASK_MAX_OUTPUT_TOKENS",
@@ -6908,7 +6908,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_MODEL_PROBE_TIMEOUT_MS",
               "2500",
-              "Timeout (min 200) for the live check GET /ask-agent/availability?probe=true makes against the self-hosted model (GET {OPENAI_COMPATIBLE_BASE_URL}/models). The AI create forms (Git URL, From prompt, plugin builder) wait on it to choose the Local model's route, so keep it short; a timeout counts as \"not responding\"."
+              "Timeout (min 200) for the live check GET /ask-agent/availability?probe=true makes against the self-hosted model (GET {OPENAI_COMPATIBLE_BASE_URL}/models). The AI create forms (Git URL, From prompt, plugin builder) wait on it to choose the Local model's route, so keep it short; a timeout counts as \"not responding\". At most 2147483647; a larger value refuses startup."
             ],
             [
               "ASK_AVAILABILITY_RATE_LIMIT_PER_MIN",
@@ -6918,12 +6918,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ASK_MODEL_PROBE_CACHE_MS",
               "15000",
-              "How long one live-check answer (reachable or not) is reused before the model server is asked again (min 0). Concurrent callers also share one in-flight check, so opening forms cannot flood the model server."
+              "How long one live-check answer (reachable or not) is reused before the model server is asked again (min 0). Concurrent callers also share one in-flight check, so opening forms cannot flood the model server. At most 2147483647; a larger value refuses startup."
             ],
             [
               "ASK_DRAFT_OUTCOME_TIMEOUT_MS",
               "3000",
-              "Timeout (ms, at least 100) of the ask agent's draft-outcome write to the quota service"
+              "Timeout (ms, at least 100) of the ask agent's draft-outcome write to the quota service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "MAX_PAGE_OFFSET",

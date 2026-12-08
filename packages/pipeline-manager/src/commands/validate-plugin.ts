@@ -15,6 +15,7 @@ import { printError, printSection, printSuccess, printWarning } from '../utils/o
 import {
   SOURCE_LABELS, detectPackageCatalog, formatCatalogValue, packageProblems, readPluginPackage, type PluginPackage,
 } from '../utils/plugin-package.js';
+import { collectPluginFiles } from '../utils/plugin-zip.js';
 
 const { dim, green, red, yellow } = pico;
 
@@ -66,6 +67,14 @@ export function formatHeuristic(f: HeuristicFinding): string {
 export async function validatePluginDir(dir: string, opts: { lint: boolean }): Promise<ValidationReport> {
   const pkg = readPluginPackage(dir);
   const problems = await packageProblems(pkg);
+  // The packaging rules the upload enforces (no symlinks, no credential files):
+  // without them validate said "valid" for a directory publish then refused.
+  // `image.tar` is skipped — it can be huge, and it is neither.
+  try {
+    collectPluginFiles(pkg.dir, { includeImageTar: false });
+  } catch (err) {
+    problems.push((err as Error).message);
+  }
   const lint: PluginLintFinding[] = [];
   if (opts.lint) {
     const specText = fs.readFileSync(path.join(pkg.dir, pkg.specFile), 'utf-8');

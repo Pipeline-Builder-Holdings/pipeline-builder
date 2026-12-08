@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, envInt, envStr } from '@pipeline-builder/api-core';
+import { createLogger, envInt, MAX_TIMER_MS, envStr } from '@pipeline-builder/api-core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool, type PoolConfig } from 'pg';
 import { pipelineDataConfig } from '../config.js';
@@ -34,6 +34,19 @@ function getDatabaseConfig() {
 }
 
 /**
+ * The connection's retry and shutdown knobs (`DB_MAX_RETRIES`, `DB_RETRY_DELAY_MS`,
+ * `DB_CLOSE_TIMEOUT_MS`). Read per connection / per close, so — like
+ * {@link poolSettings} — its own function the boot reads before either happens.
+ */
+export function connectionRetrySettings(): { maxRetries: number; retryDelayMs: number; closeTimeoutMs: number } {
+  return {
+    maxRetries: envInt('DB_MAX_RETRIES', 3, { min: 0 }),
+    retryDelayMs: envInt('DB_RETRY_DELAY_MS', 1000, { min: 0, max: MAX_TIMER_MS }),
+    closeTimeoutMs: envInt('DB_CLOSE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
+  };
+}
+
+/**
  * The primary pool's sizing (`DRIZZLE_*`). Its own function so the boot can read
  * it (`readEveryPipelineDataSetting`) before the pool exists: the pool is built
  * after the port opens, past the start-up env check.
@@ -46,8 +59,8 @@ export function poolSettings(): { maxPoolSize: number; idleTimeoutMillis: number
   const defaultIdleTimeout = isLambda ? 10000 : 30000;
   return {
     maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', defaultPoolSize, { min: 1 }),
-    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', defaultIdleTimeout, { min: 1 }),
-    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
+    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', defaultIdleTimeout, { min: 1, max: MAX_TIMER_MS }),
+    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   };
 }
 
@@ -127,8 +140,8 @@ export class Connection {
     this.options = {
       enableLogging: options.enableLogging ?? true,
       enableAutoRetry: options.enableAutoRetry ?? true,
-      maxRetries: options.maxRetries ?? envInt('DB_MAX_RETRIES', 3, { min: 0 }),
-      retryDelay: options.retryDelay ?? envInt('DB_RETRY_DELAY_MS', 1000, { min: 0 }),
+      maxRetries: options.maxRetries ?? connectionRetrySettings().maxRetries,
+      retryDelay: options.retryDelay ?? connectionRetrySettings().retryDelayMs,
       // Env-driven TLS: on-by-default in production, env-enableable elsewhere.
       // getInstance() is normally called with no options, so this is the only
       // place production RDS connections pick up SSL.
@@ -245,7 +258,7 @@ export class Connection {
    * @param timeout - Maximum time to wait for connections to close (ms)
    * @returns Promise that resolves when pool is closed
    */
-  public async close(timeout: number = envInt('DB_CLOSE_TIMEOUT_MS', 5000, { min: 1 })): Promise<void> {
+  public async close(timeout: number = connectionRetrySettings().closeTimeoutMs): Promise<void> {
     if (this.isShuttingDown) {
       logger.warn('Connection is already shutting down');
       return;

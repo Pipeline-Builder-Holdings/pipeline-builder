@@ -17,8 +17,9 @@
  *  - `parse`                — malformed `{{ … }}` anywhere in the body, at its line/col.
  *  - `reserved-scope`       — `{{ secrets.* }}`, which the engine reserves.
  *  - `unknown-scope`        — a self-referencing field pointing at a root that is
- *                             neither `metadata` nor `vars`; the pipeline create
- *                             path rejects exactly these.
+ *                             neither `metadata` nor `vars`, or a `synth.source`
+ *                             identity field pointing at a root other than
+ *                             `vars`; the template create path rejects exactly these.
  *  - `cycle`                — self-references that cannot be ordered.
  *  - `undeclared-variable`  — `{{ vars.X }}` with no matching `inputs[].name` and
  *                             no default in `props.vars`, so instantiation can
@@ -101,25 +102,31 @@ const SELF_SCOPE_ROOTS = ['metadata', 'vars'];
 /** The metadata layers synth merges, in the order it merges them. */
 const METADATA_PREFIXES = ['global.', 'defaults.metadata.', 'synth.metadata.'];
 
-/** The first path segment of `rest` — `A.B` and `A[0]` both yield `A`. */
-function firstSegment(rest: string): string {
-  const match = /^[^.[]+/.exec(rest);
-  return match ? match[0] : rest;
-}
-
 /**
  * The scope key a templatable field WRITES, or null when the field is not
  * self-referencing. `global.env`, `defaults.metadata.env` and
  * `synth.metadata.env` all write `metadata.env` — that is how synth layers
- * them — so a cycle through any layer is found.
+ * them — so a cycle through any layer is found. The key is the FULL path
+ * (`vars.a.b`, not `vars.a`), exactly as the create path keys it
+ * (`pipelineFieldScopePath`): a reference `{{ vars.a.b }}` depends on that
+ * field, and truncating the key hid cycles between nested values.
  */
 function selfScopeKey(field: string): string | null {
   if (field === 'project') return 'project';
   for (const prefix of METADATA_PREFIXES) {
-    if (field.startsWith(prefix)) return `metadata.${firstSegment(field.slice(prefix.length))}`;
+    if (field.startsWith(prefix)) return `metadata.${field.slice(prefix.length)}`;
   }
-  if (field.startsWith('vars.')) return `vars.${firstSegment(field.slice('vars.'.length))}`;
+  if (field.startsWith('vars.')) return field;
   return null;
+}
+
+/**
+ * A `synth.source` repository-identity field (everything but the token). Template
+ * create allows only `{{ vars.* }}` there — instantiate bakes it — so the draft
+ * check enforces the same root (pipeline-props' `isSourceIdentityField`).
+ */
+function isSourceIdentityField(field: string): boolean {
+  return field.startsWith('synth.source.') && field !== 'synth.source.options.token';
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -164,6 +171,7 @@ export function validateTemplateDraft(draft: TemplateDraftLike): TemplateDraftVa
       return;
     }
     const selfReferencing = selfScopeKey(field) !== null;
+    const sourceIdentity = isSourceIdentityField(field);
     for (const token of tokens) {
       if (token.kind !== 'expr') continue;
       const root = token.path[0]!;
@@ -186,6 +194,16 @@ export function validateTemplateDraft(draft: TemplateDraftLike): TemplateDraftVa
           kind: 'unknown-scope',
           severity: 'error',
           message: `Template references unknown scope root '${root}' (a pipeline field may reference ${SELF_SCOPE_ROOTS.join(' or ')} only)`,
+          field,
+          path,
+          line: token.pos.line,
+          col: token.pos.col,
+        });
+      } else if (sourceIdentity && root !== 'vars') {
+        problems.push({
+          kind: 'unknown-scope',
+          severity: 'error',
+          message: `Template references scope root '${root}' in a source field (synth.source may reference vars only — instantiate fills it in)`,
           field,
           path,
           line: token.pos.line,

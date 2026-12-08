@@ -122,7 +122,9 @@ function applyCoercion(
 ): number | boolean | null | string | unknown[] | Record<string, unknown> {
   switch (kind) {
     case 'number': {
-      const n = Number(raw);
+      // `Number('')` / `Number('  ')` is 0: a blank value is not a number, it
+      // is a missing one (same rule as instantiate's input coercion).
+      const n = raw.trim() === '' ? NaN : Number(raw);
       if (!Number.isFinite(n)) {
         throw makeEvalError({
           code: ErrorCode.TEMPLATE_TYPE_MISMATCH,

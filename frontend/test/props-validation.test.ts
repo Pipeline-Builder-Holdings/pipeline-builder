@@ -229,5 +229,20 @@ describe('validateFormState', () => {
     it('accepts a scoped subject', () => {
       expect(oidc('token.actions.githubusercontent.com:sub=repo:acme/app:ref:refs/heads/main')['role.oidcConditions']).toBeUndefined();
     });
+
+    it.each([
+      'repo:*',
+      'repo:*:*',
+      'repo:*:ref:refs/heads/main',
+      'repo:acme*',
+      '?*',
+    ])('REGRESSION: refuses %s, which the server refuses (it matches every repository)', (pattern) => {
+      expect(oidc(`token.actions.githubusercontent.com:sub=${pattern}`)['role.oidcConditions'])
+        .toMatch(/does not name the owner\/repo.*matches every repository/);
+    });
+
+    it('accepts an owner-scoped wildcard subject', () => {
+      expect(oidc('token.actions.githubusercontent.com:sub=repo:acme/*')['role.oidcConditions']).toBeUndefined();
+    });
   });
 });

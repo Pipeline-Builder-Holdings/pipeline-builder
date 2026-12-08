@@ -49,6 +49,27 @@ describe('resolvePluginTemplates', () => {
     expect(resolved.env).toEqual({ REGION: 'us-east-1' });
   });
 
+  it('writes a coerced (| number / | bool / | json) value back as a STRING — every plugin template field is one', () => {
+    // A whole-field coercion used to leave a number / boolean / object in a
+    // string field: an object env value reached CodeBuild as "[object Object]",
+    // an object command broke the buildspec.
+    const plugin = mkPlugin({
+      commands: ['{{ pipeline.vars.cfg | json }}', 'run {{ pipeline.vars.n | number }}'],
+      installCommands: ['{{ pipeline.vars.on | bool }}'],
+      env: { CFG: '{{ pipeline.vars.cfg | json }}', N: '{{ pipeline.vars.n | number }}', COPY: '{{ env.N }}' },
+      buildArgs: { LIST: '{{ pipeline.vars.list | json }}' },
+      description: '{{ pipeline.vars.n | number }}',
+    });
+    const resolved = resolvePluginTemplates(plugin, {
+      pipeline: { vars: { cfg: '{"a": 1}', n: '3.50', on: 'yes', list: '[1, 2]' } },
+    });
+    expect(resolved.commands).toEqual(['{"a":1}', 'run 3.50']);
+    expect(resolved.installCommands).toEqual(['true']);
+    expect(resolved.env).toEqual({ CFG: '{"a":1}', N: '3.5', COPY: '3.5' });
+    expect(resolved.buildArgs).toEqual({ LIST: '[1,2]' });
+    expect(resolved.description).toBe('3.5');
+  });
+
   it('leaves plugin spec fields with no templates untouched', () => {
     const plugin = mkPlugin({
       commands: ['plain cmd'],

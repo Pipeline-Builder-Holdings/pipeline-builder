@@ -4,7 +4,7 @@
 import { readConfigTree } from '@pipeline-builder/api-core';
 
 import { pipelineDataConfig } from './config.js';
-import { poolSettings } from './database/postgres-connection.js';
+import { connectionRetrySettings, poolSettings } from './database/postgres-connection.js';
 import { readPoolSettings } from './database/read-connection.js';
 
 /**
@@ -25,5 +25,6 @@ export function readEveryPipelineDataSetting(): void {
     if (key !== 'password') void database[key];
   }
   poolSettings();
+  connectionRetrySettings();
   readPoolSettings();
 }

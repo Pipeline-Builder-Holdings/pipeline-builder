@@ -107,7 +107,10 @@ ENV_FILE=""
 # (e.g. AI provider keys) need filling in.
 if [ -z "$ENV_FILE" ]; then
   if [ -f "$DEPLOY_DIR/.env.example" ]; then
+    # Pin 0644 so the mode is fixed whatever the umask (the later sed -i / cat >
+    # rewrites keep this mode).
     cp "$DEPLOY_DIR/.env.example" "$DEPLOY_DIR/.env"
+    chmod 644 "$DEPLOY_DIR/.env"
     ENV_FILE="$DEPLOY_DIR/.env"
     # Replace the CHANGE_ME secret placeholders with fresh random values right
     # away, so local never boots with literal CHANGE_ME credentials. Asserts

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envNameFragment, envStr, getTierLimits, readConfigTree, isBillingEnabled, STANDARD_TIERS, VALID_QUOTA_TYPES, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, MAX_TIMER_MS, envNameFragment, envStr, getTierLimits, readConfigTree, isBillingEnabled, STANDARD_TIERS, VALID_QUOTA_TYPES, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
 import type { QuotaType } from '@pipeline-builder/api-core';
 import { tunables, type QuotaTunables } from './config/tunables.js';
 
@@ -102,13 +102,13 @@ export const config: AppConfig = {
     ) as QuotaDefaults,
     // The shared usage-counter period (api-core owns the one definition).
     resetDays: QUOTA_RESET_DAYS,
-    atRiskCacheTtlMs: envInt('QUOTA_AT_RISK_CACHE_TTL_MS', 60000, { min: 0 }),
+    atRiskCacheTtlMs: envInt('QUOTA_AT_RISK_CACHE_TTL_MS', 60000, { min: 0, max: MAX_TIMER_MS }),
     // Grace window for the pooled root cap. A team's OWN limits are seeded -1
     // on every dimension (only the root's pooled cap binds), so a failed pool
     // resolution has nothing to fall back to and must DENY. Keeping the last
     // successfully resolved cap for a minute turns a Mongo blip into slightly
     // stale enforcement instead of a hard outage for every team.
-    poolFallbackTtlMs: envInt('QUOTA_POOL_FALLBACK_TTL_MS', 60000, { min: 0 }),
+    poolFallbackTtlMs: envInt('QUOTA_POOL_FALLBACK_TTL_MS', 60000, { min: 0, max: MAX_TIMER_MS }),
     // The usage ledger answers "what used this quota" — hourly buckets of every
     // outcome (`quota_usage_buckets`) plus a raw row per denial / overshoot /
     // refund (`quota_usage_events`). Read at index-build time (TTL indexes), so
@@ -119,15 +119,15 @@ export const config: AppConfig = {
     thresholdNoticesEnabled: envBool('QUOTA_THRESHOLD_NOTICES_ENABLED', true),
     // Registry storage is measured by walking the org's namespace; the dashboard
     // read polls every minute, so one reading serves the whole window.
-    storageUsageCacheTtlMs: envInt('QUOTA_STORAGE_USAGE_CACHE_TTL_MS', 60000, { min: 0 }),
+    storageUsageCacheTtlMs: envInt('QUOTA_STORAGE_USAGE_CACHE_TTL_MS', 60000, { min: 0, max: MAX_TIMER_MS }),
   },
   storageSweep: {
     get enabled() { return envBool('QUOTA_STORAGE_SWEEP_ENABLED', true); },
     // Hours, not minutes. Each org costs one registry read (cached per org for
     // QUOTA_STORAGE_USAGE_CACHE_TTL_MS), and storage moves slowly.
     get intervalMs() { return envInt('QUOTA_STORAGE_SWEEP_INTERVAL_HOURS', 6, { min: 1 }) * 60 * 60 * 1000; },
-    get startupDelayMs() { return envInt('QUOTA_STORAGE_SWEEP_STARTUP_DELAY_MS', 120_000, { min: 0 }); },
-    get lockTtlMs() { return envInt('QUOTA_STORAGE_SWEEP_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000 }); },
+    get startupDelayMs() { return envInt('QUOTA_STORAGE_SWEEP_STARTUP_DELAY_MS', 120_000, { min: 0, max: MAX_TIMER_MS }); },
+    get lockTtlMs() { return envInt('QUOTA_STORAGE_SWEEP_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }); },
     get maxOrgs() { return envInt('QUOTA_STORAGE_SWEEP_MAX_ORGS', 200, { min: 1 }); },
     get reminderMs() { return envInt('QUOTA_STORAGE_NOTICE_REMINDER_DAYS', 7, { min: 1 }) * 86_400_000; },
   },

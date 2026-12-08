@@ -91,7 +91,8 @@ describe('loadEventsConfig', () => {
       expect(() => loadEventsConfig({ [name]: bad })).toThrow(`Invalid environment variable ${name}="${bad}" is not an integer`);
     }
     for (const bad of ['-1', '0']) {
-      expect(() => loadEventsConfig({ [name]: bad })).toThrow(`Invalid environment variable ${name}="${bad}" is outside the allowed range 1..∞`);
+      const max = name.endsWith('_MS') ? '2147483647' : '∞';
+      expect(() => loadEventsConfig({ [name]: bad })).toThrow(`Invalid environment variable ${name}="${bad}" is outside the allowed range 1..${max}`);
     }
   });
 
@@ -119,5 +120,10 @@ describe('loadEventsConfig', () => {
       expect(() => loadEventsConfig({ LAST_EVENT_PARAMETER: bad })).toThrow(/^LAST_EVENT_PARAMETER must be an SSM parameter path/);
     }
     expect(() => loadEventsConfig({ EVENT_LAST_STAMP_INTERVAL_MS: '0' })).toThrow(/EVENT_LAST_STAMP_INTERVAL_MS/);
+  });
+  it('refuses a millisecond value past 2^31-1 (Node would fire that timer after 1 ms)', () => {
+    for (const name of NAMES.filter((n) => n.endsWith('_MS'))) {
+      expect(() => loadEventsConfig({ [name]: '2147483648' })).toThrow(new RegExp(name));
+    }
   });
 });

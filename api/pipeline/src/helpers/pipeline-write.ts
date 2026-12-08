@@ -135,12 +135,26 @@ export function pluginWarningsField(warnings: readonly PluginWarning[] | undefin
   return warnings && warnings.length > 0 ? { pluginWarnings: [...warnings] } : {};
 }
 
+/** A stored visibility column value the resolver's type accepts. */
+function isVisibility(value: unknown): value is ReturnType<typeof resolveVisibility> {
+  return value === 'private' || value === 'org' || value === 'public';
+}
+
 /** Normalized identity of a pipeline about to be created. */
 export interface PreparedPipelineCreate {
   project: string;
   organization: string;
   pipelineName: string;
+  /**
+   * The visibility the pipeline will have: the body's (resolved), else the
+   * stored one on an `?upsert=true` over a live pipeline, else `org`.
+   */
   visibility: ReturnType<typeof resolveVisibility>;
+  /**
+   * Whether the body named a visibility. When it did not, an upsert's update
+   * branch leaves the stored column alone (as it does for `isActive`).
+   */
+  visibilityGiven: boolean;
   /** The props as stored: the body's raw project, the org identity and any pipelineName copied in. */
   props: PipelineCreateBody['props'];
 }
@@ -243,7 +257,10 @@ async function identityLock(pipelineId: string, orgId: string): Promise<Identity
  *
  * Unspecified visibility defaults to `org`, NOT `private`: a pipeline is a team
  * asset that deploys shared infrastructure, so creating one must not hide it
- * from the team. A personal draft stays available, but opt-in.
+ * from the team. A personal draft stays available, but opt-in. An
+ * `?upsert=true` over a live pipeline without a visibility KEEPS the stored
+ * one — the default applies to a new pipeline only, and re-running a
+ * definition must not widen (or narrow) who can see it.
  */
 export async function preparePipelineCreate(
   req: Request,
@@ -251,7 +268,8 @@ export async function preparePipelineCreate(
   orgId: string,
   opts: { upsert?: boolean } = {},
 ): Promise<PreparedPipelineCreate | { rejection: PipelineWriteRejection }> {
-  const visibility = resolveVisibility(req, body.visibility, 'pipelines:publish', 'org');
+  const visibilityGiven = body.visibility !== undefined;
+  let visibility = resolveVisibility(req, body.visibility, 'pipelines:publish', 'org');
   const organization = await pipelineOrganizationOf(orgId);
   const mismatch = organizationMismatch([body.organization, body.props.organization], organization, 'create');
   if (mismatch) return { rejection: mismatch };
@@ -297,6 +315,12 @@ export async function preparePipelineCreate(
         },
       };
     }
+    // What the upsert will leave stored, so compliance, the dry run and the
+    // response all see it (the write itself omits the column — see
+    // createAsDefaultReportInserted's `keepVisibility`).
+    if (opts.upsert && !existing.deletedAt && !visibilityGiven && isVisibility(existing.visibility)) {
+      visibility = existing.visibility;
+    }
     const lock = opts.upsert && !existing.deletedAt ? await identityLock(existing.id, orgId) : null;
     if (lock) {
       const current = namesOf(existing);
@@ -306,7 +330,7 @@ export async function preparePipelineCreate(
     }
   }
 
-  return { project, organization: slotOrganization, pipelineName: names.pipelineName, visibility, props };
+  return { project, organization: slotOrganization, pipelineName: names.pipelineName, visibility, visibilityGiven, props };
 }
 
 /**
@@ -525,7 +549,8 @@ export async function createOnePipeline(
     { isSystemAdmin: isSystemAdmin(req), canPublish: userHasPermission(req, 'pipelines:publish') },
     // Overwriting a live same-slot pipeline is opt-in (`?upsert=true`); without it
     // the service throws a 409 naming the normalized slot and the id to PUT.
-    { upsert: ctx.upsert === true },
+    // Without a visibility in the body, an overwrite keeps the stored rung.
+    { upsert: ctx.upsert === true, keepVisibility: !prepared.visibilityGiven },
   );
 
   // What the saved config resolves to (the report's declared side, and the

@@ -100,3 +100,25 @@ describe('self-update needs no sign-in', () => {
     }
   });
 });
+
+/**
+ * Regression: the startup chrome (figlet banner, "Environment Warnings") went to
+ * STDOUT for every command not run with --quiet, so `version --json | jq`,
+ * `status --json` and `pipeline list -f json` all began with ASCII art. Machine
+ * output is now quiet at the entry point.
+ */
+describe('machine output silences the startup chrome', () => {
+  it('isQuietInvocation: --json and a machine --format are quiet; a table or a file name is not', async () => {
+    const { isQuietInvocation } = await import('../src/cli.js');
+    for (const a of [
+      ['version', '--json'], ['status', '--json'], ['auth', 'login', '--quiet'], ['auth', 'login', '--token'],
+      ['pipeline', 'list', '-f', 'json'], ['pipeline', 'list', '--format', 'yaml'], ['plugin', 'list', '--format=csv'],
+      ['pipeline', 'get', '--id', 'x', '-f', 'json'], ['pipeline', 'deploy-job'],
+    ]) {
+      expect(isQuietInvocation(a)).toBe(true);
+    }
+    for (const a of [['pipeline', 'list'], ['pipeline', 'list', '-f', 'table'], ['pipeline', 'create', '-f', 'props.json']]) {
+      expect(isQuietInvocation(a)).toBe(false);
+    }
+  });
+});

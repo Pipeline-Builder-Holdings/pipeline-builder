@@ -446,13 +446,23 @@ describe('POST /pipelines (create)', () => {
     await handler(mockReq({ query: { upsert: 'true' } }), mockRes());
     expect(mockCreateAsDefault).toHaveBeenLastCalledWith(
       expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
-      { upsert: true },
+      { upsert: true, keepVisibility: true },
     );
 
     await handler(mockReq(), mockRes());
     expect(mockCreateAsDefault).toHaveBeenLastCalledWith(
       expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
-      { upsert: false },
+      { upsert: false, keepVisibility: true },
+    );
+  });
+
+  // An upsert without a visibility keeps the stored rung (the write omits the
+  // column on the update branch); one that names a visibility writes it.
+  it('asks the service to keep the stored visibility only when the body names none', async () => {
+    await handler(mockReq({ query: { upsert: 'true' }, body: { ...mockReq().body, visibility: 'org' } }), mockRes());
+    expect(mockCreateAsDefault).toHaveBeenLastCalledWith(
+      expect.anything(), expect.anything(), expect.anything(), expect.anything(), expect.anything(),
+      { upsert: true, keepVisibility: false },
     );
   });
 
@@ -503,7 +513,7 @@ describe('POST /pipelines (create)', () => {
     expect(mockCreateAsDefault).toHaveBeenCalledWith(
       expect.anything(), 'user-1', 'my_project', 'my-org',
       { isSystemAdmin: false, canPublish: false },
-      { upsert: false },
+      { upsert: false, keepVisibility: true },
     );
   });
 
@@ -562,7 +572,7 @@ describe('POST /pipelines (create)', () => {
     expect.any(String),
     expect.any(String),
     expect.any(Object),
-    { upsert: false },
+    { upsert: false, keepVisibility: true },
     );
   });
 
@@ -590,7 +600,7 @@ describe('POST /pipelines (create)', () => {
       expect.any(String),
       expect.any(String),
       expect.any(Object),
-      { upsert: false },
+      { upsert: false, keepVisibility: true },
     );
   });
 

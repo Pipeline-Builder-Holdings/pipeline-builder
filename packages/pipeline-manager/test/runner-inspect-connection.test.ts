@@ -79,10 +79,11 @@ function deps(opts: {
 describe('startInspection', () => {
   it('checks the connection, then starts the inspect build with the clone overrides', async () => {
     const d = deps();
-    expect(await startInspection(startClaim(), ACCOUNT, CONFIG, d)).toEqual({ buildId: BUILD });
+    expect(await startInspection(startClaim(), 'req-1', ACCOUNT, CONFIG, d)).toEqual({ buildId: BUILD });
     const start = d.log.find((c) => c.name === 'StartBuildCommand')!;
     expect(start.input).toEqual({
       projectName: PROJECT,
+      idempotencyToken: 'req-1',
       sourceTypeOverride: 'GITHUB',
       sourceLocationOverride: 'https://github.com/acme/api.git',
       sourceVersion: 'main',
@@ -97,7 +98,7 @@ describe('startInspection', () => {
 
   it('clones the default branch when none is named', async () => {
     const d = deps();
-    await startInspection(startClaim({ branch: '', subdirectory: '' }), ACCOUNT, CONFIG, d);
+    await startInspection(startClaim({ branch: '', subdirectory: '' }), 'req-1', ACCOUNT, CONFIG, d);
     const input = d.log.find((c) => c.name === 'StartBuildCommand')!.input;
     expect(input).not.toHaveProperty('sourceVersion');
     expect(input.environmentVariablesOverride).toEqual([
@@ -116,7 +117,7 @@ describe('startInspection', () => {
       connection: { ConnectionArn: ARN, ConnectionName: 'c', ProviderType: providerType, ConnectionStatus: 'AVAILABLE', ...(endpoint ? { HostArn: HOST_ARN } : {}) },
       ...(endpoint ? { host: { HostArn: HOST_ARN, ProviderEndpoint: endpoint } } : {}),
     });
-    await startInspection(startClaim({ repository: { host, path: 'group/api' } }), ACCOUNT, CONFIG, d);
+    await startInspection(startClaim({ repository: { host, path: 'group/api' } }), 'req-1', ACCOUNT, CONFIG, d);
     const input = d.log.find((c) => c.name === 'StartBuildCommand')!.input;
     expect(input.sourceTypeOverride).toBe(type);
     expect(input.sourceLocationOverride).toBe(`https://${host}/group/api.git`);
@@ -124,7 +125,7 @@ describe('startInspection', () => {
 
   it('refuses a region other than the stack\'s own before any AWS call', async () => {
     const d = deps();
-    expect(await startInspection(startClaim({ region: 'us-east-1', connectionArn: ARN.replace('eu-west-2', 'us-east-1') }), ACCOUNT, CONFIG, d)).toBe('INSPECT_REGION_UNSUPPORTED');
+    expect(await startInspection(startClaim({ region: 'us-east-1', connectionArn: ARN.replace('eu-west-2', 'us-east-1') }), 'req-1', ACCOUNT, CONFIG, d)).toBe('INSPECT_REGION_UNSUPPORTED');
     expect(d.log).toEqual([]);
   });
 
@@ -135,13 +136,13 @@ describe('startInspection', () => {
     ['a connection for another provider', startClaim({ repository: { host: 'gitlab.com', path: 'a/b' } }), {}, 'SOURCE_CONNECTION_WRONG_PROVIDER'],
   ])('refuses %s and starts nothing', async (_n, claim, opts, code) => {
     const d = deps(opts);
-    expect(await startInspection(claim, ACCOUNT, CONFIG, d)).toBe(code);
+    expect(await startInspection(claim, 'req-1', ACCOUNT, CONFIG, d)).toBe(code);
     expect(d.log.some((c) => c.name === 'StartBuildCommand')).toBe(false);
   });
 
   it('answers INSPECT_BUSY when the project is at its build limit', async () => {
     const d = deps({ startBuild: () => awsError('AccountLimitExceededException', 400) });
-    expect(await startInspection(startClaim(), ACCOUNT, CONFIG, d)).toBe('INSPECT_BUSY');
+    expect(await startInspection(startClaim(), 'req-1', ACCOUNT, CONFIG, d)).toBe('INSPECT_BUSY');
   });
 });
 
@@ -274,6 +275,13 @@ describe('the runner handler', () => {
     const r = await t.send('inspect_connection_status', { kind: 'status', region: 'eu-west-2', buildId: BUILD });
     expect(r.status).toBe(404);
     expect(r.body).toMatchObject({ errorCode: 'INSPECT_BUILD_NOT_FOUND' });
+  });
+
+  it('starts the build with the request id as its idempotency token (a redelivery to the other container starts no second build)', async () => {
+    const t = setup();
+    await t.send('inspect_connection_start', startClaim());
+    const start = t.d.log.find((c) => c.name === 'StartBuildCommand')!;
+    expect(start.input.idempotencyToken).toBe('req-1');
   });
 
   it('stops an inspection (inspect_connection_stop)', async () => {

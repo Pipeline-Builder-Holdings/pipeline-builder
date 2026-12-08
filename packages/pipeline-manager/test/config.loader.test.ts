@@ -45,7 +45,7 @@ jest.unstable_mockModule('yaml', () => ({
   default: { parse: mockYamlParse },
 }));
 
-const { getConfig, getApiConfig, getConfigWithOptions } = await import('../src/utils/config-loader.js');
+const { getConfig, getApiConfig, getConfigWithOptions, resolvePlatformUrl } = await import('../src/utils/config-loader.js');
 
 // Environment helpers
 const ENV_KEYS = [
@@ -254,6 +254,16 @@ describe('config.loader', () => {
       expect(config.api.uploadTimeout).toBe(60000);
     });
 
+    it('refuses an UPLOAD_TIMEOUT_MS past 2^31-1 ms (Node would fire that timer after 1 ms)', () => {
+      process.env.PLATFORM_TOKEN = 'tok';
+      process.env.UPLOAD_TIMEOUT_MS = '2147483648';
+      mockExistsSync.mockReturnValue(true);
+      mockReadFileSync.mockReturnValue('');
+      mockYamlParse.mockReturnValue({ api: {} });
+
+      expect(() => getConfig()).toThrow(/UPLOAD_TIMEOUT_MS/);
+    });
+
     it('leaves uploadTimeout unset when UPLOAD_TIMEOUT_MS is unset', () => {
       process.env.PLATFORM_TOKEN = 'tok';
       delete process.env.UPLOAD_TIMEOUT_MS;
@@ -317,6 +327,55 @@ describe('config.loader', () => {
       mockYamlParse.mockReturnValue({ api: {} });
 
       expect(getApiConfig().api.rejectUnauthorized).toBe(false);
+    });
+  });
+
+  /**
+   * Regression: the base URL was used as given, so `PLATFORM_BASE_URL=http://platform.example.com`
+   * (or a config.yml / `--url` with a typo'd scheme) sent the bearer token — and
+   * `auth login` fetched a whole session — in cleartext. Plain http is for a
+   * loopback dev stack only.
+   */
+  describe('platform base URL must be https (loopback http excepted)', () => {
+    beforeEach(() => {
+      delete process.env.PLATFORM_TOKEN;
+      mockExistsSync.mockReturnValue(false);
+    });
+
+    it.each(['http://platform.example.com', 'http://10.0.0.5:8080', 'ftp://platform.example.com', 'platform.example.com'])(
+      'refuses PLATFORM_BASE_URL=%s',
+      (url) => {
+        process.env.PLATFORM_BASE_URL = url;
+        expect(() => getApiConfig()).toThrow(/https/);
+      },
+    );
+
+    it('refuses a config-file base URL over plain http to a remote host', () => {
+      delete process.env.PLATFORM_BASE_URL;
+      mockExistsSync.mockReturnValue(true);
+      mockReadFileSync.mockReturnValue('');
+      mockYamlParse.mockReturnValue({ api: { baseUrl: 'http://platform.example.com' } });
+      expect(() => getApiConfig()).toThrow(/https/);
+    });
+
+    it.each(['https://platform.example.com', 'http://localhost:8080', 'http://127.0.0.1:3000', 'http://[::1]:8080', 'http://host.docker.internal:8080'])(
+      'accepts %s',
+      (url) => {
+        process.env.PLATFORM_BASE_URL = url;
+        expect(getApiConfig().api.baseUrl).toBe(url);
+      },
+    );
+
+    it('trims a trailing slash so paths are not built as //api/...', () => {
+      process.env.PLATFORM_BASE_URL = 'https://platform.example.com/';
+      expect(getApiConfig().api.baseUrl).toBe('https://platform.example.com');
+    });
+
+    it('applies the same rule to an explicit --url', () => {
+      expect(() => resolvePlatformUrl('http://platform.example.com')).toThrow(/https/);
+      expect(resolvePlatformUrl('https://platform.example.com/')).toBe('https://platform.example.com');
+      process.env.PLATFORM_BASE_URL = 'https://env.example.com';
+      expect(resolvePlatformUrl(undefined)).toBe('https://env.example.com');
     });
   });
 

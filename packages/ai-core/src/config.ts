@@ -12,7 +12,7 @@
  * between cases.
  */
 
-import { envBool, envInt, envList, envStr, readConfigTree } from '@pipeline-builder/api-core';
+import { envBool, envInt, MAX_TIMER_MS, envList, envStr, readConfigTree } from '@pipeline-builder/api-core';
 
 export interface AiCoreConfig {
   /** Wall-clock bound on one AI call, retries included, ms (`AI_REQUEST_TIMEOUT_MS`). */
@@ -36,7 +36,7 @@ export interface AiCoreConfig {
 }
 
 export const aiCoreConfig: AiCoreConfig = {
-  requestTimeoutMs: envInt('AI_REQUEST_TIMEOUT_MS', 120_000, { min: 1_000 }),
+  requestTimeoutMs: envInt('AI_REQUEST_TIMEOUT_MS', 120_000, { min: 1_000, max: MAX_TIMER_MS }),
   maxOutputTokens: envInt('AI_MAX_OUTPUT_TOKENS', 8192, { min: 64 }),
   maxRetries: envInt('AI_MAX_RETRIES', 2, { min: 0, max: 5 }),
   get failoverProviders() { return envList('AI_FAILOVER_PROVIDERS'); },

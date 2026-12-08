@@ -8,7 +8,7 @@
  * are unchanged, so a deployment only had to MOVE them to this service.
  */
 
-import { envBool, envInt, envJson, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, MAX_TIMER_MS, envJson, envStr } from '@pipeline-builder/api-core';
 
 const DEFAULT_PLATFORM_URL = 'https://localhost:8443';
 
@@ -66,7 +66,7 @@ export const config = {
   rateLimit: {
     /** Per-org general bucket for the tenant surfaces (`/dashboards`, `/observability`). */
     max: envInt('LIMITER_MAX', 100, { min: 1 }),
-    windowMs: envInt('LIMITER_WINDOW_MS', 900000, { min: 1000 }), // 15 min
+    windowMs: envInt('LIMITER_WINDOW_MS', 900000, { min: 1000, max: MAX_TIMER_MS }), // 15 min
     // Observability endpoints (catalog query, range query, log query) hit
     // Prometheus / Loki directly. A noisy operator clicking through panels
     // can saturate upstream — keep a tighter per-org budget than the
@@ -76,7 +76,7 @@ export const config = {
     // loads in a window or legitimate views 429. 120 req / min default.
     observability: {
       max: envInt('OBSERVABILITY_LIMITER_MAX', 120, { min: 1 }),
-      windowMs: envInt('OBSERVABILITY_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
+      windowMs: envInt('OBSERVABILITY_LIMITER_WINDOW_MS', 60000, { min: 1000, max: MAX_TIMER_MS }), // 1 min
     },
     /**
      * Dedicated bucket for the Alertmanager relay webhook.
@@ -94,7 +94,7 @@ export const config = {
      */
     alertWebhook: {
       max: envInt('ALERT_WEBHOOK_LIMITER_MAX', 3000, { min: 1 }),
-      windowMs: envInt('ALERT_WEBHOOK_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
+      windowMs: envInt('ALERT_WEBHOOK_LIMITER_WINDOW_MS', 60000, { min: 1000, max: MAX_TIMER_MS }), // 1 min
     },
     /**
      * `POST /observability/client-vitals` (browser telemetry). The client
@@ -112,7 +112,7 @@ export const config = {
       userMax: envInt('CLIENT_VITALS_LIMITER_USER_MAX', 60, { min: 1 }),
       ipMax: envInt('CLIENT_VITALS_LIMITER_IP_MAX', 300, { min: 1 }),
       passkeyIpMax: envInt('CLIENT_VITALS_LIMITER_PASSKEY_IP_MAX', 30, { min: 1 }),
-      windowMs: envInt('CLIENT_VITALS_LIMITER_WINDOW_MS', 60000, { min: 1000 }), // 1 min
+      windowMs: envInt('CLIENT_VITALS_LIMITER_WINDOW_MS', 60000, { min: 1000, max: MAX_TIMER_MS }), // 1 min
     },
   },
   alertWebhook: {
@@ -131,7 +131,7 @@ export const config = {
     // Where the StatefulSets whose claims it grows live, for the drift sweep.
     namespace: envStr('PVC_AUTOEXPAND_NAMESPACE', 'pipeline-builder'),
     // How often pvc_autoexpand_template_drift is recomputed from the cluster.
-    driftSweepIntervalMs: envInt('PVC_AUTOEXPAND_DRIFT_INTERVAL_MS', 10 * 60 * 1000, { min: 60_000 }),
+    driftSweepIntervalMs: envInt('PVC_AUTOEXPAND_DRIFT_INTERVAL_MS', 10 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
   },
   postgresRung: {
     enabled: envBool('POSTGRES_RUNG_ENABLED', false),
@@ -180,11 +180,11 @@ export const config = {
      */
     get lokiBaseSelector(): string { return envStr('LOKI_BASE_SELECTOR', 'service_name=~".+"'); },
     /** Default timeout for any single Alertmanager call. */
-    alertmanagerTimeoutMs: envInt('ALERTMANAGER_TIMEOUT_MS', 5000, { min: 1 }),
+    alertmanagerTimeoutMs: envInt('ALERTMANAGER_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     /** Timeout (ms) of one Prometheus query (catalog panels). */
-    prometheusQueryTimeoutMs: envInt('PROMETHEUS_QUERY_TIMEOUT_MS', 15_000, { min: 1 }),
+    prometheusQueryTimeoutMs: envInt('PROMETHEUS_QUERY_TIMEOUT_MS', 15_000, { min: 1, max: MAX_TIMER_MS }),
     /** Timeout (ms) of one Loki query. Keep it under `logExport.deadlineMs`. */
-    lokiQueryTimeoutMs: envInt('LOKI_QUERY_TIMEOUT_MS', 30_000, { min: 1 }),
+    lokiQueryTimeoutMs: envInt('LOKI_QUERY_TIMEOUT_MS', 30_000, { min: 1, max: MAX_TIMER_MS }),
     /** Budget of one streamed log export (`GET /observability/logs/export`). */
     logExport: {
       /** Bytes written before the export is cut short with a truncation footer. */
@@ -192,30 +192,30 @@ export const config = {
       /** Lines written before the export is cut short. */
       maxEntries: envInt('LOG_EXPORT_MAX_ENTRIES', 1_000_000, { min: 1 }),
       /** Wall-clock (ms) one export may spend reading Loki. */
-      deadlineMs: envInt('LOG_EXPORT_DEADLINE_MS', 60_000, { min: 1000 }),
+      deadlineMs: envInt('LOG_EXPORT_DEADLINE_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
       /** Entries per underlying Loki query — keep at or below Loki's `max_entries_limit_per_query`. */
       pageSize: envInt('LOG_EXPORT_PAGE_SIZE', 5000, { min: 1 }),
     },
     /** Per-destination delivery timeout for the alert relay and test sends — a
      *  slow Slack tenant shouldn't hold up the relay (Alertmanager retries). */
-    alertDeliveryTimeoutMs: envInt('ALERT_DELIVERY_TIMEOUT_MS', 5000, { min: 1 }),
+    alertDeliveryTimeoutMs: envInt('ALERT_DELIVERY_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }),
     /** At-least-once dedupe window for alert email: an identical (alert,
      *  recipient) email inside it is suppressed. */
-    alertEmailDedupeTtlMs: envInt('ALERT_EMAIL_DEDUPE_TTL_MS', 10 * 60 * 1000, { min: 0 }),
+    alertEmailDedupeTtlMs: envInt('ALERT_EMAIL_DEDUPE_TTL_MS', 10 * 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
     /** How long (ms) platform's answer to "can this deployment send email" is cached. */
-    alertEmailStatusTtlMs: envInt('ALERT_EMAIL_STATUS_TTL_MS', 5 * 60 * 1000, { min: 1000 }),
+    alertEmailStatusTtlMs: envInt('ALERT_EMAIL_STATUS_TTL_MS', 5 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     /** Per-destination delivery health (`alert_destination_status`). */
     alertDelivery: {
       /** Consecutive failures before the org's owners/admins are emailed (once per streak). */
       failureNotifyThreshold: envInt('ALERT_DELIVERY_FAILURE_NOTIFY_THRESHOLD', 3, { min: 1 }),
       /** Window (ms) the per-channel health gauges count orgs over. */
-      healthWindowMs: envInt('ALERT_DELIVERY_HEALTH_WINDOW_MS', 60 * 60 * 1000, { min: 60_000 }),
+      healthWindowMs: envInt('ALERT_DELIVERY_HEALTH_WINDOW_MS', 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
       /** How often (ms) the health gauges are recomputed (every replica). */
-      healthIntervalMs: envInt('ALERT_DELIVERY_HEALTH_INTERVAL_MS', 5 * 60 * 1000, { min: 10_000 }),
+      healthIntervalMs: envInt('ALERT_DELIVERY_HEALTH_INTERVAL_MS', 5 * 60 * 1000, { min: 10_000, max: MAX_TIMER_MS }),
       /** A destination nothing has tried to reach for this long (ms) drops out of the status table. */
       statusTtlMs: envInt('ALERT_DELIVERY_STATUS_TTL_MS', 30 * 86_400_000, { min: 3_600_000 }),
       /** How often (ms) the status-table retention sweep runs (leader-locked). */
-      statusRetentionIntervalMs: envInt('ALERT_DELIVERY_STATUS_RETENTION_INTERVAL_MS', 6 * 60 * 60 * 1000, { min: 60_000 }),
+      statusRetentionIntervalMs: envInt('ALERT_DELIVERY_STATUS_RETENTION_INTERVAL_MS', 6 * 60 * 60 * 1000, { min: 60_000, max: MAX_TIMER_MS }),
     },
     /** Alert destination field caps. Slack hooks are ~85 chars, but enterprise
      *  webhooks with long signed query params can be much longer. */
@@ -239,7 +239,7 @@ export const config = {
     // is "is anyone scheduled over the next two days", which cannot change
     // faster than a human edits a schedule, and the API it reads is
     // rate-limited and billed per-seat rather than per-call.
-    rotaIntervalMs: envInt('ONCALL_ROTA_INTERVAL_MS', 900_000, { min: 60_000 }),
+    rotaIntervalMs: envInt('ONCALL_ROTA_INTERVAL_MS', 900_000, { min: 60_000, max: MAX_TIMER_MS }),
   },
   /** The in-cluster API server the autoscaling controllers patch (utils/k8s-client.ts). */
   kubernetes: {
@@ -252,7 +252,7 @@ export const config = {
     get serviceHost(): string | undefined { return envStr('KUBERNETES_SERVICE_HOST', '') || undefined; },
     get servicePort(): string { return envStr('KUBERNETES_SERVICE_PORT', '443'); },
     /** Per-request bound (headers AND body); a stalled API server must fail the call. */
-    requestTimeoutMs: envInt('K8S_REQUEST_TIMEOUT_MS', 10_000, { min: 1 }),
+    requestTimeoutMs: envInt('K8S_REQUEST_TIMEOUT_MS', 10_000, { min: 1, max: MAX_TIMER_MS }),
   },
 };
 

@@ -28,6 +28,7 @@ jest.unstable_mockModule('../src/utils/pipeline-config.js', () => ({
 }));
 
 const { synth } = await import('../src/commands/synth.js');
+const { setMachineOutput } = await import('../src/utils/output-utils.js');
 
 let stdout: string[];
 const savedEnv = { ...process.env };
@@ -44,6 +45,9 @@ beforeEach(() => {
 afterEach(() => {
   process.env = { ...savedEnv };
   jest.restoreAllMocks();
+  // `--json` turns machine-output mode on for the process; one CLI run is one
+  // process, but here the next test shares the module.
+  setMachineOutput(false);
 });
 
 describe('pipeline synth --json', () => {
