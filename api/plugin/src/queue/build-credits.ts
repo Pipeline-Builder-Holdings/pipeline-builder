@@ -65,14 +65,14 @@ export function creditsForBuild(processedOn?: number, finishedOn?: number, build
 /**
  * Whether this build spends a tier budget at all.
  *
- * Two exemptions, and without them a fresh install spends its own first budget
- * on its own seed data:
+ * Three exemptions, and without them a fresh install spends its own first budget
+ * on its own seed data and the platform bills tenants for its own fixes:
  *
  *  - the SYSTEM org, which is where the sample plugin catalogue loads;
  *  - a setup-load build, which is the install-time image bake;
  *  - a nightly CVE remediation build (queue/plugin-remediation.ts).
  *
- * Both are platform work done on the tenant's behalf rather than work the tenant
+ * All three are platform work done on the tenant's behalf rather than work the tenant
  * asked for, which is the same line `meteredQuotaTypeFor` draws for API calls.
  */
 export function buildSpendsCredits(data: Pick<PluginBuildJobData, 'orgId' | 'setupLoad'> & { kind?: unknown }): boolean {

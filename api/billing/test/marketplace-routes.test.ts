@@ -236,6 +236,38 @@ describe('POST /marketplace/resolve', () => {
     expect(mockPendingCreate).not.toHaveBeenCalled();
   });
 
+  it('banks the plan of a MAPPED dimension, not an unmapped one AWS happened to list first', async () => {
+    mockGetEntitlements.mockResolvedValue([
+      { isEntitled: true, planId: 'developer', dimension: 'unknown-dim', mapped: false },
+      { isEntitled: true, planId: 'team', dimension: 'team-dim', mapped: true },
+    ]);
+    await handler({ body: { 'x-amzn-marketplace-token': 'tok' }, query: {} } as any, mockRes());
+    expect((mockPendingCreate.mock.calls[0][0] as any).planId).toBe('team');
+  });
+
+  it('ignores an expired entitlement when choosing the plan', async () => {
+    mockGetEntitlements.mockResolvedValue([
+      { isEntitled: true, planId: 'enterprise', dimension: 'ent-dim', mapped: true, expirationDate: new Date(Date.now() - 60_000) },
+      { isEntitled: true, planId: 'team', dimension: 'team-dim', mapped: true },
+    ]);
+    await handler({ body: { 'x-amzn-marketplace-token': 'tok' }, query: {} } as any, mockRes());
+    expect((mockPendingCreate.mock.calls[0][0] as any).planId).toBe('team');
+    expect((mockPendingCreate.mock.calls[0][0] as any).dimension).toBe('team-dim');
+  });
+
+  it.each([
+    ['an array', ['tok-a', 'tok-b']],
+    ['an object', { nested: 'tok' }],
+    ['a number', 12345],
+  ])('refuses a token that is %s (400) without calling AWS', async (_label, token) => {
+    const req: any = { body: { 'x-amzn-marketplace-token': token }, query: {} };
+    const res = mockRes();
+    await handler(req, res);
+
+    expect(mockSendError).toHaveBeenCalledWith(res, 400, expect.stringContaining('token'), 'VALIDATION_ERROR');
+    expect(mockResolveRegistrationToken).not.toHaveBeenCalled();
+  });
+
   it('rejects a body-supplied orgId (no pre-binding on the unauthenticated route)', async () => {
     const req: any = { body: { 'x-amzn-marketplace-token': 'tok', 'orgId': 'attacker-org' }, query: {} };
     const res = mockRes();

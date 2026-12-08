@@ -216,6 +216,11 @@ export class JwksCache {
   }
 }
 
+/** Budget of one JWKS fetch, ms (`JWKS_FETCH_TIMEOUT_MS`). Read per fetch. */
+export function jwksFetchTimeoutMs(): number {
+  return envInt('JWKS_FETCH_TIMEOUT_MS', 3000, { min: 1 });
+}
+
 /**
  * Fetch platform's JWKS over the in-cluster address every other caller uses
  * (`PLATFORM_SERVICE_HOST` / `PLATFORM_SERVICE_PORT`), or the absolute
@@ -227,7 +232,7 @@ export class JwksCache {
  */
 async function fetchPlatformJwks(): Promise<JwksDocument> {
   const absolute = envStr('PLATFORM_JWKS_URL', '').trim();
-  const timeout = envInt('JWKS_FETCH_TIMEOUT_MS', 3000, { min: 1 });
+  const timeout = jwksFetchTimeoutMs();
   if (absolute) return fetchJwksFromUrl(absolute, timeout);
 
   // Loaded LAZILY, on the first fetch. A static import would put the HTTP client

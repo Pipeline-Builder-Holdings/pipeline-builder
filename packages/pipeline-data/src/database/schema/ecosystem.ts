@@ -484,6 +484,9 @@ export const pluginReview = pgTable('plugin_reviews', {
   bodyHtml: text('body_html'),
   authorUserId: text('author_user_id'),
   authorOrgId: varchar('author_org_id', { length: 255 }),
+  // The author's ROOT org (the org itself, or the parent of a team): the per-org
+  // daily cap counts on it, so creating teams cannot multiply the cap. Never exposed.
+  authorRootOrgId: varchar('author_root_org_id', { length: 255 }),
   // The only author field ever shown (snapshot at write time; NULL once anonymized).
   authorDisplayName: varchar('author_display_name', { length: 100 }),
   verifiedUse: boolean('verified_use').default(false).notNull(),
@@ -497,8 +500,8 @@ export const pluginReview = pgTable('plugin_reviews', {
   listingAuthorUnique: uniqueIndex('plugin_review_listing_author_unique').on(table.listingId, table.authorUserId),
   listingStatusCreatedIdx: index('plugin_review_listing_status_created_idx')
     .on(table.listingId, table.status, table.createdAt),
-  // Per-org daily review cap.
-  authorOrgCreatedIdx: index('plugin_review_author_org_created_idx').on(table.authorOrgId, table.createdAt),
+  // Per-root-org daily review cap.
+  authorRootOrgCreatedIdx: index('plugin_review_author_root_org_created_idx').on(table.authorRootOrgId, table.createdAt),
   // Moderation queue.
   statusUpdatedIdx: index('plugin_review_status_updated_idx').on(table.status, table.updatedAt),
   ratingCheck: check('plugin_reviews_rating_check', sql`${table.rating} BETWEEN 1 AND 5`),
@@ -726,8 +729,10 @@ export const pluginRetirement = pgTable('plugin_retirements', {
   imageDigest: varchar('image_digest', { length: 71 }),
   listingVersionId: uuid('listing_version_id'),
   rule: varchar('rule', { length: 64 }).notNull(),
-  /** False when the version was already deprecated before the pass took it: a reversal then leaves that deprecation alone. */
+  /** False when the row was already deprecated before the pass took it: a reversal then leaves that deprecation alone. */
   deprecatedByRetention: boolean('deprecated_by_retention').default(true).notNull(),
+  /** True when the pass deprecated the Official listed copy itself: only then does a reversal lift that deprecation. */
+  listingDeprecatedByRetention: boolean('listing_deprecated_by_retention').default(false).notNull(),
   deprecatedAt: timestamp('deprecated_at', { withTimezone: true }).defaultNow().notNull(),
   yankedAt: timestamp('yanked_at', { withTimezone: true }),
   collectedAt: timestamp('collected_at', { withTimezone: true }),

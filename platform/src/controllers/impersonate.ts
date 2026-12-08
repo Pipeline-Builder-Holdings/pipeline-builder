@@ -29,7 +29,18 @@
  */
 
 import crypto from 'crypto';
-import { createLogger, paginationMeta, recordAuthzDenial, sendError, sendSuccess, isSystemAdmin, userHasPermission } from '@pipeline-builder/api-core';
+import {
+  createLogger,
+  isServiceAccountPrincipal,
+  isServicePrincipal,
+  isSystemAdmin,
+  paginationMeta,
+  recordAuthzDenial,
+  refuseWeakSession,
+  sendError,
+  sendSuccess,
+  userHasPermission,
+} from '@pipeline-builder/api-core';
 import type { Request } from 'express';
 import { IMPERSONATION_APPROVER_MODES, isImpersonationApproverMode, type ImpersonationApproverMode } from '../constants/vocabulary.js';
 import { hasMembershipOutsideAccount } from '../helpers/account-membership.js';
@@ -399,6 +410,15 @@ export const decideImpersonationRequest = withController('Decide impersonation r
 
   const actorId = req.user.sub;
 
+  // A decision is a PERSON's: consent to access an account, or the second pair
+  // of eyes on emergency access. A service account holding a superadmin- or
+  // admin-granting Role satisfies `isSystemAdmin` / `isTenantAdminOf`, and this
+  // route has no assurance gate that would otherwise keep a machine out — so
+  // without this, automation could approve break-glass as the "second sysadmin".
+  if (isServiceAccountPrincipal(req) || isServicePrincipal(req)) {
+    return forbid(req, res, 'impersonation:person-only', 'Forbidden: only a person can decide an impersonation request');
+  }
+
   // Nobody decides their own request. Without this a requester could open a
   // request and approve it themselves — a consent gate that gates nothing.
   if (String(request.requesterId) === actorId) {
@@ -411,6 +431,11 @@ export const decideImpersonationRequest = withController('Decide impersonation r
     if (!isSystemAdmin(req)) {
       return forbid(req, res, 'system-admin', 'Forbidden: emergency access must be approved by a second sysadmin');
     }
+    // APPROVING is what lets the token be minted, so the second pair of eyes
+    // must be as strongly signed in as the requester had to be (an MFA-grade
+    // session, the redeem route's own floor). Denying only removes access and
+    // stays open to any sysadmin session.
+    if (approve && refuseWeakSession(req, res, { minAssurance: 2 })) return;
   } else {
     // CONSENT belongs to the tenant: the named approver, or a genuine admin of the
     // org. NOT `canAdministerOrg` — it short-circuits true for any sysadmin, which
@@ -621,6 +646,9 @@ export const breakglassImpersonation = withController('Break-glass impersonation
   const target = await User.findById(targetUserId).select('+isSuperAdmin');
   if (!target) return sendError(res, 404, 'User not found');
   if ((target as { isSuperAdmin?: boolean }).isSuperAdmin === true) {
+    // The same authorization trail as the ordinary path: an emergency attempt on
+    // a peer sysadmin is, if anything, the more interesting one to a reviewer.
+    recordAuthzDenial(req, 'impersonation:target-not-sysadmin');
     return sendError(res, 400, 'Cannot impersonate another sysadmin');
   }
 

@@ -6,7 +6,8 @@
  *
  * Platform's durable cascade outbox calls this once per purged org: every
  * billable subscription is cancelled at the payment provider, then the org's
- * subscriptions and billing events are dropped (`purgeOrgBilling`, shared with
+ * subscriptions, billing events, offers, usage profiles, offer exclusions and
+ * invoice mirror are dropped (`purgeOrgBilling`, shared with
  * the admin page's "Purge").
  *
  * The answer is the outbox's ack, read with the leg's `incomplete` hook: a
@@ -42,7 +43,14 @@ export const BILLING_MOUNT = '/billing';
 async function purgeBilling(orgId: string): Promise<OrgPurgeOutcome> {
   const result = await purgeOrgBilling(orgId, undefined);
   return {
-    tables: { subscriptions: result.subscriptions, billingEvents: result.billingEvents },
+    tables: {
+      subscriptions: result.subscriptions,
+      billingEvents: result.billingEvents,
+      offers: result.offers,
+      usageProfiles: result.usageProfiles,
+      offerExclusions: result.offerExclusions,
+      invoices: result.invoices,
+    },
     remaining: result.retained > 0 ? { subscriptions: result.retained } : {},
   };
 }

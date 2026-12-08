@@ -6,6 +6,7 @@ import { createApp, runServer, attachRequestContext } from '@pipeline-builder/ap
 
 import { mountRoutes } from './app-routes.js';
 import { config } from './config/index.js';
+import { readEveryRegistrySetting } from './config/tunables.js';
 import { OWN_BODY_PARSER_PATHS } from './routes/internal.js';
 import { startGcScheduler, startQuarantineGcScheduler, stopGcScheduler, stopQuarantineGcScheduler } from './services/gc-scheduler.js';
 import { startStorageSnapshotScheduler, stopStorageSnapshotScheduler } from './services/storage-snapshot.js';
@@ -30,6 +31,10 @@ const { app, sseManager } = createApp({ jsonBodyExclude: [...OWN_BODY_PARSER_PAT
 app.use(attachRequestContext(sseManager));
 
 mountRoutes(app, { quotaService: createQuotaService() });
+
+// Every knob read now: a bad value of one only read when its scheduler starts is
+// recorded before runServer's env check, so it refuses the boot instead of warning later.
+readEveryRegistrySetting();
 
 runServer(app, {
   name: 'pipeline-image-registry',

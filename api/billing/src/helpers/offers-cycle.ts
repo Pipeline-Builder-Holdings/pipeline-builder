@@ -29,7 +29,7 @@ import {
   offerExpiryIsLegal,
   type OfferCandidate,
 } from './offers-gates.js';
-import { evaluateUsage, type ProfileLike } from './offers-rules.js';
+import { evaluateUsage, isDisengaging, type ProfileLike } from './offers-rules.js';
 import { Offer, type OfferStatus, type SuppressionReason } from '../models/offer.js';
 
 const logger = createLogger('offers-cycle');
@@ -153,7 +153,12 @@ export function decideForAccount(facts: AccountFacts, opts?: {
     now,
   });
   if (!decision.chosen) {
-    return no(decision.reason ?? 'no_rule_matched', { holdUntil: decision.holdUntil });
+    // `candidatesFor` proposes no expansion to a disengaging account, so "no
+    // rule matched" there is really this — counted on its own reason.
+    const reason = decision.reason === 'no_rule_matched' && isDisengaging(latest.value)
+      ? 'account_disengaging'
+      : (decision.reason ?? 'no_rule_matched');
+    return no(reason, { holdUntil: decision.holdUntil });
   }
 
   const expiryDays = opts?.expiryDays ?? policy.expiryDays;
@@ -287,6 +292,11 @@ export function candidatesFor(input: {
       rationale: ['crossover', `candidate_tier:${input.crossover.candidateTier}`],
     });
   }
+
+  // A DISENGAGING account gets no expansion (pack / basket) at all: its pressure
+  // is a churn signal, not a growth one. The crossover above stays — it LOWERS
+  // the bill.
+  if (isDisengaging(latest.value)) return out;
 
   // CO-OCCURRENCE is what distinguishes a tier move from a pack sale: one
   // dimension at 90% is a pack, three at once is a tier that no longer fits.

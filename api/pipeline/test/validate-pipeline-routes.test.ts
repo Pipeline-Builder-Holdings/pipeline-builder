@@ -122,6 +122,14 @@ describe('POST /pipelines/validate', () => {
     expect(ownerWarning.message).toContain('pipeline-manager infra store-github-token --region <region> --owner acmecorp');
   });
 
+  it('a compliance outage is a warning that never echoes the client error (the service\'s internal address)', async () => {
+    mockDryRun.mockRejectedValueOnce(new Error('connect ECONNREFUSED http://compliance.internal:3000/compliance/internal/dry-run'));
+    const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } }, plugin: { name: 'cdk-synth' } } });
+    const warning = data.warnings.find((w: any) => w.stage === 'compliance');
+    expect(warning.message).toMatch(/could not be evaluated/);
+    expect(JSON.stringify(data)).not.toMatch(/compliance\.internal|ECONNREFUSED|http/);
+  });
+
   it('says a taken slot in words a person can act on — no ?upsert / CLI flags — with the pipeline to open', async () => {
     mockFindOneBySlot.mockResolvedValue({ id: 'p-9', pipelineName: 'acme-app-pipeline', deletedAt: null, props: { project: 'app' }, project: 'app' });
     const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } }, plugin: { name: 'cdk-synth' } } });

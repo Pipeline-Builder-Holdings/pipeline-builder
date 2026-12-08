@@ -27,15 +27,11 @@ import { orgDeps } from './org-deps.js';
 import { readOrgPolicyLineage, type LineageDoc } from './org-policy-lineage.js';
 import { MFA_REQUIRED_FOR_ORG } from '../services/auth-errors.js';
 
-/**
- * The model + id caster, loaded ON DEMAND.
- *
- * This module is imported by the request-validation schemas (for the grace-day
- * ceiling) and by every session-issuing controller (for the shared error map),
- * neither of which should drag Mongoose and the whole model graph into its
- * static import graph just to read a number or a constant. Same reasoning as
- * `auth-factors.ts`'s lazy provider dependencies.
- */
+// The model + id caster are loaded ON DEMAND (`orgDeps`): this module is
+// imported by the request-validation schemas (for the grace-day ceiling) and by
+// every session-issuing controller (for the shared error map), neither of which
+// should drag Mongoose and the whole model graph in to read a constant.
+
 /** Default grace period offered when an admin turns the policy on. */
 export const DEFAULT_MFA_GRACE_DAYS = 14;
 
@@ -162,6 +158,16 @@ export async function resolveEffectiveMfaPolicy(orgId: string, now: Date = new D
         ...resolved,
         requireMfa: true,
         ...(doc.mfaGraceUntil && doc.mfaGraceUntil.getTime() > now.getTime() ? { graceUntil: doc.mfaGraceUntil } : {}),
+        ...(doc.mfaRequiredSince ? { requiredSince: doc.mfaRequiredSince } : {}),
+        inheritedFrom: doc._id,
+      };
+    } else if (!enforced && !resolved.enforced && doc.mfaGraceUntil
+      && (!resolved.graceUntil || doc.mfaGraceUntil.getTime() < resolved.graceUntil.getTime())) {
+      // Both in grace: the EARLIER deadline is the one that bites, so it is the
+      // one members are told about.
+      resolved = {
+        ...resolved,
+        graceUntil: doc.mfaGraceUntil,
         ...(doc.mfaRequiredSince ? { requiredSince: doc.mfaRequiredSince } : {}),
         inheritedFrom: doc._id,
       };

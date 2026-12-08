@@ -4,8 +4,8 @@
 /** `aiCoreConfig`'s per-access knobs: read from env, defaulted, validated. */
 
 import { afterEach, describe, expect, it } from '@jest/globals';
-import { envProblems, resetEnvProblems } from '@pipeline-builder/api-core';
-import { aiCoreConfig } from '../src/config.js';
+import { assertEnvValid, envProblems, resetEnvProblems } from '@pipeline-builder/api-core';
+import { aiCoreConfig, readEveryAiCoreSetting } from '../src/config.js';
 import { modelContextWindow } from '../src/provider-registry.js';
 
 const KEYS = ['AI_FAILOVER_PROVIDERS', 'OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_API_KEY', 'BEDROCK_ENABLED', 'OPENAI_COMPATIBLE_CONTEXT_TOKENS'];
@@ -56,5 +56,16 @@ describe('modelContextWindow', () => {
     expect(modelContextWindow('openai-compatible')).toBe(8192);
     // A hosted provider's window is far beyond any prompt this platform builds.
     expect(modelContextWindow('anthropic')).toBeUndefined();
+  });
+});
+
+describe('readEveryAiCoreSetting', () => {
+  it('reads every per-call getter, so a bad value refuses the boot instead of warning on first use', () => {
+    process.env.BEDROCK_ENABLED = 'yes please';
+    process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '32k';
+    expect(envProblems().size).toBe(0);
+    readEveryAiCoreSetting();
+    expect([...envProblems().keys()].sort()).toEqual(['BEDROCK_ENABLED', 'OPENAI_COMPATIBLE_CONTEXT_TOKENS']);
+    expect(() => assertEnvValid()).toThrow(/Invalid environment configuration/);
   });
 });

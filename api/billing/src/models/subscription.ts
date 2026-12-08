@@ -129,8 +129,8 @@ export interface SubscriptionDocument extends Document {
   creditLedger: Array<{ discountId: string; cents: number; appliedAt: Date; fulfillmentRef?: { kind: string; ref: string }; dedupeKey?: string; grantCount?: number; campaign?: string; clawedBackAt?: Date; clawbackRef?: string; clawedBackCents?: number }>;
   /**
    * Provider balance DEBITS owed back after a promotion clawback — the outbox
-   * that makes a clawback reach the provider. The local `$pull` of the grant and
-   * the push of its debit here are ONE write, so a crash or a failed provider
+   * that makes a clawback reach the provider. The local tombstone of the grant
+   * (and its balance reduction) and the push of its debit here are ONE write, so a crash or a failed provider
    * call between them cannot leave the credit spendable at the provider while
    * the local mirror says it is gone. An entry is removed only once the provider
    * accepted the debit; until then the lifecycle reconciler re-drives it with

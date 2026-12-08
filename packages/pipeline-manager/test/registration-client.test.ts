@@ -13,9 +13,17 @@ import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { PIPELINE_REGISTRATION_CAPABILITY, PIPELINE_REGISTRATION_SECRET_ENV, PIPELINE_REGISTRATION_SECRET_LEAF } from '@pipeline-builder/pipeline-core';
 
 const getSecretJson = jest.fn<AnyFn>();
-jest.unstable_mockModule('../src/utils/aws-secrets.js', () => ({ getSecretJson }));
+jest.unstable_mockModule('../src/utils/aws-secrets.js', () => ({
+  getSecretJson,
+  upsertSecret: jest.fn(),
+  getSecretArn: jest.fn(),
+  getSecretValue: jest.fn(),
+  listSecrets: jest.fn(),
+}));
 
-const { resolveRegistrationClient, REGISTRATION_KEY_COMMAND } = await import('../src/utils/registration-client.js');
+const { resolveRegistrationClient, REGISTRATION_KEY_COMMAND, REGISTRATION_KEY_FIX } = await import('../src/utils/registration-client.js');
+const { storeToken } = await import('../src/commands/store-token.js');
+const { Command } = await import('commander');
 const { scopeSecretLeaf, secretNameForOrg } = await import('../src/utils/platform-secret.js');
 const { ApiClient } = await import('../src/utils/api-client.js');
 
@@ -80,5 +88,25 @@ describe('resolveRegistrationClient', () => {
   // name, two spellings — pinned so they cannot drift apart.
   it('reads the secret store-token writes', () => {
     expect(scopeSecretLeaf(PIPELINE_REGISTRATION_CAPABILITY)).toBe(PIPELINE_REGISTRATION_SECRET_LEAF);
+  });
+
+  // store-token has no --schedule option: the printed command failed with
+  // "unknown option". Renewal is the account connector's (setup-account), which
+  // rotates every credential store-token has stored when it runs.
+  it('prints a store-token command that store-token accepts, and names setup-account for renewal', async () => {
+    const infra = new Command('infra');
+    storeToken(infra);
+    const cmd = infra.commands.find((c) => c.name() === 'store-token')!;
+    const known = new Set(cmd.options.map((o) => o.long));
+    const flags = REGISTRATION_KEY_COMMAND.split(/\s+/).filter((t) => t.startsWith('--'));
+    expect(flags.length).toBeGreaterThan(0);
+    for (const flag of flags) expect(known).toContain(flag);
+    expect(REGISTRATION_KEY_COMMAND).toBe(`pipeline-manager infra store-token --scope ${PIPELINE_REGISTRATION_CAPABILITY}`);
+
+    getSecretJson.mockRejectedValue(new Error('ResourceNotFoundException'));
+    await resolveRegistrationClient({ client: platformClient, storeTokens: true, orgId: 'acme' });
+    expect(warned()).toContain(REGISTRATION_KEY_FIX);
+    expect(REGISTRATION_KEY_FIX).toContain('pipeline-manager infra setup-account');
+    expect(warned()).not.toContain('--schedule');
   });
 });

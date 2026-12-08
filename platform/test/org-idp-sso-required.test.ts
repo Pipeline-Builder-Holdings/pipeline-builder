@@ -23,7 +23,8 @@ const mockUpdateOne = jest.fn<(...a: unknown[]) => Promise<{ modifiedCount: numb
 jest.unstable_mockModule('../src/models/org-idp-config.js', () => ({
   __esModule: true,
   default: {
-    findOne: (...a: unknown[]) => mockFindOne(...a),
+    // The service projects the client secret back in (`.select(...)`).
+    findOne: (...a: unknown[]) => Object.assign(mockFindOne(...a), { select() { return this; } }),
     updateOne: (...a: unknown[]) => mockUpdateOne(...a),
   },
 }));

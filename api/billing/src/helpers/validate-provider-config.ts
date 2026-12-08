@@ -16,10 +16,10 @@ const logger = createLogger('billing-config-validate');
  * listed would be a gauge nobody documented.
  */
 export const REASONS = {
-  'stripe': ['webhook_secret_missing', 'price_map_incomplete'],
+  'stripe': ['webhook_secret_missing', 'price_map_incomplete', 'price_map_duplicate_price'],
   'aws-marketplace': [
     'events_topic_missing',
-    'dimension_map_empty', 'dimension_price_map_empty',
+    'dimension_map_empty', 'dimension_map_unknown_plan', 'dimension_price_map_empty',
   ],
 } as const;
 
@@ -91,6 +91,21 @@ function validateStripe(): void {
   if (missing.length) {
     logger.warn('STRIPE_PRICE_MAP is missing entries — those plans/bundles cannot be subscribed or charged until you add their Stripe Price ids', { missing });
   }
+
+  // One Price id under two keys: `customer.subscription.updated` reverses the
+  // base item's Price back to a plan + interval through this map, and takes
+  // whichever key comes first — a plan Price shared with a bundle (or with the
+  // other interval) re-plans the subscription onto the wrong tier.
+  const keysByPrice = new Map<string, string[]>();
+  for (const [key, priceId] of Object.entries(priceMap)) {
+    if (priceId) keysByPrice.set(priceId, [...(keysByPrice.get(priceId) ?? []), key]);
+  }
+  const duplicates = Object.fromEntries([...keysByPrice].filter(([, keys]) => keys.length > 1));
+  const hasDuplicates = Object.keys(duplicates).length > 0;
+  report('stripe', 'price_map_duplicate_price', hasDuplicates);
+  if (hasDuplicates) {
+    logger.warn('STRIPE_PRICE_MAP has the same Stripe Price id under more than one key — a subscription on that Price cannot be traced back to one plan/interval', { duplicates });
+  }
 }
 
 function validateMarketplace(): void {
@@ -102,8 +117,17 @@ function validateMarketplace(): void {
   if (noEventsTopic) {
     logger.warn('AWS_MARKETPLACE_EVENTS_TOPIC_ARN is not set — license events are rejected (fail closed), so entitlement changes and cancellations will not sync');
   }
-  report('aws-marketplace', 'dimension_map_empty',
-    Object.keys(config.marketplace.dimensionToPlanMap ?? {}).length === 0);
+  const dimensionMap = config.marketplace.dimensionToPlanMap ?? {};
+  report('aws-marketplace', 'dimension_map_empty', Object.keys(dimensionMap).length === 0);
+  // A dimension mapped to a plan id billing does not have resolves to that id,
+  // and registration then fails on the missing plan: the buyer paid AWS and
+  // can never link an org.
+  const planIds = new Set(getBillingConfig().plans.map((p) => p.id));
+  const unknownPlans = Object.fromEntries(Object.entries(dimensionMap).filter(([, planId]) => !planIds.has(planId)));
+  report('aws-marketplace', 'dimension_map_unknown_plan', Object.keys(unknownPlans).length > 0);
+  if (Object.keys(unknownPlans).length > 0) {
+    logger.warn('AWS_MARKETPLACE_DIMENSION_MAP maps dimensions to plan ids that do not exist — buyers entitled to them cannot register', { dimensions: unknownPlans });
+  }
   // Only a usable price — a positive number of cents with at most 6 decimal
   // places, the precision of a Marketplace hourly rate — can value a withheld
   // unit (the drawdown ignores any other entry), so a map of nothing but
@@ -117,8 +141,8 @@ function validateMarketplace(): void {
     logger.warn('AWS_MARKETPLACE_DIMENSION_PRICE_MAP has entries that are not a positive number of cents with at most 6 decimal places — those dimensions are never drawn against', { dimensions: malformed });
   }
   report('aws-marketplace', 'dimension_price_map_empty', config.meteringEnabled && pricedCount === 0);
-  if (Object.keys(config.marketplace.dimensionToPlanMap ?? {}).length === 0) {
-    logger.warn('AWS_MARKETPLACE_DIMENSION_MAP is empty (identity mapping in effect) — confirm your AWS tier dimensions are named exactly like the plan ids (pro/team/enterprise), or unmapped dimensions resolve to the free developer tier');
+  if (Object.keys(dimensionMap).length === 0) {
+    logger.warn('AWS_MARKETPLACE_DIMENSION_MAP is empty — every entitled dimension resolves to the free developer tier; map your AWS tier dimensions to plan ids, or leave the variable unset to use the plan ids themselves');
   }
   if (config.meteringEnabled && pricedCount === 0) {
     logger.warn('BILLING_METERING_ENABLED is on but AWS_MARKETPLACE_DIMENSION_PRICE_MAP is empty — usage-credit drawdown cannot value any dimension, so credits will never reduce the AWS bill');

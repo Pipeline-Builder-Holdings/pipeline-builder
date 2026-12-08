@@ -113,11 +113,16 @@ export function setApiKeyExchangeServiceName(name: string): void {
   serviceName = name;
 }
 
+/** Budget of one key-exchange call to platform, ms (`API_KEY_EXCHANGE_TIMEOUT_MS`). Read per call. */
+export function apiKeyExchangeTimeoutMs(): number {
+  return envInt('API_KEY_EXCHANGE_TIMEOUT_MS', 3000, { min: 1 });
+}
+
 /** Platform's in-cluster address — the same env pair every other caller uses. */
 function platformClient(): InternalHttpClient {
   return new InternalHttpClient({
     ...serviceEndpoint('platform'),
-    timeout: envInt('API_KEY_EXCHANGE_TIMEOUT_MS', 3000, { min: 1 }),
+    timeout: apiKeyExchangeTimeoutMs(),
   }, { breakerClass: PLATFORM_AUTH_BREAKER_CLASS });
 }
 

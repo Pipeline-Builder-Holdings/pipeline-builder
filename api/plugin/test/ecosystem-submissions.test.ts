@@ -584,6 +584,25 @@ describe('the quarantine gate pipeline', () => {
     expect(row(id).status).toBe(before);
   });
 
+  it('re-judges the name after the build: a name reserved while it built fails the run instead of queueing it', async () => {
+    const { deps } = greenBuild();
+    deps.build.mockImplementationOnce(async (s: any) => {
+      db.seed('ecosystem_reserved_names', { name: 'my-linter', reason: 'trademark' });
+      return {
+        imageRepository: `quarantine/${s.id}`,
+        digest: DIGEST_A,
+        scan: { vulnCritical: 0, vulnHigh: 0, vulnMedium: 0, vulnLow: 0, vulnCriticalFixable: 0, vulnHighFixable: 0, scannedAt: new Date() },
+        findings: [],
+        runAsRoot: false,
+      };
+    });
+    const { id } = await submitted();
+    expect(await pipeline.runSubmissionGates(id)).toBe('gate_failed');
+    expect(row(id)).toMatchObject({ status: 'gate_failed' });
+    expect((row(id).gateReport as any).gates).toContainEqual(expect.objectContaining({ id: 'name', ok: false }));
+    expect((db.tables.plugin_publish_requests ?? []).filter((r) => r.kind === 'submission')).toHaveLength(0);
+  });
+
   it('a submission with a report but NO open request is not stranded: the gates run again', async () => {
     greenBuild();
     const { id } = await submitted();

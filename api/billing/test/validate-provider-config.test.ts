@@ -64,6 +64,13 @@ describe('stripe', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it('flags one Stripe Price id configured under two keys (the webhook would reverse it to whichever key comes first)', () => {
+    Object.assign(cfg, { billingProvider: 'stripe', stripe: { webhookSecret: 'whsec', priceToPlanMap: { pro_monthly: 'p1', pro_annual: 'p2', seat_pack_monthly: 'p1' } } });
+    validateProviderConfig();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('the same Stripe Price id under more than one key'), { duplicates: { p1: ['pro_monthly', 'seat_pack_monthly'] } });
+    expect(setGauge).toHaveBeenCalledWith('billing_provider_config_incomplete', { provider: 'stripe', reason: 'price_map_duplicate_price' }, 1);
+  });
+
   it('tolerates a config with no bundles and no plan prices', () => {
     billing.bundles = undefined;
     Object.assign(cfg, { billingProvider: 'stripe', stripe: { webhookSecret: 'whsec', priceToPlanMap: { pro_monthly: 'a', pro_annual: 'b' } } });
@@ -93,6 +100,14 @@ describe('aws-marketplace', () => {
     expect(warnings()).toEqual([expect.stringContaining('AWS_MARKETPLACE_EVENTS_TOPIC_ARN is not set')]);
   });
 
+  it('flags a dimension mapped to a plan id billing does not have (its buyers could never register)', () => {
+    Object.assign(cfg, { billingProvider: 'aws-marketplace', meteringEnabled: true, marketplace: mp({ dimensionToPlanMap: { pro: 'pro', biz: 'business' } }) });
+    validateProviderConfig();
+    expect(warnings()).toEqual([expect.stringContaining('maps dimensions to plan ids that do not exist')]);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), { dimensions: { biz: 'business' } });
+    expect(setGauge).toHaveBeenCalledWith('billing_provider_config_incomplete', { provider: 'aws-marketplace', reason: 'dimension_map_unknown_plan' }, 1);
+  });
+
   it('warns on an empty dimension map, and on metering without prices', () => {
     Object.assign(cfg, { billingProvider: 'aws-marketplace', meteringEnabled: true, marketplace: mp({ dimensionToPlanMap: {}, dimensionPriceMap: {} }) });
     validateProviderConfig();
@@ -100,6 +115,9 @@ describe('aws-marketplace', () => {
       expect.stringContaining('AWS_MARKETPLACE_DIMENSION_MAP is empty'),
       expect.stringContaining('AWS_MARKETPLACE_DIMENSION_PRICE_MAP is empty'),
     ]);
+    // An empty map is NOT an identity mapping: every dimension then resolves to developer.
+    expect(warnings()[0]).not.toContain('identity');
+    expect(warnings()[0]).toContain('every entitled dimension resolves to the free developer tier');
   });
 
   it('treats a price map of only malformed prices as empty, and names them', () => {

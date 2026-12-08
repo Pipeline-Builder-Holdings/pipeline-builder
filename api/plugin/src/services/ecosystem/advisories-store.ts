@@ -9,7 +9,6 @@
  */
 
 import {
-  isUniqueViolation,
   schema,
   type AdvisoryState,
   type PluginAdvisory,
@@ -51,16 +50,20 @@ export const deliveryStore = {
   /** The orgs already told about `advisoryId`. */
   orgsFor: (advisoryId: string): Promise<string[]> =>
     elevated(async (tx) => (await tx.select().from(D()).where(eq(D().advisoryId, advisoryId))).map((r) => r.orgId)),
-  /** Record that `orgIds` were told (a duplicate from a racing retry is harmless). */
-  record: async (advisoryId: string, orgIds: readonly string[]): Promise<void> => {
-    // One transaction per row: a unique violation aborts only its own.
-    for (const orgId of orgIds) {
-      try {
-        await elevated(async (tx) => { await tx.insert(D()).values({ advisoryId, orgId }); });
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-      }
-    }
-  },
+  /**
+   * Claim `orgIds` for a send: records each not yet in the ledger and returns
+   * exactly those. The primary key decides between two overlapping fan-outs
+   * (the publish and the maintenance retry), so only one of them sends to an
+   * org. The caller {@link release}s a claim whose send failed.
+   */
+  claim: (advisoryId: string, orgIds: readonly string[]): Promise<string[]> =>
+    orgIds.length === 0 ? Promise.resolve([]) : elevated(async (tx) =>
+      (await tx.insert(D()).values(orgIds.map((orgId) => ({ advisoryId, orgId })))
+        .onConflictDoNothing({ target: [D().advisoryId, D().orgId] })
+        .returning()).map((r) => r.orgId)),
+  /** Drop claims whose send failed, so the retry reaches those orgs. */
+  release: (advisoryId: string, orgIds: readonly string[]): Promise<void> =>
+    orgIds.length === 0 ? Promise.resolve() : elevated(async (tx) => {
+      await tx.delete(D()).where(and(eq(D().advisoryId, advisoryId), inArray(D().orgId, [...orgIds])));
+    }),
 };
-

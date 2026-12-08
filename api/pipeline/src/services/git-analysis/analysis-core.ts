@@ -88,7 +88,12 @@ export interface RepoAnalysis {
 
 // Project Type Inference
 
-/** Map of filenames to project type indicators. */
+/**
+ * Map of filenames to project type indicators, in PRIORITY order — never the
+ * listing's: a listing is in git's byte order (capitals first), so a Makefile,
+ * CMakeLists.txt or Gemfile beside the real marker was read first. A bare
+ * Makefile only says "generic", so it comes last.
+ */
 const PROJECT_TYPE_FILES: Record<string, string> = {
   'package.json': 'nodejs',
   'requirements.txt': 'python',
@@ -108,18 +113,33 @@ const PROJECT_TYPE_FILES: Record<string, string> = {
   'Makefile': 'generic',
 };
 
-/** Map of filenames to package managers. */
-const PACKAGE_MANAGER_FILES: Record<string, string> = {
-  'pnpm-lock.yaml': 'pnpm',
-  'yarn.lock': 'yarn',
-  'package-lock.json': 'npm',
-  'bun.lockb': 'bun',
-  'Pipfile.lock': 'pipenv',
-  'poetry.lock': 'poetry',
-  'requirements.txt': 'pip',
-  'go.sum': 'go',
-  'Cargo.lock': 'cargo',
+/** Lock / manifest files to the package manager they mean and its project type, in priority order. */
+const PACKAGE_MANAGER_FILES: ReadonlyArray<{ file: string; manager: string; projectType: string }> = [
+  { file: 'pnpm-lock.yaml', manager: 'pnpm', projectType: 'nodejs' },
+  { file: 'yarn.lock', manager: 'yarn', projectType: 'nodejs' },
+  { file: 'package-lock.json', manager: 'npm', projectType: 'nodejs' },
+  { file: 'bun.lockb', manager: 'bun', projectType: 'nodejs' },
+  { file: 'Pipfile.lock', manager: 'pipenv', projectType: 'python' },
+  { file: 'poetry.lock', manager: 'poetry', projectType: 'python' },
+  { file: 'requirements.txt', manager: 'pip', projectType: 'python' },
+  { file: 'go.sum', manager: 'go', projectType: 'go' },
+  { file: 'Cargo.lock', manager: 'cargo', projectType: 'rust' },
+];
+
+/** A host's language name (exact, lowercased) to the project type it means. */
+const LANGUAGE_PROJECT_TYPES: Record<string, string> = {
+  typescript: 'nodejs',
+  javascript: 'nodejs',
+  python: 'python',
+  go: 'go',
+  java: 'java',
+  kotlin: 'java',
+  rust: 'rust',
+  ruby: 'ruby',
 };
+
+/** A language name that may stand as a project type as-is (it is printed into the prompt unquoted). */
+const PLAIN_LANGUAGE_TOKEN = /^[a-z0-9][a-z0-9+#.-]{0,29}$/;
 
 /** Map of filenames to frameworks. */
 const FRAMEWORK_FILES: Record<string, string> = {
@@ -169,40 +189,43 @@ export function languageShares(measured: Record<string, number>): Record<string,
 /**
  * Infer the primary project type from detected files and languages.
  *
+ * The marker files decide, in {@link PROJECT_TYPE_FILES} priority — except that
+ * when several markers are present, the one the dominant language agrees with
+ * wins (a TypeScript repository with a docs Gemfile is Node.js). Without a
+ * marker the dominant language decides, by its exact name; one that maps to no
+ * type stands as itself only when it is a plain token. A bare Makefile is
+ * `generic` only when nothing else says more.
+ *
  * @param files - List of filenames in the repository root
  * @param languages - Language percentages
  * @returns Project type string (e.g. "nodejs", "python")
  */
 export function inferProjectType(files: string[], languages: Record<string, number>): string {
-  for (const file of files) {
-    if (PROJECT_TYPE_FILES[file]) return PROJECT_TYPE_FILES[file];
-  }
-  // Fallback: use dominant language
-  const sorted = Object.entries(languages).sort(([, a], [, b]) => b - a);
-  if (sorted.length > 0) {
-    const lang = sorted[0][0].toLowerCase();
-    if (lang.includes('typescript') || lang.includes('javascript')) return 'nodejs';
-    if (lang.includes('python')) return 'python';
-    if (lang.includes('go')) return 'go';
-    if (lang.includes('java') || lang.includes('kotlin')) return 'java';
-    if (lang.includes('rust')) return 'rust';
-    if (lang.includes('ruby')) return 'ruby';
-    return lang;
-  }
+  const present = new Set(files);
+  const marked = [...new Set(Object.entries(PROJECT_TYPE_FILES).filter(([file]) => present.has(file)).map(([, type]) => type))];
+  const specific = marked.filter((type) => type !== 'generic');
+  const dominant = Object.entries(languages).sort(([, a], [, b]) => b - a)[0]?.[0].toLowerCase();
+  const byLanguage = dominant === undefined ? undefined : LANGUAGE_PROJECT_TYPES[dominant];
+  if (specific.length > 0) return byLanguage && specific.includes(byLanguage) ? byLanguage : specific[0]!;
+  if (byLanguage) return byLanguage;
+  if (marked.length > 0) return marked[0]!;
+  if (dominant !== undefined && PLAIN_LANGUAGE_TOKEN.test(dominant)) return dominant;
   return 'unknown';
 }
 
 /**
- * Infer the package manager from detected files.
+ * Infer the package manager from detected files: the project type's own (a
+ * Python repository's poetry.lock over a tooling package-lock.json), else the
+ * first in {@link PACKAGE_MANAGER_FILES} priority.
  *
  * @param files - List of filenames in the repository root
+ * @param projectType - The inferred project type, when known
  * @returns Package manager name or "unknown"
  */
-export function inferPackageManager(files: string[]): string {
-  for (const file of files) {
-    if (PACKAGE_MANAGER_FILES[file]) return PACKAGE_MANAGER_FILES[file];
-  }
-  return 'unknown';
+export function inferPackageManager(files: string[], projectType?: string): string {
+  const present = new Set(files);
+  const found = PACKAGE_MANAGER_FILES.filter((m) => present.has(m.file));
+  return (found.find((m) => m.projectType === projectType) ?? found[0])?.manager ?? 'unknown';
 }
 
 /**
@@ -243,6 +266,7 @@ export function buildAnalysis(
   },
 ): RepoAnalysis {
   const languages = languageShares(raw.languages);
+  const projectType = inferProjectType(raw.detectedFiles, languages);
   return {
     owner: parsed.owner,
     repo: parsed.repo,
@@ -258,10 +282,10 @@ export function buildAnalysis(
     topics: raw.topics,
     languages,
     detectedFiles: raw.detectedFiles,
-    projectType: inferProjectType(raw.detectedFiles, languages),
+    projectType,
     hasDockerfile: raw.detectedFiles.some((f) => f === 'Dockerfile'),
     hasCdkJson: raw.detectedFiles.some((f) => f === 'cdk.json'),
-    packageManager: inferPackageManager(raw.detectedFiles),
+    packageManager: inferPackageManager(raw.detectedFiles, projectType),
     frameworks: inferFrameworks(raw.detectedFiles),
   };
 }

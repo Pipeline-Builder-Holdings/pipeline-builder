@@ -31,7 +31,7 @@ import { sql, type SQL } from 'drizzle-orm';
 const logger = createLogger('plugin-auto-removal');
 
 /** Why an automatic process must leave a version (and its kept source) alone. */
-export const AUTO_REMOVAL_PROTECTIONS = ['active', 'only_version'] as const;
+const AUTO_REMOVAL_PROTECTIONS = ['active', 'only_version'] as const;
 export type AutoRemovalProtection = typeof AUTO_REMOVAL_PROTECTIONS[number];
 
 /** What the predicate reads about one version. */

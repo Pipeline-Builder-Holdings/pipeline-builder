@@ -60,6 +60,7 @@
  */
 
 import crypto from 'crypto';
+import { inflateRawSync } from 'zlib';
 import { SAML, ValidateInResponseTo, generateServiceProviderMetadata, type Profile } from '@node-saml/node-saml';
 import { parseDomFromString, xpath } from '@node-saml/node-saml/lib/xml.js';
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
@@ -348,15 +349,6 @@ export async function buildSamlAuthorizeRequest(
   const saml = await samlFor(cfg, { flow: opts.test ? 'test' : 'login', sign: cfg.signAuthnRequests, requestId });
   const url = await saml.getAuthorizeUrlAsync(state, undefined, {});
   return { url, requestId };
-}
-
-/** {@link buildSamlAuthorizeRequest}, URL only. */
-export async function buildSamlAuthorizeUrl(
-  cfg: SamlLoginConfig,
-  state: string,
-  opts: { test?: boolean } = {},
-): Promise<string> {
-  return (await buildSamlAuthorizeRequest(cfg, state, opts)).url;
 }
 
 /** The per-org options the SP metadata reflects. */
@@ -768,15 +760,59 @@ export type SamlLogoutBinding =
   | { binding: 'post'; body: Record<string, string> };
 
 /**
+ * Ceiling on a DECODED single-logout message. A real LogoutRequest/Response is a
+ * few KB even with an embedded signature and certificate; the redirect binding
+ * is DEFLATE-compressed, so without a bound a few KB of query string on this
+ * unauthenticated endpoint inflate to megabytes of XML for the parser (twice —
+ * node-saml inflates the same bytes again).
+ */
+const MAX_LOGOUT_MESSAGE_BYTES = 64 * 1024;
+
+/** A logout message's root element, as xmldom hands it back. */
+type XmlRoot = XmlElement & { localName?: string };
+
+/**
+ * Decode a logout message (bounded — see {@link MAX_LOGOUT_MESSAGE_BYTES}) and
+ * return its root element. The binding decides the encoding: HTTP-Redirect
+ * carries the XML DEFLATE-compressed before base64 (SAML 2.0 bindings
+ * §3.4.4.1), HTTP-POST base64 only.
+ */
+async function decodeLogoutMessage(b64: string, binding: SamlLogoutBinding['binding']): Promise<XmlRoot> {
+  const raw = Buffer.from(b64, 'base64');
+  // `maxOutputLength` makes an over-long inflate throw rather than allocate.
+  const xml = binding === 'redirect'
+    ? inflateRawSync(raw, { maxOutputLength: MAX_LOGOUT_MESSAGE_BYTES })
+    : raw;
+  if (xml.byteLength > MAX_LOGOUT_MESSAGE_BYTES) throw new Error('logout message too large');
+  const dom = await parseDomFromString(xml.toString('utf8'));
+  const root = (dom as unknown as { documentElement?: XmlRoot }).documentElement;
+  if (!root) throw new Error('no SAML message');
+  return root;
+}
+
+/**
+ * The message must be addressed to THIS org's SLO endpoint. node-saml only logs
+ * a mismatch, so a LogoutRequest the IdP signed for another service provider (it
+ * sends one to every SP during a single logout) — or for another org's endpoint
+ * here — would otherwise be accepted. Absent is tolerated, as on the ACS: the
+ * signature, the pinned issuer and the replay guard still bind it.
+ */
+function assertAddressedTo(root: XmlRoot, orgId: string): void {
+  const destination = root.getAttribute('Destination');
+  if (destination && destination !== samlSloUrl(orgId)) throw new Error('logout message addressed to another endpoint');
+}
+
+/**
  * Verify a LogoutRequest (IdP-initiated) or LogoutResponse (answering ours)
  * received at the SLO endpoint. Throws `SAML_INVALID_LOGOUT` on any failure.
  *
  * On top of node-saml's checks (issuer pinned to the org's IdP, validity window,
- * signature against the trusted certificates) this REQUIRES a signature on the
- * redirect binding — node-saml would accept an unsigned one — and refuses a
- * replayed LogoutRequest id, so one captured request can't be used to sign the
- * same person out over and over. A LogoutResponse must answer a LogoutRequest
- * this deployment sent (its `InResponseTo`, consumed on use).
+ * signature against the trusted certificates) this bounds the decoded size,
+ * requires the message to be addressed to this org's SLO endpoint, REQUIRES a
+ * signature on the redirect binding — node-saml would accept an unsigned one —
+ * and refuses a replayed LogoutRequest id, so one captured request can't be used
+ * to sign the same person out over and over. A LogoutResponse must answer a
+ * LogoutRequest this deployment sent (its `InResponseTo`, consumed on use).
  */
 export async function validateSamlLogoutMessage(
   cfg: SamlLoginConfig,
@@ -788,17 +824,18 @@ export async function validateSamlLogoutMessage(
       if (!message.query.Signature || !message.query.SigAlg) throw new Error('unsigned redirect-binding logout message');
       if (message.query.SAMLResponse) {
         // verifyLogoutResponse inside checks status, issuer and InResponseTo.
-        const inResponseTo = await logoutResponseInResponseTo(message.query.SAMLResponse, 'redirect');
+        const inResponseTo = logoutResponseInResponseTo(cfg.orgId, await decodeLogoutMessage(message.query.SAMLResponse, 'redirect'));
         await saml.validateRedirectAsync(message.query, message.rawQuery);
         await requestIdCache.remove(requestIdKey(cfg.orgId, inResponseTo));
         return { kind: 'response' };
       }
       if (!message.query.SAMLRequest) throw new Error('no SAML message');
+      assertAddressedTo(await decodeLogoutMessage(message.query.SAMLRequest, 'redirect'), cfg.orgId);
       const { profile } = await saml.validateRedirectAsync(message.query, message.rawQuery);
       return await claimLogoutRequest(cfg.orgId, profile);
     }
     if (message.body.SAMLResponse) {
-      const inResponseTo = await logoutResponseInResponseTo(message.body.SAMLResponse, 'post');
+      const inResponseTo = logoutResponseInResponseTo(cfg.orgId, await decodeLogoutMessage(message.body.SAMLResponse, 'post'));
       if (!(await requestIdCache.peek(requestIdKey(cfg.orgId, inResponseTo)))) throw new Error('LogoutResponse answers no request we sent');
       const { loggedOut } = await saml.validatePostResponseAsync({ SAMLResponse: message.body.SAMLResponse });
       if (!loggedOut) throw new Error('not a LogoutResponse');
@@ -806,6 +843,7 @@ export async function validateSamlLogoutMessage(
       return { kind: 'response' };
     }
     if (!message.body.SAMLRequest) throw new Error('no SAML message');
+    assertAddressedTo(await decodeLogoutMessage(message.body.SAMLRequest, 'post'), cfg.orgId);
     const { profile } = await saml.validatePostRequestAsync({ SAMLRequest: message.body.SAMLRequest });
     return await claimLogoutRequest(cfg.orgId, profile);
   } catch (err) {
@@ -814,19 +852,11 @@ export async function validateSamlLogoutMessage(
   }
 }
 
-/** The `InResponseTo` of a LogoutResponse, required to be present. The binding
- *  decides the encoding: HTTP-Redirect carries the XML DEFLATE-compressed
- *  before base64 (SAML 2.0 bindings §3.4.4.1), HTTP-POST base64 only. Named by
- *  binding rather than by a bare `deflated` flag so the call sites read as the
- *  binding they are already branching on. */
-async function logoutResponseInResponseTo(b64: string, binding: SamlLogoutBinding['binding']): Promise<string> {
-  const { inflateRawSync } = await import('zlib');
-  const xml = binding === 'redirect'
-    ? inflateRawSync(Buffer.from(b64, 'base64')).toString('utf8')
-    : Buffer.from(b64, 'base64').toString('utf8');
-  const dom = await parseDomFromString(xml);
-  const root = (dom as unknown as { documentElement?: XmlElement & { localName?: string } }).documentElement;
-  if (!root || root.localName !== 'LogoutResponse') throw new Error('not a LogoutResponse');
+/** The `InResponseTo` of a LogoutResponse addressed to this org, required to be
+ *  present. */
+function logoutResponseInResponseTo(orgId: string, root: XmlRoot): string {
+  if (root.localName !== 'LogoutResponse') throw new Error('not a LogoutResponse');
+  assertAddressedTo(root, orgId);
   const inResponseTo = root.getAttribute('InResponseTo');
   if (!inResponseTo) throw new Error('LogoutResponse has no InResponseTo');
   return inResponseTo;

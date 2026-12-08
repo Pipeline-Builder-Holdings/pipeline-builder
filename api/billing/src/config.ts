@@ -338,7 +338,7 @@ export const config: AppConfig = {
     declineBackoffDays: envInt('OFFERS_DECLINE_BACKOFF_DAYS', DEFAULT_DECLINE_BACKOFF_DAYS, { min: 0 }),
     annoyanceCostCents: envInt('OFFERS_ANNOYANCE_COST_CENTS', DEFAULT_ANNOYANCE_COST_CENTS, { min: 0 }),
   },
-  port: envInt('PORT', 3000, { min: 1 }),
+  port: envInt('PORT', 3000, { min: 1, max: 65_535 }),
   billingProvider: resolveBillingProvider(),
 
   mongodb: {

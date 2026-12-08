@@ -7,6 +7,7 @@ import { createSoftDeletePurgeScheduler } from '@pipeline-builder/pipeline-data'
 
 import { mountRoutes } from './app-routes.js';
 import { startRemediationRolloutWorker } from './helpers/remediation-rollout.js';
+import { readEveryPipelineSetting } from './read-every-setting.js';
 import { startKeyInvalidation } from './runners/deps.js';
 import { startRunnerDispatch } from './runners/dispatch-queue.js';
 import { initRunnerKeyEncryption } from './runners/key-crypto.js';
@@ -61,6 +62,11 @@ const runnerDispatch = startRunnerDispatch();
 
 // Nightly CVE remediation, Stage 3: the leader-locked rollout worker (waves, rollbacks, progress reports).
 const remediationRollout = startRemediationRolloutWorker();
+
+// Every knob read now (the service's own, the runner settings, pipeline-data's
+// and ai-core's): a bad value of one only read per call is recorded before
+// runServer's env check, so it refuses the boot instead of warning later.
+readEveryPipelineSetting();
 
 void runServer(app, {
   name: 'Pipeline Service',

@@ -1,6 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+// Every lazily read ai-core knob, read at a service's boot before its env check.
+export { readEveryAiCoreSetting } from './config.js';
+
 export {
   getAvailableProviders,
   getProviderModels,

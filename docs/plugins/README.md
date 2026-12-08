@@ -189,8 +189,8 @@ flowchart LR
 
 ## Requirements
 
-- **All plugins run as AWS CodeBuild steps** (`CodeBuildStep` in `CodePipeline`). The Pipeline Builder CDK construct wires each plugin into the pipeline as an isolated build action.
-- **Each plugin consists of three files**: a `Dockerfile` that defines the build environment, a `plugin-spec.yaml` that declares metadata and commands, and a `plugin.zip` that packages both for upload.
+- **Plugins run as AWS CodeBuild steps** (`CodeBuildStep` in `CodePipeline`) — every catalog plugin except `infrastructure/manual-approval`, a `ManualApprovalStep` gate. The Pipeline Builder CDK construct wires each plugin into the pipeline as an isolated build action.
+- **Each plugin is a small set of files**: a `Dockerfile` that defines the build environment, a `plugin-spec.yaml` that declares metadata and commands, a `config.yaml` with the build configuration, an optional `README.md`, and a `plugin.zip` that packages them for upload.
 - **Plugins requiring tokens or API keys inject them at runtime** via CodeBuild environment secrets (backed by AWS Secrets Manager or SSM Parameter Store). Secrets are **never** baked into the Dockerfile via `ENV` or `ARG` instructions.
 
 Refer to the [Secrets Reference](#secrets-reference) table below for a complete list of vendor plugins and their required secrets.
@@ -208,7 +208,7 @@ The following table lists every plugin that requires external tokens or credenti
 | dependency-check | security | `NVD_API_KEY` (optional) | [nvd.nist.gov](https://nvd.nist.gov) |
 | veracode | security | `VERACODE_API_ID`, `VERACODE_API_KEY` | [veracode.com](https://veracode.com) |
 | checkmarx | security | `CX_CLIENT_SECRET` | [checkmarx.com](https://checkmarx.com) |
-| prisma-cloud | security | `PRISMA_ACCESS_KEY`, `PRISMA_SECRET_KEY` | [paloaltonetworks.com](https://www.paloaltonetworks.com) |
+| prisma-cloud | security | `PRISMA_ACCESS_KEY`, `PRISMA_SECRET_KEY` (optional; only for twistcli image scans) | [paloaltonetworks.com](https://www.paloaltonetworks.com) |
 | mend | security | `MEND_API_KEY`, `MEND_ORG_TOKEN` | [mend.io](https://www.mend.io) |
 | gitguardian | security | `GITGUARDIAN_API_KEY` | [gitguardian.com](https://www.gitguardian.com) |
 | fortify | security | `FOD_CLIENT_ID`, `FOD_CLIENT_SECRET` or `FORTIFY_SSC_TOKEN` | [microfocus.com](https://www.microfocus.com) |
@@ -232,8 +232,8 @@ The following table lists every plugin that requires external tokens or credenti
 | pulumi | deploy | `PULUMI_ACCESS_TOKEN` | [pulumi.com](https://www.pulumi.com) |
 | gcloud-deploy | deploy | `GOOGLE_APPLICATION_CREDENTIALS` | [cloud.google.com](https://cloud.google.com) |
 | azure-deploy | deploy | `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_ID` | [azure.microsoft.com](https://azure.microsoft.com) |
-| kubectl-deploy | deploy | `KUBECONFIG_DATA` (base64) | - |
-| helm-deploy | deploy | `KUBECONFIG_DATA` (base64) | - |
+| kubectl-deploy | deploy | `KUBECONFIG_DATA` (base64; optional when the CodeBuild role reaches EKS through IAM) | - |
+| helm-deploy | deploy | `KUBECONFIG_DATA` (base64; optional when the CodeBuild role reaches EKS through IAM) | - |
 | serverless-framework | deploy | `SERVERLESS_ACCESS_KEY` (optional; v4 licence key) | [serverless.com](https://www.serverless.com) |
 | flyway | deploy | `FLYWAY_USER`, `FLYWAY_PASSWORD` | [flywaydb.org](https://flywaydb.org) |
 | slack-notify | notification | `SLACK_WEBHOOK_URL` | [api.slack.com](https://api.slack.com) |
@@ -241,7 +241,7 @@ The following table lists every plugin that requires external tokens or credenti
 | pagerduty-notify | notification | `PAGERDUTY_ROUTING_KEY` | [pagerduty.com](https://www.pagerduty.com) |
 | email-notify | notification | `SMTP_PASSWORD` (optional) | - |
 | github-status | notification | `GITHUB_TOKEN` | [github.com](https://github.com) |
-| dockerfile-multi-provider | ai | `AI_API_KEY` (varies by provider) | - |
+| dockerfile-multi-provider | ai | `AI_API_KEY` (optional in the spec; needed for every provider except `bedrock`) | - |
 
 ---
 
@@ -272,7 +272,7 @@ pipeline-builder/acme-corp/SNYK_TOKEN
      --secret-string "your-token-value"
    ```
 
-3. **Deploy your pipeline** — the pipeline builder automatically injects each declared secret as a `SECRETS_MANAGER`-type environment variable in the CodeBuild step. No additional configuration is needed in the pipeline definition.
+3. **Deploy your pipeline** — the pipeline builder automatically injects each **required** secret as a `SECRETS_MANAGER`-type environment variable in the CodeBuild step. No additional configuration is needed in the pipeline definition.
 
 ### Obtaining credentials
 
@@ -320,7 +320,7 @@ Where to get each value before you store it under `pipeline-builder/{orgId}/{sec
 When a pipeline is synthesized, the builder:
 
 1. Reads the plugin's `secrets` array from the database
-2. For each secret, generates a CodeBuild environment variable with `type: SECRETS_MANAGER` and `value: pipeline-builder/{orgId}/{secretName}`
+2. For each **required** secret, generates a CodeBuild environment variable with `type: SECRETS_MANAGER` and `value: pipeline-builder/{orgId}/{secretName}` (the `pipeline-builder` prefix is `SECRETS_PATH_PREFIX`'s default)
 3. At build time, AWS CodeBuild resolves the secret name from Secrets Manager and injects the plaintext value into the build environment
 
 ```yaml
@@ -340,7 +340,8 @@ environmentVariables:
 ### Required vs Optional Secrets
 
 - **`required: true`** — The secret must exist in Secrets Manager before the pipeline runs. CodeBuild will fail if it can't resolve the secret.
-- **`required: false`** — The secret is still injected if it exists, but the plugin should handle the case where it's missing (e.g., skip an optional integration).
+- **`required: false`** — The secret is **not** wired as a `SECRETS_MANAGER` variable: CodeBuild treats every such variable as mandatory and would fail the build at `DOWNLOAD_SOURCE` when the secret is absent. The plugin reads it only where you provision it yourself (for example as a step env value), and must handle the case where it's missing (e.g., skip an optional integration).
+- **Reserved names** — `platform`, `registry-push`, `pipeline-registry-write` and `reporting-ingest` are platform-owned leaves under the same prefix (the org's automation and registry credentials). A spec declaring one is refused at upload, and synth refuses it too.
 
 ### Multi-Organization Isolation
 
@@ -353,7 +354,7 @@ Each organization's secrets are scoped by their `orgId` in the naming convention
 
 ### IAM Permissions
 
-The CodeBuild service role must have permission to read secrets matching the naming pattern. Add this policy to your CodeBuild role:
+The CodeBuild step role must be able to read each injected secret. CDK grants this automatically — every `SECRETS_MANAGER` variable gives the step's role `secretsmanager:GetSecretValue` on exactly that secret. If you manage the role yourself, the equivalent policy is:
 
 ```json
 {
@@ -435,21 +436,27 @@ env:
 
 | Field | Description |
 |-------|-------------|
-| `name` | Unique plugin identifier used in pipeline definitions |
+| `name` | Unique plugin identifier used in pipeline definitions (required; lowercase letters, digits and hyphens) |
 | `description` | Human-readable summary shown in the plugin catalog |
 | `keywords` | Tags for search and categorization |
 | `category` | Catalog category the plugin belongs to (e.g. `security`, `deploy`) |
-| `version` | Semantic version of the plugin |
-| `pluginType` | `CodeBuildStep` (default), `ManualApprovalStep` (a native gate — see `infrastructure/manual-approval`), or `ShellStep` |
+| `version` | Semantic version of the plugin (required; `x.y.z` with optional `-prerelease` / `+build`) |
+| `pluginType` | `CodeBuildStep` (default), `ManualApprovalStep` (a native gate — see `infrastructure/manual-approval`), `ShellStep`, or `BuildImage` (reserved for the managed toolchain images `pipeline-bootstrap` and `cdk-synth`; never usable as a step) |
 | `computeType` | CodeBuild instance size: `SMALL` (3 GB / 2 vCPU), `MEDIUM` (7 GB / 4 vCPU), `LARGE` (15 GB / 8 vCPU), or `X2_LARGE` (145 GB / 72 vCPU) |
-| `timeout` | Maximum execution time in minutes |
+| `timeout` | Maximum execution time in minutes (a non-negative integer; a `ManualApprovalStep` may declare `0`) |
 | `failureBehavior` | What happens on failure: `fail` (stop pipeline), `warn` (continue with warning), `ignore` |
-| `secrets` | List of required secrets with `name`, `required` (boolean), and `description` |
+| `secrets` | List of secrets with `name`, `required` (boolean), and `description`. The platform-reserved names (`platform`, `registry-push`, `pipeline-registry-write`, `reporting-ingest`) are refused |
 | `primaryOutputDirectory` | Directory where build artifacts are written |
 | `dockerfile` | Path to the Dockerfile relative to the plugin root |
 | `installCommands` | Commands run during the install phase (dependency setup) |
-| `commands` | Commands run during the build phase (the actual work) |
+| `commands` | Commands run during the build phase (the actual work). Required for every type except `ManualApprovalStep` and `BuildImage` |
 | `env` | Default environment variables (non-secret values only) |
+| `buildArgs` | Docker build arguments passed at image build (string map) |
+| `metadata` | Default step metadata (string / number / boolean values) |
+| `requiredMetadata`, `requiredVars` | Metadata keys and pipeline vars a step using the plugin must supply |
+| `metadataTypes`, `varsTypes` | Declared value type per metadata key / var, checked by the [template contract](../templates.md) |
+| `network.egress` | Hostnames the plugin contacts — bare names, one leading `*.` allowed, at most 50. Trust metadata shown to reviewers and installers |
+| `toolchain`, `sourceDigest` | `BuildImage` only: the exact tool versions the managed image carries and its build-input sha256 |
 | `smokeTest` | Optional shell command run after `docker build` to assert the tool is on `PATH` and reports a version |
 | `summary` | Optional one-line card summary (≤ 160). When absent it is the first sentence of the description |
 | `license` | SPDX license identifier from the allowlist (e.g. `Apache-2.0`, `MIT`) |
@@ -497,12 +504,12 @@ field with its detected value and a source badge (Spec / README / Dockerfile /
 Generated), with **Accept**, **Edit** and **Accept all**.
 
 **Over the API**, `POST /api/plugins/inspect` (the same multipart zip) returns
-what would be detected, and `POST /api/plugins` takes an optional `metadata`
+what would be detected, and the upload (`POST /api/plugins/upload`, which the gateway routes to the plugin service's `POST /plugins` with the 4 GB upload body limit) takes an optional `metadata`
 part with your edits — only the fields you changed; `null` clears one. Without
 the part, every detected value is accepted, so scripts keep working unchanged:
 
 ```bash
-curl -X POST https://localhost:8443/api/plugins \
+curl -X POST https://localhost:8443/api/plugins/upload \
   -H "Authorization: Bearer $TOKEN" -H "x-org-id: $ORG_ID" \
   -F "plugin=@my-plugin.zip" \
   -F 'metadata={"summary":"Scans images for CVEs.","homepageUrl":null}'
@@ -559,7 +566,7 @@ at `<registry>/<ns>/<name>@sha256:…` — the verified digest — never at
 can push to its org's namespace, so pinning the digest is what stops a re-pushed
 tag from running unverified.
 
-**Signing keys.** `PLUGIN_SIGNING_MODE=local` (docker, minikube, ec2 default)
+**Signing keys.** `PLUGIN_SIGNING_MODE=local` (the default in every `.env.example`: docker, minikube, ec2 and eks)
 uses an EC P-256 key generated by `deploy/bin/plugin-signing-keys.sh`;
 `PLUGIN_SIGNING_MODE=kms` uses an AWS KMS `ECC_NIST_P256` key, referenced by alias.
 Signing is key-based with the public transparency log off — Rekor would publish
@@ -661,9 +668,10 @@ with EACCES until source ownership is handled too.
 |---|---|---|---|
 | Deprecate | `POST /api/plugins/:id/deprecate` `{ message? }` | Plugins table row action **Deprecate version**; `pipeline-manager plugin deprecate --id <id> [--message <text>]` | Still resolves, but `/plugins/lookup` answers with a `PLUGIN_DEPRECATED` warning that synth prints, and AI generation stops offering it. `{ "deprecated": false }` (**Clear deprecation**; `--undo`) reverses it |
 | Yank | `POST /api/plugins/:id/yank` `{ reason }` | Row action **Yank version**; `pipeline-manager plugin yank --id <id> --reason <text>` | Stops resolving for ranges, `latest` and the default. An exact pin still resolves, with a `PLUGIN_YANKED` warning carrying the reason. Yanking the default promotes the next one. A version published to the ecosystem answers 409: request the yank there |
-| Delete | `DELETE /api/plugins/:id` | Row action **Delete plugin** | Refused (409 `PLUGIN_VERSION_IN_USE`) while pipelines use the version or it is listed, unless `?force=true` with a step-up. Never allowed while a publish request references it |
+| Unyank | `POST /api/plugins/:id/unyank` `{ reason? }` | Row action **Unyank version** | Reverses a yank: the version resolves for ranges and `latest` again, but does not become the default again. Audited `plugin.version.unyank`. A listed version is unyanked by the system org |
+| Delete | `DELETE /api/plugins/:id` | Row action **Delete plugin** | Refused (409 `PLUGIN_VERSION_IN_USE`) while any pipeline references the version — no override. A version published to a listing is refused the same way unless `?force=true` with a step-up. Never allowed while a publish request references it |
 
-Both actions need `plugins:write` (and `plugins:publish` for a public
+Deprecate, yank and unyank need `plugins:write` (and `plugins:publish` for a public
 version), the same gate as editing. The plugins table shows a **Deprecated** or
 **Yanked** badge on the version (hover for the message or reason), and the
 detail view explains what the state means.
@@ -728,7 +736,9 @@ for the system-org side.
   fixed by a yank plus a new version.
 - **Trust tiers.** Official (the `pipeline-builder` publisher: the system org's
   catalog), Verified (Team, Business and Enterprise publishers approved by the system
-  org), Community (any signed-in org within its `listings` limit). A tier change,
+  org), Community (any signed-in org within its `listings` limit), Unverified
+  (anonymous submissions under the platform's `community` publisher; a suspended
+  publisher's images are also re-signed as Unverified). A tier change,
   suspension or ownership transfer re-signs every published image.
 - **The Official catalog.** `deploy/bin/load-plugins.sh` uploads every plugin
   under `deploy/plugins/` to the system org with `visibility=public` and
@@ -756,8 +766,10 @@ An org uses another publisher's listing by **installing** it. See
 - **Consumption policy.** Each org decides which tiers it allows
   (`allowedTiers`), which need an approver (`requireApprovalTiers`), which get
   secrets (`secretsAllowedTiers`: lower tiers get none, even if declared), the
-  advisory block level (`blockOnAdvisory`), and which listings are blocked
-  outright (`blockedListings`). Teams inherit the root's installs and policy
+  advisory block level (`blockOnAdvisory`), which listings are blocked
+  outright (`blockedListings`), what a new own version that shadows a listing
+  does (`shadowing`: `allow`, `warn` or `deny`), and how many fixable High
+  findings make a version's warning louder (`warnFixableHigh`). Teams inherit the root's installs and policy
   and may only tighten the policy.
 - **References.** `plugin: { name: trivy }` resolves the org's own plugin,
   then (for a team) the parent's shared one, then the Official listing through

@@ -375,18 +375,20 @@ export async function discoverRunner(
   return refuse('PIPELINE_NOT_FOUND_IN_RUNNERS', 'No pipeline runner found this pipeline (by its pb.pipeline-id tag).', 'not_found', [], { runnersChecked: labels });
 }
 
-/**
- * The background probe (pipeline registration, and Find runner again): run
- * discovery for a pipeline and record the outcome on its registry row. Never
- * throws — every outcome, including a refusal, is the recorded status. A single
- * match replaces the link; anything else keeps the old `runner_id`.
- */
 /** The probe's input: `runnerId` limits it to that one eligible runner (the one picked at registration). */
 export type LinkProbeInput = Pick<RouteInput, 'pipelineId' | 'orgId' | 'parentOrgId' | 'requestedBy'> & { runnerId?: string };
 
 /**
- * Probe and record the link. `before` is the row as it was before the caller
- * marked it `checking` (registration does, to answer `checking` at once).
+ * The background probe (pipeline registration, and Find runner again): run
+ * discovery for a pipeline and record the outcome on its registry row. Never
+ * throws. A single match replaces the link; a miss or an ambiguity is recorded
+ * and keeps the old `runner_id`. `before` is the row as it was before the
+ * caller marked it `checking` (registration and Find runner again do, to answer
+ * `checking` at once).
+ *
+ * A probe that never asked a runner (the platform refused: paused, the key
+ * service or the org's key; or an error) puts back what `before` said — the row
+ * is never left `checking`, nor rewritten from it.
  *
  * A picked runner that misses never breaks a working link: when the pipeline
  * was linked to ANOTHER runner, that link (and its detail) is put back and the
@@ -406,12 +408,12 @@ export async function probeRunnerLink(deps: RunnerDeps, input: LinkProbeInput, b
   } catch (err) {
     const prior = before ?? link;
     const keepOther = !!input.runnerId && !!prior?.runnerId && prior.runnerId !== input.runnerId && statusBefore(prior) === 'linked';
-    if (err instanceof RunnerRouteError) {
+    if (err instanceof RunnerRouteError && !(err.code in PLATFORM_REFUSALS)) {
       if (keepOther) await writeLink(deps, input, 'linked', prior!.linkDetail ?? null);
       return err.code === 'AMBIGUOUS_RUNNER' || err.code === 'AMBIGUOUS_PIPELINE' ? 'ambiguous' : 'not_found';
     }
     logger.warn('Background runner-link probe failed', { pipelineId: input.pipelineId, error: errorMessage(err) });
-    // Find runner again marked the row `checking` before this ran: never leave it there.
+    // Nothing was learned: put back what the row said before it was marked `checking`.
     if (prior) await writeLink(deps, input, statusBefore(prior), prior.linkDetail ?? null);
     return 'not_found';
   }

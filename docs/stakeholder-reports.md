@@ -98,8 +98,8 @@ A **template** fixes the section list and the cadence:
 
 | Template | Cadence | For |
 |---|---|---|
-| Weekly delivery | weekly | What shipped and what broke, for a manager who wants one screen on Monday. |
-| Monthly health | monthly | Delivery plus reliability and plugin health, with the month-over-month move. |
+| Weekly delivery summary | weekly | What shipped and what broke, for a manager who wants one screen on Monday. |
+| Monthly engineering health | monthly | Delivery plus reliability and plugin health, with the month-over-month move. |
 | Quarterly review | quarterly | The full picture for a review conversation, including trends. |
 
 Sections come from the same queries the dashboards run, over the same window — so a manager who compares a report with the dashboard finds the same numbers. A section whose entitlement the org lacks (the DORA sections need `advanced_reporting`) renders **locked** and the rest of the report still goes out; a section that fails to compute says so. Neither silently becomes a zero.
@@ -325,7 +325,7 @@ Cost is bounded two ways: a per-run output cap, and an `aiCalls` quota slot **re
 |---|---|
 | `report list` | Saved reports, their schedule, and the pause reason if any. |
 | `report create` | Save a new scheduled report. The creator owns it. |
-| `report run --period 2026-W38` | Compose one period. Omit `--period` for the last complete one. |
+| `report run --id <id> --period 2026-W38` | Compose one period. Omit `--period` for the last complete one; `--regenerate` produces version N+1. |
 | `report publish --run <id>` | Publish a composed run. Needs `reports:publish`. |
 | `report link --run <id>` | Mint an expiring read-only link. Shown once. |
 | `report pdf --run <id> [--out <file>]` | Download the run as a PDF. Needs `reports:read`. |
@@ -337,7 +337,7 @@ Every gate is the server's. The CLI checks nothing and prints a refusal as the s
 
 ## Plans
 
-Included in **Enterprise** and **Unlimited**; sold as a $30/month add-on to **Pro**, **Team** and **Business**. Not offered on Developer — a single developer has nobody to report upward to. It also rides the **Analytics Suite** combo alongside Advanced Reporting and Team Usage Analytics, at ~30% off the three list prices. See [Billing Bundles](billing-bundles.md).
+Included in **Enterprise** and **Unlimited**; sold as a $30/month add-on to **Pro**, **Team** and **Business**. Not offered on Developer — a single developer has nobody to report upward to. It also rides the **Analytics Suite** combo alongside Advanced Reporting and Team Usage Analytics, at ~30% off the three list prices, and the **Insights Bundle** with Team Usage Analytics alone (~30% off the pair; the combo Business can form, since Advanced Reporting is already included there). See [Billing Bundles](billing-bundles.md).
 
 **The add-on carries the DORA sections of a report.** A buyer does not also need Advanced Reporting to get them — the live DORA dashboard stays behind that feature, but the report's own panels do not, because an add-on whose headline numbers are locked behind a second purchase is not what its description promises.
 

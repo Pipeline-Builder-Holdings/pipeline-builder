@@ -120,8 +120,6 @@ export interface InvitationAuditInfo {
   droppedRoleIds?: string[];
 }
 
-/** {@link InvitationAuditInfo} plus the id of the user who accepted — resolved
- *  server-side on the OAuth-accept path where there is no `req.user`. */
 /**
  * What the inviter needs to be told, carried OUT of the accepting transaction
  * so the mail is sent once, after commit. See {@link InvitationService.processAcceptance}.
@@ -142,6 +140,8 @@ interface AcceptedRoles {
   dropped: string[];
 }
 
+/** {@link InvitationAuditInfo} plus the id of the user who accepted — resolved
+ *  server-side on the OAuth-accept path where there is no `req.user`. */
 export interface InvitationAcceptResult extends InvitationAuditInfo {
   userId: string;
 }
@@ -265,7 +265,7 @@ class InvitationService {
     // admitting people too. A platform superadmin inviter keeps the standing
     // the send route gave them. Refused as revoked — which is what the
     // inviter's removal does to their pending invitations
-    // (`revokePendingInvitationsBy`); this is the backstop for a lost authority
+    // (`revokePendingInvitationsSentBy`); this is the backstop for a lost authority
     // that revocation does not see (a permission change, an inherited
     // parent-org authority).
     const inviterIsOwner = !!inviterDoc && String((org as { owner?: unknown }).owner ?? '') === String(invitation.invitedBy);
@@ -506,8 +506,16 @@ class InvitationService {
           data.allowedOAuthProviders = input.allowedOAuthProviders;
         }
 
-        const [invite] = await Invitation.create([data], { session });
-        return invite;
+        try {
+          const [invite] = await Invitation.create([data], { session });
+          return invite;
+        } catch (err) {
+          // A concurrent send to the same address read "no pending invite" too;
+          // the partial unique index on (organizationId, email) where pending
+          // refused this one. Same answer as the in-transaction check above.
+          if ((err as { code?: number }).code === 11000) throw new Error(INV_ALREADY_SENT);
+          throw err;
+        }
       });
 
       const inviter = await User.findById(input.inviterId).session(session);

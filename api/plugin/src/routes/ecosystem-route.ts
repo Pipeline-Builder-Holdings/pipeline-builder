@@ -6,6 +6,7 @@ import { withRoute, type WithRouteOptions } from '@pipeline-builder/api-server';
 import type { Request, RequestHandler, Response } from 'express';
 import type { ZodType } from 'zod';
 
+import { firstIssueMessage } from './validation-message.js';
 import { callerFromRequest, EcosystemError, type Caller } from '../services/ecosystem/context.js';
 
 /**
@@ -62,9 +63,7 @@ export function bodyFrom<T>(req: Request, schema: ZodType<T>): T {
       throw new EcosystemError(ErrorCode.MISSING_REQUIRED_FIELD, `${issue.path.join('.')} is required`);
     }
   }
-  // An unknown field's issue sits at the root: say what it is without the
-  // empty "<path>: " prefix `validate` would give it.
-  throw new EcosystemError(ErrorCode.VALIDATION_ERROR, issue && issue.path.length === 0 ? issue.message : result.error);
+  throw new EcosystemError(ErrorCode.VALIDATION_ERROR, firstIssueMessage(result.zodError));
 }
 
 /** A route parameter as a string. */

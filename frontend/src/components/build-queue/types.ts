@@ -15,7 +15,8 @@ export interface FailedJob {
    * path does. Such a build can never be retried — the re-enqueued job dies
    * immediately with "Build context missing" — so the row offers re-upload
    * instead of a button that only produces an error that reads like data loss.
-   * Absent on the DLQ view, where replay sources differently.
+   * The DLQ view carries it too: a dead-lettered build whose context went
+   * missing cannot be replayed either (the server refuses it 409).
    */
   contextAvailable?: boolean;
   /**

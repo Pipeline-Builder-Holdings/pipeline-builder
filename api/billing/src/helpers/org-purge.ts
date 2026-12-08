@@ -3,7 +3,9 @@
 
 /**
  * Tear one org's billing state down: cancel its live subscriptions at the
- * payment provider, IMMEDIATELY, then drop its subscriptions and billing events.
+ * payment provider, IMMEDIATELY, then drop its subscriptions and billing events
+ * — and every other billing-side row keyed to the org: its offers, the usage
+ * profiles they were argued from, any do-not-offer veto, and the invoice mirror.
  *
  * Immediate, not at period end: the cascade leg fires only at the FINAL purge
  * (platform's `purgeExpiredOrgs`, after the soft-delete restore window has
@@ -33,7 +35,11 @@
 import { actorId as auditActorId, createLogger, errorMessage, recordAudit } from '@pipeline-builder/api-core';
 import { TERMINAL_SUBSCRIPTION_STATUSES } from './subscription-status.js';
 import { BillingEvent } from '../models/billing-event.js';
+import { BillingInvoice } from '../models/billing-invoice.js';
+import { OfferExclusion } from '../models/offer-exclusion.js';
+import { Offer } from '../models/offer.js';
 import { Subscription } from '../models/subscription.js';
+import { UsageProfile } from '../models/usage-profile.js';
 import { getPaymentProvider } from '../providers/provider-factory.js';
 
 const logger = createLogger('billing-org-purge');
@@ -50,6 +56,14 @@ export interface OrgBillingPurgeResult {
   subscriptions: number;
   /** Billing-event rows removed. */
   billingEvents: number;
+  /** Offer rows (sent offers and suppression records) removed. */
+  offers: number;
+  /** Usage-profile rows (the offers signal store) removed. */
+  usageProfiles: number;
+  /** Do-not-offer veto rows removed. */
+  offerExclusions: number;
+  /** Invoice-mirror rows removed (none while a subscription is retained). */
+  invoices: number;
   /** Subscriptions KEPT because they may still be billing at the provider (retry). */
   retained: number;
 }
@@ -132,6 +146,21 @@ export async function purgeOrgBilling(orgId: string, actor: string | undefined):
     survivors.length ? { orgId, subscriptionId: { $nin: survivors } } : { orgId },
   );
 
+  // The offers path keeps per-org history (decisions, the usage profiles they
+  // were argued from, the operator's veto). None of it has a purpose once the
+  // org is gone, and the profiles are the org's usage record — it goes with the
+  // org rather than outliving it. Independent of a surviving subscription: no
+  // offer is ever made to a purged org.
+  const [offerDelete, profileDelete, exclusionDelete] = await Promise.all([
+    Offer.deleteMany({ orgId }),
+    UsageProfile.deleteMany({ orgId }),
+    OfferExclusion.deleteMany({ orgId }),
+  ]);
+  // The invoice mirror carries no subscription id, so it cannot be split per
+  // survivor like the events: it stays whole while anything may still be
+  // billing (the retry that settles the survivor drops it), and goes otherwise.
+  const invoiceDelete = survivors.length ? null : await BillingInvoice.deleteMany({ orgId });
+
   // Mirror each removed billable subscription to the central audit trail.
   // Fire-and-forget; details are an id-only whitelist.
   for (const sub of removed) {
@@ -147,6 +176,10 @@ export async function purgeOrgBilling(orgId: string, actor: string | undefined):
   const result = {
     subscriptions: subDelete.deletedCount ?? 0,
     billingEvents: eventDelete.deletedCount ?? 0,
+    offers: offerDelete.deletedCount ?? 0,
+    usageProfiles: profileDelete.deletedCount ?? 0,
+    offerExclusions: exclusionDelete.deletedCount ?? 0,
+    invoices: invoiceDelete?.deletedCount ?? 0,
     retained: survivors.length,
   };
   logger.info('Org billing purge complete', { orgId, ...result });

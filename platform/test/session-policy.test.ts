@@ -114,4 +114,12 @@ describe('interactive session expiry', () => {
     expect(interactiveSessionEndReason({ authTime: ago(31), lastActiveAt: minsAgo(1) }, limits, now)).toBe('max-age');
     expect(interactiveSessionEndReason({ authTime: ago(1), lastActiveAt: minsAgo(1) }, limits, now)).toBeNull();
   });
+
+  it('fails CLOSED on a slot whose timestamps do not parse', () => {
+    // An unparseable date is NaN, and every `NaN <= now` comparison is false —
+    // so without this the slot would be inside both bounds forever.
+    expect(interactiveSessionEndReason({ authTime: 'not-a-date', lastActiveAt: minsAgo(1) }, limits, now)).toBe('max-age');
+    expect(interactiveSessionEndReason({ authTime: ago(1), lastActiveAt: 'not-a-date' }, limits, now)).toBe('idle');
+    expect(interactiveSessionExpired({ authTime: undefined as unknown as Date, lastActiveAt: minsAgo(1) }, limits, now)).toBe(true);
+  });
 });

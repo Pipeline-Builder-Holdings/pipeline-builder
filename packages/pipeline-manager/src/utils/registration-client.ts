@@ -8,8 +8,15 @@ import { getSecretJson } from './aws-secrets.js';
 import { printInfo, printWarning } from './output-utils.js';
 import { secretNameForOrg } from './platform-secret.js';
 
-/** The command that provisions the registration key, named in every skip warning. */
-export const REGISTRATION_KEY_COMMAND = `pipeline-manager infra store-token --scope ${PIPELINE_REGISTRATION_CAPABILITY} --schedule`;
+/** The command that provisions the registration key. */
+export const REGISTRATION_KEY_COMMAND = `pipeline-manager infra store-token --scope ${PIPELINE_REGISTRATION_CAPABILITY}`;
+
+/**
+ * The fix named in every skip warning: provision the key, then (re-)run the
+ * account connector, whose key renewal rotates every credential `store-token`
+ * has stored in its home region when it runs. store-token schedules nothing.
+ */
+export const REGISTRATION_KEY_FIX = `${REGISTRATION_KEY_COMMAND}, then pipeline-manager infra setup-account so the account's key renewal rotates it`;
 
 /**
  * The client a pipeline-registry write (`POST /pipelines/registry`) is made with.
@@ -41,7 +48,7 @@ export async function resolveRegistrationClient(opts: {
     || (opts.orgId ? secretNameForOrg(opts.orgId, PIPELINE_REGISTRATION_SECRET_LEAF) : undefined);
   if (!secretName) {
     printWarning(`SKIPPING pipeline registration: no ${PIPELINE_REGISTRATION_SECRET_ENV} and no orgId to derive the registration key's secret from. `
-      + `The stored platform key cannot register pipelines. Provision the registration key with: ${REGISTRATION_KEY_COMMAND}`);
+      + `The stored platform key cannot register pipelines. Provision the registration key with: ${REGISTRATION_KEY_FIX}`);
     return undefined;
   }
 
@@ -52,11 +59,11 @@ export async function resolveRegistrationClient(opts: {
   } catch (err) {
     printWarning(`SKIPPING pipeline registration: could not read the registration key from ${secretName} (${errorMessage(err)}). `
       + 'The stored platform key cannot register pipelines, so the platform\'s step manifest for this pipeline is now stale. '
-      + `Provision the registration key with: ${REGISTRATION_KEY_COMMAND}`);
+      + `Provision the registration key with: ${REGISTRATION_KEY_FIX}`);
     return undefined;
   }
   if (!key) {
-    printWarning(`SKIPPING pipeline registration: ${secretName} holds no key (password field). Re-provision it with: ${REGISTRATION_KEY_COMMAND}`);
+    printWarning(`SKIPPING pipeline registration: ${secretName} holds no key (password field). Re-provision it with: ${REGISTRATION_KEY_FIX}`);
     return undefined;
   }
 

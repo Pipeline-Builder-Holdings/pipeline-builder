@@ -16,29 +16,38 @@
  * plus one written back with `$set` silently swallows a sign-out-everywhere (or
  * any other bump) that lands between the read and the save, so sessions opened
  * at the version that bump produced would survive the password change.
+ *
+ * An outstanding forgot-password link dies here too: it was minted to replace
+ * the password that no longer exists, and a person who changes a password they
+ * suspect someone else holds must not leave that someone a way to set another.
  */
 
 import { deleteAllSlots } from './session/session-store.js';
-import { User, type UserDocument } from '../models/index.js';
+import { accessTokenVersion } from '../helpers/access-version.js';
+import { PasswordResetToken, User, type UserDocument } from '../models/index.js';
 
 /**
  * Replace `user`'s password and revoke every session: hashed save, atomic
- * `tokenVersion` bump, every refresh slot dropped. The in-memory `user` carries
- * the new version afterwards (unmarked, so a later `save()` never writes it
- * back). The caller publishes the revocation and revokes access keys.
+ * `tokenVersion` bump, every refresh slot and forgot-password link dropped. The
+ * in-memory `user` carries the new version afterwards (unmarked, so a later
+ * `save()` never writes it back). Returns the access-token version the bump
+ * produced (`undefined` when the account vanished meanwhile) — the caller
+ * publishes it as the revocation and revokes access keys.
  */
-export async function replacePasswordAndEndSessions(user: UserDocument, newPassword: string): Promise<void> {
+export async function replacePasswordAndEndSessions(user: UserDocument, newPassword: string): Promise<number | undefined> {
   user.password = newPassword;
   // `save()` writes only modified paths — the password, via the hashing hook.
   await user.save();
   const bumped = await User.findOneAndUpdate(
     { _id: user._id },
     { $inc: { tokenVersion: 1 } },
-    { returnDocument: 'after', projection: { tokenVersion: 1 } },
+    { returnDocument: 'after', projection: { tokenVersion: 1, claimsVersion: 1 } },
   ).lean();
   if (bumped) {
     user.tokenVersion = bumped.tokenVersion;
     user.unmarkModified('tokenVersion');
   }
   await deleteAllSlots(user._id);
+  await PasswordResetToken.deleteMany({ userId: user._id });
+  return bumped ? accessTokenVersion(bumped) : undefined;
 }

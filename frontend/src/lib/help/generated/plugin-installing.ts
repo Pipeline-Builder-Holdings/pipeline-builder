@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-installing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 52976d69f89194b00e4022a61c252fe9e45d4ea5b5d3b3cfc2defeb2079b5a19
+// SOURCE-SHA256: 898f69961b56e8f84c750a1659b606f4798306ab881198d635e80f6ec56dcd39
 // SPDX-License-Identifier: Apache-2.0
 import { PackagePlus } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -615,7 +615,7 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Your consumption policy's shadowing field decides what happens when a NEW plugin version would shadow something — a listing from any publisher, or (for a team) its parent organization's plugin. It is checked by both ways of creating a version, the ZIP upload (POST /api/plugins) and the AI-generated deploy (POST /api/plugins/deploy-generated), before compliance or any build:"
+          "content": "Your consumption policy's shadowing field decides what happens when a NEW plugin version would shadow something — a listing from any publisher, or (for a team) its parent organization's plugin. It is checked by both ways of creating a version, the ZIP upload (POST /api/plugins/upload) and the AI-generated deploy (POST /api/plugins/deploy-generated), before compliance or any build:"
         },
         {
           "type": "list",
@@ -1305,7 +1305,7 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "POST /plugins/lookup and GET /plugins/find accept publisher in the filter. The answer's plugin carries publisher, publisherTier, listingId, imageRepository, source (org or listing) and install (explicit, implicit or null). warnings may include PLUGIN_SHADOWS_LISTING, PLUGIN_SECRETS_WITHHELD, LISTING_UNMAINTAINED, PLUGIN_DEPRECATED and PLUGIN_YANKED."
+          "content": "POST /plugins/lookup and GET /plugins/find accept publisher in the filter. The answer's plugin carries publisher, publisherTier, listingId, imageRepository, source (org or listing) and install (explicit, implicit or null). warnings may include PLUGIN_SHADOWS_LISTING, PLUGIN_SECRETS_WITHHELD, LISTING_UNMAINTAINED, PLUGIN_DEPRECATED, PLUGIN_YANKED, PLUGIN_ADVISORY (graded error), PLUGIN_TIDY_DEACTIVATED, a managed toolchain release's TOOLCHAIN_* standing, and the vulnerability warnings above. Each warning carries a severity, and the answer's own severity is the loudest of them."
         },
         {
           "type": "text",

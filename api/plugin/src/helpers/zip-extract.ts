@@ -23,7 +23,7 @@ import { config } from '../config.js';
  * upload; a few-KB ZIP can still expand to GB / millions of inodes. We cap
  * cumulative extracted bytes and entry count.
  *
- *   PLUGIN_MAX_UPLOAD_MB compressed upload ceiling (mirrors CoreConstants; default 4096)
+ *   PLUGIN_MAX_UPLOAD_MB compressed upload ceiling (config.upload.maxUploadMb; default 4096)
  *   PLUGIN_MAX_EXTRACT_RATIO max expansion factor over the upload ceiling (default 50×)
  *   PLUGIN_MAX_EXTRACT_BYTES absolute extracted-byte ceiling (overrides the ratio calc when set)
  *   PLUGIN_MAX_EXTRACT_ENTRIES max number of ZIP entries (default 10000)

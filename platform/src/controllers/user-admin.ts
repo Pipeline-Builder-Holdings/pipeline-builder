@@ -12,7 +12,7 @@ import { isSameId } from '../helpers/same-id.js';
 import { formatUserResponse, orgFeatureOverrides, type OrgMembership, type OrgSummary, type StoredFeatureOverrides } from '../helpers/user-response.js';
 import { Organization } from '../models/index.js';
 import { userAdminService } from '../services/index.js';
-import { RL_ASSIGN_EXCEEDS_CEILING, RL_LAST_PRIVILEGED_MEMBER, RL_ROLE_NOT_FOUND } from '../services/roles-errors.js';
+import { RL_ASSIGN_EXCEEDS_CEILING, RL_LAST_PRIVILEGED_MEMBER, RL_ROLE_NOT_FOUND, RL_SUPERADMIN_ROLE_MISSING } from '../services/roles-errors.js';
 import { UA_USER_NOT_FOUND, UA_USERNAME_TAKEN, UA_EMAIL_TAKEN, UA_ORG_NOT_FOUND, UA_SEAT_LIMIT, UA_CANNOT_CHANGE_OWNER, UA_ROLES_NEED_ORG, USER_OWNER_HAS_ORGS } from '../services/user-errors.js';
 import { adminCreateUserSchema, adminUpdateUserSchema, validateBody } from '../utils/validation.js';
 
@@ -75,21 +75,26 @@ export const listAllUsers = withController('List users', async (req, res) => {
   const admin = requireMemberManagementScope(req, res);
   if (!admin) return;
 
-  const { organizationId, role, search } = req.query;
+  // Query values arrive as `string | string[] | ParsedQs`; a repeated
+  // parameter (`?search=a&search=b`) is an array that would reach the regex
+  // builder and the org-id cast as one — take strings only.
+  const organizationId = typeof req.query.organizationId === 'string' && req.query.organizationId ? req.query.organizationId : undefined;
+  const role = req.query.role;
+  const search = typeof req.query.search === 'string' && req.query.search ? req.query.search : undefined;
 
   // Compute the user-id scope based on admin type + filters.
   let scopedUserIds: Types.ObjectId[] | null = null;
   let effectiveScopeOrgId: string | undefined;
 
   if (!admin.isSuperAdmin) {
-    const requestedOrgId = typeof organizationId === 'string' && organizationId ? organizationId : admin.orgId!;
+    const requestedOrgId = organizationId ?? admin.orgId!;
     if (!(await canManageOrgScope(req, requestedOrgId))) {
       return forbid(req, res, 'org-scope', 'Forbidden: Can only view users in your organization');
     }
     effectiveScopeOrgId = requestedOrgId;
     scopedUserIds = await userAdminService.getUserIdsInOrg(requestedOrgId);
   } else if (organizationId) {
-    effectiveScopeOrgId = organizationId as string;
+    effectiveScopeOrgId = organizationId;
     scopedUserIds = await userAdminService.getUserIdsInOrg(effectiveScopeOrgId);
   }
 
@@ -106,7 +111,7 @@ export const listAllUsers = withController('List users', async (req, res) => {
   const { offset, limit: limitNum } = listPage(req.query);
   const { users, total, membershipsByUser, orgNameMap } = await userAdminService.list(
     scopedUserIds,
-    { search: search as string | undefined },
+    { search },
     offset,
     limitNum,
   );
@@ -242,6 +247,7 @@ export const createUserByAdmin = withController('Create user', async (req, res) 
   [UA_ORG_NOT_FOUND]: { status: 404, message: 'Organization not found' },
   [UA_ROLES_NEED_ORG]: { status: 400, message: 'Select an organization to assign roles' },
   [RL_ROLE_NOT_FOUND]: { status: 404, message: 'One or more selected roles were not found' },
+  [RL_SUPERADMIN_ROLE_MISSING]: { status: 409, message: 'The system organization has no Super Admin role to grant — the install is incomplete' },
 });
 
 /** PUT /users/:id — admin update. An org-scoped caller is restricted to own-org members. */
@@ -284,7 +290,7 @@ export const updateUserById = withController('Update user', async (req, res) => 
     }
   }
 
-  const { user, changes, organizationName, activeOrgRole, accessKeysRevoked } = await userAdminService.updateUserById(
+  const { user, changes, organizationName, activeOrgRole, accessKeysRevoked, previousEmail } = await userAdminService.updateUserById(
     id,
     { ...body, role: body.role },
     {
@@ -294,6 +300,15 @@ export const updateUserById = withController('Update user', async (req, res) => 
   );
 
   logger.info('Update user by id', { id, admin: adminType(admin), by: req.user!.sub, changes });
+  if (previousEmail) {
+    // The OLD address hears about the change — exactly as on a self-service
+    // change (user-profile.ts). An account whose sign-in address an operator
+    // moved must not learn of it only when the next sign-in fails. Best-effort:
+    // the change is committed and a mail failure must not fail the response.
+    void import('../utils/email.js')
+      .then(({ emailService }) => emailService.sendEmailChanged(previousEmail, user.email))
+      .catch((err: unknown) => logger.warn('Email-changed notice failed (non-blocking)', { id, error: errorMessage(err) }));
+  }
 
   // Audit privileged admin edits of ANOTHER user (role/email/password/org).
   // Only emit when something actually changed. `details.changes` is the field
@@ -400,9 +415,12 @@ export const bulkDeleteUsers = withController('Bulk delete users', async (req, r
       results.push({ id, ok: true, affectedOrgId });
     } catch (err) {
       const msg = errorMessage(err);
-      // Map the named service errors to friendly messages; fall through to raw text.
+      // Map the named service errors to friendly messages. Anything else is an
+      // internal failure (a cast error naming the field and value, a driver
+      // message): log it, and answer with a generic line rather than echoing it.
       const mapped = adminErrorMap[msg as keyof typeof adminErrorMap];
-      results.push({ id, ok: false, error: mapped?.message ?? msg });
+      if (!mapped) logger.error('Bulk delete: user delete failed', { id, error: msg });
+      results.push({ id, ok: false, error: mapped?.message ?? 'Could not delete this user' });
     }
   }
 

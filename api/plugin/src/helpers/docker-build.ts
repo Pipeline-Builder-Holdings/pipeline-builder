@@ -390,11 +390,22 @@ function patchDockerfile(contextDir: string, dockerfile: string) {
   // retry, so it is a typed client error (classified permanent), not the bare
   // ENOENT a retry would hit again. A MISSING context is a different failure —
   // the context's own recovery owns it — so that ENOENT still propagates.
-  if (!fs.existsSync(file) && fs.existsSync(contextDir)) {
-    throw new ValidationError(`Dockerfile "${dockerfile}" not found in the build context`);
+  // Read first and classify a failure after (no exists-then-read race).
+  let src: string;
+  try {
+    src = fs.readFileSync(file, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' && fs.existsSync(contextDir)) {
+      throw new ValidationError(`Dockerfile "${dockerfile}" not found in the build context`);
+    }
+    throw err;
   }
-  const src = fs.readFileSync(file, 'utf-8');
-  fs.writeFileSync(file, src.replace(/^(FROM\s+[^\n]+)/gm, '$1\nENV DEBIAN_FRONTEND=noninteractive'));
+  // Instructions are case-insensitive, and a `FROM` may continue over several
+  // `\`-terminated lines: the ENV goes after the LAST of them, or it would be
+  // spliced into the middle of the FROM instruction.
+  // The file already exists inside the build's private mkdtemp context; the
+  // explicit mode only states the permissions it would be created with.
+  fs.writeFileSync(file, src.replace(/^(FROM[ \t](?:[^\n]*\\[ \t]*\r?\n)*[^\n]*)/gim, '$1\nENV DEBIAN_FRONTEND=noninteractive'), { mode: 0o644 });
 }
 
 function flagBuildArgs(args?: Record<string, string>): string[] {
@@ -415,7 +426,12 @@ const RE_REPO = /^[a-z0-9][a-z0-9._-]*$/;
 // `version` field. Cannot start with a separator.
 const RE_TAG = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const RE_NET = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
-const RE_ARG_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/**
+ * A build-arg name: what a Dockerfile `ARG` can declare. Enforced at upload
+ * (plugin-spec `validateBuildArgs`) as well as here, so a key the build would
+ * refuse never reaches the queue.
+ */
+export const BUILD_ARG_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function validateRegistryAndName(name: string, registry: RegistryInfo) {
   if (!RE_HOST.test(registry.host)) throw new ValidationError(`Invalid registry host: ${registry.host}`);
@@ -428,7 +444,7 @@ function validate({ registry, name, version, buildArgs }: BuildRequest) {
   validateRegistryAndName(name, registry);
   if (!RE_TAG.test(version)) throw new ValidationError(`Invalid plugin version (must be a valid Docker tag): ${version}`);
   for (const [k, v] of Object.entries(buildArgs || {})) {
-    if (!RE_ARG_KEY.test(k)) throw new ValidationError(`Invalid build arg key: ${k}`);
+    if (!BUILD_ARG_KEY_RE.test(k)) throw new ValidationError(`Invalid build arg key: ${k}`);
     if (typeof v !== 'string' || v.length > 4096) throw new ValidationError(`Invalid build arg value for ${k}`);
   }
 }

@@ -10,8 +10,9 @@
  * The table is own-org only under RLS and a team's effective values need its
  * ROOT's row, so the read is sysadmin-scoped with the explicit org ids — the
  * same elevated, id-scoped read the contract check makes of the ecosystem
- * tables. A failed read falls back to the defaults (propose, apply allowed):
- * the defaults never move a pipeline by themselves.
+ * tables. A failed read THROWS: the defaults allow pipeline apply, so standing
+ * them in for an org that disallows it would let a pipeline elect (and the
+ * rollout worker move it under) an `apply` the org refused.
  */
 
 import {
@@ -46,19 +47,21 @@ export interface OrgRolloutSettings {
 
 /**
  * The rollout settings of `orgId`; `rootOrgId` set (and different) when
- * `orgId` is a team. Memoize per tick with {@link settingsReader}.
+ * `orgId` is a team. Throws when the settings cannot be read. Memoize per
+ * tick with {@link settingsReader}.
  */
 export async function readOrgRolloutSettings(orgId: string, rootOrgId?: string | null): Promise<OrgRolloutSettings> {
   const isTeam = !!rootOrgId && rootOrgId.toLowerCase() !== orgId.toLowerCase();
   const ids = isTeam ? [orgId, rootOrgId!] : [orgId];
-  let rows: Array<PluginRemediationSettingsRowLike & { orgId: string }> = [];
+  let rows: Array<PluginRemediationSettingsRowLike & { orgId: string }>;
   try {
     rows = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx
       .select()
       .from(schema.pluginRemediationSetting)
       .where(inArray(schema.pluginRemediationSetting.orgId, ids)))) as typeof rows;
   } catch (err) {
-    logger.warn('Remediation settings unreadable; using the defaults', { orgId, error: errorMessage(err) });
+    logger.warn('Remediation settings unreadable', { orgId, error: errorMessage(err) });
+    throw err;
   }
   const rowOf = (id: string) => rows.find((r) => r.orgId.toLowerCase() === id.toLowerCase()) ?? null;
   const root = normalizePluginRemediationSettings(rowOf(isTeam ? rootOrgId! : orgId), { isTeam: false });
@@ -105,8 +108,8 @@ export async function electionRefusal(election: PipelineRemediationElection, org
 }
 
 /**
- * The deployment's remediation knob (`PLUGIN_REMEDIATION_ENABLED`; only the
- * literal `false` turns it off). Off: no rollout moves anything, and the
+ * The deployment's remediation knob (`PLUGIN_REMEDIATION_ENABLED`, a boolean:
+ * `false`/`0`/`no`/`off` turn it off). Off: no rollout moves anything, and the
  * pipeline page shows "turned off by the operator".
  */
 export function remediationEnabled(): boolean {

@@ -465,6 +465,19 @@ describe('queue-status route', () => {
       expect(data.pagination).toEqual({ limit: 50, offset: 0, hasMore: false });
     });
 
+    it('a DLQ row says whether its build context is still there, so Replay is offered only when it can work', async () => {
+      (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(true);
+      (isSystemOrgRequest as jest.Mock<AnyFn>).mockReturnValue(true);
+      mockDlqGetJobCounts.mockResolvedValue({ failed: 2 });
+      const gone = job('gone', 2);
+      (gone.data as any).contextCleaned = true;
+      mockDlqGetJobs.mockResolvedValue([gone, job('kept', 1)]);
+
+      const data = await call('/dlq', makeReq('owner', '000000000000000000000001', { limit: '10' }));
+
+      expect(data.jobs.map((j: any) => [j.id, j.contextAvailable])).toEqual([['gone', false], ['kept', true]]);
+    });
+
     it('an operator keeps the cross-org view: one read of offset+limit+1 rows, other orgs included', async () => {
       (isSystemAdmin as jest.Mock<AnyFn>).mockReturnValue(false);
       (isSystemOrgRequest as jest.Mock<AnyFn>).mockReturnValue(true);

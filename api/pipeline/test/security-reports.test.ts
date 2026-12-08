@@ -41,6 +41,12 @@ describe('normalizeSecurityReport', () => {
     expect(r.findings).toEqual([expect.objectContaining({ id: 'CVE-9', packageName: 'lodash', fixedIn: ['4.17.21'], target: 'package-lock.json' })]);
   });
 
+  it('reads a clean trivy report: trivy omits an empty Results array, the SchemaVersion still marks it trivy', () => {
+    const r = normalizeSecurityReport('trivy-json', { SchemaVersion: 2, ArtifactName: '.', ArtifactType: 'filesystem' });
+    expect(r.counts).toEqual({ critical: 0, high: 0, medium: 0, low: 0, kev: 0, criticalFixable: 0, highFixable: 0 });
+    expect(r.findings).toEqual([]);
+  });
+
   it('reads SARIF: security-severity score first, else the result level', () => {
     const r = normalizeSecurityReport('sarif', {
       runs: [{
@@ -59,6 +65,7 @@ describe('normalizeSecurityReport', () => {
   it('refuses a report that is not the declared format (an unreadable scan is never clean)', () => {
     expect(() => normalizeSecurityReport('grype-json', { Results: [] })).toThrow(/matches/);
     expect(() => normalizeSecurityReport('trivy-json', { matches: [] })).toThrow(/Results/);
+    expect(() => normalizeSecurityReport('trivy-json', { SchemaVersion: 2, Results: {} })).toThrow(/Results/);
     expect(() => normalizeSecurityReport('sarif', {})).toThrow(/runs/);
   });
 

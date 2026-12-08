@@ -56,7 +56,8 @@ export type IdpGroupMappingDocument = HydratedDocument<IdpGroupMappingData>;
 
 const idpGroupMappingSchema = new Schema<IdpGroupMappingData>(
   {
-    organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+    // Org-scoped reads ride the `(organizationId, groupKey)` unique index's prefix.
+    organizationId: { type: Schema.Types.ObjectId, required: true },
     group: { type: String, required: true },
     groupKey: { type: String, required: true },
     roleIds: { type: [Schema.Types.ObjectId], ref: 'Role', default: [] },
@@ -73,7 +74,7 @@ const idpGroupMappingSchema = new Schema<IdpGroupMappingData>(
 idpGroupMappingSchema.index({ organizationId: 1, groupKey: 1 }, { unique: true });
 
 // SCIM `GET /Groups?filter=externalId eq "…"` — the lookup an IdP does before it
-// decides whether to create a group. Sparse: only SCIM-pushed rows carry one.
-idpGroupMappingSchema.index({ organizationId: 1, scimExternalId: 1 }, { sparse: true });
+// decides whether to create a group.
+idpGroupMappingSchema.index({ organizationId: 1, scimExternalId: 1 });
 
 export default model<IdpGroupMappingData>('IdpGroupMapping', idpGroupMappingSchema);

@@ -18,7 +18,7 @@ Issuing the personal keys people need, and provisioning the four machine credent
 - **A key is shown once.** Only its SHA-256 is stored, so a lost key is reissued, never recovered.
 - **Every step is repeatable.** Re-running it rotates rather than duplicates.
 - **`registry-push` is not optional on AWS** — synth wires it into every build image unconditionally.
-- **Run `infra setup-account` after storing the ingest key**, or the Lambda reads the platform secret and every ingest is refused `403` (no `reporting:ingest` scope).
+- **Store the ingest key before `infra setup-account`.** With reporting on (the default), setup-account refuses to install or update the connector until `pipeline-builder/{orgId}/reporting-ingest` exists in its home region (`--no-reporting` installs without it).
 - **Keys are per organization.** The stored secrets live at `pipeline-builder/{orgId}/…`, so each org you onboard needs its own.
 - **`audit tokens` is the check that matters** — it lists every stored credential, its expiry, and whether it is a key at all.
 
@@ -45,7 +45,7 @@ For *why* an opaque key is the only shape in which revocation actually works, se
    2. the `registry-push` credential CodeBuild presents as Basic auth — **required**, because synth wires it into every build image unconditionally;
    3. the `pipeline_registry:write` credential `pipeline deploy --store-tokens` registers the pipeline with — event ingestion attributes events through that registry;
    4. the `reporting:ingest` credential the events Lambda reads.
-3. **Redeploy the ingestion Lambda with ``** so it reads the `reporting-ingest` secret.
+3. **Install or update the account connector with `pipeline-manager infra setup-account`** — the events Lambda reads the `reporting-ingest` secret, and setup-account refuses to proceed without it.
 4. **Verify with `pipeline-manager audit tokens`** — every stored credential, its expiry, and whether it is a key at all.
 5. **Repeat per organization.** These secrets are org-scoped; onboarding another org means provisioning its keys too.
 
@@ -54,8 +54,8 @@ For *why* an opaque key is the only shape in which revocation actually works, se
 | Credential | Issued by | Notes |
 |---|---|---|
 | Personal access key | `POST /user/keys`, `pipeline-manager auth pat` | A person's own; step-up gated, listed at **Dashboard → Security → Access keys** |
-| The `reporting:ingest` webhook token on the Incident Reporting page | Settings → Incident reporting | A scoped key, not a person's credential |
-| Stored platform credential (`pipeline-manager infra store-token`) | `POST /organization/:id/service-accounts/:accountId/keys` | A service-account key. See [Machine credentials](#machine-credentials-the-service-accounts) below |
+| The `reporting:ingest` webhook token on the Incident Reporting page | Settings → Incident reporting (`POST /user/keys` with `scope: reporting:ingest`, 1-year life) | A scoped key: it carries only that scope, none of its creator's Roles |
+| Stored platform credential (`pipeline-manager infra store-token`) | `POST /organization/:id/service-accounts/provision-key` (find-or-create the account and issue its key in one step-up; the UI's **New key** uses `POST /organization/:id/service-accounts/:accountId/keys`) | A service-account key. See [Machine credentials](#machine-credentials-the-service-accounts) below |
 | CodeBuild's registry credential | the `…/registry-push` secret | `registry:push` scope, no Roles |
 | The `pipeline-events` Lambda's credential | the `…/reporting-ingest` secret | `reporting:ingest` scope, exchanged per batch |
 | Browser sessions | sign-in | Not keys — ES256 user tokens |
@@ -134,7 +134,7 @@ Manager — worth doing once per AWS account before the real run.
 
 ### Provisioning, per AWS account
 
-Both writes are step-up gated. `store-token --step-up auto` (the default)
+Every key write is step-up gated. `store-token --step-up auto` (the default)
 re-verifies with the operator's password when one is given, and otherwise opens a
 browser approval (`--step-up totp|browser|password` forces one; `--from-key`
 stores a key issued in the web UI and needs no password). When you use the
@@ -159,12 +159,14 @@ pipeline-manager infra store-token --scope pipeline_registry:write
 # 4. The event-ingestion credential the Lambda reads
 pipeline-manager infra store-token --scope reporting:ingest
 
-# 5. Redeploy the ingestion Lambda so it reads the reporting-ingest secret
+# 5. Install/update the account connector (events Lambda + daily key renewal).
+#    With reporting on, it refuses until the reporting-ingest secret exists.
 pipeline-manager infra setup-account
 ```
 
-Then **synth and deploy every pipeline** (`pipeline-manager pipeline synth --id
-<id> --store-tokens`, then deploy) so each build wires `…/registry-push` into its
+Then **synth and deploy every pipeline** (`PLATFORM_SECRET_NAME=pipeline-builder/<orgId>/platform
+pipeline-manager pipeline synth --id <id> --store-tokens`, then deploy —
+`--store-tokens` refuses to run without `PLATFORM_SECRET_NAME`) so each build wires `…/registry-push` into its
 build image. There is no fallback to `…/platform`: with no `…/registry-push`
 secret, CodeBuild cannot pull its build images. A missing
 `…/pipeline-registry-write` secret does not break the build — the synth skips
@@ -211,7 +213,7 @@ Access keys** shows the same keys labelled with the owning account.
 | the daily Lambda | key rotator (rotate → store → revoke) | re-minting under a person's session ties the fleet to one account |
 | events Lambda | a key it exchanges per batch | it verifies nothing itself; the exchange is the check |
 | CodeBuild | `registry:push`-scoped key, no API permissions | a full-privilege secret in a build container is the blast radius |
-| deploy plugin/template/compliance loads | the system-org `setup` service account | an admin-password re-login puts a human password in a script |
+| deploy plugin/template/compliance loads | the system-org `setup` service account (templates, compliance) and its `official-catalog-loader` account (plugins) | an admin-password re-login puts a human password in a script |
 
 ## After provisioning
 
@@ -220,7 +222,8 @@ Access keys** shows the same keys labelled with the owning account.
   *(number of live keys) × (pods using them)* per 5 minutes, and
   `platform_api_key_exchange_failed_total{reason="unknown"}` should be zero. A
   `reason="unknown"` that keeps climbing is an automation pointed at a key that
-  was never issued or has been revoked — find it in the audit log
+  was never issued (a revoked key counts under `reason="revoked"`, an expired one
+  under `reason="expired"`) — find it in the audit log
   (`user.key.exchange.failed`, which records the client IP and user-agent)
   rather than waiting for a ticket.
 - **On the services**, `api_key_exchange_failures_total{reason="unavailable"}`

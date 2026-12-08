@@ -18,9 +18,15 @@ import { attachRequestContext, createApp, postgresHealthCheck, runServer } from 
 
 import { mountRoutes, ONCALL_ACK_PATH } from './app-routes.js';
 import { registerOpsSecretRotationProbes } from './observability/secret-rotation.js';
+import { readEveryOpsCenterSetting } from './read-every-setting.js';
 import { registerBackgroundSweeps } from './services/background-sweeps.js';
 import { seedDefaultDashboards } from './services/dashboard-seeder.js';
 import { refreshEmailEnabled } from './services/notification-channels.js';
+
+// Every knob read now, before anything is built: a bad value of one only read
+// later (per call, per scheduler build) is recorded before runServer's env
+// check, so it refuses the boot instead of warning on first use.
+readEveryOpsCenterSetting();
 
 const logger = createLogger('ops-center');
 

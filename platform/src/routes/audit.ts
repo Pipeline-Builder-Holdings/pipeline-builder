@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { requireInternalService, requirePermission } from '@pipeline-builder/api-core';
+import { requirePermission } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { ingestAuditEvent, listAuditEvents, verifyAuditChainHandler } from '../controllers/audit.js';
-import { requireAuth, requireServiceAuth } from '../middleware/index.js';
+import { internalServiceOnly, requireAuth } from '../middleware/index.js';
 
 const router: Router = Router();
 
@@ -20,7 +20,9 @@ const router: Router = Router();
  * (`orgIdOrAffected`), which no route-level gate could express. */
 router.get('/', requireAuth, requirePermission('audit:read'), listAuditEvents);
 
-/** GET /audit/verify?orgId=... - Verify a tenant's audit hash chain (sysadmin only). */
+/** GET /audit/verify?orgId=... - Verify an audit hash chain. `audit:read` verifies
+ *  the caller's OWN active org; naming any other org needs a platform sysadmin
+ *  (checked in the controller). */
 router.get('/verify', requireAuth, requirePermission('audit:read'), verifyAuditChainHandler);
 
 /**
@@ -32,8 +34,6 @@ router.get('/verify', requireAuth, requirePermission('audit:read'), verifyAuditC
  * the audit log is evidence, and a route that lets a person post arbitrary
  * entries into it is a route that lets a person fabricate that evidence.
  */
-router.post('/events', requireServiceAuth, requireInternalService({
-  callers: ['ask-agent', 'billing', 'compliance', 'image-registry', 'message', 'ops-center', 'pipeline', 'plugin', 'quota', 'reporting'],
-}), ingestAuditEvent);
+router.post('/events', ...internalServiceOnly(['ask-agent', 'billing', 'compliance', 'image-registry', 'message', 'ops-center', 'pipeline', 'plugin', 'quota', 'reporting']), ingestAuditEvent);
 
 export default router;

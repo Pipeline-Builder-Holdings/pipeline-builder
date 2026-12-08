@@ -951,21 +951,27 @@ describe('PluginService', () => {
     it('stamps deprecatedAt + message and mirrors lifecycle', async () => {
       const set = captureSet();
       await expect(service.setDeprecated(row, 'org-1', 'u-1', { deprecated: true, message: 'Use 2.x' })).resolves.toMatchObject({ id: 'p-1' });
-      expect(set.mock.calls[0]![0]).toMatchObject({ deprecatedAt: expect.any(Date), deprecationMessage: 'Use 2.x', lifecycle: 'deprecated', updatedBy: 'u-1' });
+      const v = set.mock.calls[0]![0];
+      expect(v).toMatchObject({ deprecationMessage: 'Use 2.x', updatedBy: 'u-1' });
+      expect(v.lifecycle.text).toContain("ELSE 'deprecated'");
     });
 
-    it('keeps the original deprecatedAt on a repeat and never overwrites a yanked lifecycle', async () => {
+    it('keeps the original deprecatedAt on a repeat and never overwrites a yanked lifecycle — judged on the row as it is NOW', async () => {
+      // Both are computed in SQL from the current row, not the caller's read
+      // (the real-database proof is in plugin-yank-race.test.ts).
       const set = captureSet();
-      const when = new Date('2026-01-01');
-      await service.setDeprecated({ ...row, deprecatedAt: when, lifecycle: 'yanked', yankedAt: when }, 'org-1', 'u-1', { deprecated: true });
-      expect(set.mock.calls[0]![0].deprecatedAt).toBe(when);
-      expect(set.mock.calls[0]![0]).not.toHaveProperty('lifecycle');
+      await service.setDeprecated(row, 'org-1', 'u-1', { deprecated: true });
+      const v = set.mock.calls[0]![0];
+      expect(v.deprecatedAt.text).toMatch(/^coalesce\(/);
+      expect(v.lifecycle.text).toMatch(/IS NOT NULL OR \? = 'yanked' THEN \?/);
     });
 
     it('clears the deprecation and restores production', async () => {
       const set = captureSet();
       await service.setDeprecated({ ...row, lifecycle: 'deprecated', deprecatedAt: new Date() }, 'org-1', 'u-1', { deprecated: false });
-      expect(set.mock.calls[0]![0]).toMatchObject({ deprecatedAt: null, deprecationMessage: null, lifecycle: 'production' });
+      const v = set.mock.calls[0]![0];
+      expect(v).toMatchObject({ deprecatedAt: null, deprecationMessage: null });
+      expect(v.lifecycle.text).toContain("= 'deprecated' THEN 'production'");
     });
 
     it('returns null when nothing matched', async () => {
@@ -1007,13 +1013,11 @@ describe('PluginService', () => {
       const promote = jest.spyOn(service, 'promoteNextDefault');
       await expect(service.unyankVersion({ id: 'p-1', name: 'trivy', version: '1.0.0', lifecycle: 'yanked', yankedAt: new Date(), deprecatedAt: null } as any, 'org-1', 'u-1'))
         .resolves.toEqual({ id: 'p-1', orgId: 'org-1' });
-      expect(set.mock.calls[0]![0]).toMatchObject({ lifecycle: 'production', yankedAt: null, yankReason: null });
+      expect(set.mock.calls[0]![0]).toMatchObject({ yankedAt: null, yankReason: null });
+      // Deprecated vs production comes from the row's deprecatedAt at write time.
+      expect(set.mock.calls[0]![0].lifecycle.text).toBe("CASE WHEN ? IS NOT NULL THEN 'deprecated' ELSE 'production' END");
       expect(set.mock.calls[0]![0]).not.toHaveProperty('isDefault');
       expect(promote).not.toHaveBeenCalled();
-
-      set.mockClear();
-      await service.unyankVersion({ id: 'p-1', name: 'trivy', version: '1.0.0', lifecycle: 'yanked', yankedAt: new Date(), deprecatedAt: new Date() } as any, 'org-1', 'u-1');
-      expect(set.mock.calls[0]![0]).toMatchObject({ lifecycle: 'deprecated' });
     });
 
     it('unyank refuses a version that is not yanked (409) and a listed one (PLUGIN_VERSION_FROZEN)', async () => {

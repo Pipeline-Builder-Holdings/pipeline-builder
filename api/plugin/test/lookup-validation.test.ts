@@ -180,6 +180,17 @@ describe('POST /plugins/lookup — filter validation', () => {
     expect(mockFind).not.toHaveBeenCalled();
   });
 
+  // The 400 used to carry zod's `error.message` — the whole issue list as a
+  // multi-line JSON dump. It says what is wrong on one line, like every other 400.
+  it.each([
+    [{ deletedAt: null }, 'Invalid filter: Unrecognized key: "deletedAt"'],
+    [{ name: 5 }, 'Invalid filter: name: Invalid input: expected string, received number'],
+  ])('answers a refused filter %j with its first issue on one line', async (filter, message) => {
+    const { res } = makeRes();
+    await getLookupHandler()({ body: { filter } }, res);
+    expect(mockSendBadRequest).toHaveBeenCalledWith(res, message, 'VALIDATION_ERROR');
+  });
+
   it('rejects orgId in filter (tenancy boundary)', async () => {
     const handler = getLookupHandler();
     const { res, status } = makeRes();

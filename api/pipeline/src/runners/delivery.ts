@@ -10,7 +10,7 @@
  * dispatcher acts on.
  */
 
-import { errorMessage } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import {
   DEPLOY_BUILD_STATES, DEPLOY_STAGES, INSPECT_MAX_REPLY_BYTES, RUNNER_DEPLOY_METRICS, EXPECTED_OUTCOMES, isDeployJobResultCode, isRunnerKeyServiceUnavailable, parsePipelinePrefixes, parseRunnerCapabilities,
   RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_ERROR_CODES,
@@ -25,6 +25,8 @@ import type { RunnerDeps } from './deps.js';
 import type { RunRequestClaimsInput, RunRequestSigner } from './signing.js';
 import type { RunnerRow } from './store.js';
 import { DELIVERY_TIMEOUT_MS, RUNNER_OUTCOMES, RUNNER_REPLY_ERRORS, type FailureClass, type RunnerOutcome } from './vocabulary.js';
+
+const logger = createLogger('runner-delivery');
 
 /** What a runner's answer means for the request. */
 export type ReplyVerdict =
@@ -188,9 +190,6 @@ function deployDetailsOf(outcome: RunnerOutcome, b: Record<string, unknown>): Pa
   }
 }
 
-/** The outcome a successful answer to each action must carry (the shared contract). */
-export { EXPECTED_OUTCOMES };
-
 /** The failure class of a thrown transport error. */
 function failureClassOf(err: unknown): { code: FailureClass; immediate: boolean } {
   const e = err as { code?: unknown; cause?: { code?: unknown } };
@@ -201,12 +200,22 @@ function failureClassOf(err: unknown): { code: FailureClass; immediate: boolean 
   return { code: 'conn_refused', immediate: false };
 }
 
+/** How a delivery treats the runner row it is given. */
+export interface DeliveryOptions {
+  /**
+   * The row carries a URL that is not stored yet (a URL change being verified):
+   * a reply from another AWS account is refused (RUNNER_ACCOUNT_CHANGED) but
+   * never flags the stored connector, whose own URL keeps working.
+   */
+  candidate?: boolean;
+}
+
 /**
  * POST a signed request to a runner and interpret the answer. Never
  * throws: a timeout, a refused connection, an SSRF refusal or a redirect is a
  * verdict too. Nothing about the URL reaches a log or the verdict.
  */
-export async function deliverPush(deps: RunnerDeps, runner: RunnerRow, claims: RunRequestClaimsInput): Promise<ReplyVerdict> {
+export async function deliverPush(deps: RunnerDeps, runner: RunnerRow, claims: RunRequestClaimsInput, opts: DeliveryOptions = {}): Promise<ReplyVerdict> {
   // The system-org pause: nothing is signed or delivered while it is on.
   if (await deps.deliveriesPaused()) return { kind: 'fail', code: 'RUNNERS_UNAVAILABLE', reason: 'paused' };
   if (!runner.functionUrl) return { kind: 'fail', code: 'RUNNER_ERROR' };
@@ -217,11 +226,15 @@ export async function deliverPush(deps: RunnerDeps, runner: RunnerRow, claims: R
   try {
     signer = await deps.signerFor(runner.orgId);
   } catch (err) {
-    const e = err as { code?: unknown; reason?: unknown; details?: { reason?: unknown } } | null;
-    if (e?.code === 'RUNNER_KEY_MISSING' || e?.code === 'RUNNER_KEY_UNREADABLE') return { kind: 'fail', code: e.code };
-    // The key service unreachable (a RunnerRouteError from the signer, or the raw error) says so.
-    const reason = isRunnerKeyServiceUnavailable(err) ? err.reason : e?.details?.reason;
-    return { kind: 'fail', code: 'RUNNERS_UNAVAILABLE', ...(reason === 'key_service' ? { reason } : {}) };
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === 'RUNNER_KEY_MISSING' || code === 'RUNNER_KEY_UNREADABLE') return { kind: 'fail', code };
+    // Anything else — the key service (KMS, its config lookup), the key store or
+    // the org's ancestry unreachable — is the signing key unavailable for now,
+    // never the operator pause: queued requests wait and retry.
+    if (!isRunnerKeyServiceUnavailable(err) && code !== 'RUNNERS_UNAVAILABLE') {
+      logger.warn('Runner request not signed: the signing key could not be resolved', { runnerId: runner.id, error: errorMessage(err) });
+    }
+    return { kind: 'fail', code: 'RUNNERS_UNAVAILABLE', reason: 'key_service' };
   }
   const jws = signer.sign({ ...claims, name: runner.label });
   let verdict: ReplyVerdict;
@@ -244,7 +257,7 @@ export async function deliverPush(deps: RunnerDeps, runner: RunnerRow, claims: R
     const cls = failureClassOf(err);
     verdict = { kind: 'retry', code: cls.code, transport: true, ...(cls.immediate ? { immediate: true } : {}) };
   }
-  verdict = await checkIdentity(deps, runner, claims.requestId, claimRegion(claims), verdict);
+  verdict = await checkIdentity(deps, runner, claims.requestId, claimRegion(claims), verdict, opts);
   const expected = EXPECTED_OUTCOMES[claims.action] ?? [];
   if (verdict.kind === 'success' && !expected.includes(verdict.outcome)) verdict = { kind: 'fail', code: 'RUNNER_ERROR' };
   deps.metrics.inc(DELIVERY_METRIC, { outcome: deliveryOutcomeLabel(verdict), code: deliveryCodeLabel(verdict) });
@@ -259,7 +272,7 @@ export async function deliverPush(deps: RunnerDeps, runner: RunnerRow, claims: R
  * and is refused until an admin confirms the new account. The identity is
  * consumed here and never returned. The name is informational.
  */
-async function checkIdentity(deps: RunnerDeps, runner: RunnerRow, requestId: string, region: string | undefined, verdict: ReplyVerdict): Promise<ReplyVerdict> {
+async function checkIdentity(deps: RunnerDeps, runner: RunnerRow, requestId: string, region: string | undefined, verdict: ReplyVerdict, opts: DeliveryOptions): Promise<ReplyVerdict> {
   if (verdict.kind !== 'success' && verdict.kind !== 'fail') return verdict;
   const { identity, ...rest } = verdict;
   if (!identity) {
@@ -279,8 +292,9 @@ async function checkIdentity(deps: RunnerDeps, runner: RunnerRow, requestId: str
   if (!runner.awsAccountId) {
     await deps.store.updateRunner(runner.id, { awsAccountId: account, awsHomeRegion: home });
   } else if (account !== runner.awsAccountId || home !== runner.awsHomeRegion) {
-    // The account and home region are pinned TOGETHER: either changing flags the connector.
-    await deps.store.updateRunner(runner.id, { accountMismatchId: account, homeRegionMismatch: home, health: 'unreachable' });
+    // The account and home region are pinned TOGETHER: either changing flags the connector
+    // (not for a candidate URL: refusing it is enough, the stored one is untouched).
+    if (!opts.candidate) await deps.store.updateRunner(runner.id, { accountMismatchId: account, homeRegionMismatch: home, health: 'unreachable' });
     return { kind: 'fail', code: 'RUNNER_ACCOUNT_CHANGED' };
   }
   return rest;

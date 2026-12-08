@@ -328,6 +328,79 @@ async function publishPendingGauges(): Promise<void> {
   setGauge('platform_billing_pending_oldest_age_seconds', {}, age);
 }
 
+/** One pending org's reconcile attempt; tallies into `summary`. Throws only on a datastore error. */
+async function reconcileOne(
+  { orgId, planId, firstAttemptAt, isTeam }: { orgId: string; planId: string; firstAttemptAt: Date; isTeam?: boolean },
+  summary: BillingReconcileSummary,
+  jitterMax: number,
+): Promise<void> {
+  const skip = await neverBilled(orgId, isTeam);
+  if (skip) {
+    await authService.clearPendingBillingPlan(orgId);
+    summary.cleared += 1;
+    incCounter('platform_billing_reconcile_total', { outcome: skip });
+    logger.info(`Cleared a pending-billing marker: ${NEVER_BILLED_REASON[skip]}`, { orgId, planId });
+    auditProvision(orgId, planId, 'reconcile', skip);
+    return;
+  }
+
+  if (jitterMax > 0) await sleep(Math.floor(Math.random() * jitterMax));
+
+  let answer = await postSubscription(orgId, planId, billingIdempotencyKey(orgId, planId, firstAttemptAt));
+  // A plan billing doesn't know is retried for a window from the FIRST
+  // attempt (a catalog still seeding, a plan being renamed), then refused.
+  if (answer.kind === 'plan_not_found' && Date.now() - firstAttemptAt.getTime() >= config.billing.planNotFoundRetryMs) {
+    answer = { kind: 'refused', status: answer.status, code: answer.code };
+  }
+
+  // Only resolutions are audited: a still-pending org is retried every
+  // interval, and a row per retry would bury the one that matters.
+  if (answer.kind === 'created' || answer.kind === 'already_subscribed') {
+    await authService.clearPendingBillingPlan(orgId);
+    await clearRefusalQuietly(orgId);
+    summary.reconciled += 1;
+    const created = answer.kind === 'created';
+    incCounter('platform_billing_reconcile_total', { outcome: created ? 'success' : 'already_subscribed' });
+    logger.info(created ? 'Reconciled pending billing subscription' : 'Reconciled pending billing subscription (already subscribed)', { orgId, planId });
+    auditProvision(orgId, planId, 'reconcile', created ? 'created' : 'already_subscribed');
+    return;
+  }
+
+  if (answer.kind === 'refused') {
+    // A refusal no retry can change: stop retrying, once and loudly.
+    await authService.clearPendingBillingPlan(orgId);
+    summary.refused += 1;
+    incCounter('platform_billing_reconcile_total', { outcome: 'refused' });
+    logger.error('Billing refused a pending subscription; marker cleared, not retrying', {
+      orgId, planId, status: answer.status, code: answer.code,
+    });
+    auditProvision(orgId, planId, 'reconcile', 'refused');
+    await recordRefusal(orgId, planId, refusalReason(answer));
+    return;
+  }
+
+  // Still pending: billing unavailable, misconfigured, or a plan not found yet.
+  summary.stillPending += 1;
+  await authService.recordPendingBillingAttempt(orgId).catch((err) => {
+    logger.warn('Failed to count a pending-billing attempt (non-fatal)', { orgId, error: errorMessage(err) });
+  });
+  if (answer.kind === 'auth_error') {
+    incCounter('platform_billing_reconcile_total', { outcome: 'auth_error' });
+    logger.error('Billing rejected the platform\'s service credential; marker kept', {
+      orgId, planId, status: answer.status, code: answer.code,
+    });
+    return;
+  }
+  incCounter('platform_billing_reconcile_total', { outcome: 'still_pending' });
+  logger.warn('Billing reconcile attempt failed', {
+    orgId,
+    planId,
+    status: answer.status,
+    code: answer.code,
+    error: answer.kind === 'transient' ? answer.error : 'Billing has no such plan yet',
+  });
+}
+
 /**
  * Reconcile pass: retry the billing bootstrap for every org carrying a pending
  * marker and resolve it. Runs as the leader-locked `billing-reconcile` sweep —
@@ -339,7 +412,9 @@ async function publishPendingGauges(): Promise<void> {
  *  - a SINGLE billing POST per org per pass — the interval IS the retry loop;
  *  - small random per-org jitter against a synchronized retry thundering-herd.
  *
- * Publishes the pending gauges after every pass (BillingReconcileStuck).
+ * Publishes the pending gauges after every pass (BillingReconcileStuck). An
+ * org whose step throws (a datastore error) keeps its marker and does not stop
+ * the rest; the pass then THROWS, so the scheduler records a failing cycle.
  */
 export async function reconcilePendingBillingSubscriptions(): Promise<BillingReconcileSummary> {
   const summary: BillingReconcileSummary = { scanned: 0, reconciled: 0, refused: 0, cleared: 0, stillPending: 0 };
@@ -349,77 +424,26 @@ export async function reconcilePendingBillingSubscriptions(): Promise<BillingRec
   summary.scanned = pending.length;
 
   const jitterMax = Math.max(0, config.billing.reconcileJitterMs);
-  for (const { orgId, planId, firstAttemptAt, isTeam } of pending) {
-    const skip = await neverBilled(orgId, isTeam);
-    if (skip) {
-      await authService.clearPendingBillingPlan(orgId);
-      summary.cleared += 1;
-      incCounter('platform_billing_reconcile_total', { outcome: skip });
-      logger.info(`Cleared a pending-billing marker: ${NEVER_BILLED_REASON[skip]}`, { orgId, planId });
-      auditProvision(orgId, planId, 'reconcile', skip);
-      continue;
+  // Isolated per org: the listing is oldest-first, so an org that threw on every
+  // pass would otherwise abort every pass at the same place and nothing behind
+  // it would ever reconcile. Its marker stays; the pass then fails loudly.
+  const failed: string[] = [];
+  for (const entry of pending) {
+    try {
+      await reconcileOne(entry, summary, jitterMax);
+    } catch (err) {
+      failed.push(entry.orgId);
+      summary.stillPending += 1;
+      logger.error('Billing reconcile failed for one org (marker kept; continuing)', { orgId: entry.orgId, error: errorMessage(err) });
     }
-
-    if (jitterMax > 0) await sleep(Math.floor(Math.random() * jitterMax));
-
-    let answer = await postSubscription(orgId, planId, billingIdempotencyKey(orgId, planId, firstAttemptAt));
-    // A plan billing doesn't know is retried for a window from the FIRST
-    // attempt (a catalog still seeding, a plan being renamed), then refused.
-    if (answer.kind === 'plan_not_found' && Date.now() - firstAttemptAt.getTime() >= config.billing.planNotFoundRetryMs) {
-      answer = { kind: 'refused', status: answer.status, code: answer.code };
-    }
-
-    // Only resolutions are audited: a still-pending org is retried every
-    // interval, and a row per retry would bury the one that matters.
-    if (answer.kind === 'created' || answer.kind === 'already_subscribed') {
-      await authService.clearPendingBillingPlan(orgId);
-      await clearRefusalQuietly(orgId);
-      summary.reconciled += 1;
-      const created = answer.kind === 'created';
-      incCounter('platform_billing_reconcile_total', { outcome: created ? 'success' : 'already_subscribed' });
-      logger.info(created ? 'Reconciled pending billing subscription' : 'Reconciled pending billing subscription (already subscribed)', { orgId, planId });
-      auditProvision(orgId, planId, 'reconcile', created ? 'created' : 'already_subscribed');
-      continue;
-    }
-
-    if (answer.kind === 'refused') {
-      // A refusal no retry can change: stop retrying, once and loudly.
-      await authService.clearPendingBillingPlan(orgId);
-      summary.refused += 1;
-      incCounter('platform_billing_reconcile_total', { outcome: 'refused' });
-      logger.error('Billing refused a pending subscription; marker cleared, not retrying', {
-        orgId, planId, status: answer.status, code: answer.code,
-      });
-      auditProvision(orgId, planId, 'reconcile', 'refused');
-      await recordRefusal(orgId, planId, refusalReason(answer));
-      continue;
-    }
-
-    // Still pending: billing unavailable, misconfigured, or a plan not found yet.
-    summary.stillPending += 1;
-    await authService.recordPendingBillingAttempt(orgId).catch((err) => {
-      logger.warn('Failed to count a pending-billing attempt (non-fatal)', { orgId, error: errorMessage(err) });
-    });
-    if (answer.kind === 'auth_error') {
-      incCounter('platform_billing_reconcile_total', { outcome: 'auth_error' });
-      logger.error('Billing rejected the platform\'s service credential; marker kept', {
-        orgId, planId, status: answer.status, code: answer.code,
-      });
-      continue;
-    }
-    incCounter('platform_billing_reconcile_total', { outcome: 'still_pending' });
-    logger.warn('Billing reconcile attempt failed', {
-      orgId,
-      planId,
-      status: answer.status,
-      code: answer.code,
-      error: answer.kind === 'transient' ? answer.error : 'Billing has no such plan yet',
-    });
   }
 
   await publishPendingGauges().catch((err) => {
     logger.warn('Failed to publish the pending-billing gauges (non-fatal)', { error: errorMessage(err) });
   });
   if (summary.scanned > 0) logger.info('Billing reconcile pass complete', summary);
+  if (failed.length > 0) {
+    throw new Error(`Billing reconcile failed for ${failed.length} of ${pending.length} pending org(s); retried next pass`);
+  }
   return summary;
 }

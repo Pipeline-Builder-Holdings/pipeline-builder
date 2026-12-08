@@ -10,6 +10,7 @@
  * place; `index.ts` only wires them into the app.
  */
 
+import { verifyServicePrincipal } from '@pipeline-builder/api-core';
 import type { Request, RequestHandler } from 'express';
 
 import { rateLimitKey, scimOrgKey, verifiedIsSuperAdmin, tierLimitedMax } from './rate-limit-keys.js';
@@ -53,7 +54,11 @@ export const generalLimiter: RequestHandler = createLimiter({
   // not share the anonymous user budget. The sysadmin check VERIFIES the token:
   // the bypass removes throttling entirely, so a forged `isSuperAdmin:true`
   // must not grant it. `requireAuth` still authorizes the request later.
-  skip: (req: Request) => isDevicePoll(req) || isScim(req) || verifiedIsSuperAdmin(req),
+  // A VERIFIED internal service token is exempt too, as on api-server's limiter
+  // and platform's own `signInLimiter`: it is a named peer, not a tenant, and
+  // bucketing it under the org its token names spent that tenant's budget (or
+  // one shared per-pod IP bucket) on service-to-service traffic.
+  skip: (req: Request) => isDevicePoll(req) || isScim(req) || verifiedIsSuperAdmin(req) || verifyServicePrincipal(req),
   message: 'Too many requests. Please try again later.',
 });
 

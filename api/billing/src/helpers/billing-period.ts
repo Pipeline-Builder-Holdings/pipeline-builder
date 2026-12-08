@@ -20,3 +20,18 @@ import { isoDate } from '@pipeline-builder/api-core';
 export function billingPeriodKey(periodStart: Date): string {
   return isoDate(periodStart);
 }
+
+/** A billing-period key (`YYYY-MM-DD`) at the END of a dedupeKey — the shape
+ *  every per-period grant writes: the bare key (recurring discount / combo /
+ *  volume re-grants) or `promo:<id>:<org>:<key>` (recurring promotions). */
+const PERIOD_KEY_SUFFIX = /(?:^|:)\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Whether a credit-ledger `dedupeKey` scopes a grant to ONE billing period (see
+ * {@link billingPeriodKey}). Every other dedupeKey — a one-time promotion
+ * grant, a referral grant, a won-dispute re-grant — is a PERMANENT idempotency
+ * key: the only record that the grant was already made.
+ */
+export function isPeriodDedupeKey(dedupeKey: string): boolean {
+  return PERIOD_KEY_SUFFIX.test(dedupeKey);
+}

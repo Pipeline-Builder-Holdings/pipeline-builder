@@ -9,8 +9,8 @@
  * entry — so both funnel through {@link requeueWithFreshBudget}.
  */
 
-import { AppError, createLogger, decrementQuota, ErrorCode, errorMessage, getServiceAuthHeader } from '@pipeline-builder/api-core';
-import type { QuotaService } from '@pipeline-builder/api-core';
+import { AppError, createLogger, decrementQuota, ErrorCode, errorMessage, getServiceAuthHeader, QUOTA_UPGRADE_PATH } from '@pipeline-builder/api-core';
+import type { QuotaExceededDetails, QuotaReserveResult, QuotaService } from '@pipeline-builder/api-core';
 import type { Job } from 'bullmq';
 
 import { releasePluginQuota, reserveReplaySlot } from './build-quota.js';
@@ -38,10 +38,22 @@ export interface Retrier {
 
 /** A re-enqueue refused before anything was queued (no quota slot for a non-sysadmin). */
 class RequeueRefusedError extends AppError {
-  constructor(message: string, statusCode: 429 | 503, code: ErrorCode) {
-    super(statusCode, code, message);
+  constructor(message: string, statusCode: 429 | 503, code: ErrorCode, details?: Record<string, unknown>) {
+    super(statusCode, code, message, details);
     this.name = 'RequeueRefusedError';
   }
+}
+
+/** The standard QUOTA_EXCEEDED `details` (as `sendQuotaExceeded` sends them) for the org's `plugins` cap. */
+function pluginQuotaDetails(quota: QuotaReserveResult['quota']): QuotaExceededDetails {
+  return {
+    quota,
+    quotaType: 'plugins',
+    limit: quota.limit,
+    used: quota.used,
+    ...(quota.resetAt ? { resetAt: quota.resetAt } : {}),
+    upgradeUrl: QUOTA_UPGRADE_PATH,
+  };
 }
 
 interface RequeueOptions {
@@ -76,11 +88,13 @@ async function requeueWithFreshBudget(
 ): Promise<string> {
   const { orgId } = source.data;
   const authHeader = getServiceAuthHeader({ serviceName: 'plugin', orgId, role: 'member' });
-  const { quotaReleased, reservedResetAt, noSlot } = await reserveReplaySlot(quotaService, orgId, authHeader, jobId);
+  const slot = await reserveReplaySlot(quotaService, orgId, authHeader, jobId);
+  const { quotaReleased } = slot;
+  const reservedResetAt = slot.noSlot ? undefined : slot.reservedResetAt;
   // A slot-less re-run is an operator override of the org's quota: sysadmins only.
-  if (noSlot && !retrier.isSystemAdmin) {
-    throw noSlot === 'cap'
-      ? new RequeueRefusedError('The organization is at its plugin build quota; the build was not re-queued.', 429, ErrorCode.QUOTA_EXCEEDED)
+  if (slot.noSlot && !retrier.isSystemAdmin) {
+    throw slot.noSlot === 'cap'
+      ? new RequeueRefusedError('The organization is at its plugin build quota; the build was not re-queued.', 429, ErrorCode.QUOTA_EXCEEDED, { ...pluginQuotaDetails(slot.quota) })
       : new RequeueRefusedError('The quota service is unavailable; try the retry again shortly.', 503, ErrorCode.SERVICE_UNAVAILABLE);
   }
 
@@ -140,6 +154,19 @@ async function requeueWithFreshBudget(
 }
 
 /**
+ * Refuse a re-run of a build whose context is gone (`contextCleaned`: the tier
+ * terminal cleanup deleted it, or the DLQ found it missing). A re-run could
+ * only die in ensureLocalBuildContext with "Build context missing" after
+ * reserving a quota slot, so answer with the actionable 409 up front instead.
+ */
+function refuseCleanedContext(job: Job<PluginBuildJobData>): void {
+  if (job.data?.contextCleaned === true) {
+    throw new AppError(409, ErrorCode.CONFLICT,
+      'This build\'s context was already cleaned up, so it cannot be retried; upload the plugin again.');
+  }
+}
+
+/**
  * Retry a single FAILED build from a tier queue's failed set. Takes the EXACT
  * job the caller located (and ownership-checked) with `findFailedJobs` —
  * never a bare id: ids collide across tier queues, so re-looking one up could
@@ -157,14 +184,7 @@ export async function retryFailedJob(failedJob: Job<PluginBuildJobData>, quotaSe
 async function retryLockedFailedJob(failedJob: Job<PluginBuildJobData>, jobId: string, quotaService: QuotaService, retrier: Retrier): Promise<string | null> {
   if (!(await failedJob.isFailed())) return null;
 
-  // The terminal cleanup already deleted this build's context (local dir AND
-  // the staged S3 object — markBuildContextCleaned), so a re-run could only die
-  // in ensureLocalBuildContext with "Build context missing" after reserving a
-  // quota slot. Refuse up front with the actionable answer instead.
-  if (failedJob.data?.contextCleaned === true) {
-    throw new AppError(409, ErrorCode.CONFLICT,
-      'This build\'s context was already cleaned up, so it cannot be retried; upload the plugin again.');
-  }
+  refuseCleanedContext(failedJob);
 
   // Refuse a manual retry when this job has already been handed to the DLQ (a
   // retryable final attempt creates a queue-qualified DLQ entry; the failure
@@ -244,16 +264,18 @@ export async function replayDlqJob(jobId: string, quotaService: QuotaService, re
   return withJobLock('replay', DLQ_NAME, jobId, async () => {
     const dlqJob = await getDeadLetterQueue().getJob(jobId);
     if (!dlqJob) return null;
-    // Only an ABANDONED build is replayed: the DLQ processor gave up (`failed`),
-    // or it completed by spending the attempt budget without handing the build
-    // back. A waiting / delayed / active record still owns its slot and will
-    // re-queue the build itself, and a completed hand-off already has a live
+    // Only an ABANDONED build is replayed (the rule of plugin-build-dlq's
+    // `isAbandonedDlqRecord`): the DLQ processor gave up (`failed`), or it
+    // completed by spending the attempt budget without handing the build back.
+    // A waiting / delayed / active record still owns its slot and will re-queue
+    // the build itself, and a completed hand-off already has a live
     // `dlq-retry` job — replaying either leaks a slot or runs the build twice.
     const state = await dlqJob.getState();
     const abandoned = state === 'failed' || (state === 'completed' && !dlqJob.data.slotHandedOff);
     if (!abandoned) {
       throw new AppError(409, ErrorCode.CONFLICT, `DLQ job ${jobId} is still being retried (${state}); only an abandoned build can be replayed.`);
     }
+    refuseCleanedContext(dlqJob);
 
     return requeueWithFreshBudget(dlqJob, quotaService, retrier, {
       jobId,

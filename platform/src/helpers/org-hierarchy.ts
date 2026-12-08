@@ -22,8 +22,9 @@
  * / {@link isAncestorOrg}) deliberately does NOT filter: authorization over a
  * deleted team (restore, export) resolves through its parent exactly as it did
  * while it was live, and the purge sweep addresses orgs by id, never via this
- * walk. Use {@link hasAnyChildOrg} when a structural check must also see
- * deleted children.
+ * walk. A structural check that must also see deleted children (moving an
+ * org that has teams) queries `parentOrgId` itself, inside its transaction
+ * (services/org-hierarchy-service.ts).
  */
 
 import {
@@ -32,6 +33,7 @@ import {
   resolveOrgLineageWith,
   isAncestorOrgWith,
   expandOrgScopeWith,
+  normalizeOrgId,
 } from '@pipeline-builder/api-core';
 import { toOrgId } from './org-id.js';
 import { Organization } from '../models/index.js';
@@ -50,25 +52,28 @@ export function resolveOrgLineage(orgId: string): Promise<OrgLineage> {
   return resolveOrgLineageWith(orgId, getParentOrgId);
 }
 
-/** True when `ancestorOrgId` is an ancestor of `candidateOrgId` (effective RBAC). */
+/** Canonical spelling of an org id (ObjectId hex is case-insensitive). */
+function canonical(orgId: string): string {
+  return normalizeOrgId(orgId) ?? orgId;
+}
+
+/**
+ * True when `ancestorOrgId` is an ancestor of `candidateOrgId` (effective RBAC).
+ * Compared in canonical form: the walk matches ids as strings, and a re-cased
+ * id (from a URL or a body) must neither miss a real ancestor nor let an org
+ * read as its own ancestor.
+ */
 export function isAncestorOrg(ancestorOrgId: string, candidateOrgId: string): Promise<boolean> {
-  return isAncestorOrgWith(ancestorOrgId, candidateOrgId, getParentOrgId);
+  return isAncestorOrgWith(canonical(ancestorOrgId), canonical(candidateOrgId), async (orgId) => {
+    const parent = await getParentOrgId(orgId);
+    return parent === undefined ? undefined : canonical(parent);
+  });
 }
 
 /** Expand `orgId` to `[self, ...live descendants]` (visibility / analytics
  *  rollups, pooled seats, propagation). Soft-deleted teams are excluded. */
 export function expandOrgScope(orgId: string): Promise<string[]> {
   return expandOrgScopeWith(orgId, getChildOrgIds);
-}
-
-/**
- * True when ANY org — live or soft-deleted — names `orgId` as its parent. The
- * structural twin of {@link expandOrgScope} for checks that must not be fooled
- * by a team sitting in its retention window (e.g. reparenting a root: a deleted
- * team restored later would otherwise end up two levels deep).
- */
-export async function hasAnyChildOrg(orgId: string): Promise<boolean> {
-  return !!(await Organization.exists({ parentOrgId: String(orgId) }));
 }
 
 /** An org's display name, or undefined when it doesn't resolve. Soft-deleted

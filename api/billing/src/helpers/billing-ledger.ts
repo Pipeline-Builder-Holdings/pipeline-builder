@@ -244,6 +244,12 @@ async function applyBankedReversal(invoiceId: string): Promise<void> {
  * (`ending − starting`, both negative for a credit, so the delta is positive as
  * the balance is drawn toward zero). Under the usage-credit model that is where
  * a discount shows up; `discountCents` (Stripe coupon lines) stays 0.
+ *
+ * `totalCents` is NET of that credit. Stripe's `total` is after discounts and
+ * tax but BEFORE the customer balance is applied (the balance lowers
+ * `amount_due`, not `total`), so mirroring it as-is kept every usage credit —
+ * i.e. every discount — out of "net billed", unlike the Marketplace row, whose
+ * credit fully offsets its subtotal.
  */
 export async function ingestStripeInvoice(orgId: string, invoice: StripeInvoiceLike): Promise<void> {
   if (!invoice.id) return;
@@ -264,7 +270,7 @@ export async function ingestStripeInvoice(orgId: string, invoice: StripeInvoiceL
     discountCents,
     creditCents,
     taxCents,
-    totalCents: invoice.total ?? 0,
+    totalCents: (invoice.total ?? 0) - creditCents,
     currency: invoice.currency ?? 'usd',
   };
 

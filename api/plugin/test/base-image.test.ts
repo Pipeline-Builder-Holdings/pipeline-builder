@@ -114,6 +114,19 @@ describe('baseImageLocations', () => {
     expect(baseImageLocations('public.ecr.aws/docker/library/ubuntu:26.10', REGISTRY)).toEqual(['public.ecr.aws/docker/library/ubuntu:26.10']);
     expect(baseImageLocations('$X', REGISTRY)).toEqual([]);
   });
+
+  it('never reaches a cluster-internal or literal address named by a (tenant-controlled) FROM line', () => {
+    for (const ref of [
+      '169.254.169.254/latest/meta-data:x', '10.0.0.5:5000/x', '[::1]:5000/x', 'localhost:5000/x', 'localhost/x',
+      'internal-svc:8080/x', 'vault.default.svc/x', 'vault.default.svc.cluster.local/x', 'metadata.google.internal/x',
+      'printer.local/x', 'app.localhost/x', '0x7f.0.0.1/x', '2130706433:80/x',
+    ]) {
+      expect([ref, baseImageLocations(ref, REGISTRY)]).toEqual([ref, []]);
+    }
+    // The configured in-cluster registry itself is still read.
+    expect(baseImageLocations('registry:5000/library/x:1', REGISTRY)).toEqual(['registry:5000/library/x:1']);
+    expect(baseImageLocations('ghcr.io/org/x:1', REGISTRY)).toEqual(['ghcr.io/org/x:1']);
+  });
 });
 
 describe('configCreatedAt', () => {
@@ -162,6 +175,9 @@ describe('resolveBaseImageCreatedAt', () => {
     expect(mockRun.mock.calls.map((c) => c[1][c[1].length - 1])).toEqual([
       'registry:5000/library/plugin-base:26.10', 'docker.io/library/plugin-base:26.10',
     ]);
+    // Plain HTTP / no TLS verification is for the in-cluster registry ONLY,
+    // never the upstream read.
+    expect(mockRun.mock.calls.map((c) => c[1].includes('--insecure'))).toEqual([true, false]);
   });
 
   it('is null — never a throw — when nothing can be read', async () => {

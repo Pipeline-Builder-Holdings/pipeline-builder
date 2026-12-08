@@ -436,6 +436,15 @@ describe('POST /subscriptions/:id/discounts (self-service redeem)', () => {
     expect(mockCreateBillingEvent).toHaveBeenCalledWith('org-cust', 'credit_applied', expect.any(Object), 'sub-1', 'u1');
   });
 
+  it('answers the account with what it redeemed, never the code\'s fleet-wide bookkeeping', async () => {
+    // A public alias is shared by every account that redeems it: its redemption
+    // count, cap, campaign and scope are the vendor's numbers, not the account's.
+    await mockDiscountCreate({ _id: 'disc_pub', value: 5000, unit: 'dollar', kind: 'credit', isActive: true, alias: 'PUB50', maxRedemptions: 500, appliesToTiers: ['pro'] });
+    await call(handler('post', '/subscriptions/:id/discounts'), { user: { sub: 'u1', organizationId: 'org-cust' }, params: { id: 'sub-1' }, body: { code: 'PUB50' } });
+    const body = mockSendSuccess.mock.calls.at(-1)![2] as { discount: Record<string, unknown> };
+    expect(body.discount).toEqual({ id: 'disc_pub', value: 5000, unit: 'dollar', currency: expect.any(String), kind: 'credit' });
+  });
+
   it('resolves a percent credit against the plan price', async () => {
     await mockDiscountCreate({ _id: 'disc_pc', value: 10, unit: 'percent', kind: 'credit', isActive: true, alias: 'TENPCT' });
     await call(handler('post', '/subscriptions/:id/discounts'), { user: { sub: 'u1', organizationId: 'org-cust' }, params: { id: 'sub-1' }, body: { code: 'TENPCT' } });

@@ -27,9 +27,7 @@ export interface PurgeDeployment {
   runnerId?: string | null;
 }
 
-/** Why a purge leaves the stack in the account. */
-export type { StackRetainedReason } from '@pipeline-builder/api-core/pipeline-runners';
-
+/** Undeploy through a runner, or why a purge leaves the stack in the account. */
 export type UndeployPlan =
   | { kind: 'undeploy'; runnerId: string; runnerLabel: string; input: UndeployInput; image: { digest: string; toolchainRelease: string } }
   | { kind: 'retained'; reason: StackRetainedReason };

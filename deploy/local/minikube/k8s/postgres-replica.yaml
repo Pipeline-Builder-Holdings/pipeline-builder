@@ -12,7 +12,7 @@
 # like total data loss).
 #
 # The sizing parity the single-StatefulSet idea was reaching for is enforced
-# instead by test/deploy-contracts/test/postgres-replica-parity.test.ts, which
+# instead by test/deploy-contracts/test/postgres-replica-contract.test.ts, which
 # asserts this container's resources and server args match the primary's
 # exactly. That is this repo's standing convention: duplicate the manifest,
 # guard the copy with a drift test, never share a base.
@@ -291,7 +291,7 @@ spec:
           # 2. A standby is a promotion candidate. One sized below the primary
           #    is a standby that cannot take over.
           #
-          # postgres-replica-parity.test.ts asserts this list equals the
+          # postgres-replica-contract.test.ts asserts this list equals the
           # primary's, so the two cannot drift.
           args:
             # ---- Console attribution ----
@@ -420,10 +420,27 @@ spec:
                 secretKeyRef:
                   name: postgres-secret
                   key: POSTGRES_PASSWORD
+            # The SAME custom queries as the primary's exporter (the ConfigMap
+            # lives in postgres.yaml). On a standby the replication queries
+            # return no rows — they gate on pg_is_in_recovery() — and
+            # pb_server_is_primary reports 0. After the failover runbook
+            # promotes this pod, the same queries report its slots, standbys
+            # and role, so the replication alerts and the PostgresPrimary*
+            # rules follow the promotion instead of going blind with the old
+            # primary's exporter.
+            - name: PG_EXPORTER_EXTEND_QUERY_PATH
+              value: /etc/postgres-exporter/queries.yml
           resources:
             requests: { cpu: "25m", memory: 48Mi }
             limits:   { cpu: "100m", memory: 128Mi }
+          volumeMounts:
+            - name: exporter-queries
+              mountPath: /etc/postgres-exporter
+              readOnly: true
       volumes:
+        - name: exporter-queries
+          configMap:
+            name: postgres-exporter-queries
         - name: hba
           configMap:
             name: postgres-hba

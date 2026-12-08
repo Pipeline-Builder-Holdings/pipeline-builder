@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envList } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envList, readConfigTree } from '@pipeline-builder/api-core';
 
 /**
  * The image-registry service's operational tunables (timeouts, caches, rate
@@ -232,3 +232,14 @@ export const tunables: RegistryTunables = {
     },
   },
 };
+
+/**
+ * Read every tunable once, now. The GC, quarantine-GC, snapshot and scan
+ * settings are getters read when their scheduler starts or per pass (after the
+ * port opens), so a bad value would otherwise be recorded only after
+ * runServer's `assertEnvValid`: a warning and the fallback. index.ts calls this
+ * before runServer, so each such value refuses the boot naming its variable.
+ */
+export function readEveryRegistrySetting(): void {
+  readConfigTree(tunables);
+}

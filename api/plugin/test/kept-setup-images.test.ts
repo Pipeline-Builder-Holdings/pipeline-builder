@@ -218,6 +218,27 @@ describe('promoteKeptSetupImage', () => {
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 
+  it('REGRESSION: an image whose expiry passes DURING its promotion is not discarded by the sweep under the version being stored', async () => {
+    // Expires one minute from now; the scan inside the promotion takes longer.
+    const id = await keep({ now: new Date(Date.now() - 30 * 86_400_000 + 60_000) });
+    process.env.PLUGIN_VULN_WAIVERS = 'trivy@1.0.0:2099-12-31:CVE-2026-1';
+    mockEstablishImageFacts.mockImplementationOnce(async () => {
+      await kept.sweepKeptSetupImages(new Date(Date.now() + 5 * 60_000));
+      return FACTS;
+    });
+    const out = await kept.promoteKeptSetupImage(id, SYSTEM);
+    expect(out.plugin.imageDigest).toBe(DIGEST);
+    expect(mockDiscardPluginImage).not.toHaveBeenCalled();
+    expect(rows()).toHaveLength(0);
+  });
+
+  it('a promotion that does not store the version gives the row its own expiry back', async () => {
+    const id = await keep();
+    const before = rows()[0]!.expiresAt;
+    await expect(kept.promoteKeptSetupImage(id, SYSTEM)).rejects.toMatchObject({ statusCode: 409 });
+    expect(rows()[0]!.expiresAt).toEqual(before);
+  });
+
   it('503 on a stale vulnerability DB or an unscannable image; 409 on a signature that no longer verifies — the row stays', async () => {
     const id = await keep();
     mockAssertVulnDbFresh.mockRejectedValueOnce(new MockVulnDbStaleError('DB is 50h old'));

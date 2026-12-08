@@ -49,7 +49,7 @@ import {
   type PluginScanSummary,
   type RemediationPriorityInput,
 } from '@pipeline-builder/api-core';
-import { pipelinesOnVersion, schema, type Plugin, type PluginRemediation } from '@pipeline-builder/pipeline-data';
+import { pipelinesOnVersion, runWithTenantContext, schema, type Plugin, type PluginRemediation } from '@pipeline-builder/pipeline-data';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
 import { isCanaryPlugin } from './canary.js';
@@ -68,6 +68,21 @@ import { LIVE_JOB_STATES } from '../../queue/job-states.js';
 import { remediationOwnership, sendPublisherFixRequest } from '../ecosystem/remediation-fixes.js';
 
 const logger = createLogger('plugin-remediation-queue');
+
+/**
+ * The pipelines (of EVERY org) on a version, read elevated: the nightly pass
+ * runs outside any tenant scope, where the read throws (strict RLS context
+ * mode) or sees nothing (warn) — and "nothing" let an in-use version be
+ * deactivated.
+ */
+const pipelinesUsing = (ref: Parameters<typeof pipelinesOnVersion>[0]): ReturnType<typeof pipelinesOnVersion> =>
+  runWithTenantContext({ isSuperAdmin: true }, () => pipelinesOnVersion(ref));
+
+/** The queue order only: an unanswered pipeline count ranks the version as unused (logged). */
+const unknownPipelines = (remediationId: string) => (err: unknown): [] => {
+  logger.warn('Pipelines on a remediated version not counted; queued at the lowest pipeline priority', { remediationId, error: errorMessage(err) });
+  return [];
+};
 
 /** A tenant plugin row the pass rescanned. */
 export interface PluginCandidate {
@@ -328,7 +343,7 @@ export async function queuePassRemediations(candidates: readonly RemediationCand
         continue;
       }
       countStage('queued', null);
-      const pipelines = await pipelinesOnVersion({ pluginName: c.name, pluginVersion: c.version, imageDigest: c.imageDigest }).catch(() => []);
+      const pipelines = await pipelinesUsing({ pluginName: c.name, pluginVersion: c.version, imageDigest: c.imageDigest }).catch(unknownPipelines(row.id));
       queued.push({
         row,
         priority: {
@@ -413,7 +428,7 @@ async function queueToolchainRelease(
   const row = inserted.row;
   auditRemediation('plugin.remediation.started', row, { kind: 'toolchain', findings: targeted.map((f) => f.id).slice(0, 200), targeted: targeted.length });
   countStage('queued', null);
-  const pipelines = await pipelinesOnVersion({ pluginName: MANAGED_TOOLCHAIN.bootstrap, pluginVersion: release, imageDigest }).catch(() => []);
+  const pipelines = await pipelinesUsing({ pluginName: MANAGED_TOOLCHAIN.bootstrap, pluginVersion: release, imageDigest }).catch(unknownPipelines(row.id));
   return {
     row,
     priority: {
@@ -533,7 +548,7 @@ export async function deactivateIfUnreferenced(row: Pick<PluginRemediation, 'plu
   if (!from?.isActive) return false;
   // Never the plugin's only remaining version (automatic paths never take a plugin's last version out of use).
   if (await onlyRemainingVersion({ ...row, pluginId })) return false;
-  const using = await pipelinesOnVersion({ pluginName: row.pluginName, pluginVersion: row.fromVersion, imageDigest: from.imageDigest });
+  const using = await pipelinesUsing({ pluginName: row.pluginName, pluginVersion: row.fromVersion, imageDigest: from.imageDigest });
   if (using.length > 0) return false;
   await elevatedTx((tx) => tx.update(p).set({ isActive: false, updatedAt: new Date(), updatedBy: SYSTEM_PLUGIN_REMEDIATION }).where(ofOrg));
   logger.info('Flagged version deactivated: its fix is published and no pipeline references it', { pluginId });

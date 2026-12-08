@@ -1152,7 +1152,9 @@ export const UNREACHABLE_AFTER_FAILURES = 3;
  * Each tunable runner limit's env name and default, as the env string a deploy
  * target declares (the deploy-contracts suite can read this literal). The
  * pipeline service parses them; each must be a whole number >= its minimum in
- * {@link RUNNER_TUNABLE_MINIMUMS}, else the default applies.
+ * {@link RUNNER_TUNABLE_MINIMUMS}. A value set in the service's environment that
+ * is not (a fraction, unit, sign, or below the minimum) is recorded and refuses
+ * the pipeline service's boot; see {@link runnerTunableProblem}.
  *  - RUN_REQUESTS_PER_MINUTE — user start/stop requests per pipeline per minute;
  *  - MAX_PENDING_PER_ORG — pending (queued|delivering) user-initiated requests per org (429 TOO_MANY_PENDING above it; system-initiated runs queue past it);
  *  - MAX_IN_FLIGHT_PER_RUNNER — deliveries in flight to one runner;
@@ -1205,6 +1207,18 @@ const tunableWarned = new WeakMap<(message: string) => void, Set<string>>();
 const consoleWarn = (message: string): void => console.warn(message);
 
 /**
+ * Why `raw` (trimmed, non-blank) is not a valid value of tunable `name`, or
+ * `undefined` when it is: a whole number written in digits only, at or above
+ * its minimum. Pure, so the pipeline service can record the problem for its
+ * start-up env check while this catalog stays free of runtime imports.
+ */
+export function runnerTunableProblem(name: RunnerTunableEnv, raw: string): string | undefined {
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
+  if (Number.isSafeInteger(n) && n >= RUNNER_TUNABLE_MINIMUMS[name]) return undefined;
+  return `is not a whole number of at least ${RUNNER_TUNABLE_MINIMUMS[name]} (digits only)`;
+}
+
+/**
  * Read one tunable from `env`: a whole number written in digits only
  * (`/^\d+$/` after trimming) at or above its minimum. Unset or blank is the
  * default; anything else (a fraction, sign, exponent, hex, unit, or a value
@@ -1214,8 +1228,7 @@ export function runnerTunable(name: RunnerTunableEnv, env: Readonly<Record<strin
   const fallback = Number(RUNNER_TUNABLE_DEFAULTS[name]);
   const raw = (env[name] ?? '').trim();
   if (raw === '') return fallback;
-  const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (Number.isSafeInteger(n) && n >= RUNNER_TUNABLE_MINIMUMS[name]) return n;
+  if (runnerTunableProblem(name, raw) === undefined) return Number(raw);
   let seen = tunableWarned.get(warn);
   if (!seen) tunableWarned.set(warn, (seen = new Set()));
   const key = `${name}=${raw}`;

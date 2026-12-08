@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- *  Service layer for per-org IdP configuration (scaffolding).
+ * Service layer for per-org IdP configuration.
  *
- * Sysadmin-only CRUD. Encrypts `clientSecret` at write via the shared
+ * CRUD shared by the operator surface (controllers/org-idp.ts) and the org
+ * admin's self-service one (controllers/org-idp-self.ts), both through
+ * helpers/org-idp-ops.ts. Encrypts `clientSecret` at write via the shared
  * secret-blob helper so the secret never sits in Mongo in clear text.
  * Reads return a sanitized shape that elides the secret entirely.
  *
@@ -40,7 +42,12 @@ import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('org-idp-service');
 
-/** What the API returns. Never includes the secret  clients see a hint only. */
+/** Opt the `select: false` client-secret ciphertext back into a read: the
+ *  write paths (completeness, fingerprint, re-wrap avoidance), the DTO's
+ *  `hasClientSecret` flag and the login config's decrypt all need it. */
+const WITH_SECRET = '+clientSecretEncrypted';
+
+/** What the API returns. Never includes the secret — clients see a hint only. */
 export interface OrgIdpConfigDto {
   orgId: string;
   /** Which protocol this org federates over. */
@@ -313,16 +320,16 @@ function toDto(doc: OrgIdpConfigDocument): OrgIdpConfigDto {
 }
 
 export class OrgIdpService {
-  /** List every configured IdP (sysadmin only  across all orgs). */
+  /** List every configured IdP, across all orgs (operator surface only). */
   async listAll(): Promise<OrgIdpConfigDto[]> {
-    const docs = await OrgIdpConfig.find({}).sort({ organizationId: 1 });
+    const docs = await OrgIdpConfig.find({}).select(WITH_SECRET).sort({ organizationId: 1 });
     return docs.map(toDto);
   }
 
-  /** Read the config for a specific org (sysadmin only). */
+  /** Read the config for a specific org. */
   async findByOrg(orgId: string): Promise<OrgIdpConfigDto | null> {
-    const doc = await OrgIdpConfig.findOne({ organizationId: orgId });
-    return doc ? toDto(doc): null;
+    const doc = await OrgIdpConfig.findOne({ organizationId: orgId }).select(WITH_SECRET);
+    return doc ? toDto(doc) : null;
   }
 
   /**
@@ -336,7 +343,7 @@ export class OrgIdpService {
    * re-injecting the stored plaintext before validation).
    */
   async upsert(actor: string, input: OrgIdpConfigCreate): Promise<OrgIdpConfigDto> {
-    const existing = await OrgIdpConfig.findOne({ organizationId: input.orgId });
+    const existing = await OrgIdpConfig.findOne({ organizationId: { $eq: input.orgId } }).select(WITH_SECRET);
     if (existing) {
       const before = { fingerprint: connectionFingerprint(existing), ssoRequired: !!existing.ssoRequired };
       if (input.protocol !== undefined) existing.protocol = input.protocol;
@@ -406,10 +413,10 @@ export class OrgIdpService {
     return toDto(created);
   }
 
-  /** Patch  only fields provided are updated. clientSecret omitted leaves
+  /** Patch — only fields provided are updated. clientSecret omitted leaves
    * the existing encrypted blob untouched. */
   async patch(orgId: string, actor: string, input: OrgIdpConfigUpdate): Promise<OrgIdpConfigDto | null> {
-    const existing = await OrgIdpConfig.findOne({ organizationId: orgId });
+    const existing = await OrgIdpConfig.findOne({ organizationId: orgId }).select(WITH_SECRET);
     if (!existing) return null;
     const before = { fingerprint: connectionFingerprint(existing), ssoRequired: !!existing.ssoRequired };
 
@@ -470,7 +477,7 @@ export class OrgIdpService {
     return (res.modifiedCount ?? 0) > 0;
   }
 
-  /** Hard delete  IdP config has no audit-history requirement that a
+  /** Hard delete — IdP config has no audit-history requirement that a
    * soft-delete would serve. The audit event in the controller records
    * the action; the row itself isn't useful tombstoned. */
   async delete(orgId: string): Promise<boolean> {
@@ -487,7 +494,7 @@ export class OrgIdpService {
    * Returns null when the org has no config.
    */
   async getLoginConfig(orgId: string): Promise<(OidcLoginConfig & { enabled: boolean; protocol: IdpProtocol }) | null> {
-    const doc = await OrgIdpConfig.findOne({ organizationId: orgId });
+    const doc = await OrgIdpConfig.findOne({ organizationId: orgId }).select(WITH_SECRET);
     if (!doc) return null;
     // A SAML config carries no client secret — decrypting is skipped rather than
     // throwing on an absent blob. `protocol` tells the enforcement layer which

@@ -18,6 +18,9 @@ import { stubModule } from '@pipeline-builder/api-core/testing';
 import { mockConfig } from './helpers/config-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import { queryChain } from './helpers/query-chain.js';
+// The purge signs its retention watermark with the chain key.
+process.env.AUDIT_CHAIN_HMAC_KEY = 'test-audit-chain-hmac-key-0123456789abcdef';
+
 // Any HTTP client the cascade builds is a regression: downstream services are
 // reached ONLY through the cascade outbox now (see cascade-outbox.test.ts).
 const mockCreateSafeClient = jest.fn<AnyFn>();
@@ -80,6 +83,12 @@ jest.unstable_mockModule('../src/models/audit-chain-head.js', () => ({
     findById: () => ({ select: () => ({ lean: async () => null }) }),
     updateOne: async () => ({}),
   },
+}));
+// The signed retention watermark the purge records before deleting the chain.
+const mockCheckpointCreate = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/models/audit-chain-checkpoint.js', () => ({
+  __esModule: true,
+  default: { create: mockCheckpointCreate },
 }));
 jest.unstable_mockModule('../src/models/archived-audit-events.js', () => ({
   __esModule: true,
@@ -216,6 +225,7 @@ beforeEach(() => {
   mockAuditFind.mockReturnValue(auditCursor([]));
   mockAuditCreate.mockResolvedValue({});
   mockArchivedBulkWrite.mockResolvedValue({});
+  mockCheckpointCreate.mockResolvedValue({});
   mockIdpDeleteMany.mockResolvedValue({ deletedCount: 0 });
   mockIdpGroupMappingDeleteMany.mockResolvedValue({ deletedCount: 0 });
   mockOrgDomainDeleteMany.mockResolvedValue({ deletedCount: 0 });
@@ -334,6 +344,7 @@ describe('cascadeDeleteOrg', () => {
 
   it('drops mongo invitations + audit events + idp configs + saml sessions', async () => {
     mockInvitationDeleteMany.mockResolvedValue({ deletedCount: 3 });
+    mockAuditFind.mockReturnValue(auditCursor([{ _id: 'e12', action: 'user.login', orgId: 'org-acme', affectedOrgId: 'org-acme', seq: 12, hash: 'h12', createdAt: new Date('2026-11-01T00:00:00Z') }]));
     mockAuditDeleteMany.mockResolvedValue({ deletedCount: 12 });
     mockIdpDeleteMany.mockResolvedValue({ deletedCount: 1 });
     mockSamlSessionDeleteMany.mockResolvedValue({ deletedCount: 4 });
@@ -362,7 +373,7 @@ describe('cascadeDeleteOrg', () => {
     // affectedOrgId). An event this org's members performed on ANOTHER org
     // (orgId = org-acme, affectedOrgId = other) is a link in THAT org's chain;
     // deleting it would break the other tenant's tamper-evidence.
-    expect(mockAuditDeleteMany).toHaveBeenCalledWith({ affectedOrgId: 'org-acme' });
+    expect(mockAuditDeleteMany).toHaveBeenCalledWith({ affectedOrgId: 'org-acme', seq: { $lte: 12 } });
     // The archive still copies both sides.
     expect(mockAuditFind).toHaveBeenCalledWith({ $or: [{ orgId: 'org-acme' }, { affectedOrgId: 'org-acme' }] });
 
@@ -373,8 +384,8 @@ describe('cascadeDeleteOrg', () => {
 
   it('ARCHIVES the audit trail to archived_audit_events BEFORE deleting the live rows', async () => {
     const events = [
-      { _id: 'evt-1', action: 'user.login', orgId: 'org-acme', createdAt: new Date('2026-11-01T00:00:00Z') },
-      { _id: 'evt-2', action: 'admin.user.update', affectedOrgId: 'org-acme' },
+      { _id: 'evt-1', action: 'user.login', orgId: 'org-acme', affectedOrgId: 'org-acme', seq: 1, hash: 'h1', createdAt: new Date('2026-11-01T00:00:00Z') },
+      { _id: 'evt-2', action: 'admin.user.update', orgId: 'org-acme', affectedOrgId: 'org-other' },
     ];
     mockAuditFind.mockReturnValue(auditCursor(events));
     mockAuditDeleteMany.mockResolvedValue({ deletedCount: 2 });
@@ -657,6 +668,54 @@ describe('exportOrg — read failures', () => {
     emptyReads();
     mockAuditFind.mockImplementation(() => { throw new Error('audit read failed'); });
     await expect(exportOrg('org-acme', '000000000000000000000001', { strict: true })).rejects.toThrow('audit read failed');
+  });
+});
+
+describe('cascadeDeleteOrg — the purged chain stays verifiable', () => {
+  const chain = [
+    { _id: 'e1', action: 'user.login', orgId: 'org-acme', affectedOrgId: 'org-acme', seq: 1, hash: 'h1', createdAt: new Date('2026-11-01T00:00:00Z') },
+    { _id: 'e2', action: 'user.login', orgId: 'org-acme', affectedOrgId: 'org-acme', seq: 2, hash: 'h2', createdAt: new Date('2026-11-02T00:00:00Z') },
+    // A link in ANOTHER org's chain: archived, never a watermark or a delete here.
+    { _id: 'x9', action: 'org.member.add', orgId: 'org-acme', affectedOrgId: 'org-other', seq: 9, hash: 'hx', createdAt: new Date('2026-11-03T00:00:00Z') },
+  ];
+
+  it('records a signed watermark at the newest ARCHIVED link before deleting, and deletes only up to it', async () => {
+    // The chain head outlives the purge: `admin.org.delete` lands at seq 3, and
+    // without a watermark at seq 2 /audit/verify reported it `head-truncated`.
+    const order: string[] = [];
+    mockCheckpointCreate.mockImplementation(async () => { order.push('watermark'); return {}; });
+    mockAuditDeleteMany.mockImplementation(async () => { order.push('delete'); return { deletedCount: 2 }; });
+    mockAuditFind.mockReturnValue(auditCursor(chain));
+
+    const report = await cascadeDeleteOrg('org-acme', '000000000000000000000001');
+
+    expect(mockCheckpointCreate).toHaveBeenCalledTimes(1);
+    expect(mockCheckpointCreate.mock.calls[0][0]).toMatchObject({
+      chainKey: 'org-acme', seq: 2, hash: 'h2', eventCreatedAt: new Date('2026-11-02T00:00:00Z'), sig: expect.any(String),
+    });
+    // Bounded to the archived tail: a row appended while the archive streamed
+    // (seq 3+) is never deleted without a durable copy.
+    expect(mockAuditDeleteMany).toHaveBeenCalledWith({ affectedOrgId: 'org-acme', seq: { $lte: 2 } });
+    expect(order).toEqual(['watermark', 'delete']);
+    expect(report.auditArchive).toEqual({ ok: true, archived: 3 });
+  });
+
+  it('FAIL-CLOSED: a failed watermark write deletes nothing and defers the purge', async () => {
+    mockAuditFind.mockReturnValue(auditCursor(chain));
+    mockCheckpointCreate.mockRejectedValue(new Error('checkpoint store down'));
+
+    const report = await cascadeDeleteOrg('org-acme', '000000000000000000000001');
+
+    expect(mockAuditDeleteMany).not.toHaveBeenCalled();
+    expect(report.auditArchive.ok).toBe(false);
+  });
+
+  it('an org with no chain of its own writes no watermark and deletes nothing', async () => {
+    mockAuditFind.mockReturnValue(auditCursor([chain[2]]));
+    const report = await cascadeDeleteOrg('org-acme', '000000000000000000000001');
+    expect(mockCheckpointCreate).not.toHaveBeenCalled();
+    expect(mockAuditDeleteMany).not.toHaveBeenCalled();
+    expect(report.auditArchive).toEqual({ ok: true, archived: 1 });
   });
 });
 

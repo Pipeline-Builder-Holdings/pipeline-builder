@@ -5,7 +5,7 @@
 # Copy this file to `.github/workflows/deploy-pipeline.yml` in your repo and
 # adjust the template name, region, and secrets. It renders a golden-path
 # template into concrete pipeline props, creates the pipeline record on the
-# platform, and then runs `cdk deploy` for it (registering the deployed ARN), so
+# platform, and then runs `cdk deploy` for it (registering it by pipeline name + region), so
 # a green run means the pipeline exists AND is deployed to AWS.
 #
 # ── Prerequisites ────────────────────────────────────────────────────────────
@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # pipeline-manager needs Node 24+.
+      # pipeline-manager needs Node >= 26.14.
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -79,6 +79,13 @@ jobs:
             --project "$PB_PROJECT" \
             --output pipeline-props.json
 
+      # Assume the deploy role via GitHub OIDC (needs `id-token: write` above).
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
       - name: Create and deploy pipeline
         env:
           PLATFORM_BASE_URL: ${{ secrets.PLATFORM_BASE_URL }}
@@ -86,6 +93,7 @@ jobs:
         run: |
           pipeline-manager pipeline create \
             --file pipeline-props.json \
+            --upsert \
             --deploy \
             --region "$AWS_REGION" \
             --require-approval never

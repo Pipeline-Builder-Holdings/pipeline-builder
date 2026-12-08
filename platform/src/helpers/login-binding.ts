@@ -29,6 +29,7 @@
 import crypto from 'crypto';
 import { safeEqual } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
+import { readCookie } from './cookies.js';
 import { envLite } from '../config/env-lite.js';
 
 const COOKIE_NAME = 'pb_login_binding';
@@ -59,25 +60,12 @@ export function bindLoginToBrowser(res: Response): string {
   return digest(nonce);
 }
 
-/** The binding cookie's value on this request, or undefined. */
-function readBinding(req: Pick<Request, 'headers'>): string | undefined {
-  const header = req.headers?.cookie;
-  if (typeof header !== 'string') return undefined;
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0 || part.slice(0, eq).trim() !== COOKIE_NAME) continue;
-    const value = part.slice(eq + 1).trim();
-    return value || undefined;
-  }
-  return undefined;
-}
-
 /**
  * Whether the presenting browser is the one the flow was bound to. Fails closed:
  * a flow stored without a binding, or a request without the cookie, is refused.
  */
 export function isBoundToThisBrowser(req: Pick<Request, 'headers'>, expectedHash: string | undefined): boolean {
-  const nonce = readBinding(req);
+  const nonce = readCookie(req, COOKIE_NAME);
   if (!expectedHash || !nonce) return false;
   return safeEqual(digest(nonce), expectedHash);
 }

@@ -6,10 +6,10 @@
  *
  * The security-critical behavior: swapping ownership (owner ↔ admin) must
  * INVALIDATE both users' live sessions immediately. The membership `role` is
- * baked into the JWT at issue time, so without a `tokenVersion` bump the demoted
+ * baked into the JWT at issue time, so without a `claimsVersion` bump the demoted
  * ex-owner would keep an owner-role token (~2 h) and the new owner's elevation
  * wouldn't take effect until refresh. transferOwnership therefore bumps BOTH
- * users' `tokenVersion` in the same transaction — mirroring removeMember /
+ * users' `claimsVersion` in the same transaction — mirroring removeMember /
  * updateRole.
  */
 
@@ -79,7 +79,7 @@ beforeEach(() => {
 });
 
 describe('OrgMembersService.transferOwnership', () => {
-  it('swaps roles and bumps BOTH users tokenVersion (invalidating live sessions)', async () => {
+  it('swaps roles and bumps BOTH users claimsVersion (invalidating live sessions)', async () => {
     const orgDoc = { owner: 'old-owner', save: jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue(undefined) };
     const oldOwnerMembership = { userId: 'old-owner', role: 'owner', save: jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue(undefined) };
     const newOwnerMembership = { userId: 'new-owner', role: 'admin', save: jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue(undefined) };
@@ -155,6 +155,16 @@ describe('OrgMembersService.transferOwnership', () => {
     expect(oldOwnerMembership.role).toBe('owner');
     expect(oldOwnerMembership.save).not.toHaveBeenCalled();
     expect(mockUserUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses a transfer to the current owner spelled with a re-cased id (ObjectId hex is case-insensitive)', async () => {
+    const ownerId = '64b7f0c2a1b2c3d4e5f6a7b8';
+    const oldOwnerMembership = { userId: ownerId, role: 'owner', save: jest.fn() };
+    mockOrgFindById.mockReturnValue(sessionResolving({ owner: ownerId, save: jest.fn() }));
+    mockUoFindOne.mockReturnValueOnce(sessionResolving(oldOwnerMembership));
+    await expect(orgMembersService.transferOwnership('org-1', ownerId.toUpperCase())).rejects.toThrow(OM_ALREADY_OWNER);
+    expect(oldOwnerMembership.role).toBe('owner');
+    expect(oldOwnerMembership.save).not.toHaveBeenCalled();
   });
 
   it('looks the new owner up among ACTIVE members only', async () => {

@@ -61,6 +61,7 @@ export const completeRequiredPasswordChange = withController('Required password 
   // A refused password hands the handle back (with its remaining life), so the
   // person can choose another without signing in again.
   let saved = false;
+  let accessVersion: number | undefined;
   try {
     if (await user.comparePassword(body.newPassword)) {
       return sendError(res, 400, 'Choose a password different from your current one', 'PASSWORD_UNCHANGED');
@@ -69,12 +70,12 @@ export const completeRequiredPasswordChange = withController('Required password 
     await assertNewPasswordAcceptable(body.newPassword, { userId: pending.userId });
 
     // HARD revocation (tokenVersion + every refresh slot), as for any password change.
-    await replacePasswordAndEndSessions(user, body.newPassword);
+    accessVersion = await replacePasswordAndEndSessions(user, body.newPassword);
     saved = true;
   } finally {
     if (!saved) await restorePasswordChangeChallenge(body.challengeId, pending);
   }
-  await publishUserRevocation(pending.userId);
+  await publishUserRevocation(pending.userId, accessVersion);
   audit(req, 'user.password.change', {
     targetType: 'user',
     targetId: pending.userId,

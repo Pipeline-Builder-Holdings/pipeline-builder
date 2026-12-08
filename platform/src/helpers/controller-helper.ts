@@ -3,7 +3,7 @@
 
 import { createLogger, isSystemAdmin, isSystemOrgId, normalizeOrgId, recordAuthzDenial, sendError, userHasPermission, type Permission } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
-import { PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
+import { PENDING_STATE_FULL, PENDING_STATE_UNAVAILABLE } from './pending-state-errors.js';
 import type { RoleAssignmentActor } from '../services/role-authority.js';
 
 const logger = createLogger('platform-api');
@@ -181,31 +181,6 @@ export function requireOrgMembership(req: Request, res: Response): string | null
   return orgId;
 }
 
-/**
- * Combined auth + org-membership guard. Returns `{ userId, orgId }` when
- * both are present, or `null` after writing a 401/400 response. Lets
- * controllers replace the recurring three-liner:
- *
- *   const userId = req.user?.sub;
- *   const orgId  = req.user?.organizationId;
- *   if (!userId || !orgId) return sendError(res, 401, 'Authentication required');
- *
- * with `const ctx = requireAuthContext(req, res); if (!ctx) return;`.
- *
- * Status codes match the underlying helpers: 401 for missing user
- * (via requireAuthUserId), 400 for missing org (via requireOrgMembership).
- */
-export function requireAuthContext(
-  req: Request,
-  res: Response,
-): { userId: string; orgId: string } | null {
-  const userId = requireAuthUserId(req, res);
-  if (!userId) return null;
-  const orgId = requireOrgMembership(req, res);
-  if (!orgId) return null;
-  return { userId, orgId };
-}
-
 // Admin Context
 
 export interface AdminContext {
@@ -322,7 +297,7 @@ export function requireMemberManagementScope(req: Request, res: Response): Membe
  * caller was 403'd out of their OWN org, or fell through to a hierarchy walk
  * that could not match either.
  */
-function isSameOrg(activeOrgId: string | undefined, targetOrgId: string): boolean {
+export function isSameOrg(activeOrgId: string | undefined | null, targetOrgId: string | undefined | null): boolean {
   const active = normalizeOrgId(activeOrgId);
   return active !== undefined && active === normalizeOrgId(targetOrgId);
 }
@@ -331,9 +306,8 @@ function isSameOrg(activeOrgId: string | undefined, targetOrgId: string): boolea
  * Lazy bridge to the hierarchy walk. `controller-helper` is imported very
  * widely (every controller pulls `withController`), so we avoid eagerly
  * importing the Mongoose models + platform config it would otherwise drag in —
- * the model chain only loads on the cross-org authorization path. Both ids
- * arrive NORMALIZED (see {@link isSameOrg}) so the walk compares the same
- * spelling the `parentOrgId` strings are stored in.
+ * the model chain only loads on the cross-org authorization path. The walk
+ * compares ids in canonical form itself (`isAncestorOrg`).
  */
 async function targetIsDescendantOf(activeOrgId: string, targetOrgId: string): Promise<boolean> {
   // Lazy (no model/config load at module init). The specifier MUST be a literal
@@ -360,7 +334,7 @@ export async function canAdministerOrg(req: Request, targetOrgId: string): Promi
   const activeOrgId = req.user?.organizationId;
   if (!activeOrgId) return false;
   if (isSameOrg(activeOrgId, targetOrgId)) return true;
-  return targetIsDescendantOf(normalizeOrgId(activeOrgId)!, normalizeOrgId(targetOrgId) ?? targetOrgId);
+  return targetIsDescendantOf(activeOrgId, targetOrgId);
 }
 
 /**
@@ -385,7 +359,7 @@ export async function canManageOrgScope(req: Request, targetOrgId: string): Prom
   const activeOrgId = req.user?.organizationId;
   if (!activeOrgId) return false;
   if (isSameOrg(activeOrgId, targetOrgId)) return true;
-  return targetIsDescendantOf(normalizeOrgId(activeOrgId)!, normalizeOrgId(targetOrgId) ?? targetOrgId);
+  return targetIsDescendantOf(activeOrgId, targetOrgId);
 }
 
 /**
@@ -417,7 +391,7 @@ export async function canAccessOrg(req: Request, targetOrgId: string): Promise<b
   if (!activeOrgId) return false;
   if (isSameOrg(activeOrgId, targetOrgId)) return true;
   if (!isOrgAdmin(req)) return false;
-  return targetIsDescendantOf(normalizeOrgId(activeOrgId)!, normalizeOrgId(targetOrgId) ?? targetOrgId);
+  return targetIsDescendantOf(activeOrgId, targetOrgId);
 }
 
 // Error Handling
@@ -457,9 +431,10 @@ function mapMongooseError(err: unknown): { status: number; message: string; code
     return { status: 409, message: `Duplicate value for ${field}`, code: 'DUPLICATE_KEY' };
   }
 
-  // Mongoose cast error (invalid ObjectId, etc.)
+  // Mongoose cast error (invalid ObjectId, etc.). Names the field only — the
+  // value is whatever the caller sent, and is not echoed back.
   if (errObj.name === 'CastError') {
-    return { status: 400, message: `Invalid ${errObj.path}: ${errObj.value}`, code: 'INVALID_ID' };
+    return { status: 400, message: `Invalid ${errObj.path}`, code: 'INVALID_ID' };
   }
 
   return null;
@@ -491,6 +466,12 @@ export function handleControllerError(
   if (errObj?.message === PENDING_STATE_UNAVAILABLE) {
     logger.error(fallbackMessage, err);
     return sendError(res, 503, 'Sign-in is temporarily unavailable. Please try again in a moment.', 'SERVICE_UNAVAILABLE');
+  }
+  // 1c. A `whenFull: 'refuse'` in-memory store is full of live entries — the
+  // same transient answer, for any caller whose own map does not word it.
+  if (errObj?.message === PENDING_STATE_FULL) {
+    logger.warn(fallbackMessage, { code: PENDING_STATE_FULL });
+    return sendError(res, 503, 'Too many sign-in requests are in progress. Please try again in a moment.', 'SERVICE_UNAVAILABLE');
   }
 
   // 2. Check Mongoose errors

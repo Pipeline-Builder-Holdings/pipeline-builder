@@ -229,6 +229,17 @@ describe('POST /:pipelineId/runner-link/refresh (Find runner again)', () => {
     expect(deps.store.registry.get(PIPE)).toMatchObject({ runnerId: old.id, linkStatus: 'not_found' });
   });
 
+  it('a probe that learns nothing (deliveries paused mid-probe) puts back the row\'s own status, never "linked" from a stale runner', async () => {
+    const r = add({ label: 'old' });
+    const detail = { runnersChecked: ['old'], matched: [], errorCode: 'PIPELINE_NOT_FOUND_IN_RUNNERS' as const };
+    deps.store.registry.set(PIPE, { orgId: ORG, pipelineName: 'p', region: null, runnerId: r.id, linkStatus: 'not_found', linkDetail: detail });
+    // Past the route's availability check, the probe is refused.
+    deps.availability.available = false;
+    deps.availability.reason = 'paused';
+    await refresh();
+    expect(deps.store.registry.get(PIPE)).toMatchObject({ runnerId: r.id, linkStatus: 'not_found', linkDetail: detail });
+  });
+
   it('404 for an unregistered pipeline', async () => {
     expect((await refresh()).statusCode).toBe(404);
   });

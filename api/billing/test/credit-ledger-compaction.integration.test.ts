@@ -45,7 +45,7 @@ suite('Stored credit-ledger compaction (real Mongo)', () => {
   });
 
   const rows = (n: number) => Array.from({ length: n }, (_, i) => ({
-    discountId: 'promo:p1', cents: 100, appliedAt: new Date(Date.UTC(2026, 0, i + 1)), dedupeKey: `promo:p1:org-1:2026-${String(i + 1).padStart(2, '0')}`, campaign: 'spring',
+    discountId: 'promo:p1', cents: 100, appliedAt: new Date(Date.UTC(2026, 0, i + 1)), dedupeKey: `promo:p1:org-1:2026-01-${String(i + 1).padStart(2, '0')}`, campaign: 'spring',
   }));
   const seed = async (n: number) => {
     const { insertedId } = await Subscription.collection.insertOne({ orgId: 'org-1', creditLedger: rows(n), creditBalanceCents: 0 });
@@ -56,7 +56,7 @@ suite('Stored credit-ledger compaction (real Mongo)', () => {
   it('folds a ledger that the grant paths wrote, matching it exactly', async () => {
     const id = await seed(15);
     // A row the model's own $push wrote (Mongoose casting, schema field order).
-    await Subscription.updateOne({ _id: id }, { $push: { creditLedger: { discountId: 'combo:c', cents: 50, appliedAt: new Date(), dedupeKey: '2026-16' } } });
+    await Subscription.updateOne({ _id: id }, { $push: { creditLedger: { discountId: 'combo:c', cents: 50, appliedAt: new Date(), dedupeKey: '2026-04-16' } } });
 
     await expect(compaction.compactStoredCreditLedger(Subscription.collection, id)).resolves.toBe(true);
     const ledger = await ledgerOf(id);
@@ -72,7 +72,7 @@ suite('Stored credit-ledger compaction (real Mongo)', () => {
       findOne: async (...a: unknown[]) => {
         const snapshot = await real.findOne(...a);
         // A clawback tombstones a row in place: the length is unchanged, the array is not.
-        await Subscription.updateOne({ '_id': id, 'creditLedger.dedupeKey': 'promo:p1:org-1:2026-01' }, { $set: { 'creditLedger.$.clawedBackAt': new Date() } });
+        await Subscription.updateOne({ '_id': id, 'creditLedger.dedupeKey': 'promo:p1:org-1:2026-01-01' }, { $set: { 'creditLedger.$.clawedBackAt': new Date() } });
         return snapshot;
       },
       updateOne: (...a: unknown[]) => real.updateOne(...a),

@@ -56,6 +56,11 @@ jest.unstable_mockModule('../src/services/org-hierarchy-service.js', () => ({
   orgHierarchyService: { prepareTeamRestore: (...a: unknown[]) => mockPrepareTeamRestore(...a) },
 }));
 
+const mockDiscardSnapshots = jest.fn<(...a: unknown[]) => Promise<number>>(async () => 1);
+jest.unstable_mockModule('../src/services/deleted-org-snapshot-store.js', () => ({
+  discardDeletedOrgSnapshotsForOrg: (...a: unknown[]) => mockDiscardSnapshots(...a),
+}));
+
 jest.unstable_mockModule('../src/models/index.js', () => ({
   // Linking stubs: user-profile/auth SUTs import these from the models barrel.
   PersonalAccessToken: {},
@@ -99,6 +104,8 @@ describe('organizationService.restore', () => {
     // Members re-invalidated so re-issued tokens see the org live again.
     expect(mockUserUpdateMany).toHaveBeenCalledWith({ _id: { $in: ['u1', 'u2'] } }, { $inc: { claimsVersion: 1 } });
     expect(result).toEqual({ id: 'org-acme', name: 'Acme', membersInvalidated: 2 });
+    // The recovery snapshot goes with the tombstone, in the same transaction.
+    expect(mockDiscardSnapshots).toHaveBeenCalledWith('org-acme', expect.anything());
   });
 
   it('an org past its purge deadline is not restorable (the purge sweep may already be tearing it down)', async () => {
@@ -149,6 +156,7 @@ describe('organizationService.restore', () => {
 
     await expect(organizationService.restore('team-1', 'admin-1', false)).rejects.toThrow('ORG_SEAT_LIMIT');
     expect(doc.deletedAt).not.toBeNull();
+    expect(mockDiscardSnapshots).not.toHaveBeenCalled();
     expect(save).not.toHaveBeenCalled();
   });
 

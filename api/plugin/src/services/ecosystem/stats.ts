@@ -225,7 +225,7 @@ async function writePublisherRollup(publisherId: string, successRate30d: number 
   });
 }
 
-/** One sweep over every listing. Returns how many listings were written. */
+/** One sweep over every listing. Returns how many listings it covered and how many writes failed. */
 export async function refreshAllStats(signal?: AbortSignal): Promise<{ listings: number; failures: number }> {
   const all: PluginListing[] = await listings.list();
   const ids = all.map((l) => l.id);

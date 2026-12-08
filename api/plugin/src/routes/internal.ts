@@ -31,6 +31,9 @@
  *    user erasure → scrub the person out of the listing reviews they wrote
  *    (author, display name, body go NULL; the rating stays). Idempotent: the
  *    predicate is the author id, so a redelivery scrubs nothing.
+ *  - POST /internal/plugins/secrets/reencrypt — platform's `reencrypt-secrets`
+ *    script, during a SECRET_ENCRYPTION_KEY rotation → re-wrap the secrets this
+ *    service stores in Postgres under the current key (services/secret-reencrypt.ts).
  */
 
 import {
@@ -41,6 +44,7 @@ import {
   ErrorCode,
   errorMessage,
   fetchParentOrgId,
+  parseContractBody,
   parseContractParams,
   parseContractQuery,
   PLUGIN_INTERNAL,
@@ -59,6 +63,7 @@ import { Router, type RequestHandler } from 'express';
 
 import { plugins } from '../services/ecosystem/store.js';
 import { deleteOrgSources } from '../services/plugin-sources.js';
+import { reencryptPluginSecrets, type PluginSecretReencryptResult } from '../services/secret-reencrypt.js';
 
 /** Pipelines named per digest; the count is always exact. */
 const MAX_NAMED_PIPELINES = 50;
@@ -211,6 +216,38 @@ export function createInternalRoutes(): Router {
         }
       }
       return sendSuccess(res, 200, { userId, reviews });
+    }) as RequestHandler,
+  );
+
+  router.post(
+    contractRoute(C.reencryptSecrets, MOUNT),
+    requireInternalService({ callers: [...C.reencryptSecrets.callers] }) as RequestHandler,
+    audited('plugin.secrets.reencrypt'),
+    (async (req, res) => {
+      const body = parseContractBody(C.reencryptSecrets, req);
+      if (!body.ok) return sendBadRequest(res, contractErrorMessage(body), ErrorCode.VALIDATION_ERROR);
+      let result: PluginSecretReencryptResult;
+      try {
+        result = await reencryptPluginSecrets();
+      } catch (err) {
+        logger.warn('Plugin secret re-encryption could not run', { error: errorMessage(err) });
+        return sendError(res, 500, 'Plugin secrets could not be re-encrypted', ErrorCode.INTERNAL_ERROR);
+      }
+      // Counts only: never a value, and the failed rows are in the response.
+      try {
+        recordAudit({
+          action: 'plugin.secrets.reencrypt',
+          actorId: SYSTEM_ACTOR_ID,
+          orgId: SYSTEM_ORG_ID,
+          targetType: 'platform',
+          targetId: '*',
+          ...(result.failures.length > 0 ? { outcome: 'failure' as const } : {}),
+          details: { scanned: result.scanned, reencrypted: result.reencrypted, failed: result.failures.length },
+        });
+      } catch (err) {
+        logger.warn('plugin.secrets.reencrypt audit failed', { error: errorMessage(err) });
+      }
+      return sendSuccess(res, 200, result);
     }) as RequestHandler,
   );
 

@@ -28,7 +28,7 @@ const {
   regressionsAgainst,
 } = await import('../src/helpers/crossover.js');
 const { getBillingConfig } = await import('../src/config/billing-config.js');
-const { priceForInterval, volumeCredits } = await import('../src/helpers/combo-pricing.js');
+const { activeComboCredits, getComboDiscounts, priceForInterval, volumeCredits } = await import('../src/helpers/combo-pricing.js');
 
 const { plans, bundles } = getBillingConfig();
 const seat = bundles.find((b) => b.id === 'seat')!;
@@ -210,6 +210,19 @@ describe('currentSpendCents', () => {
     const addons = [{ bundleId: 'seat', quantity: 4 }];
     expect(currentSpendCents(plan, addons, bundles, 'monthly'))
       .toBe(plan.prices.monthly + addonCostCents(addons[0]!, bundles, 'monthly'));
+  });
+
+  // A held COMBO is a standing credit on every invoice (the invoice reconciler
+  // grants `activeComboCredits` each period). Leaving it out overstated what the
+  // account pays today by the whole combo credit — exactly the overstatement
+  // that manufactures a crossover that does not exist.
+  it('subtracts the combo credit an account holding a combo is actually granted', () => {
+    const plan = plans.find((p) => p.tier === 'team')!;
+    const addons = [{ bundleId: 'team_usage_analytics', quantity: 1 }, { bundleId: 'stakeholder_reports', quantity: 1 }];
+    const list = plan.prices.monthly + addons.reduce((n, a) => n + addonCostCents(a, bundles, 'monthly'), 0);
+    const combo = activeComboCredits(addons, bundles, getComboDiscounts(), 'monthly').reduce((n, c) => n + c.creditCents, 0);
+    expect(combo).toBeGreaterThan(0);
+    expect(currentSpendCents(plan, addons, bundles, 'monthly')).toBe(list - combo);
   });
 
   it('compares at the SAME interval on both sides', () => {

@@ -128,29 +128,41 @@ export interface PinnedArg { line: number; name: string; value: string; prefix: 
 
 const ARG_RE = /^(\s*ARG\s+)([A-Za-z_][A-Za-z0-9_]*)=("?)(v?)([^\s"]+)("?)(\s*)$/;
 
-/** An `ARG <NAME>=<version>` line pinning one of `names`, or null. */
-export function findPinnedArg(dockerfile: string, names: readonly string[]): PinnedArg | null {
+/** A version without its `v` / `go` prefix (grype reports Go's stdlib as `go1.22.1`, its ARG pins `1.22.1`). */
+const versionCore = (v: string): string => v.replace(/^(?:v|go(?=\d))/i, '');
+
+/**
+ * The first `ARG <NAME>=<version>` line pinning one of `names` — with `value`,
+ * only one pinning that version (prefixes aside) — or null.
+ */
+export function findPinnedArg(dockerfile: string, names: readonly string[], value?: string): PinnedArg | null {
   const wanted = new Set(names);
+  const want = value === undefined ? null : versionCore(value);
   const lines = dockerfile.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const m = ARG_RE.exec(lines[i]!.replace(/\r$/, ''));
-    if (m && wanted.has(m[2]!)) return { line: i, name: m[2]!, value: m[5]!, prefix: m[4] ?? '' };
+    if (m && wanted.has(m[2]!) && (want === null || versionCore(m[5]!) === want)) return { line: i, name: m[2]!, value: m[5]!, prefix: m[4] ?? '' };
   }
   return null;
 }
 
-/** Set a pinned ARG's default to `version` (keeping a `v` prefix the line had). */
-export function bumpPinnedArg(dockerfile: string, arg: PinnedArg, version: string): string {
-  const lines = dockerfile.split('\n');
-  const raw = lines[arg.line] ?? '';
-  const m = ARG_RE.exec(raw.replace(/\r$/, ''));
-  if (!m) return dockerfile;
-  const v = version.replace(/^v/, '');
-  lines[arg.line] = `${m[1]}${m[2]}=${m[3]}${m[4] ?? ''}${v}${m[6]}${m[7] ?? ''}${raw.endsWith('\r') ? '\r' : ''}`;
-  return lines.join('\n');
+/**
+ * Set the default of EVERY `ARG <name>=` line (a multi-stage Dockerfile
+ * declares it once per stage) to `version`, keeping each line's own prefix;
+ * `from` limits it to the lines pinning that version.
+ */
+export function bumpPinnedArg(dockerfile: string, arg: Pick<PinnedArg, 'name'>, version: string, opts: { from?: string } = {}): string {
+  const v = versionCore(version);
+  const from = opts.from === undefined ? null : versionCore(opts.from);
+  return dockerfile.split('\n').map((raw) => {
+    const m = ARG_RE.exec(raw.replace(/\r$/, ''));
+    if (!m || m[2] !== arg.name || (from !== null && versionCore(m[5]!) !== from)) return raw;
+    const prefix = `${m[4] ?? ''}${/^go\d/i.test(m[5]!) ? m[5]!.slice(0, 2) : ''}`;
+    return `${m[1]}${m[2]}=${m[3]}${prefix}${v}${m[6]}${m[7] ?? ''}${raw.endsWith('\r') ? '\r' : ''}`;
+  }).join('\n');
 }
 
-/** The ARG a `${NAME}` / `$NAME` reference names, when the token is exactly such a reference with an optional prefix. */
+/** The ARG a `${NAME}` / `$NAME` reference inside a token names (the first one), or null. */
 export function argReference(token: string): string | null {
   const m = /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/.exec(token);
   return m ? m[1]! : null;

@@ -13,8 +13,9 @@
  * Auth: service-token only (rejects user JWTs), same gate as /audit/events.
  *
  * Six request shapes, told apart by the body:
- *  - **tenant email** (`compliance`, `reporting`): `{ orgId, targetUsers, subject,
- *    text }`, tenant-bound to the caller's org.
+ *  - **tenant email** (`compliance`, `reporting`, `ops-center`): `{ orgId,
+ *    targetUsers, subject, text }`, tenant-bound to the caller's org (ops-center
+ *    sends it without `targetUsers`: its failing-destination notice to the admins).
  *  - **report email** (`reporting`): `{ orgId, subject, text, html?,
  *    reportRecipients }` — one message per verified address (see `notifyReport`).
  *  - **quota notice** (`quota`): `{ quotaNotice: true, orgId, subject, text }` —
@@ -282,7 +283,7 @@ async function notifyEcosystem(req: Request, res: Response): Promise<void> {
 }
 
 export async function notifyEmail(req: Request, res: Response): Promise<void> {
-  // Four shapes, told apart by the BODY, each then checking its own caller. Dispatching
+  // Six shapes, told apart by the BODY, each then checking its own caller. Dispatching
   // on the caller instead would tie a service to one leg, and `reporting` legitimately
   // uses two: the report leg for managers, the tenant leg for the one-address notice
   // that tells a lead their run is ready.
@@ -297,9 +298,10 @@ export async function notifyEmail(req: Request, res: Response): Promise<void> {
     case 'ecosystem': return notifyEcosystem(req, res);
     case 'tenant': break;
   }
-  // The tenant-email shape is compliance's and reporting's. The plugin and quota
-  // services each have their own leg, whose recipients platform resolves — the
-  // tenant leg's `targetUsers` would let either name arbitrary members instead.
+  // The tenant-email shape is compliance's, reporting's and ops-center's. The
+  // plugin and quota services each have their own leg, whose recipients platform
+  // resolves — the tenant leg's `targetUsers` would let either name arbitrary
+  // members instead.
   if (serviceNameOf(req.user) === ECOSYSTEM_NOTICE_CALLER) {
     return sendError(res, 400, 'recipients is required for an ecosystem notice');
   }

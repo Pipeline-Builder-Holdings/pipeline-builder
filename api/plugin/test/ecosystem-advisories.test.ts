@@ -180,6 +180,21 @@ describe('publishing (system org only) and the N21 fan-out', () => {
     expect(n21().map((c) => (c[1] as any)[0].orgId)).toEqual(['org-c']);
   });
 
+  it('two overlapping fan-outs (the publish and the maintenance retry) tell each org once', async () => {
+    const { listing } = seedLint();
+    const { request } = await submitDraft(listing.id);
+    // The publish's own fan-out fails mid-way, so the advisory is left to the retries.
+    h.notify.mockImplementation(async () => { throw new Error('relay down'); });
+    await decisions.approve(moderator() as any, request.id, null);
+    h.notify.mockImplementation(async () => 'sent');
+    h.notify.mockClear();
+    const [a] = db.tables.plugin_advisories!;
+    const told = await Promise.all([advisories.fanOutAdvisory(a as any), advisories.fanOutAdvisory(a as any)]);
+    expect(told[0]! + told[1]!).toBe(2);
+    expect(n21().map((c) => (c[1] as any)[0].orgId).sort()).toEqual(['org-acme', 'org-b']);
+    expect(db.tables.plugin_advisory_deliveries!.map((d) => d.orgId).sort()).toEqual(['org-acme', 'org-b']);
+  });
+
   it('only the installs that reach an affected version hear; a failed send is retried later', async () => {
     const { listing } = seedLint();
     db.seed('plugin_installs', { orgId: 'org-pinned-old', listingId: listing.id, versionPolicy: 'pinned', pinnedVersion: '0.9.0', status: 'active', installedBy: 'x' });
@@ -404,6 +419,16 @@ describe('listed-version deprecation', () => {
     await deprecation.deprecateOwnListedVersion(tenant() as any, listing.id, { version: '1.1.0', message: 'Use 3.x' });
     expect(h.notify.mock.calls.filter((c) => c[0] === 'N14')).toHaveLength(0);
     expect(db.tables.plugin_listing_versions!.find((v) => v.version === '1.1.0')!.deprecationMessage).toBe('Use 3.x');
+  });
+
+  it('two deprecations racing on one version send ONE N14 (the first write wins the fresh deprecation)', async () => {
+    const { listing } = seedLint();
+    await Promise.all([
+      deprecation.deprecateOwnListedVersion(tenant() as any, listing.id, { version: '1.1.0', message: 'Use 2.x' }),
+      deprecation.deprecateOwnListedVersion(tenant() as any, listing.id, { version: '1.1.0', message: 'Use 2.x' }),
+    ]);
+    expect(h.notify.mock.calls.filter((c) => c[0] === 'N14')).toHaveLength(1);
+    expect(h.audit.mock.calls.filter((c) => (c[0] as any).action === 'plugin.version.deprecate')).toHaveLength(1);
   });
 
   it('refuses without a message, a version, the permission, from a team, or on another publisher\'s listing', async () => {

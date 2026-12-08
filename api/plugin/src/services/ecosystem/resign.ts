@@ -198,8 +198,12 @@ export async function runResignJobs(budget = 200, signal?: AbortSignal): Promise
     const listingRows = job.scope === 'listing'
       ? [await listings.byId(job.id)].filter((l): l is NonNullable<typeof l> => l !== null)
       : await listings.list({ publisherId: job.id });
+    // A garbage-collected version has no manifest left to sign (image-gc.ts):
+    // re-signing it fails on every pass, and since a failure stops the job, one
+    // collected digest would keep every later image unsigned and the job's
+    // grace open for good.
     const targets = (await versions.forListings(listingRows.map((l) => l.id)))
-      .filter((v) => v.imageDigest && v.imageRepository);
+      .filter((v) => v.imageDigest && v.imageRepository && !v.imageCollectedAt);
     const total = targets.length;
     const pubs = new Map((await publishers.byIds([...new Set(listingRows.map((l) => l.publisherId))])).map((p) => [p.id, p]));
     let stopped = false;

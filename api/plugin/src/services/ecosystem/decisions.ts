@@ -2,24 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Deciding publish requests (docs/plugin-publishing.md):
+ * A manager's decisions on publish requests (docs/plugin-publishing.md):
  *
  *  - separation of duties: no manager decides a request from an org
  *    they belong to, the uploader never approves their own Official version,
  *    and the two approvals of a two-person decision come from two identities;
  *  - two-person approval: the first approval parks the request in
  *    `pending_second_approval` (N28), the second executes it;
- *  - execution per kind — approval of a new listing / version publishes the
- *    PINNED digest into `public/<publisher>/<name>` with a fresh tier-annotated
- *    signature and records the frozen version;
- *  - automatic decisions: the one-time BOOTSTRAP exception for the initial
- *    Official catalog and the system-org auto-approval rules.
+ *  - any manager decision (a rejection and a first approval included) closes
+ *    the one-time bootstrap exception (bootstrap.ts).
  *
  * Every decision claims the request with an optimistic status transition
- * BEFORE executing, so two managers can never both execute one request. The
- * execution itself runs in execution.ts: the decision waits for it briefly,
- * a refusal rolls the status back, and a slow or transiently failing one
- * carries on in the background with the claim kept.
+ * BEFORE executing, so two managers can never both execute one request. What
+ * an approval does per kind is execute.ts; running it is execution.ts: the
+ * decision waits for it briefly, a refusal rolls the status back, and a slow
+ * or transiently failing one carries on in the background with the claim
+ * kept. Automatic decisions (the bootstrap exception, the auto-approval rules)
+ * are auto-approval.ts.
  */
 
 import { actorId, ConflictError, ErrorCode } from '@pipeline-builder/api-core';
@@ -28,6 +27,7 @@ import { type PluginPublishRequest, type Publisher } from '@pipeline-builder/pip
 
 import { discardDraft } from './advisories.js';
 import { ecosystemAudit, type PluginAuditAction } from './audit.js';
+import { closeBootstrap } from './bootstrap.js';
 import { conflictOfInterest } from './conflict.js';
 import { can, EcosystemError, type Caller } from './context.js';
 import { claimPayload, executeClaimNow, type InlineResult } from './execution.js';
@@ -40,6 +40,8 @@ import { rejectSubmission } from './submission-moderation.js';
 import { isOfficialPublisher } from './util.js';
 import { assertVerifiedEligible, checkVerifiedEligibility } from './verified-eligibility.js';
 
+/** Why a manager decision closes the bootstrap exception. */
+const REVIEWED_DECISION = 'first_reviewed_decision';
 
 type Req = PluginPublishRequest;
 const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
@@ -111,14 +113,14 @@ export async function approve(moderator: Caller, id: string, note: string | null
   if (r.status !== 'pending') throw new ConflictError(`This request is ${r.status}.`);
   await assertNoConflict(moderator, r, publisher, 'plugin.request.approve');
   const actor = actorId({ userId: moderator.userId });
-  const title = await titleOfRequest(r, publisher);
 
   if (r.kind === 'verify') assertVerifiedEligible(await checkVerifiedEligibility(publisher.ownerOrgId ?? ''), 'decision');
   if (needsTwoPerson(r.kind, publisher.tier)) {
     const parked = await requests.transition(r.id, 'pending', { status: 'pending_second_approval', firstApprovedBy: moderator.userId, ...(note ? { reason: note } : {}) });
     if (!parked) throw new ConflictError('The request was decided by someone else.');
     ecosystemAudit({ action: 'plugin.request.approve', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'plugin-publish-request', targetId: r.id, details: { kind: r.kind, firstOfTwo: true } });
-    await notifySecondApprovalNeeded({ title, firstApprover: moderator.userId, submittedOrgId: r.submittedOrgId, permission: requiredDecisionPermission(r.kind, r.payload) });
+    await closeBootstrap(REVIEWED_DECISION, actor);
+    await notifySecondApprovalNeeded({ title: await titleOfRequest(r, publisher), firstApprover: moderator.userId, submittedOrgId: r.submittedOrgId, permission: requiredDecisionPermission(r.kind, r.payload) });
     return { request: parked, executed: false };
   }
 
@@ -172,6 +174,7 @@ export async function reject(moderator: Caller, id: string, reason: string): Pro
   await releaseFreeze(r.pluginId);
   await discardDraft(r);
   const actor = actorId({ userId: moderator.userId });
+  await closeBootstrap(REVIEWED_DECISION, actor);
   ecosystemAudit({ action: 'plugin.request.reject', actor, affectedOrgId: publisher.ownerOrgId, targetType: 'plugin-publish-request', targetId: r.id, details: { kind: r.kind, reason: reason.slice(0, 200) } });
   if (r.kind === 'submission') await rejectSubmission(r, reason, actor);
   const extra: Record<string, PluginAuditAction> = {

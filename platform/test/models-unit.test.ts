@@ -167,3 +167,59 @@ describe('User model', () => {
     await expect(user.comparePassword('anything')).resolves.toBe(false);
   });
 });
+
+describe('User model — password ceiling', () => {
+  it('refuses a password over PASSWORD_MAX_LENGTH, as the API schema does', async () => {
+    const { PASSWORD_MAX_LENGTH } = await import('../src/constants/password.js');
+    const user = new User({ email: 'u@example.com', username: 'u1', password: `Aa1${'x'.repeat(PASSWORD_MAX_LENGTH)}` });
+    await expect(runPre(User, 'save', user)).rejects.toThrow(new RegExp(`at most ${PASSWORD_MAX_LENGTH}`));
+  });
+});
+
+describe('Organization model — AI provider keys stay out of default projections', () => {
+  type Projected = { _applyPaths: () => void; _fields?: Record<string, number> };
+  const fieldsOf = (q: unknown) => { (q as Projected)._applyPaths(); return (q as Projected)._fields ?? {}; };
+
+  it('excludes every aiProviderKeys slot from an unprojected read', () => {
+    const fields = fieldsOf(Organization.find({}));
+    for (const provider of ['anthropic', 'openai', 'google', 'xai']) {
+      expect(fields[`aiProviderKeys.${provider}`]).toBe(0);
+    }
+  });
+
+  it('still returns them to a reader that selects aiProviderKeys explicitly', () => {
+    expect(fieldsOf(Organization.find({}).select('aiProviderKeys aiEnabled'))).toEqual({ aiProviderKeys: 1, aiEnabled: 1 });
+  });
+});
+
+describe('Indexes for the queries the services run', () => {
+  type IndexDef = [Record<string, unknown>, Record<string, unknown> | undefined];
+  const indexesOf = (model: unknown) =>
+    (model as { schema: { indexes: () => IndexDef[] } }).schema.indexes();
+  const find = (model: unknown, key: Record<string, unknown>) =>
+    indexesOf(model).find(([k]) => JSON.stringify(k) === JSON.stringify(key));
+
+  it('Invitation: at most ONE pending invitation per (org, email)', () => {
+    const idx = find(Invitation, { organizationId: 1, email: 1 });
+    expect(idx?.[1]).toMatchObject({ unique: true, partialFilterExpression: { status: 'pending' } });
+  });
+
+  it('Invitation: the reaper scan (status + expiresAt) is one compound index', () => {
+    expect(find(Invitation, { status: 1, expiresAt: 1 })).toBeDefined();
+  });
+
+  it('ImpersonationRequest: the reaper scan (status + expiresAt) is indexed', async () => {
+    const { default: ImpersonationRequest } = await import('../src/models/impersonation-request.js');
+    expect(find(ImpersonationRequest, { status: 1, expiresAt: 1 })).toBeDefined();
+  });
+
+  it('PersonalAccessToken: org-scoped reads (export, purge, reporting count) are indexed', async () => {
+    const { default: PersonalAccessToken } = await import('../src/models/personal-access-token.js');
+    expect(find(PersonalAccessToken, { organizationId: 1 })).toBeDefined();
+  });
+
+  it('UserOrganization: SCIM `userName eq` is indexed within the org', async () => {
+    const { default: UserOrganization } = await import('../src/models/user-organization.js');
+    expect(find(UserOrganization, { 'organizationId': 1, 'scim.userName': 1 })).toBeDefined();
+  });
+});

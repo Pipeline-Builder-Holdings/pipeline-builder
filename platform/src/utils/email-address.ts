@@ -10,9 +10,9 @@
  * `admin@internal` (`BOOTSTRAP_SUPERADMIN_EMAILS`). This is a typo catcher, not
  * an RFC 5322 parser.
  *
- * Its own dependency-free module: `utils/validation.ts` sources password rules
- * from `models/user.ts`, so importing the rule from there would drag mongoose in
- * behind anything that only wants to check an address.
+ * Its own dependency-free module: `utils/validation.ts` imports the platform
+ * config and several policy helpers, so importing the rule from there would
+ * drag all of that in behind anything that only wants to check an address.
  */
 
 /** Matches `local@domain`, with or without a dotted TLD. See the module note. */

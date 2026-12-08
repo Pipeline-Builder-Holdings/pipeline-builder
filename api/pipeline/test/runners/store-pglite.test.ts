@@ -121,6 +121,15 @@ describe('Drizzle runner store (real SQL)', () => {
     expect(await store.markRunnerUnreachable(a.id)).toBeNull();
   });
 
+  it('markRunnerHealthy: only the call that finds it unhealthy takes the transition; a pending account change blocks it', async () => {
+    const a = await store.insertRunner({ orgId: ORG, label: 'a', functionUrl: URL_A, status: 'active', health: 'unreachable' });
+    expect((await store.markRunnerHealthy(a.id))!.health).toBe('healthy');
+    expect(await store.markRunnerHealthy(a.id)).toBeNull();
+    const b = await store.insertRunner({ orgId: ORG, label: 'b', functionUrl: URL_A, status: 'active', health: 'unreachable', accountMismatchId: '222222222222' });
+    expect(await store.markRunnerHealthy(b.id)).toBeNull();
+    expect((await store.getRunner(b.id))!.health).toBe('unreachable');
+  });
+
   it('runners: insert (pending by default), get, list (active filter), count, update, failure counter, unhealthy count', async () => {
     const a = await store.insertRunner({ orgId: ORG, label: 'a', functionUrl: URL_A, status: 'active' });
     const p = await store.insertRunner({ orgId: ORG, label: 'pending' });

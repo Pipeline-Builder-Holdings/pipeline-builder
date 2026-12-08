@@ -1,5 +1,5 @@
 name: shell
-description: Basic shell step on a clean Ubuntu 24.04 environment (git/curl/jq/wget/tar/zip/apt). Takes no metadata — the pipeline step supplies its own commands. Use when no language/tool-specific plugin fits.
+description: Basic shell step on a clean Ubuntu 26.10 environment (git/curl/jq/wget/tar/zip/apt). Takes no metadata — the pipeline step supplies its own commands. Use when no language/tool-specific plugin fits.
 keywords:
   - shell
   - bash
@@ -7,7 +7,7 @@ keywords:
   - generic
   - script
 category: infrastructure
-version: 1.0.2
+version: 1.0.3
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 30

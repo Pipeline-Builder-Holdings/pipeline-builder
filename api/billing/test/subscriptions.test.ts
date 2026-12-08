@@ -353,6 +353,24 @@ describe('POST /subscriptions/checkout', () => {
     expect(mockSubscriptionCreate).not.toHaveBeenCalled();
   });
 
+  it('builds the return URLs from a well-formed request Origin', async () => {
+    await handler(mockReq({ headers: { origin: 'https://acme.example' } }), mockRes());
+    expect(mockCreateCheckoutSession).toHaveBeenCalledWith('cust-1', 'pro', 'monthly', expect.objectContaining({
+      successUrl: 'https://acme.example/dashboard/usage?tab=billing&checkout=success',
+    }));
+  });
+
+  it.each(['null', 'javascript:alert(1)', 'https://acme.example/evil?x=', 'not a url'])(
+    'ignores a malformed Origin (%s) and falls back to the configured frontend URL',
+    async (origin) => {
+      await handler(mockReq({ headers: { origin } }), mockRes());
+      expect(mockCreateCheckoutSession).toHaveBeenCalledWith('cust-1', 'pro', 'monthly', expect.objectContaining({
+        successUrl: 'https://app.example/dashboard/usage?tab=billing&checkout=success',
+        cancelUrl: 'https://app.example/dashboard/usage?tab=billing&checkout=cancelled',
+      }));
+    },
+  );
+
   it('409s when the org already has a manageable subscription', async () => {
     mockSubscriptionFindOne.mockResolvedValue(makeSubscription());
     const res = mockRes();
@@ -870,20 +888,22 @@ describe('PUT /subscriptions/:id', () => {
     expect(mockUpdateSubscription).toHaveBeenCalledWith('ext-sub-1', 'enterprise', 'monthly');
   });
 
-  it('skips the provider for a row not yet bound to a provider subscription (like the admin override)', async () => {
-    // Inside an in-app create's bind window the row has no externalId; handing
-    // '' to the provider failed the change with a 500.
+  it('refuses (409) a change to a row not yet bound to a provider subscription, touching nothing', async () => {
+    // Inside an in-app create's bind window the row has no externalId. Moving the
+    // plan LOCALLY there (provider skipped) synced the new paid tier while the
+    // provider subscription — bound a moment later — stayed on the old price.
     const sub = makeSubscription({ externalId: undefined });
     mockSubscriptionFindOne.mockResolvedValue(sub);
     mockPlanFindOne.mockResolvedValue({ _id: 'enterprise', name: 'Enterprise', tier: 'enterprise', isActive: true });
-    mockUpdateSubscription.mockRejectedValue(new Error('No such subscription: \'\''));
 
     const res = mockRes();
     await handler(mockReq({ params: { id: '64b000000000000000000001' } }), res);
 
+    expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('still being set up'), 'CONFLICT');
     expect(mockUpdateSubscription).not.toHaveBeenCalled();
-    expect(sub.save).toHaveBeenCalled();
-    expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, expect.anything());
+    expect(sub.save).not.toHaveBeenCalled();
+    expect(mockSyncTierToQuotaService).not.toHaveBeenCalled();
+    expect(sub.planId).toBe('pro');
   });
 
   it('answers 503 on an UNKNOWN provider outcome (timeout) and changes nothing locally', async () => {
@@ -934,6 +954,19 @@ describe('POST /subscriptions/:id/cancel', () => {
     expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, expect.objectContaining({
       message: expect.stringContaining('canceled'),
     }));
+  });
+
+  it('refuses (409) to cancel a row not yet bound to a provider subscription, flipping nothing', async () => {
+    // The provider was handed '' (a hard failure) after the local flip.
+    const sub = makeSubscription({ externalId: undefined });
+    mockSubscriptionFindOne.mockResolvedValue(sub);
+
+    const res = mockRes();
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+
+    expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('still being set up'), 'CONFLICT');
+    expect(mockSubscriptionUpdateOne).not.toHaveBeenCalled();
+    expect(mockCancelSubscription).not.toHaveBeenCalled();
   });
 
   it('returns 404 when active subscription not found', async () => {
@@ -1156,6 +1189,18 @@ describe('POST /subscriptions/:id/reactivate', () => {
     expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, expect.objectContaining({
       message: expect.stringContaining('reactivated'),
     }));
+  });
+
+  it('refuses (409) to reactivate a row not yet bound to a provider subscription, flipping nothing', async () => {
+    const sub = makeSubscription({ cancelAtPeriodEnd: true, externalId: undefined });
+    mockSubscriptionFindOne.mockResolvedValue(sub);
+
+    const res = mockRes();
+    await handler(mockReq({ params: { id: '64b000000000000000000001' } }), res);
+
+    expect(mockSendError).toHaveBeenCalledWith(res, 409, expect.stringContaining('still being set up'), 'CONFLICT');
+    expect(mockSubscriptionUpdateOne).not.toHaveBeenCalled();
+    expect(mockReactivateSubscription).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a malformed subscription id without querying (a cast error was a 500)', async () => {

@@ -72,6 +72,8 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   },
   Role: {},
   RoleAssignment: {},
+  // Linking stub: an admin password reset / email change voids reset links.
+  PasswordResetToken: {},
 }));
 
 const { userAdminService } = await import('../src/services/user-admin-service.js');

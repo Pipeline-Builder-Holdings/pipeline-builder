@@ -71,7 +71,9 @@ const StageStepSchema = StepCustomizationSchema.extend({
   position: z.enum(['pre', 'post']).optional().describe('Step position: "pre" (before deploy) or "post" (after deploy)'),
   timeout: z.number().optional().describe('CodeBuild timeout in minutes'),
   failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).optional().describe('What happens when this step fails: fail (stop), warn (log and continue), ignore (silent continue)'),
-  inputArtifact: z.string().optional().describe('Name of a previous stage step to use as input artifact for cross-stage file passing'),
+  // No `inputArtifact`: the pipeline reads it as an artifact KEY (stage, stage
+  // alias, plugin, plugin alias and the plugin's output directory), which the
+  // model cannot know — a step name there failed the synth.
 });
 
 const StageSchema = z.object({
@@ -79,6 +81,29 @@ const StageSchema = z.object({
   alias: z.string().optional().describe('Optional alias for construct ID generation'),
   steps: z.array(StageStepSchema).describe('Build steps within this stage'),
 });
+
+/**
+ * The pipeline's network config (pipeline-core `NetworkConfig`): `type` names
+ * the variant and `options` carries its fields. A flat `{ vpcId, subnetIds }`
+ * reached the synth as a network with no type, which it refuses, and the
+ * console's form read it as no network at all. Only the variants a person
+ * states in words — VPC and subnet IDs; a tag lookup is not one.
+ */
+const NetworkSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('subnetIds'),
+    options: z.object({
+      vpcId: z.string().describe('ID of the VPC the subnets are in, exactly as the user gave it'),
+      subnetIds: z.array(z.string()).describe('Subnet IDs for CodeBuild, exactly as the user gave them'),
+    }),
+  }),
+  z.object({
+    type: z.literal('vpcId'),
+    options: z.object({
+      vpcId: z.string().describe('VPC ID for CodeBuild (its private subnets are used), exactly as the user gave it'),
+    }),
+  }),
+]).describe('CodeBuild network — ONLY when the user gives a VPC ID; never invent one');
 
 const SynthSchema = StepCustomizationSchema.extend({
   source: SourceSchema,
@@ -96,15 +121,8 @@ export const PipelineGenerationSchema = z.object({
   stages: z.array(StageSchema).optional().describe('Pipeline stages after synth'),
   global: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('Global metadata inherited by all steps'),
   vars: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('Pipeline-level variables referenced as {{ pipeline.vars.NAME }} in step commands/env — populate ONLY when the user asks for a parameterized pipeline, declaring each variable here with a sensible default'),
-  role: z.object({
-    roleArn: z.string().optional().describe('ARN of an existing IAM role for the pipeline'),
-    roleName: z.string().optional().describe('Name of an existing IAM role to look up'),
-  }).optional().describe('Custom IAM role for the CodePipeline'),
   schedule: z.string().optional().describe('Cron or rate expression for scheduled pipeline execution (e.g., "rate(1 day)" or "cron(0 0 * * ? *)")'),
   defaults: z.object({
-    network: z.object({
-      vpcId: z.string().optional().describe('VPC ID for CodeBuild actions'),
-      subnetIds: z.array(z.string()).optional().describe('Subnet IDs for CodeBuild'),
-    }).optional(),
+    network: NetworkSchema.optional(),
   }).optional().describe('Pipeline-level CodeBuild defaults'),
 });

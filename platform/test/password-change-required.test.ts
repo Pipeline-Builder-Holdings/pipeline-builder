@@ -55,6 +55,8 @@ const account = {
   unmarkModified: jest.fn(),
 };
 jest.unstable_mockModule('../src/models/index.js', () => ({
+  // A password change drops any outstanding forgot-password link (services/password-rotation.ts).
+  PasswordResetToken: { deleteMany: async () => ({ deletedCount: 0 }) },
   User: {
     findById: () => ({ select: async () => account }),
     // The bump is a query-level `$inc` (services/password-rotation.ts).
@@ -126,7 +128,7 @@ describe('POST /auth/password/change-required', () => {
     expect(mockAssertAcceptable).toHaveBeenCalledWith('BrandNewPassw0rd!', { userId: 'u1' });
     expect(account.save).toHaveBeenCalled();
     expect(account.tokenVersion).toBe(5);
-    expect(mockPublishRevocation).toHaveBeenCalledWith('u1');
+    expect(mockPublishRevocation).toHaveBeenCalledWith('u1', 5);
     // Every refresh-session slot of the account goes with the bump.
     expect(store.deleteAllSlots).toHaveBeenCalledTimes(1);
     expect(mockIssueTokens.mock.calls[0][1]).toBe('org-1');

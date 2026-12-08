@@ -94,7 +94,7 @@ export const scimSeatLimit = (limit: number): ScimError =>
 /**
  * The org is not (or is no longer) `sso`-entitled, and the request is not one of
  * the two things a downgraded org may still do (deactivate, delete). See
- * `scim-service.ts` for the asymmetry this enforces.
+ * `assertIntentAllowed` (scim-filter.ts) for the asymmetry this enforces.
  */
 export const scimNotEntitled = (): ScimError =>
   new ScimError(

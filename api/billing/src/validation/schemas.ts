@@ -74,6 +74,9 @@ export const AdminSubscriptionUpdateSchema = z.object({
 
 // ─── Discounts (docs/billing-discounts.md) ──────────────────────────
 
+/** A campaign slug — same character set as the old label, normalized downstream. */
+const CampaignIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'campaign may contain only letters, digits, "-" and "_" (max 64)');
+
 /** A short human-friendly public alias — letters/digits/`-`/`_`, uppercased downstream. */
 const DiscountAliasSchema = z.string().regex(/^[A-Za-z0-9_-]{3,40}$/, 'alias must be 3-40 of letters, digits, - or _');
 
@@ -92,7 +95,7 @@ export const DiscountMintSchema = z.object({
   redeemBy: z.string().datetime().optional(),
   appliesToTiers: z.array(z.string().min(1)).max(10).optional(),
   appliesToBundles: z.array(z.string().min(1)).max(20).optional(),
-  campaign: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  campaign: CampaignIdSchema.optional(),
 });
 
 /** Schema for editing / revoking a discount (PUT /billing/admin/discounts/:id). */
@@ -120,9 +123,6 @@ export const DiscountRedeemSchema = z.object({
 });
 
 // ── Campaigns (the identity a set of discount codes belongs to) ──────
-
-/** A campaign slug — same character set as the old label, normalized downstream. */
-const CampaignIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'campaign may contain only letters, digits, "-" and "_" (max 64)');
 
 /** Schema for creating a campaign (POST /billing/admin/campaigns). */
 export const CampaignCreateSchema = z.object({
@@ -159,7 +159,7 @@ const PromotionConditionsSchema = z.object({
 /** Mint a promotion (POST /billing/admin/promotions). */
 export const PromotionMintSchema = z.object({
   name: z.string().min(1).max(120),
-  campaign: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  campaign: CampaignIdSchema.optional(),
   value: z.number().int().min(1),
   unit: z.enum(PROMOTION_UNITS),
   kind: z.enum(PROMOTION_KINDS).optional().default('onetime'),

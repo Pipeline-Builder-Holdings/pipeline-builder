@@ -284,7 +284,7 @@ export function needsTwoPerson(kind: string, publisherTier: PublisherTier): bool
 // -----------------------------------------------------------------------------
 
 /** Descriptive fields that can change without touching links or the icon (auto-approvable "text-only"). */
-export const TEXT_ONLY_FIELDS: readonly PluginCatalogField[] = [
+const TEXT_ONLY_FIELDS: readonly PluginCatalogField[] = [
   'displayName', 'summary', 'description', 'category', 'keywords', 'license', 'changelog', 'readme',
 ];
 
@@ -381,11 +381,15 @@ export function evaluateAutoRule(conditions: AutoRuleConditions, ctx: AutoApprov
     const bumps = conditions.bumps ?? [];
     if (!ctx.bump || !(bumps as string[]).includes(ctx.bump)) reasons.push(`a ${ctx.bump ?? 'unknown'} version bump is not covered (allowed: ${bumps.join(', ') || 'none'})`);
     if (ctx.breaking) reasons.push('the version is marked breaking');
-    if (ctx.signed === false) reasons.push('the image is not signed');
-    if (ctx.scanned === false) reasons.push('the image has not been scanned');
+    // The safety facts FAIL CLOSED: an unknown one (the version row could not
+    // be read) is a reason, never a pass.
+    if (ctx.signed !== true) reasons.push(ctx.signed === false ? 'the image is not signed' : 'the image signature is unknown');
+    if (ctx.scanned !== true) reasons.push(ctx.scanned === false ? 'the image has not been scanned' : 'the image scan is unknown');
+    if (!ctx.vuln) reasons.push('the vulnerability delta is unknown');
     if (ctx.vuln && ctx.vuln.newCritical > 0) reasons.push(`${ctx.vuln.newCritical} new critical vulnerabilities`);
     if (ctx.vuln && ctx.vuln.newHigh > 0) reasons.push(`${ctx.vuln.newHigh} new high vulnerabilities`);
     const d = ctx.diff;
+    if (!d) reasons.push('the contract diff is unknown');
     if (d) {
       if (d.secrets.added.length) reasons.push(`new secrets: ${d.secrets.added.join(', ')}`);
       if (d.egress.added.length) reasons.push(`new egress hosts: ${d.egress.added.join(', ')}`);

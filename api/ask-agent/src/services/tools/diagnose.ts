@@ -27,11 +27,15 @@
  * `advanced_reporting` entitlement). Those are `settle`d: an unavailable leg is
  * REPORTED as unavailable rather than failing the turn, so a member still gets
  * the half they are entitled to see.
+ *
+ * And no tool here reads another org's data, even where the caller could: a
+ * system-org queue operator's build-queue view spans every tenant, so
+ * `inspect_plugin_build` does not read the queue legs for one.
  */
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { compareSemver, isSemver } from '@pipeline-builder/api-core';
+import { compareSemver, isSemver, isSystemOrgId } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import { redactTextForModel } from '../secret-redaction.js';
@@ -136,12 +140,22 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
         pluginId: ResourceId.optional().describe('A specific plugin id, when the user named one'),
       }),
       execute: async ({ pluginId }) => {
+        // A system-org queue operator's queue view is EVERY org's jobs (plugin
+        // `seesEveryOrg`): other tenants' plugin names and build errors, which
+        // have no place in this caller's model context. Their own org's build
+        // is still read through `pluginId`; the queue legs are not.
+        const queueSpansOrgs = isSystemOrgId(deps.orgId) && deps.holdsPermission('plugin_queue:manage');
+        const crossOrg = { ok: false as const, reason: 'not read: for a platform queue operator the build queue spans every organization' };
         const [record, failed, triage] = await Promise.all([
           pluginId
             ? settle(async () => unwrap<{ plugin?: unknown }>(await plugin.get(`/plugins/${encodeURIComponent(pluginId)}`)))
             : Promise.resolve(null),
-          settle(async () => unwrap<{ jobs?: unknown[] }>(await plugin.get(`/plugins/queue/failed?limit=${MAX_ROWS}`))),
-          settle(async () => unwrap<{ categories?: unknown[]; groups?: unknown[] }>(await plugin.get('/plugins/queue/triage'))),
+          queueSpansOrgs
+            ? crossOrg
+            : settle(async () => unwrap<{ jobs?: unknown[] }>(await plugin.get(`/plugins/queue/failed?limit=${MAX_ROWS}`))),
+          queueSpansOrgs
+            ? crossOrg
+            : settle(async () => unwrap<{ categories?: unknown[]; groups?: unknown[] }>(await plugin.get('/plugins/queue/triage'))),
         ]);
 
         return {

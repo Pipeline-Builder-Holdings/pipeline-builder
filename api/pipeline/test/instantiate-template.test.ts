@@ -25,6 +25,11 @@ describe('buildTemplateVars', () => {
   it('rejects a non-finite number', () => {
     expect(() => buildTemplateVars([input({ name: 'n', type: 'number' })], { n: 'abc' })).toThrow();
   });
+  it('rejects a blank string or a boolean for a number (Number() reads them as 0 / 1)', () => {
+    expect(() => buildTemplateVars([input({ name: 'n', type: 'number', required: true })], { n: '  ' })).toThrow(/finite number/);
+    expect(() => buildTemplateVars([input({ name: 'n', type: 'number' })], { n: true })).toThrow(/finite number/);
+    expect(buildTemplateVars([input({ name: 'n', type: 'number' })], { n: ' 2.5 ' }).n).toBe(2.5);
+  });
   it('coerces boolean strings', () => {
     expect(buildTemplateVars([input({ name: 'b', type: 'boolean' })], { b: 'true' }).b).toBe(true);
     expect(buildTemplateVars([input({ name: 'b', type: 'boolean' })], { b: 'false' }).b).toBe(false);

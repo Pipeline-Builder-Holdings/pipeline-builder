@@ -197,6 +197,16 @@ suite('password reset (real Mongo)', () => {
     expect(hashes).toContain(live.tokenHash);
   });
 
+  it('a self-service password change voids an outstanding reset link', async () => {
+    // The person changed their password (perhaps because they suspect someone
+    // else has it); a link minted before that must not set yet another one.
+    const { rawToken } = await svc.requestPasswordReset('forgetful@example.com');
+    const { userProfileService } = await import('../src/services/user-profile-service.js');
+    await userProfileService.changePassword(userId, 'Old-Passw0rd!secret', 'Changed-Passw0rd!secret');
+    expect(await m.PasswordResetToken.countDocuments({})).toBe(0);
+    await expect(svc.resetPassword(rawToken, 'New-Passw0rd!secret')).rejects.toThrow(svc.PASSWORD_RESET_TOKEN_INVALID);
+  });
+
   it('lifts a live failed-password lockout — the guarded password is gone', async () => {
     await m.PasswordLoginLockout.collection.insertOne({
       userId: new mongoose.Types.ObjectId(userId),

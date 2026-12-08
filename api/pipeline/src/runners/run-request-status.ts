@@ -56,7 +56,7 @@ export async function readRunRequest(deps: RunnerDeps, orgId: string, pipelineId
   const key = `${orgId}:${pipelineId.toLowerCase()}:${requestId}`;
   const now = deps.now();
   const hit = readCache.get(key);
-  if (hit && now - hit.at < STATUS_READ_CACHE_MS && hit.dto.requestId === requestId) return hit.dto;
+  if (hit && now - hit.at < STATUS_READ_CACHE_MS) return hit.dto;
 
   const row = await deps.store.getRequest(requestId);
   if (!row || row.orgId !== orgId || row.pipelineId.toLowerCase() !== pipelineId.toLowerCase()) return null;

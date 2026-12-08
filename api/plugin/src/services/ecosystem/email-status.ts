@@ -16,7 +16,7 @@ import { Config } from '@pipeline-builder/pipeline-core';
 const logger = createLogger('ecosystem-email-status');
 
 /** How long one answer is trusted. */
-export const EMAIL_STATUS_TTL_MS = 60_000;
+const EMAIL_STATUS_TTL_MS = 60_000;
 
 type Probe = () => Promise<boolean>;
 

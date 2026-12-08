@@ -26,7 +26,7 @@
  * quietly mean "plaintext", nor an `RLS_CONTEXT_MODE=stict` quietly "warn".
  */
 
-import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_LEADER_LOCK_TTL_MS, envBool, envBoolStrict, envFloat, envInt, envOneOfStrict, envStr } from '@pipeline-builder/api-core';
+import { DEFAULT_DB_HOST, DEFAULT_DB_PORT, DEFAULT_LEADER_LOCK_TTL_MS, envBool, envBoolStrict, envFloat, envInt, envIntStrict, envOneOfStrict, envStr } from '@pipeline-builder/api-core';
 
 /** Smallest global incident→deploy window, hours (six minutes): `0` or a negative is a typo, not "off". */
 const MIN_INCIDENT_WINDOW_HOURS = 0.1;
@@ -103,7 +103,7 @@ export interface PipelineDataConfig {
     readonly ssl: PgSslConfig;
     /** `withTenantTx` outside a tenant scope (`RLS_CONTEXT_MODE`): strict in production, warn elsewhere. */
     readonly rlsContextMode: RlsContextMode;
-    /** Per-statement timeout inside every tenant transaction, ms; `0` disables (`DB_STATEMENT_TIMEOUT_MS`). */
+    /** Per-statement timeout inside every tenant transaction, ms; `0` disables, a negative value throws (`DB_STATEMENT_TIMEOUT_MS`). */
     readonly statementTimeoutMs: number;
   };
   /** The anonymous public plugin directory's view-only pool. Read per access. */
@@ -156,14 +156,14 @@ export const pipelineDataConfig: PipelineDataConfig = {
     get rollupBatchDays() { return envInt('REPORTING_ROLLUP_BATCH_DAYS', 7, { min: 1 }); },
   },
   readLag: {
-    get maxLagSeconds() { return envInt('DB_READ_MAX_LAG_SECONDS', 5); },
-    get sampleIntervalMs() { return envInt('DB_READ_LAG_SAMPLE_MS', 5000); },
-    get sampleTimeoutMs() { return envInt('DB_READ_LAG_SAMPLE_TIMEOUT_MS', 5000); },
+    get maxLagSeconds() { return envInt('DB_READ_MAX_LAG_SECONDS', 5, { min: 1 }); },
+    get sampleIntervalMs() { return envInt('DB_READ_LAG_SAMPLE_MS', 5000, { min: 1 }); },
+    get sampleTimeoutMs() { return envInt('DB_READ_LAG_SAMPLE_TIMEOUT_MS', 5000, { min: 1 }); },
   },
   database: {
     get isLambda() { return (process.env.AWS_LAMBDA_FUNCTION_NAME ?? '') !== ''; },
     get host() { return envStr('DB_HOST', DEFAULT_DB_HOST); },
-    get port() { return envInt('DB_PORT', DEFAULT_DB_PORT, { min: 1 }); },
+    get port() { return envInt('DB_PORT', DEFAULT_DB_PORT, { min: 1, max: 65_535 }); },
     get password() {
       const password = process.env.DB_PASSWORD ?? '';
       if (password === '' && isProduction()) throw new Error('DB_PASSWORD is required in production');
@@ -177,11 +177,10 @@ export const pipelineDataConfig: PipelineDataConfig = {
       return { rejectUnauthorized: envBoolStrict('DB_SSL_REJECT_UNAUTHORIZED', mode ? PG_SSL_MODES[mode].verify : false) };
     },
     get rlsContextMode() { return envOneOfStrict('RLS_CONTEXT_MODE', RLS_CONTEXT_MODES, isProduction() ? 'strict' : 'warn'); },
-    get statementTimeoutMs() {
-      // A negative value is a typo, not "disable" (that is `0`): keep the default.
-      const ms = envInt('DB_STATEMENT_TIMEOUT_MS', 30_000);
-      return ms >= 0 ? ms : 30_000;
-    },
+    // `0` disables; a negative or malformed value is a typo, not "disable": it
+    // throws naming the variable (read at boot by readEveryPipelineDataSetting,
+    // so it refuses the start).
+    get statementTimeoutMs() { return envIntStrict('DB_STATEMENT_TIMEOUT_MS', 30_000, { min: 0 }); },
   },
   publicReader: {
     get password() { return process.env.ECOSYSTEM_PUBLIC_READER_PASSWORD ?? ''; },

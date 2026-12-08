@@ -390,6 +390,12 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // Retry of a KMS change's failed runner-signing-key re-wrap, with the
   // outgoing config recorded on the org (`kmsRunnerRewrapFrom`).
   'admin.org.kms-config.runner-keys.reencrypt',
+  // One run of the `reencrypt-secrets` operator script (step 3 of a
+  // SECRET_ENCRYPTION_KEY rotation): platform's Mongo secrets, the pipeline
+  // service's runner signing keys and the plugin service's stored secrets.
+  // System actor; `details` = per-part counts or error, never key material;
+  // `outcome: 'failure'` when any part failed (the previous key must stay).
+  'admin.secrets.reencrypt',
   // Emitted by the org-delete cascade when the deleted org had a per-org KMS
   // CMK (`kmsConfig`). Auto-deleting a CMK is IRREVERSIBLE, so the cascade
   // does NOT schedule the key for deletion — it records this operator-

@@ -15,7 +15,7 @@ import { loadActiveOrgInfo } from '../helpers/active-org-info.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { assertNewPasswordAcceptable } from '../helpers/password-policy.js';
 import { publishUserRevocation, publishUserDeletionRevocation } from '../helpers/session-revocation.js';
-import { User, Organization, UserOrganization, Role, RoleAssignment, type EcosystemEmailPreferences, type NotificationPreferences, UserPreferences } from '../models/index.js';
+import { PasswordResetToken, User, Organization, UserOrganization, Role, RoleAssignment, type EcosystemEmailPreferences, type NotificationPreferences, UserPreferences } from '../models/index.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('user-profile-service');
@@ -392,6 +392,9 @@ class UserProfileService {
       { returnDocument: 'after', runValidators: true },
     ).lean();
     if (!updated) throw new Error(PROFILE_USER_NOT_FOUND);
+    // A forgot-password link already mailed went to the OLD address. Left live,
+    // whoever reads that mailbox could still set a password on this account.
+    if (updates.email) await PasswordResetToken.deleteMany({ userId: updated._id });
 
     const { organizationName, activeOrgRole } = await loadActiveOrgInfo(updated._id, updated.lastActiveOrgId?.toString());
     return { user: updated, organizationName, activeOrgRole, ...(previousEmail ? { previousEmail } : {}) };
@@ -469,10 +472,11 @@ class UserProfileService {
 
     // HARD revocation: every session ends (tokenVersion) and every refresh slot
     // is dropped — a password change is what someone does when they fear theft.
-    await replacePasswordAndEndSessions(user, newPassword);
-    // Post-commit: publish the now-current tokenVersion so the stateless services
-    // reject every outstanding token immediately (best-effort).
-    await publishUserRevocation(String(userId));
+    const accessVersion = await replacePasswordAndEndSessions(user, newPassword);
+    // Publish the version the bump PRODUCED, so the stateless services reject
+    // every outstanding token immediately (best-effort) — never a re-read a
+    // concurrent bump could have moved.
+    await publishUserRevocation(String(userId), accessVersion);
     // A key on the stolen laptop must die with the sessions.
     const accessKeysRevoked = await apiKeyService.revokeAllForUser(String(userId));
     return { accessKeysRevoked };

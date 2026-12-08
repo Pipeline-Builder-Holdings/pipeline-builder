@@ -71,10 +71,12 @@ export function auditRemovalRefused(err: unknown, e: { action: 'plugin.delete' |
  * when `force=true`: an ordinary delete stays a one-click action. The route
  * answers the request itself, so the mount's later `requireStepUp` layer (for
  * purge / restore) never sees this request — its `jti` is consumed exactly once.
+ * A failing check goes to `next(err)` (Express's error handling), never an
+ * unhandled rejection.
  */
-function stepUpWhenForced(req: Request, res: Response, next: NextFunction): void {
+function stepUpWhenForced(req: Request, res: Response, next: NextFunction): Promise<void> | void {
   if (!isForce(req)) return next();
-  void requireStepUp(req, res, next);
+  return requireStepUp(req, res, next).catch(next);
 }
 
 /**

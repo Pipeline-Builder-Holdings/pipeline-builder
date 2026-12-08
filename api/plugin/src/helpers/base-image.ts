@@ -158,16 +158,41 @@ export function selectBaseImageRef(dockerfileBase: string | null, materials: rea
   return dockerfileBase;
 }
 
+/** Name suffixes that only resolve inside a cluster or a LAN — never a public registry. */
+const INTERNAL_SUFFIXES = ['.local', '.internal', '.svc', '.localhost', '.lan', '.home.arpa'];
+
+/**
+ * Whether the plugin service may read a base image from `host` (`name[:port]`)
+ * — a registry named by a tenant's own `FROM` line, read from THIS pod. A
+ * public registry name only: no IP literal (v4 in any spelling, or v6), no
+ * `localhost`, no single-label name (a cluster Service), no cluster/LAN-only
+ * suffix. Without this, a Dockerfile could point the service at in-cluster
+ * endpoints or the cloud metadata address. Pure.
+ */
+function isPublicRegistryHost(host: string): boolean {
+  if (host.startsWith('[')) return false; // [v6]:port
+  const name = host.replace(/:\d+$/, '').toLowerCase();
+  if (!name || name.includes(':') || !name.includes('.') || name === 'localhost') return false;
+  if (INTERNAL_SUFFIXES.some((s) => name.endsWith(s))) return false;
+  // A TLD is never numeric: `10.0.0.5`, `0x7f.0.0.1` and `127.1` are addresses.
+  const tld = name.slice(name.lastIndexOf('.') + 1);
+  return !/^(?:\d+|0x[0-9a-f]*)$/.test(tld);
+}
+
 /**
  * Where to fetch a base reference from, in order: a Docker Hub name through
  * the in-cluster mirror (`<registry>/library/<name>` or `<registry>/<ns>/<name>`)
- * and then upstream; any other registry as written. Pure.
+ * and then upstream; the in-cluster registry or a public one as written
+ * ({@link isPublicRegistryHost}); nothing for any other host. Pure.
  */
 export function baseImageLocations(ref: string, registry: RegistryInfo): string[] {
   const p = parseImageRef(ref);
   if (!p) return [];
   const suffix = p.digest ? `@${p.digest}` : `:${p.tag ?? 'latest'}`;
-  if (p.host !== null) return [`${p.host}/${p.path}${suffix}`];
+  if (p.host !== null) {
+    const own = p.host === `${registry.host}:${registry.port}`;
+    return own || isPublicRegistryHost(p.host) ? [`${p.host}/${p.path}${suffix}`] : [];
+  }
   const hubPath = p.path.includes('/') ? p.path : `library/${p.path}`;
   return [`${registry.host}:${registry.port}/${hubPath}${suffix}`, `docker.io/${hubPath}${suffix}`];
 }
@@ -187,23 +212,30 @@ export function configCreatedAt(configJson: string): Date | null {
 
 type Env = Record<string, string>;
 
-async function crane(args: string[], registry: RegistryInfo, env: Env): Promise<string> {
-  return run('crane', [...(registry.http ? ['--insecure'] : []), ...args], STEP_TIMEOUT_MS, env, { captureStdout: true });
+/**
+ * Run crane against `ref` (its last argument). `--insecure` (plain HTTP, no TLS
+ * verification) is for the in-cluster registry ONLY: crane applies it to every
+ * registry the command touches, so passing it for an upstream read would turn
+ * off certificate checks on the public internet.
+ */
+async function crane(args: string[], ref: string, registry: RegistryInfo, env: Env): Promise<string> {
+  const inCluster = registry.http && ref.startsWith(`${registry.host}:${registry.port}/`);
+  return run('crane', [...(inCluster ? ['--insecure'] : []), ...args, ref], STEP_TIMEOUT_MS, env, { captureStdout: true });
 }
 
 /** The pushed image's BuildKit provenance statement (attestation manifest in its index), or null. */
 async function readProvenance(ref: string, repository: string, registry: RegistryInfo, env: Env): Promise<unknown> {
-  const index = JSON.parse(await crane(['manifest', ref], registry, env)) as {
+  const index = JSON.parse(await crane(['manifest'], ref, registry, env)) as {
     manifests?: Array<{ digest?: string; annotations?: Record<string, string> }>;
   };
   const attestation = (index.manifests ?? []).find((m) => m.annotations?.['vnd.docker.reference.type'] === 'attestation-manifest');
   if (!attestation?.digest || !DIGEST_RE.test(attestation.digest)) return null;
-  const manifest = JSON.parse(await crane(['manifest', `${repository}@${attestation.digest}`], registry, env)) as {
+  const manifest = JSON.parse(await crane(['manifest'], `${repository}@${attestation.digest}`, registry, env)) as {
     layers?: Array<{ digest?: string; annotations?: Record<string, string> }>;
   };
   const layer = (manifest.layers ?? []).find((l) => (l.annotations?.['in-toto.io/predicate-type'] ?? '').startsWith('https://slsa.dev/provenance/'));
   if (!layer?.digest || !DIGEST_RE.test(layer.digest)) return null;
-  return JSON.parse(await crane(['blob', `${repository}@${layer.digest}`], registry, env));
+  return JSON.parse(await crane(['blob'], `${repository}@${layer.digest}`, registry, env));
 }
 
 /**
@@ -233,7 +265,7 @@ export async function resolveBaseImageCreatedAt(source: BaseImageSource, registr
 
     for (const location of baseImageLocations(baseRef, registry)) {
       try {
-        const created = configCreatedAt(await crane(['config', '--platform', PUBLISH_PLATFORM, location], registry, env));
+        const created = configCreatedAt(await crane(['config', '--platform', PUBLISH_PLATFORM], location, registry, env));
         if (created) return created;
       } catch (err) {
         logger.debug('Base image config unreadable', { location, error: errorMessage(err) });

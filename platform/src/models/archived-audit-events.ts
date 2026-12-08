@@ -9,8 +9,9 @@ import { Schema, model, type HydratedDocument } from 'mongoose';
  * The org-purge cascade destroys an org's live `audit_events` rows. Before it
  * does, it copies them here so the record survives the purge — for the REST OF
  * ITS RETENTION, not forever: each archived event carries `expiresAt` = its
- * original `createdAt` + `AUDIT_RETENTION_DAYS`, the moment the live row's own
- * TTL would have removed it, and a TTL index here enforces it. That is what the
+ * original `createdAt` + `AUDIT_RETENTION_DAYS`, the moment the live row's
+ * retention prune (`services/audit-retention.ts`) would have removed it, and a
+ * TTL index here enforces it. That is what the
  * privacy policy promises ("audit logs are kept for 90 days"); an archive kept
  * indefinitely held member emails and IPs long after the org was gone.
  *
@@ -45,8 +46,7 @@ const archivedAuditEventSchema = new Schema<ArchivedAuditEventData>(
 );
 
 // Retrievability indexes so an operator can pull "what happened to org X" out of
-// the archive after a purge. Sparse-friendly (strict:false docs always set these
-// when the source event had them).
+// the archive after a purge.
 archivedAuditEventSchema.index({ orgId: 1, archivedAt: -1 });
 archivedAuditEventSchema.index({ affectedOrgId: 1, archivedAt: -1 });
 archivedAuditEventSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });

@@ -93,7 +93,7 @@ export function runnerChoiceText(read: { noRunner: string }): Record<RunnerChoic
   };
 }
 
-/** Why a runner can't do `action` for the org (null: it can). */
+/** Why a runner can't serve an account-level read for the org (null: it can). */
 function listingBlocker(entry: EligibleRunner): RunnerChoiceUnavailable | null {
   const { runner } = entry;
   if (entry.depth > 0 && !runner.shareDeploysWithTeams) return { available: false, reason: 'team_deploys_not_shared' };

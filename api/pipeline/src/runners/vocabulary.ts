@@ -7,9 +7,9 @@
  * constants of the delivery protocol (docs: the runner v6 contract).
  */
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, envParsed } from '@pipeline-builder/api-core';
 import {
-  PENDING_RUN_REQUEST_STATUSES, RUNNER_REPLY_ERROR_CODES, runnerTunable, TERMINAL_RUN_REQUEST_STATUSES,
+  PENDING_RUN_REQUEST_STATUSES, RUNNER_REPLY_ERROR_CODES, RUNNER_TUNABLE_DEFAULTS, runnerTunable, runnerTunableProblem, TERMINAL_RUN_REQUEST_STATUSES,
   type RunnerDeliveryFailureClass, type RunnerErrorCode, type RunRequestStatus, type RunnerTunableEnv,
 } from '@pipeline-builder/api-core/pipeline-runners';
 
@@ -17,9 +17,19 @@ const logger = createLogger('runner-settings');
 /** One stable sink, so api-core warns once per bad value however often the settings are read. */
 const warnTunable = (message: string): void => { logger.warn(message); };
 
-/** One runner tunable from `env` (digits only; anything else is the default, logged once). */
+/**
+ * One runner tunable from `env` (digits only, at least its minimum). From the
+ * process environment a bad value is the default AND recorded, so the boot's
+ * env check refuses it (index.ts reads every tunable before runServer); from an
+ * injected env (the runner suites) it is the default, logged once.
+ */
 export function tunable(name: RunnerTunableEnv, env: Readonly<Record<string, string | undefined>> = process.env): number {
-  return runnerTunable(name, env, warnTunable);
+  if (env !== process.env) return runnerTunable(name, env, warnTunable);
+  return envParsed(name, Number(RUNNER_TUNABLE_DEFAULTS[name]), (raw) => {
+    const problem = runnerTunableProblem(name, raw);
+    if (problem !== undefined) throw new Error(problem);
+    return Number(raw);
+  });
 }
 
 // The contract half (codes, statuses, outcomes, the request lifetime) is
@@ -61,10 +71,6 @@ export const STATUS_READ_CACHE_MS = 2_000;
 /** Delivery failure classes recorded in `last_delivery_error` (the shared catalog's). */
 export type FailureClass = RunnerDeliveryFailureClass;
 
-const envNumber = (raw: string | undefined, fallback: number, min: number): number => {
-  const n = Number((raw ?? '').trim());
-  return raw !== undefined && raw.trim() !== '' && Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
-};
 
 /**
  * Each deployment knob's default, as the env string a deploy target declares.
@@ -78,6 +84,32 @@ export const RUNNER_SETTING_DEFAULTS = {
   RUNNER_FAILED_REQUEST_RETENTION_DAYS: '30',
 } as const;
 const DEFAULTS = RUNNER_SETTING_DEFAULTS;
+
+/** The whole-number deployment knobs (each at least 1). */
+type WholeSetting = 'RUNNER_DISPATCH_CONCURRENCY' | 'RUNNER_REQUEST_RETENTION_DAYS' | 'RUNNER_FAILED_REQUEST_RETENTION_DAYS';
+
+/**
+ * A whole-number deployment knob, digits only and at least 1 — a fraction is
+ * the default, never a truncation. From the process environment a bad value is
+ * also recorded, so the boot's env check refuses it; from an injected env it is
+ * the default, logged.
+ */
+function wholeSetting(name: WholeSetting, env: Readonly<Record<string, string | undefined>>): number {
+  const fallback = Number(DEFAULTS[name]);
+  const check = (raw: string): number => {
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw) < 1) throw new Error('is not a whole number of at least 1 (digits only)');
+    return Number(raw);
+  };
+  if (env === process.env) return envParsed(name, fallback, check);
+  const raw = (env[name] ?? '').trim();
+  if (raw === '') return fallback;
+  try {
+    return check(raw);
+  } catch (err) {
+    warnTunable(`${name}=${JSON.stringify(raw)} ${(err as Error).message}; using the default ${fallback}.`);
+    return fallback;
+  }
+}
 
 /** Deployment knobs (all optional, safe defaults). */
 export interface RunnerSettings {
@@ -112,10 +144,10 @@ export interface RunnerSettings {
 export function runnerSettings(env: NodeJS.ProcessEnv = process.env): RunnerSettings {
   const ips = (env.RUNNER_PLATFORM_EGRESS_IPS ?? DEFAULTS.RUNNER_PLATFORM_EGRESS_IPS).split(',').map((s) => s.trim()).filter(Boolean);
   return {
-    dispatchConcurrency: envNumber(env.RUNNER_DISPATCH_CONCURRENCY, Number(DEFAULTS.RUNNER_DISPATCH_CONCURRENCY), 1),
+    dispatchConcurrency: wholeSetting('RUNNER_DISPATCH_CONCURRENCY', env),
     platformEgressIps: ips.length > 0 ? ips : null,
-    retentionDays: envNumber(env.RUNNER_REQUEST_RETENTION_DAYS, Number(DEFAULTS.RUNNER_REQUEST_RETENTION_DAYS), 1),
-    failedRetentionDays: envNumber(env.RUNNER_FAILED_REQUEST_RETENTION_DAYS, Number(DEFAULTS.RUNNER_FAILED_REQUEST_RETENTION_DAYS), 1),
+    retentionDays: wholeSetting('RUNNER_REQUEST_RETENTION_DAYS', env),
+    failedRetentionDays: wholeSetting('RUNNER_FAILED_REQUEST_RETENTION_DAYS', env),
     runRequestsPerMinute: tunable('RUN_REQUESTS_PER_MINUTE', env),
     maxPendingPerOrg: tunable('MAX_PENDING_PER_ORG', env),
     maxInFlightPerRunner: tunable('MAX_IN_FLIGHT_PER_RUNNER', env),
@@ -126,6 +158,12 @@ export function runnerSettings(env: NodeJS.ProcessEnv = process.env): RunnerSett
     deployDeadlineMs: tunable('RUNNER_DEPLOY_DEADLINE_MINUTES', env) * 60_000,
     deployStatusPollMs: tunable('RUNNER_DEPLOY_STATUS_POLL_SECONDS', env) * 1000,
   };
+}
+
+/** Read every runner setting and tunable from the process environment, so each bad value is recorded before the boot's env check. */
+export function readEveryRunnerSetting(): void {
+  runnerSettings();
+  for (const name of Object.keys(RUNNER_TUNABLE_DEFAULTS) as RunnerTunableEnv[]) tunable(name);
 }
 
 /** The `requestedBy` of system-initiated requests. */

@@ -32,7 +32,7 @@ export interface DirEntry {
 }
 
 /** `dir/name`, or `name` at the root. */
-export function joinPath(dir: string, name: string): string {
+function joinPath(dir: string, name: string): string {
   return dir ? `${dir}/${name}` : name;
 }
 

@@ -121,14 +121,14 @@ export async function resetPassword(rawToken: string, newPassword: string): Prom
   // Single use: only the submission that deletes the row proceeds.
   if (!await PasswordResetToken.findOneAndDelete(live)) throw new Error(PASSWORD_RESET_TOKEN_INVALID);
 
-  await replacePasswordAndEndSessions(user, newPassword);
+  // Also drops every other link the account had (password-rotation.ts).
+  const accessVersion = await replacePasswordAndEndSessions(user, newPassword);
   const userId = user._id.toString();
-  await PasswordResetToken.deleteMany({ userId: user._id });
   // The password a failed-password lockout protected no longer exists, and the
   // person just proved control of the account's email — lift it, so they can
   // sign in with the new password straight away.
   await PasswordLoginLockout.deleteOne({ userId: user._id });
-  await publishUserRevocation(userId);
+  await publishUserRevocation(userId, accessVersion);
   const accessKeysRevoked = await apiKeyService.revokeAllForUser(userId);
   logger.info('Password reset', { userId, accessKeysRevoked });
   return {

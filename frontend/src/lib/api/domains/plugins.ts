@@ -176,12 +176,12 @@ export function pluginsApi(core: ApiCore) {
 
     /** One newest-first page of failed jobs from the plugin build queue (limit ≤ 200). */
     getQueueFailed: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; error?: string; attemptsMade?: number; maxAttempts?: number; failedAt?: string; tier?: string }[]; pagination: QueuePagination }>>(`/api/plugins/queue/failed${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; error?: string; attemptsMade?: number; maxAttempts?: number; failedAt?: string; tier?: string; contextAvailable?: boolean }[]; pagination: QueuePagination }>>(`/api/plugins/queue/failed${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** One newest-first page of dead-letter-queue jobs (limit ≤ 200). */
     getQueueDlq: async (params: { limit: number; offset: number }, opts?: { signal?: AbortSignal }) => {
-      return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; failureCategory?: string; lastError?: string; error?: string; attemptsMade?: number; maxAttempts?: number; createdAt?: string; failedAt?: string }[]; pagination: QueuePagination }>>(`/api/plugins/queue/dlq${buildQuery(params)}`, { signal: opts?.signal });
+      return core.request<ApiResponse<{ jobs: { id: string; pluginName?: string; version?: string; failureCategory?: string; lastError?: string; error?: string; attemptsMade?: number; maxAttempts?: number; createdAt?: string; failedAt?: string; contextAvailable?: boolean }[]; pagination: QueuePagination }>>(`/api/plugins/queue/dlq${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /**

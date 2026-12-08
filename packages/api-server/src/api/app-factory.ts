@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendError, generateOpenApiSpec, ErrorCode, createLogger, verifyServicePrincipal, createHealthRouter, clientVersionGate, setCounterEmitter, setGaugeEmitter, requireAuth, safeEqual, createEnvSseTicketStore, SSE_TICKET_TTL_MS, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, isProductionEnv } from '@pipeline-builder/api-core';
+import { sendSuccess, sendError, generateOpenApiSpec, ErrorCode, createLogger, verifyServicePrincipal, createHealthRouter, clientVersionGate, setCounterEmitter, setGaugeEmitter, requireAuth, createEnvSseTicketStore, SSE_TICKET_TTL_MS, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, isProductionEnv } from '@pipeline-builder/api-core';
 import type { OpenApiSpecOptions } from '@pipeline-builder/api-core';
 import { Config, CoreConstants } from '@pipeline-builder/pipeline-core';
 import { getConnection } from '@pipeline-builder/pipeline-data';
@@ -15,6 +15,7 @@ import { v7 as uuid } from 'uuid';
 import { etagMiddleware } from './etag-middleware.js';
 import { createEnvRedisIdempotencyStore, markRequestTimedOut, setIdempotencyStore, type IdempotencyStore } from './idempotency-middleware.js';
 import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
+import { requireMetricsScrapeToken } from './metrics-scrape-gate.js';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
 import { readinessGuard, withReadinessState } from './readiness.js';
 import { currentTraceId } from './tracing.js';
@@ -232,30 +233,11 @@ function mountInfraEndpoints(app: Express, options: CreateAppOptions, serviceNam
     }
   });
 
-  // Prometheus metrics endpoint — always registered (never throttled).
-  //
-  // Optionally gated: when `METRICS_SCRAPE_TOKEN` is set, the scraper must send
-  // it as a bearer token (Prometheus `bearer_token` / `bearer_token_file` in the
-  // scrape config). Left ungated when unset so enabling it is a deliberate,
-  // coordinated change rather than a silent monitoring outage — tenant ids stay
-  // out of the output regardless, because the per-org label defaults OFF (see
-  // HTTP_METRICS_ORG_SAMPLE_RATE in metrics.ts).
-  const metricsToken = apiServerConfig.metrics.scrapeToken;
-  app.get('/metrics', (req: Request, res: Response, next: NextFunction) => {
-    if (!metricsToken) {
-      next();
-      return;
-    }
-    const header = req.headers.authorization;
-    const presented = header?.startsWith('Bearer ') ? header.slice(7) : undefined;
-    // Constant-time compare — a length-independent equality check here would
-    // leak the token a byte at a time.
-    if (!presented || !safeEqual(presented, metricsToken)) {
-      sendError(res, 404, 'Not found');
-      return;
-    }
-    next();
-  }, metricsHandler());
+  // Prometheus metrics endpoint — always registered (never throttled), gated on
+  // `METRICS_SCRAPE_TOKEN` when set (see `requireMetricsScrapeToken`). Tenant ids
+  // stay out of the output regardless, because the per-org label defaults OFF
+  // (see HTTP_METRICS_ORG_SAMPLE_RATE in metrics.ts).
+  app.get('/metrics', requireMetricsScrapeToken, metricsHandler());
 
   if (enableOpenApi) {
     const spec = generateOpenApiSpec(openApiOptions);
@@ -405,6 +387,7 @@ function wireSse(app: Express, sseManager: SSEManager): void {
     const result = await sseManager.createTicket(orgId, requestId);
     if (!result.ok) {
       const refusal = SSE_TICKET_REFUSALS[result.reason];
+      if ('retryAfterSec' in refusal) res.setHeader('Retry-After', String(refusal.retryAfterSec));
       sendError(res, refusal.status, refusal.message, refusal.code);
       return;
     }

@@ -33,15 +33,6 @@ function actorCeiling(req: Request): ActorPermissionCeiling {
   };
 }
 
-/**
- * The actor's context for a Role ASSIGNMENT change (add/remove member): their
- * resolved fine-grained permissions plus their platform-superadmin and org
- * admin/owner status. Role assignment enforces the same permission ceiling as
- * custom-Role authoring — a non-admin `roles:manage` delegate may assign a Role
- * only if the Role's granted permissions are all within their own set — so a
- * delegate can't self-escalate by assigning the built-in Admin Role. Admin/owner
- * and superadmin bypass the ceiling. Called only after `ensureAuthenticated`.
- */
 /** Largest page of Roles one request may ask for. */
 const ROLE_PAGE_MAX = 100;
 

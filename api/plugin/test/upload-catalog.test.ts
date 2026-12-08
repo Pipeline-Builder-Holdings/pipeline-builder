@@ -65,7 +65,6 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => {
 
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   Config: { get: () => ({ host: 'registry', port: 5000, network: '', http: true }) },
-  CoreConstants: { PLUGIN_MAX_UPLOAD_MB: 1 },
 }));
 jest.unstable_mockModule('../src/helpers/plugin-spec.js', () => ({
   parsePluginZip: mockParsePluginZip,

@@ -72,7 +72,7 @@ export function createReadPipelineRoutes(): Router {
     // Org → team hierarchy: a team org also sees its parent's public pipelines.
     // `parentOrganizationId` rides in the JWT (absent for root orgs), so this is
     // a no-op for non-team callers. Mirrors the plugin/template read routes.
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
 
     const result = await pipelineService.findPaginated(
       (remediationUpgrades ? { ...filter.value, remediationUpgrades } : filter.value) as typeof filter.value,
@@ -97,7 +97,7 @@ export function createReadPipelineRoutes(): Router {
 
     // Org → team hierarchy: also match the parent's public pipelines (mirrors
     // the list path). No-op for root orgs (claim absent).
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
     const result = await pipelineService.findFirst(filter.value, orgId, parentOrgId);
 
     if (!result) return sendEntityNotFound(res, 'Pipeline');
@@ -137,7 +137,7 @@ export function createReadPipelineRoutes(): Router {
     // returns (system-org content is visible from any org).
     // Org → team hierarchy: also fetch the parent's public pipelines by id
     // (mirrors the list path). No-op for root orgs (claim absent).
-    const parentOrgId = (req.user as { parentOrganizationId?: string } | undefined)?.parentOrganizationId;
+    const parentOrgId = req.user?.parentOrganizationId;
     const result = await pipelineService.findById(id, orgId, parentOrgId);
 
     if (!result) return sendEntityNotFound(res, 'Pipeline');
@@ -156,7 +156,7 @@ export function createReadPipelineRoutes(): Router {
         // `--show-resolved` use, so this preview is exactly what synth sees.
         payload.props = resolvePipelineProps(payload.props as object) as typeof payload.props;
       } catch (err) {
-        return sendBadRequest(res, (err as Error).message, ErrorCode.TEMPLATE_VALIDATION_FAILED);
+        return sendBadRequest(res, errorMessage(err), ErrorCode.TEMPLATE_VALIDATION_FAILED);
       }
     }
 

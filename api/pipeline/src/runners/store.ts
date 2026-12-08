@@ -13,6 +13,7 @@
 import { ACTIVE_DEPLOY_STATUSES, IN_PROGRESS_RUN_REQUEST_STATUSES, type RunnerLinkDetail, type RunnerLinkStatus } from '@pipeline-builder/api-core/pipeline-runners';
 import { runWithTenantContext, schema, withTenantTx, type RunRequestStatus } from '@pipeline-builder/pipeline-data';
 import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
+import { PENDING_STATUSES } from './vocabulary.js';
 
 export type RunnerRow = typeof schema.pipelineRunner.$inferSelect;
 export type RunnerInsert = typeof schema.pipelineRunner.$inferInsert;
@@ -26,9 +27,6 @@ export interface DeployRequestPair {
   request: RunRequestRow;
   deploy: RunnerDeployRow;
 }
-
-export { PENDING_STATUSES, TERMINAL_STATUSES } from './vocabulary.js';
-import { PENDING_STATUSES } from './vocabulary.js';
 
 /** The registry facts routing needs: the delivery hint and the runner link. */
 export interface RegistryLink {
@@ -64,6 +62,11 @@ export interface RunnerStore {
   recordRunnerFailure(id: string): Promise<RunnerRow | null>;
   /** healthy → unreachable, only if it is still healthy: the row when THIS call made the transition, else null. */
   markRunnerUnreachable(id: string): Promise<RunnerRow | null>;
+  /**
+   * unreachable → healthy, only if it is still unhealthy and has no pending
+   * account change: the row when THIS call made the transition, else null.
+   */
+  markRunnerHealthy(id: string): Promise<RunnerRow | null>;
   countUnhealthyRunners(): Promise<number>;
   /** Failed reporting events (each active connector's last events:1 pong), summed. */
   sumReportingFailedEvents(): Promise<number>;
@@ -193,6 +196,8 @@ export function createDrizzleRunnerStore(): RunnerStore {
       .set({ consecutiveFailures: sql`${R.consecutiveFailures} + 1` }).where(eq(R.id, id)).returning())[0] ?? null),
     markRunnerUnreachable: (id) => elevated(async (tx) => (await tx.update(R)
       .set({ health: 'unreachable' }).where(and(eq(R.id, id), eq(R.health, 'healthy'))).returning())[0] ?? null),
+    markRunnerHealthy: (id) => elevated(async (tx) => (await tx.update(R)
+      .set({ health: 'healthy' }).where(and(eq(R.id, id), ne(R.health, 'healthy'), isNull(R.accountMismatchId))).returning())[0] ?? null),
     countUnhealthyRunners: () => elevated(async (tx) => (await tx.select({ n: sql<number>`count(*)::int` }).from(R)
       .where(and(eq(R.status, 'active'), sql`${R.health} <> 'healthy'`)))[0]?.n ?? 0),
     sumReportingFailedEvents: () => elevated(async (tx) => (await tx.select({ n: sql<number>`coalesce(sum(${R.reportingFailedEvents}), 0)::int` }).from(R)

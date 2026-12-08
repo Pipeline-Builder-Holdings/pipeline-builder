@@ -51,6 +51,8 @@ const mockCountDocuments = jest.fn((filter: Record<string, unknown>) => {
   return sessionResolving(countReturn);
 });
 
+const mockInvitationCreate = jest.fn(async (..._a: unknown[]): Promise<unknown> => [{ _id: 'inv-1', token: 'tok', expiresAt: new Date(), allowedOAuthProviders: undefined }]);
+
 jest.unstable_mockModule('../src/models/index.js', () => ({
   // `invitation-service` now reaches Roles: it stores an invitation's `roleIds`
   // and re-validates them against the inviter's CURRENT authority at
@@ -72,13 +74,13 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   Invitation: {
     findOne: () => sessionResolving(null),
     countDocuments: (...a: unknown[]) => mockCountDocuments(a[0] as Record<string, unknown>),
-    create: jest.fn(async () => [{ _id: 'inv-1', token: 'tok', expiresAt: new Date(), allowedOAuthProviders: undefined }]),
+    create: (...a: unknown[]) => mockInvitationCreate(...a),
   },
 }));
 
 const { invitationService } = await import('../src/services/invitation-service.js');
 const { INV_ORG_NOT_FOUND } = await import('../src/services/invitation-errors.js');
-const { INV_MAX_REACHED, INV_UNAUTHORIZED, INV_ADMIN_REQUIRES_ADMIN } = await import('../src/services/invitation-errors.js');
+const { INV_ALREADY_SENT, INV_MAX_REACHED, INV_UNAUTHORIZED, INV_ADMIN_REQUIRES_ADMIN } = await import('../src/services/invitation-errors.js');
 
 const baseInput = {
   orgId: 'org-1',
@@ -103,6 +105,20 @@ describe('invitationService.send — a soft-deleted team', () => {
     orgOverride = { deletedAt: new Date() };
     await expect(invitationService.send(baseInput)).rejects.toThrow(INV_ORG_NOT_FOUND);
     expect(mockCountDocuments).not.toHaveBeenCalled();
+  });
+});
+
+describe('invitationService.send — a concurrent send to the same address', () => {
+  it('maps the pending-invitation unique-index violation (E11000) to INV_ALREADY_SENT, not a 500', async () => {
+    // Both sends read "no pending invite"; the partial unique index on
+    // { organizationId, email } where status is pending rejects the loser.
+    mockInvitationCreate.mockRejectedValueOnce(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));
+    await expect(invitationService.send(baseInput)).rejects.toThrow(INV_ALREADY_SENT);
+  });
+
+  it('rethrows any other insert failure unchanged', async () => {
+    mockInvitationCreate.mockRejectedValueOnce(new Error('boom'));
+    await expect(invitationService.send(baseInput)).rejects.toThrow('boom');
   });
 });
 

@@ -78,7 +78,14 @@ async function markDeprecated(
 ): Promise<boolean> {
   const fresh = v.deprecatedAt === null;
   if (!fresh && (v.deprecationMessage ?? null) === message) return false;
-  await versions.update(v.id, { deprecatedAt: v.deprecatedAt ?? new Date(), deprecationMessage: message });
+  if (fresh) {
+    // Guarded: of two deprecations racing on one version (the publisher and the
+    // source-plugin carry-over, say), only the first write is the fresh one —
+    // otherwise both audited it and both sent N14.
+    if (!await versions.deprecateIfLive(v.id, message, new Date())) return false;
+  } else {
+    await versions.update(v.id, { deprecationMessage: message });
+  }
   ecosystemAudit({
     action: 'plugin.version.deprecate',
     actor: audit.actor,

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f15df8d445143b74e78fe5610575ed0c1e81e0401fad3e19590893474149c111
+// SOURCE-SHA256: 14b9cfa7be7e7a7315a81c021aacf0232b65ca31b48da7da436f9238bcee0790
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -428,7 +428,7 @@ export const samplesTopic: HelpTopic = {
               "GitHub Actions",
               ".github/workflows/deploy-pipeline.yml",
               "OIDC role assumption",
-              "workflow_dispatch with template_name / project / organization inputs"
+              "workflow_dispatch with template_name / project inputs"
             ],
             [
               "gitlab",
@@ -460,7 +460,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "github-actions/deploy-pipeline.yml — triggered manually via workflow_dispatch (with template_name, project and organization inputs), and includes a commented push trigger. It requests id-token: write and assumes AWS_DEPLOY_ROLE_ARN with aws-actions/configure-aws-credentials, so no long-lived keys are stored. PLATFORM_BASE_URL / PLATFORM_TOKEN come from Actions secrets."
+          "content": "github-actions/deploy-pipeline.yml — triggered manually via workflow_dispatch (with template_name and project inputs), and includes a commented push trigger. It requests id-token: write and assumes AWS_DEPLOY_ROLE_ARN with aws-actions/configure-aws-credentials, so no long-lived keys are stored. PLATFORM_BASE_URL / PLATFORM_TOKEN come from Actions secrets."
         },
         {
           "type": "text",

@@ -23,7 +23,7 @@
  * docs/authentication.md "Redis dependency".
  */
 
-import { createEnvRedisClient, createLogger, resolveRedisConnection } from '@pipeline-builder/api-core';
+import { createEnvRedisClient, createLogger, errorMessage, resolveRedisConnection } from '@pipeline-builder/api-core';
 import type { RedisCacheClient } from '@pipeline-builder/api-core';
 
 const logger = createLogger('redis-client');
@@ -38,11 +38,19 @@ let cached: RedisCacheClient | null | undefined;
 
 /**
  * Return the shared Redis client, or `undefined` when Redis is not configured /
- * unavailable. Never throws.
+ * unavailable. Never rejects: an INVALID configuration (resolution throws) is
+ * logged once and treated as unavailable — production never gets here with one,
+ * because {@link assertRedisConfiguredForProduction} refuses to boot.
  */
 export async function getRedisClient(): Promise<RedisCacheClient | undefined> {
   if (cached !== undefined) return cached ?? undefined;
-  cached = createEnvRedisClient<RedisCacheClient>('platform-revocation-publisher');
+  try {
+    cached = createEnvRedisClient<RedisCacheClient>('platform-revocation-publisher');
+  } catch (err) {
+    cached = null;
+    logger.error('Redis configuration is invalid — running without Redis', { error: errorMessage(err) });
+    return undefined;
+  }
   if (cached) {
     logger.info('Redis client initialized for revocation publishing');
   } else {

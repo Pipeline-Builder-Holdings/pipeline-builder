@@ -12,7 +12,7 @@
  * without an import cycle.
  */
 
-import { CacheService, envInt, createLogger, createRedisClient, DEFAULT_TIER, describeRedisConnection, errorMessage, resolveRedisConnection, VALID_TIERS } from '@pipeline-builder/api-core';
+import { CacheService, createLogger, createRedisClient, DEFAULT_TIER, describeRedisConnection, errorMessage, resolveRedisConnection, VALID_TIERS } from '@pipeline-builder/api-core';
 import type { QuotaService, PlanTier } from '@pipeline-builder/api-core';
 import type { PluginBuildConfig } from '@pipeline-builder/pipeline-core';
 import { Config, CoreConstants } from '@pipeline-builder/pipeline-core';
@@ -60,17 +60,11 @@ const TIER_QUEUE_NAMES: Record<PlanTier, string> = Object.fromEntries(
 /**
  * Per-tier Redis DB partitioning. Defaults to db=0 for every tier; operators
  * worried about noisy-neighbor contention at the Redis level set distinct
- * REDIS_DB_<TIER> env vars (0-15). CLUSTER mode collapses everything to db=0
- * regardless.
+ * REDIS_DB_<TIER> env vars (0-15). A malformed or out-of-range value refuses
+ * the boot (`config.queue.redisDb`, read for every tier at start-up).
  */
 function getRedisDbForTier(tier: PlanTier): number {
-  // api-core's reader, not a local `parseInt`: that accepted `5abc` as db 5 and
-  // `5.5` as db 5, so a typo'd value silently partitioned a tier onto the wrong
-  // database. Out of range still falls back to db 0 rather than CLAMPING to 15 —
-  // `envInt`'s `max` would quietly hand `REDIS_DB_PRO=20` the last database
-  // instead of the default one.
-  const n = envInt(`REDIS_DB_${tier.toUpperCase()}`, 0);
-  return n >= 0 && n <= 15 ? n : 0;
+  return config.queue.redisDb(tier);
 }
 
 // One ioredis client per DB number, shared across Queue/Worker instances per

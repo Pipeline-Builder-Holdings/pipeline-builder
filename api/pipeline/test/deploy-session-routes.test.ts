@@ -14,7 +14,9 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockAudit = jest.fn<AnyFn>();
 const mockCallInternal = jest.fn<AnyFn>();
+const mockLogger = { info: jest.fn<AnyFn>(), warn: jest.fn<AnyFn>(), error: jest.fn<AnyFn>(), debug: jest.fn<AnyFn>() };
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
+  createLogger: () => mockLogger,
   recordAudit: (...a: unknown[]) => mockAudit(...a),
   callInternal: (...a: unknown[]) => mockCallInternal(...a),
   serviceEndpoint: () => ({}),
@@ -142,6 +144,29 @@ describe('POST /deploys/:requestId/plugin-lookup', () => {
     const none = await lookup({ filter: { name: 'node' } });
     expect(none.statusCode).toBe(200);
     expect(mockCallInternal).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('an unexpected failure', () => {
+  it('answers a bare 500 and LOGS the cause with the request id (never answered)', async () => {
+    const { requestId, sessionToken } = await liveSession();
+    deps.store.updateDeploy = (async () => { throw new Error('db down: relation "pipeline_run_deploys"'); }) as never;
+    const r = await call('post', '/deploys/:requestId/progress', {
+      params: { requestId }, headers: { authorization: `Bearer ${sessionToken}` }, body: { stage: 'synthesizing' },
+    });
+    expect([r.statusCode, r.body?.code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(JSON.stringify(r.body)).not.toMatch(/db down|pipeline_run_deploys/);
+    expect(mockLogger.error).toHaveBeenCalledWith(expect.stringMatching(/failed/i), expect.objectContaining({ requestId, error: expect.stringContaining('db down') }));
+  });
+
+  it('in the session check answers 500 and logs the cause', async () => {
+    const { requestId, sessionToken } = await liveSession();
+    deps.store.getRequest = (async () => { throw new Error('db down'); }) as never;
+    const r = await call('post', '/deploys/:requestId/progress', {
+      params: { requestId }, headers: { authorization: `Bearer ${sessionToken}` }, body: { stage: 'synthesizing' },
+    });
+    expect([r.statusCode, r.body?.code]).toEqual([500, 'INTERNAL_ERROR']);
+    expect(mockLogger.error).toHaveBeenCalledWith(expect.stringMatching(/session check failed/i), expect.objectContaining({ requestId, error: 'db down' }));
   });
 });
 

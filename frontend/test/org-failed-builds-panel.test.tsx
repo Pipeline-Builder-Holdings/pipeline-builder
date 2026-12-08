@@ -94,6 +94,15 @@ describe('OrgFailedBuildsPanel', () => {
     await waitFor(() => expect(api.getQueueDlq.mock.calls.length).toBeGreaterThan(reads));
   });
 
+  it('a dead-lettered build whose context is gone offers re-upload, not Replay', async () => {
+    api.getQueueDlq.mockImplementation(() => tenantPage([{ ...DEAD, contextAvailable: false }]));
+    render(<OrgFailedBuildsPanel />);
+    await screen.findByText('go');
+    expect(screen.queryByRole('button', { name: 'Replay' })).toBeNull();
+    expect(screen.getAllByRole('link', { name: /Re-upload to rebuild/ }).length).toBeGreaterThan(0);
+    expect(api.replayDlqJob).not.toHaveBeenCalled();
+  });
+
   it('a 404 (already retried, or no longer visible) says the list is stale and re-reads it', async () => {
     api.retryFailedJob.mockImplementation(() => Promise.reject(new ApiError('Failed job x not found', 404, 'NOT_FOUND')));
     render(<OrgFailedBuildsPanel />);

@@ -356,13 +356,19 @@ export async function runSubmissionGates(submissionId: string): Promise<GateRunO
       gates.push({ id: 'smoke_test', ok: false, message: `smokeTest failed: ${errorMessage(err).slice(0, 300)}` });
     }
 
+    // The name is judged AGAIN now: the build and smoke test take minutes, and
+    // a reservation, an Official/Verified listing or another submitter's
+    // listing of the name may have appeared since the static gate passed.
+    const name = await submissionNameGate(s.name, s.emailHash);
+    const nameGate = gates.findIndex((g) => g.id === 'name');
+    gates.splice(nameGate === -1 ? gates.length : nameGate, 1, { id: name.id, ok: name.ok, message: name.message });
+
     if (gates.some((g) => !g.ok)) {
       await failSubmission(s, gates, heuristics, facts);
       return 'gate_failed';
     }
 
     const community = await communityPublisher();
-    const name = await submissionNameGate(s.name, s.emailHash);
     const report: SubmissionGateReport = { gates, facts, completedAt: new Date().toISOString() };
     // The report and the moderation request commit TOGETHER: a crash
     // between them can no longer leave a reported submission with no request.

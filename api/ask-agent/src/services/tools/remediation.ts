@@ -31,7 +31,7 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { INSTALL_VERSION_POLICIES } from '@pipeline-builder/api-core/wire-vocabulary';
+import { INSTALL_VERSION_POLICIES, RULE_TARGETS } from '@pipeline-builder/api-core/wire-vocabulary';
 import { z } from 'zod';
 
 import type { CommitTarget, DeclinedProposal, ExemptionRequestProposal, InstallChangeProposal } from '../proposals.js';
@@ -157,13 +157,18 @@ export function remediationTools(deps: AgentToolDeps): ToolSet {
         + 'until that review. Use check_compliance first to get the ruleId.',
       inputSchema: z.object({
         ruleId: Uuid.describe('The compliance rule to be exempt from (from check_compliance)'),
-        entityType: z.enum(['pipeline', 'plugin']).describe('What kind of entity the exemption covers'),
+        entityType: z.enum(RULE_TARGETS).describe('What kind of entity the exemption covers'),
         entityId: Uuid.describe('The pipeline or plugin the exemption covers'),
         reason: z.string().min(1).max(2000).describe("The justification the reviewer will read — the user's reason, not an invented one"),
         expiresAt: z.string().datetime().optional().describe('ISO-8601 expiry; omit for no expiry'),
         entityName: z.string().max(255).optional().describe('Display name of the entity, if known'),
       }),
       execute: async ({ ruleId, entityType, entityId, reason, expiresAt, entityName }): Promise<ExemptionRequestProposal | DeclinedProposal> => {
+        // POST /compliance/exemptions refuses an expiry that is already past
+        // (it would lapse before anyone could approve it): never offer one.
+        if (expiresAt !== undefined && Date.parse(expiresAt) <= Date.now()) {
+          return declined('compliance-exemption-request', `expiresAt (${expiresAt}) must be in the future; omit it for no expiry.`);
+        }
         // Read the rule so the card names what is being waived, rather than
         // asking a reviewer to approve a bare UUID. A rule the caller's org
         // cannot see is a rule they cannot be exempt from.

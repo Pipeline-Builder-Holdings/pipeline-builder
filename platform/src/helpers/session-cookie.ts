@@ -28,6 +28,7 @@
  */
 
 import type { Request, Response } from 'express';
+import { readCookie } from './cookies.js';
 import { envLite } from '../config/env-lite.js';
 import type { IssuedTokens } from '../services/session/refresh-sessions.js';
 
@@ -56,29 +57,9 @@ export function isBrowserClient(req: RequestLike): boolean {
   return clientType(req) === BROWSER_CLIENT_TYPE;
 }
 
-/**
- * The refresh token the browser sent, from the cookie header.
- *
- * Parsed here rather than with cookie-parser: this is the only cookie the
- * platform reads, and Node's raw header needs no dependency to split.
- */
+/** The refresh token the browser sent, from the cookie header. */
 export function readRefreshCookie(req: RequestLike): string | undefined {
-  const header = req.headers?.cookie;
-  if (typeof header !== 'string') return undefined;
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq < 0) continue;
-    if (part.slice(0, eq).trim() !== REFRESH_COOKIE_NAME) continue;
-    const value = part.slice(eq + 1).trim();
-    if (!value) return undefined;
-    try {
-      return decodeURIComponent(value);
-    } catch {
-      // A malformed percent-escape can't be a token we issued.
-      return undefined;
-    }
-  }
-  return undefined;
+  return readCookie(req, REFRESH_COOKIE_NAME);
 }
 
 /** Attributes shared by the set and the clear — a cookie is only replaced/removed when they match. */

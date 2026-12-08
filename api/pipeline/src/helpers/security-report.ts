@@ -14,7 +14,8 @@
  *   - `sarif`      — SARIF 2.1.0 (semgrep, snyk, checkov, gitleaks, codeql …).
  *                    Severity from the rule's `security-severity` (CVSS score)
  *                    when present, else the result `level`.
- *   - `trivy-json` — `trivy … --format json` (`Results[].Vulnerabilities[]`).
+ *   - `trivy-json` — `trivy … --format json` (`Results[].Vulnerabilities[]`;
+ *                    no `Results` at all on a clean scan with no targets).
  *   - `grype-json` — `grype -o json` (`matches[]`), incl. CISA KEV
  *                    (`knownExploited`) on the primary or a related record.
  *
@@ -133,9 +134,12 @@ function parseSarif(report: Record<string, unknown>): NormalizedSecurityReport {
 }
 
 function parseTrivy(report: Record<string, unknown>): NormalizedSecurityReport {
-  if (!Array.isArray(report.Results)) throw new Error('trivy report has no Results array');
+  // trivy omits an EMPTY `Results` (`json:",omitempty"`): a clean scan with
+  // nothing to report is still a trivy report, recognized by its SchemaVersion.
+  const clean = report.Results === undefined && typeof report.SchemaVersion === 'number';
+  if (!clean && !Array.isArray(report.Results)) throw new Error('trivy report has no Results array');
   const c = new Collector();
-  for (const result of report.Results) {
+  for (const result of asArray(report.Results)) {
     const res = asRecord(result);
     for (const vuln of asArray(res.Vulnerabilities)) {
       const v = asRecord(vuln);

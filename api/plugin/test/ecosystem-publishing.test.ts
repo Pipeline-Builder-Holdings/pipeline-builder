@@ -169,6 +169,16 @@ describe('publisher profile', () => {
     await rejects(publishersSvc.pause(tenant({ permissions: ['plugins:read'] }) as any, listing.id, undefined), 'INSUFFICIENT_PERMISSIONS');
   });
 
+  it('pausing the latest version moves latestVersion back AND carries it to the pipelines declaring the listing', async () => {
+    const { acme } = seedPublishers(db);
+    const { listing } = seedListed(acme, 'lint', '1.1.0');
+    db.seed('plugin_listing_versions', { listingId: listing.id, version: '1.0.0', imageDigest: DIGEST_B, imageRepository: 'public/x/lint', specSnapshot: {}, publishedBy: 'system' });
+    h.refreshLatest.mockClear();
+    await publishersSvc.pause(tenant() as any, listing.id, '1.1.0');
+    expect(db.tables.plugin_listings!.find((l) => l.id === listing.id)!.latestVersion).toBe('1.0.0');
+    expect(h.refreshLatest).toHaveBeenCalledWith('lint', { publisher: 'acme' }, '1.0.0');
+  });
+
   it('keeps the Official publisher on this instance\'s system org', async () => {
     await expect(publishersSvc.ensureOfficialPublisher()).rejects.toThrow(/missing/);
     db.seed('publishers', { handle: 'pipeline-builder', ownerOrgId: '000000000000000000000001', displayName: 'Pipeline Builder', tier: 'official' });

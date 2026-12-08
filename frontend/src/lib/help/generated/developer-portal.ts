@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-portal.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 77cfaadf5e78bef93c3e2d4b150a84765264691e0540241b9c59749b06750692
+// SOURCE-SHA256: ac449e16b027c0384216089fb08dabde4c65a3dd18ee3ca412929b63835b1df7
 // SPDX-License-Identifier: Apache-2.0
 import { LayoutDashboard } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -247,7 +247,7 @@ export const developerPortalTopic: HelpTopic = {
             [
               "POST",
               "/pipeline-templates/{id}/instantiate",
-              "Render → { props, description, keywords, pluginWarnings? } (templates:read). Body: { project, organization, pipelineName?, inputs? }. Creates nothing. 400 when a synth.source placeholder has no value."
+              "Render → { props, description, keywords, pluginWarnings? } (templates:read). Body: { project, organization?, pipelineName?, inputs? } — organization may be omitted: the props get your org's identity, and a different one is refused (400 PIPELINE_ORGANIZATION_MISMATCH). Creates nothing. 400 when a synth.source placeholder has no value."
             ],
             [
               "POST",
@@ -321,7 +321,7 @@ export const developerPortalTopic: HelpTopic = {
             [
               "GET",
               "/pipelines/{id}/scorecard",
-              "One pipeline's card (pipelines:read). Optional ?from&to (default the trailing 30 days), capped at the org's DORA retention."
+              "One pipeline's card (pipelines:read). Optional ?from&to (default the trailing 30 days), capped at the org's DORA retention and never reaching back past it — the default window included, so a plan retaining fewer than 30 days scores only the days it keeps."
             ],
             [
               "GET",

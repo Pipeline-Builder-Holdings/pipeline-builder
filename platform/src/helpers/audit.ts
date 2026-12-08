@@ -143,11 +143,23 @@ async function spoolLocalEvent(event: AuditCreateInput, occurredAt: Date): Promi
  * retried by {@link drainLocalAuditSpool}.
  */
 export function recordAuditEvent(event: AuditCreateInput): void {
+  void recordAuditEventDurably(event).catch(() => undefined);
+}
+
+/**
+ * {@link recordAuditEvent}, awaited: resolves once the event is appended to the
+ * chain or, when the append failed, written to the local spool. For a process
+ * about to exit (an operator script), where a fire-and-forget write would die
+ * with it. Rejects only when the spool write itself failed.
+ */
+export async function recordAuditEventDurably(event: AuditCreateInput): Promise<void> {
   const occurredAt = new Date();
-  appendAuditEvent(event).catch((err) => {
+  try {
+    await appendAuditEvent(event);
+  } catch (err) {
     logger.warn('Audit write failed; spooling for retry', { action: event.action, error: errorMessage(err) });
-    void spoolLocalEvent(event, occurredAt).catch(() => undefined);
-  });
+    await spoolLocalEvent(event, occurredAt);
+  }
 }
 
 /** Outcome of one drain pass. */

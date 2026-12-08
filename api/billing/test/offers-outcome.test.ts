@@ -31,12 +31,19 @@ describe('offered SKU against bought SKU', () => {
     expect(skuMatch('upgrade', 'business', { kind: 'bundle', sku: 'pipeline_pack' })).toBe('other');
   });
 
-  it('is a near miss when a pack offer is answered by any pack', () => {
-    // Deliberately not `exact`: the offer quotes the cheapest pack in its COPY
-    // and does not pin one bundle as a target, so claiming exactness would
-    // claim a precision the record does not have.
+  it('is a near miss when a pack offer is answered by a pack it did not propose', () => {
+    // No proposed basket on record ⇒ no claim of exactness.
     expect(skuMatch('pack', null, { kind: 'bundle', sku: 'pipeline_pack' })).toBe('kind');
     expect(skuMatch('compose', null, { kind: 'bundle', sku: 'seat_pack' })).toBe('kind');
+  });
+
+  it('is EXACT when a pack offer is answered by the very pack it proposed', () => {
+    // The decision row records `targetBundles`, so the precision now exists.
+    const target = [{ bundleId: 'pipeline_pack', quantity: 1 }];
+    expect(skuMatch('pack', null, { kind: 'bundle', sku: 'pipeline_pack' }, target)).toBe('exact');
+    // A multi-item purchase arrives comma-joined; any proposed member counts.
+    expect(skuMatch('compose', null, { kind: 'bundle', sku: 'api_pack,pipeline_pack' }, target)).toBe('exact');
+    expect(skuMatch('pack', null, { kind: 'bundle', sku: 'storage_pack' }, target)).toBe('kind');
   });
 
   it('is OTHER when a pack offer is answered by a tier move', () => {

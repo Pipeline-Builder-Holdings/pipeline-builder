@@ -110,3 +110,32 @@ describe('invitationAcceptedTemplate', () => {
     expect(result.html).toContain('Pipeline Builder');
   });
 });
+
+describe('invitationTemplate — expiry and role wording', () => {
+  it('states the expiry in UTC, with the time, whatever the server timezone', () => {
+    const prevTz = process.env.TZ;
+    process.env.TZ = 'Asia/Tokyo';
+    try {
+      const result = invitationTemplate(buildData({ expiresAt: new Date('2026-12-14T23:30:00Z') }));
+      // In Tokyo this instant is already Dec 15 — a date-only, server-local
+      // rendering told the recipient the wrong day.
+      expect(result.text).toContain('Monday, December 14, 2026');
+      expect(result.text).toMatch(/11:30\sPM UTC/);
+      expect(result.html).toMatch(/11:30\sPM UTC/);
+    } finally {
+      process.env.TZ = prevTz;
+    }
+  });
+
+  it('uses the right article for the role ("an admin", "a member")', () => {
+    expect(invitationTemplate(buildData({ role: 'admin' })).text).toContain('as an admin.');
+    expect(invitationTemplate(buildData({ role: 'member' })).text).toContain('as a member.');
+  });
+
+  it('escapes user-controlled names in the HTML', () => {
+    const result = invitationTemplate(buildData({ inviterName: '<script>x</script>', organizationName: 'A"&B' }));
+    expect(result.html).not.toContain('<script>');
+    expect(result.html).toContain('&lt;script&gt;x&lt;/script&gt;');
+    expect(result.html).toContain('A&quot;&amp;B');
+  });
+});

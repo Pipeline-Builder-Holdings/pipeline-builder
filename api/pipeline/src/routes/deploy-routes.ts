@@ -31,7 +31,7 @@ import { deployedPipelineNames } from '@pipeline-builder/pipeline-core';
 import { ManagedToolchainError, resolveManagedToolchain } from '@pipeline-builder/pipeline-data';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { requireRunnersAvailable } from './runner-routes.js';
+import { requireRunnersAvailable, sendRunnerError } from './runner-routes.js';
 import { pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
 import { checkPipelineUpdateCompliance } from '../helpers/pipeline-update-compliance.js';
 import { startDeploy, deployTargets, newPipelineDeployTargets, type DeployPipelineFacts } from '../runners/deploy-routing.js';
@@ -62,11 +62,8 @@ const StartSchema = z.object({
   region: z.string().regex(AWS_REGION_PATTERN, 'region must be an AWS region name').optional(),
 }).strict();
 
-function sendRunnerError(res: Response, err: unknown): boolean {
-  if (!(err instanceof RunnerRouteError)) return false;
-  sendError(res, err.status, err.message, err.code, err.details);
-  return true;
-}
+/** The caller's parent org (a team's), as the runner choice reads it: `{ parentOrgId }`, or nothing for a root org. */
+const parentOf = (req: Request): { parentOrgId?: string } => (req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {});
 
 /** The caller's OWN pipeline (a public / parent pipeline is never deployed by another org), or null. */
 async function ownPipeline(req: Request, orgId: string) {
@@ -107,7 +104,7 @@ export function createDeployRoutes(): Router {
     if (invalid) return sendBadRequest(res, invalid, ErrorCode.PIPELINE_NAME_INVALID);
     const { pipelineName } = deployedPipelineNames({ pipelineName: q.data.pipelineName ?? '', project: q.data.project, organization, props: {} });
     const dto: NewPipelineDeployTargetsDto = await newPipelineDeployTargets(runnerDeps(), {
-      orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), pipelineName,
+      orgId, ...parentOf(req), pipelineName,
     }, userId, { canManageRunners: userHasPermission(req, 'org_settings:write'), organization });
     res.setHeader('Cache-Control', 'no-store');
     return sendSuccess(res, 200, dto);
@@ -118,7 +115,7 @@ export function createDeployRoutes(): Router {
     if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
     try {
       const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
-        orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), userId, ...q.data,
+        orgId, ...parentOf(req), userId, ...q.data,
       });
       res.setHeader('Cache-Control', 'no-store');
       return sendSuccess(res, 200, dto);
@@ -135,7 +132,7 @@ export function createDeployRoutes(): Router {
     if (!q.success) return sendBadRequest(res, q.error.issues[0]?.message ?? 'Invalid query', ErrorCode.VALIDATION_ERROR);
     try {
       const dto: SourceOptionsDto = await listSourceOptions(runnerDeps(), {
-        orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), userId, pipelineId: row.id, source: sourceOf(row), ...q.data,
+        orgId, ...parentOf(req), userId, pipelineId: row.id, source: sourceOf(row), ...q.data,
       });
       res.setHeader('Cache-Control', 'no-store');
       return sendSuccess(res, 200, dto);
@@ -152,7 +149,7 @@ export function createDeployRoutes(): Router {
     if (!names) return sendBadRequest(res, 'The pipeline\'s deployed names can\'t be derived (project and organization are required).', ErrorCode.VALIDATION_ERROR);
     const registered = (await pipelineRegistryService.deploymentOf(row.id)) !== null;
     const dto: DeployTargetsDto = await deployTargets(runnerDeps(), {
-      pipelineId: row.id, orgId, ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}), ...names, registered, source: sourceOf(row),
+      pipelineId: row.id, orgId, ...parentOf(req), ...names, registered, source: sourceOf(row),
     }, userId, { canManageRunners: userHasPermission(req, 'org_settings:write'), organization: row.organization });
     return sendSuccess(res, 200, dto);
   }));
@@ -200,7 +197,7 @@ export function createDeployRoutes(): Router {
         const queued = await startDeploy(runnerDeps(), {
           pipelineId: row.id,
           orgId,
-          ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}),
+          ...parentOf(req),
           ...names,
           registered,
           toolchain,

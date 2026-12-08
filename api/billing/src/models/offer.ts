@@ -80,6 +80,12 @@ const SUPPRESSION_REASONS = [
    * fact from "the arithmetic said no", and the second would hide the first.
    */
   'account_frustrated',
+  /**
+   * The account is DISENGAGING — most of its held seats sit unused. Pressure on
+   * a cap there is a churn save, not an expansion, so no pack or basket is
+   * offered. Its own reason so it is not hidden inside `no_rule_matched`.
+   */
+  'account_disengaging',
 ] as const;
 export type SuppressionReason = (typeof SUPPRESSION_REASONS)[number];
 

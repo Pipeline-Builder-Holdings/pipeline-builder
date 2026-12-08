@@ -303,6 +303,23 @@ describe('verifyOAuthCode', () => {
     await expect(verifyOAuthCode('google', 'code', state, browser())).rejects.toThrow(OAUTH_EMAIL_UNVERIFIED);
   });
 
+  // The provider subject is the account-link key. `String(undefined)` used to
+  // turn a missing one into the literal "undefined" — one shared link key for
+  // every such answer, so the second person would sign in as the first.
+  it('refuses a userinfo answer with no subject rather than linking on "undefined"', async () => {
+    let state = await mintState('google');
+    global.fetch = jest.fn<AnyFn>()
+      .mockResolvedValueOnce(okJson({ access_token: 'tok' }))
+      .mockResolvedValueOnce(okJson({ email: 'a@x.com', email_verified: true })) as any;
+    await expect(verifyOAuthCode('google', 'code', state, browser())).rejects.toThrow(OAUTH_USERINFO_FAILED);
+
+    state = await mintState('microsoft');
+    global.fetch = jest.fn<AnyFn>()
+      .mockResolvedValueOnce(okJson({ access_token: 'tok' }))
+      .mockResolvedValueOnce(okJson({ email: 'ms@x.com' })) as any;
+    await expect(verifyOAuthCode('microsoft', 'code', state, browser())).rejects.toThrow(OAUTH_USERINFO_FAILED);
+  });
+
   it('refuses a Google payload in the old oauth2/v2 shape (`id` + `verified_email`)', async () => {
     // The provider reads the OIDC userinfo endpoint only; a v2-shaped answer
     // carries no `email_verified`, so its email is never trusted as verified.

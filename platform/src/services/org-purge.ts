@@ -29,8 +29,9 @@
  *     interval can't be crashed by one bad org or a transient datastore blip.
  *   - Runs on `createScheduler` (same-pod re-entrancy guard: a sweep slower
  *     than its interval can't overlap itself) under the cross-pod leader lock.
- *   - The recovery snapshot in `deleted_org_snapshots` is deliberately RETAINED
- *     past purge — it is the post-deletion recovery artifact.
+ *   - The recovery snapshot in `deleted_org_snapshots` is NOT touched here: it
+ *     is a copy of the deleted data, so its TTL (`expiresAt` = the org's
+ *     `purgeAfter`) removes it when the retention window lapses, never later.
  */
 
 import { createLogger, errorMessage, SYSTEM_ORG_ID, leaderLockKey } from '@pipeline-builder/api-core';
@@ -45,12 +46,10 @@ import { incCounter } from '../observability/metrics.js';
 
 const logger = createLogger('org-purge');
 
-/** Cross-pod leader-lock key + TTL for the DESTRUCTIVE purge sweep. Only one
+/** Cross-pod leader-lock key for the DESTRUCTIVE purge sweep. Only one
  *  replica may run the cascade per window (otherwise N pods run it in parallel,
- *  racing the same fail-closed teardown). TTL floored so a tiny test interval
- *  can't create a near-zero lock lifetime. */
+ *  racing the same fail-closed teardown). */
 const LOCK_KEY = leaderLockKey('platform', 'org-purge');
-
 
 /** Outcome of one {@link purgeExpiredOrgs} pass (for logging/tests). */
 export interface PurgeSweepResult {

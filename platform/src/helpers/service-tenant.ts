@@ -3,6 +3,7 @@
 
 import { isSystemAdmin, sendError } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
+import { isSameOrg } from './controller-helper.js';
 
 /**
  * The tenant an internal service-token request acts for.
@@ -25,7 +26,8 @@ export function resolveServiceTenant(req: Request, res: Response, bodyOrgId: str
     sendError(res, 403, 'service token has no org claim');
     return null;
   }
-  if (bodyOrgId && bodyOrgId !== tokenOrgId) {
+  // Compared as org ids (ObjectId hex is case-insensitive), not as spellings.
+  if (bodyOrgId && !isSameOrg(tokenOrgId, bodyOrgId)) {
     sendError(res, 403, 'orgId does not match authenticated service org');
     return null;
   }

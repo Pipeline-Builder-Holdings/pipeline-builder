@@ -1173,8 +1173,9 @@ spec:
 # platform -> pipeline + plugin: the durable cascade outbox's org-purge legs
 # (POST /pipelines/internal/orgs/:orgId/purge, /internal/plugins/orgs/:orgId/purge)
 # and the GDPR user-erasure leg (POST /internal/plugins/users/:userId/erase),
-# plus the runner-signing-key re-encrypt platform's secret-rotation flow calls
-# (POST /pipelines/internal/runner-signing-keys/reencrypt).
+# plus the re-encrypt jobs platform's secret-rotation flow calls
+# (POST /pipelines/internal/runner-signing-keys/reencrypt,
+# POST /internal/plugins/secrets/reencrypt).
 # Without this, default-deny drops them and every purged org's pipelines and
 # plugins — and every erased user's reviews — retry until dead-lettered.
 # =============================================================================

@@ -3,9 +3,9 @@
 
 /**
  * The plugin service's own configuration object. Read from the environment ONCE
- * per call to {@link loadPluginServiceConfig} (the module-level
- * {@link pluginServiceConfig} is that call at import); every env read is a
- * LITERAL envInt / envStr call so the env-documented guard sees the names.
+ * per call to {@link loadPluginServiceConfig} ({@link pluginServiceConfig}
+ * caches its first call); every env read is a LITERAL envInt / envStr call so
+ * the env-documented guard sees the names.
  *
  * `remediation` — the nightly plugin CVE remediation
  * (docs/plugin-publishing.md "Scan gates"):
@@ -43,6 +43,7 @@ import {
   REMEDIATION_SEVERITIES,
   REMEDIATION_TOOLCHAIN_MODES,
   TOOLCHAIN_FIX_RESUME_INTERVAL,
+  VALID_TIERS,
   type PlanTier,
   type PluginRemediationConfig,
   type RemediationSeverity,
@@ -51,9 +52,9 @@ import {
 import { retentionConfig, type RetentionConfig } from './services/retention/config.js';
 
 /** The rescan's default schedule: daily at 01:00 (in PLUGIN_RESCAN_TIMEZONE, default UTC). */
-export const DEFAULT_RESCAN_SCHEDULE = '0 1 * * *';
+const DEFAULT_RESCAN_SCHEDULE = '0 1 * * *';
 /** Each pass rescans the whole catalog, so passes may not come closer than this. */
-export const MIN_RESCAN_GAP_MS = 3_600_000;
+const MIN_RESCAN_GAP_MS = 3_600_000;
 
 function parseRescanSchedule(raw: string): string {
   if (!parseCron(raw)) throw new Error('is not a five-field cron expression (e.g. "0 1 * * *", or @daily)');
@@ -98,7 +99,7 @@ export function loadPluginServiceConfig(): PluginServiceConfig {
 let current: PluginServiceConfig | null = null;
 
 /** The configuration (read once, lazily). */
-export function pluginServiceConfig(): PluginServiceConfig {
+function pluginServiceConfig(): PluginServiceConfig {
   current ??= loadPluginServiceConfig();
   return current;
 }
@@ -119,12 +120,11 @@ export function setPluginServiceConfigForTests(cfg?: Partial<PluginRemediationSe
 
 /**
  * PLUGIN_REMEDIATION_SEVERITIES: a comma list of `critical` / `high` (any case),
- * default `critical`. A value naming anything else THROWS, naming the variable:
- * read at boot (index.ts), so the service refuses to start on it.
+ * default `critical`. A value naming anything else is recorded, not thrown
+ * (api-core `envParsed`): it falls back to the default, and the start-up
+ * `assertEnvValid` refuses the boot naming it.
  */
 function remediationSeverities(): RemediationSeverity[] {
-  // Recorded, not thrown (api-core `envParsed`): an invalid list falls back to the
-  // default and the start-up `assertEnvValid` refuses the boot naming it.
   return envParsed('PLUGIN_REMEDIATION_SEVERITIES', [...DEFAULT_REMEDIATION_SEVERITIES], (raw) => {
     const parts = raw.split(',').map((p) => p.trim().toLowerCase()).filter(Boolean);
     if (parts.length === 0 || !parts.every((p) => (REMEDIATION_SEVERITIES as readonly string[]).includes(p))) {
@@ -155,9 +155,9 @@ function orgSlotHeartbeatMs(): number {
  * envInt / envBool / envStr call so the env-documented guard sees the names.
  *
  * Not here, on purpose:
- *  - names BUILT from a key (`PLUGIN_MAX_BUILDS_<TIER>_<CLASS>`, `REDIS_DB_<TIER>`,
- *    the sized buildkit pools, `PLUGIN_BUILDKIT_ADDR_<TIER>`) — read where the
- *    key is known (`build.tierConcurrency` is the one exception);
+ *  - names BUILT from a key (`PLUGIN_MAX_BUILDS_<TIER>_<CLASS>`, the sized
+ *    buildkit pools, `PLUGIN_BUILDKIT_ADDR_<TIER>`) — read where the key is
+ *    known (`build.tierConcurrency` and `queue.redisDb` are the exceptions);
  *  - the anonymous-submission path's own object (`submissionConfig`).
  */
 export const config = {
@@ -233,6 +233,15 @@ export const config = {
     get maxPageDepth(): number { return envInt('PLUGIN_QUEUE_MAX_PAGE_DEPTH', 5000, { min: 1 }); },
     /** Deepest row a tenant-scoped queue read scans per source. */
     get tenantScanMaxRows(): number { return envInt('PLUGIN_QUEUE_TENANT_SCAN_MAX_ROWS', 10000, { min: 1 }); },
+    /**
+     * A tier's Redis logical database: `REDIS_DB_<TIER>` (0-15, default 0). A
+     * key-built name, so a function like `build.tierConcurrency`; a malformed or
+     * out-of-range value is recorded and refuses the boot (read for every tier
+     * by {@link readEveryPluginSetting}) instead of silently landing on db 0.
+     */
+    redisDb(tier: PlanTier): number {
+      return envInt(`REDIS_DB_${tier.toUpperCase()}`, 0, { min: 0, max: 15 });
+    },
   },
 
   rescan: {
@@ -370,4 +379,28 @@ export const config = {
   },
 };
 
-export type PluginConfig = typeof config;
+/** Read every getter under `node` (nested sections included). */
+function readAll(node: object): void {
+  for (const key of Object.keys(node)) {
+    const value: unknown = (node as Record<string, unknown>)[key];
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) readAll(value);
+  }
+}
+
+/**
+ * Read every setting in {@link config} once, now. Most of them are read lazily
+ * (per request, per build, per pass), so without this a malformed or
+ * out-of-range value of such a knob was never seen by the start-up
+ * `assertEnvValid`: the service booted on the default and only warned on first
+ * use. Called at boot (index.ts) BEFORE `runServer`, and by the CLI scripts
+ * before their own `assertEnvValid`, so every bad value refuses the start
+ * naming its variable. `build.tierConcurrency` and `queue.redisDb` are
+ * functions (their names are built per tier), so each tier is read here.
+ */
+export function readEveryPluginSetting(): void {
+  readAll(config);
+  for (const tier of VALID_TIERS) {
+    config.build.tierConcurrency(tier);
+    config.queue.redisDb(tier);
+  }
+}

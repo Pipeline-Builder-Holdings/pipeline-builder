@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { envProblems, resetEnvProblems } from '@pipeline-builder/api-core';
-import { config } from '../src/config.js';
+import { config, readEveryConfigValue } from '../src/config.js';
 
 const KEYS = [
   'ORG_SCORECARD_CACHE_SECONDS',
@@ -18,7 +18,7 @@ const KEYS = [
   'PLUGIN_REMEDIATION_ROLLOUT_INTERVAL_MS', 'PLUGIN_REMEDIATION_ROLLOUT_STARTUP_DELAY_MS', 'PLUGIN_REMEDIATION_ROLLOUT_LOCK_TTL_MS',
   'PLUGIN_REMEDIATION_RUNNER_RETRY_MS', 'PLUGIN_REMEDIATION_RUNNER_RETRY_MAX_AGE_MS',
   'PLUGIN_REMEDIATION_REDEPLOY_RETRY_MS', 'PLUGIN_REMEDIATION_REDEPLOY_MAX_ATTEMPTS', 'PLUGIN_REMEDIATION_ENABLED',
-  'PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS',
+  'PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS', 'PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS',
 ];
 afterEach(() => { for (const k of KEYS) delete process.env[k]; });
 
@@ -48,6 +48,26 @@ describe('pipeline config knobs', () => {
     process.env.PLUGIN_REMEDIATION_ENABLED = 'maybe';
     expect(config.remediation.enabled).toBe(true);
     expect(envProblems().has('PLUGIN_REMEDIATION_ENABLED')).toBe(true);
+    resetEnvProblems();
+  });
+
+  it('PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS: default 10; a window below 1 s is recorded (it refuses the boot), not silently replaced', () => {
+    resetEnvProblems();
+    expect(config.execution.idempotencyWindowSeconds).toBe(10);
+    process.env.PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS = '30';
+    expect(config.execution.idempotencyWindowSeconds).toBe(30);
+    process.env.PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS = '0';
+    expect(config.execution.idempotencyWindowSeconds).toBeGreaterThanOrEqual(1);
+    expect(envProblems().has('PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS')).toBe(true);
+    resetEnvProblems();
+  });
+
+  it('readEveryConfigValue reads every knob, so a bad value of a knob only read per call still refuses the boot', () => {
+    resetEnvProblems();
+    process.env.PLUGIN_REMEDIATION_ENABLED = 'maybe';
+    process.env.PLUGIN_REMEDIATION_REDEPLOY_MAX_ATTEMPTS = 'six';
+    readEveryConfigValue();
+    expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['PLUGIN_REMEDIATION_ENABLED', 'PLUGIN_REMEDIATION_REDEPLOY_MAX_ATTEMPTS']));
     resetEnvProblems();
   });
 

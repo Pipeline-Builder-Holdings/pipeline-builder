@@ -149,6 +149,12 @@ export function setDailyCapStoreForTests(store?: DailyCapStore): void {
   dailyCaps = store ?? redisDailyCapStore;
 }
 
+/** The refusal label of a cap key `<operation>:<kind>:<hash>` — never the hash. */
+function capLabel(key: string): string {
+  const [operation, kind] = key.split(':');
+  return `${operation}_${kind}_cap`;
+}
+
 /**
  * Count one attempt against each key (in order) and refuse with 429
  * `SUBMISSION_LIMIT` once any passes `max` in its 24 h window. Atomic per key
@@ -170,8 +176,9 @@ export async function consumeDailyCaps(keys: string[], max: number, what: string
       // cap-exhaustion episode, a proof-of-work flood and a stuck availability
       // gate were all invisible — the same gap `ecosystem_publish_gate_refused_total`
       // was added to close on the authenticated side. Labelled by the bucket
-      // that ran out, never by the hashed submitter.
-      countSubmissionRefusal(what === 'submissions' ? 'daily_cap' : 'ip_cap');
+      // that ran out (`submit_email_cap`, `submit_ip_cap`, `inspect_ip_cap` —
+      // the operation and the kind of key, a closed set), never by the hashed submitter.
+      countSubmissionRefusal(capLabel(key));
       throw new EcosystemError(ErrorCode.SUBMISSION_LIMIT, `At most ${max} ${what} a day; try again tomorrow.`);
     }
   }
@@ -213,6 +220,7 @@ export async function consumeProofOfWork(raw: unknown): Promise<void> {
     first = await replayStore.claim(verdict.key, verdict.expiresAt - Date.now());
   } catch (err) {
     logger.warn('Proof-of-work replay store unavailable; refusing', { error: errorMessage(err) });
+    countSubmissionRefusal('replay_store_unavailable');
     throw new EcosystemError(ErrorCode.SERVICE_UNAVAILABLE, 'Submissions are temporarily unavailable; try again shortly.');
   }
   if (!first) {

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ee9410bf6999ae7873b9d35b75212920e4852964f22c9763c6e56545eb27a5c9
+// SOURCE-SHA256: e1dfc1a61a4f931b130945106ad531524f0fd35556dffd8c0329d35ff0bd4331
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -78,7 +78,7 @@ export const developerGuideTopic: HelpTopic = {
           "items": [
             "Pick your interface from Five ways to create a pipeline. The CLI is the one that works unattended.",
             "Start from a block, not a blank file. Plugin catalog — cut and paste has a working stage per language; Common patterns covers Docker, Terraform, approvals and notifications.",
-            "Pin every plugin reference with a filter (version, visibility, isActive, isDefault) so the resolved version is explicit.",
+            "Pin every plugin reference with a filter (version, visibility, isActive, isDefault) so the resolved version is explicit. The managed cdk-synth step is the exception: it is pinned only as a whole toolchain release (toolchain.release), and a version on its own filter is refused (400 TOOLCHAIN_PIN_VIA_RELEASE).",
             "Declare the metadata your steps need — see Metadata Keys, and Template Syntax if one spec must serve several environments.",
             "Create the secrets your plugins declare, at pipeline-builder/{orgId}/{secretName}.",
             "Deploy and check the result against Complete pipeline example."
@@ -167,7 +167,11 @@ export const developerGuideTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A draft generated from a description (the Prompt tab) that reads a GitHub repository through a connection gets the same Source connection picker, listed through its Deploy with runner, and a pasted ARN in another account or region blocks Create and deploy the same way. A templated repository ({{ vars.repo }}) has nothing to list for, so it keeps the plain ARN field."
+          "content": "A draft generated from a description (the From prompt tab) that reads a GitHub repository through a connection gets the same Source connection picker, listed through its Deploy with runner, and a pasted ARN in another account or region blocks Create and deploy the same way. A templated repository ({{ vars.repo }}) has nothing to list for, so it keeps the plain ARN field."
+        },
+        {
+          "type": "text",
+          "content": "What the generator writes is held to what the create accepts, on both AI tabs and on Refine. It never writes an IAM role (it could only invent an ARN; the pipeline gets the default role its synth creates, and a refine keeps a role you set yourself). It writes defaults.network only when you give a VPC ID, typed as { \"type\": \"subnetIds\", \"options\": { \"vpcId\", \"subnetIds\" } } when you also give subnet IDs, else { \"type\": \"vpcId\", \"options\": { \"vpcId\" } }. It never writes a step's inputArtifact. A step with no plugin name, a stage left with no steps, a publisher that isn't a publisher handle and a pipeline name CodePipeline can't carry are dropped, each with a warning in the review."
         },
         {
           "type": "text",

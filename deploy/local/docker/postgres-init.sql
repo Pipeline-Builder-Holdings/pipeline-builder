@@ -298,6 +298,10 @@ CREATE TABLE IF NOT EXISTS plugins (    -- Identity & Audit Fields
     -- Set on every version a by-name delete (DELETE /plugins/by-name/:name)
     -- soft-deleted; by-name restore and purge act on that batch only.
     delete_batch_id UUID,
+    -- The plugin_remediations row whose fix this version is (set by the
+    -- remediation publish). A retried job finds the version it already stored
+    -- here instead of publishing a second one; NULL for every other version.
+    remediation_id UUID,
     -- Automatic tidying (docs/plugin-publishing.md "Automatic tidying"):
     -- last_used_at = when POST /plugins/lookup last resolved the version, at
     -- most hourly; tidy_kept_at = the owner's Keep or a restore restarted the
@@ -1088,6 +1092,11 @@ CREATE INDEX IF NOT EXISTS idx_plugins_org_name
 -- By-name restore / purge find the batch a by-name delete stamped.
 CREATE INDEX IF NOT EXISTS plugin_delete_batch_idx
     ON plugins(org_id, delete_batch_id) WHERE delete_batch_id IS NOT NULL;
+
+-- At most one fix version per remediation: a retried publish resumes the one
+-- it stored rather than adding another.
+CREATE UNIQUE INDEX IF NOT EXISTS plugin_remediation_id_unique
+    ON plugins(remediation_id) WHERE remediation_id IS NOT NULL;
 
 -- Plugins unique constraint (required for ON CONFLICT upsert in plugin upload)
 CREATE UNIQUE INDEX IF NOT EXISTS plugin_name_version_org_unique
@@ -2820,6 +2829,9 @@ CREATE TABLE IF NOT EXISTS plugin_reviews (
     body_html TEXT,
     author_user_id TEXT,
     author_org_id VARCHAR(255),
+    -- The author's ROOT org (the org itself, or a team's parent): the per-org
+    -- daily cap counts on it, so creating teams cannot multiply the cap.
+    author_root_org_id VARCHAR(255),
     -- The author's display name, snapshotted at write time: the ONLY author
     -- field ever shown (never the org, G15). NULL once anonymized.
     author_display_name VARCHAR(100),
@@ -2841,9 +2853,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS plugin_review_listing_author_unique
     ON plugin_reviews(listing_id, author_user_id);
 CREATE INDEX IF NOT EXISTS plugin_review_listing_status_created_idx
     ON plugin_reviews(listing_id, status, created_at);
--- Per-org daily review cap.
-CREATE INDEX IF NOT EXISTS plugin_review_author_org_created_idx
-    ON plugin_reviews(author_org_id, created_at);
+-- Per-root-org daily review cap.
+CREATE INDEX IF NOT EXISTS plugin_review_author_root_org_created_idx
+    ON plugin_reviews(author_root_org_id, created_at);
 -- Moderation queue (held reviews, newest activity first).
 CREATE INDEX IF NOT EXISTS plugin_review_status_updated_idx
     ON plugin_reviews(status, updated_at);
@@ -3018,8 +3030,10 @@ CREATE TABLE IF NOT EXISTS plugin_retirements (
                              CHECK (image_digest IS NULL OR image_digest ~ '^sha256:[0-9a-f]{64}$'),
     listing_version_id UUID,
     rule VARCHAR(64) NOT NULL,
-    -- false: already deprecated before the pass took it (a reversal leaves it).
+    -- false: the row was already deprecated before the pass took it (a reversal leaves it).
     deprecated_by_retention BOOLEAN NOT NULL DEFAULT true,
+    -- true: the pass deprecated the Official listed copy itself (only then does a reversal lift it).
+    listing_deprecated_by_retention BOOLEAN NOT NULL DEFAULT false,
     deprecated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     yanked_at TIMESTAMPTZ,
     collected_at TIMESTAMPTZ,

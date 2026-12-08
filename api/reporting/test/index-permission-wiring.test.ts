@@ -79,6 +79,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   registerSseTicketChannel: () => undefined,
 }));
 
+// The boot read-all reads real env through the real packages; not this suite's concern.
+jest.unstable_mockModule('../src/read-every-setting.js', () => ({ readEveryReportingSetting: () => undefined }));
 jest.unstable_mockModule('../src/routes/event-ingest.js', () => ({ createEventIngestRoutes: () => ROUTERS.events }));
 jest.unstable_mockModule('../src/routes/ingest-health.js', () => ({ createIngestHealthRoutes: () => ROUTERS.ingestHealth }));
 jest.unstable_mockModule('../src/routes/incidents.js', () => ({ createIncidentRoutes: () => ROUTERS.incidents }));

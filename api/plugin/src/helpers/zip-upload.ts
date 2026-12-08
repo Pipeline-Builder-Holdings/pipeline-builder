@@ -19,7 +19,7 @@ import { config } from '../config.js';
 export const UPLOAD_DEST = config.upload.dir;
 
 /** Content types a browser or CLI sends for a ZIP. */
-export const ZIP_UPLOAD_MIME_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'] as const;
+const ZIP_UPLOAD_MIME_TYPES = ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'] as const;
 
 /** True when a multipart file part is a ZIP by content type or by its `.zip` name. */
 export function isZipUpload(file: { mimetype: string; originalname: string }): boolean {

@@ -330,6 +330,28 @@ describe('ai-plugin-generation-service', () => {
       expect(call.prompt).toBe('Create a Node.js build plugin');
     });
 
+    it('REGRESSION: the generation schema refuses every draft POST /plugins/deploy-generated would refuse', async () => {
+      const { PluginDeployGeneratedSchema } = await import('@pipeline-builder/api-core');
+      streamReturning(mockAIOutput);
+      await generatePluginConfig(baseRequest, CALL);
+      const generation = mockStreamText.mock.calls[0][0].output.schema;
+      // The validator the draft is deployed through accepts the good draft...
+      expect(PluginDeployGeneratedSchema.safeParse(mockAIOutput).success).toBe(true);
+      expect(generation.safeParse(mockAIOutput).success).toBe(true);
+      // ...and refuses each of these: so must the schema the model answers in.
+      for (const bad of [
+        { name: 'NodeJS Build' },
+        { name: 'a'.repeat(65) },
+        { version: 'v1' },
+        { version: 'latest' },
+        { commands: [] },
+      ]) {
+        const draft = { ...mockAIOutput, ...bad };
+        expect(PluginDeployGeneratedSchema.safeParse(draft).success).toBe(false);
+        expect(generation.safeParse(draft).success).toBe(false);
+      }
+    });
+
     it('throws a typed AIEmptyOutputError when AI returns null output', async () => {
       streamReturning(null);
 

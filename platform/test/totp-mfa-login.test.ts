@@ -80,7 +80,6 @@ jest.unstable_mockModule('../src/helpers/password-lockout.js', () => ({
   PasswordLockedOutError: class extends Error {},
   assertPasswordNotLocked: jest.fn(async () => undefined),
   recordPasswordFailure: jest.fn(async () => undefined),
-  clearPasswordFailures: jest.fn(async () => undefined),
   reservePasswordAttempt: jest.fn(async (userId: string) => ({ userId, reservationId: 'r1' })),
   completePasswordAttempt: jest.fn(async () => undefined),
   releasePasswordAttempt: jest.fn(async () => undefined),

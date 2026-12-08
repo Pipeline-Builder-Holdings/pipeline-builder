@@ -18,7 +18,7 @@ flowchart LR
 
     SAST --> snyk-nodejs["snyk-nodejs (+ 6 lang variants)"]
     SAST --> sonarcloud-nodejs["sonarcloud-nodejs (+ 6 lang variants)"]
-    SAST --> trivy["trivy (filesystem + config, language-agnostic)"]
+    SAST --> trivy["trivy (filesystem + config + image, language-agnostic)"]
     SAST --> veracode & checkmarx & fortify
     SAST --> semgrep
 
@@ -58,7 +58,7 @@ flowchart LR
 | sonarcloud-dotnet | SAST | SMALL | `SONAR_TOKEN` | `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY` |
 | sonarcloud-ruby | SAST | SMALL | `SONAR_TOKEN` | `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY` |
 | sonarcloud-rust | SAST | SMALL | `SONAR_TOKEN` | `SONAR_ORGANIZATION`, `SONAR_PROJECT_KEY` |
-| trivy | SAST/SCA/IaC | SMALL | None | `TRIVY_SCAN_TARGETS`, `TRIVY_SEVERITY`, `TRIVY_FORMAT`, `TRIVY_FAIL_ON` |
+| trivy | SCA/IaC/Container | SMALL | None | `TRIVY_SCAN_TARGETS`, `TRIVY_SEVERITY`, `TRIVY_FORMAT`, `TRIVY_FAIL_ON`, `TRIVY_IMAGE`, `TRIVY_IMAGE_INPUT` |
 | dependency-check | SCA | MEDIUM | `NVD_API_KEY` (optional) | `DC_VERSION`, `DC_FAIL_ON_CVSS`, `DC_FORMAT`, `DC_SUPPRESSION_FILE` |
 | semgrep | SAST | MEDIUM | `SEMGREP_APP_TOKEN` (optional) | `SEMGREP_RULES`, `SEMGREP_SEVERITY` |
 
@@ -69,7 +69,7 @@ flowchart LR
 | veracode | SAST/DAST | MEDIUM | `VERACODE_API_ID`, `VERACODE_API_KEY` | `VERACODE_SCAN_TYPE`, `VERACODE_APP_NAME` |
 | checkmarx | SAST/SCA/IaC | MEDIUM | `CX_CLIENT_SECRET` | `CX_SCAN_TYPE`, `CX_PROJECT_NAME`, `CX_TENANT` |
 | fortify | SAST | MEDIUM | `FOD_CLIENT_ID` + `FOD_CLIENT_SECRET` or `FORTIFY_SSC_TOKEN` | `FORTIFY_SCAN_TYPE`, `FORTIFY_APP_NAME` |
-| prisma-cloud | Container/IaC | MEDIUM | `PRISMA_ACCESS_KEY`, `PRISMA_SECRET_KEY` | `PRISMA_SCAN_TYPE`, `PRISMA_CONSOLE_URL` |
+| prisma-cloud | Container/IaC | MEDIUM | `PRISMA_ACCESS_KEY`, `PRISMA_SECRET_KEY` (optional; needed with `PRISMA_CONSOLE_URL` for twistcli image scans — the default `iac` scan runs Checkov without them) | `PRISMA_SCAN_TYPE` (`iac`, `image`, `all`), `PRISMA_CONSOLE_URL`, `DOCKER_IMAGE` |
 | mend | SCA/License | SMALL | `MEND_API_KEY`, `MEND_ORG_TOKEN` | `MEND_SCAN_TYPE`, `MEND_PRODUCT_NAME` |
 
 ## Secret Detection
@@ -108,6 +108,6 @@ Several plugins bundle more than one engine for broader coverage out of the box:
 - `git-secrets` runs both **Gitleaks** and **TruffleHog**, so leaked credentials are caught by two independent detectors.
 - `docker-lint` pairs **Hadolint** (Dockerfile best practices) with **Dockle** (CIS benchmark compliance).
 - `checkmarx` adds **KICS** for infrastructure-as-code scanning alongside its SAST/SCA engines; `prisma-cloud` bundles **Checkov** for IaC compliance.
-- `trivy` scans both dependencies (`trivy fs`) and IaC misconfigurations (`trivy config`) in a single run.
+- `trivy` scans dependencies (`trivy fs`) and IaC misconfigurations (`trivy config`) in a single run by default (`TRIVY_SCAN_TARGETS=fs,config`); add `image` to also scan a container image (`trivy image`) — a `docker save` tarball from an earlier step's artifact (`TRIVY_IMAGE_INPUT`), a pullable reference (`TRIVY_IMAGE`), or else the image a `docker-build` step recorded in `docker-output/image-name.txt`. Findings are report-only unless `TRIVY_FAIL_ON` names severities (for example `CRITICAL`); `TRIVY_IGNORE_UNFIXED=true` skips findings with no fix, and `PB_UPLOAD_SECURITY_REPORTS=true` uploads JSON or SARIF reports to the platform.
 
-Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome.
+Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome. Security plugins default to `failureBehavior: warn`, so findings are reported without blocking the pipeline; the `sonarcloud-*` variants are the exception and use `failureBehavior: fail`.

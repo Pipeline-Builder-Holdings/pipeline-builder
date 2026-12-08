@@ -7,7 +7,7 @@
  *     system org) and the creator's Role assignment / isSuperAdmin flag.
  *   - recomputeUserOrgRole: derive the cached UserOrganization.role from Role
  *     assignment (preserving `owner`; superadmin grants AND revokes isSuperAdmin
- *     within an org that defines a Superadmins Role); bump tokenVersion on a
+ *     within an org that defines a Superadmins Role); bump claimsVersion on a
  *     genuine privilege change so it takes effect immediately.
  *   - add/removeUserFromRole: management entrypoints, error paths, and the
  *     lockout guards (self-removal, last privileged member).
@@ -70,6 +70,7 @@ jest.unstable_mockModule('../src/utils/mongo-tx.js', () => ({
 jest.unstable_mockModule('../src/models/index.js', () => ({
   // Linking stubs: user-profile/auth SUTs import these from the models barrel.
   PersonalAccessToken: {},
+  IdpGroupMapping: {},
   UserPreferences: {},
   Role: {
     create: (...a: unknown[]) => mockGroupCreate(...a),
@@ -366,7 +367,7 @@ describe('Ecosystem Manager assignment (system-org-only permissions)', () => {
 });
 
 describe('recomputeUserOrgRole', () => {
-  it('sets role=admin when the user holds an admin-granting Role, and bumps tokenVersion', async () => {
+  it('sets role=admin when the user holds an admin-granting Role, and bumps claimsVersion', async () => {
     findReturns(mockGmFind, [{ roleId: 'gA' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'admin' }]);
     const uo = { role: 'member', save: jest.fn<AnyFn>().mockResolvedValue(undefined) };
@@ -380,7 +381,7 @@ describe('recomputeUserOrgRole', () => {
     expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
   });
 
-  it('preserves owner regardless of Roles and does NOT bump tokenVersion', async () => {
+  it('preserves owner regardless of Roles and does NOT bump claimsVersion', async () => {
     findReturns(mockGmFind, [{ roleId: 'gD' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'member' }]);
     const uo = { role: 'owner', save: jest.fn<AnyFn>() };
@@ -393,7 +394,7 @@ describe('recomputeUserOrgRole', () => {
     expect(mockUserUpdateOne).not.toHaveBeenCalled();
   });
 
-  it('does NOT bump tokenVersion when nothing changes (member stays member)', async () => {
+  it('does NOT bump claimsVersion when nothing changes (member stays member)', async () => {
     findReturns(mockGmFind, [{ roleId: 'gD' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'member' }]);
     const uo = { role: 'member', save: jest.fn<AnyFn>() };
@@ -405,7 +406,7 @@ describe('recomputeUserOrgRole', () => {
     expect(mockUserUpdateOne).not.toHaveBeenCalled();
   });
 
-  it('a superadmin Role flags isSuperAdmin (genuine flip), yields admin role, and bumps tokenVersion', async () => {
+  it('a superadmin Role flags isSuperAdmin (genuine flip), yields admin role, and bumps claimsVersion', async () => {
     findReturns(mockGmFind, [{ roleId: 'gS' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'superadmin' }]);
     orgHasSuperadminRole(true);
@@ -420,7 +421,7 @@ describe('recomputeUserOrgRole', () => {
     expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
   });
 
-  it('DEMOTES isSuperAdmin when no longer in a superadmin Role (system org) and bumps tokenVersion', async () => {
+  it('DEMOTES isSuperAdmin when no longer in a superadmin Role (system org) and bumps claimsVersion', async () => {
     findReturns(mockGmFind, [{ roleId: 'gD' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'member' }]);
     orgHasSuperadminRole(true);
@@ -435,7 +436,24 @@ describe('recomputeUserOrgRole', () => {
     expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
   });
 
-  it('does not write isSuperAdmin when the flag is already correct (no spurious tokenVersion bump)', async () => {
+  it('a DEACTIVATED system-org membership confers no platform flag, though the Super Admin assignment is kept', async () => {
+    // Deactivation keeps assignments for reactivation, so the flag cannot be
+    // derived from the assignment alone — a deactivated superadmin would keep
+    // platform admin through every other org they sign in to.
+    findReturns(mockGmFind, [{ roleId: 'gS' }]);
+    findReturns(mockGroupFind, [{ grantsRole: 'superadmin' }]);
+    orgHasSuperadminRole(true);
+    currentIsSuperAdmin(true);
+    const uo = { role: 'admin', isActive: false, save: jest.fn<AnyFn>() };
+    mockUoFindOne.mockReturnValue({ session: () => uo });
+
+    await recomputeUserOrgRole('u1', '000000000000000000000001');
+
+    expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $set: { isSuperAdmin: false } }, expect.anything());
+    expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
+  });
+
+  it('does not write isSuperAdmin when the flag is already correct (no spurious claimsVersion bump)', async () => {
     findReturns(mockGmFind, [{ roleId: 'gD' }]);
     findReturns(mockGroupFind, [{ grantsRole: 'member' }]);
     orgHasSuperadminRole(true);
@@ -458,7 +476,7 @@ describe('recomputeUserOrgRole', () => {
     await recomputeUserOrgRole('u1', 'org-1');
 
     expect(mockUserFindById).not.toHaveBeenCalled(); // no read of the flag at all
-    // tokenVersion bump (role changed) is fine, but no isSuperAdmin write.
+    // claimsVersion bump (role changed) is fine, but no isSuperAdmin write.
     const setCalls = mockUserUpdateOne.mock.calls.filter((c) => (c[1] as { $set?: { isSuperAdmin?: unknown } })?.$set?.isSuperAdmin !== undefined);
     expect(setCalls).toHaveLength(0);
   });
@@ -485,7 +503,7 @@ describe('ensureBaselineRole', () => {
       { $setOnInsert: { userId: 'u1', roleId: 'g-Member', organizationId: 'org-1' } },
       { upsert: true, session: undefined },
     );
-    // Idempotent + member floor: no privilege flip, so no tokenVersion bump.
+    // Idempotent + member floor: no privilege flip, so no claimsVersion bump.
     expect(mockUserUpdateOne).not.toHaveBeenCalled();
   });
 
@@ -849,7 +867,7 @@ describe('removeUserFromRole', () => {
   });
 });
 
-describe('updateRole (atomic permission edit + member tokenVersion bump)', () => {
+describe('updateRole (atomic permission edit + member claimsVersion bump)', () => {
   /** A custom (non-system) Role doc. `.save()` is a spy that must stay unused:
    *  the edit is a query-level `Role.updateOne` so a retried body re-applies it. */
   const roleDoc = () => ({
@@ -862,7 +880,7 @@ describe('updateRole (atomic permission edit + member tokenVersion bump)', () =>
 
   beforeEach(() => { mockGroupUpdateOne.mockReset().mockResolvedValue({ matchedCount: 1 }); });
 
-  it('wraps the Role update + the members tokenVersion bump in ONE transaction (session threaded)', async () => {
+  it('wraps the Role update + the members claimsVersion bump in ONE transaction (session threaded)', async () => {
     const doc = roleDoc();
     mockGroupFindOne.mockResolvedValue(doc);
     // RoleAssignment.find({ roleId }).session().select('userId').lean() → members.
@@ -887,7 +905,7 @@ describe('updateRole (atomic permission edit + member tokenVersion bump)', () =>
     );
   });
 
-  it('does NOT bump tokenVersion when permissions are unchanged (name-only edit)', async () => {
+  it('does NOT bump claimsVersion when permissions are unchanged (name-only edit)', async () => {
     const doc = roleDoc();
     mockGroupFindOne.mockResolvedValue(doc);
 
@@ -952,7 +970,7 @@ describe('updateRole (atomic permission edit + member tokenVersion bump)', () =>
       await expect(updateRole('org-1', 'gBilling', { permissions: ['roles:manage'] }, delegate(['roles:manage'])))
         .rejects.toThrow(RL_ASSIGN_EXCEEDS_CEILING);
 
-      // Refused BEFORE any write — and crucially before the member tokenVersion
+      // Refused BEFORE any write — and crucially before the member claimsVersion
       // bump, so no one's grants are disturbed by the refused edit.
       expect(mockGroupUpdateOne).not.toHaveBeenCalled();
       expect(mockUserUpdateMany).not.toHaveBeenCalled();
@@ -1008,7 +1026,7 @@ describe('grantPlatformAdmin / revokePlatformAdmin (single-source: Super Admin R
     }),
   });
 
-  it('grant: assigns the system Super Admin Role, recompute flips the flag + bumps tokenVersion, drops refresh', async () => {
+  it('grant: assigns the system Super Admin Role, recompute flips the flag + bumps claimsVersion, drops refresh', async () => {
     superAdminRoleFound('sa-role');
     mockGmUpdateOne.mockResolvedValue({});
     userIsSuperAdmin(false); // before + recompute current: not yet superadmin
@@ -1025,7 +1043,7 @@ describe('grantPlatformAdmin / revokePlatformAdmin (single-source: Super Admin R
       { $setOnInsert: { userId: 'u1', roleId: 'sa-role', organizationId: SYS } },
       expect.objectContaining({ upsert: true }),
     );
-    // recompute flips isSuperAdmin false→true and bumps tokenVersion
+    // recompute flips isSuperAdmin false→true and bumps claimsVersion
     expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $set: { isSuperAdmin: true } }, expect.anything());
     expect(mockUserUpdateOne).toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
     // a real change clears the refresh-session slots
@@ -1050,7 +1068,7 @@ describe('grantPlatformAdmin / revokePlatformAdmin (single-source: Super Admin R
     const result = await grantPlatformAdmin('u1');
 
     expect(result).toEqual({ changed: false, roleGranted: expect.any(Boolean) });
-    // no flip (current already true) → no tokenVersion bump, no refresh drop
+    // no flip (current already true) → no claimsVersion bump, no refresh drop
     expect(store.deleteAllSlots).not.toHaveBeenCalled();
     expect(mockUserUpdateOne).not.toHaveBeenCalledWith({ _id: 'u1' }, { $inc: { claimsVersion: 1 } }, expect.anything());
   });

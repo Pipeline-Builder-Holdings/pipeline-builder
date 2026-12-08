@@ -290,7 +290,7 @@ If your organization has its own plugin with the same name as an Official listin
 
 To use the Official listing instead, add `publisher: pipeline-builder` to the step, or rename or delete your plugin.
 
-Your consumption policy's **`shadowing`** field decides what happens when a NEW plugin version would shadow something — a listing from any publisher, or (for a team) its parent organization's plugin. It is checked by both ways of creating a version, the ZIP upload (`POST /api/plugins`) and the AI-generated deploy (`POST /api/plugins/deploy-generated`), before compliance or any build:
+Your consumption policy's **`shadowing`** field decides what happens when a NEW plugin version would shadow something — a listing from any publisher, or (for a team) its parent organization's plugin. It is checked by both ways of creating a version, the ZIP upload (`POST /api/plugins/upload`) and the AI-generated deploy (`POST /api/plugins/deploy-generated`), before compliance or any build:
 
 - `allow` — the version is created; the shadow is recorded on its `plugin.upload` / `plugin.deploy` audit entry.
 - `warn` (the default) — the same, plus an operator-visible log line.
@@ -486,7 +486,7 @@ All routes are under `/api` and need a signed-in caller.
 
 The catalog entries and install state also carry `rating` (`{ score, count }` or `null`) and `installCount`. Anonymous readers use `GET /api/public/plugins/:publisher/:name/reviews?sort=helpful|recent|highest|lowest&rating=&cursor=&limit=` (published reviews only, display names only).
 
-`POST /plugins/lookup` and `GET /plugins/find` accept `publisher` in the filter. The answer's `plugin` carries `publisher`, `publisherTier`, `listingId`, `imageRepository`, `source` (`org` or `listing`) and `install` (`explicit`, `implicit` or `null`). `warnings` may include `PLUGIN_SHADOWS_LISTING`, `PLUGIN_SECRETS_WITHHELD`, `LISTING_UNMAINTAINED`, `PLUGIN_DEPRECATED` and `PLUGIN_YANKED`.
+`POST /plugins/lookup` and `GET /plugins/find` accept `publisher` in the filter. The answer's `plugin` carries `publisher`, `publisherTier`, `listingId`, `imageRepository`, `source` (`org` or `listing`) and `install` (`explicit`, `implicit` or `null`). `warnings` may include `PLUGIN_SHADOWS_LISTING`, `PLUGIN_SECRETS_WITHHELD`, `LISTING_UNMAINTAINED`, `PLUGIN_DEPRECATED`, `PLUGIN_YANKED`, `PLUGIN_ADVISORY` (graded `error`), `PLUGIN_TIDY_DEACTIVATED`, a managed toolchain release's `TOOLCHAIN_*` standing, and the vulnerability warnings above. Each warning carries a `severity`, and the answer's own `severity` is the loudest of them.
 
 `GET /plugins/plugin-usage` counts unqualified references by `name` and qualified ones by `publisher/name`.
 

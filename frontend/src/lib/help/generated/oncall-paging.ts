@@ -1,6 +1,6 @@
 // GENERATED FROM docs/oncall-paging.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8c1216b962e79f1500295f46a72e08addb27bc4b925ba623d8ab93c57dcffe39
+// SOURCE-SHA256: b675eb7cf246711efa6c49819a81bcab9f04ae1ba3a4baac2c8c03dc4267da83
 // SPDX-License-Identifier: Apache-2.0
 import { BellRing } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -162,7 +162,7 @@ export const oncallPagingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "PagerDuty posts incident state changes back to POST /observability/oncall-ack, signed with X-PagerDuty-Signature: v1=<hex> — an HMAC-SHA256 over the raw body, which is why that path mounts express.raw: verifying a re-serialized object fails every time, and the obvious way out of that is to stop verifying. The header can carry several comma-separated v1= values, which is how a secret rotates without downtime, so any match is accepted. With no secret configured the route refuses everything — fail closed, because an unverified webhook that writes an audit row and a latency metric lets anyone who learns the URL assert that a page was handled."
+          "content": "PagerDuty posts incident state changes back to POST /observability/oncall-ack (/api/observability/oncall-ack through the gateway), signed with X-PagerDuty-Signature: v1=<hex> — an HMAC-SHA256 over the raw body, which is why that path mounts express.raw: verifying a re-serialized object fails every time, and the obvious way out of that is to stop verifying. The header can carry several comma-separated v1= values, which is how a secret rotates without downtime, so any match is accepted. With no secret configured the route refuses everything — fail closed, because an unverified webhook that writes an audit row and a latency metric lets anyone who learns the URL assert that a page was handled."
         },
         {
           "type": "text",
@@ -232,7 +232,7 @@ export const oncallPagingTopic: HelpTopic = {
             [
               "ONCALL_EVENTS_TIMEOUT_MS",
               "5000",
-              "A hung pager must not hold an Alertmanager connection open."
+              "A hung pager must not hold an Alertmanager connection open. Also bounds the rota read."
             ],
             [
               "SLACK_ALERTS_ENABLED",
@@ -260,6 +260,16 @@ export const oncallPagingTopic: HelpTopic = {
               "Cap on cases paged per tick; a tick past it is an incident, which the fleet alert covers."
             ],
             [
+              "ONCALL_SWEEP_STARTUP_DELAY_MS",
+              "60000",
+              "Settle before the first tick, so a half-booted replica does not page (min 0)."
+            ],
+            [
+              "ONCALL_SWEEP_LOCK_TTL_MS",
+              "120000",
+              "Sweep leader-lock TTL — a crash-recovery window only (min 1000)."
+            ],
+            [
               "ONCALL_PROVIDER",
               "pagerduty",
               "pagerduty \\",
@@ -274,6 +284,11 @@ export const oncallPagingTopic: HelpTopic = {
               "PAGERDUTY_API_TOKEN",
               "—",
               "REST token for the rota check. Account-wide, so deliberately separate from the routing key. Empty ⇒ no coverage gauge."
+            ],
+            [
+              "PAGERDUTY_API_URL",
+              "https://api.pagerduty.com",
+              "REST base URL the rota check reads GET /oncalls from."
             ],
             [
               "ONCALL_SCHEDULE_GAP_LOOKAHEAD_HOURS",
@@ -312,7 +327,18 @@ export const oncallPagingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "ONCALL_ENABLED=true with an empty routing key is refused at deploy time, not warned: somebody asked for paging and would not be getting it. Setting both SLACK_ALERTS_ENABLED=false and ONCALL_ENABLED=false is permitted and fires AlertDeliveryDisabled — reachable today by setting two booleans, with nothing else objecting."
+          "content": "ONCALL_ENABLED=true with an empty routing key is refused at deploy time, not warned: somebody asked for paging and would not be getting it. Setting both SLACK_ALERTS_ENABLED=false and ONCALL_ENABLED=false is permitted, with nothing else objecting. AlertDeliveryDisabled is keyed on whether anything can deliver, the same predicate ops-center logs at boot (canDeliverAnywhere): Slack configured, or the pager both enabled and keyed. It fires when neither holds:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Slack counts on alert_delivery_configured{channel=\"slack\"} alone — a real webhook URL (SLACK_ALERTS_CONFIGURED=true) delivers whatever SLACK_ALERTS_ENABLED says, because the flag cannot remove the receivers (below).",
+            "The pager counts only when alert_delivery_enabled{channel=\"pager\"} and alert_delivery_configured{channel=\"pager\"} are both 1. A PAGERDUTY_ROUTING_KEY with ONCALL_ENABLED=false delivers nothing — the webhook skips every page before it reads the key — so a key alone does not keep the alert quiet."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "So the alert fires for no Slack URL with no routing key, and for no Slack URL with a routing key but ONCALL_ENABLED=false. Enabled-without-a-key is the separate OnCallEnabledButUnconfigured."
         },
         {
           "type": "text",
@@ -350,7 +376,7 @@ export const oncallPagingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The rest of the alert set: OnCallEnabledButUnconfigured (paging on, no routing key), OnCallDispatchFailing (any rejected|error|redirected|unconfigured send in the last hour), OnCallScheduleGap (oncall_schedule_uncovered_seconds > 0), OnCallRotaUnreadable (the rota read returned only unknown for an hour), and OnCallPageUnacknowledged (a warning: pages accepted in the last 6h and no acknowledged webhook). The inbound leg is counted on oncall_ack_webhook_total{outcome} (acknowledged, escalated, resolved, unacknowledged, bad_signature, no_secret, malformed, unrecognized, ignored) and escalations also on oncall_escalations_total; non-pageable alerts the webhook receives (including every info/none alert, routed there so they are not silently dropped) on oncall_alerts_ignored_total{severity}."
+          "content": "The rest of the alert set: OnCallEnabledButUnconfigured (paging on, no routing key), OnCallDispatchFailing (any rejected|error|redirected|unconfigured send in the last hour), OnCallScheduleGap (oncall_schedule_uncovered_seconds > 0), OnCallRotaUnreadable (the rota read returned only unknown for an hour, counted on oncall_rota_reads_total{outcome} — covered, uncovered, unknown), and OnCallPageUnacknowledged (a warning: pages accepted in the last 6h and no acknowledged webhook). The inbound leg is counted on oncall_ack_webhook_total{outcome} (acknowledged, escalated, resolved, unacknowledged, bad_signature, no_secret, malformed, unrecognized, ignored) and escalations also on oncall_escalations_total; non-pageable alerts the webhook receives (including every info/none alert, routed there so they are not silently dropped) on oncall_alerts_ignored_total{severity}; alerts Alertmanager dropped from a batch over max_alerts: 64 on oncall_alerts_truncated_total."
         },
         {
           "type": "text",

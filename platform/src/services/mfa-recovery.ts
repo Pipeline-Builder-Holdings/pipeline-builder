@@ -47,6 +47,7 @@ import {
 } from './mfa-recovery-errors.js';
 import { deleteAllSlots } from './session/session-store.js';
 import { envLite } from '../config/env-lite.js';
+import { accessTokenVersion } from '../helpers/access-version.js';
 import { hasMembershipOutsideAccount } from '../helpers/account-membership.js';
 import { MFA_RESET_GRACE_MAX_HOURS } from '../helpers/mfa-policy.js';
 import { publishUserRevocation } from '../helpers/session-revocation.js';
@@ -128,7 +129,8 @@ export async function resetFactors(userId: string, graceHours?: number): Promise
   });
   // Side effects that can't roll back (the Redis revocation publish, and the
   // key revocation, which publishes too) run only once the reset has committed.
-  await publishUserRevocation(userId);
+  // The version THIS bump produced (a re-read could see a stale replica).
+  await publishUserRevocation(userId, updated ? accessTokenVersion(updated) : undefined);
   // A factor reset is a "someone else may hold this account" event: a key the
   // attacker minted must not survive it.
   // (Lazily imported: the key service drags in the token-signing graph.)

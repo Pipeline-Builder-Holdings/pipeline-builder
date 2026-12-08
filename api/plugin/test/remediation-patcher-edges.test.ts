@@ -86,6 +86,138 @@ describe('npm source patch edges', () => {
   });
 });
 
+const patch = (type: GrypePackageType, files: Record<string, string>, over: Partial<FixTarget>) =>
+  SOURCE_PATCHERS[type]!(new Map(Object.entries(files)), target({ packageType: type, ...over }), { dockerfile: 'Dockerfile' });
+
+describe('python source patch edges', () => {
+  const py = { purl: 'pkg:pypi/requests@2.31.0', packageName: 'requests', installedVersion: '2.31.0', fixVersion: '2.32.0' };
+
+  it('keeps a CRLF requirements file CRLF (the pinned line included)', () => {
+    const out = patch('python', { 'requirements.txt': 'flask==3.0.0\r\nrequests>=2.0  # http\r\n' }, py)!;
+    expect(out.files.get('requirements.txt')).toBe('flask==3.0.0\r\nrequests==2.32.0  # http\r\n');
+  });
+
+  it('a requirement already at the fix in a CRLF file is no change at all', () => {
+    expect(patch('python', { 'requirements.txt': 'requests==2.32.0\r\n' }, py)).toBeNull();
+  });
+
+  it('leaves a hash-checked requirements file alone (its hashes would no longer match)', () => {
+    const hashed = 'requests==2.31.0 \\\n    --hash=sha256:aaaa\nidna==3.7 \\\n    --hash=sha256:bbbb\n';
+    expect(patch('python', { 'requirements.txt': hashed }, py)).toBeNull();
+  });
+
+  it('keeps a requirement\'s line continuation', () => {
+    const out = patch('python', { 'requirements.txt': 'requests>=2.0 \\\n    ; python_version >= "3.8"\n' }, py)!;
+    expect(out.files.get('requirements.txt')).toBe('requests==2.32.0 \\\n    ; python_version >= "3.8"\n');
+  });
+
+  it('pins only pip install arguments: never a token of another command chained after it', () => {
+    const df = 'FROM python:3.12\nRUN pip install --no-cache-dir flask \\\n && apt-get install -y requests \\\n && pip3 install requests\n';
+    const out = patch('python', { Dockerfile: df }, py)!;
+    expect(out.files.get('Dockerfile')).toBe('FROM python:3.12\nRUN pip install --no-cache-dir flask \\\n && apt-get install -y requests \\\n && pip3 install requests==2.32.0\n');
+  });
+
+  it('never pins a token that comes before the pip install on its line', () => {
+    const df = 'RUN echo requests && python3 -m pip install "requests>=2"\n';
+    expect(patch('python', { Dockerfile: df }, py)!.files.get('Dockerfile')).toBe('RUN echo requests && python3 -m pip install "requests==2.32.0"\n');
+  });
+
+  it('bumps every stage\'s declaration of the ARG a pip token reads', () => {
+    const df = 'FROM python AS a\nARG REQ_VERSION=2.31.0\nRUN pip install "requests==${REQ_VERSION}"\nFROM python\nARG REQ_VERSION=2.31.0\nRUN pip install "requests==${REQ_VERSION}"\n';
+    const out = patch('python', { Dockerfile: df }, py)!.files.get('Dockerfile')!;
+    expect(out.match(/ARG REQ_VERSION=2\.32\.0/g)).toHaveLength(2);
+    expect(out).not.toContain('2.31.0');
+  });
+});
+
+describe('binary (pinned tool ARG) edges', () => {
+  const tool = { purl: 'pkg:generic/terraform@1.5.7', packageName: 'terraform', installedVersion: '1.5.7', fixVersion: '1.5.8' };
+
+  it('bumps every stage\'s pin of the installed version', () => {
+    const df = 'FROM alpine AS fetch\nARG TERRAFORM_VERSION=1.5.7\nRUN echo\nFROM alpine\nARG TERRAFORM_VERSION=1.5.7\n';
+    const out = patch('binary', { Dockerfile: df }, tool)!.files.get('Dockerfile')!;
+    expect(out).toBe('FROM alpine AS fetch\nARG TERRAFORM_VERSION=1.5.8\nRUN echo\nFROM alpine\nARG TERRAFORM_VERSION=1.5.8\n');
+  });
+
+  it('never moves a pin of another version (the upgrade-level check covered installed → fix only)', () => {
+    const df = 'FROM alpine AS old\nARG TERRAFORM_VERSION=0.12.31\nFROM alpine\nARG TERRAFORM_VERSION=1.5.7\n';
+    expect(patch('binary', { Dockerfile: df }, tool)!.files.get('Dockerfile')).toBe('FROM alpine AS old\nARG TERRAFORM_VERSION=0.12.31\nFROM alpine\nARG TERRAFORM_VERSION=1.5.8\n');
+    expect(patch('binary', { Dockerfile: 'FROM alpine\nARG TERRAFORM_VERSION=0.12.31\n' }, tool)).toBeNull();
+  });
+
+  it('matches Go\'s stdlib pin through grype\'s go-prefixed version', () => {
+    const out = patch('binary', { Dockerfile: 'ARG GO_VERSION=1.22.1\nFROM golang:${GO_VERSION}\n' }, { purl: 'pkg:golang/stdlib@go1.22.1', packageName: 'stdlib', installedVersion: 'go1.22.1', fixVersion: 'go1.22.2' })!;
+    expect(out.files.get('Dockerfile')).toBe('ARG GO_VERSION=1.22.2\nFROM golang:${GO_VERSION}\n');
+  });
+});
+
+describe('Java source patch edges', () => {
+  const jackson = { purl: 'pkg:maven/com.example/lib@1.0.0', packageName: 'lib', installedVersion: '1.0.0', fixVersion: '1.0.1' };
+
+  it('Maven: dependencyManagement goes into the project, never into a build plugin\'s <dependencies>', () => {
+    const pom = [
+      '<project>',
+      '  <modelVersion>4.0.0</modelVersion>',
+      '  <build>',
+      '    <plugins>',
+      '      <plugin>',
+      '        <artifactId>maven-shade-plugin</artifactId>',
+      '        <dependencies>',
+      '          <dependency><groupId>x</groupId><artifactId>y</artifactId><version>1</version></dependency>',
+      '        </dependencies>',
+      '      </plugin>',
+      '    </plugins>',
+      '  </build>',
+      '  <dependencies>',
+      '    <dependency>',
+      '      <groupId>org.other</groupId>',
+      '      <artifactId>app</artifactId>',
+      '    </dependency>',
+      '  </dependencies>',
+      '</project>',
+      '',
+    ].join('\n');
+    const out = patch('java-archive', { 'pom.xml': pom }, jackson)!.files.get('pom.xml')!;
+    const dm = out.indexOf('<dependencyManagement>');
+    expect(dm).toBeGreaterThan(out.indexOf('</build>'));
+    expect(dm).toBeLessThan(out.lastIndexOf('<dependencies>'));
+    expect(out).toContain('  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>com.example</groupId>\n        <artifactId>lib</artifactId>\n        <version>1.0.1</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n  <dependencies>');
+  });
+
+  it('Maven: a pom with no top-level <dependencies> gets the block before </project>', () => {
+    const pom = '<project>\n  <build>\n    <plugins>\n      <plugin>\n        <dependencies>\n        </dependencies>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n';
+    const out = patch('java-archive', { 'pom.xml': pom }, jackson)!.files.get('pom.xml')!;
+    expect(out.indexOf('<dependencyManagement>')).toBeGreaterThan(out.indexOf('</build>'));
+    expect(out.endsWith('</dependencyManagement>\n</project>\n')).toBe(true);
+  });
+
+  it('Gradle: the constraints block goes into the project\'s dependencies, never buildscript\'s', () => {
+    const gradle = "buildscript {\n    dependencies {\n        classpath 'com.example:plugin:1.0'\n    }\n}\n\ndependencies {\n    implementation 'org.other:app:1.0'\n}\n";
+    const out = patch('java-archive', { 'build.gradle': gradle }, jackson)!.files.get('build.gradle')!;
+    expect(out.indexOf('constraints {')).toBeGreaterThan(out.indexOf('\ndependencies {'));
+    expect(out).toContain("buildscript {\n    dependencies {\n        classpath 'com.example:plugin:1.0'\n    }\n}\n");
+  });
+
+  it('Gradle: no top-level dependencies block → no constraint (a buildscript one is not the project\'s)', () => {
+    expect(patch('java-archive', { 'build.gradle': "buildscript {\n    dependencies {\n        classpath 'a:b:1'\n    }\n}\n" }, jackson)).toBeNull();
+  });
+});
+
+describe('.NET source patch edges', () => {
+  const snappy = { purl: 'pkg:nuget/Snappier@1.3.0', packageName: 'Snappier', installedVersion: '1.3.0', fixVersion: '1.3.1' };
+
+  it('central package management: a transitive pin is a PackageVersion in Directory.Packages.props and a version-less PackageReference', () => {
+    const files = {
+      'Directory.Packages.props': '<Project>\n  <PropertyGroup>\n    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\n  </PropertyGroup>\n  <ItemGroup>\n    <PackageVersion Include="Other" Version="1.0.0" />\n  </ItemGroup>\n</Project>\n',
+      'src/App.csproj': '<Project>\n  <ItemGroup>\n    <PackageReference Include="Other" />\n  </ItemGroup>\n</Project>\n',
+    };
+    const out = patch('dotnet', files, snappy)!;
+    expect(out.files.get('Directory.Packages.props')).toContain('    <PackageVersion Include="Snappier" Version="1.3.1" />\n    <PackageVersion Include="Other" Version="1.0.0" />');
+    expect(out.files.get('src/App.csproj')).toContain('    <PackageReference Include="Snappier" />\n    <PackageReference Include="Other" />');
+    expect(out.files.get('src/App.csproj')).not.toContain('Version=');
+  });
+});
+
 describe('overlay command per package type', () => {
   it('upgrades OS packages with the distribution\'s own manager', () => {
     expect(overlayCommand(target({ packageType: 'deb', packageName: 'curl', fixVersion: '7.88.1-10' }), [])).toBe(

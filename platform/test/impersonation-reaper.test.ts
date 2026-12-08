@@ -5,7 +5,7 @@ import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { leaderLockMock } from './helpers/leader-lock-mock.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
-const mockUpdateMany = jest.fn<(...a: unknown[]) => Promise<{ modifiedCount?: number }>>();
+const mockUpdateOne = jest.fn<(...a: unknown[]) => Promise<{ modifiedCount?: number }>>();
 const mockFind = jest.fn<(...a: unknown[]) => Promise<unknown[]>>();
 const mockRecordAuditEvent = jest.fn();
 
@@ -20,7 +20,7 @@ jest.unstable_mockModule('../src/helpers/audit.js', () => ({ recordAuditEvent: (
 jest.unstable_mockModule('../src/models/index.js', () => ({
   ImpersonationRequest: {
     find: (filter: unknown) => findChain(filter),
-    updateMany: (...a: unknown[]) => mockUpdateMany(...a),
+    updateOne: (...a: unknown[]) => mockUpdateOne(...a),
   },
 }));
 jest.unstable_mockModule('../src/utils/leader-lock.js', () => leaderLockMock());
@@ -34,7 +34,7 @@ const LAPSED = ['r1', 'r2', 'r3'].map((id) => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockFind.mockResolvedValue(LAPSED);
-  mockUpdateMany.mockResolvedValue({ modifiedCount: 3 });
+  mockUpdateOne.mockResolvedValue({ modifiedCount: 1 });
 });
 
 describe('sweepExpiredImpersonationRequests', () => {
@@ -42,10 +42,13 @@ describe('sweepExpiredImpersonationRequests', () => {
     const now = new Date('2026-09-16T12:00:00Z');
     await expect(sweepExpiredImpersonationRequests(now)).resolves.toBe(3);
 
-    const [filter, update] = mockUpdateMany.mock.calls[0] as [any, any];
+    expect(mockUpdateOne).toHaveBeenCalledTimes(3);
+    const [filter, update] = mockUpdateOne.mock.calls[0] as [any, any];
+    // Each row is claimed with the SAME lapse guard, so a row that moved on
+    // since the read is left alone.
     expect(filter.status.$in).toEqual(['pending', 'approved']);
     expect(filter.expiresAt).toEqual({ $lte: now });
-    expect(filter._id).toEqual({ $in: ['r1', 'r2', 'r3'] });
+    expect(filter._id).toBe('r1');
     expect(update).toEqual({ $set: { status: 'expired' } });
   });
 
@@ -64,7 +67,7 @@ describe('sweepExpiredImpersonationRequests', () => {
   it('does nothing — no write, no audit — when nothing has lapsed', async () => {
     mockFind.mockResolvedValue([]);
     await expect(sweepExpiredImpersonationRequests()).resolves.toBe(0);
-    expect(mockUpdateMany).not.toHaveBeenCalled();
+    expect(mockUpdateOne).not.toHaveBeenCalled();
     expect(mockRecordAuditEvent).not.toHaveBeenCalled();
   });
 
@@ -78,12 +81,23 @@ describe('sweepExpiredImpersonationRequests', () => {
 
   it('marks rows in place — it never deletes the record of who asked', async () => {
     await sweepExpiredImpersonationRequests();
-    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mockUpdateOne).toHaveBeenCalledTimes(3);
+  });
+
+  it('audits ONLY the rows this sweep flipped — a row another sweeper (or a lazy expiry) already took is not audited twice', async () => {
+    mockUpdateOne
+      .mockResolvedValueOnce({ modifiedCount: 1 })
+      .mockResolvedValueOnce({ modifiedCount: 0 })
+      .mockResolvedValueOnce({ modifiedCount: 1 });
+    await expect(sweepExpiredImpersonationRequests()).resolves.toBe(2);
+    expect(mockRecordAuditEvent).toHaveBeenCalledTimes(2);
+    const audited = mockRecordAuditEvent.mock.calls.map((c) => (c[0] as any).details.impersonationRequestId);
+    expect(audited).toEqual(['r1', 'r3']);
   });
 
   // Thrown, not swallowed: SchedulerJobStale only sees a cycle that throws.
   it('surfaces a database error to the scheduler', async () => {
-    mockUpdateMany.mockRejectedValue(new Error('mongo down'));
+    mockUpdateOne.mockRejectedValue(new Error('mongo down'));
     await expect(sweepExpiredImpersonationRequests()).rejects.toThrow('mongo down');
   });
 });

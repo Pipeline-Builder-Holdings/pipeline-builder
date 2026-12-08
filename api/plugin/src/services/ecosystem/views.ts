@@ -17,7 +17,7 @@ import type {
 } from '@pipeline-builder/pipeline-data';
 
 import { decisionNeedsStepUp, needsTwoPerson, requiredDecisionPermission } from './policy.js';
-import { roundTo } from './util.js';
+import { moderationClockStart, roundTo } from './util.js';
 
 
 export function publisherView(p: Publisher) {
@@ -167,11 +167,13 @@ export function queueItemView(
   const ageHours = Math.max(0, (now.getTime() - new Date(r.createdAt).getTime()) / 3_600_000);
   const slaHours = REQUEST_SLA_HOURS[r.lane] ?? REQUEST_SLA_HOURS.standard;
   const open = r.status === 'pending' || r.status === 'pending_second_approval';
+  // Breached on the moderators' clock: a transfer still waiting on the receiving publisher is not.
+  const clock = moderationClockStart(r);
   return {
     ...requestView(r, publisher, listingName),
     ageHours: roundTo(ageHours, 1),
     slaHours,
-    slaBreached: open && ageHours > slaHours,
+    slaBreached: open && clock !== null && now.getTime() - clock.getTime() > slaHours * 3_600_000,
     requiresTwoPerson: needsTwoPerson(r.kind, publisher?.tier ?? 'community'),
     requiresStepUp: decisionNeedsStepUp(r.kind),
     requiredPermission: requiredDecisionPermission(r.kind, r.payload),

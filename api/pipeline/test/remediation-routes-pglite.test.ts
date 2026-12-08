@@ -282,6 +282,24 @@ describe('the pipeline page', () => {
     expect((await loadRows((await owner((q) => q.query<{ remediation_id: string }>('SELECT remediation_id FROM pipeline_remediation_upgrades'))).rows[0]!.remediation_id))[0]!.state).toBe('proposed');
   });
 
+  it('apply and dismiss answer the row with the CVEs its fix clears, as GET does (never an empty set)', async () => {
+    const p = await seedPipeline(ORG);
+    mockFindById.mockResolvedValue(p);
+    const rem = await seedRemediation(ORG);
+    const advisories = { advisoryIds: ['CVE-1', 'CVE-2'], criticalCleared: 1, highCleared: 1, kev: true };
+    const toApply = await seedUpgrade(p, rem);
+    engine.applyProposal.mockResolvedValueOnce({ ok: true, runRequestId: null });
+    const applied = await call(page, 'post', '/:id/remediation-upgrades/:upgradeId/apply', { params: { id: p.id, upgradeId: toApply }, orgId: ORG });
+    expect(applied.statusCode).toBe(200);
+    expect(applied.body.data.upgrade.advisories).toEqual(advisories);
+    const other = await seedPipeline(ORG);
+    mockFindById.mockResolvedValue(other);
+    const toDismiss = await seedUpgrade(other, rem);
+    const dismissed = await call(page, 'post', '/:id/remediation-upgrades/:upgradeId/dismiss', { params: { id: other.id, upgradeId: toDismiss }, orgId: ORG });
+    expect(dismissed.statusCode).toBe(200);
+    expect(dismissed.body.data.upgrade.advisories).toEqual(advisories);
+  });
+
   it('dismiss moves proposed → dismissed once', async () => {
     const p = await seedPipeline(ORG);
     mockFindById.mockResolvedValue(p);

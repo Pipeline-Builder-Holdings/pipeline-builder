@@ -63,8 +63,10 @@ async function pushEntitlementLeg(opts: {
     await createBillingEvent(orgId, 'subscription_updated', { reason: failReason, ...logFields, statusCode: response?.statusCode }, subscriptionId);
     return false;
   } catch (error) {
-    logger.error(`Error syncing ${logLabel}`, { orgId, ...logFields, error });
-    await createBillingEvent(orgId, 'subscription_updated', { reason: failReason, ...logFields, error: errorMessage(error) }, subscriptionId);
+    // The raw error (hosts, addresses, upstream text) is for operators — logged.
+    // The event row is customer-visible, so it carries only a fixed reason.
+    logger.error(`Error syncing ${logLabel}`, { orgId, ...logFields, error: errorMessage(error) });
+    await createBillingEvent(orgId, 'subscription_updated', { reason: failReason, ...logFields, error: 'request_failed' }, subscriptionId);
     return false;
   }
 }
@@ -98,7 +100,7 @@ export async function syncTierToQuotaService(
   // gives the quota service a real tenant identity for RLS/audit attribution.
   return pushEntitlementLeg({
     orgId,
-    put: (auth) => putJson(config.quotaService, `/quotas/entitlement-sync/${orgId}`, quotas ? { tier, quotas, occurredAt } : { tier, occurredAt }, orgId, auth),
+    put: (auth) => putJson(config.quotaService, `/quotas/entitlement-sync/${encodeURIComponent(orgId)}`, quotas ? { tier, quotas, occurredAt } : { tier, occurredAt }, orgId, auth),
     authHeader,
     failReason: 'quota_sync_failed',
     logLabel: 'tier to quota service',
@@ -143,11 +145,12 @@ async function pushPlatformLimits(
   // invalidates stale JWTs platform-side (the token re-derives tier-included
   // features from `org.tier`). Platform sets ONLY the tier label here — it never
   // reseeds quotas (billing owns limits, synced to the quota service). The audit
-  // row records `seats` only, so keep logFields tight.
+  // row records the three limits only — `features`/`tier` are left out of
+  // logFields to keep it tight.
   return pushEntitlementLeg({
     orgId,
     put: (auth) => putJson(
-      config.platformService, `/organization/${orgId}/seat-limit`,
+      config.platformService, `/organization/${encodeURIComponent(orgId)}/seat-limit`,
       { seats, supportContacts, supportPremiumContacts, features, tier, occurredAt }, orgId, auth,
     ),
     authHeader,
@@ -466,7 +469,7 @@ export async function currentSubscriptionEntitlement(
 }
 
 /** A subscription row's change moment (ISO) — the `occurredAt` every leg carries. */
-function subscriptionOccurredAt(subscription: { updatedAt?: Date | null }): string {
+export function subscriptionOccurredAt(subscription: { updatedAt?: Date | null }): string {
   const at = subscription.updatedAt;
   return at instanceof Date && !Number.isNaN(at.getTime()) ? at.toISOString() : new Date().toISOString();
 }

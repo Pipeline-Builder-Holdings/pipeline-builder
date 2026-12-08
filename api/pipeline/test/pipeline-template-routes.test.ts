@@ -45,7 +45,8 @@ const mockLoadAndPurge = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   withRoute: (handler: any) => async (req: any, res: any) => {
     const ctx = { log: jest.fn<AnyFn>(), identity: { orgId: 'acme' }, requestId: 'req-1' };
-    await handler({ req, res, ctx, orgId: 'acme', userId: 'user-1' });
+    // `__userId` overrides the caller (a principal with no user id answers '').
+    await handler({ req, res, ctx, orgId: 'acme', userId: req.__userId ?? 'user-1' });
   },
   createAuthenticatedWithOrgRoute: () => [],
 }));
@@ -208,6 +209,13 @@ describe('POST / (author)', () => {
     expect(r.status).toHaveBeenCalledWith(201);
     expect(svc.create).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'acme', name: 'svc', visibility: 'private', ownerId: 'user-1', ownerType: 'user', category: 'general' }), 'user-1');
     expect(mockRecordAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'pipeline_template.create', targetId: 't-new' }));
+  });
+
+  it('a caller with no user id (withRoute answers \'\') creates a template owned by the system actor, never by \'\'', async () => {
+    const r = res();
+    await create(req({ body: valid, __userId: '' }), r);
+    expect(r.status).toHaveBeenCalledWith(201);
+    expect(svc.create).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'system', ownerType: 'user' }), '');
   });
 
   it('refuses undeclared vars (a default or a props.vars key counts as declared)', async () => {

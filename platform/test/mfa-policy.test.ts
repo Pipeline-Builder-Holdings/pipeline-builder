@@ -106,6 +106,31 @@ describe('resolveEffectiveMfaPolicy', () => {
       expect(policy.own).toBe(true);
     });
 
+    it('reports the EARLIER deadline when both the team and its parent are in grace', async () => {
+      // The parent's requirement bites at ITS deadline whatever the team chose,
+      // so a banner counting down to the team's later date would sign members
+      // out days before it told them to enrol.
+      const IN_TWO_DAYS = new Date('2026-06-03T00:00:00.000Z');
+      orgs({
+        team: { _id: 'team', parentOrgId: 'root', requireMfa: true, mfaGraceUntil: IN_A_WEEK },
+        root: { _id: 'root', requireMfa: true, mfaGraceUntil: IN_TWO_DAYS, mfaRequiredSince: LAST_WEEK },
+      });
+      const policy = await resolveEffectiveMfaPolicy('team', NOW);
+      expect(policy).toMatchObject({ requireMfa: true, enforced: false, own: true, inheritedFrom: 'root' });
+      expect(policy.graceUntil).toEqual(IN_TWO_DAYS);
+    });
+
+    it('keeps the team\'s own deadline when it is the earlier one', async () => {
+      const IN_TWO_DAYS = new Date('2026-06-03T00:00:00.000Z');
+      orgs({
+        team: { _id: 'team', parentOrgId: 'root', requireMfa: true, mfaGraceUntil: IN_TWO_DAYS },
+        root: { _id: 'root', requireMfa: true, mfaGraceUntil: IN_A_WEEK },
+      });
+      const policy = await resolveEffectiveMfaPolicy('team', NOW);
+      expect(policy.graceUntil).toEqual(IN_TWO_DAYS);
+      expect(policy.inheritedFrom).toBeUndefined();
+    });
+
     it('keeps a team\'s own requirement when the parent has none', async () => {
       orgs({
         team: { _id: 'team', parentOrgId: 'root', requireMfa: true },

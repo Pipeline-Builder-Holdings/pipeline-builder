@@ -22,10 +22,10 @@ import {
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import type { Request, RequestHandler, Response } from 'express';
+import { billingReturnUrl } from './billing-return-url.js';
 import { getBillingConfig } from '../config/billing-config.js';
 import { BILLING_CURRENCY } from '../config/currency.js';
 import { effectiveEntitlements } from '../config/entitlements.js';
-import { config } from '../config.js';
 import {
   applyAddon,
   bundleQuantityCapError,
@@ -44,7 +44,7 @@ import { pruneTierIncludedFeatureAddons, syncProviderAddons } from '../helpers/a
 import { bundleSelfServiceAllowed, bundlesEnabled, billingServiceAuth, createBillingEvent, getBundleCatalog } from '../helpers/billing-helpers.js';
 import { priceForInterval, getComboDiscounts } from '../helpers/combo-pricing.js';
 import { recurringDiscountStandingCents } from '../helpers/credit-floor.js';
-import { addonCostCents, evaluateCrossover } from '../helpers/crossover.js';
+import { addonsNetCents, evaluateCrossover } from '../helpers/crossover.js';
 import { noLiveApplyClaim } from '../helpers/discount-apply-claim.js';
 import { checkEntitlementOvercap, syncEntitlements } from '../helpers/entitlement-sync.js';
 import { attributeConversion } from '../helpers/offers-outcome.js';
@@ -373,9 +373,13 @@ export function createAddonRoutes(): Router {
     // next invoice will carry rather than the plan price in isolation.
     const prunedByMove = pruneTierIncludedFeatureAddons(subscription.addons ?? [], wanted, bundles)
       .pruned.map((p) => p.bundleId);
-    const survivingAddonCents = (subscription.addons ?? [])
-      .filter((a) => !prunedByMove.includes(a.bundleId))
-      .reduce((sum, a) => sum + addonCostCents(a, bundles, interval), 0);
+    // Net of the volume AND combo credits the surviving composition earns — the
+    // same derivation the invoice reconciler grants from.
+    const survivingAddonCents = addonsNetCents(
+      (subscription.addons ?? []).filter((a) => !prunedByMove.includes(a.bundleId)),
+      bundles,
+      interval,
+    );
 
     return sendSuccess(res, 200, {
       preview: {
@@ -452,11 +456,8 @@ export function createAddonRoutes(): Router {
       return sendError(res, 501, 'The configured billing provider has no hosted payment portal', ErrorCode.NOT_IMPLEMENTED);
     }
 
-    // Land the user back on the Billing tab of Usage & billing. Prefer the request Origin (works
-    // across every deploy host); fall back to the configured frontend URL.
-    const origin = (req.headers.origin as string | undefined) || config.frontendUrl;
-    if (!origin) return sendError(res, 500, 'Cannot determine a return URL for the billing portal', ErrorCode.INTERNAL_ERROR);
-    const returnUrl = `${origin.replace(/\/$/, '')}/dashboard/usage?tab=billing`;
+    const returnUrl = billingReturnUrl(req);
+    if (!returnUrl) return sendError(res, 500, 'Cannot determine a return URL for the billing portal', ErrorCode.INTERNAL_ERROR);
 
     const url = await provider.createBillingPortalSession(subscription.externalCustomerId, returnUrl);
     return sendSuccess(res, 200, { url });
@@ -747,6 +748,11 @@ export function createAddonRoutes(): Router {
 
     const bundles = getBundleCatalog();
     const current = (subscription.addons ?? []) as Addon[];
+    // Nothing to remove: answering it as a removal would commit the unchanged
+    // set and record a provider re-sync, an event and an audit row for nothing.
+    if (!current.some((a) => a.bundleId === bundleId)) {
+      return sendError(res, 404, 'That add-on is not held on this subscription', ErrorCode.NOT_FOUND);
+    }
     // Removing a bundle that is a prerequisite of another held bundle cascades:
     // the dependent(s) can't outlive their prerequisite, so drop them in the same
     // change (e.g. cancel Standard Compliance while Advanced is held → Advanced
@@ -803,7 +809,7 @@ export function createAddonRoutes(): Router {
       subscription: buildSubscriptionResponse(committed, plan.name, plan.tier),
       addons: next,
       effectiveLimits: limits,
-      priceBreakdown: chargedBreakdown(plan, next, bundles, subscription.interval, plan.tier, subscription.supportFloorOverride),
+      priceBreakdown: chargedBreakdown(plan, next, bundles, committed.interval, plan.tier, committed.supportFloorOverride),
       ...delta,
     });
   }));

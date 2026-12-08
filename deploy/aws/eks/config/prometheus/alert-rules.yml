@@ -267,15 +267,34 @@ groups:
       # for the wrong workload, at the wrong severity, with the wrong fix, for a
       # condition the read path already handles by falling back to the primary.
       #
-      # Written as `service != "postgres-replica"` rather than
-      # `service == "postgres"` because an ABSENT label satisfies `!=`, and on
-      # docker it IS absent: that target scrapes the exporter through a static
-      # config with no relabelling, so its pg_up carries only `job` and
-      # `instance`. `service == "postgres"` would match nothing there — a
-      # silently disabled critical alert on the one target where it is easiest
-      # not to notice. (Proven with promtool against both label shapes.)
+      # KEYED ON THE ROLE THE SERVER REPORTED, not on which workload hosts it.
+      # The failover runbook promotes postgres-replica-0 in place, so after a
+      # failover the primary's pg_up carries service="postgres-replica" — keyed
+      # on the label alone, the write path's outage paged as a standby warning.
+      # `pb_server_is_primary` comes from the same exporter (pg_is_in_recovery()
+      # in the custom queries), so `on(instance)` pairs each pg_up with its own
+      # server's role. `last_over_time`, because once Postgres stops answering
+      # the custom queries return nothing; the last role it reported is the one
+      # that is down.
+      #
+      # The second half is the FALLBACK for an exporter that has not reported a
+      # role in the last hour (a pod that never reached Postgres since it
+      # started): then the workload label decides, as it always did. Written as
+      # `service != "postgres-replica"` rather than `service == "postgres"`
+      # because an ABSENT label satisfies `!=`, and on docker the primary's
+      # exporter has none — a static config with no relabelling. (Proven with
+      # promtool against every label shape.)
       - alert: PostgresUnreachable
-        expr: pg_up{service!="postgres-replica"} == 0
+        expr: |
+          (
+            pg_up == 0
+              and on(instance) (last_over_time(pb_server_is_primary[1h]) == 1)
+          )
+          or
+          (
+            pg_up{service!="postgres-replica"} == 0
+              unless on(instance) last_over_time(pb_server_is_primary[1h])
+          )
         for: 3m
         labels:
           severity: critical
@@ -283,7 +302,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "Postgres is not answering its exporter"
-          description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres"
+          description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres — or, after a failover, the promoted pod named in the `pod` label (-c postgres-replica)."
 
       # The standby's counterpart, and deliberately NOT critical. Reads fall back
       # to the primary automatically (the lag circuit opens on an unknown lag),
@@ -295,8 +314,21 @@ groups:
       # standby consumes it. A standby that is down is also a slot that is
       # filling the primary's volume, so this is the early, cheap warning for
       # PostgresReplicationSlotRetainedBytes.
+      #
+      # Role-keyed exactly like PostgresUnreachable, mirrored: a server that last
+      # reported itself a STANDBY — including the old primary re-seeded as one —
+      # is this warning, and a promoted postgres-replica pod is not.
       - alert: PostgresReplicaUnreachable
-        expr: pg_up{service="postgres-replica"} == 0
+        expr: |
+          (
+            pg_up == 0
+              and on(instance) (last_over_time(pb_server_is_primary[1h]) == 0)
+          )
+          or
+          (
+            pg_up{service="postgres-replica"} == 0
+              unless on(instance) last_over_time(pb_server_is_primary[1h])
+          )
         for: 5m
         labels:
           severity: warning
@@ -336,18 +368,40 @@ groups:
       # rung controller went blind. `sum` is the honest CPU figure across the
       # restart: total cores used by that container slot over the window.
       #
-      # Primary and standby are told apart by CONTAINER NAME — `postgres` vs
-      # `postgres-replica` — because cAdvisor series carry only
-      # namespace/pod/container, and a pod-name regex cannot separate
-      # `postgres-0` from `postgres-replica-0` robustly.
+      # Primary and standby are told apart by the ROLE the server reports, not
+      # by container name. Every rule here selects BOTH database containers
+      # (`postgres` and `postgres-replica`) and then keeps the pods whose
+      # exporter last said pb_server_is_primary == 1 (primary rules) or == 0
+      # (standby rules), joined `on(pod)` — cAdvisor and the exporter sidecar
+      # share the pod name and nothing else. Keyed on the container name, the
+      # failover runbook's in-place promotion of postgres-replica-0 left the
+      # primary covered only by the STANDBY rules: its saturation drove the
+      # replica rung and the write path had no CPU or memory warning at all.
+      #
+      # The `or` arm is the fallback for a pod whose exporter has reported no
+      # role in the last hour (exporter down, or Postgres never answered since
+      # the pod started): the container name decides, as it did before. A pod
+      # with a reported role never takes the fallback — `unless` removes it.
+      # The fallback's pod list comes from a series the rule itself already
+      # reads (the CPU quota, or the memory limit), so it can never name a pod
+      # the rule has no data for.
       - alert: PostgresPrimaryCpuSaturated
         expr: |
-          sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container="postgres"}[5m]))
-            / on(namespace,pod,container)
-          (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres"})
-            / on(namespace,pod,container)
-           max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container="postgres"}))
-            > 0.85
+          (
+            sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container=~"postgres|postgres-replica"}[5m]))
+              / on(namespace,pod,container)
+            (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+              / on(namespace,pod,container)
+             max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container=~"postgres|postgres-replica"}))
+              > 0.85
+          )
+          and on(pod)
+          (
+              (max by(pod) (last_over_time(pb_server_is_primary[1h])) == 1)
+            or
+              (max by(pod) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres"})
+                unless on(pod) max by(pod) (last_over_time(pb_server_is_primary[1h])))
+          )
         for: 15m
         labels:
           severity: warning
@@ -365,10 +419,19 @@ groups:
       # has to fire while there is still headroom, not at the limit.
       - alert: PostgresPrimaryMemoryPressure
         expr: |
-          max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container="postgres"})
-            / on(namespace,pod,container)
-          max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container="postgres"})
-            > 0.80
+          (
+            max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+              / on(namespace,pod,container)
+            max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+              > 0.80
+          )
+          and on(pod)
+          (
+              (max by(pod) (last_over_time(pb_server_is_primary[1h])) == 1)
+            or
+              (max by(pod) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container="postgres"})
+                unless on(pod) max by(pod) (last_over_time(pb_server_is_primary[1h])))
+          )
         for: 10m
         labels:
           severity: warning
@@ -384,12 +447,21 @@ groups:
       # what keeps one alert file for every Kubernetes target.
       - alert: PostgresReadReplicaSaturated
         expr: |
-          sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container="postgres-replica"}[5m]))
-            / on(namespace,pod,container)
-          (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres-replica"})
-            / on(namespace,pod,container)
-           max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container="postgres-replica"}))
-            > 0.85
+          (
+            sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container=~"postgres|postgres-replica"}[5m]))
+              / on(namespace,pod,container)
+            (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+              / on(namespace,pod,container)
+             max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container=~"postgres|postgres-replica"}))
+              > 0.85
+          )
+          and on(pod)
+          (
+              (max by(pod) (last_over_time(pb_server_is_primary[1h])) == 0)
+            or
+              (max by(pod) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres-replica"})
+                unless on(pod) max by(pod) (last_over_time(pb_server_is_primary[1h])))
+          )
         for: 15m
         labels:
           severity: warning
@@ -524,19 +596,28 @@ groups:
       - alert: PostgresPrimaryUnderutilised
         expr: |
           (
-            sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container="postgres"}[30m]))
-              / on(namespace,pod,container)
-            (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres"})
-              / on(namespace,pod,container)
-             max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container="postgres"}))
-              < 0.30
+            (
+              sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container=~"postgres|postgres-replica"}[30m]))
+                / on(namespace,pod,container)
+              (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                / on(namespace,pod,container)
+               max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container=~"postgres|postgres-replica"}))
+                < 0.30
+            )
+            and on(namespace,pod,container)
+            (
+              max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                / on(namespace,pod,container)
+              max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                < 0.40
+            )
           )
-          and on(namespace,pod,container)
+          and on(pod)
           (
-            max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container="postgres"})
-              / on(namespace,pod,container)
-            max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container="postgres"})
-              < 0.40
+              (max by(pod) (last_over_time(pb_server_is_primary[1h])) == 1)
+            or
+              (max by(pod) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres"})
+                unless on(pod) max by(pod) (last_over_time(pb_server_is_primary[1h])))
           )
         for: 2h
         labels:
@@ -569,19 +650,28 @@ groups:
       - alert: PostgresReadReplicaUnderutilised
         expr: |
           (
-            sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container="postgres-replica"}[30m]))
-              / on(namespace,pod,container)
-            (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres-replica"})
-              / on(namespace,pod,container)
-             max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container="postgres-replica"}))
-              < 0.30
+            (
+              sum by(namespace,pod,container) (rate(container_cpu_usage_seconds_total{namespace="pipeline-builder",container=~"postgres|postgres-replica"}[30m]))
+                / on(namespace,pod,container)
+              (max by(namespace,pod,container) (container_spec_cpu_quota{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                / on(namespace,pod,container)
+               max by(namespace,pod,container) (container_spec_cpu_period{namespace="pipeline-builder",container=~"postgres|postgres-replica"}))
+                < 0.30
+            )
+            and on(namespace,pod,container)
+            (
+              max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                / on(namespace,pod,container)
+              max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container=~"postgres|postgres-replica"})
+                < 0.40
+            )
           )
-          and on(namespace,pod,container)
+          and on(pod)
           (
-            max by(namespace,pod,container) (container_memory_working_set_bytes{namespace="pipeline-builder",container="postgres-replica"})
-              / on(namespace,pod,container)
-            max by(namespace,pod,container) (container_spec_memory_limit_bytes{namespace="pipeline-builder",container="postgres-replica"})
-              < 0.40
+              (max by(pod) (last_over_time(pb_server_is_primary[1h])) == 0)
+            or
+              (max by(pod) (container_spec_cpu_quota{namespace="pipeline-builder",container="postgres-replica"})
+                unless on(pod) max by(pod) (last_over_time(pb_server_is_primary[1h])))
           )
         for: 2h
         labels:
@@ -1821,23 +1911,39 @@ groups:
           summary: "Alertmanager cannot deliver to {{ $labels.integration }}"
           description: "Alertmanager failed to deliver notifications through {{ $labels.integration }} in the last 15 minutes, so alerts are being raised and lost. You are reading THIS one only because some other receiver still works - if the failing integration is the only one that pages you, the next outage is silent. Check the webhook URL and the egress policy for alertmanager."
 
-      # The state where nobody is told anything. `alert_delivery_enabled` is
-      # published at ops-center boot from SLACK_ALERTS_ENABLED and ONCALL_ENABLED,
-      # so this fires when BOTH destinations are declared off — reachable today
-      # by setting two booleans, with nothing objecting.
+      # The state where nobody is told anything: no destination CAN deliver.
+      # The same predicate as api-core's `canDeliverAnywhere`, which ops-center
+      # logs at boot from the gauges it publishes here:
       #
+      #   slack.configured  OR  (pager.enabled AND pager.configured)
+      #
+      # Slack counts on `configured` alone. SLACK_ALERTS_ENABLED is only a
+      # declaration — Alertmanager's Slack receivers deliver whenever their
+      # Secret holds real URLs, whatever the flag says — so keying Slack on the
+      # flag would page a healthy deployment that left it at its default. The
+      # PAGER is the opposite: ops-center's webhook skips every page while
+      # ONCALL_ENABLED=false, before it reads the key (sendPagerDutyEvent), so a
+      # routing key alone delivers nothing. The first version summed
+      # `alert_delivery_configured` across both channels and so stayed silent
+      # with a key set, paging off and no Slack — exactly the void this exists
+      # to report.
+      #
+      # `max(...)` on every operand drops the series labels, so the arithmetic
+      # matches label-free scalars-in-vectors; an `and` between the raw
+      # selectors would need identical label sets and they differ by `channel`.
       # `max_over_time` over a long window rather than the instantaneous value:
-      # the gauge is set once per process at boot, so a rolling restart would
-      # blink it absent and resolve the alert while nothing had changed.
+      # the gauges are set once per process at boot, so a rolling restart would
+      # blink them absent and resolve the alert while nothing had changed.
+      # Absent series deliberately do NOT fire — if ops-center has not reported,
+      # we do not know the posture and must not claim delivery is off.
       - alert: AlertDeliveryDisabled
-        # SUM across channels, not `and` between two selectors. `and` is a set
-        # intersection requiring IDENTICAL label sets, and the two sides differ
-        # by `channel` — so the first draft of this rule could never fire at all,
-        # which the promtool negative controls caught. Summing is also what the
-        # condition actually means: no channel is enabled iff the total is zero.
-        # Absent series deliberately do NOT fire — if ops-center has not reported,
-        # we do not know the posture and must not claim delivery is off.
-        expr: sum(max_over_time(alert_delivery_configured[1h])) == 0
+        expr: |
+          (
+            max(max_over_time(alert_delivery_configured{channel="slack"}[1h]))
+            +
+            max(max_over_time(alert_delivery_enabled{channel="pager"}[1h]))
+              * max(max_over_time(alert_delivery_configured{channel="pager"}[1h]))
+          ) == 0
         for: 15m
         labels:
           severity: critical
@@ -1846,7 +1952,7 @@ groups:
           delivery_meta: "true"
         annotations:
           summary: "No platform alert destination is enabled — alerts are firing into a void"
-          description: "Both SLACK_ALERTS_ENABLED and ONCALL_ENABLED are false, so every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all."
+          description: "No destination can deliver: Slack has no webhook URLs (SLACK_ALERTS_CONFIGURED=false, derived at deploy time from Alertmanager's Secret whatever SLACK_ALERTS_ENABLED says), and the pager is not BOTH enabled and keyed — it needs ONCALL_ENABLED=true AND a PAGERDUTY_ROUTING_KEY, and a key with ONCALL_ENABLED=false is skipped, not paged. So every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all. See docs/oncall-paging.md."
 
       # A pager that is configured and REJECTING. The webhook deliberately answers
       # 200 even when dispatch fails — Alertmanager retries a non-2xx, and

@@ -91,34 +91,31 @@ function errorCodeOf(body: unknown): string | undefined {
 }
 
 /**
- * Settle with `work`, or reject with the signal's reason the moment the turn
- * aborts. api-core's http-client takes no AbortSignal, so an abort releases the
- * TURN immediately but cannot cancel the in-flight socket: that request runs on
- * until it answers or hits its own timeout. A call whose turn is ALREADY aborted
- * is never sent.
+ * What a call that got no usable answer reports, by kind — and nothing else. The
+ * transport's own text names the peer (`connect ECONNREFUSED 10.0.3.7:3000`,
+ * `Circuit open for pipeline:3000 …`) and the message reaches the model as a
+ * tool result, so it can surface in the assistant's reply. api-core's client
+ * logs the original for operators.
  */
-function untilAborted<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return work();
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    work().then(
-      (v) => { signal.removeEventListener('abort', onAbort); resolve(v); },
-      (e: unknown) => { signal.removeEventListener('abort', onAbort); reject(e); },
-    );
-  });
+function transportFailure(err: unknown): string {
+  // api-core's client tags these two (ResponseTooLargeError, CircuitOpenError).
+  const code = (err as { code?: unknown } | null)?.code;
+  if (code === 'RESPONSE_TOO_LARGE') return 'response too large';
+  if (code === 'CIRCUIT_OPEN') return 'unavailable';
+  return /timeout|timed out/i.test(errorMessage(err)) ? 'timeout' : 'unreachable';
 }
 
 /**
- * @param signal - the turn's own abort signal (client disconnect). Every call is
- *   abandoned with the turn, so a closed panel stops waiting on downstream work.
+ * @param signal - the turn's own abort signal (client disconnect). It rides
+ *   every request, so an abort DESTROYS the in-flight socket (and a call whose
+ *   turn already aborted is never sent): the peer sees its client go away and
+ *   stops too — a delegated generation is cancelled, not left to run unseen.
  */
 function makeClient(host: string, port: number, authHeader: string, onBehalf?: OnBehalfSubject, signal?: AbortSignal): ServiceClient {
   // api-core's shared client: pooled keep-alive sockets, the per-target circuit
   // breaker, and a bounded body. The per-call timeout is passed per request.
   const http = new InternalHttpClient({ host, port, timeout: HTTP_TIMEOUT_MS }, { maxResponseBytes: MAX_RESPONSE_BYTES });
-  const call = (method: 'GET' | 'POST', path: string, body: unknown, opts: CallOptions = {}): Promise<unknown> => untilAborted(async () => {
+  const call = async (method: 'GET' | 'POST', path: string, body: unknown, opts: CallOptions = {}): Promise<unknown> => {
     // The turn's request id rides every downstream call, so the pipeline/plugin
     // generation, compliance check or quota read a turn caused is correlatable
     // with the `ask.*` audit row in the logs and the downstream audit trail. Read
@@ -135,8 +132,17 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       // backoff to sit through.
       maxRetries: 0,
       maxRateLimitRetries: 0,
+      ...(signal ? { signal } : {}),
     };
-    const res = method === 'GET' ? await http.get(path, options) : await http.post(path, body, options);
+    let res;
+    try {
+      res = method === 'GET' ? await http.get(path, options) : await http.post(path, body, options);
+    } catch (err) {
+      // The turn's own abort: its reason, unchanged (the route reads it as one).
+      if (signal?.aborted) throw err;
+      // The client already logged the original (host, port and error) for operators.
+      throw new Error(`${method} ${path} -> ${transportFailure(err)}`);
+    }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       // Status only — never the downstream body. The error text reaches the
       // model as a tool result (and can surface to the user); an internal
@@ -150,7 +156,7 @@ function makeClient(host: string, port: number, authHeader: string, onBehalf?: O
       throw new DownstreamError(`${method} ${path} -> ${res.statusCode}`, res.statusCode, code);
     }
     return res.body;
-  }, signal);
+  };
   return {
     get: (path) => call('GET', path, undefined),
     post: (path, body, opts) => call('POST', path, body, opts),

@@ -21,7 +21,7 @@ flowchart LR
 | Plugin | Service | Compute | Secrets | Key Env Vars |
 |--------|---------|---------|---------|--------------|
 | slack-notify | Slack | SMALL | `SLACK_WEBHOOK_URL` | `NOTIFICATION_TYPE`, `PIPELINE_NAME`, `PIPELINE_STATUS`, `MENTION_ON_FAILURE` |
-| teams-notify | Microsoft Teams | SMALL | `TEAMS_WEBHOOK_URL` | `NOTIFICATION_TYPE`, `PIPELINE_NAME`, `PIPELINE_STATUS` |
+| teams-notify | Microsoft Teams | SMALL | `TEAMS_WEBHOOK_URL` | `NOTIFICATION_TYPE`, `PIPELINE_NAME`, `PIPELINE_STATUS`, `MENTION_ON_FAILURE` |
 | pagerduty-notify | PagerDuty | SMALL | `PAGERDUTY_ROUTING_KEY` | `NOTIFICATION_TYPE`, `PD_SEVERITY`, `PD_SOURCE` |
 | email-notify | Email (SES/SMTP) | SMALL | `SMTP_PASSWORD` (optional) | `EMAIL_PROVIDER`, `EMAIL_TO`, `EMAIL_SUBJECT`, `AWS_REGION` |
 | github-status | GitHub | SMALL | `GITHUB_TOKEN` | `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_SHA`, `STATUS_CONTEXT` |

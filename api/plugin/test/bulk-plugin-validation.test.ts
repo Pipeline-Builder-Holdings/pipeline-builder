@@ -137,6 +137,16 @@ describe('PUT /plugins/bulk/update — strict update-data whitelist', () => {
     expect(mockUpdateMany).not.toHaveBeenCalled();
   });
 
+  // Not zod's multi-line JSON dump of every issue: the first one, on one line.
+  it.each([
+    [{ orgId: 'OTHER-org' }, 'Invalid update data: Unrecognized key: "orgId"'],
+    [{ isActive: 'no' }, 'Invalid update data: isActive: Invalid input: expected boolean, received string'],
+  ])('answers refused update data %j with its first issue on one line', async (data, message) => {
+    const { res, json } = makeRes();
+    await getUpdateHandler()({ body: { ids: [P1], data } }, res);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ message }));
+  });
+
   it('rejects internal fields like deletedAt and immutable fields like name', async () => {
     const handler = getUpdateHandler();
     const { res, status } = makeRes();
@@ -298,6 +308,30 @@ describe('POST /plugins/bulk/delete — delete safety', () => {
     expect(mockClearQuotaSnapshot).toHaveBeenCalledWith(P1);
     expect(mockPromoteNextDefault).toHaveBeenCalledTimes(1);
     expect(mockPromoteNextDefault).toHaveBeenCalledWith('org-1', expect.objectContaining({ id: P1 }), 'u-1');
+  });
+
+  // The rows are already deleted when the after-effects run: one failing (a
+  // default promotion, a snapshot clear) used to throw out of the loop — a 500
+  // for a delete that landed, the later rows never refunded, and no audit row.
+  it('keeps going when one row\'s after-effect fails: every slot refunded, audited, 200', async () => {
+    const quotaResetAt = new Date('2026-09-24T00:00:00.000Z');
+    mockBulkDelete.mockResolvedValue([
+      { id: P1, orgId: 'org-1', name: 'a', version: '1.0.0', isDefault: true, quotaResetAt: null },
+      { id: P2, orgId: 'org-1', name: 'b', version: '1.0.0', isDefault: false, quotaResetAt },
+    ]);
+    mockPromoteNextDefault.mockRejectedValueOnce(new Error('lock timeout'));
+    const { res, status } = makeRes();
+
+    await getDeleteHandler()({ body: { ids: [P1, P2] }, user: { isSuperAdmin: false } }, res);
+
+    expect(mockDecrementQuota).toHaveBeenCalledWith(
+      quotaService, 'org-1', 'plugins', expect.any(String), expect.any(Function), 1, quotaResetAt.toISOString(),
+    );
+    expect(mockClearQuotaSnapshot).toHaveBeenCalledWith(P2);
+    expect(mockOnVersionWithdrawn).toHaveBeenCalledTimes(2);
+    expect(mockCancelRemediationsFor).toHaveBeenCalledWith({ orgId: 'org-1', pluginIds: [P1, P2], reason: 'version_deleted' });
+    expect(mockEmitPluginAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.bulk.delete' }));
+    expect(status).toHaveBeenCalledWith(200);
   });
 
   it('cancels the remediations of every version it deleted, and only those', async () => {

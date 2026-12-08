@@ -253,6 +253,12 @@ describe('the manual trigger', () => {
     expect(mockSubFindOne).toHaveBeenCalledWith({ orgId: 'acct-1', status: { $in: ['active', 'trialing', 'past_due'] } });
   });
 
+  it('reads the account by its CANONICAL org id, as the exclusion routes store it', async () => {
+    mockRunForAccount.mockResolvedValue(null);
+    await call(handler('post', '/admin/offers/trigger/:orgId'), { params: { orgId: ' ACCT-1 ' } });
+    expect(mockSubFindOne).toHaveBeenCalledWith({ orgId: 'acct-1', status: { $in: ['active', 'trialing', 'past_due'] } });
+  });
+
   it('distinguishes "could not be evaluated" from "refused"', async () => {
     // No plan, no profile: deliberately NOT a suppression, which would mean the
     // rules had considered it and inflate the metric that says they are too tight.

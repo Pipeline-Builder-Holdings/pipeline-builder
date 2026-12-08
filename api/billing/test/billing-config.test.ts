@@ -36,6 +36,14 @@ function mkCombo(id: string, bundleIds: string[], overrides: Partial<ComboDiscou
 }
 
 describe('loadBillingConfig', () => {
+  it('gives every bundle, and every combo, a DISTINCT sortOrder (a tie leaves the catalog order undefined)', () => {
+    const { bundles, comboDiscounts } = loadBillingConfig();
+    for (const list of [bundles, comboDiscounts]) {
+      const orders = list.map((x) => x.sortOrder);
+      expect(new Set(orders).size).toBe(orders.length);
+    }
+  });
+
   it('provides a plan for every PlanTier', () => {
     const { plans } = loadBillingConfig();
     // The plan set is compile-bound to PlanTier (Record<PlanTier, …>), so this

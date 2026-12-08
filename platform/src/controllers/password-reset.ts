@@ -67,21 +67,33 @@ export const requestReset = withController('Request password reset', async (req,
   const body = validateBody(passwordResetRequestSchema, req.body, res);
   if (!body) return;
 
-  const outcome = await requestPasswordReset(body.email);
   // The same answer on every path — never reveal whether the address exists.
-  // Sent BEFORE the email goes out: awaiting the provider only on the
-  // dispatched path made response time (and a provider error) an
-  // account-existence oracle.
+  // Sent BEFORE any of the work: an unknown address is one read, a real one an
+  // SSO lookup plus a token write and an email, so answering after any of it
+  // made response time (and a provider error) an account-existence oracle.
   sendSuccess(res, 200, undefined, RESET_REQUEST_MESSAGE);
-  if (outcome.dispatched) {
-    void dispatchResetEmail(req, outcome);
-  } else {
-    if (outcome.userId) {
-      writeAudit(req, 'user.password.reset.request', { userId: outcome.userId, orgId: outcome.orgId }, 'failure', { reason: outcome.reason });
-    }
-    incCounter('platform_password_reset_requests_total', { result: outcome.reason.replace('-', '_') });
-  }
+  void processResetRequest(req, body.email);
 });
+
+/** Everything behind the request's answer: mint (or skip), mail, audit, count. Never throws. */
+async function processResetRequest(req: Request, email: string): Promise<void> {
+  let outcome: Awaited<ReturnType<typeof requestPasswordReset>>;
+  try {
+    outcome = await requestPasswordReset(email);
+  } catch (err) {
+    logger.warn('Password reset request failed', { error: errorMessage(err) });
+    incCounter('platform_password_reset_requests_total', { result: 'error' });
+    return;
+  }
+  if (outcome.dispatched) {
+    await dispatchResetEmail(req, outcome);
+    return;
+  }
+  if (outcome.userId) {
+    writeAudit(req, 'user.password.reset.request', { userId: outcome.userId, orgId: outcome.orgId }, 'failure', { reason: outcome.reason });
+  }
+  incCounter('platform_password_reset_requests_total', { result: outcome.reason.replace('-', '_') });
+}
 
 /** Mail the reset link, then audit + count the outcome. Never throws. */
 async function dispatchResetEmail(

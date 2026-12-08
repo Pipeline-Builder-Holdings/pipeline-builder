@@ -58,10 +58,10 @@ export const reviews = {
   /** Every review in these statuses, newest activity first (the moderation queue; stats). */
   withStatus: (statuses: ReviewStatus[], limit = 10_000): Promise<PluginReview[]> =>
     elevated(async (tx) => tx.select().from(RV()).where(inArray(RV().status, statuses)).orderBy(desc(RV().updatedAt)).limit(limit)),
-  /** Reviews an org's members wrote since `since` (the per-org daily cap). */
-  countByOrgSince: (orgId: string, since: Date): Promise<number> =>
-    elevated(async (tx) => (await tx.select({ id: RV().id }).from(RV())
-      .where(and(eq(RV().authorOrgId, orgId), gte(RV().createdAt, since)))).length),
+  /** Reviews written since `since` by members of a ROOT org or any of its teams (the per-org daily cap). */
+  countByRootOrgSince: (rootOrgId: string, since: Date): Promise<number> =>
+    elevated(async (tx) => Number((await tx.select({ n: count() }).from(RV())
+      .where(and(eq(RV().authorRootOrgId, rootOrgId), gte(RV().createdAt, since))))[0]?.n ?? 0)),
   /** Reviews written on a listing since `since` (burst detection). */
   onListingSince: (listingId: string, since: Date): Promise<PluginReview[]> =>
     elevated(async (tx) => tx.select().from(RV()).where(and(eq(RV().listingId, listingId), gte(RV().createdAt, since)))),
@@ -95,9 +95,13 @@ export const reviews = {
       await tx.update(RV()).set({ helpfulCount: n }).where(eq(RV().id, id));
       return n;
     }),
-  /** Delete a review; replies, reports, votes and history cascade. */
-  remove: (id: string): Promise<boolean> =>
-    elevated(async (tx) => (await tx.delete(RV()).where(eq(RV().id, id)).returning()).length > 0),
+  /**
+   * Delete a review while it is still in `fromStatus` (the same optimistic lock
+   * as {@link reviews.transition}: a moderator's removal or hold in the meantime
+   * wins); replies, reports, votes and history cascade. False when nothing matched.
+   */
+  remove: (id: string, fromStatus: ReviewStatus): Promise<boolean> =>
+    elevated(async (tx) => (await tx.delete(RV()).where(and(eq(RV().id, id), eq(RV().status, fromStatus))).returning()).length > 0),
 };
 
 export const reviewHistory = {

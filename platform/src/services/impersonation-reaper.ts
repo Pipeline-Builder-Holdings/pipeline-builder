@@ -35,7 +35,7 @@ const LOCK_KEY = leaderLockKey('platform', 'impersonation-reaper');
  * Flip every `pending` or `approved` request whose window has passed to
  * `expired`. `consumed`, `denied`, `revoked` and `undeliverable` are final and
  * untouched — a consumed request's `expiresAt` is about the approval window, not
- * the session. Returns rows updated. THROWS on a database error, so the
+ * the session. Returns rows this sweep updated. THROWS on a database error, so the
  * scheduler records the cycle as failed and `SchedulerJobStale` can see it.
  *
  * Each expiry is audited (`admin.impersonate.expire`, system actor) against the
@@ -49,32 +49,37 @@ export async function sweepExpiredImpersonationRequests(now: Date = new Date()):
     .limit(envLite.impersonationReapBatchSize)
     .lean();
   if (lapsed.length === 0) return 0;
-  const res = await ImpersonationRequest.updateMany(
-    { ...filter, _id: { $in: lapsed.map((r) => r._id) } },
-    { $set: { status: 'expired' } },
-  );
-  const modified = res.modifiedCount ?? 0;
-  if (modified > 0) {
-    logger.info('Expired stale impersonation requests', { modified });
-    for (const r of lapsed) {
-      recordAuditEvent({
-        action: 'admin.impersonate.expire',
-        actorId: SYSTEM_ACTOR_ID,
-        orgId: SYSTEM_ORG_ID,
-        ...(r.organizationId ? { affectedOrgId: String(r.organizationId) } : {}),
-        targetType: 'user',
-        targetId: String(r.targetUserId),
-        outcome: 'success',
-        details: {
-          impersonationRequestId: String(r._id),
-          previousStatus: r.status,
-          requesterId: String(r.requesterId),
-          ...(r.breakglass ? { breakglass: true } : {}),
-          reason: 'impersonation-reaper',
-        },
-      });
-    }
+  // Claimed ONE ROW AT A TIME, and audited only where this sweep's own write
+  // flipped the row. A batch `updateMany` reports how many rows it changed but
+  // not WHICH, so a second pod sweeping the same batch (this sweep runs on every
+  // replica when there is no Redis lock) — or a lazy expiry by a decide/redeem in
+  // between — still produced an `expire` row per request from each sweeper.
+  let modified = 0;
+  for (const r of lapsed) {
+    const res = await ImpersonationRequest.updateOne(
+      { ...filter, _id: r._id },
+      { $set: { status: 'expired' } },
+    );
+    if ((res.modifiedCount ?? 0) === 0) continue;
+    modified += 1;
+    recordAuditEvent({
+      action: 'admin.impersonate.expire',
+      actorId: SYSTEM_ACTOR_ID,
+      orgId: SYSTEM_ORG_ID,
+      ...(r.organizationId ? { affectedOrgId: String(r.organizationId) } : {}),
+      targetType: 'user',
+      targetId: String(r.targetUserId),
+      outcome: 'success',
+      details: {
+        impersonationRequestId: String(r._id),
+        previousStatus: r.status,
+        requesterId: String(r.requesterId),
+        ...(r.breakglass ? { breakglass: true } : {}),
+        reason: 'impersonation-reaper',
+      },
+    });
   }
+  if (modified > 0) logger.info('Expired stale impersonation requests', { modified });
   return modified;
 }
 
@@ -90,7 +95,8 @@ export function impersonationReaperSweep(intervalMs: number): IntervalSweepDefin
     lockKey: LOCK_KEY,
     intervalMs,
     run: async () => { await sweepExpiredImpersonationRequests(); },
-    // One idempotent `updateMany` — safe on every replica (see invitation-reaper).
+    // Each row is claimed by a guarded `updateOne` and audited only by the
+    // sweeper whose write flipped it — safe on every replica.
     concurrencySafe: true,
   };
 }

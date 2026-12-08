@@ -133,6 +133,13 @@ describe('GET /users — org fields come from the caller\'s org only', () => {
     expect(row).toMatchObject({ organizationId: TEAM, organizationName: 'Team A', role: 'admin' });
   });
 
+  it('a REPEATED query parameter is ignored, not handed to the search regex / org cast as an array', async () => {
+    const r = await call(listAllUsers, { user: SYSADMIN, query: { search: ['a', 'b'], organizationId: [MINE, FOREIGN] } });
+    expect(r.status).toHaveBeenCalledWith(200);
+    expect(mockGetUserIdsInOrg).not.toHaveBeenCalled();
+    expect(mockList).toHaveBeenCalledWith(null, { search: undefined }, expect.any(Number), expect.any(Number));
+  });
+
   it('a system admin still sees each user\'s own last-active org (unchanged)', async () => {
     const r = await call(listAllUsers, { user: SYSADMIN });
     const [row] = payload(r).users;

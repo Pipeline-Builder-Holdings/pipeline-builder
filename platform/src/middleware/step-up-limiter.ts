@@ -14,8 +14,9 @@
  * window: 5 attempts / minute, allowing for fat-fingers + a retry on a transient
  * error. The StepUpModal surfaces the 429 message verbatim.
  *
- * Lives in its own module (rather than in `routes/auth.ts`) so the passkey
- * routes, which mount from a different file, share this exact instance.
+ * Every step-up route (password, provider re-auth, passkey, authenticator code)
+ * is declared in `routes/auth.ts` and spends this one instance. It lives in its
+ * own module so the route-shape suites can mock it by name.
  */
 
 import type { RequestHandler } from 'express';

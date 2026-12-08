@@ -1,6 +1,6 @@
 // GENERATED FROM docs/billing-bundles.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1491e1568aa2fa2d4d3203e26fb4a35eee935309d7cb40d6e530397fde034eff
+// SOURCE-SHA256: 16db64eb2bbcdeb33492542ac72c8dbba371e99e49977b4a7a95147982ed48cf
 // SPDX-License-Identifier: Apache-2.0
 import { Package } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -171,8 +171,8 @@ export const billingBundlesTopic: HelpTopic = {
               "JSON array of tiers allowed to buy the bundle"
             ],
             [
-              "BILLING_BUNDLE_SEAT_VOLUME_TIERS",
-              "Tune the Member Seat volume-discount thresholds"
+              "BILLING_BUNDLE_<ID>_VOLUME_TIERS",
+              "JSON array of {minQuantity, discountPercent} that retunes a pack's volume-discount curve, e.g. BILLING_BUNDLE_SEAT_VOLUME_TIERS for Member Seat. Both values must strictly increase; a malformed curve refuses startup"
             ],
             [
               "BILLING_COMBO_<COMBO>_MONTHLY / _ANNUAL",
@@ -561,7 +561,7 @@ export const billingBundlesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Standard / Advanced Compliance unlock curated compliance-content libraries (see Compliance → Curated content add-ons). Both are purchasable on Developer / Pro / Team and included on Enterprise / Unlimited, where there is nothing to buy."
+          "content": "Standard / Advanced Compliance unlock curated compliance-content libraries (see Compliance → Curated content add-ons). Both are purchasable on Developer / Pro / Team / Business and included on Enterprise / Unlimited, where there is nothing to buy."
         },
         {
           "type": "text",
@@ -621,9 +621,9 @@ export const billingBundlesTopic: HelpTopic = {
             [
               "Team Growth Bundle",
               "≥ 5 Member Seats + Team Usage Analytics",
-              "$279.95 / mo · $2,799.95 / yr",
+              "$254.99 / mo · $2,549.99 / yr ¹",
               "$195.99 / mo · $1,959.99 / yr",
-              "$83.96 / mo · $839.96 / yr"
+              "$59.00 / mo · $590.00 / yr"
             ],
             [
               "Compliance Suite",
@@ -664,6 +664,10 @@ export const billingBundlesTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "¹ After the seats' own ≥ 5 volume discount (list: 5 × $49.99 + $30 = $279.95 / mo). The combo credit is measured from what the seats actually cost, so it sits on top of the volume break: ~30% off list in total."
+        },
+        {
+          "type": "text",
           "content": "Assured Delivery exists only when SUPPORT_ENABLED is on. Its credit is anchored at one contact: further Standard Support contacts bill at their own (volume) price."
         },
         {
@@ -676,7 +680,7 @@ export const billingBundlesTopic: HelpTopic = {
             "The combo applies automatically the moment its members are present — there is nothing extra to buy or redeem.",
             "Minimum-quantity members. A member can require a minimum quantity: Team Growth needs ≥ 5 Member Seats. It counts the purchased Seat add-on, not the account's total tier seats, and the credit is flat — extra seats beyond the minimum don't increase it.",
             "Combo and volume discounts don't stack on the same units. A tiered member's minimum units are priced inside the combo at the volume rate for that minimum (Team Growth's 5 seats at the ≥ 5 rate), and they get exactly that rate — never the deeper tier the account's total holding reaches. Only the units above the combo minimum get the held-quantity volume tier. So 20 seats + Team Usage Analytics bills the combo at its combined price plus 15 seats at the ≥ 15 rate; at exactly 5 seats nothing changes. The combo credit is computed from what the invoice actually charges those minimum units after their volume credit (rounded once over the line, the same way the volume credit itself is), so members held at the minimum net exactly the combined price — not a few cents over it.",
-            "The saving is shown up front: the add-on preview and the add/remove responses include a negative combo line (e.g. Team Growth Bundle discount −$83.96), so totalCents already reflects the net.",
+            "The saving is shown up front: the add-on preview and the add/remove responses include a negative combo line (e.g. Team Growth Bundle discount −$59.00), so totalCents already reflects the net.",
             "It is realized as a recurring usage credit re-granted each billing period, derived fresh from the current add-on composition — the invoice reconciler grants Σ member price × minQty − combined price (clamped ≥ 0) per period, idempotent per invoice. An account that comes to qualify starts receiving the credit at its next invoice."
           ]
         },
@@ -688,8 +692,8 @@ export const billingBundlesTopic: HelpTopic = {
           "type": "list",
           "items": [
             "Overlap. Team Usage Analytics belongs to both the Analytics Suite and Team Growth. You always receive the combination of combos giving the largest total discount, and no add-on is ever discounted twice — if two combos share a member, only the single best one applies, with ties broken deterministically. So an account with DORA + Team Usage Analytics + seats gets one $27 credit (the larger Analytics Suite), not two.",
-            "Removing a member simply stops the next re-grant — the current period's credit is not clawed back — and emits a combo_expired billing event. The preview warns \"Ends your Team Growth Bundle discount — −$83.96/mo\" before you commit.",
-            "The billing dashboard nudges toward the pairing: when the other member is owned, an unsatisfied member's card shows a \"Completes the Team Growth Bundle — save $83.96/mo\" hint, for the single best combo that card completes."
+            "Removing a member simply stops the next re-grant — the current period's credit is not clawed back — and emits a combo_expired billing event. The preview warns \"Ends your Team Growth Bundle discount — $59.00/mo off.\" before you commit.",
+            "The billing dashboard nudges toward the pairing: when the other member is owned, an unsatisfied member's card shows a \"Completes the Team Growth Bundle — save $59.00/mo\" hint, for the single best combo that card completes."
           ]
         },
         {

@@ -181,7 +181,10 @@ interface MintOptions {
 }
 
 /** The membership context for the first candidate org that still resolves. */
-async function resolveCandidateMembership(user: UserDocument, opts: MintOptions): Promise<MembershipContext | undefined> {
+async function resolveCandidateMembership(
+  user: UserDocument,
+  opts: Pick<MintOptions, 'orgCandidates' | 'exactOrg' | 'opensSession'>,
+): Promise<MembershipContext | undefined> {
   const userId = user._id.toString();
   if (opts.exactOrg) {
     const [orgId] = opts.orgCandidates;
@@ -401,6 +404,29 @@ export async function issueTokens(user: UserDocument, activeOrgId: string | unde
   // live access token must stop working on every service, not just here.
   if (evicted.length > 0) await publishSessionSlotRevocation(evicted);
   return tokens;
+}
+
+/**
+ * Run the org-assurance check {@link issueTokens} would make for a NEW
+ * interactive session — same landing org, same refusal — without minting or
+ * persisting anything. Throws `MFA_REQUIRED_FOR_ORG` exactly when issuance
+ * would. For a sign-in step that must not happen unless the session it leads to
+ * could open (the forced password change, which rewrites the password).
+ */
+export async function assertSessionIssuable(
+  user: UserDocument,
+  activeOrgId: string | undefined,
+  auth: SessionAuth,
+  opts: { mfaEnrollmentPending?: boolean } = {},
+): Promise<void> {
+  let membership: MembershipContext | undefined;
+  try {
+    membership = await resolveCandidateMembership(user, { orgCandidates: [activeOrgId], opensSession: true });
+  } catch (error) {
+    // As at issuance (`mintAccessToken`): an unresolvable org mints org-less.
+    logger.warn('Failed to resolve membership for the issuance check', { error });
+  }
+  await enforceOrgAssurance(user, membership, auth, { mfaEnrollmentPending: opts.mfaEnrollmentPending });
 }
 
 /** Append to the user's `issuedTokens` history (ring-buffered to the 20 most recent). */

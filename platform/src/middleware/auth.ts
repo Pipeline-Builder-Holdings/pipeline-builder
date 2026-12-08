@@ -1,9 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { clientVersionOf, createLogger, ErrorCode, hasValidIdentityClaims, isOpaqueApiKey, isServiceTokenDenied, isSystemAdmin, recordAuthzDenial, resolveUserPermissions, runDeferredQuotaCheck, sendError, tagRouteGate } from '@pipeline-builder/api-core';
+import { clientVersionOf, createLogger, ErrorCode, hasValidIdentityClaims, isOpaqueApiKey, isServiceTokenDenied, isSystemAdmin, recordAuthzDenial, requireInternalService, resolveUserPermissions, runDeferredQuotaCheck, sendError, tagRouteGate } from '@pipeline-builder/api-core';
 import { isAdminOrgRole, type OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, RequestHandler, Response, NextFunction } from 'express';
 import { denyReadOnlyImpersonationWrite, isWriteBlockedByImpersonation } from './require-write-access.js';
 import { accessTokenVersion } from '../helpers/access-version.js';
 import { bootstrapSessionMayReach } from '../helpers/bootstrap-admin.js';
@@ -541,6 +541,16 @@ export async function requireServiceAuth(
   } catch {
     return sendError(res, 401, 'Token invalid', ErrorCode.TOKEN_INVALID);
   }
+}
+
+/**
+ * The gate chain of every INTERNAL route: a verified service token
+ * (`requireServiceAuth`) from one of the NAMED callers
+ * (`requireInternalService`). One definition, so no internal router can mount
+ * the name check without the signature check or vice versa.
+ */
+export function internalServiceOnly(callers: readonly string[]): RequestHandler[] {
+  return [requireServiceAuth, requireInternalService({ callers: [...callers] })];
 }
 
 /**

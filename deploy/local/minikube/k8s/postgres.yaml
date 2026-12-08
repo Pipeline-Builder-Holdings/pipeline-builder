@@ -3,9 +3,10 @@
 # postgres-exporter custom queries (replication observability)
 # =============================================================================
 # Byte-identical with deploy/local/docker/config/postgres-exporter/queries.yml;
-# postgres-exporter-queries-drift.test.ts asserts that. Mounted on the PRIMARY's
-# exporter only — replication slots live on the primary, so the standby's
-# exporter would report an empty set.
+# postgres-replica-contract.test.ts asserts that. Mounted on EVERY Postgres
+# exporter (this Deployment's and postgres-replica's): the queries gate
+# themselves on pg_is_in_recovery(), so replication series come from whichever
+# server is primary — including a standby promoted by the failover runbook.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -34,14 +35,37 @@ data:
     # of `pg_stat_activity`. A metrics concern is not worth widening a tenancy
     # boundary for.
     #
-    # MOUNTED ON THE PRIMARY ONLY. Replication slots live on the primary; the
-    # standby's exporter would report an empty set.
+    # MOUNTED ON EVERY POSTGRES SERVER'S EXPORTER — primary and standbys alike —
+    # because "the primary" is a ROLE, not a workload. The failover runbook
+    # promotes a standby in place; when this file lived on the primary Deployment's
+    # exporter only, every series below died with the old primary and the slots
+    # then retaining WAL on the promoted pod were watched by nothing. So each
+    # replication query returns NO ROWS on a server in recovery (an ungated
+    # `count(*)` would report 0 standbys from every standby and page for a healthy
+    # pair), and `pb_server_is_primary` says which server is the primary right now.
+    # The alert rules key on that, not on the pod's name or container.
     #
     # Metric names produced: <top-level key>_<column>, e.g.
+    #   pb_server_is_primary
     #   pb_replication_slot_retained_bytes{slot_name="..."}
     #   pb_replication_slot_active{slot_name="..."}
     #   pb_replication_connected_standbys
     #   pb_replication_client_replay_lag_bytes{application_name="...",state="..."}
+
+    # ---------------------------------------------------------------------------
+    # The server's role. 1 = primary (accepting writes), 0 = standby (in recovery).
+    # ---------------------------------------------------------------------------
+    # Emitted by every exporter. Rules join on it — `on(instance)` against the same
+    # exporter's pg_up, `on(pod)` against cAdvisor — and read it through
+    # `last_over_time`, because when Postgres stops answering this query returns
+    # nothing and the last role reported is the one that matters.
+    pb_server:
+      query: |
+        SELECT CASE WHEN pg_is_in_recovery() THEN 0 ELSE 1 END::float8 AS is_primary
+      metrics:
+        - is_primary:
+            usage: GAUGE
+            description: "1 when this server is the primary, 0 when it is a standby in recovery"
 
     # ---------------------------------------------------------------------------
     # Replication slots: THE hazard that can take the write path down.
@@ -64,6 +88,7 @@ data:
           CASE WHEN active THEN 1 ELSE 0 END AS active,
           GREATEST(0, COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0))::float8 AS retained_bytes
         FROM pg_replication_slots
+        WHERE NOT pg_is_in_recovery()
       metrics:
         - slot_name:
             usage: LABEL
@@ -81,11 +106,14 @@ data:
     # `connected_standbys` is deliberately a COUNT rather than a per-replica up/down
     # series, so the alert over it can say "zero" instead of "fewer than N" —
     # "expected 3, found 2" cannot exist in a rules file shared by a target that
-    # allows 3 and one fixed at 1.
+    # allows 3 and one fixed at 1. `HAVING`, not `WHERE`: an aggregate over zero
+    # rows still returns one row (count 0), so only HAVING makes a standby emit
+    # nothing at all rather than a 0 that reads as "replication stopped".
     pb_replication:
       query: |
         SELECT count(*)::float8 AS connected_standbys
         FROM pg_stat_replication
+        HAVING NOT pg_is_in_recovery()
       metrics:
         - connected_standbys:
             usage: GAUGE
@@ -111,6 +139,7 @@ data:
           state,
           GREATEST(0, COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), 0))::float8 AS replay_lag_bytes
         FROM pg_stat_replication
+        WHERE NOT pg_is_in_recovery()
       metrics:
         - application_name:
             usage: LABEL

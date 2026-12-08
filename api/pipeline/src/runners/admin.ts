@@ -150,9 +150,13 @@ async function labelSafe<T>(label: string, write: () => Promise<T>): Promise<T> 
   }
 }
 
-/** Ping a (possibly not yet stored) runner; refuses unless it answers `pong`. */
+/**
+ * Ping a runner at a URL not stored yet (a new runner, or a URL change);
+ * refuses unless it answers `pong`. A reply from another AWS account than the
+ * one pinned is refused without flagging the stored connector.
+ */
 async function requirePong(deps: RunnerDeps, runner: RunnerRow, requestedBy: string) {
-  const verdict = await deliverPush(deps, runner, { runnerId: runner.id, requestId: deps.newId(), action: 'ping', requestedBy });
+  const verdict = await deliverPush(deps, runner, { runnerId: runner.id, requestId: deps.newId(), action: 'ping', requestedBy }, { candidate: true });
   if (verdict.kind !== 'success') {
     throw new RunnerRouteError('RUNNER_PING_FAILED', `The runner did not answer the signed ping (${verdictCode(verdict)}). Check that it is deployed and its RUNNER_ID is ${runner.id}.`, { runnerLabel: runner.label });
   }

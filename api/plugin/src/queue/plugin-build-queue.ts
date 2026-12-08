@@ -22,7 +22,7 @@ import { and, eq } from 'drizzle-orm';
 
 import { blobGcHoldUntil } from './blob-gc-hold.js';
 import { buildTrigger, chargeBuildCredits } from './build-credits.js';
-import { recordBuildEvent } from './build-failures.js';
+import { isFinalAttempt, recordBuildEvent } from './build-failures.js';
 import { withReplicaBuildSlot, maxBuildsPerReplica, buildBorrowMax } from './build-gate.js';
 import { cleanupBuildArtifacts, ensureLocalBuildContext, recordRehydratedContext } from './build-workspace.js';
 import {
@@ -47,6 +47,7 @@ import {
   orgSlotWaitExempt, orgSlotsBackedByLiveBuilds,
 } from './slot-manager.js';
 import type { OrgSlotState } from './slot-manager.js';
+import { shutdownSubmissionQueue } from './submission-build-queue.js';
 import { config } from '../config.js';
 import { getBuildStrategy } from '../helpers/build-strategy.js';
 import { getBuildkitAddrForBuild, BUILD_TEMP_ROOT } from '../helpers/docker-build.js';
@@ -697,11 +698,15 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
 
   const buildFailedHandler = createBuildFailedHandler(sseManager, quotaService);
   // A remediation job owns no quota slot, no build context and no build stream:
-  // its row records the failure (queue/plugin-remediation.ts), nothing else does.
+  // its row records the failure (queue/plugin-remediation.ts), nothing else
+  // does — so a job that failed for good must end that row, or it stays active.
   const failedHandler = (job: Job<PluginBuildJobData> | undefined, err: Error) => {
     if (job?.name === PLUGIN_REMEDIATION_JOB_NAME) {
-      logger.warn('Remediation job attempt failed', { jobId: job.id, error: err.message });
-      return;
+      logger.warn('Remediation job attempt failed', { jobId: job.id, error: errorMessage(err) });
+      if (!isFinalAttempt(job, err)) return;
+      return import('./plugin-remediation.js')
+        .then(({ failAbandonedRemediation }) => failAbandonedRemediation(job.data as unknown as PluginRemediationJobData, err))
+        .catch((e) => logger.error('Could not end the row of a failed remediation job', { jobId: job.id, error: errorMessage(e) }));
     }
     return buildFailedHandler(job, err);
   };
@@ -834,7 +839,9 @@ async function runRemediationOnWorker(job: Job<PluginRemediationJobData>, token?
         return { ran: true, value: await withReplicaBuildSlot(tier, fn) };
       } finally {
         stop();
-        await releaseOrgSlot(orgId, slotJobId, 'flexible').catch(() => undefined);
+        await releaseOrgSlot(orgId, slotJobId, 'flexible').catch((err) => {
+          logger.warn('Org build slot release failed; leaving it for the scrubber', { orgId, slotJobId, error: errorMessage(err) });
+        });
       }
     },
   }));
@@ -985,7 +992,15 @@ export async function shutdownQueue(): Promise<void> {
   }
   stopQueueMetricsScraper();
   await closeDlqWorker();
-  await Promise.all(Array.from(tierWorkers.values()).map((w) => w.close()));
+  // EVERY worker on the shared connections closes before they are torn down —
+  // the submission gate worker included (it rides db 0 too). Closed
+  // concurrently with this teardown, its in-flight quarantine build finished
+  // onto a disconnected client. `shutdownSubmissionQueue` is idempotent, so the
+  // service's own call of it is harmless.
+  await Promise.all([
+    ...Array.from(tierWorkers.values()).map((w) => w.close()),
+    shutdownSubmissionQueue(),
+  ]);
   tierWorkers.clear();
   await closeQueuesAndConnections();
   logger.info('Plugin build queue shut down');

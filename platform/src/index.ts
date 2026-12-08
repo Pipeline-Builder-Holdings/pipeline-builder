@@ -3,7 +3,7 @@
 
 import crypto from 'crypto';
 import { ANONYMOUS_ACTOR_ID, assertEnvValid, assertJwtIssuerAudienceConfigured, JWKS_PATH, clientVersionGate, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, createHealthRouter, createLogger, installCrashHandlers, setCounterEmitter, setGaugeEmitter, mongoSanitize, resolveRedisConnection, errorMessage, retryForever, type Scheduler, sleep } from '@pipeline-builder/api-core';
-import { withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, withReadinessState } from '@pipeline-builder/api-server';
+import { withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, withReadinessState, requireMetricsScrapeToken } from '@pipeline-builder/api-server';
 import { Registry, collectDefaultMetrics, Counter, Histogram } from '@prometheus-io/client';
 import cors from 'cors';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -11,6 +11,7 @@ import helmet from 'helmet';
 import mongoose from 'mongoose';
 
 import { config } from './config/index.js';
+import { readEveryPlatformSetting } from './config/read-every-setting.js';
 import { webauthnOriginWarnings } from './config/webauthn-validate.js';
 import { notFoundHandler, errorHandler } from './middleware/index.js';
 import { generalLimiter, scimLimiter } from './middleware/limiters.js';
@@ -44,6 +45,9 @@ for (const warning of webauthnOriginWarnings(config.auth.webauthn, config.app.fr
 
 /** Express application instance */
 const app = express();
+// First, so nothing that reads `req.ip` (every per-IP rate-limit bucket, the
+// audit context) can ever run before the proxy-hop count is in force.
+app.set('trust proxy', config.server.trustProxy);
 
 /** Prometheus metrics setup */
 const metricsRegistry = new Registry();
@@ -51,7 +55,7 @@ metricsRegistry.setDefaultLabels({ service: 'platform' });
 collectDefaultMetrics({ register: metricsRegistry });
 
 // Wire the platform-local business-metric helpers (incCounter, observe,
-// setGauge in./observability/metrics) to this registry so call sites in
+// setGauge in ./observability/metrics) to this registry so call sites in
 // controllers + the periodic scraper publish to the same /metrics endpoint
 // exposed below.
 // Deferred (post-registry) load via top-level await — keeps the original lazy
@@ -160,11 +164,10 @@ app.use(helmet({
 app.use(cors(config.cors));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-// Mongo operator-injection guard  Platform is Mongo-backed (users, orgs,
+// Mongo operator-injection guard. Platform is Mongo-backed (users, orgs,
 // invitations, audit). Strips $-prefixed keys from req.body/query/params
 // so a `{"email": {"$ne": null}}` payload can't match any document.
 app.use(mongoSanitize());
-app.set('trust proxy', config.server.trustProxy);
 app.use(requestIdMiddleware);
 
 // Health + readiness, standardized on the shared router (replacing platform's
@@ -223,7 +226,7 @@ app.use(withTenantContext((req: Request) => {
   return { orgId: claims.organizationId, isSuperAdmin: claims.isSuperAdmin === true };
 }));
 
-/** Prometheus metrics middleware  records request duration and count */
+/** Prometheus metrics middleware — records request duration and count */
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (req.path === '/metrics' || req.path === '/health' || req.path === '/ready' || req.path === JWKS_PATH) {
     next();
@@ -270,12 +273,13 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 /**
- * Prometheus metrics endpoint for monitoring and observability.
+ * Prometheus metrics endpoint for monitoring and observability. Gated on
+ * `METRICS_SCRAPE_TOKEN` when set, as every other service's is.
  *
  * @route GET /metrics
  * @returns Prometheus text exposition format
  */
-app.get('/metrics', async (_req: Request, res: Response) => {
+app.get('/metrics', requireMetricsScrapeToken, async (_req: Request, res: Response) => {
   res.set('Content-Type', metricsRegistry.contentType);
   res.end(await metricsRegistry.metrics());
 });
@@ -435,7 +439,9 @@ async function startServer(): Promise<void> {
   // Refuse to start on any environment variable api-core's readers could not
   // honour as written (malformed, out of range, not an allowed value) — the
   // same check api-server's startServer runs for every other service. The
-  // config modules were evaluated at import, so this sees the whole set.
+  // config modules were evaluated at import; the knobs read lazily (envLite and
+  // the shared packages') are read here first, so this sees the whole set.
+  readEveryPlatformSetting();
   assertEnvValid();
 
   // Configure Mongoose + connection event handlers.

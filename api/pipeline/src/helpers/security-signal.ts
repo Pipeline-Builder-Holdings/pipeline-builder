@@ -8,6 +8,7 @@
  * reports, partitioned by pipeline.
  */
 
+import { errorMessage } from '@pipeline-builder/api-core';
 import { openExposures } from '@pipeline-builder/pipeline-data';
 import { NO_SECURITY_SIGNAL, type ScorecardSecurityInput } from './scorecard.js';
 import { securityReportStore, summarizeReports, type SecurityReportSummary } from '../services/security-report-store.js';
@@ -40,7 +41,7 @@ export async function securitySignals(
       signal.exposures.kev += kevIn(e.topFindings);
     }
   } catch (err) {
-    warn('Scorecard plugin exposures unavailable; security scored without them', { error: (err as Error).message });
+    warn('Scorecard plugin exposures unavailable; security scored without them', { error: errorMessage(err) });
   }
 
   try {
@@ -55,7 +56,7 @@ export async function securitySignals(
       if (signal) signal.artifact = { reports: n, critical: counts.critical, high: counts.high, kev: counts.kev, latestAt: latestAt?.toISOString() ?? null };
     }
   } catch (err) {
-    warn('Scorecard artifact security reports unavailable; security scored without them', { error: (err as Error).message });
+    warn('Scorecard artifact security reports unavailable; security scored without them', { error: errorMessage(err) });
   }
   return out;
 }

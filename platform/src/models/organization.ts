@@ -147,11 +147,10 @@ export interface OrganizationData {
   /** Denormalized reference to the owning user. Canonical ownership is in UserOrganization (role: 'owner'). */
   owner: Types.ObjectId;
   /**
-   * Parent organization id for the org → team hierarchy. `null`/absent = a **root** organization; a non-null
-   * value makes this org a "team" nested under its parent. Stored as a string
-   * id (org `_id`s may be ObjectId or string, e.g. the well-known `'system'`
-   * org), so the descendant-expansion helper matches on string ids.
-   * No org sets this today — the column is the additive foundation.
+   * Parent organization id for the org → team hierarchy. `null`/absent = a
+   * **root** organization; a non-null value makes this org a "team" nested under
+   * its parent (one level deep). Stored as the parent's 24-hex id STRING, so the
+   * descendant-expansion helpers match on string ids.
    */
   parentOrgId?: string | null;
   quotas: QuotaLimits;
@@ -167,7 +166,8 @@ export interface OrganizationData {
   /**
    * The org's own provider API keys, encrypted at rest. Key-based providers only
    * (api-core `AI_KEY_PROVIDER_IDS`) — Amazon Bedrock authenticates with the
-   * deployment's IAM role, so there is no org key to store.
+   * deployment's IAM role, so there is no org key to store. Hidden from default
+   * queries: a reader must `.select('aiProviderKeys')` explicitly.
    */
   aiProviderKeys?: {
     anthropic?: string;
@@ -271,8 +271,7 @@ export interface OrganizationData {
    * org enters a retention window. `null`/absent = a live org. Access is cut off
    * at the token chokepoint (`resolveMembership` refuses to scope a token to a
    * soft-deleted org) + a tokenVersion bump on every member, NOT via per-read
-   * `deletedAt` filters. Sparse-indexed so the purge sweep's scan is cheap
-   * (only tombstoned docs carry it).
+   * `deletedAt` filters.
    */
   deletedAt?: Date | null;
   /**
@@ -287,7 +286,7 @@ export interface OrganizationData {
    * `organization.deletionRetentionDays` and the shared row-level
    * `SOFT_DELETE_RETENTION_DAYS` — the org must outlive the rows it owns).
    * Until then a
-   * sysadmin/owner can restore. Sparse-indexed for the sweep's
+   * sysadmin/owner can restore. Indexed for the sweep's
    * `{ purgeAfter: { $lte: now } }` scan.
    */
   purgeAfter?: Date | null;
@@ -379,7 +378,6 @@ const organizationSchema = new Schema<OrganizationData>(
       unique: true,
       lowercase: true,
       trim: true,
-      index: true,
       immutable: true,
       maxlength: ORG_SLUG_MAX,
       match: [ORG_SLUG_PATTERN, ORG_SLUG_PATTERN_MESSAGE],
@@ -638,11 +636,13 @@ const organizationSchema = new Schema<OrganizationData>(
       },
     },
     aiEnabled: { type: Boolean, default: true },
+    // Encrypted provider keys — never in a default projection (see interface
+    // docs). Every reader selects `aiProviderKeys` explicitly.
     aiProviderKeys: {
-      anthropic: { type: String, default: undefined },
-      openai: { type: String, default: undefined },
-      google: { type: String, default: undefined },
-      xai: { type: String, default: undefined },
+      anthropic: { type: String, default: undefined, select: false },
+      openai: { type: String, default: undefined, select: false },
+      google: { type: String, default: undefined, select: false },
+      xai: { type: String, default: undefined, select: false },
     },
     awsConfig: {
       assumeRoleArn: { type: String, default: undefined },
@@ -701,20 +701,22 @@ const organizationSchema = new Schema<OrganizationData>(
       default: undefined,
       maxlength: 64,
     },
-    // Soft-delete tombstone + purge deadline (see interface docs). Both sparse-
-    // indexed so the purge sweep's `{ deletedAt: { $ne: null }, purgeAfter: { $lte } }`
-    // scan touches only the (few) tombstoned docs, not every org.
+    // Soft-delete tombstone + purge deadline (see interface docs). Plain
+    // indexes: every org stores `null` here (the default), so `sparse` would
+    // exclude nothing. The purge sweep's `{ purgeAfter: { $lte: now } }` range
+    // still touches only the (few) tombstoned docs — a date range never enters
+    // the null keys.
     deletedAt: {
       type: Date,
       default: null,
-      index: { sparse: true },
+      index: true,
     },
     // Platform takedown marker on a soft-delete (see interface docs).
     deletedByPlatform: { type: Boolean, default: undefined },
     purgeAfter: {
       type: Date,
       default: null,
-      index: { sparse: true },
+      index: true,
     },
     // Concurrency claim for the destructive cascade (see interface docs). Not
     // indexed: it is only ever read for a doc the sweep already matched on the

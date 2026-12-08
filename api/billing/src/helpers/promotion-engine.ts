@@ -33,7 +33,7 @@ import { createBillingEvent, getBundleCatalog } from './billing-helpers.js';
 import { releaseCampaignBudget, reserveCampaignBudget } from './campaign.js';
 import { postPendingCreditDebit } from './credit-debits.js';
 import { discountFloorBreach, recurringDiscountStandingCents } from './credit-floor.js';
-import { creditLedgerEntry } from './credit-ledger-compaction.js';
+import { creditLedgerEntry, isCarryRow } from './credit-ledger-compaction.js';
 import { aggregateLedgerSpend, type LedgerSpend } from './ledger-spend.js';
 import { evaluateUsage, type ProfileLike } from './offers-rules.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES, loadManageableSubscription } from './subscription-status.js';
@@ -171,7 +171,7 @@ export async function grantPromotionToOrg(
   ctx: PromotionContext,
 ): Promise<PromotionGrantResult> {
   const cents = promotionCreditCents(promo, ctx.planPriceCents);
-  return reserveAndGrant(promo, subscription, orgId, cents, dedupeKeyFor(promo._id, orgId), ctx.planPriceCents, ctx.actorId);
+  return reserveAndGrant(promo, subscription, orgId, cents, dedupeKeyFor(promo._id, orgId), { planPriceCents: ctx.planPriceCents, actorId: ctx.actorId });
 }
 
 /**
@@ -205,11 +205,25 @@ function promotionFloorBreach(
   return { listCents: breach.listCents, standingCreditCents: breach.standingCreditCents, budgetCents: breach.budgetCents };
 }
 
+/** The per-call context of {@link reserveAndGrant}. */
+interface GrantOptions {
+  /** The caller's already-resolved plan price for the interval — see
+   *  {@link promotionFloorBreach} for why this is not looked up here. */
+  planPriceCents: number;
+  actorId?: string;
+  /** Extra `promotion_granted` event details (referral side, dispute, period). */
+  details?: Record<string, unknown>;
+  /** Other promotion credit already standing against the same invoice (the per-period pass). */
+  otherPromotionCents?: number;
+}
+
 /**
- * The shared grant core: safety invariant → cheap short-circuit → atomic budget
- * reserve → idempotent ledger push → compensating decrement on any failure. Given
- * an explicit `cents` and `dedupeKey` so BOTH the standard per-org grant and the
- * two-sided referral (referee/referrer) grants reuse the exact same correctness.
+ * The shared grant core: safety invariant → cheap short-circuit → floor →
+ * atomic budget reserve → idempotent ledger push → compensating decrement on any
+ * failure. Given an explicit `cents` and `dedupeKey` so EVERY grant — the
+ * one-time per-org grant, the per-period recurring grant, the two-sided referral
+ * (referee/referrer) grants and the won-dispute re-grant — reuses the exact same
+ * correctness.
  */
 async function reserveAndGrant(
   promo: PromotionDocument,
@@ -217,11 +231,7 @@ async function reserveAndGrant(
   orgId: string,
   cents: number,
   dedupeKey: string,
-  /** The caller's already-resolved plan price for the interval — see
-   *  {@link promotionFloorBreach} for why this is not looked up here. */
-  planPriceCents: number,
-  actorId?: string,
-  extraDetails: Record<string, unknown> = {},
+  { planPriceCents, actorId, details = {}, otherPromotionCents = 0 }: GrantOptions,
 ): Promise<PromotionGrantResult> {
   const provider = getPaymentProvider();
 
@@ -249,7 +259,7 @@ async function reserveAndGrant(
   // so both kinds are inside the floor by its own rule.
   //
   // Before the reserve, so a refusal does not have to be compensated.
-  const breach = promotionFloorBreach(promo, subscription, cents, planPriceCents);
+  const breach = promotionFloorBreach(promo, subscription, cents, planPriceCents, otherPromotionCents);
   if (breach) {
     logger.warn('Promotion skipped — would breach the aggregate credit floor', {
       promotionId: promo._id, orgId, cents, ...breach,
@@ -312,7 +322,7 @@ async function reserveAndGrant(
   // Ledger committed — the grant is durable; side effects below can't undo it.
   await createBillingEvent(
     orgId, 'promotion_granted',
-    { promotionId: promo._id, cents, campaign: promo.campaign, ...extraDetails },
+    { promotionId: promo._id, cents, campaign: promo.campaign, ...details },
     committed._id.toString(), actorId,
   );
   emitCounter('billing_promotion_granted_total');
@@ -389,8 +399,11 @@ export async function batchEvaluatePromotion(promo: PromotionDocument): Promise<
   // Honor the active window like every live path — an expired (`endsAt` passed) or
   // not-yet-started campaign must not keep granting via activate/backfill. Also skip
   // `recurring` promos: they're owned by the periodic path, so batch-granting them
-  // (one-time dedupeKey) would double with grantRecurringPromotions.
-  if (promo.kind === 'recurring' || !inWindow(promo, new Date())) {
+  // (one-time dedupeKey) would double with grantRecurringPromotions. And never a
+  // `referral` promo: it is granted only on a QUALIFIED referral (qualifyReferral),
+  // and a batch grant would bank the referee credit — under the referee's own
+  // dedupeKey — for every org in the base, referred or not.
+  if (promo.kind === 'recurring' || promo.trigger?.event === 'referral' || !inWindow(promo, new Date())) {
     return { total: 0, matched: 0, granted: 0, alreadyGranted: 0, skippedBudget: 0, spentCents: 0 };
   }
   const loadPlan = makePlanCache();
@@ -435,12 +448,12 @@ export async function aggregatePromotionLedgerSpend(promoId: string): Promise<Le
 /**
  * Heal a promotion's advisory `spentCents`/`grantsCount` from the LEDGER (the
  * source of truth) — Σ of its `promo:<id>` entries across all subscriptions.
- * Corrects the recurring re-grant drift: it reserves budget then persists the
- * ledger row via the CALLER's `save()`, so a failed save leaves `spentCents`
- * over-counted (conservative). NOTE the inverse race: if this reconcile aggregates
- * the ledger AFTER a reserve but BEFORE that save, it can transiently UNDER-count
- * until the next cycle heals it — acceptable since it's leader-locked + hourly and
- * self-correcting. Idempotent.
+ * Every grant reserves budget BEFORE its guarded ledger write, so a reservation
+ * whose compensation failed leaves `spentCents` over-counted (conservative) until
+ * healed here. NOTE the inverse race: a reconcile that aggregates the ledger
+ * AFTER a reserve but BEFORE that grant's ledger write transiently UNDER-counts
+ * until the next cycle heals it — acceptable since it's leader-locked + hourly
+ * and self-correcting. Idempotent.
  */
 export async function reconcilePromotionSpend(
   promo: Pick<PromotionDocument, '_id' | 'spentCents' | 'grantsCount'>,
@@ -498,40 +511,16 @@ export async function clawbackRecentPromotions(
   const cutoff = Date.now() - config.promotions.clawbackWindowMs;
   const rows = (subscription.creditLedger ?? []).filter(
     (l) => typeof l.discountId === 'string' && l.discountId.startsWith('promo:') && l.appliedAt
-      && new Date(l.appliedAt).getTime() >= cutoff && !l.clawedBackAt,
+      && new Date(l.appliedAt).getTime() >= cutoff && !l.clawedBackAt
+      // A compaction carry stands for many folded grants, not one recent grant.
+      && !isCarryRow(l),
   );
   let count = 0;
   for (const row of rows) {
     const promoId = (row.discountId as string).slice('promo:'.length);
-    const balance = subscription.creditBalanceCents ?? 0;
-    const reduce = Math.min(row.cents, balance);
-    // The part of the grant the customer already CONSUMED stays spent: it was
-    // real credit against a real invoice, so neither budget gets it back.
-    const consumed = row.cents - reduce;
-    // TOMBSTONE the row instead of pulling it. A `$pull` freed its dedupeKey, so
-    // the same one-time promotion could be granted to this org again (the grant
-    // path's dedupe is "a ledger row with this dedupeKey exists"); the tombstone
-    // keeps the key, and is shaped so the ledger-derived spend stays exact: its
-    // `cents` is what remains spent (`consumed`) and it counts as zero grants.
-    //
-    // Guard on the row still being UN-tombstoned, so a retried/concurrent
-    // clawback can't release twice.
-    const debit = reduce > 0 ? { key: clawbackDebitKey(row), cents: reduce, createdAt: new Date() } : null;
-    const tombstone = await Subscription.updateOne(
-      { _id: subscription._id, creditLedger: { $elemMatch: { dedupeKey: row.dedupeKey, clawedBackAt: { $exists: false } } } },
-      {
-        $set: {
-          'creditLedger.$.cents': consumed,
-          'creditLedger.$.grantCount': 0,
-          'creditLedger.$.clawedBackAt': new Date(),
-          ...(clawbackRef ? { 'creditLedger.$.clawbackRef': clawbackRef, 'creditLedger.$.clawedBackCents': reduce } : {}),
-        },
-        $inc: { creditBalanceCents: -reduce },
-        ...(debit ? { $push: { pendingCreditDebits: debit } } : {}),
-      },
-    );
-    if (tombstone.modifiedCount !== 1) continue; // already reversed — don't double-release
-    subscription.creditBalanceCents = Math.max(0, balance - reduce);
+    const taken = await tombstoneGrant(subscription, row, clawbackRef);
+    if (!taken) continue; // already reversed — don't double-release
+    const { reduce, debit } = taken;
     if (debit) await postPendingCreditDebit(subscription, debit, 'clawback');
     // Release only what was actually RECOVERED — releasing the full grant handed
     // the consumed part back to the budget, so it could be granted out again.
@@ -546,6 +535,70 @@ export async function clawbackRecentPromotions(
   }
   if (count > 0) logger.info('Promotion grants clawed back on cancel', { orgId: subscription.orgId, count });
   return count;
+}
+
+/** How often a clawback re-sizes against a balance that moved under it before giving up (the next reversal retries). */
+const CLAWBACK_ATTEMPTS = 3;
+
+/**
+ * Tombstone ONE grant row and take its unused part off the balance, in one
+ * guarded write. Returns what was taken (and the provider debit queued with it),
+ * or null when the row is already tombstoned / gone.
+ *
+ * The reduction is `min(grant, balance)`, and the write is guarded on the STORED
+ * balance still covering it (`$gte`): sized from the in-memory read alone, an
+ * invoice drawing the balance down in between took it negative — and queued a
+ * provider debit for credit already spent. When the guard misses, a fresh read
+ * tells a moved balance (re-size and retry) from a row another clawback already
+ * took (stop). Updates `subscription.creditBalanceCents` to what was written.
+ */
+async function tombstoneGrant(
+  subscription: SubscriptionDocument,
+  row: SubscriptionDocument['creditLedger'][number],
+  clawbackRef: string | undefined,
+): Promise<{ reduce: number; debit: { key: string; cents: number; createdAt: Date } | null } | null> {
+  let balance = Math.max(0, subscription.creditBalanceCents ?? 0);
+  for (let attempt = 0; attempt < CLAWBACK_ATTEMPTS; attempt++) {
+    const reduce = Math.min(row.cents, balance);
+    // The part of the grant the customer already CONSUMED stays spent: it was
+    // real credit against a real invoice, so neither budget gets it back.
+    const consumed = row.cents - reduce;
+    // TOMBSTONE the row instead of pulling it. A `$pull` freed its dedupeKey, so
+    // the same one-time promotion could be granted to this org again (the grant
+    // path's dedupe is "a ledger row with this dedupeKey exists"); the tombstone
+    // keeps the key, and is shaped so the ledger-derived spend stays exact: its
+    // `cents` is what remains spent (`consumed`) and it counts as zero grants.
+    // Guarded on the row still being UN-tombstoned, so a retried/concurrent
+    // clawback can't release twice.
+    const debit = reduce > 0 ? { key: clawbackDebitKey(row), cents: reduce, createdAt: new Date() } : null;
+    const result = await Subscription.updateOne(
+      {
+        _id: subscription._id,
+        creditLedger: { $elemMatch: { dedupeKey: row.dedupeKey, clawedBackAt: { $exists: false } } },
+        ...(reduce > 0 ? { creditBalanceCents: { $gte: reduce } } : {}),
+      },
+      {
+        $set: {
+          'creditLedger.$.cents': consumed,
+          'creditLedger.$.grantCount': 0,
+          'creditLedger.$.clawedBackAt': new Date(),
+          ...(clawbackRef ? { 'creditLedger.$.clawbackRef': clawbackRef, 'creditLedger.$.clawedBackCents': reduce } : {}),
+        },
+        $inc: { creditBalanceCents: -reduce },
+        ...(debit ? { $push: { pendingCreditDebits: debit } } : {}),
+      },
+    );
+    if (result.modifiedCount === 1) {
+      subscription.creditBalanceCents = balance - reduce;
+      return { reduce, debit };
+    }
+    const fresh = await Subscription.findOne({ _id: subscription._id }, { creditBalanceCents: 1, creditLedger: 1 });
+    const live = fresh?.creditLedger?.some((l) => l.dedupeKey === row.dedupeKey && !l.clawedBackAt);
+    if (!fresh || !live) return null;
+    balance = Math.max(0, fresh.creditBalanceCents ?? 0);
+  }
+  logger.warn('Promotion clawback lost to concurrent balance writes — left for the next reversal', { orgId: subscription.orgId, dedupeKey: row.dedupeKey });
+  return null;
 }
 
 /**
@@ -575,7 +628,7 @@ export async function regrantDisputeClawback(subscription: SubscriptionDocument,
     const promo = await Promotion.findById(promoId);
     const result = promo
       ? await reserveAndGrant(promo, subscription, subscription.orgId, cents, `${row.dedupeKey ?? row.discountId}:dispute-won:${disputeId}`,
-        ctx.planPriceCents, undefined, { regrant: 'dispute_won', disputeId })
+        { planPriceCents: ctx.planPriceCents, details: { regrant: 'dispute_won', disputeId } })
       : null;
     if (result?.granted) {count += 1;} else if (result?.reason !== 'already_granted') {
       logger.warn('Won dispute: clawed-back promotion not re-granted', {
@@ -650,50 +703,20 @@ export async function grantRecurringPromotions(subscription: SubscriptionDocumen
       periodPromotionCents += Math.max(0, cents);
       continue;
     }
-    if (cents <= 0) continue;
-    // The floor, per period, for the same reason the recurring DISCOUNT re-grant
-    // clamps to it: the composition moves after the promotion starts standing.
-    if (promotionFloorBreach(promo, subscription, cents, ctx.planPriceCents, periodPromotionCents)) {
-      emitCounter('billing_promotion_floor_refused_total', { kind: promo.kind });
-      continue;
+    // The shared grant core: floor (per period, for the same reason the recurring
+    // DISCOUNT re-grant clamps to it — the composition moves after the promotion
+    // starts standing), both budget reservations, the guarded ledger write, and
+    // the compensation of every failure. FAIL-SOFT per promotion.
+    try {
+      const r = await reserveAndGrant(promo, subscription, subscription.orgId, cents, dedupeKey, {
+        planPriceCents: ctx.planPriceCents, details: { periodKey }, otherPromotionCents: periodPromotionCents,
+      });
+      if (r.granted) periodPromotionCents += cents;
+    } catch (err) {
+      logger.error('Recurring promotion grant errored (fail-soft)', {
+        promotionId: promo._id, orgId: subscription.orgId, periodKey, error: errorMessage(err),
+      });
     }
-
-    const reserved = await Promotion.findOneAndUpdate(reserveGuard(promo, cents), { $inc: { spentCents: cents, grantsCount: 1 } }, { new: true });
-    if (!reserved) continue; // budget/cap exhausted → stop
-    // The campaign's shared budget, as in `reserveAndGrant`.
-    if (promo.campaign && !(await reserveCampaignBudget(promo.campaign, cents))) {
-      await Promotion.updateOne({ _id: promo._id }, { $inc: { spentCents: -cents, grantsCount: -1 } });
-      continue;
-    }
-    const releaseBoth = async (): Promise<void> => {
-      await Promotion.updateOne({ _id: promo._id }, { $inc: { spentCents: -cents, grantsCount: -1 } });
-      if (promo.campaign) await releaseCampaignBudget(promo.campaign, cents);
-    };
-
-    let ref: { kind: string; ref: string } | undefined;
-    if (provider.applyUsageCredit && subscription.externalCustomerId) {
-      try {
-        const r = await provider.applyUsageCredit(subscription.externalCustomerId, cents, `promo-${dedupeKey}`);
-        ref = r.ref;
-      } catch {
-        await releaseBoth();
-        continue;
-      }
-    }
-    // Guarded atomic write so it can't clobber — or be clobbered by — a
-    // concurrent credit write on the same ledger. The dedupeKey guard keeps
-    // it idempotent per period; the reservation is compensated if it loses.
-    const committed = await Subscription.findOneAndUpdate(
-      { _id: subscription._id, creditLedger: { $not: { $elemMatch: { dedupeKey } } } },
-      { $push: { creditLedger: creditLedgerEntry({ discountId: ledgerId(promo._id), cents, fulfillmentRef: ref, dedupeKey, campaign: promo.campaign }) }, $inc: { creditBalanceCents: cents } },
-      { new: true },
-    );
-    if (!committed) {
-      await releaseBoth();
-      continue;
-    }
-    periodPromotionCents += cents;
-    await createBillingEvent(subscription.orgId, 'promotion_granted', { promotionId: promo._id, cents, campaign: promo.campaign, periodKey }, subscription._id.toString());
   }
 }
 
@@ -772,7 +795,7 @@ export async function qualifyReferral(refereeOrgId: string): Promise<void> {
   const refereeSub = await loadManageableSubscription(refereeOrgId);
   const refereeCtx = refereeSub ? await contextForSubscription(refereeSub) : null;
   if (refereeSub && refereeCtx) {
-    const r = await reserveAndGrant(promo, refereeSub, refereeOrgId, promotionCreditCents(promo, refereeCtx.planPriceCents), dedupeKeyFor(promo._id, refereeOrgId), refereeCtx.planPriceCents, undefined, { referral: 'referee', referrerOrgId: referral.referrerOrgId });
+    const r = await reserveAndGrant(promo, refereeSub, refereeOrgId, promotionCreditCents(promo, refereeCtx.planPriceCents), dedupeKeyFor(promo._id, refereeOrgId), { planPriceCents: refereeCtx.planPriceCents, details: { referral: 'referee', referrerOrgId: referral.referrerOrgId } });
     if (r.granted) refereeCents = r.cents ?? 0;
   }
 
@@ -783,7 +806,7 @@ export async function qualifyReferral(refereeOrgId: string): Promise<void> {
   if (referrerSub && referrerCtx) {
     const cents = promotionCreditCents({ unit: promo.unit, value: promo.referrerValue ?? promo.value, perOrgCapCents: promo.perOrgCapCents }, referrerCtx.planPriceCents);
     const dedupeKey = `promo:${promo._id}:${referral.referrerOrgId}:ref:${refereeOrgId}`;
-    const r = await reserveAndGrant(promo, referrerSub, referral.referrerOrgId, cents, dedupeKey, referrerCtx.planPriceCents, undefined, { referral: 'referrer', refereeOrgId });
+    const r = await reserveAndGrant(promo, referrerSub, referral.referrerOrgId, cents, dedupeKey, { planPriceCents: referrerCtx.planPriceCents, details: { referral: 'referrer', refereeOrgId } });
     if (r.granted) referrerCents = r.cents ?? 0;
   }
 

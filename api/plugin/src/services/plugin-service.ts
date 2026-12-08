@@ -246,8 +246,9 @@ export class PluginService extends CrudService<
   }
 
   /**
-   * Batched, EXACT-id sibling of {@link findById} for bulk routes: the rows among
-   * `ids` visible to `orgId` (own org + public; soft-deleted excluded). Uncached.
+   * Batched, EXACT-id sibling of {@link findById} for bulk routes: the ACTIVE rows
+   * among `ids` visible to `orgId` (own org + public; inactive and soft-deleted
+   * rows excluded, as bulk delete / update exclude them). Uncached.
    * `inArray` (not the prefix-matching id filter) so a bulk visibility check sees
    * precisely the rows named.
    */
@@ -427,12 +428,21 @@ export class PluginService extends CrudService<
         .set({ ...safeData, updatedAt: now, updatedBy: actor })
         .where(and(
           ...conditions,
+          // Not yanked NOW: the check above read the row before the lock, so a
+          // yank committing in between would otherwise be made the default.
+          isNull(schema.plugin.yankedAt),
+          ne(schema.plugin.lifecycle, 'yanked'),
           ...(expected ? [sql`date_trunc('milliseconds', ${schema.plugin.updatedAt}) = ${expected.toISOString()}::timestamptz`] : []),
         ))
         .returning();
-      // A token that went stale after the first read: throwing rolls the
-      // siblings' demotion back with it.
-      if (!row && expected) throw conflict(target.updatedAt);
+      // Nothing written: a yank or a change that landed after the first read.
+      // Throwing rolls the siblings' demotion back with it.
+      if (!row) {
+        const [current] = await tx.select({ yankedAt: schema.plugin.yankedAt, lifecycle: schema.plugin.lifecycle, updatedAt: schema.plugin.updatedAt })
+          .from(schema.plugin).where(and(...conditions));
+        if (current && isYankedVersion(current)) throw yankedNotDefault(target.name);
+        if (expected) throw conflict(current?.updatedAt ?? target.updatedAt);
+      }
       return (row as Plugin | undefined) ?? null;
     });
 
@@ -943,22 +953,25 @@ export class PluginService extends CrudService<
   ): Promise<Plugin | null> {
     assertNotManaged(existing.name);
     const now = new Date();
-    const yanked = isYankedVersion(existing);
+    // The yank / deprecation state is read from the ROW being written, not from
+    // `existing` (the caller's earlier read): a yank landing in between must not
+    // be overwritten with `deprecated`, nor a fresh deprecation be kept.
+    const p = schema.plugin;
     const updated = await withTenantTx(async (tx) => {
       const [row] = await tx
-        .update(schema.plugin)
+        .update(p)
         .set(opts.deprecated
           ? {
-            deprecatedAt: existing.deprecatedAt ?? now,
+            deprecatedAt: sql`coalesce(${p.deprecatedAt}, ${now.toISOString()}::timestamptz)` as unknown as Date,
             deprecationMessage: opts.message ?? null,
-            ...(yanked ? {} : { lifecycle: 'deprecated' as const }),
+            lifecycle: sql`CASE WHEN ${p.yankedAt} IS NOT NULL OR ${p.lifecycle} = 'yanked' THEN ${p.lifecycle} ELSE 'deprecated' END` as unknown as Plugin['lifecycle'],
             updatedAt: now,
             updatedBy: userId,
           }
           : {
             deprecatedAt: null,
             deprecationMessage: null,
-            ...(yanked || existing.lifecycle !== 'deprecated' ? {} : { lifecycle: 'production' as const }),
+            lifecycle: sql`CASE WHEN ${p.lifecycle} = 'deprecated' THEN 'production' ELSE ${p.lifecycle} END` as unknown as Plugin['lifecycle'],
             updatedAt: now,
             updatedBy: userId,
           })
@@ -1011,6 +1024,35 @@ export class PluginService extends CrudService<
     return { yanked, promoted };
   }
 
+  /**
+   * Retire a version whose registry image was just pruned (storage reclaim):
+   * deactivate it so nothing resolves it to a deleted manifest, and move the
+   * default on if it was the default. The row stays — the delete path owns
+   * tombstones, quota refunds and kept sources. Never throws: the image is
+   * already gone, so a failure here is logged rather than turned into a
+   * "nothing was pruned" answer.
+   */
+  async retirePrunedVersion(target: { id: string; name: string; version: string; isDefault: boolean }, orgId: string, userId: string = SYSTEM_ACTOR_ID): Promise<{ retired: Plugin | null; promoted: Plugin | null }> {
+    try {
+      const retired = await withTenantTx(async (tx) => {
+        const [row] = await tx
+          .update(schema.plugin)
+          .set({ isActive: false, isDefault: false, updatedAt: new Date(), updatedBy: userId })
+          .where(and(eq(schema.plugin.id, target.id), eq(schema.plugin.orgId, orgId), isNull(schema.plugin.deletedAt)))
+          .returning();
+        return (row as Plugin | undefined) ?? null;
+      });
+      if (!retired) return { retired: null, promoted: null };
+      await this.afterWrite(retired, userId);
+      const promoted = target.isDefault ? await this.promoteNextDefault(orgId, target, userId) : null;
+      this.refreshDeclared(orgId, target.name);
+      return { retired, promoted };
+    } catch (err) {
+      logger.error('A pruned version could not be retired; it still resolves to a deleted image', { orgId, name: target.name, version: target.version, error: errorMessage(err) });
+      return { retired: null, promoted: null };
+    }
+  }
+
   /** Whether the row is still there (not soft-deleted): tells a lost race (409) from a gone row (null). */
   private async liveRowExists(id: string, orgId: string): Promise<boolean> {
     const rows = await withTenantTx((tx) => tx.select({ id: schema.plugin.id }).from(schema.plugin)
@@ -1043,7 +1085,8 @@ export class PluginService extends CrudService<
       const [row] = await tx
         .update(schema.plugin)
         .set({
-          lifecycle: existing.deprecatedAt ? 'deprecated' : 'production',
+          // From the row's own deprecation, not the caller's earlier read of it.
+          lifecycle: sql`CASE WHEN ${schema.plugin.deprecatedAt} IS NOT NULL THEN 'deprecated' ELSE 'production' END` as unknown as Plugin['lifecycle'],
           yankedAt: null,
           yankReason: null,
           updatedAt: now,

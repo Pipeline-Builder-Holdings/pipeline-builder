@@ -74,8 +74,8 @@ const actor = (c: Caller) => actorId({ userId: c.userId });
  * Managers so two-person approval and holiday cover always work; below TWO
  * eligible approvers a superadmin must act as the second one.
  */
-export const MIN_ECOSYSTEM_MANAGERS = 3;
-export const TWO_PERSON_MIN_APPROVERS = 2;
+const MIN_ECOSYSTEM_MANAGERS = 3;
+const TWO_PERSON_MIN_APPROVERS = 2;
 
 /** An approver count with its shortage flags (null count = platform didn't answer). */
 export interface ApproverStanding {
@@ -97,7 +97,7 @@ function standing(permission: DecisionPermission, count: ApproverCount | null): 
 }
 
 /** The system org's approver standing for both decision permissions (no conflicts applied). */
-export async function approverStanding(): Promise<{ minimum: number; twoPersonMinimum: number; moderate: ApproverStanding; verify: ApproverStanding }> {
+async function approverStanding(): Promise<{ minimum: number; twoPersonMinimum: number; moderate: ApproverStanding; verify: ApproverStanding }> {
   const [moderate, verify] = await Promise.all([
     platformReads().approvers('plugins:moderate'),
     platformReads().approvers('publishers:verify'),
@@ -252,6 +252,24 @@ async function requestAdvisory(r: { payload: Record<string, unknown> | null }) {
  * different manager (second-approve). N28 to the other managers.
  */
 async function openModeration(moderator: Caller, publisher: Publisher, action: string, extra: { listing?: PluginListing; version?: string; reason?: string | null }) {
+  // Opening IS the first approval, so it answers to separation of duties like
+  // any decision: a manager who belongs to the publisher's org must not supply
+  // one of the two approvals that lift its own suspension or grant it Verified.
+  const asRequest = { submittedBy: null, submittedOrgId: SYSTEM_ORG_ID, status: 'pending', firstApprovedBy: null, payload: {} } as unknown as PluginPublishRequest;
+  const conflict = await conflictOfInterest(moderator, asRequest, publisher, { deep: true });
+  if (conflict.conflict) {
+    incCounter('ecosystem_separation_of_duties_refused_total', { kind: 'moderation' });
+    ecosystemAudit({
+      action: 'plugin.request.approve',
+      actor: actor(moderator),
+      affectedOrgId: publisher.ownerOrgId,
+      targetType: 'publisher',
+      targetId: publisher.id,
+      outcome: 'failure',
+      details: { kind: 'moderation', action, refusal: ErrorCode.SEPARATION_OF_DUTIES, reason: conflict.reason?.slice(0, 200) ?? null },
+    });
+    throw new EcosystemError(ErrorCode.SEPARATION_OF_DUTIES, conflict.reason!);
+  }
   const name = `${action}:${extra.listing?.id ?? publisher.id}${extra.version ? `@${extra.version}` : ''}`;
   const duplicate = (await requests.list({ publisherId: publisher.id, statuses: OPEN_STATUSES, kinds: ['moderation'] }))
     .find((r) => r.payload?.name === name);

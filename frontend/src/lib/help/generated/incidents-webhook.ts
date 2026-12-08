@@ -1,6 +1,6 @@
 // GENERATED FROM docs/incidents-webhook.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 41c3d7830123fb0f04f8d5a4e9b3854108399b08cb1a3e2b144f59014c470f94
+// SOURCE-SHA256: da08cee1e3fb7a3dc362f1afcc71d1b2967a0b240b7d8f2bc21849925f42aba4
 // SPDX-License-Identifier: Apache-2.0
 import { Siren } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -228,7 +228,7 @@ export const incidentsWebhookTopic: HelpTopic = {
               "resolvedAt",
               "ISO 8601 (offset)",
               "no",
-              "When it resolved. Omit for an open incident; send a follow-up POST to set it."
+              "When it resolved. Omit for an open incident; send a follow-up POST to set it. Must not be before openedAt."
             ],
             [
               "severity",
@@ -388,7 +388,7 @@ export const incidentsWebhookTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Alerts missing an environment label, a fingerprint (and no groupKey), or a valid startsAt are skipped, and the response reports { received, ingested, skipped, ok }. A batch of more than 1000 alerts is rejected with 400 VALIDATION_ERROR so the sender re-batches; it is never silently truncated. Set an environment label on your alerting rules that matches the environment you declared on the deploy stage."
+          "content": "Alerts missing an environment label, a fingerprint (and no groupKey), or a valid startsAt, or whose endsAt is before startsAt, are skipped, and the response reports { received, ingested, skipped, ok }. A batch of more than 1000 alerts is rejected with 400 VALIDATION_ERROR so the sender re-batches; it is never silently truncated. Set an environment label on your alerting rules that matches the environment you declared on the deploy stage."
         }
       ]
     },

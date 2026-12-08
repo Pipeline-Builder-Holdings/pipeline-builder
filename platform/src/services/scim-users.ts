@@ -105,7 +105,7 @@ import { withMongoTransaction } from '../utils/mongo-tx.js';
 const logger = createLogger('scim-service');
 
 /** The membership a SCIM `id` names, or 404. The id is the platform user id. */
-export async function requireMembership(orgId: string, id: string): Promise<UserOrganizationDocument> {
+async function requireMembership(orgId: string, id: string): Promise<UserOrganizationDocument> {
   if (!Types.ObjectId.isValid(id)) throw scimNotFound('User');
   const membership = await UserOrganization.findOne({ userId: new Types.ObjectId(id), organizationId: toOrgId(orgId) });
   if (!membership) throw scimNotFound('User');
@@ -316,6 +316,11 @@ export async function createUser(ctx: ScimContext, body: Record<string, unknown>
   return { resource: await getUser(ctx, String(userId)), action: 'create', changed: ['userName', 'active'] };
 }
 
+/** The SCIM seat-limit refusal, carrying the account's current cap. */
+function seatLimitRefusal(orgId: string): () => Promise<Error> {
+  return async () => scimSeatLimit((await pooledSeatUsage(orgId)).limit);
+}
+
 /**
  * The transactional half of {@link createUser}, split out so the duplicate-key
  * race has one place to be translated.
@@ -326,11 +331,6 @@ export async function createUser(ctx: ScimContext, body: Record<string, unknown>
  * `uniqueness`, and an IdP knows what to do with a 409 — so it is reported
  * identically rather than as a 500 the sync would retry forever.
  */
-/** The SCIM seat-limit refusal, carrying the account's current cap. */
-function seatLimitRefusal(orgId: string): () => Promise<Error> {
-  return async () => scimSeatLimit((await pooledSeatUsage(orgId)).limit);
-}
-
 async function createMembership(
   ctx: ScimContext,
   input: {
@@ -403,7 +403,7 @@ async function createMembership(
  * would be an account takeover by rename, and silently accepting the change while
  * leaving the email alone would leave the IdP believing a rename it can never see
  * took effect. A first claim (a membership SCIM adopts, whose `scim.userName` is
- * still unset) is fine; a later CHANGE is `mutability`.
+ * still unset) is fine; a later CHANGE — clearing included — is `mutability`.
  */
 function applyAttributes(
   membership: UserOrganizationDocument,
@@ -417,7 +417,9 @@ function applyAttributes(
   const current: ScimMembershipState = stored
     ? { ...(typeof stored.toObject === 'function' ? stored.toObject() : stored) }
     : {};
-  if (attrs.userName && current.userName && attrs.userName !== current.userName) {
+  // CLEARING counts as a change: emptying the stored value first would turn the
+  // next write into a "first claim" and walk straight round this rule.
+  if (current.userName && attrs.userName !== undefined && attrs.userName !== current.userName) {
     throw scimMutability(
       'userName is immutable: it identifies the Pipeline Builder account behind this membership. '
       + 'Remove this user and provision the new address instead.',
@@ -448,6 +450,11 @@ async function saveAttributes(membership: UserOrganizationDocument, applied: { c
   return applied.changed;
 }
 
+interface ActiveChange {
+  changed: string[];
+  revokedInvitations: RevokedInvitation[];
+}
+
 /**
  * Flip a membership's active flag, with every consequence that carries.
  *
@@ -458,11 +465,6 @@ async function saveAttributes(membership: UserOrganizationDocument, applied: { c
  * org. Activating re-charges a seat through the pooled cap and restores the Roles
  * their current groups map to.
  */
-interface ActiveChange {
-  changed: string[];
-  revokedInvitations: RevokedInvitation[];
-}
-
 async function setActive(ctx: ScimContext, membership: UserOrganizationDocument, active: boolean): Promise<ActiveChange> {
   if (membership.isActive === active) return { changed: [], revokedInvitations: [] };
   if (membership.role === 'owner') throw scimOwnerProtected();
@@ -517,7 +519,11 @@ export async function replaceUser(ctx: ScimContext, id: string, body: Record<str
   // is only reached for a deactivation, and the attributes are deliberately
   // ignored rather than half-applied.
   if (ctx.entitled) {
-    changed.push(...await saveAttributes(membership, applyAttributes(membership, scimAttributes(body))));
+    // A PUT that omits `userName` (a REQUIRED attribute) keeps the adopted one
+    // rather than clearing it — see applyAttributes.
+    const { userName, ...rest } = scimAttributes(body);
+    const attrs = userName === null ? rest : { ...rest, userName };
+    changed.push(...await saveAttributes(membership, applyAttributes(membership, attrs)));
   }
   const flip = await setActive(ctx, membership, active);
   changed.push(...flip.changed);

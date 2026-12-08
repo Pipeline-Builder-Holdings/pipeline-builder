@@ -29,6 +29,8 @@ jest.unstable_mockModule('../src/helpers/account-membership.js', () => ({
   hasMembershipInAccount: (...a: unknown[]) => mockHasMembershipInAccount(...a),
 }));
 jest.unstable_mockModule('../src/models/index.js', () => ({
+  // A password change drops any outstanding forgot-password link (services/password-rotation.ts).
+  PasswordResetToken: { deleteMany: async () => ({ deletedCount: 0 }) },
   Role: {},
   RoleAssignment: {},
   User: {

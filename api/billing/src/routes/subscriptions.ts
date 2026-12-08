@@ -23,6 +23,7 @@ import { Router } from 'express';
 import type { Request, RequestHandler, Response } from 'express';
 import { isValidObjectId } from 'mongoose';
 import { config } from '../config.js';
+import { billingReturnUrl } from './billing-return-url.js';
 import { applyPlanTierChange, applyTierIncludedAddonPrune } from '../helpers/addon-prune.js';
 import { syncProviderAddons, type PrunedAddon } from '../helpers/addon-prune.js';
 import { billingServiceAuth, calculatePeriodEnd, createBillingEvent, isVersionConflict, restartPeriod } from '../helpers/billing-helpers.js';
@@ -133,6 +134,20 @@ function refuseMarketplaceManaged(
   if (config.billingProvider !== 'aws-marketplace') return false;
   sendError(res, 409, message, ErrorCode.CONFLICT);
   return true;
+}
+
+/**
+ * Refuse a lifecycle change to a row not yet bound to its provider subscription
+ * (the in-app create's bind window: the row is reserved before the provider
+ * calls and gets its `externalId` a moment later). There is nothing to move at
+ * the provider yet, and changing the row LOCALLY would grant a plan the provider
+ * subscription — bound right after, on the original price — never bills.
+ * Returns the provider id, or null once the 409 has been sent.
+ */
+function boundExternalIdOr409(res: Response, subscription: { externalId?: string | null }): string | null {
+  if (subscription.externalId) return subscription.externalId;
+  sendError(res, 409, 'This subscription is still being set up — try again in a moment.', ErrorCode.CONFLICT);
+  return null;
 }
 
 /**
@@ -270,11 +285,10 @@ export function createSubscriptionRoutes(): Router {
     const customerId = prior?.externalCustomerId
       || await provider.createCustomer(orgId, customerEmail, `checkout_cust_${orgId}`);
 
-    const origin = (req.headers.origin as string | undefined) || config.frontendUrl;
-    if (!origin) return sendError(res, 400, 'Cannot determine a return URL for checkout (no Origin header or configured frontend URL)', ErrorCode.VALIDATION_ERROR);
     // The Billing tab of Usage & billing; it already carries a query, so the
     // Checkout outcome is appended with `&` (the tab reads and clears `checkout`).
-    const base = `${origin.replace(/\/$/, '')}/dashboard/usage?tab=billing`;
+    const base = billingReturnUrl(req);
+    if (!base) return sendError(res, 400, 'Cannot determine a return URL for checkout (no Origin header or configured frontend URL)', ErrorCode.VALIDATION_ERROR);
     const url = await provider.createCheckoutSession(customerId, planId, interval, {
       orgId,
       successUrl: `${base}&checkout=success`,
@@ -482,11 +496,13 @@ export function createSubscriptionRoutes(): Router {
     const effectiveInterval = intervalChanged && interval ? interval : subscription.interval;
 
     // A row not yet bound to a provider subscription (an in-app create's bind
-    // window) has no provider price to move — skipped, as the admin override
-    // does, rather than handing the provider an empty id (a 500).
-    if ((planChanged || intervalChanged) && subscription.externalId) {
+    // window) has no provider price to move — refused rather than changed
+    // locally only (see boundExternalIdOr409). The admin override alone may skip it.
+    if (planChanged || intervalChanged) {
+      const externalId = boundExternalIdOr409(res, subscription);
+      if (!externalId) return;
       try {
-        await getPaymentProvider().updateSubscription(subscription.externalId, effectivePlanId, effectiveInterval);
+        await getPaymentProvider().updateSubscription(externalId, effectivePlanId, effectiveInterval);
       } catch (err) {
         // UNKNOWN outcome (timeout / connection loss / 5xx): the provider may
         // have applied the change. Nothing local has moved yet, and if it did
@@ -658,6 +674,8 @@ export function createSubscriptionRoutes(): Router {
     if (!subscription) {
       return sendError(res, 404, 'Active subscription not found', ErrorCode.NOT_FOUND);
     }
+    const externalId = boundExternalIdOr409(res, subscription);
+    if (!externalId) return;
 
     // Local flip, then the provider, rolled back on provider failure: left
     // persisted, cancelAtPeriodEnd=true would tell the customer "canceled" while
@@ -677,7 +695,7 @@ export function createSubscriptionRoutes(): Router {
       return sendError(res, 409, 'This subscription is already scheduled to cancel', ErrorCode.CONFLICT);
     }
     try {
-      await getPaymentProvider().cancelSubscription(subscription.externalId || '');
+      await getPaymentProvider().cancelSubscription(externalId);
     } catch (err) {
       if (isProviderOutcomeUnknown(err)) {
         await markProviderReconcilePending(subscription, 'cancel', true, err, req.user?.sub);
@@ -752,6 +770,8 @@ export function createSubscriptionRoutes(): Router {
         ErrorCode.NOT_FOUND,
       );
     }
+    const externalId = boundExternalIdOr409(res, subscription);
+    if (!externalId) return;
 
     // Mirror cancel: keep local + provider state in sync by reverting the
     // local flip if the upstream reactivate fails (otherwise the user thinks
@@ -763,7 +783,7 @@ export function createSubscriptionRoutes(): Router {
       return sendError(res, 409, 'This subscription is no longer scheduled to cancel', ErrorCode.CONFLICT);
     }
     try {
-      await getPaymentProvider().reactivateSubscription(subscription.externalId || '');
+      await getPaymentProvider().reactivateSubscription(externalId);
     } catch (err) {
       if (isProviderOutcomeUnknown(err)) {
         await markProviderReconcilePending(subscription, 'reactivate', false, err, req.user?.sub);

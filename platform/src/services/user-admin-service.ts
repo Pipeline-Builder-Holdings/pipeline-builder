@@ -4,6 +4,7 @@
 import { createLogger } from '@pipeline-builder/api-core';
 import { isAdminOrgRole, type OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { Types } from 'mongoose';
+import { assignSystemSuperAdminRole } from './platform-admin-roles.js';
 import type { RoleAssignmentActor } from './role-authority.js';
 import { RL_ROLE_NOT_FOUND } from './roles-errors.js';
 import { assertActorMayAssignBuiltinAdmin, assignBuiltinAdminRole, ensureBaselineRole, recomputeUserOrgRole, removeBuiltinAdminRole } from './roles-service.js';
@@ -17,7 +18,7 @@ import { assertNewPasswordAcceptable } from '../helpers/password-policy.js';
 import { withSeatGuard } from '../helpers/seats.js';
 import { publishUserRevocation, publishUserDeletionRevocation } from '../helpers/session-revocation.js';
 import { orgFeatureOverrides } from '../helpers/user-response.js';
-import { User, Organization, UserOrganization, Role, RoleAssignment, type UserData } from '../models/index.js';
+import { PasswordResetToken, User, Organization, UserOrganization, Role, RoleAssignment, type UserData } from '../models/index.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -209,7 +210,6 @@ class UserAdminService {
         username,
         email,
         password: input.password,
-        isSuperAdmin: !!input.isSuperAdmin,
         isEmailVerified: true,
       });
 
@@ -268,11 +268,21 @@ class UserAdminService {
         await recomputeUserOrgRole(user._id, orgObjectId, session);
       }
 
+      // Platform-admin is the system-org Super Admin ROLE, never the bare flag:
+      // a flag with no Role behind it is cleared by the next system-org
+      // recompute — immediately, for a user created INTO the system org with a
+      // role above (the response then claimed a superadmin the database did
+      // not hold). The same assignment + recompute as `grantPlatformAdmin`, in
+      // this transaction so the account and its grant commit together.
+      if (input.isSuperAdmin) await assignSystemSuperAdminRole(user._id, session);
+      const stored = await User.findById(user._id).select('+isSuperAdmin').session(session).lean();
+
       return {
         id: String(user._id),
         username: user.username,
         email: user.email,
-        isSuperAdmin: user.isSuperAdmin ?? false,
+        // What the database now holds, not what was asked for.
+        isSuperAdmin: stored?.isSuperAdmin === true,
         isEmailVerified: user.isEmailVerified,
         organizationId: input.organizationId,
         role: input.organizationId ? (input.role ?? 'member') : undefined,
@@ -287,7 +297,8 @@ class UserAdminService {
   /**
    * Mutating update of a user record: username, email, password, role-in-org,
    * and (system-admin only) organization assignment. Returns the saved
-   * user + the change list. Validation errors throw UA_USERNAME_TAKEN /
+   * user + the change list (and `previousEmail` when the sign-in address moved,
+   * so the caller can tell its owner). Validation errors throw UA_USERNAME_TAKEN /
    * UA_EMAIL_TAKEN / UA_USER_NOT_FOUND / UA_ORG_NOT_FOUND.
    */
   async updateUserById(
@@ -309,6 +320,8 @@ class UserAdminService {
     },
   ) {
     const changes: string[] = [];
+    /** The address an email change replaced — its owner is told (see the controller). */
+    let previousEmail: string | undefined;
     // An admin RESET is a password being set: the person's org policy
     // (strictest across their orgs, plus a target org being assigned) and the
     // breached-password check apply — checked BEFORE the transaction, so the
@@ -327,6 +340,7 @@ class UserAdminService {
     const updatedUser = await withMongoTransaction(async (session) => {
       // The body may re-run on a transient error: start each attempt clean.
       changes.length = 0;
+      previousEmail = undefined;
       const user = await User.findById(id).select('+password +emailVerificationToken +emailVerificationExpires').session(session);
       if (!user) throw new Error(UA_USER_NOT_FOUND);
 
@@ -340,12 +354,15 @@ class UserAdminService {
         changes.push('username');
       }
 
-      if (body.email !== undefined) {
+      // Re-sending the CURRENT address (an edit form that posts every field) is
+      // not a change: it must not un-verify the account or mail a change notice.
+      if (body.email !== undefined && body.email.trim().toLowerCase() !== user.email) {
         const exists = await User.findOne({
           email: body.email.trim().toLowerCase(),
           _id: { $ne: new Types.ObjectId(id) },
         }).session(session);
         if (exists) throw new Error(UA_EMAIL_TAKEN);
+        previousEmail = user.email;
         user.email = body.email.trim().toLowerCase();
         user.isEmailVerified = false;
         // A verification link mailed to the OLD address must not verify the new
@@ -460,6 +477,12 @@ class UserAdminService {
       await user.save({ session });
       // ...and every refresh-session slot goes with the bumped tokenVersion.
       if (changes.includes('password')) await deleteAllSlots(user._id, session);
+      // An outstanding forgot-password link dies with the password it was minted
+      // to replace, and with the address it was mailed to (as on the
+      // self-service paths): left live, it would set a password over the reset.
+      if (changes.includes('password') || changes.includes('email')) {
+        await PasswordResetToken.deleteMany({ userId: user._id }, { session });
+      }
       return user;
     });
 
@@ -481,7 +504,14 @@ class UserAdminService {
     // never the target's (possibly foreign) last-active org.
     const viewOrgId = options.scopeOrgId ?? updatedUser.lastActiveOrgId?.toString();
     const { organizationName, activeOrgRole } = await loadActiveOrgInfo(updatedUser._id, viewOrgId);
-    return { user: updatedUser, changes, organizationName, activeOrgRole, accessKeysRevoked };
+    return {
+      user: updatedUser,
+      changes,
+      organizationName,
+      activeOrgRole,
+      accessKeysRevoked,
+      ...(previousEmail ? { previousEmail } : {}),
+    };
   }
 
   /**

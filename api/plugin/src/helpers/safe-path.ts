@@ -13,14 +13,10 @@ import { ValidationError } from '@pipeline-builder/api-core';
  * cycle back through plugin-spec.ts.
  */
 export function validateSafePath(label: string, rawPath: string): string {
+  // `path.normalize` collapses repeated separators, and `isAbsolute` covers a
+  // leading one; `..` is refused anywhere in the name (conservatively).
   const normalized = path.normalize(rawPath);
-  if (
-    normalized.includes('\0') ||
-    normalized.includes('..') ||
-    path.isAbsolute(normalized) ||
-    normalized.includes(path.sep + path.sep) ||
-    normalized.startsWith(path.sep)
-  ) {
+  if (normalized.includes('\0') || normalized.includes('..') || path.isAbsolute(normalized)) {
     throw new ValidationError(`Invalid ${label} path: must not contain path traversal or be absolute`);
   }
   return normalized;

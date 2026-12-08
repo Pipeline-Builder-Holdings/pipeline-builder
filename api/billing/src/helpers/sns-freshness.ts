@@ -17,10 +17,10 @@
 import { WEBHOOK_DONE_TTL_SECONDS } from '../config/webhook-retention.js';
 
 /** Oldest accepted message: one day inside the dedupe marker's lifetime. */
-export const SNS_MAX_MESSAGE_AGE_MS = (WEBHOOK_DONE_TTL_SECONDS - 24 * 60 * 60) * 1000;
+const SNS_MAX_MESSAGE_AGE_MS = (WEBHOOK_DONE_TTL_SECONDS - 24 * 60 * 60) * 1000;
 
 /** Tolerated clock skew for a message stamped in the future. */
-export const SNS_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
+const SNS_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * Why a (signature-verified) SNS message's `Timestamp` is unacceptable, or null

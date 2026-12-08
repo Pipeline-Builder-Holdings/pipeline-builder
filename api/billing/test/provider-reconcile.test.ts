@@ -185,6 +185,23 @@ describe('reconcileUnknownProviderOutcomes', () => {
     );
   });
 
+  it('leaves an ENDED subscription to the stale-period pass even when the provider still reports a flag', async () => {
+    // A canceled Stripe sub reports cancel_at_period_end=false: adopting it wrote
+    // the user's cancel back to "not cancelling" and counted a revert that never happened.
+    rows = [sub({ op: 'cancel', intendedCancelAtPeriodEnd: true, at: AT })];
+    mockGetSubscription.mockResolvedValue({ status: 'canceled', cancelAtPeriodEnd: false });
+
+    await reconcileUnknownProviderOutcomes();
+
+    expect(mockIncCounter).toHaveBeenCalledWith('billing_provider_reconcile_total', { outcome: 'no_flag' });
+    expect(mockIncCounter).not.toHaveBeenCalledWith('billing_provider_reconcile_total', { outcome: 'reverted' });
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      { '_id': expect.anything(), 'metadata.providerReconcilePending.at': AT },
+      { $unset: { 'metadata.providerReconcilePending': '' } },
+    );
+    expect(mockUpdateOne).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ $set: expect.anything() }));
+  });
+
   it('clears a malformed marker', async () => {
     rows = [sub({ op: 'bogus', at: AT })];
     await reconcileUnknownProviderOutcomes();

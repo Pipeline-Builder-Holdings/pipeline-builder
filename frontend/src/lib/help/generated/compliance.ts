@@ -1,6 +1,6 @@
 // GENERATED FROM docs/compliance.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5f9a08e0f314028658bb74cac0c9bd4d529a0dbe5893438dec4107f6a6748491
+// SOURCE-SHA256: 4881bba71837491e67f12ac9e42def4d9d48a7d07b3113ba2eeda8e8f9eb2687
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -61,7 +61,7 @@ export const complianceTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Inline check — a plugin upload, update or deploy, or a pipeline create or update (single and bulk), calls /compliance/validate/... synchronously. error and critical violations block the operation with a 403.",
+            "Inline check — a plugin upload, update or deploy, a pipeline create or update (single and bulk), or a pipeline deploy request, calls /compliance/validate/... synchronously. error and critical violations block the operation with a 403.",
             "Rule merge — the engine evaluates the org's own rules plus its active subscribed published rules. A parent rule marked propagateToChildren also applies to nested teams.",
             "Async re-check — plugin and pipeline mutations enqueue a BullMQ event; a background worker re-evaluates the changed entity under its own tenant scope.",
             "Bulk / scheduled scans — POST /compliance/scans, or a cron scan-schedule, sweeps the org's full inventory through the same engine on demand or on a recurring basis.",
@@ -924,6 +924,10 @@ export const complianceTopic: HelpTopic = {
             [
               "Pipeline update (PUT /api/pipelines/:id, bulk update)",
               "Blocked (403) when the change touches a field rules read"
+            ],
+            [
+              "Pipeline deploy (POST /api/pipelines/:pipelineId/deploys)",
+              "The stored pipeline is re-checked as it is now before the deploy is queued: blocked (403 COMPLIANCE_VIOLATION, \"Deploy blocked by compliance rules\") if error or critical violations"
             ]
           ]
         },
@@ -1201,6 +1205,16 @@ export const complianceTopic: HelpTopic = {
               "Port"
             ],
             [
+              "COMPLIANCE_BYPASS",
+              "false",
+              "Set on the calling (plugin/pipeline) service: true turns an unreachable compliance service into a pass (fail-open). Unset, an outage rejects the write with 503 COMPLIANCE_SERVICE_UNAVAILABLE"
+            ],
+            [
+              "COMPLIANCE_VALIDATE_TIMEOUT_MS",
+              "4000",
+              "Set on the calling service: per-attempt timeout of a validation call"
+            ],
+            [
               "CACHE_TTL_COMPLIANCE_RULES_SECONDS",
               "60",
               "Active rules cache TTL (seconds)"
@@ -1213,7 +1227,7 @@ export const complianceTopic: HelpTopic = {
             [
               "COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS",
               "7",
-              "How far ahead of expiresAt the daily expiry sweep warns the org (one in-app notice per exemption); the same sweep moves lapsed approved exemptions to expired"
+              "How far ahead of expiresAt (1–90 days) the daily expiry sweep warns the org (one in-app notice per exemption); the same sweep moves lapsed approved exemptions to expired"
             ],
             [
               "COMPLIANCE_MAX_REGEX_LENGTH",
@@ -1288,12 +1302,27 @@ export const complianceTopic: HelpTopic = {
             [
               "COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS / COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS",
               "86400000 / 60000",
-              "Retention prune cadence and first-run delay"
+              "Retention prune cadence (at least 60000) and first-run delay"
+            ],
+            [
+              "COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE",
+              "5000",
+              "Rows deleted per retention-prune batch (1–100000)"
+            ],
+            [
+              "COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS",
+              "120000",
+              "Retention prune cross-pod leader-lock TTL (ms, at least 1000; default LEADER_LOCK_DEFAULT_TTL_MS)"
             ],
             [
               "COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS / COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS",
               "86400000 / 90000",
-              "Exemption expiry sweep cadence and first-run delay"
+              "Exemption expiry sweep cadence (at least 60000) and first-run delay"
+            ],
+            [
+              "COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS",
+              "120000",
+              "Exemption expiry sweep cross-pod leader-lock TTL (ms, at least 1000; default LEADER_LOCK_DEFAULT_TTL_MS)"
             ],
             [
               "SCAN_SCHEDULER_INTERVAL_MS",

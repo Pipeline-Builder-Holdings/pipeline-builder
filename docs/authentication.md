@@ -663,7 +663,7 @@ why the switch is locked when it is.
 
 ### Setting up SSO (the wizard)
 
-**Settings → Single Sign-On** opens a six-step wizard when the org has no
+**Settings → Organization → Integrations → Single sign-on** opens a six-step wizard when the org has no
 connection yet:
 
 1. **Protocol & provider** — OIDC or SAML 2.0, plus a provider preset (Okta,
@@ -800,7 +800,7 @@ made in the directory reach Pipeline Builder at the member's next sign-in.
   there is no separate add-on. After a downgrade JIT turns off along with SSO;
   memberships and roles already granted stay exactly as they are.
 
-Mappings are managed on **Settings → Single Sign-On**, or through
+Mappings are managed on **Settings → Organization → Integrations → Single sign-on**, or through
 `GET/POST /organization/:id/idp/group-mappings` and
 `PUT/DELETE /organization/:id/idp/group-mappings/:mappingId`. Every provision and
 role change is audited (`sso.jit.provision`, `sso.jit.role.change`) and counted
@@ -821,7 +821,7 @@ organization. There is no org id in any path: the org is the one the presenting
 key belongs to, so a mis-copied URL can only ever fail, never cross tenants.
 
 **Credential:** a service-account key carrying the **`scim` scope**, issued on
-**Settings → Single Sign-On → SCIM provisioning** (which creates a dedicated
+**Settings → Organization → Integrations → Single sign-on → SCIM provisioning** (which creates a dedicated
 `scim-provisioning` service account on first use). Present it as
 `Authorization: Bearer pb_sa_…`. A person's token is refused outright — SCIM is
 machine-to-machine by construction — and a scoped key carries no permissions at
@@ -874,7 +874,8 @@ What the resources mean here:
 The rules a sync runs into:
 
 - **Verified domains.** A user can only be provisioned at an email whose domain
-  the org (or its account root) has verified under Settings → Domains. Anything
+  the org (or its account root) has verified under Settings → Organization →
+  General → Email domains. Anything
   else is a `400` `invalidValue`. Without this, knowing an address would be
   enough to staple a membership onto someone else's account.
 - **Seats.** Creating past the pooled seat limit is refused with a `403` whose
@@ -1015,7 +1016,7 @@ domain, issuer-bound account linking, no platform-administrator sign-in, the
 `sso` entitlement, and just-in-time membership when it is enabled. SAML rides
 that entitlement; it is **not** a separate add-on.
 
-Set it on **Settings → Single Sign-On**, under the same `org_idp:write` capability and
+Set it on **Settings → Organization → Integrations → Single sign-on**, under the same `org_idp:write` capability and
 step-up confirmation as the OIDC connection.
 
 #### What to give your identity provider
@@ -1284,7 +1285,7 @@ The same `OrgIdpConfig` is manageable from two places, which stay in lockstep
 | Surface | Who | Where |
 |---------|-----|-------|
 | **Superadmin / fleet** | Platform operators (Super Admin) | `/admin/org-idp` — register or edit SSO for **any** org on their behalf. The fleet roster of which orgs have SSO configured is the **SSO** tab on *All organizations*; per-org edits open from that org's detail page. |
-| **Org-admin self-service** | An org's own admin | Managed under the org's settings (Settings → Single Sign-On), gated on the `org_idp:write` capability — the customer's admin configures their own org's SSO, on **either protocol**, without an operator (`GET`/`PUT`/`PATCH`/`DELETE /organization/:id/idp`). |
+| **Org-admin self-service** | An org's own admin | Managed under the org's settings (Settings → Organization → Integrations → Single sign-on), gated on the `org_idp:write` capability — the customer's admin configures their own org's SSO, on **either protocol**, without an operator (`GET`/`PUT`/`PATCH`/`DELETE /organization/:id/idp`). |
 
 Both surfaces gate the secret-bearing writes behind step-up re-authentication,
 and the self-service surface additionally requires the org to be `sso`-entitled
@@ -1461,6 +1462,17 @@ without conditional UI get the explicit **Sign in with a passkey** button; both
 paths end at the same endpoint and open the same session as a password sign-in
 (same `issueTokens`, same refresh cookie, `amr: ['webauthn']`).
 
+The autofill request can be switched off for the whole deployment without a
+rebuild (`WEBAUTHN_AUTOFILL_ENABLED=false`, served to the page on `GET /config` as
+`passkeyAutofill`) — for a browser release that breaks conditional UI; the
+explicit button keeps working. The button's challenge lives longer than the
+autofill one (`WEBAUTHN_LOGIN_BUTTON_TTL_MS`, default 5 min, against
+`WEBAUTHN_CHALLENGE_TTL_MS`, default 2 min), because it is the path to a passkey
+on another device. Ceremony state lives in the shared pending-state store and is
+consumed once; on a Redis-less deployment the in-memory fallback is capped at
+`WEBAUTHN_MAX_PENDING_CEREMONIES` (default 1000) and, when full, refuses a new
+ceremony with `503 WEBAUTHN_BUSY` rather than evict one already under way.
+
 Passkey sign-in obeys the same rules as password sign-in: **refused for
 SSO-enforced domains** (those users must go through their IdP), the same
 rate-limit posture, and one opaque `401 INVALID_CREDENTIALS` for every refusal (an
@@ -1568,7 +1580,7 @@ signing in.
   tap or click the **Email or username** field and your passkeys are listed
   with your saved logins — pick yours and you are signed in, with nothing to
   type. If none appear, your browser may not offer passkeys there, or your
-  organization has turned this off. Use **Sign in with a passkey** instead.
+  administrator has turned this off. Use **Sign in with a passkey** instead.
 - **A passkey on another device (QR code).** Choose **Sign in with a passkey**,
   then the option to use a phone or tablet (it may be called *another device*
   or *a different passkey*). Scan the QR code with the phone that holds your
@@ -1594,7 +1606,7 @@ signing in.
   wrong, and you can try again.
 - **Sign in with your password.** A passkey is never the only way in for an
   account that has a password. Sign in with your password (and second factor,
-  if you have one). Then open **Settings → Security** to check your passkeys,
+  if you have one). Then open **Dashboard → Security → Factors** to check your passkeys,
   or add one on this device.
 
 ## Authenticator app (TOTP)
@@ -1861,6 +1873,10 @@ is for administrative actions that need `aal: 2` only while the org's
 | Operator consoles and fleet reads (sysadmin) | `GET /organizations`, `GET /admin/summary`, `GET /admin/cascade`, `/admin/console-check`, `POST /admin/console-session`; with step-up: `POST /admin/cascade/:id/redrive`, `GET /admin/orgs/:orgId/k8s-namespace.yaml` | Always | 403 |
 | Edit / delete / re-entitle another user (sysadmin) | `PUT/DELETE /users/:id`, `PUT /users/:id/features`, `POST /users/bulk-delete` | Always, + step-up | 403 |
 | Request / approve an MFA reset; sysadmin direct reset | `/organization/:id/mfa-resets`, `/admin/users/:id/mfa-reset` | Always, + step-up (approval & direct: second-factor step-up) | 403 |
+| Pipeline runners and the runner signing key | `POST/PATCH/DELETE /pipelines/runners…`, `…/:id/test`, `…/:id/confirm-account`, `PUT/DELETE /pipelines/runners/default`, `/pipelines/runners/signing-key…` (generate, rotate, cancel, finish, revoke, mode) | Always, + step-up | 403 |
+| Deploy a pipeline through a runner; refresh its runner link | `POST /pipelines/:pipelineId/deploys`, `POST /pipelines/:pipelineId/runner-link/refresh` | Always, + step-up | 403 |
+| Copy, delete or garbage-collect container images | `POST /api/images/copy`, `DELETE /api/images/:name`, `DELETE /api/images/:name/manifests/:reference`, `POST /api/admin/gc` | Always | 403 |
+| Every route gated on a system-org-only permission | e.g. `/plugins/ecosystem/*`, `/billing/admin/*`, `/plugins/toolchain/releases*`, `/messages/support/queue` | Always (`requireSystemOrgPermission`); writes add step-up as each route states | 403 |
 | Roles: create / update / delete, add / remove members | `/organization/:id/roles…` | By policy | allowed |
 | IdP group → Role mappings | `/organization/:id/idp/group-mappings…` | By policy | allowed |
 | Members: add, bulk-add, remove, deactivate, activate | `/organization/:id/members…` | By policy | allowed |
@@ -2173,7 +2189,7 @@ discover and join it — so coworkers land in one org instead of many one-person
 orgs. Requires a tier that includes `sso` (Team, Business, Enterprise, or the
 billing-off `unlimited` tier), read at the account root.
 
-### Admin setup (Settings → Domain-based join)
+### Admin setup (Settings → Organization → General → Email domains)
 
 1. **Register the domain** (e.g. `acme.com`). Public/freemail domains
    (`gmail.com`, …) are rejected.
@@ -2867,7 +2883,8 @@ grant** instead:
 **Why the CLI ends up with a normal session.** The approved session is an
 ordinary `interactive` refresh session, opened through the same `issueTokens`
 path as a browser login, carrying the *requesting device's* client summary and
-IP. It therefore appears under **Settings → Sessions and devices** as
+IP. It therefore appears under **Dashboard → Security → Sessions** (the
+*Sessions and devices* card) as
 "pipeline-manager CLI on macOS" and is signed out from there like any other
 device. It **inherits** the approving session's `amr`, `aal` and `auth_time`
 verbatim — approving on a second device can never raise assurance or reset the
@@ -2879,8 +2896,8 @@ approval page and the pod that answers the poll need not be the same one. The
 record is keyed by the **hash** of the device code, never the code. The
 `user_code` is drawn from a 20-character alphabet with no vowels and no
 look-alikes (`BCDFGHJKLMNPQRSTVWXZ`) — 20⁸ ≈ 2.6 × 10¹⁰ combinations, alive for
-10 minutes. The poll is limited per device code (30/min, keyed on its hash) and
-per IP (300/min), and each code has a hard ceiling of 200 polls; the browser
+10 minutes. Starting a flow is limited per IP (10/min). The poll is limited per
+device code (30/min, keyed on its hash) and per IP (300/min), and each code has a hard ceiling of 200 polls; the browser
 endpoints are limited **per signed-in user** (15/min), which is what bounds
 guessing the short code. `/auth/device/*` is mounted ahead of `/auth` so it never
 shares the strict pre-auth bucket, and the poll is exempt from the general

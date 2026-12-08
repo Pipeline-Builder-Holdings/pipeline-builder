@@ -60,7 +60,7 @@ export type UserTotpDocument = HydratedDocument<UserTotpData>;
 
 const userTotpSchema = new Schema<UserTotpData>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     // Hidden from default queries — only totp-service ever reads it, and it
     // decrypts immediately rather than passing the blob around.
     secret: { type: String, required: true, select: false },

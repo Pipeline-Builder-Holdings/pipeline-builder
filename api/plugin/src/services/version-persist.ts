@@ -53,6 +53,12 @@ export interface PersistVersionInput {
   skippedScan: boolean;
   /** The publish request the upload asked for (`publishRequest=true`). */
   publish?: { caller: PublishCaller };
+  /**
+   * The remediation whose fix version this is (`plugins.remediation_id`), set
+   * on the INSERT itself so a job that dies right after it can find the version
+   * on its retry instead of publishing another.
+   */
+  remediationId?: string;
   emit: GateEmit;
   /**
    * Runs right after the row is stored, before anything else here — the build
@@ -70,6 +76,7 @@ export async function persistVersion(input: PersistVersionInput): Promise<Plugin
     toPluginInsert(pluginRecord, {
       imageDigest: image?.imageDigest ?? null,
       imageSource: image?.imageSource ?? null,
+      ...(input.remediationId ? { remediationId: input.remediationId } : {}),
       ...(facts ? {
         vulnCritical: facts.vulnCritical,
         vulnHigh: facts.vulnHigh,

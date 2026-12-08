@@ -32,9 +32,11 @@
  *     copy nobody looks at.
  */
 
+import { readdirSync } from 'fs';
+import { join } from 'path';
 import { describe, it, expect } from '@jest/globals';
 import { parse } from 'yaml';
-import { ALL_TARGETS, K8S_TARGETS, read, yamlDocs } from '../src/index.js';
+import { ALL_TARGETS, K8S_TARGETS, read, REPO_ROOT, yamlDocs } from '../src/index.js';
 
 type Doc = Record<string, any>;
 
@@ -395,18 +397,66 @@ describe('postgres-exporter custom queries', () => {
     expect(referenced.filter((m) => !defined.has(m))).toEqual([]);
   });
 
-  it('is mounted on the primary only, where replication slots live', () => {
+  it('is mounted on EVERY Postgres exporter, so monitoring follows a promotion', () => {
+    // It used to be mounted on the primary Deployment's exporter only, on the
+    // reasoning that the slot views are empty on a standby. That made every
+    // replication series die with the old primary: after the failover runbook
+    // promotes postgres-replica-0, the slots now retaining WAL on IT were
+    // watched by nothing, and the absence read as health. The queries gate
+    // themselves on pg_is_in_recovery() instead (asserted below), so mounting
+    // them everywhere costs nothing on a standby and covers the promoted pod.
     for (const t of K8S_TARGETS) {
-      const exp = container(yamlDocs<Doc>(`${t}/k8s/postgres.yaml`), 'Deployment', 'postgres', 'postgres-exporter');
-      const path = (exp.env ?? []).find((e: Doc) => e.name === 'PG_EXPORTER_EXTEND_QUERY_PATH');
-      expect({ t, path: path?.value }).toEqual({ t, path: '/etc/postgres-exporter/queries.yml' });
-      // The standby's exporter deliberately does NOT get it: the slot view is
-      // empty there, and a second copy would be a second thing to keep in sync.
-      const rep = container(yamlDocs<Doc>(`${t}/k8s/postgres-replica.yaml`), 'StatefulSet', 'postgres-replica', 'postgres-exporter');
-      expect({ t, env: (rep.env ?? []).map((e: Doc) => e.name) }).toEqual({
-        t, env: ['DATA_SOURCE_URI', 'DATA_SOURCE_USER', 'DATA_SOURCE_PASS'],
-      });
+      for (const [file, kind, name] of [
+        ['postgres.yaml', 'Deployment', 'postgres'],
+        ['postgres-replica.yaml', 'StatefulSet', 'postgres-replica'],
+      ] as const) {
+        const docs = yamlDocs<Doc>(`${t}/k8s/${file}`);
+        const exp = container(docs, kind, name, 'postgres-exporter');
+        const path = (exp.env ?? []).find((e: Doc) => e.name === 'PG_EXPORTER_EXTEND_QUERY_PATH');
+        expect({ t, name, path: path?.value }).toEqual({ t, name, path: '/etc/postgres-exporter/queries.yml' });
+        const mount = (exp.volumeMounts ?? []).find((m: Doc) => m.mountPath === '/etc/postgres-exporter');
+        const wl = docs.find((d) => d.kind === kind && d.metadata?.name === name)!;
+        const vol = (wl.spec.template.spec.volumes ?? []).find((v: Doc) => v.name === mount?.name);
+        expect({ t, name, configMap: vol?.configMap?.name }).toEqual({ t, name, configMap: 'postgres-exporter-queries' });
+      }
     }
+    // docker: one exporter per server, both carrying the file.
+    const compose = parse(read('deploy/local/docker/docker-compose.yml')) as Doc;
+    for (const [svc, host] of [['postgres-exporter', 'postgres'], ['postgres-replica-exporter', 'postgres-replica']] as const) {
+      const s = compose.services[svc];
+      expect({ svc, exists: Boolean(s) }).toEqual({ svc, exists: true });
+      expect(s.environment.DATA_SOURCE_URI).toBe(`${host}:5432/postgres?sslmode=disable`);
+      expect(s.environment.PG_EXPORTER_EXTEND_QUERY_PATH).toBe('/etc/postgres-exporter/queries.yml');
+      expect(s.volumes).toContain('./config/postgres-exporter/queries.yml:/etc/postgres-exporter/queries.yml:ro');
+    }
+  });
+
+  it('reports the server ROLE, and emits replication series only from a primary', () => {
+    // Mounted on a standby, an ungated `count(*) FROM pg_stat_replication`
+    // reports 0 and PostgresReplicationStopped pages for a healthy pair. So
+    // every replication query returns NO ROWS on a server in recovery, and the
+    // one series that says which server is primary comes from the server
+    // itself, not from which workload happens to host it.
+    const q = parse(docker) as Record<string, Doc>;
+    expect(q.pb_server?.query).toMatch(/pg_is_in_recovery\(\)/);
+    expect(Object.keys(q.pb_server.metrics[0])).toEqual(['is_primary']);
+    const ungated = Object.entries(q)
+      .filter(([ns]) => ns.startsWith('pb_replication'))
+      .filter(([, body]) => !/NOT pg_is_in_recovery\(\)/.test(String(body.query)))
+      .map(([ns]) => ns);
+    expect(Object.keys(q).filter((ns) => ns.startsWith('pb_replication')).length).toBeGreaterThanOrEqual(3);
+    expect(ungated).toEqual([]);
+  });
+
+  it('scrapes the docker standby under the label the k8s targets give it', () => {
+    // The k8s `kubernetes-pods` job labels the standby service="postgres-replica"
+    // from its pod; docker's static config has no relabelling, so the label is
+    // set on the target. The unreachable rules fall back to it before a role
+    // has been reported.
+    const prom = parse(read('deploy/local/docker/config/prometheus/prometheus.yml')) as Doc;
+    const job = (prom.scrape_configs as Doc[]).find((j) => j.job_name === 'postgres-replica-exporter');
+    expect(job?.static_configs?.[0]?.targets).toEqual(['postgres-replica-exporter:9187']);
+    expect(job?.static_configs?.[0]?.labels).toEqual({ service: 'postgres-replica' });
   });
 });
 
@@ -570,5 +620,130 @@ describe('backups come off the standby', () => {
     const restore = read('deploy/bin/restore.sh');
     expect(restore).toContain('THE READ REPLICAS ARE NOW INVALID');
     expect(restore).toContain('pg_drop_replication_slot');
+  });
+});
+
+describe('Postgres alerts follow the PRIMARY ROLE, not the workload that hosts it', () => {
+  // docs/runbooks/postgres-failover.md promotes postgres-replica-0 in place.
+  // Rules keyed on the `postgres` Deployment's identity — `service!=
+  // "postgres-replica"`, `container="postgres"` — then watch a pod that no
+  // longer exists and file the real primary's outage under a standby warning.
+  const ROLE_KEYED = [
+    'PostgresUnreachable', 'PostgresReplicaUnreachable',
+    'PostgresPrimaryCpuSaturated', 'PostgresPrimaryMemoryPressure', 'PostgresPrimaryUnderutilised',
+    'PostgresReadReplicaSaturated', 'PostgresReadReplicaUnderutilised',
+  ];
+  const ruleExpr = (rules: string, name: string): string | undefined => {
+    const i = rules.indexOf(`- alert: ${name}\n`);
+    if (i < 0) return undefined;
+    const next = rules.indexOf('\n      - alert:', i + 1);
+    const block = rules.slice(i, next < 0 ? undefined : next);
+    return /expr:([\s\S]*?)\n\s{8}for:/.exec(block)?.[1];
+  };
+
+  it.each([...K8S_TARGETS, 'deploy/local/docker'])('%s: every role-sensitive rule keys on pb_server_is_primary', (target) => {
+    const rules = read(`${target}/config/prometheus/alert-rules.yml`);
+    const present = ROLE_KEYED.filter((n) => ruleExpr(rules, n) !== undefined);
+    // docker carries the two unreachable rules (it has no cAdvisor).
+    expect(present.length).toBeGreaterThanOrEqual(2);
+    const blind = present.filter((n) => !ruleExpr(rules, n)!.includes('pb_server_is_primary'));
+    expect(blind).toEqual([]);
+  });
+
+  it('covers BOTH containers in the resource rules, or a promoted pod is never selected', () => {
+    const rules = read('deploy/aws/eks/config/prometheus/alert-rules.yml');
+    for (const n of ROLE_KEYED.filter((x) => !x.endsWith('Unreachable'))) {
+      const expr = ruleExpr(rules, n)!;
+      expect({ n, both: expr.includes('container=~"postgres|postgres-replica"') }).toEqual({ n, both: true });
+    }
+  });
+});
+
+describe('the resource ladder\'s floor is what the manifests ship', () => {
+  // api/ops-center/src/services/postgres-rung.ts RUNGS[0] must equal the
+  // manifests' rung, or the first scale-up also silently changes settings
+  // nobody chose (and the first scale-down could target a rung BELOW what is
+  // running, which the controller would read as "already at the floor").
+  const rungSrc = read('api/ops-center/src/services/postgres-rung.ts');
+  const floor = /export const RUNGS[^=]*=\s*\[\s*\{\s*cpu: '([^']+)', memory: '([^']+)', sharedBuffers: '([^']+)', effectiveCacheSize: '([^']+)' \}/.exec(rungSrc);
+  const millicores = (v: string) => (/m$/.test(v) ? Number(v.slice(0, -1)) : Number(v) * 1000);
+
+  it('parses the floor rung (guards a vacuous pass)', () => {
+    expect(floor).not.toBeNull();
+    expect(millicores(floor![1])).toBe(1000); // Postgres stays at 1000m.
+  });
+
+  it.each(K8S_TARGETS)('%s: primary and standby both sit exactly on the floor rung', (target) => {
+    const [, cpu, memory, sharedBuffers, effectiveCacheSize] = floor!;
+    for (const [file, kind, name, cname] of [
+      ['postgres.yaml', 'Deployment', 'postgres', 'postgres'],
+      ['postgres-replica.yaml', 'StatefulSet', 'postgres-replica', 'postgres-replica'],
+    ] as const) {
+      const c = container(yamlDocs<Doc>(`${target}/k8s/${file}`), kind, name, cname);
+      const args = serverArgs(c.args);
+      for (const side of ['requests', 'limits'] as const) {
+        expect({ name, side, cpu: millicores(String(c.resources[side].cpu)), memory: c.resources[side].memory })
+          .toEqual({ name, side, cpu: millicores(cpu), memory });
+      }
+      expect({ name, shared_buffers: args.shared_buffers, effective_cache_size: args.effective_cache_size })
+        .toEqual({ name, shared_buffers: sharedBuffers, effective_cache_size: effectiveCacheSize });
+    }
+  });
+
+  it('docker runs both servers with the floor rung\'s server settings', () => {
+    const compose = read('deploy/local/docker/docker-compose.yml');
+    const [, , , sharedBuffers, effectiveCacheSize] = floor!;
+    expect(compose.match(new RegExp(`shared_buffers=${sharedBuffers}\\b`, 'g'))?.length).toBe(2);
+    expect(compose.match(new RegExp(`effective_cache_size=${effectiveCacheSize}\\b`, 'g'))?.length).toBe(2);
+  });
+});
+
+describe('comments that cite a contract test cite one that exists', () => {
+  // The manifests said parity was enforced by postgres-replica-parity.test.ts
+  // and postgres-rung.ts said the floor was enforced by
+  // postgres-rung-contract.test.ts. Neither existed, so a reader trusting the
+  // comment trusted nothing.
+  const testFiles = new Set<string>();
+  const walk = (dir: string) => {
+    for (const e of readdirSync(join(REPO_ROOT, dir), { withFileTypes: true })) {
+      if (e.name === 'node_modules' || e.name.startsWith('.') || e.name === 'coverage' || e.name === 'lib') continue;
+      if (e.isDirectory()) walk(`${dir}/${e.name}`);
+      else if (e.name.endsWith('.test.ts')) testFiles.add(e.name);
+    }
+  };
+  for (const root of ['test', 'api', 'packages']) walk(root);
+
+  it('finds every test file named in the Postgres manifests and the rung controller', () => {
+    const sources = [
+      'api/ops-center/src/services/postgres-rung.ts',
+      ...K8S_TARGETS.flatMap((t) => [`${t}/k8s/postgres.yaml`, `${t}/k8s/postgres-replica.yaml`]),
+    ];
+    const missing: string[] = [];
+    for (const f of sources) {
+      for (const m of read(f).matchAll(/([\w.-]+\.test\.ts)/g)) {
+        if (!testFiles.has(m[1])) missing.push(`${f}: ${m[1]}`);
+      }
+    }
+    expect(testFiles.size).toBeGreaterThan(50);
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('the standby admits the same clients on every target', () => {
+  const EXPECTED = ['db-backup', 'pgadmin', 'pgbouncer'];
+  it.each(K8S_TARGETS)('%s: NetworkPolicy and mesh policy both name pgbouncer, pgAdmin and db-backup', (target) => {
+    // db-backup is there because the nightly dump reads from postgres-read
+    // first. A target whose NetworkPolicy omits it drops that connection at the
+    // CNI while the mesh policy allows it, so the dump silently falls back to
+    // the primary — the load the standby exists to take.
+    const np = yamlDocs<Doc>(`${target}/k8s/networkpolicy.yaml`)
+      .find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'allow-postgres-replica-ingress')!;
+    const values = np.spec.ingress[0].from[0].podSelector.matchExpressions[0].values as string[];
+    expect([...values].sort()).toEqual(EXPECTED);
+    const authz = yamlDocs<Doc>(`${target}/k8s/istio.yaml`)
+      .find((d) => d.kind === 'AuthorizationPolicy' && d.metadata?.name === 'postgres-replica-allow')!;
+    const rule = (authz.spec.rules as Doc[]).find((r) => JSON.stringify(r.to).includes('"5432"'))!;
+    const sas = (rule.from[0].source.principals as string[]).map((p) => p.split('/sa/')[1]).sort();
+    expect(sas).toEqual(EXPECTED);
   });
 });

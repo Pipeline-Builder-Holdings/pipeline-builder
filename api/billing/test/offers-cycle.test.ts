@@ -220,6 +220,23 @@ describe('candidatesFor — what a profile justifies', () => {
     expect(candidatesFor({ profiles: sustained, annualValueForDimension: () => 0 })).toEqual([]);
   });
 
+  it('proposes no pack or basket to a DISENGAGING account, but keeps the crossover', () => {
+    // Most held seats idle (new joiners excluded): pressure on a cap there is a
+    // churn save, and "offering it an upgrade is the worst available outcome".
+    const idle = { seatsHeld: 8, activeMembers: 3, newMembers: 0 };
+    const sustained = [1, 2, 3].map(() => profile({ dimensions: { plugins: dim(0.95) }, value: idle }));
+    expect(candidatesFor({ profiles: sustained, annualValueForDimension: value })).toEqual([]);
+    const composed = [profile({ dimensions: { plugins: dim(0.95), cpuCredits: dim(0.9), pipelines: dim(0.85) }, value: idle })];
+    expect(candidatesFor({ profiles: composed, annualValueForDimension: value })).toEqual([]);
+    // A crossover LOWERS the bill, so it is not an expansion and stays on offer.
+    const out = candidatesFor({
+      profiles: sustained,
+      crossover: { crossover: true, candidateTier: 'business', savingCents: 2_996 },
+      annualValueForDimension: value,
+    });
+    expect(out.map((c) => c.offerType)).toEqual(['upgrade']);
+  });
+
   it('proposes nothing with no profile at all', () => {
     expect(candidatesFor({ profiles: [], annualValueForDimension: value })).toEqual([]);
   });

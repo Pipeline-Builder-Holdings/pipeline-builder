@@ -8,8 +8,9 @@
  */
 
 /** Lifecycle events a promotion can auto-grant on. `manual` = admin-triggered only.
- *  `referral` = two-sided: a new org subscribing with a referral code
- *  credits the referee now and the referrer once the referee first pays. */
+ *  `referral` = two-sided: a new org subscribing with a referral code records a
+ *  pending referral, and BOTH sides are credited once the referee first pays.
+ *  Only `subscription_created` / `plan_change` are batch-backfilled. */
 export const PROMOTION_EVENTS = ['subscription_created', 'plan_change', 'manual', 'referral'] as const;
 export type PromotionEvent = (typeof PROMOTION_EVENTS)[number];
 
@@ -19,6 +20,6 @@ export const PROMOTION_KINDS = ['onetime', 'recurring'] as const;
 export type PromotionKind = (typeof PROMOTION_KINDS)[number];
 
 /** Credit magnitude unit. `dollar` = CENTS; `percent` = percent-of-plan-price (mirrors
- *  the discount codec) — resolved to cents at grant time via `creditCents`. */
+ *  the discount codec) — resolved to cents at grant time (`promotionCreditCents`). */
 export const PROMOTION_UNITS = ['dollar', 'percent'] as const;
 export type PromotionUnit = (typeof PROMOTION_UNITS)[number];

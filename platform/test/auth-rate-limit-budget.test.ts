@@ -95,8 +95,11 @@ describe('which /auth routes spend which bucket', () => {
     'POST /auth/logout',
     'POST /auth/sso/logout',
   ];
-  /** Exactly the routes that present a credential or single-use secret. */
+  /** Exactly the routes that present a credential or single-use secret — plus
+   *  the IdP's signed SAML logout message, an unauthenticated XML/signature leg
+   *  billed like the ACS. */
   const CREDENTIAL = [
+    'GET /auth/sso/:orgId/saml/slo',
     'POST /auth/key/revoke',
     'POST /auth/key/rotate',
     'POST /auth/login',
@@ -107,6 +110,7 @@ describe('which /auth routes spend which bucket', () => {
     'POST /auth/sso/:orgId/callback',
     'POST /auth/sso/:orgId/saml/acs',
     'POST /auth/sso/:orgId/saml/complete',
+    'POST /auth/sso/:orgId/saml/slo',
     'POST /auth/step-up',
     'POST /auth/step-up/reauth/callback',
     'POST /auth/step-up/totp',

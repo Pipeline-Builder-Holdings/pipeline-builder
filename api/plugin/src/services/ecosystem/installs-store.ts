@@ -149,12 +149,6 @@ export async function implicitOfficialUsers(name: string, version?: string): Pro
 /** An org's live plugin row, as the shadowing check reads it. */
 export interface OwnPluginName { id: string; name: string; orgId: string; visibility: string | null; createdBy: string | null }
 
-/**
- * Live plugin rows named any of `names` that an UNQUALIFIED reference from
- * `orgId` would resolve before the Official listing: the org's own (a member's
- * private draft only for its author) and, for a team, its parent's `public`
- * ones (the resolution order of).
- */
 /** A team plugin that shadows its parent org's plugin of the same name. */
 export interface ParentShadow { name: string; pluginIds: string[]; parentPluginIds: string[] }
 
@@ -200,6 +194,12 @@ export async function parentShadowedNames(scope: { orgId: string; parentOrgId?: 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Live plugin rows named any of `names` that an UNQUALIFIED reference from
+ * `orgId` would resolve before a listing: the org's own (a member's private
+ * draft only for its author) and, for a team, its parent's `public` ones —
+ * the resolution order.
+ */
 export async function ownPluginsNamed(names: string[], scope: { orgId: string; parentOrgId?: string; userId?: string }): Promise<OwnPluginName[]> {
   if (names.length === 0) return [];
   const PL = schema.plugin;
