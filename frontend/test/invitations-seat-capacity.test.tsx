@@ -55,6 +55,15 @@ beforeEach(() => {
   mockAuthGuard({ isAdmin: true, can: () => true, user: { id: 'u1', organizationId: 'org-1' } });
 });
 
+describe('seat usage is read by org admins only', () => {
+  it('a delegated non-admin holding invitations:manage never asks (the endpoint would 403)', async () => {
+    mockAuthGuard({ isAdmin: false, isSuperAdmin: false, can: () => true, user: { id: 'u1', organizationId: 'org-1', permissions: ['invitations:manage'] } });
+    render(<InvitationsPage />);
+    expect(at(await screen.findAllByRole('button', { name: /send invitation/i }), 0)).toBeTruthy();
+    expect(getOrganizationSeatUsage).not.toHaveBeenCalled();
+  });
+});
+
 describe('invitation composer — at the seat cap', () => {
   it('a full Developer account: form disabled, and the remedy is an UPGRADE, not a seat pack', async () => {
     seats(1, 1, 'developer');

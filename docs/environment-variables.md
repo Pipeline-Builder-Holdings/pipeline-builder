@@ -1364,6 +1364,7 @@ No browser or loader request waits for that call. An approval returns once the p
 | `SSE_MAX_CLIENTS_PER_REQUEST` | `10` | Max SSE clients per request ID. At least 1; a smaller value refuses startup. |
 | `SSE_CLIENT_TIMEOUT_MS` | `1800000` | SSE client timeout (30 min). At least 1, at most 2147483647; a value outside that refuses startup. |
 | `SSE_CLEANUP_INTERVAL_MS` | `300000` | SSE cleanup interval (5 min). At least 1, at most 2147483647; a value outside that refuses startup. |
+| `SSE_KEEPALIVE_MS` | `25000` | How often every open SSE stream gets a `: keepalive` comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report `ERR_HTTP2_PROTOCOL_ERROR`). At least 1000, at most 55000; a value outside that refuses startup. |
 | `SSE_STREAM_TIMEOUT_MS` | `300000` | SSE stream timeout (5 min). At least 1, at most 2147483647; a value outside that refuses startup. |
 | `SSE_BACKPRESSURE_THRESHOLD` | `10` | SSE backpressure threshold. At least 1; a smaller value refuses startup. |
 | `SSE_MAX_TOTAL_TICKETS` | `1000` | Cap on live SSE tickets across all orgs, per ticket channel (message notifications, reporting execution status, build-log streams; Redis-backed when configured; abuse bound). Minimum 1. |
