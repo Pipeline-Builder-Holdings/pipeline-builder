@@ -38,6 +38,7 @@ import Role from '../models/role.js';
 import SamlSession from '../models/saml-session.js';
 import ServiceAccount from '../models/service-account.js';
 import UserOrganization from '../models/user-organization.js';
+import UserPreferences from '../models/user-preferences.js';
 
 // ---------------------------------------------------------------------------
 // Postgres
@@ -147,6 +148,16 @@ const COLLECTION_DEFS = [
     name: 'mfaResetRequests',
     read: (orgId) => MfaResetRequest.find({ organizationId: toOrgId(orgId) }).lean(),
     remove: async (orgId) => (await MfaResetRequest.deleteMany({ organizationId: toOrgId(orgId) })).deletedCount ?? 0,
+  },
+  {
+    // Members' per-org favorites, recently-viewed items and notification
+    // opt-outs, keyed (userId, organizationId): personal data that means
+    // nothing once the org is gone. `organizationId` is a STRING on this model
+    // (not an ObjectId), so the filter is the canonical string id — an ObjectId
+    // would match nothing.
+    name: 'userPreferences',
+    read: (orgId) => UserPreferences.find({ organizationId: String(toOrgId(orgId)) }).lean(),
+    remove: async (orgId) => (await UserPreferences.deleteMany({ organizationId: String(toOrgId(orgId)) })).deletedCount ?? 0,
   },
   {
     // Consent-gated impersonation requests targeting the org's members.

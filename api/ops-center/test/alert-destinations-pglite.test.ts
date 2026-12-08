@@ -105,6 +105,10 @@ describe('create', () => {
     [{ channel: 'slack', label: 'x', target: 'https://evil.example.com/hook' }, /hooks\.slack\.com/],
     [{ channel: 'webhook', label: 'x', target: 'http://plain.example.com/' }, /HTTPS/],
     [{ channel: 'email', label: 'x', target: 'not-an-address' }, /valid email/],
+    // ONE address: the platform relay's contract refuses an address LIST, so a
+    // destination saved with one would fail every alert it should deliver.
+    [{ channel: 'email', label: 'x', target: 'a@example.com, b@example.com' }, /valid email/],
+    [{ channel: 'email', label: 'x', target: 'a@example.com,b' }, /valid email/],
     [{ channel: 'slack', label: 'x', target: `https://hooks.slack.com/${'a'.repeat(3000)}` }, /exceeds/],
     [{ channel: 'email', label: 'x', target: `${'a'.repeat(3000)}@example.com` }, /exceeds|valid email/],
     // in-app takes no target, but one sent anyway is still stored — so it is

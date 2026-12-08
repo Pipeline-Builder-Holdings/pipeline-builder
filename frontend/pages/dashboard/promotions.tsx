@@ -4,7 +4,8 @@
 import { cloneElement, isValidElement, useId, useRef, useState, type ReactNode } from 'react';
 import { Megaphone, Plus, ShieldAlert, Eye, Gift, BarChart3, Zap, Info } from 'lucide-react';
 import { formatError } from '@/lib/constants';
-import { formatCents } from '@/lib/format';
+import { formatCents, toMinorUnits } from '@/lib/format';
+import { useBillingCurrency } from '@/hooks/usePlans';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { useListPage } from '@/hooks/useListPage';
@@ -43,7 +44,7 @@ const EVENTS = [
 
 /** Human-readable grant amount, e.g. "$50.00" or "20%". */
 function formatAmount(p: Promotion): string {
-  return p.unit === 'percent' ? `${p.value}%` : formatCents(p.value);
+  return p.unit === 'percent' ? `${p.value}%` : formatCents(p.value, p.currency);
 }
 
 function eventLabel(event: Promotion['trigger']['event']): string {
@@ -117,6 +118,9 @@ export default function PromotionsPage() {
   const [perOrgCap, setPerOrgCap] = useState('');
   const [maxGrants, setMaxGrants] = useState('');
   const createForm = useFormState();
+  // Amounts are typed in major units of the deployment's billing currency.
+  const currency = useBillingCurrency();
+  const currencyCode = currency.toUpperCase();
 
   const openCreate = () => {
     setName(''); setCampaign(''); setUnit('dollar'); setKind('onetime'); setValue('');
@@ -151,19 +155,19 @@ export default function PromotionsPage() {
       ...(campaign.trim() && { campaign: campaign.trim() }),
       unit,
       kind,
-      value: unit === 'percent' ? val : Math.round(val * 100),
+      value: unit === 'percent' ? val : toMinorUnits(val, currency),
       trigger: {
         event,
         ...((tiers.length || firstOnly) && {
           conditions: { ...(tiers.length && { tiers }), ...(firstOnly && { firstSubscriptionOnly: true }) },
         }),
       },
-      budgetCents: Math.round(budgetDollars * 100),
-      ...(perOrgCap.trim() && { perOrgCapCents: Math.round(Number(perOrgCap.trim()) * 100) }),
+      budgetCents: toMinorUnits(budgetDollars, currency),
+      ...(perOrgCap.trim() && { perOrgCapCents: toMinorUnits(Number(perOrgCap.trim()), currency) }),
       ...(maxGrants.trim() && { maxGrants: Number(maxGrants.trim()) }),
       // Referral: `value` is the referee's grant; referrerValue is the referrer's.
       ...(event === 'referral' && referrerValue.trim() && {
-        referrerValue: unit === 'percent' ? Number(referrerValue.trim()) : Math.round(Number(referrerValue.trim()) * 100),
+        referrerValue: unit === 'percent' ? Number(referrerValue.trim()) : toMinorUnits(Number(referrerValue.trim()), currency),
       }),
     };
     await createForm.run(() => api.createPromotion(body), {
@@ -201,7 +205,7 @@ export default function PromotionsPage() {
     try {
       const res = await api.previewPromotion(p.id);
       const proj = res.data?.projection;
-      if (proj) toast.info(`Projected: ${proj.eligibleOrgs} orgs, ${formatCents(proj.projectedCents)} of ${formatCents(proj.remainingBudgetCents)} remaining`);
+      if (proj) toast.info(`Projected: ${proj.eligibleOrgs} orgs, ${formatCents(proj.projectedCents, p.currency)} of ${formatCents(proj.remainingBudgetCents, p.currency)} remaining`);
       else toast.info('No projection returned.');
     } catch (err) {
       list.setError(formatError(err, 'Failed to preview promotion'));
@@ -224,7 +228,7 @@ export default function PromotionsPage() {
     try {
       const res = await api.promotionSpend(p.id);
       const s = res.data?.spend;
-      if (s) toast.info(`Committed ${formatCents(s.committedCents)} / ${formatCents(s.budgetCents)} (${s.committedGrants} grants)${s.driftCents ? ` — cache drift ${formatCents(s.driftCents)}` : ''}`);
+      if (s) toast.info(`Committed ${formatCents(s.committedCents, p.currency)} / ${formatCents(s.budgetCents, p.currency)} (${s.committedGrants} grants)${s.driftCents ? ` — cache drift ${formatCents(s.driftCents, p.currency)}` : ''}`);
       else toast.info('No spend data returned.');
     } catch (err) {
       list.setError(formatError(err, 'Failed to load spend'));
@@ -242,7 +246,7 @@ export default function PromotionsPage() {
     await grantForm.run(() => api.grantPromotion(grantFor.id, org), {
       onSuccess: (result) => {
         const r = result.data?.result;
-        toast[r?.granted ? 'success' : 'info'](r?.granted ? `Granted ${formatCents(r.cents ?? 0)}` : `Not granted: ${r?.reason ?? 'unknown'}`);
+        toast[r?.granted ? 'success' : 'info'](r?.granted ? `Granted ${formatCents(r.cents ?? 0, grantFor.currency)}` : `Not granted: ${r?.reason ?? 'unknown'}`);
         setGrantFor(null);
         list.refresh();
       },
@@ -319,7 +323,7 @@ export default function PromotionsPage() {
         return (
           <div className="min-w-[8rem]">
             <div className="flex justify-between text-xs text-fg-muted">
-              <span>{formatCents(p.spentCents)}</span><span>{formatCents(p.budgetCents)}</span>
+              <span>{formatCents(p.spentCents, p.currency)}</span><span>{formatCents(p.budgetCents, p.currency)}</span>
             </div>
             <div className="mt-1 h-1.5 rounded-full bg-surface-muted overflow-hidden">
               <div className="h-full bg-blue-500" style={{ width: `${pct}%` }} />
@@ -420,7 +424,7 @@ export default function PromotionsPage() {
                   <option value="percent">Percent of plan</option>
                 </Select>
               </Field>
-              <Field label={unit === 'percent' ? 'Percent' : 'Amount ($)'}><Input value={value} onChange={(e) => setValue(e.target.value)} placeholder={unit === 'percent' ? '20' : '50'} /></Field>
+              <Field label={unit === 'percent' ? 'Percent' : `Amount (${currencyCode})`}><Input value={value} onChange={(e) => setValue(e.target.value)} placeholder={unit === 'percent' ? '20' : '50'} /></Field>
             </div>
             <Field label="Frequency">
               <Select className="w-full" value={kind} onChange={(e) => setKind(e.target.value as 'onetime' | 'recurring')}>
@@ -434,7 +438,7 @@ export default function PromotionsPage() {
               </Select>
             </Field>
             {event === 'referral' && (
-              <Field label={<>Referrer {unit === 'percent' ? 'percent' : 'amount ($)'} <span className="text-fg-subtle">(blank = same as referee)</span></>}>
+              <Field label={<>Referrer {unit === 'percent' ? 'percent' : `amount (${currencyCode})`} <span className="text-fg-subtle">(blank = same as referee)</span></>}>
                 <Input value={referrerValue} onChange={(e) => setReferrerValue(e.target.value)} placeholder={unit === 'percent' ? '10' : '25'} />
               </Field>
             )}
@@ -456,8 +460,8 @@ export default function PromotionsPage() {
               First subscription only
             </label>
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Budget ($)"><Input value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="500" /></Field>
-              <Field label={<>Per-org cap <span className="text-fg-subtle">($)</span></>}><Input value={perOrgCap} onChange={(e) => setPerOrgCap(e.target.value)} placeholder="optional" /></Field>
+              <Field label={`Budget (${currencyCode})`}><Input value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="500" /></Field>
+              <Field label={<>Per-org cap <span className="text-fg-subtle">({currencyCode})</span></>}><Input value={perOrgCap} onChange={(e) => setPerOrgCap(e.target.value)} placeholder="optional" /></Field>
               <Field label="Max grants"><Input value={maxGrants} onChange={(e) => setMaxGrants(e.target.value)} placeholder="optional" /></Field>
             </div>
           </div>
@@ -507,7 +511,7 @@ export default function PromotionsPage() {
             <p className="text-sm text-fg-muted">
               This immediately grants <strong>{activateTarget.name}</strong> to every currently-eligible
               organization, spending from its campaign budget
-              {' '}(<span className="font-mono">{formatCents(activateTarget.spentCents)} / {formatCents(activateTarget.budgetCents)}</span> used).
+              {' '}(<span className="font-mono">{formatCents(activateTarget.spentCents, activateTarget.currency)} / {formatCents(activateTarget.budgetCents, activateTarget.currency)}</span> used).
               It cannot be undone.
             </p>
             <p className="text-xs text-fg-muted">Tip: use the preview (eye) action first to see the projected reach.</p>

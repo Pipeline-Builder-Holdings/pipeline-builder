@@ -91,3 +91,40 @@ describe('invitation composer — at the seat cap', () => {
     expect((within(dialog).getByRole('textbox', { name: /email/i }) as HTMLTextAreaElement).disabled).toBe(false);
   });
 });
+
+describe('invitation composer — freeing a seat', () => {
+  // A live pending invite reserves a seat. Revoking one at the cap frees it, so
+  // the seat read must be redone: before, only a SEND re-read it, and the form
+  // stayed disabled ("all 3 seats in use") until the page was reloaded.
+  const pending = { id: 'inv-1', email: 'late@example.com', status: 'pending', role: 'member', invitationType: 'any', createdAt: '2026-11-01T00:00:00.000Z', expiresAt: '2026-12-31T00:00:00.000Z' };
+
+  async function renderWithPending() {
+    const api = jest.requireMock<{ default: Record<string, jest.Mock<AnyFn>> }>('@/lib/api').default;
+    api.listInvitations!.mockResolvedValue({ success: true, data: { invitations: [pending], pagination: { total: 1, offset: 0, limit: 25 } } });
+    api.revokeInvitation!.mockResolvedValue({ success: true });
+    getOrganizationSeatUsage.mockResolvedValueOnce({ success: true, data: { used: 3, limit: 3, tier: 'team' } })
+      .mockResolvedValue({ success: true, data: { used: 2, limit: 3, tier: 'team' } });
+    render(<InvitationsPage />);
+    await waitFor(() => expect(getOrganizationSeatUsage).toHaveBeenCalledTimes(1));
+    return api;
+  }
+
+  it('revoking a pending invitation re-reads seat usage, so the composer unlocks', async () => {
+    await renderWithPending();
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke invitation for late@example.com' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /delete/i }));
+    await waitFor(() => expect(getOrganizationSeatUsage).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(at(await screen.findAllByRole('button', { name: /send invitation/i }), 0));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect((within(dialog).getByRole('textbox', { name: /email/i }) as HTMLTextAreaElement).disabled).toBe(false));
+  });
+
+  it('a bulk revoke re-reads seat usage too', async () => {
+    await renderWithPending();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select invitation for late@example.com' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^revoke 1$/i }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /delete/i }));
+    await waitFor(() => expect(getOrganizationSeatUsage).toHaveBeenCalledTimes(2));
+  });
+});

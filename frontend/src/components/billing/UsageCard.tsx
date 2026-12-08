@@ -3,7 +3,7 @@
 
 import { formatCents, formatDateLong } from '@/lib/format';
 import { quotaLabelPlural } from '@pipeline-builder/api-core/quota-catalog';
-import { statusInfo, barStyles, formatQuotaValue } from '@/lib/quota-helpers';
+import { statusInfo, barStyles, formatQuotaValue, pct } from '@/lib/quota-helpers';
 import type { UsageRollup } from '@/types';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -159,7 +159,7 @@ export function UsageCard({ rollup, onPeriodChange, overridden = false }: UsageC
               ? null
               : rollup.seats.limit === 0
                 ? 100
-                : Math.min(100, Math.round((rollup.seats.used / rollup.seats.limit) * 100))}
+                : pct(rollup.seats.used, rollup.seats.limit)}
           />
         )}
         {Object.entries(rollup.usage).map(([key, entry]) => (

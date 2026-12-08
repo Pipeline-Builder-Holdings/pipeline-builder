@@ -291,8 +291,11 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
 
     // The plugin security fixes election: one check for the shared payload
     // (every row is the caller's org), 403 when the org forbids pipeline apply.
+    // Judged only when some row's stored value would CHANGE — single PUT's rule:
+    // re-sending the stored `apply` after the org stopped allowing it is not refused.
     if (validData.remediationUpgrades !== undefined) {
-      const refusal = await electionRefusal(validData.remediationUpgrades, orgId, req.user?.parentOrganizationId);
+      const changes = matched.some((p) => (p.remediationUpgrades ?? 'inherit') !== validData.remediationUpgrades);
+      const refusal = changes ? await electionRefusal(validData.remediationUpgrades, orgId, req.user?.parentOrganizationId) : null;
       if (refusal) return sendError(res, 403, refusal, ErrorCode.PIPELINE_REMEDIATION_APPLY_NOT_ALLOWED);
       updateData.remediationUpgrades = validData.remediationUpgrades;
     }

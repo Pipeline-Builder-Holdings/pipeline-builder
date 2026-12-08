@@ -18,8 +18,10 @@ export interface AgentToolDeps {
   pipeline: ServiceClient;
   /** Plugin service client, pre-bound to the caller's forwarded bearer token. */
   plugin: ServiceClient;
-  /** Platform service client (org settings, alert destinations, `/config`). */
+  /** Platform service client (org settings, `/config`). */
   platform: ServiceClient;
+  /** Ops-center service client (alert destinations — the `/observability` surface). */
+  opsCenter: ServiceClient;
   /** Compliance service client (policy dry-runs, rules, exemptions). */
   compliance: ServiceClient;
   /** Reporting service client (execution history, DORA). */

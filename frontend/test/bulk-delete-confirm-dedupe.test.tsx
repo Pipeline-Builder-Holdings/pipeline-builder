@@ -84,3 +84,30 @@ it('still counts a genuine failure as failed', async () => {
   expect(onDone).toHaveBeenCalledWith({ succeeded: 1, failed: 1 });
   expect(onProgress).toHaveBeenCalledWith('v2', undefined, expect.any(ApiError));
 });
+
+it('keeps Delete disabled until the digest scan has finished (the grouping needs it)', async () => {
+  // Before the scan lands, every tag would be its own group: siblings on one
+  // digest are deleted separately and all but the first 404 as "failed".
+  const pending: Array<() => void> = [];
+  getImageManifest.mockImplementation((_repo: string, ref: string) =>
+    new Promise((res) => { pending.push(() => res({ data: { digest: DIGESTS[ref] } })); }));
+  deleteImageManifest.mockImplementation((_repo: string, ref: string) =>
+    Promise.resolve({ data: { name: 'app', digest: DIGESTS[ref], deleted: true } }));
+
+  render(<BulkDeleteConfirm repo="app" refs={['v1', 'latest']} onClose={() => {}} onProgress={jest.fn<AnyFn>()} onDone={jest.fn<AnyFn>()} />);
+  const button = screen.getByRole('button', { name: 'Delete 2' }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+
+  pending.forEach((release) => release());
+  await screen.findByText(/distinct digest/);
+  expect((screen.getByRole('button', { name: 'Delete 2' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('says how many tags the scan could not read instead of undercounting the manifests', async () => {
+  // v1 + v2 resolve to two digests; `mystery` and `ghost` cannot be read.
+  render(<BulkDeleteConfirm repo="app" refs={['v1', 'v2', 'mystery', 'ghost']} onClose={() => {}} onProgress={jest.fn<AnyFn>()} onDone={jest.fn<AnyFn>()} />);
+  const summary = await screen.findByText(/distinct digest/);
+  expect(summary).toHaveTextContent("2 of 4 tags couldn't be read");
+  expect(summary).toHaveTextContent('between 2 and 4 manifests');
+  expect(summary).not.toHaveTextContent('4 tags resolve to 2 distinct digests');
+});

@@ -61,13 +61,38 @@ export const GRADE_STYLES: Record<string, string> = {
   'N/A': 'bg-surface-muted text-fg-muted',
 };
 
-export function fmtWindow(window?: { from: string; to: string }): string {
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * One bound of a DORA window as a calendar day. The window END is exclusive —
+ * the page sends the day after the last picked day, and the server echoes it —
+ * so the day named for `to` is the instant before it (for the default window,
+ * whose end is "now", that is still today).
+ *  - A date-only bound is the UTC day the API read it as.
+ *  - An instant (what the server answers: a picked day resolved to midnight in
+ *    the request's `tz`, the default now − 30d → now, a retention floor) is named
+ *    in `tz`, the reporting zone the bounds were cut in, or the viewer's own zone
+ *    without one.
+ */
+function windowDay(bound: string, isEnd: boolean, opts: Intl.DateTimeFormatOptions, tz?: string): string | null {
+  const dateOnly = DATE_ONLY.test(bound);
+  const ms = Date.parse(bound) - (isEnd ? 1 : 0);
+  if (!Number.isFinite(ms)) return null;
+  const timeZone = dateOnly ? 'UTC' : tz;
+  try {
+    return new Date(ms).toLocaleDateString(undefined, timeZone ? { ...opts, timeZone } : opts);
+  } catch {
+    // An unusable zone name: fall back to the viewer's own.
+    return new Date(ms).toLocaleDateString(undefined, opts);
+  }
+}
+
+/** `Dec 2 – Dec 8, 2026` for a DORA window; `tz` is the reporting zone its bounds were cut in. */
+export function fmtWindow(window?: { from: string; to: string }, tz?: string): string {
   if (!window) return '';
-  const from = new Date(window.from);
-  const to = new Date(window.to);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return '';
-  const fromStr = from.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const toStr = to.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const fromStr = windowDay(window.from, false, { month: 'short', day: 'numeric' }, tz);
+  const toStr = windowDay(window.to, true, { month: 'short', day: 'numeric', year: 'numeric' }, tz);
+  if (fromStr === null || toStr === null) return '';
   return `${fromStr} – ${toStr}`;
 }
 

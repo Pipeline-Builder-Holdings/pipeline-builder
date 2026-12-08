@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { clampRetentionDays, parseDateRange, RETENTION_MAX_DAYS, RETENTION_UNLIMITED } from '@pipeline-builder/api-core';
+import { clampRetentionDays, instantOfCivil, isUsableTimeZone, parseDateRange, RETENTION_MAX_DAYS, RETENTION_UNLIMITED } from '@pipeline-builder/api-core';
 import { reportingService, type ReportingSettings } from '@pipeline-builder/pipeline-data';
 
 const MS_PER_DAY = 86_400_000;
@@ -142,12 +142,32 @@ export async function parseOrgReportRange(
   return cutRange(query, await resolveOrgRetentionWindow(orgId, kind, retentionOrgId));
 }
 
-/** Parse `?from&to` against an already-resolved window: width-capped, then floored. */
+const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * One parsed bound as an ISO instant. A date-only `YYYY-MM-DD` (what the
+ * dashboard's date pickers send) is that day's midnight in `tz` — the request's
+ * bucketing zone, as the flow, delivery, security and insights reports already
+ * read it — so the execution and plugin reports stop cutting a day at UTC
+ * midnight (18:00 in Chicago). No `tz`, or an unusable one, is UTC, as before.
+ * Anything else is a full timestamp and is passed through unchanged.
+ */
+function boundInstant(value: string, tz: unknown): string {
+  const m = DATE_ONLY.exec(value);
+  if (m) {
+    const zone = typeof tz === 'string' && isUsableTimeZone(tz) ? tz : 'UTC';
+    return instantOfCivil({ year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) }, zone).toISOString();
+  }
+  return value;
+}
+
+/** Parse `?from&to` against an already-resolved window: width-capped, then floored.
+ *  Date-only bounds are read in the request's `?tz=` (see {@link boundInstant}). */
 export function cutRange(
   query: Record<string, unknown>,
   win: RetentionWindow,
 ): { from: string; to: string } | { error: string } {
   const range = parseDateRange(query, { maxRangeMs: win.maxRangeMs });
   if ('error' in range) return range;
-  return floorFrom(range, win.minFromMs);
+  return floorFrom({ from: boundInstant(range.from, query.tz), to: boundInstant(range.to, query.tz) }, win.minFromMs);
 }

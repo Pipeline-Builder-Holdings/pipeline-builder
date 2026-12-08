@@ -130,6 +130,7 @@ jest.unstable_mockModule('../src/services/internal-http.js', () => ({
   pipelineClient: jest.fn(),
   pluginClient: jest.fn(),
   platformClient: jest.fn(),
+  opsCenterClient: jest.fn(),
   complianceClient: jest.fn(),
   reportingClient: jest.fn(),
   quotaClient: jest.fn(),

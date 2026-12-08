@@ -21,10 +21,20 @@
  *      stricter rule.
  */
 
-/** Matches `local@domain`, with or without a dotted TLD. See the module note. */
-export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+$/;
+import { SINGLE_EMAIL_ADDRESS_PATTERN, isSingleEmailAddress } from '@pipeline-builder/api-core';
+
+/**
+ * Matches ONE `local@domain`, with or without a dotted TLD. See the module note.
+ *
+ * The platform relay's own rule (api-core `SINGLE_EMAIL_ADDRESS_PATTERN`), not a
+ * copy: an email destination is delivered through `/internal/notify-email`'s
+ * alert leg, whose contract refuses an address LIST (`,` `;` display names). A
+ * looser local rule saved destinations like `a@x.com,b` that then failed every
+ * alert they were meant to deliver.
+ */
+export const EMAIL_PATTERN = SINGLE_EMAIL_ADDRESS_PATTERN;
 
 /** Whether `value` is an acceptable email address for this platform. */
 export function isValidEmail(value: string): boolean {
-  return EMAIL_PATTERN.test(value);
+  return isSingleEmailAddress(value);
 }

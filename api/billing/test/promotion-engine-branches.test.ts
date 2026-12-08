@@ -12,7 +12,7 @@
  * "no budget reserved" or a compensating release.
  */
 
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
@@ -59,6 +59,7 @@ const Subscription = {
   findOneAndUpdate: jest.fn<AnyFn>(),
   findOne: jest.fn<AnyFn>(),
   updateOne: jest.fn<AnyFn>(),
+  exists: jest.fn<AnyFn>(async () => null),
 };
 jest.unstable_mockModule('../src/models/subscription.js', () => ({ Subscription }));
 
@@ -174,6 +175,26 @@ describe('grant core edge cases', () => {
     await engine.grantPromotionToOrg(promo({ maxGrants: 3 }), sub(), 'org_1', CTX);
     const guard = Promotion.findOneAndUpdate.mock.calls[0]![0] as { $expr: { $and?: unknown[] } };
     expect(guard.$expr.$and).toHaveLength(2);
+  });
+});
+
+// Idempotent per (promotion, ORG), as the module promises — not per subscription
+// row. A resubscribe starts a new row with an empty ledger, so the one-time
+// grant on the ended row did not count: subscribe, spend the $50, cancel,
+// resubscribe, and the same promotion granted $50 again.
+describe('one-time grants are once per org, across its subscriptions', () => {
+  it('refuses a grant the org already holds on an earlier subscription', async () => {
+    Subscription.exists.mockResolvedValueOnce({ _id: 'sub_old' });
+    const r = await engine.grantPromotionToOrg(promo(), sub(), 'org_1', CTX);
+    expect(r).toMatchObject({ granted: false, reason: 'already_granted' });
+    expect(Subscription.exists).toHaveBeenCalledWith(expect.objectContaining({ 'orgId': 'org_1', 'creditLedger.dedupeKey': 'promo:p1:org_1' }));
+    expect(Promotion.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(provider.applyUsageCredit).not.toHaveBeenCalled();
+  });
+
+  it('grants when no subscription of the org holds it', async () => {
+    const r = await engine.grantPromotionToOrg(promo(), sub(), 'org_1', CTX);
+    expect(r).toMatchObject({ granted: true });
   });
 });
 
@@ -309,6 +330,38 @@ describe('grantRecurringPromotions — per-period re-grant', () => {
     expect(createBillingEvent).toHaveBeenCalledWith('org_1', 'promotion_granted', expect.objectContaining({ promotionId: 'a', periodKey: '2026-10' }), 'sub_1', undefined);
     expect(Promotion.updateOne).toHaveBeenCalledWith({ _id: 'b' }, { $inc: { spentCents: -500, grantsCount: -1 } });
     expect(s.creditLedger).toHaveLength(0);
+  });
+});
+
+// The per-period re-grant of a recurring DISCOUNT clamps to the floor headroom
+// the account's eligible recurring promotions leave — it shrinks to make room
+// for them. The promotion's own floor check then counted the discount UNCLAMPED,
+// saw the room taken and refused: the customer lost the promotion the discount
+// had just shrunk for. List 4900 at a 50% floor = 2450 budget; a 2000 recurring
+// discount clamps to 1450 beside a 1000 recurring promotion, which then fits.
+describe('grantRecurringPromotions — agrees with the recurring discount clamp', () => {
+  const discounts = cfg.discounts as { enabled: boolean; floorPercent?: number };
+  afterEach(() => { delete discounts.floorPercent; });
+
+  it('grants the promotion the clamped discount made room for', async () => {
+    discounts.floorPercent = 50;
+    Promotion.find.mockResolvedValue([promo({ _id: 'rp', kind: 'recurring', unit: 'dollar', value: 1000 })]);
+    Subscription.findOneAndUpdate.mockResolvedValueOnce({ _id: 'sub_1' });
+    const s = sub({ recurringDiscount: { discountId: 'd1', unit: 'dollar', value: 2000 } });
+    await engine.grantRecurringPromotions(s, '2026-09-01');
+    expect(createBillingEvent).not.toHaveBeenCalledWith('org_1', 'promotion_floor_refused', expect.anything(), expect.anything(), undefined);
+    expect(Subscription.findOneAndUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ 'creditLedger.dedupeKey': { $ne: 'promo:rp:org_1:2026-09-01' } }),
+      expect.objectContaining({ $inc: { creditBalanceCents: 1000 } }),
+      { new: true },
+    );
+  });
+
+  it('still refuses a promotion the floor cannot hold even with the discount at zero', async () => {
+    discounts.floorPercent = 50;
+    Promotion.find.mockResolvedValue([promo({ _id: 'big', kind: 'recurring', unit: 'dollar', value: 3000 })]);
+    await engine.grantRecurringPromotions(sub({ recurringDiscount: { discountId: 'd1', unit: 'dollar', value: 2000 } }), '2026-09-01');
+    expect(Subscription.findOneAndUpdate).not.toHaveBeenCalled();
   });
 });
 

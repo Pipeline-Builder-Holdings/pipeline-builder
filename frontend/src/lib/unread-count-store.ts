@@ -15,9 +15,13 @@ import { useSyncExternalStore } from 'react';
 import api from '@/lib/api/session-client';
 
 let count = 0;
-/** Bumped on every publish, so a fetch that started before a newer count
- *  arrived (e.g. over SSE) can tell its answer is stale. */
+/** Bumped by every DIRECT publish (`setUnreadCount`: a mark-read, a session
+ *  reset), so a server read that started before it can tell its answer is stale. */
 let version = 0;
+/** Server reads, numbered as they start; `appliedRead` is the newest one
+ *  published, so an older read resolving after a newer one is dropped. */
+let readSeq = 0;
+let appliedRead = 0;
 let liveSources = 0;
 const listeners = new Set<() => void>();
 
@@ -32,31 +36,53 @@ function subscribe(listener: () => void): () => void {
 
 /** Publish a new count (or derive it from the current one). */
 export function setUnreadCount(next: number | ((prev: number) => number)): void {
-  const value = Math.max(0, typeof next === 'function' ? next(count) : next);
   version += 1;
+  publish(Math.max(0, typeof next === 'function' ? next(count) : next));
+}
+
+function publish(value: number): void {
   if (value === count) return;
   count = value;
   emit();
 }
 
-/** Fetch the count from the server and publish it. Failures are ignored — the
- *  message service may not be running, and the badge is non-critical. */
-export async function refreshUnreadCount(): Promise<void> {
+/** Read the count through the session client (the layout's poll). */
+async function readUnreadCount(): Promise<number> {
+  const result = await api.getUnreadCount();
+  return result.data?.count || 0;
+}
+
+/**
+ * Fetch the count from the server and publish it — unless a read that started
+ * later has already landed, or a count was published directly while the
+ * request was out (a mark-read, or the reset `clearSessionCaches` does at an
+ * org switch / sign-out, after which a read still in flight is the previous
+ * identity's count). Resolves to the
+ * server's count, or null when the read failed. Failures are otherwise ignored —
+ * the message service may not be running, and the badge is non-critical.
+ *
+ * @param read - how to read the count (default: the session client).
+ */
+export async function refreshUnreadCount(read: () => Promise<number> = readUnreadCount): Promise<number | null> {
   const startedAt = version;
+  const seq = ++readSeq;
   try {
-    const result = await api.getUnreadCount();
-    // A newer count was published while this request was out — keep it.
-    if (version !== startedAt) return;
-    setUnreadCount(result.data?.count || 0);
+    const value = Math.max(0, await read());
+    if (version === startedAt && seq > appliedRead) {
+      appliedRead = seq;
+      publish(value);
+    }
+    return value;
   } catch {
     /* keep the last known count */
+    return null;
   }
 }
 
 /** The layout's poll: a no-op while a live source is keeping the count fresh
  *  (checked at call time, so a source that mounted in the same commit counts). */
-export function pollUnreadCount(): Promise<void> {
-  return liveSources > 0 ? Promise.resolve() : refreshUnreadCount();
+export async function pollUnreadCount(): Promise<void> {
+  if (liveSources === 0) await refreshUnreadCount();
 }
 
 /**
@@ -86,6 +112,8 @@ export function useUnreadCount(): { unreadCount: number; hasLiveSource: boolean 
 export function __resetUnreadCountStoreForTests(): void {
   count = 0;
   version = 0;
+  readSeq = 0;
+  appliedRead = 0;
   liveSources = 0;
   emit();
 }

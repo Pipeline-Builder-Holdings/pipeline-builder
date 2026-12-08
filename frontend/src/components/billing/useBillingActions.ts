@@ -193,16 +193,20 @@ export function useBillingActions({
   // (Sent without one, the refusal went to the global dialog, whose replay
   // cancelled the plan while this page kept showing it active.)
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const cancelled = () => {
+    toast.success('Subscription will be canceled at end of billing period');
+    setConfirmCancel(false);
+    reloadAll();
+  };
   const cancel = useMutation({
     fn: async (stepUpToken: string) => {
       if (!subscription) return;
       const res = await api.cancelSubscription(subscription.id, stepUpToken);
-      if (res.success) {
-        toast.success('Subscription will be canceled at end of billing period');
-        setConfirmCancel(false);
-        reloadAll();
-      }
+      if (res.success) cancelled();
     },
+    // Refused again for step-up (the token raced its expiry): the global dialog
+    // replayed the cancel, so the plan IS cancelled — reload like a direct success.
+    onStepUpResumed: () => cancelled(),
     errorFallback: 'Failed to cancel',
     toast: { error: true },
   });

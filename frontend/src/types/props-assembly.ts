@@ -10,6 +10,7 @@
 
 import type { BuilderProps } from '@/types';
 import {
+  CommandGroup,
   FormBuilderState,
   FormNetworkConfig,
   FormSecurityGroupConfig,
@@ -159,6 +160,13 @@ function assemblePluginOptions(plugin: FormPluginOptions): Record<string, unknow
   return result;
 }
 
+/** A {@link CommandGroup} as its `pre…` / `post…` props keys, each only when it holds a command. */
+function assembleCommands(group: CommandGroup, preKey: string, postKey: string): Record<string, string[]> {
+  const pre = group.pre.filter(Boolean);
+  const post = group.post.filter(Boolean);
+  return { ...(pre.length > 0 && { [preKey]: pre }), ...(post.length > 0 && { [postKey]: post }) };
+}
+
 /**
  * Converts EnvEntry[] into a string-to-string record for a step's environment variables.
  * Entries with blank keys are filtered out. Returns undefined if no entries remain.
@@ -260,12 +268,8 @@ export function assembleBuilderProps(
     plugin: assemblePluginOptions(state.synth.plugin),
     ...(synthMeta && { metadata: synthMeta }),
     ...(synthNetwork && { network: synthNetwork }),
-    ...(state.synth.installCommands.commands.filter(Boolean).length > 0 && {
-      [state.synth.installCommands.position === 'pre' ? 'preInstallCommands' : 'postInstallCommands']: state.synth.installCommands.commands.filter(Boolean),
-    }),
-    ...(state.synth.buildCommands.commands.filter(Boolean).length > 0 && {
-      [state.synth.buildCommands.position === 'pre' ? 'preCommands' : 'postCommands']: state.synth.buildCommands.commands.filter(Boolean),
-    }),
+    ...assembleCommands(state.synth.installCommands, 'preInstallCommands', 'postInstallCommands'),
+    ...assembleCommands(state.synth.buildCommands, 'preCommands', 'postCommands'),
     ...(synthEnv && { env: synthEnv }),
   };
 
@@ -342,12 +346,8 @@ export function assembleBuilderProps(
           plugin: assemblePluginOptions(step.plugin),
           ...(stepMeta && { metadata: stepMeta }),
           ...(stepNetwork && { network: stepNetwork }),
-          ...(step.installCommands.commands.filter(Boolean).length > 0 && {
-            [step.installCommands.position === 'pre' ? 'preInstallCommands' : 'postInstallCommands']: step.installCommands.commands.filter(Boolean),
-          }),
-          ...(step.buildCommands.commands.filter(Boolean).length > 0 && {
-            [step.buildCommands.position === 'pre' ? 'preCommands' : 'postCommands']: step.buildCommands.commands.filter(Boolean),
-          }),
+          ...assembleCommands(step.installCommands, 'preInstallCommands', 'postInstallCommands'),
+          ...assembleCommands(step.buildCommands, 'preCommands', 'postCommands'),
           ...(stepEnv && { env: stepEnv }),
           ...(step.position === 'post' && { position: 'post' }),
           ...(step.inputArtifact && { inputArtifact: parseArtifactKeyString(step.inputArtifact) }),
@@ -365,6 +365,8 @@ export function assembleBuilderProps(
   }
 
   const props: BuilderProps = {
+    // Keys the wizard does not model, as the props it was opened with held them (the modeled ones below win).
+    ...state.passthrough,
     project: state.project.trim(),
     // Omitted until known: the server sets the org's pipeline identity anyway.
     ...(state.organization.trim() && { organization: state.organization.trim() }),

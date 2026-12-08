@@ -75,6 +75,40 @@ const fill = (seats: string, floor: string, note?: string) => {
 };
 
 describe('SupportFloorModal', () => {
+  it('converts the typed floor by the currency\'s minor unit: ¥8000 is 8000, not 800000', async () => {
+    // JPY has no minor unit. A hard-coded `* 100` sent ¥8,000 as ¥800,000 —
+    // a hundredfold support price — and the box re-opened showing 80.00.
+    render(<SupportFloorModal subscription={{ ...(SUB as object), currency: 'jpy' } as never} onClose={jest.fn()} onSaved={jest.fn()} />);
+    fill('100', '8000');
+    fireEvent.click(screen.getByRole('button', { name: 'Save floor' }));
+    await confirm();
+    await waitFor(() => expect(api.setSupportFloor).toHaveBeenCalledWith('sub-1', { seats: 100, floorCents: 8000 }, 'tok'));
+  });
+
+  it('pre-fills the current JPY floor in yen', () => {
+    const sub = { ...(SUB as object), currency: 'jpy', supportFloorOverride: { ...AGREEMENT, floorCents: 8000 } } as never;
+    render(<SupportFloorModal subscription={sub} onClose={jest.fn()} onSaved={jest.fn()} />);
+    expect((screen.getByLabelText(/monthly floor/i) as HTMLInputElement).value).toBe('8000');
+  });
+
+  it('a save the global step-up dialog replays lands like a direct save: toast, onSaved, close', async () => {
+    // The modal's token raced its expiry and the global dialog replayed the PUT.
+    // The floor was set, but the modal stayed open, silent, with the list stale.
+    const { StepUpRequiredError } = jest.requireActual<typeof import('../src/lib/api/errors')>('../src/lib/api/errors');
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true, data: { supportFloorOverride: AGREEMENT } }));
+    api.setSupportFloor.mockRejectedValue(err);
+    const onSaved = jest.fn<AnyFn>();
+    const onClose = jest.fn<AnyFn>();
+    render(<SupportFloorModal subscription={SUB} onClose={onClose} onSaved={onSaved} />);
+    fill('2500', '8000.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Save floor' }));
+    await confirm();
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(pageToast.success).toHaveBeenCalledWith(expect.stringMatching(/\$8,000\.00/));
+    expect(onClose).toHaveBeenCalled();
+  });
+
   it('sets the agreed floor through a step-up: seats, the price in cents, the trimmed note', async () => {
     const onSaved = jest.fn<AnyFn>();
     const onClose = jest.fn<AnyFn>();

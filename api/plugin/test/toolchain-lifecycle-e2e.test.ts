@@ -161,7 +161,7 @@ describe('managed toolchain lifecycle, end to end', () => {
   });
 
   it('3a. canary: only the canary orgs move', async () => {
-    await consoleSvc.replaceRollout('1.1.0', [CANARY, CANARY_2, OWN_DEFAULT], 'u-op');
+    await consoleSvc.replaceRollout('1.1.0', [CANARY, CANARY_2, OWN_DEFAULT], 'u-op', []);
     expect(await statusOf('1.1.0')).toBe('canary');
     await expectResolves(CANARY, '1.1.0', 'canary');
     await expectResolves(CANARY_2, '1.1.0', 'canary');

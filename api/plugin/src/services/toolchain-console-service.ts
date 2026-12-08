@@ -20,7 +20,7 @@
  */
 
 import {
-  AppError, ConflictError, compareSemver, createLogger, errorMessage, ErrorCode, fetchOrgNames, fetchParentOrgId, getStatusForErrorCode,
+  AppError, ConcurrencyConflictError, ConflictError, compareSemver, createLogger, errorMessage, ErrorCode, fetchOrgNames, fetchParentOrgId, getStatusForErrorCode,
   lastScannedAt, MANAGED_TOOLCHAIN, MANAGED_TOOLCHAIN_PLUGINS, NotFoundError, recordAudit, SYSTEM_ORG_ID, toolchainFromMetadata, ValidationError,
   BUILD_IMAGE_STEP_KEY, TOOLCHAIN_RESOLVED_VIA,
   type GetParentOrgId, type PluginScanSummary, type PluginToolchain, type ToolchainReleaseStatus, type ToolchainResolvedVia,
@@ -414,15 +414,32 @@ function audit(actor: ToolchainActor, action: 'toolchain.rollout.update' | 'tool
  * metadata guards (the guards a canary is served under), and the release must
  * not be the platform default. Serialized with promotions (the same advisory
  * lock), audited `toolchain.rollout.update`, and newly added orgs are told.
+ *
+ * Conditional: `expectedOrgIds` is the set the caller's change was made from
+ * (order and case ignored). When the stored set differs — another operator
+ * changed it since — nothing is written: 412 PRECONDITION_FAILED with the
+ * current set in `details.currentOrgIds`, so a replace can never silently
+ * undo someone else's add or remove.
  */
-export async function replaceRollout(releaseVersion: string, orgIdsIn: readonly string[], actor: ToolchainActor): Promise<RolloutUpdate> {
+export async function replaceRollout(
+  releaseVersion: string, orgIdsIn: readonly string[], actor: ToolchainActor, expectedOrgIdsIn: readonly string[],
+): Promise<RolloutUpdate> {
   const orgIds = [...new Set(orgIdsIn.map((id) => lower(id.trim())).filter((id) => id.length > 0))];
+  const expectedOrgIds = new Set(expectedOrgIdsIn.map((id) => lower(id.trim())).filter((id) => id.length > 0));
   if (orgIds.some((id) => id === lower(SYSTEM_ORG_ID))) throw new ValidationError('The system org is not a canary member');
   try {
     const out = await elevated(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('toolchain_platform_default'))`);
       const halves = await loadReleaseHalves(tx, releaseVersion);
       if (!halves.release && !halves.bootstrap && !halves.synth) throw new NotFoundError(`Toolchain release ${releaseVersion} not found`);
+      const current = (await tx.select({ orgId: schema.toolchainRollout.orgId }).from(schema.toolchainRollout)
+        .where(eq(schema.toolchainRollout.releaseVersion, releaseVersion))).map((r) => lower(r.orgId));
+      if (current.length !== expectedOrgIds.size || current.some((id) => !expectedOrgIds.has(id))) {
+        throw new ConcurrencyConflictError(
+          `The ${releaseVersion} canary changed since it was read. Reload it and make the change again.`,
+          { releaseVersion, currentOrgIds: [...current].sort() },
+        );
+      }
       if (orgIds.length > 0) {
         const problems = toolchainCandidateProblems(halves);
         if (problems.length > 0) {
@@ -432,8 +449,6 @@ export async function replaceRollout(releaseVersion: string, orgIdsIn: readonly 
           throw new ConflictError(`Release ${releaseVersion} is the platform default; a canary of it has no effect.`, ErrorCode.CONFLICT, { releaseVersion });
         }
       }
-      const current = (await tx.select({ orgId: schema.toolchainRollout.orgId }).from(schema.toolchainRollout)
-        .where(eq(schema.toolchainRollout.releaseVersion, releaseVersion))).map((r) => lower(r.orgId));
       const elsewhere = orgIds.length === 0 ? [] : await tx.select({ orgId: schema.toolchainRollout.orgId, releaseVersion: schema.toolchainRollout.releaseVersion })
         .from(schema.toolchainRollout)
         .where(and(inArray(sql<string>`lower(${schema.toolchainRollout.orgId})`, orgIds), ne(schema.toolchainRollout.releaseVersion, releaseVersion)));

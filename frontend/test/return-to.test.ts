@@ -108,3 +108,17 @@ describe('remember / take', () => {
     expect(takeReturnPath()).toBe('/dashboard');
   });
 });
+
+describe('sanitizeReturnPath and the /login forwarder', () => {
+  // `/login` only stores its `returnTo` and forwards to `/`, whose signed-in
+  // redirect reads the return path again. Returning INTO `/login` therefore
+  // bounced `/login` → `/` → `/login` for the whole claim window
+  // (`/login?returnTo=/login` was enough).
+  it.each(['/login', '/login/', '/login?returnTo=/dashboard', '/login#x'])('refuses %s', (raw) => {
+    expect(sanitizeReturnPath(raw)).toBeNull();
+  });
+
+  it('still accepts a path that merely starts with "login"', () => {
+    expect(sanitizeReturnPath('/login-help')).toBe('/login-help');
+  });
+});

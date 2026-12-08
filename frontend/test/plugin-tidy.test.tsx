@@ -31,8 +31,8 @@ import { PluginTidyControls, TidyKeepBanner } from '../src/components/plugin/Plu
 
 const ok = (data: unknown) => Promise.resolve({ success: true, statusCode: 200, data });
 const VERSIONS = [
-  { pluginId: 'p-1', name: 'lint', version: '1.0.0', state: 'warned', lastUsedAt: null, staleAt: '2026-11-21T00:00:00.000Z', deactivateAt: '2026-11-28T00:00:00.000Z', retireAt: '2026-12-28T00:00:00.000Z', bytes: 2048 },
-  { pluginId: 'p-2', name: 'lint', version: '0.9.0', state: 'deactivated', lastUsedAt: null, staleAt: '2026-10-01T00:00:00.000Z', deactivateAt: '2026-10-08T00:00:00.000Z', retireAt: '2026-11-07T00:00:00.000Z', bytes: 1024 },
+  { pluginId: 'p-1', name: 'lint', version: '1.0.0', state: 'warned', lastUsedAt: null, staleAt: '2026-11-21T12:00:00.000Z', deactivateAt: '2026-11-28T12:00:00.000Z', retireAt: '2026-12-28T12:00:00.000Z', bytes: 2048 },
+  { pluginId: 'p-2', name: 'lint', version: '0.9.0', state: 'deactivated', lastUsedAt: null, staleAt: '2026-10-01T12:00:00.000Z', deactivateAt: '2026-10-08T12:00:00.000Z', retireAt: '2026-11-07T12:00:00.000Z', bytes: 1024 },
   { pluginId: 'p-3', name: 'lint', version: '2.0.0', state: 'skipped', reason: 'latest', lastUsedAt: null, staleAt: '2026-10-01T00:00:00.000Z', bytes: 0 },
 ];
 const view = (over: Record<string, unknown> = {}, report: Record<string, unknown> = {}) => ({
@@ -86,9 +86,28 @@ describe('Automatic tidying settings', () => {
     expect(screen.queryByRole('button', { name: 'Save tidying settings' })).toBeNull();
     expect(screen.getByText(/turned off on this instance by the operator/)).toBeTruthy();
   });
+
+  it('dates each version in the viewer\'s LOCAL calendar, not the UTC one', async () => {
+    // Jest runs in America/Chicago. 03:00Z on the 28th is 21:00 on the 27th
+    // there: slicing the ISO string told a Chicago admin "deactivated on
+    // 2026-11-28", a day later than the version actually goes.
+    const evening = [{ ...VERSIONS[0], staleAt: '2026-11-21T03:00:00.000Z', deactivateAt: '2026-11-28T03:00:00.000Z' }];
+    api.getPluginTidyPreview.mockReturnValue(ok(view({}, { versions: evening })));
+    render(<PluginTidySettings orgId="org-1" canEdit readOnly={false} />);
+    fireEvent.click(await screen.findByText(/^Preview:/));
+    expect(screen.getByText('Stale — deactivated on 2026-11-27')).toBeTruthy();
+    expect(screen.getByTestId('plugin-tidy-preview').textContent).toMatch(/stale since 2026-11-20/);
+  });
 });
 
 describe('the plugin page', () => {
+  it('badges a stale version with the viewer\'s LOCAL day, not the UTC one', () => {
+    // 03:00Z on the 28th is 21:00 on the 27th in Chicago (Jest's zone).
+    const evening = [{ ...VERSIONS[0], deactivateAt: '2026-11-28T03:00:00.000Z' }];
+    render(<PluginTidyControls name="lint" view={view({}, { versions: evening }) as never} onChanged={() => {}} />);
+    expect(screen.getByText('Stale — deactivated on 2026-11-27')).toBeTruthy();
+  });
+
   it('badges each stale version with its date, keeps one, and says what tidying frees', async () => {
     api.keepPluginVersion.mockReturnValue(ok({ plugin: { id: 'p-1', name: 'lint', version: '1.0.0' } }));
     const onChanged = jest.fn<AnyFn>();

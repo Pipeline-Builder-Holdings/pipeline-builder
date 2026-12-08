@@ -24,7 +24,9 @@ function escapeCsvCell(s: string): string {
 function toCsvRow(values: ReadonlyArray<unknown>): string {
   return values.map((v) => {
     const raw = v === null || v === undefined ? '' : String(v);
-    const str = escapeCsvCell(raw);
+    // A real number (e.g. a signed `change` delta) can never be a formula;
+    // guarding it would export -3 as the text `'-3`.
+    const str = typeof v === 'number' || typeof v === 'bigint' ? raw : escapeCsvCell(raw);
     // Quote on `\r` too. The formula guard above only inspects the FIRST
     // character, and a bare carriage return is a row break to Excel: an
     // unquoted `x\r=HYPERLINK(...)` (a build error message is enough) put the

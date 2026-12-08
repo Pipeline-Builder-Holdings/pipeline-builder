@@ -172,6 +172,9 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
 
   const t = targets.data;
   const { deploy, follow } = tracker;
+  // The deploy on show now, for answers that arrive after it may have changed.
+  const shownRequestId = useRef<string | null>(null);
+  shownRequestId.current = deploy?.requestId ?? null;
 
   // The targets name an active deploy the latest read did not (a race with another tab): follow it —
   // ONCE per id. The targets are a snapshot: after that deploy ends, Change runner / Retry must not
@@ -256,6 +259,9 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
     // stops once its build has. Show it at once rather than at the next read.
     onSuccess: (d) => {
       if (!d || typeof d.requestId !== 'string') return;
+      // Only while the panel still shows that deploy: a slow answer for one that
+      // ended meanwhile (and was retried) must not pull it off the new deploy.
+      if (shownRequestId.current !== d.requestId) return;
       setCancelRequested(d.requestId);
       follow(d.requestId, d);
     },

@@ -22,7 +22,7 @@ import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySele
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import { useMutation } from '@/hooks/useMutation';
-import { BLANK_EDITABLE_INPUT, INPUT_NAME_RE, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
+import { BLANK_EDITABLE_INPUT, templateInputsProblem, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
 import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
 import { draftTemplate } from '@/lib/draft-template';
 import { PIPELINE_DESCRIPTION_MAX } from '@/lib/pipeline-naming';
@@ -80,7 +80,7 @@ function parameterizeProps(props: BuilderProps, rows: CreatableInput[]): Builder
 const BLANK_CREATABLE_INPUT: CreatableInput = { ...BLANK_EDITABLE_INPUT, replaces: '' };
 
 /** The input "Parameterize repository" declares (its `replaces` is the source's repository). */
-const REPO_INPUT: Omit<CreatableInput, 'replaces'> = { name: 'repo', label: 'Repository', type: 'string', required: true, default: '', options: '' };
+const REPO_INPUT: Omit<CreatableInput, 'replaces'> = { name: 'repo', label: 'Repository', type: 'string', required: true, default: '', options: '', description: '' };
 
 interface CreateTemplateModalProps {
   /** Pre-selected pipeline (the "Save as template" flow). When omitted, the modal
@@ -259,10 +259,9 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
       if (!r.name.trim() && r.replaces.trim()) {
         setError(`Give the input that replaces "${r.replaces.trim()}" a name.`); return;
       }
-      if (r.name.trim() && !INPUT_NAME_RE.test(r.name.trim())) {
-        setError(`Input name "${r.name}" must be a valid identifier (letters/digits/_, not starting with a digit).`); return;
-      }
     }
+    const inputsProblem = templateInputsProblem(inputs);
+    if (inputsProblem) { setError(inputsProblem); return; }
 
     setError(null);
     setSuccess(null);

@@ -752,8 +752,12 @@ under a borrowed identity.
 
 **Tenancy.** The issued token is built from the *target's* identity, so it carries
 no `isSuperAdmin` claim — which means the `x-org-id` override is unavailable
-during impersonation. The session is **pinned to one organization** (today, the
-target's active org) and resolved strictly: if the target has no live membership
+during impersonation. The session is **pinned to one organization** — the one the
+operator names, which must be an org the target is an active member of, or else the
+target's active org if they hold a live membership row there (a team a parent admin
+only *entered* on inherited authority doesn't count), else their earliest live
+membership — and authority is checked against that org. It is then resolved
+strictly at issuance: if the target has no live membership
 there — or that org is soft-deleted — the token is issued with no organization
 context rather than falling back to some other org they belong to. An operator
 who asked to view a specific organization is never silently placed in a different

@@ -654,7 +654,12 @@ export interface InvoiceLike {
  * so the caller's own save can't clobber a concurrent credit write. No-op for a
  * subscription that carries no discounts.
  */
-export async function reconcileDiscountsOnInvoice(subscription: SubscriptionDocument, invoice: InvoiceLike): Promise<void> {
+export async function reconcileDiscountsOnInvoice(
+  subscription: SubscriptionDocument,
+  invoice: InvoiceLike,
+  /** `regrant: false` mirrors the balance only (a subscription that has ended earns no new period credits). */
+  opts: { regrant: boolean } = { regrant: true },
+): Promise<void> {
   const orgId = subscription.orgId;
 
   // Guard: this reconciler is Stripe-only — step 1 treats the Stripe customer
@@ -670,16 +675,27 @@ export async function reconcileDiscountsOnInvoice(subscription: SubscriptionDocu
   //    invoice older than the last one mirrored is skipped, so a late-delivered or
   //    retried invoice can't roll the balance back, while one that arrives after an
   //    unrelated `customer.subscription.*` event still draws the mirror down.
+  //    The invoice ALREADY mirrored is skipped too: its redelivery (a retry after a
+  //    later step of the payment handler threw) would reset the mirror to its
+  //    ending balance and erase the period credits granted on top of it, which
+  //    the retry then skips as already granted.
   const endBal = invoice.ending_balance ?? null;
   const prev = subscription.creditBalanceCents ?? 0;
   const invoiceAt = invoice.created ? new Date(invoice.created * 1000) : null;
   const mirrored = endBal != null && endBal < 0 ? -endBal : 0;
+  const notThisInvoice = invoice.id ? { lastBalanceInvoiceId: { $ne: invoice.id } } : {};
   if (endBal != null && (invoiceAt || mirrored !== prev)) {
     const res = await Subscription.updateOne(
       invoiceAt
-        ? { _id: subscription._id, $or: [{ lastBalanceInvoiceAt: null }, { lastBalanceInvoiceAt: { $lte: invoiceAt } }] }
-        : { _id: subscription._id },
-      { $set: invoiceAt ? { creditBalanceCents: mirrored, lastBalanceInvoiceAt: invoiceAt } : { creditBalanceCents: mirrored } },
+        ? { _id: subscription._id, ...notThisInvoice, $or: [{ lastBalanceInvoiceAt: null }, { lastBalanceInvoiceAt: { $lte: invoiceAt } }] }
+        : { _id: subscription._id, ...notThisInvoice },
+      {
+        $set: {
+          creditBalanceCents: mirrored,
+          ...(invoiceAt ? { lastBalanceInvoiceAt: invoiceAt } : {}),
+          ...(invoice.id ? { lastBalanceInvoiceId: invoice.id } : {}),
+        },
+      },
     );
     if (res.matchedCount > 0 && mirrored === 0 && prev > 0) {
       await createBillingEvent(orgId, 'credit_exhausted', { previousCents: prev }, subscription._id.toString());
@@ -691,7 +707,7 @@ export async function reconcileDiscountsOnInvoice(subscription: SubscriptionDocu
   // makes the re-grant idempotent when more than one invoice settles in it — a
   // proration / one-off / out-of-cycle invoice reuses the period key and hits the
   // ledger dedupe instead of double-crediting the account.
-  await grantPeriodicCredits(subscription, invoiceCreditPeriodKey(invoice, subscription));
+  if (opts.regrant) await grantPeriodicCredits(subscription, invoiceCreditPeriodKey(invoice, subscription));
 }
 
 /**

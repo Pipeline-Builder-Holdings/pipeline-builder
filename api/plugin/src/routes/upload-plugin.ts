@@ -345,6 +345,9 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
             // -- No image to build (metadata_only): deploy directly ----------------
             if (!getBuildStrategy(plugin.buildType).producesImage) {
               const result = await pluginService.deployVersion(toPluginInsert(pluginRecord), userId || SYSTEM_ACTOR_ID, access);
+              // The version is STORED, charged to this slot (`quotaResetAt`): a
+              // later step throwing must not refund it — the row's own delete does.
+              slot.markConsumed();
               // Builds nothing, keeps no source: the row is recorded source-less
               // (a ZIP an earlier upload of this version kept stays in its
               // prefix until the version is purged; services/plugin-sources.ts).

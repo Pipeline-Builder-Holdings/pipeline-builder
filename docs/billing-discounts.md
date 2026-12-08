@@ -226,7 +226,7 @@ A promotion fires on a lifecycle event evaluated against the org's subscription:
 
 ### Budget and safety
 
-Each grant **atomically reserves** from `budgetCents` (a guarded `$inc`), then applies the credit **idempotently** per `(promotion, org)` via a `creditLedger.dedupeKey`. Any failure after reservation **compensates** (`$inc -cents`) — so concurrent triggers can never overspend, and the bias is always under-spend.
+Each grant **atomically reserves** from `budgetCents` (a guarded `$inc`), then applies the credit **idempotently** per `(promotion, org)` via a `creditLedger.dedupeKey` — across all of the org's subscriptions, so cancelling and resubscribing does not earn a one-time promotion again. Any failure after reservation **compensates** (`$inc -cents`) — so concurrent triggers can never overspend, and the bias is always under-spend.
 
 `spentCents` / `grantsCount` are a reconciled **advisory cache**; the ledger (Σ `promo:<id>` entries) is the source of truth. `GET /admin/promotions/:id/spend` returns both and their drift.
 

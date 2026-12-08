@@ -296,6 +296,26 @@ describe('Recently deleted teams', () => {
   });
 });
 
+describe('Recently deleted teams: step-up replay', () => {
+  it('a restore refused again for step-up is not reported as failed, and the list re-reads when the replay lands', async () => {
+    // The token raced its expiry: the server refuses, the global dialog takes
+    // the refusal over and replays the restore. Reporting "Failed to restore"
+    // and never refreshing left a restored team listed as deleted.
+    const deleted = { orgId: 't9', orgName: 'Legacy', deletedAt: '2026-09-10T00:00:00.000Z', purgeAfter: '2026-10-10T00:00:00.000Z', deletedByPlatform: false, restorable: true };
+    mockOrganizations = [root({ childOrgCount: 0 })];
+    mockApi.listDeletedTeams = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: { teams: [deleted] } });
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true }));
+    mockApi.restoreOrganization = jest.fn<AnyFn>().mockRejectedValue(err);
+    render(<MembersPage view="teams" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore Legacy' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Restored Legacy'));
+    expect(pageToast.error).not.toHaveBeenCalled();
+    await waitFor(() => expect(refreshUser).toHaveBeenCalled());
+  });
+});
+
 describe('Recently deleted teams: platform takedowns', () => {
   const base = { orgId: 't9', orgName: 'Legacy', deletedAt: '2026-09-10T00:00:00.000Z', purgeAfter: '2026-10-10T00:00:00.000Z' };
 

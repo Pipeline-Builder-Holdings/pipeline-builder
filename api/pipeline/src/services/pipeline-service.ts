@@ -405,10 +405,12 @@ export class PipelineService extends CrudService<
     // A create body without a visibility gets the `org` default on INSERT, but
     // must not overwrite the stored rung on the update branch.
     if (keepVisibility) delete mutable.visibility;
+    // Same for `isActive`: a body without one (`create --upsert` with no
+    // `--active`/`--no-active`) keeps the stored flag, so a paused pipeline is
+    // not silently switched back on. `mutable` carries it only when given.
     return {
       ...mutable,
       isDefault: true,
-      isActive: data.isActive ?? true,
       updatedAt: new Date(),
       updatedBy: userId,
     };

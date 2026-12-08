@@ -76,4 +76,24 @@ describe('useMessages — MESSAGE_EDITED', () => {
     // An open deep-linked thread still hears about it.
     expect(result.current.lastEdit).toMatchObject({ threadId: 'zz' });
   });
+
+  it('a NEW_MESSAGE reply signals its thread, so an open thread shows it', async () => {
+    const { result } = renderHook(() => useMessages('org-1'));
+    await flush();
+    await act(async () => {
+      listener?.({ ts: '2026-11-19T00:00:00Z', type: 'MESSAGE', message: 'New reply', data: { action: 'NEW_MESSAGE', messageId: 'r2', threadId: 'm1' } });
+    });
+    await flush();
+    expect(result.current.lastEdit).toMatchObject({ messageId: 'r2', threadId: 'm1' });
+  });
+
+  it('a NEW_MESSAGE that starts a thread signals nothing', async () => {
+    const { result } = renderHook(() => useMessages('org-1'));
+    await flush();
+    await act(async () => {
+      listener?.({ ts: '2026-11-19T00:00:00Z', type: 'MESSAGE', message: 'New message', data: { action: 'NEW_MESSAGE', messageId: 'n1' } });
+    });
+    await flush();
+    expect(result.current.lastEdit).toBeNull();
+  });
 });

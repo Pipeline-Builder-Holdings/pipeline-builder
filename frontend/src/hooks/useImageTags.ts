@@ -22,6 +22,16 @@ interface TagListState {
  * data instead of serving stale cached tags.
  */
 const cache = new Map<string, TagListState>();
+/**
+ * Every mounted consumer's re-render trigger. A listing settles into the cache
+ * for whoever is mounted NOW: a page left and re-entered while its read was out
+ * reuses the in-flight entry, and would otherwise sit on `loading` because only
+ * the (unmounted) instance that started the read was told.
+ */
+const subscribers = new Set<() => void>();
+function notifyAll(): void {
+  subscribers.forEach((fn) => fn());
+}
 
 /** Drop every cached tag list — the cache is keyed by repo name only, so it
  *  must not outlive the org (or identity) that listed it. */
@@ -57,8 +67,13 @@ export function useImageTags(name: string | null) {
       settled = { tags: null, loading: false, error: err as Error };
     }
     if (cache.get(name)?.owner === owner) cache.set(name, { ...settled, owner });
-    bump();
+    notifyAll();
   }, [name, bump]);
+
+  useEffect(() => {
+    subscribers.add(bump);
+    return () => { subscribers.delete(bump); };
+  }, [bump]);
 
   useEffect(() => {
     if (!name) return;

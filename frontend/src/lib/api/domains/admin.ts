@@ -424,6 +424,9 @@ export function adminApi(core: ApiCore) {
         `/api/admin/impersonate/${encodeURIComponent(userId)}`,
         {
           method: 'POST',
+          // The answer is a session token: a replay by the global dialog would
+          // mint a session nobody opens (the caller ignores the replay).
+          replayOnStepUp: false,
           headers: core.stepUpHeader(stepUpToken),
           ...(Object.keys(body).length ? { body: JSON.stringify(body) } : {}),
         },
@@ -466,7 +469,9 @@ export function adminApi(core: ApiCore) {
     redeemImpersonationRequest: async (requestId: string, stepUpToken?: string) => {
       return core.request<ApiResponse<ImpersonationStartDto>>(
         `/api/admin/impersonate/requests/${encodeURIComponent(requestId)}/redeem`,
-        { method: 'POST', headers: core.stepUpHeader(stepUpToken) },
+        // A session token, and the request is CONSUMED by the redeem: never
+        // replayed by the global dialog (see impersonateUser).
+        { method: 'POST', replayOnStepUp: false, headers: core.stepUpHeader(stepUpToken) },
       );
     },
 
@@ -476,7 +481,8 @@ export function adminApi(core: ApiCore) {
     breakglassImpersonation: async (userId: string, justification: string, stepUpToken?: string) => {
       return core.request<ApiResponse<ImpersonationStartDto>>(
         `/api/admin/impersonate/${encodeURIComponent(userId)}/breakglass`,
-        { method: 'POST', body: JSON.stringify({ justification }), headers: core.stepUpHeader(stepUpToken) },
+        // A session token: never replayed by the global dialog (see impersonateUser).
+        { method: 'POST', replayOnStepUp: false, body: JSON.stringify({ justification }), headers: core.stepUpHeader(stepUpToken) },
       );
     },
 

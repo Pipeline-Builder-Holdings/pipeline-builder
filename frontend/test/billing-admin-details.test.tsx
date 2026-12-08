@@ -18,6 +18,7 @@ import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import DiscountsPage from '../pages/dashboard/discounts';
 import PromotionsPage from '../pages/dashboard/promotions';
 import BillingAdminPage from '../pages/dashboard/admin/billing';
+import CampaignsPage from '../pages/dashboard/campaigns';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -133,6 +134,20 @@ describe('PromotionsPage', () => {
     expect(await screen.findByText('$20.00 spent of $1,000.00')).toBeInTheDocument();
   });
 
+  it('lists each promotion\'s grant and budget in ITS currency, not always dollars', () => {
+    // The server sends `currency` (BILLING_CURRENCY) with every promotion; the
+    // detail drawer used it, but the list printed €50.00 as "$50.00".
+    listPage.data = [{ ...promotion, currency: 'eur' }];
+    try {
+      render(<PromotionsPage />);
+      expect(screen.getByText('€50.00')).toBeInTheDocument();
+      expect(screen.getByText('€1,000.00')).toBeInTheDocument();
+      expect(screen.queryByText('$50.00')).not.toBeInTheDocument();
+    } finally {
+      listPage.data = [];
+    }
+  });
+
   it('revokes through the DELETE route (not a PUT isActive flip)', async () => {
     listPage.data = [promotion];
     render(<PromotionsPage />);
@@ -142,6 +157,27 @@ describe('PromotionsPage', () => {
     await waitFor(() => expect(apiMock.revokePromotion).toHaveBeenCalledWith('p1'));
     expect(apiMock.updatePromotion).not.toHaveBeenCalled();
     listPage.data = [];
+  });
+});
+
+describe('billing currency on the campaign and promotion admin pages', () => {
+  it('lists a campaign\'s spend and budget in ITS currency, not always dollars', () => {
+    listPage.data = [{ id: 'c1', name: 'Spring', budgetCents: 100000, spentCents: 2000, remainingCents: 98000, currency: 'eur', grantsCount: 1, isActive: true }];
+    try {
+      render(<CampaignsPage />);
+      expect(screen.getByText('€20.00')).toBeInTheDocument();
+      expect(screen.getByText(/€980\.00 left/)).toBeInTheDocument();
+      expect(screen.queryByText(/\$20\.00/)).not.toBeInTheDocument();
+    } finally {
+      listPage.data = [];
+    }
+  });
+
+  it('labels a new promotion\'s amounts with the catalog\'s billing currency', async () => {
+    apiMock.getPlans.mockResolvedValue({ success: true, data: { plans: [{ id: 'pro', currency: 'eur' }], total: 1 } });
+    render(<PromotionsPage />);
+    fireEvent.click(screen.getByRole('button', { name: /New promotion/ }));
+    expect(await screen.findByText('Budget (EUR)')).toBeInTheDocument();
   });
 });
 
@@ -218,6 +254,30 @@ describe('BillingAdminPage purge', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Purge' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Confirm step-up' }));
       await waitFor(() => expect(pageToast.warning).toHaveBeenCalledWith(expect.stringContaining('1 kept')));
+    } finally {
+      listPage.data = [];
+    }
+  });
+});
+
+describe('BillingAdminPage purge — step-up replay', () => {
+  it('a purge the global step-up dialog replays is not reported as failed, and the list re-reads when it lands', async () => {
+    // The modal's token raced its expiry: the server refused again, the global
+    // dialog took the refusal over and replayed the purge. The page put "Failed
+    // to purge" up for a purge that then went through, and never refreshed.
+    const { StepUpRequiredError } = jest.requireActual<typeof import('../src/lib/api/errors')>('../src/lib/api/errors');
+    const err = new StepUpRequiredError('Confirm it is you', 'STEP_UP_REQUIRED');
+    err.attachResume(Promise.resolve({ success: true, data: { deleted: 1, events: 2, retained: 0 } }));
+    apiMock.getAdminBillingSummary.mockResolvedValue({ success: true, data: null });
+    apiMock.deleteSubscriptionByOrg.mockRejectedValue(err);
+    listPage.data = [{ id: 's1', orgId: 'org-9', planId: 'pro', status: 'active', interval: 'monthly', cancelAtPeriodEnd: false }];
+    try {
+      render(<BillingAdminPage />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Purge' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm step-up' }));
+      await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Purged 1 subscription(s) and 2 event(s)'));
+      expect(listPage.refresh).toHaveBeenCalled();
+      expect(listPage.setError).not.toHaveBeenCalled();
     } finally {
       listPage.data = [];
     }

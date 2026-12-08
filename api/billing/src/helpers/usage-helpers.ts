@@ -77,7 +77,12 @@ export interface UsageRollup {
 function toUsageEntry(limit: number, used: number, resetAt: Date | string | undefined): UsageEntry {
   const isUnlimited = limit < 0;
   const remaining = isUnlimited ? null : Math.max(0, limit - used);
-  const percent = isUnlimited ? null : (limit === 0 ? 0 : Math.min(100, Math.round((used / limit) * 100)));
+  // 100 means AT OR OVER the limit and nothing else (the dashboard's `pct`
+  // ladder): plain rounding turned 995/1000 into 100 with 5 still left.
+  const percent = isUnlimited ? null
+    : limit === 0 ? 0
+      : used >= limit ? 100
+        : Math.min(99, Math.round((used / limit) * 100));
   const reset = resetAt
     ? (typeof resetAt === 'string' ? resetAt : resetAt.toISOString())
     : new Date().toISOString();

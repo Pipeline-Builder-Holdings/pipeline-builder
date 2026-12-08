@@ -11,6 +11,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import { keyStatus } from '../src/lib/setup-guide';
+import { localDay } from '../src/lib/local-day';
 
 const future = new Date(Date.now() + 10 * 86400_000).toISOString();
 
@@ -26,7 +27,12 @@ describe('keyStatus', () => {
     expect(keyStatus([acct({ name: 'platform-automation' })], 'reporting-ingest').state).toBe('missing');
   });
   it('done with an active key', () => {
-    expect(keyStatus([acct()], 'reporting-ingest')).toEqual({ state: 'done', detail: `Active key, expires ${future.slice(0, 10)}.` });
+    expect(keyStatus([acct()], 'reporting-ingest')).toEqual({ state: 'done', detail: `Active key, expires ${localDay(new Date(future))}.` });
+  });
+  it('names the key\'s expiry as the viewer\'s LOCAL day, not the UTC one', () => {
+    // 03:00Z on the 28th is 21:00 on the 27th in Chicago (Jest's zone).
+    const s = keyStatus([acct({ keys: [{ status: 'active', expiresAt: '2026-11-28T03:00:00.000Z', lastUsedAt: null }] })], 'reporting-ingest');
+    expect(s.detail).toBe('Active key, expires 2026-11-27.');
   });
   it('attention when every key expired or was revoked', () => {
     const s = keyStatus([acct({ keys: [{ status: 'expired', expiresAt: future, lastUsedAt: null }, { status: 'revoked', expiresAt: future, lastUsedAt: null }] })], 'reporting-ingest');

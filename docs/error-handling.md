@@ -49,7 +49,7 @@ A thrown value that is **not** an `AppError` becomes `500 INTERNAL_ERROR` with t
 | `ForbiddenError` | 403 | `INSUFFICIENT_PERMISSIONS` |
 | `ValidationError` | 400 | `VALIDATION_ERROR` |
 | `ConflictError` | 409 | `CONFLICT`, or a narrower 409 code passed as the second argument (with optional `details`) |
-| `ConcurrencyConflictError` | 412 | `PRECONDITION_FAILED` — an optimistic-concurrency write lost; `details` carries `expectedUpdatedAt` / `currentUpdatedAt` |
+| `ConcurrencyConflictError` | 412 | `PRECONDITION_FAILED` — an optimistic-concurrency write lost; `details` carries `expectedUpdatedAt` / `currentUpdatedAt`. System org: replacing a toolchain release's canary set (`PUT /plugins/toolchain/releases/:v/rollout`, body `{ orgIds, expectedOrgIds }`) when the stored set is not `expectedOrgIds` — another operator changed it; nothing is written and `details.currentOrgIds` holds the set as it is now |
 | `AIDisabledError` | 403 | `AI_DISABLED` — the organization switched AI features off |
 | `AIOutputInvalidError` | 502 | `AI_OUTPUT_INVALID` — the AI model answered, but not with a usable result (see [AI generation codes](#ai-generation-codes)) |
 | `AIConfigurationError` | 503 (default) | `SERVICE_UNAVAILABLE` (default) — an AI request can't be served as asked (the org's own provider key won't load, nothing is configured); thrown instead of falling back to the platform key |

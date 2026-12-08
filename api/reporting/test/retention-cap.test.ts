@@ -149,6 +149,23 @@ describe('parseOrgReportRange (cap + floor)', () => {
     expect(range.from).toBe(from);
   });
 
+  it('reads a DATE-ONLY bound as that day\'s midnight in the request\'s `tz`, not UTC', async () => {
+    // The dashboard sends `to` = the day after the last picked day. Read as UTC
+    // midnight, a Chicago viewer's "today" ended at 18:00 local and the
+    // evening's runs fell out of every execution report.
+    mockGetIncidentSettings.mockResolvedValue({ eventRetentionDays: -1, doraRetentionDays: -1, ...DEFAULTS });
+    const range = await parseOrgReportRange({ from: '2026-12-02', to: '2026-12-09', tz: 'America/Chicago' }, 'acme', 'event', 'acme');
+    if ('error' in range) throw new Error(range.error);
+    expect(range).toEqual({ from: '2026-12-02T06:00:00.000Z', to: '2026-12-09T06:00:00.000Z' });
+  });
+
+  it('keeps UTC midnight for a date-only bound with no (or an unusable) `tz`, and leaves instants alone', async () => {
+    mockGetIncidentSettings.mockResolvedValue({ eventRetentionDays: -1, doraRetentionDays: -1, ...DEFAULTS });
+    const plain = await parseOrgReportRange({ from: '2026-12-02', to: '2026-12-09T15:30:00Z', tz: 'Not/AZone' }, 'acme', 'event', 'acme');
+    if ('error' in plain) throw new Error(plain.error);
+    expect(plain).toEqual({ from: '2026-12-02T00:00:00.000Z', to: '2026-12-09T15:30:00Z' });
+  });
+
   it('propagates a width-cap error from parseDateRange (over-cap range rejected)', async () => {
     mockGetIncidentSettings.mockResolvedValue({ eventRetentionDays: 30, doraRetentionDays: null, ...DEFAULTS });
     const range = await parseOrgReportRange(

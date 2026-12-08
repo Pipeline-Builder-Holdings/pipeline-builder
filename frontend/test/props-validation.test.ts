@@ -119,6 +119,18 @@ describe('validateFormState', () => {
       expect(errors['synth.codestar.connectionArn']).toBe('Connection ARN is required');
     });
 
+    it('refuses a codestar repo that is not owner/repo, as the service does (PIPELINE_SOURCE_INVALID)', () => {
+      const state = validState();
+      state.synth.sourceType = 'codestar';
+      state.synth.codestar.repo = 'web';
+      state.synth.codestar.connectionArn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc-123';
+      expect(validateFormState(state)['synth.codestar.repo']).toBe('Format: owner/repo');
+      state.synth.codestar.repo = '{{ vars.repo }}';
+      expect(validateFormState(state)['synth.codestar.repo']).toBeUndefined();
+      state.synth.codestar.repo = 'acme/web';
+      expect(validateFormState(state)['synth.codestar.repo']).toBeUndefined();
+    });
+
     it('refuses a connection ARN that is not a CodeConnections connection, as the service does', () => {
       const state = validState();
       state.synth.sourceType = 'codestar';

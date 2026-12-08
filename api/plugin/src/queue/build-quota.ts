@@ -31,6 +31,9 @@ export function releasePluginQuota(job: Job<PluginBuildJobData>, quotaService: Q
   if (pluginQuotaExempt(job)) return;
   // A DLQ record whose slot passed to its re-queued job owns nothing to release.
   if (job.data.quotaReleased || job.data.slotHandedOff) return;
+  // The version was stored, charged to this slot: the row owns it now (its
+  // delete refunds it), even if a step after the store failed the job.
+  if (job.data.versionStored) return;
   const { orgId, reservedResetAt } = job.data;
   // Pass the reserve-time `resetAt` snapshot so a refund on a job whose retries
   // spanned a quota-period reset is a no-op (the old period already reset to 0)

@@ -190,7 +190,12 @@ export default function InvitationsTab() {
       setBulkResult({ revoked, failed: errors.length, errors: errors.slice(0, 10) });
       // Keep only the ones that failed selected, so a retry hits just those.
       replaceSelection(failedIds);
-      if (revoked > 0) list.refresh();
+      if (revoked > 0) {
+        list.refresh();
+        // A revoked pending invite frees the seat it reserved — re-read, or the
+        // composer stays locked "at capacity" until a reload.
+        void seatQ.refetch();
+      }
     },
   });
   const bulkRevokeLoading = bulkRevoke.pending;
@@ -280,6 +285,8 @@ export default function InvitationsTab() {
       toast.success(`Invitation to ${target.email} revoked`);
       setRevokeTarget(null);
       list.refresh();
+      // The seat it reserved is free again (see the bulk revoke above).
+      void seatQ.refetch();
     },
     onError: (_err, message) => {
       list.setError(message);

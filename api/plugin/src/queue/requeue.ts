@@ -119,6 +119,8 @@ async function requeueWithFreshBudget(
   // A DLQ record marks its hand-off on itself; carried over, the re-run's
   // terminal release would skip the slot reserved for it just above.
   delete freshData.slotHandedOff;
+  // Nor does the re-run own a stored row's slot: it settles the one reserved above.
+  delete freshData.versionStored;
   if (source.data.publish && retrier.canPublish) freshData.publish = { caller: retrier.caller };
   else delete freshData.publish;
 

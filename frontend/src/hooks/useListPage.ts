@@ -61,8 +61,15 @@ export interface UseListPageOptions<T> {
    * from `router.query` on mount, and mirror changes back via a shallow
    * `router.replace` (debounced with the fetch). Makes the list state survive
    * refresh and be shareable. Off by default so pages adopt it deliberately.
+   * Query keys the hook does not manage are kept as they are.
    */
   urlSync?: boolean;
+  /**
+   * Query keys the page has already folded into the list state (a `?q=`
+   * deep-link that seeded a filter), dropped on write-back so a reload after
+   * the person changed that filter doesn't re-apply the link.
+   */
+  consumedQueryKeys?: readonly string[];
   /**
    * Shared-cache invalidation tags (`queryTags` in `@/lib/api-cache`): the page
    * re-reads whenever a write anywhere calls the matching `invalidate.*`
@@ -116,7 +123,7 @@ export interface UseListPageResult<T> {
  * ```
  */
 export function useListPage<T>(options: UseListPageOptions<T>): UseListPageResult<T> {
-  const { fields, fetcher, enabled = true, pageSize = DEFAULT_PAGE_SIZE, debounceMs = 300, buildParams, initialSort, urlSync = false, tags } = options;
+  const { fields, fetcher, enabled = true, pageSize = DEFAULT_PAGE_SIZE, debounceMs = 300, buildParams, initialSort, urlSync = false, consumedQueryKeys, tags } = options;
   const tagEpoch = useTagEpoch(tags);
   const router = useRouter();
   // One-shot guard: hydrate from the URL exactly once (before write-back begins),
@@ -267,9 +274,14 @@ export function useListPage<T>(options: UseListPageOptions<T>): UseListPageResul
     const off = typeof q.offset === 'string' ? parseInt(q.offset, 10) : NaN;
     if (Number.isFinite(off) && off > 0) setOffset(off);
   });
+  // Set by the hydration commit: that commit's state is still the DEFAULTS (the
+  // hydrated values apply on the next render), so mirroring it would wipe the
+  // deep link's own filters/offset from the URL.
+  const skipWriteRef = useRef(false);
   useEffect(() => {
     if (!urlSync || !router.isReady || hydratedRef.current) return;
     hydratedRef.current = true;
+    skipWriteRef.current = true;
     hydrateFromUrl();
   }, [urlSync, router.isReady]);
 
@@ -277,7 +289,14 @@ export function useListPage<T>(options: UseListPageOptions<T>): UseListPageResul
   // offset state into a shallow `router.replace`. Deps are the same settled values
   // the fetch uses, so it writes at most once per settled change — never per keystroke.
   const writeToUrl = useEffectEvent(() => {
-    const query: Record<string, string> = {};
+    // Keys this hook does not own (a page's `?view=` / `?tab=`) are kept: the
+    // list state is written OVER the current query, not as the whole of it.
+    const query: Record<string, string | string[] | undefined> = { ...router.query };
+    for (const f of fields) delete query[f.key];
+    delete query.sortBy;
+    delete query.sortOrder;
+    delete query.offset;
+    for (const k of consumedQueryKeys ?? []) delete query[k];
     for (const f of fields) {
       const val = (f.type === 'text' ? debouncedFilters[f.key] : filters[f.key]) ?? '';
       if (val && val !== f.defaultValue) query[f.key] = val;
@@ -289,8 +308,11 @@ export function useListPage<T>(options: UseListPageOptions<T>): UseListPageResul
   });
   useEffect(() => {
     if (!urlSync || !hydratedRef.current) return;
+    if (skipWriteRef.current) { skipWriteRef.current = false; return; }
     writeToUrl();
-  }, [urlSync, debouncedTextValues, selectFilterKey, sortState.sortBy, sortState.sortOrder, offset]);
+    // `router.isReady` is listed so this runs in the hydration commit too,
+    // which is what consumes `skipWriteRef` there and nowhere later.
+  }, [urlSync, router.isReady, debouncedTextValues, selectFilterKey, sortState.sortBy, sortState.sortOrder, offset]);
 
   // A changed filter/sort returns to page 1 (offset 0) — `usePagination.reset`.
   const updateFilter = useCallback((key: string, value: string) => {

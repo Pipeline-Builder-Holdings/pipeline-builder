@@ -84,6 +84,7 @@ jest.unstable_mockModule('../src/models/join-request.js', () => ({ __esModule: t
 jest.unstable_mockModule('../src/models/saml-session.js', () => ({ __esModule: true, default: { deleteMany: jest.fn<AnyFn>(), find: emptyFind } }));
 jest.unstable_mockModule('../src/models/mfa-reset-request.js', () => ({ __esModule: true, default: { deleteMany: jest.fn<AnyFn>(), find: emptyFind } }));
 jest.unstable_mockModule('../src/models/impersonation-request.js', () => ({ __esModule: true, default: { deleteMany: jest.fn<AnyFn>(), find: emptyFind } }));
+jest.unstable_mockModule('../src/models/user-preferences.js', () => ({ __esModule: true, default: { deleteMany: jest.fn<AnyFn>(), find: emptyFind } }));
 jest.unstable_mockModule('../src/models/role.js', () => ({ __esModule: true, default: { find: emptyFind } }));
 jest.unstable_mockModule('../src/models/organization.js', () => ({
   __esModule: true,

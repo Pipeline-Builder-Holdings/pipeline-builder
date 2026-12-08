@@ -22,7 +22,7 @@ import { and, eq } from 'drizzle-orm';
 
 import { blobGcHoldUntil } from './blob-gc-hold.js';
 import { buildTrigger, chargeBuildCredits } from './build-credits.js';
-import { isFinalAttempt, recordBuildEvent } from './build-failures.js';
+import { classifyFailure, isFinalAttempt, recordBuildEvent } from './build-failures.js';
 import { withReplicaBuildSlot, maxBuildsPerReplica, buildBorrowMax } from './build-gate.js';
 import { cleanupBuildArtifacts, ensureLocalBuildContext, recordRehydratedContext } from './build-workspace.js';
 import {
@@ -606,6 +606,13 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
           skippedScan,
           ...(job.data.publish ? { publish: job.data.publish } : {}),
           emit,
+          onDeployed: async () => {
+            // The slot is the stored row's from here on: a later step failing the
+            // job must not have its failure path refund it (releasePluginQuota).
+            job.data.versionStored = true;
+            await job.updateData({ ...job.data }).catch((err: unknown) =>
+              logger.warn('Failed to persist versionStored flag', { jobId: job.id, error: errorMessage(err) }));
+          },
           onStored: (stored) => {
             recordBuildEvent(orgId, 'completed', job, {
               pluginName: stored.name,
@@ -661,6 +668,23 @@ export function startWorker(sseManager: SSEManager, quotaService: QuotaService):
               },
             });
           },
+        }).catch(async (err: unknown) => {
+          // A PERMANENT refusal to store the version (a 409 PLUGIN_NAME_LOCKED /
+          // frozen version that landed since the upload's pre-check, a 403) is as
+          // final as a gate refusal: the pushed, signed image would otherwise stay
+          // in the org's namespace, pullable and verifiable, with no version row —
+          // the orphan discardRefusedImage exists to prevent. A retryable failure
+          // keeps it (the retry stores it), and so does a version already stored.
+          if (image && !job.data.versionStored && err instanceof Error && classifyFailure(err) === 'permanent') {
+            await discardRefusedImage(orgId, pluginRecord.name, image.imageDigest, buildRequest.registry,
+              String((err as { code?: unknown }).code ?? 'VERSION_STORE_REFUSED'), {
+                pluginVersion: pluginRecord.version,
+                ...(job.id && { jobId: job.id }),
+                ...(requestId && { requestId }),
+                ...(userId && { userId }),
+              });
+          }
+          throw err;
         });
 
         sseManager.send(requestId, 'COMPLETED', 'Plugin deployed', {

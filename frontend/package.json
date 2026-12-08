@@ -193,7 +193,6 @@
       "!src/lib/api/domains/**",
       "!src/**/*.d.ts",
       "!src/testing/**",
-      "!src/components/build-queue/types.ts",
       "!src/components/reports/types.ts",
       "!src/components/users/types.ts",
       "!src/lib/api/pipeline-security-types.ts",

@@ -36,8 +36,28 @@ const THREE_DECIMAL = new Set(['bhd', 'jod', 'kwd', 'omr', 'tnd']);
  */
 export function formatCents(cents: number, currency = 'USD'): string {
   const code = currency.toLowerCase();
-  const exponent = ZERO_DECIMAL.has(code) ? 0 : THREE_DECIMAL.has(code) ? 3 : 2;
-  return (cents / 10 ** exponent).toLocaleString('en-US', { style: 'currency', currency: code.toUpperCase() });
+  return (cents / 10 ** minorUnitExponent(code)).toLocaleString('en-US', { style: 'currency', currency: code.toUpperCase() });
+}
+
+/** Decimal places of `currency`'s minor unit: 0 for JPY, 3 for KWD, else 2. */
+export function minorUnitExponent(currency: string): number {
+  const code = currency.toLowerCase();
+  return ZERO_DECIMAL.has(code) ? 0 : THREE_DECIMAL.has(code) ? 3 : 2;
+}
+
+/**
+ * A major-unit amount a person typed (`8000`, `12.50`) → the provider's minor
+ * units in `currency` — the inverse of {@link formatCents}. A hard-coded `* 100`
+ * sent ¥8,000 as 800000 (¥800,000) and KWD 10.000 as 1000 fils (KWD 1).
+ */
+export function toMinorUnits(amount: number, currency = 'USD'): number {
+  return Math.round(amount * 10 ** minorUnitExponent(currency));
+}
+
+/** Minor units → the major-unit text for an input box (`800000` USD → "8000.00", `8000` JPY → "8000"). */
+export function minorUnitsToInput(minor: number, currency = 'USD'): string {
+  const exponent = minorUnitExponent(currency);
+  return (minor / 10 ** exponent).toFixed(exponent);
 }
 
 

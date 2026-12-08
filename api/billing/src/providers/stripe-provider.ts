@@ -316,8 +316,32 @@ export class StripeProvider implements PaymentProvider {
       );
     }
 
+    // Stripe refuses a subscription whose items bill at different intervals, so
+    // an interval change moves the BUNDLE line items too, in this same update:
+    // swapping only the base item was refused for every account holding a priced
+    // add-on. Each is re-priced to its own `{bundleId}_{interval}` at its current
+    // quantity; the caller's add-on sync then reconciles the set (prunes etc.).
+    const items: Stripe.SubscriptionUpdateParams.Item[] = [{ id: currentItem.id, price: priceId }];
+    const keyOfPrice = new Map(Object.entries(this.stripeConfig.priceToPlanMap).map(([key, id]) => [id, key]));
+    for (const it of subscription.items.data.slice(1)) {
+      const key = it.price?.id ? keyOfPrice.get(it.price.id) : undefined;
+      const idx = key ? key.lastIndexOf('_') : -1;
+      if (!key || idx <= 0 || key.slice(idx + 1) === interval) continue;
+      const bundleId = key.slice(0, idx);
+      const target = this.stripeConfig.priceToPlanMap[`${bundleId}_${interval}`];
+      if (target) {
+        items.push({ id: it.id, price: target, quantity: it.quantity ?? 1 });
+      } else {
+        // No price at the new cadence (config drift): left on the old one Stripe
+        // would refuse the whole change. Dropped and counted, as the add-on sync does.
+        logger.warn('No Stripe Price ID for bundle at the new interval; removing its line item', { bundleId, interval });
+        incCounter('billing_stripe_unmapped_bundle_total', { bundle_id: bundleId });
+        items.push({ id: it.id, deleted: true });
+      }
+    }
+
     await tracked('subscriptions.update', () => this.stripe.subscriptions.update(externalId, {
-      items: [{ id: currentItem.id, price: priceId }],
+      items,
       metadata: { planId, interval },
       // Deterministic proration regardless of the Stripe account default (matches
       // syncAddons' explicit behavior) so plan/interval changes bill consistently.

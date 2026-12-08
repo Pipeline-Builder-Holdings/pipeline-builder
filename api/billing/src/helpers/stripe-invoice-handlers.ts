@@ -184,18 +184,26 @@ export async function handlePaymentSucceeded(invoice: Stripe.Invoice, event: Str
   // Reconcile discounts against this settled invoice (Stripe = source of truth):
   // draw the usage-credit mirror down from the customer balance and re-grant a
   // recurring discount. Atomic writes, ordered per invoice — never via the save below.
-  await reconcileDiscountsOnInvoice(subscription, invoice);
+  // The period's NEW credits (recurring discount, combo / volume, recurring
+  // promotions) only for a subscription still running: a late payment of an
+  // open invoice on one that already ended (unpaid → canceled) must not post
+  // credits to the balance of a subscription that no longer exists — the
+  // support floor below refuses the same way. The mirror still follows Stripe.
+  const regrant = isManageableStatus(subscription.status);
+  await reconcileDiscountsOnInvoice(subscription, invoice, { regrant });
 
   // Re-grant standing RECURRING promotions for the period this invoice opens
   // (period-keyed, so a redelivery dedupes). Fail-soft — a promo error must never
   // fail the payment webhook.
-  try {
-    // Atomic: persist promo credits with guarded $push/$inc, NOT via the full-doc
-    // save below — so a concurrent redemption's credit write on the same ledger
-    // isn't clobbered. The reconcile above is atomic for the same reason.
-    await grantRecurringPromotions(subscription, invoiceCreditPeriodKey(invoice, subscription));
-  } catch (promoErr) {
-    logger.warn('Recurring promotion re-grant failed', { orgId: subscription.orgId, invoiceId: invoice.id, error: String(promoErr) });
+  if (regrant) {
+    try {
+      // Atomic: persist promo credits with guarded $push/$inc, NOT via the full-doc
+      // save below — so a concurrent redemption's credit write on the same ledger
+      // isn't clobbered. The reconcile above is atomic for the same reason.
+      await grantRecurringPromotions(subscription, invoiceCreditPeriodKey(invoice, subscription));
+    } catch (promoErr) {
+      logger.warn('Recurring promotion re-grant failed', { orgId: subscription.orgId, invoiceId: invoice.id, error: String(promoErr) });
+    }
   }
   // Bound the ledger the period's re-grants just appended to (compare-and-set,
   // so it never clobbers a concurrent credit write). Housekeeping: fail-soft,

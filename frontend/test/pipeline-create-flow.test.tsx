@@ -381,7 +381,7 @@ describe('useFormBuilderState reducer → assembly, section by section', () => {
     act(() => {
       h.result.current.dispatch({ type: 'SET_STEP', stageIndex: 0, stepIndex: 0, step: {
         ...step, plugin: { ...step.plugin, name: 'deploy' },
-        installCommands: { position: 'post', commands: ['npm ci'] }, buildCommands: { position: 'pre', commands: ['make'] },
+        installCommands: { pre: [], post: ['npm ci'] }, buildCommands: { pre: ['make'], post: [] },
         env: [{ key: 'A', value: '1' }], timeout: '15', failureBehavior: 'ignore',
       } });
     });

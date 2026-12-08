@@ -285,7 +285,7 @@ export function TeamsTab({ filters, enabled, canRollup, onStatus }: TeamsTabProp
         <ExportCSVButton data={teamCsvRows(data.rows)} filename="team-benchmark" />
       </div>
       <p className="-mt-1 mb-3 text-xs text-fg-subtle">
-        {data.window && fmtWindow(data.window.dora)} &middot; each row is that team&apos;s own figures (its DORA and
+        {data.window && fmtWindow(data.window.dora, bucketing.tz)} &middot; each row is that team&apos;s own figures (its DORA and
         Pipelines tabs show the same numbers); this organization&apos;s row excludes its teams. DORA cells describe the
         headline environment.
       </p>

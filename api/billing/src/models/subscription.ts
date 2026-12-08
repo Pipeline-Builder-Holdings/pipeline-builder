@@ -147,6 +147,10 @@ export interface SubscriptionDocument extends Document {
    *  effects run even when the invoice event is older than a lifecycle event,
    *  so the balance mirror needs its own invoice-only ordering. */
   lastBalanceInvoiceAt?: Date | null;
+  /** Id of that invoice: a REDELIVERY of it must not re-mirror (and so erase the
+   *  period credits granted on top of its ending balance), while a different
+   *  invoice created in the same second still does. */
+  lastBalanceInvoiceId?: string | null;
   metadata: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
@@ -291,6 +295,7 @@ const subscriptionSchema = new Schema<SubscriptionDocument>(
     },
     lastStripeEventAt: { type: Date, default: null },
     lastBalanceInvoiceAt: { type: Date, default: null },
+    lastBalanceInvoiceId: { type: String, default: null },
     metadata: { type: Schema.Types.Mixed, default: {} },
   },
   {

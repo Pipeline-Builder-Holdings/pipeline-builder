@@ -28,15 +28,16 @@ const AUTH_DESTINATIONS = new Set(['/auth/device']);
  * Accept only a same-origin, in-app path ({@link sameOriginPath}) that is a
  * real destination; anything else is `null`.
  *
- * On top of the same-origin rules this refuses the landing page itself and
- * `/auth/*` sign-in machinery (callbacks, register, verify-email) — returning
- * into those loops.
+ * On top of the same-origin rules this refuses the landing page itself, the
+ * `/login` forwarder to it (which would hand a signed-in visitor back to `/`,
+ * and `/` back to it), and `/auth/*` sign-in machinery (callbacks, register,
+ * verify-email) — returning into those loops.
  */
 export function sanitizeReturnPath(raw: unknown): string | null {
   const path = sameOriginPath(raw);
   if (!path) return null;
   const pathname = new URL(path, 'http://return-to.invalid').pathname;
-  if (pathname === '/') return null;
+  if (pathname === '/' || pathname === '/login' || pathname === '/login/') return null;
   if ((pathname === '/auth' || pathname.startsWith('/auth/')) && !AUTH_DESTINATIONS.has(pathname)) return null;
   return path;
 }

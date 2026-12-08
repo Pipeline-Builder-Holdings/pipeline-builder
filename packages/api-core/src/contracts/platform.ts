@@ -70,6 +70,29 @@ const ORG_SCOPED_TOKEN = 'Service token SCOPED to the path org (`orgId` claim mu
 
 const required = () => z.string({ message: 'is required' }).min(1, 'is required');
 
+/**
+ * ONE email address: `local@domain`, with no whitespace, second `@`, or any of
+ * the characters a mail transport reads as an address-LIST or display-name form
+ * (`,` `;` `<` `>` `"`). The alert and report legs promise one message to one
+ * address; a bare string there let `"a@x.com, b@y.com"` fan out to several
+ * recipients — on the report leg, disclosing them to one another.
+ *
+ * The platform's RELAXED rule otherwise (platform `utils/email-address.ts`): a
+ * dotted TLD is NOT required, so an intranet address such as the shipped
+ * default `admin@internal` stays valid. That is why this is not `z.email()`,
+ * which would refuse addresses the platform registers and ops-center accepts
+ * as alert destinations. Exported so a caller validates its own intake by the
+ * SAME rule the relay enforces.
+ */
+export const SINGLE_EMAIL_ADDRESS_PATTERN = /^[^\s@,;<>"]+@[^\s@,;<>"]+$/;
+
+/** True when `value` is one address by {@link SINGLE_EMAIL_ADDRESS_PATTERN}. */
+export function isSingleEmailAddress(value: string): boolean {
+  return SINGLE_EMAIL_ADDRESS_PATTERN.test(value);
+}
+
+const singleEmailAddress = () => z.string().max(320).regex(SINGLE_EMAIL_ADDRESS_PATTERN, 'must be a single email address');
+
 /** Tenant leg (`compliance`, `reporting`): email an org's users. */
 export const notifyEmailSchema = z.object({
   orgId: required(),
@@ -102,7 +125,7 @@ export const notifyOfferEmailSchema = z.object({
 export const notifyAlertEmailSchema = z.object({
   alertEmail: z.literal(true),
   orgId: required(),
-  to: z.string().min(3, 'is required').max(320),
+  to: singleEmailAddress(),
   subject: required(),
   text: required(),
 });
@@ -117,7 +140,7 @@ export const notifyReportEmailSchema = z.object({
   text: required(),
   html: z.string().optional(),
   reportRecipients: z.array(z.object({
-    email: z.string().min(3).max(320),
+    email: singleEmailAddress(),
     unsubscribeUrl: z.string().max(2048).optional(),
   })).min(1, 'is required').max(REPORT_EMAIL_MAX_RECIPIENTS),
 });

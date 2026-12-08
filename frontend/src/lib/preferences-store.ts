@@ -185,17 +185,11 @@ function loadPreferences(userId: string | undefined, orgId: string | undefined):
         const current = readRecord(key);
         let prefs = current.prefs;
 
+        // The server wins, an EMPTY set included: re-seeding an empty server
+        // from this browser's cache would resurrect favorites the user removed
+        // on another device.
         if (current.rev.favorites === startRev.favorites) {
-          const serverFavorites = normalizeFavorites(server.favorites);
-          // Don't wipe a populated local cache with an empty server set
-          // (preferences never persisted, or a prior best-effort write-through
-          // failed) — seed the server from local instead so the two converge
-          // without data loss.
-          if (serverFavorites.length === 0 && prefs.favorites.length > 0) {
-            void api.updatePreferences({ favorites: [...prefs.favorites] }).catch(() => { /* offline */ });
-          } else {
-            prefs = { ...prefs, favorites: serverFavorites };
-          }
+          prefs = { ...prefs, favorites: normalizeFavorites(server.favorites) };
         }
         if (current.rev.notifications === startRev.notifications) {
           prefs = { ...prefs, notifications: normalizeNotifications(server.notifications) };

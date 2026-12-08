@@ -98,10 +98,14 @@ export interface AdditionalInputArtifact {
   key: string;
 }
 
-/** A command group with a position (pre/post) and a list of commands */
+/**
+ * A step's own commands around its plugin's: `pre` run before the plugin's
+ * commands, `post` after. Both may be set at once (the props carry
+ * `preInstallCommands` and `postInstallCommands` side by side), so both are kept.
+ */
 export interface CommandGroup {
-  position: 'pre' | 'post';
-  commands: string[];
+  pre: string[];
+  post: string[];
 }
 
 /** A single build step within a stage, including its plugin, commands, network, and artifacts. */
@@ -170,6 +174,13 @@ export interface FormBuilderState {
   /** The managed toolchain release this pipeline pins (`props.toolchain.release`);
    *  `''` = follow the org / platform default (the key is omitted). */
   toolchainRelease: string;
+
+  /**
+   * Top-level props keys the wizard has no section for (`environment`,
+   * `schedule`, `tags`, …), carried from the props it was opened with and
+   * written back unchanged on save — or an edit would erase them.
+   */
+  passthrough: Record<string, unknown>;
 
   // Defaults
   /** Default network, security group, and metadata applied to steps that don't override them. */
@@ -281,8 +292,8 @@ export function createEmptyStep(): FormStep {
     metadata: [],
     networkType: 'none',
     network: createEmptyNetworkConfig(),
-    installCommands: { position: 'pre', commands: [] },
-    buildCommands: { position: 'pre', commands: [] },
+    installCommands: { pre: [], post: [] },
+    buildCommands: { pre: [], post: [] },
     env: [],
     position: 'pre',
     inputArtifact: '',
@@ -315,6 +326,7 @@ export function createInitialFormState(): FormBuilderState {
     global: [],
     vars: [],
     toolchainRelease: '',
+    passthrough: {},
     defaults: {
       enabled: false,
       networkType: 'none',
@@ -349,8 +361,8 @@ export function createInitialFormState(): FormBuilderState {
       metadata: [],
       networkType: 'none',
       network: createEmptyNetworkConfig(),
-      installCommands: { position: 'pre', commands: [] },
-      buildCommands: { position: 'pre', commands: [] },
+      installCommands: { pre: [], post: [] },
+      buildCommands: { pre: [], post: [] },
       env: [],
     },
     stages: [],

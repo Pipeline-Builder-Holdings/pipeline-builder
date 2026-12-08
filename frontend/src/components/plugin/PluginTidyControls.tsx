@@ -8,9 +8,15 @@ import { useToast } from '@/components/ui/Toast';
 import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatBytes } from '@/lib/format';
+import { localDay } from '@/lib/local-day';
 import type { TidyPreviewView, TidyVersionEntry } from '@/types/plugin-tidy';
 
-const DAY = (iso?: string | null) => (iso ? iso.slice(0, 10) : '—');
+/** The viewer's LOCAL day of an instant — slicing the ISO string gave the UTC
+ *  day, a day late for an evening instant anywhere west of UTC. */
+const DAY = (iso?: string | null) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? localDay(d) : '—';
+};
 const STALE_STATES = new Set(['warn', 'warn_queued', 'warned', 'deactivate', 'deactivated', 'retire']);
 
 /** The versions of `name` tidying is acting on (stale, deactivated or due for deletion). */

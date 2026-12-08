@@ -34,7 +34,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { formatCents } from '@/lib/format';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
-import { ApiError } from '@/lib/api/errors';
+import { ApiError, continueAfterStepUp } from '@/lib/api/errors';
 import { SUBSCRIPTION_STATUS_IDS, SUBSCRIPTION_STATUS_META, subscriptionStatusColor, subscriptionStatusLabel } from '@/lib/subscription-status';
 import type { AdminBillingSummary, AdminSubscriptionUpdate } from '@/lib/api/domains/billing';
 import type { Plan, Subscription, SubscriptionStatus, BillingInterval } from '@/types';
@@ -223,9 +223,8 @@ export default function BillingAdminPage() {
 
   const handlePurge = async (stepUpToken: string) => {
     if (!purgeSub) return;
-    try {
-      const res = await api.deleteSubscriptionByOrg(purgeSub.orgId, stepUpToken);
-      if (!res.success) throw new Error(res.message || 'Purge failed');
+    type PurgeResult = Awaited<ReturnType<typeof api.deleteSubscriptionByOrg>>;
+    const done = (res: PurgeResult) => {
       const retained = res.data?.retained ?? 0;
       if (retained > 0) {
         // The provider cancel failed for these, so they were kept (dropping
@@ -236,9 +235,19 @@ export default function BillingAdminPage() {
       }
       list.refresh();
       void loadSummary();
+    };
+    let res: PurgeResult;
+    try {
+      res = await api.deleteSubscriptionByOrg(purgeSub.orgId, stepUpToken);
+      if (!res.success) throw new Error(res.message || 'Purge failed');
     } catch (err) {
+      // Refused again for step-up (the token raced its expiry): the global
+      // dialog replays the purge, and its result is the outcome.
+      if (continueAfterStepUp<PurgeResult>(err, done)) return;
       list.setError(formatError(err, 'Failed to purge org subscription'));
+      return;
     }
+    done(res);
   };
 
 

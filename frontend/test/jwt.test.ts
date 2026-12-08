@@ -126,3 +126,14 @@ describe('expiresIn', () => {
     expect(result).toMatch(/^\d+d \d+h$/);
   });
 });
+
+describe('decodeJwt with non-ASCII claims', () => {
+  // JWT segments are base64url of UTF-8 JSON; the platform puts the username,
+  // email and organization name in the token, and the impersonation banner
+  // shows them. A Latin-1 read turned "Société" into "SociÃ©tÃ©".
+  it('decodes the payload as UTF-8', () => {
+    const result = decodeJwt(fakeJwt({ username: 'José', organizationName: 'Société Générale 東京' }));
+    expect(result!.payload.username).toBe('José');
+    expect(result!.payload.organizationName).toBe('Société Générale 東京');
+  });
+});

@@ -453,7 +453,7 @@ describe('SynthSection / StagesSection / StepEditor', () => {
     expect(screen.getByText('Pipeline Stages (1)')).toBeInTheDocument();
   });
 
-  it('StepEditor: build commands with position, step metadata and step network', () => {
+  it('StepEditor: build commands before and after the plugin\'s, step metadata and step network', () => {
     const onValue = jest.fn<AnyFn>();
     render(
       <Harness
@@ -464,9 +464,12 @@ describe('SynthSection / StagesSection / StepEditor', () => {
     );
     expect(screen.getByText('Plugin name is required')).toBeInTheDocument();
     const build = screen.getByText('Build commands').closest('details') as HTMLElement;
-    fireEvent.click(within(build).getByRole('button', { name: '+ Add Command' }));
-    change(within(build).getByPlaceholderText("echo 'starting...'"), 'make');
-    change(within(build).getByLabelText('Position'), 'post');
+    // Before AND after the plugin's own build commands, at once.
+    const [addBefore, addAfter] = within(build).getAllByRole('button', { name: '+ Add Command' });
+    fireEvent.click(addBefore!);
+    change(within(build).getByLabelText('Before plugin build commands 1'), 'lint');
+    fireEvent.click(addAfter!);
+    change(within(build).getByLabelText('After plugin build commands 1'), 'make');
     const net = screen.getByText('Step network').closest('details') as HTMLElement;
     change(within(net).getByLabelText('Network type'), 'subnetIds');
     change(within(net).getByLabelText('VPC ID *'), 'vpc-s');
@@ -476,7 +479,7 @@ describe('SynthSection / StagesSection / StepEditor', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add Additional Input' }));
     fireEvent.click(within(screen.getByText('Additional input artifacts').parentElement as HTMLElement).getByRole('button', { name: 'Remove' }));
     expect(onValue).toHaveBeenLastCalledWith(expect.objectContaining({
-      buildCommands: { position: 'post', commands: ['make'] },
+      buildCommands: { pre: ['lint'], post: ['make'] },
       networkType: 'subnetIds', network: expect.objectContaining({ vpcId: 'vpc-s' }),
       additionalInputArtifacts: [],
     }));

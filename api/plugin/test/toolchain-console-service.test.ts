@@ -145,7 +145,7 @@ describe('Releases panel', () => {
     await release('1.4.0');
     await upload('pipeline-bootstrap', '1.5.0');
     await initial('1.0.0');
-    await consoleSvc.replaceRollout('1.1.0', [A, B], 'u-op');
+    await consoleSvc.replaceRollout('1.1.0', [A, B], 'u-op', []);
     await releaseSvc.deprecateRelease({ releaseVersion: '1.2.0', actor: 'u-op' });
     await releaseSvc.yankRelease({ releaseVersion: '1.3.0', actor: 'u-op', reason: 'bad' });
     await consoleSvc.setReleaseNotes('1.4.0', '  Fixes synth on Node 26.  ', 'u-op');
@@ -219,7 +219,7 @@ describe('Canary panel + rollout', () => {
     await initial('1.0.0');
     await orgDefault(B, '1.0.0');
 
-    const first = await consoleSvc.replaceRollout('1.1.0', [A, B.toUpperCase(), A], 'u-op');
+    const first = await consoleSvc.replaceRollout('1.1.0', [A, B.toUpperCase(), A], 'u-op', []);
     expect(first).toEqual({
       members: [{ orgId: A, orgName: 'Acme', hasOrgDefault: false }, { orgId: B, orgName: 'Beta', hasOrgDefault: true }],
       added: [A, B],
@@ -235,12 +235,12 @@ describe('Canary panel + rollout', () => {
     expect(sent.every((n) => n.event === 'N34' && n.recipients.every((r) => r.permission === 'toolchain:manage'))).toBe(true);
 
     sent.length = 0;
-    const second = await consoleSvc.replaceRollout('1.1.0', [B, C], 'u-op');
+    const second = await consoleSvc.replaceRollout('1.1.0', [B, C], 'u-op', [A, B]);
     expect(second).toMatchObject({ added: [C], removed: [A], moved: [] });
     expect(second.members.map((m) => m.orgId)).toEqual([B, C]);
 
     // One canary per org: C moves from 1.1.0 to 1.2.0, and the move is reported.
-    const moved = await consoleSvc.replaceRollout('1.2.0', [C], 'u-op');
+    const moved = await consoleSvc.replaceRollout('1.2.0', [C], 'u-op', []);
     expect(moved).toMatchObject({ added: [C], removed: [], moved: [{ orgId: C, fromReleaseVersion: '1.1.0' }] });
     expect((await consoleSvc.getCanary('1.1.0')).members.map((m) => m.orgId)).toEqual([B]);
     expect(audits('toolchain.rollout.update').at(-1)).toMatchObject({
@@ -248,7 +248,23 @@ describe('Canary panel + rollout', () => {
     });
 
     // An empty set clears it.
-    await expect(consoleSvc.replaceRollout('1.2.0', [], 'u-op')).resolves.toMatchObject({ members: [], removed: [C] });
+    await expect(consoleSvc.replaceRollout('1.2.0', [], 'u-op', [C])).resolves.toMatchObject({ members: [], removed: [C] });
+  });
+
+  it('a replace made from a stale read of the set is refused 412 with the current members, and writes nothing', async () => {
+    await release('1.0.0');
+    await release('1.1.0');
+    await initial('1.0.0');
+    await consoleSvc.replaceRollout('1.1.0', [A], 'u-op', []);
+    // Another operator added B meanwhile; this one still read [A] and removes A.
+    await consoleSvc.replaceRollout('1.1.0', [A, B], 'u-op-2', [A]);
+    await expect(consoleSvc.replaceRollout('1.1.0', [], 'u-op', [A])).rejects.toMatchObject({
+      statusCode: 412, code: 'PRECONDITION_FAILED', details: { currentOrgIds: [A, B] },
+    });
+    expect((await consoleSvc.getCanary('1.1.0')).members.map((m) => m.orgId)).toEqual([A, B]);
+    expect(audits('toolchain.rollout.update').at(-1)).toMatchObject({ outcome: 'failure', details: { refusal: 'PRECONDITION_FAILED' } });
+    // Order and case of the expected set do not matter.
+    await expect(consoleSvc.replaceRollout('1.1.0', [B], 'u-op', [B.toUpperCase(), A])).resolves.toMatchObject({ removed: [A] });
   });
 
   it('a team inherits its root\'s org default: the picker flags "no effect"', async () => {
@@ -256,7 +272,7 @@ describe('Canary panel + rollout', () => {
     await release('1.1.0');
     await initial('1.0.0');
     await orgDefault(A, '1.0.0');
-    const out = await consoleSvc.replaceRollout('1.1.0', [TEAM], 'u-op');
+    const out = await consoleSvc.replaceRollout('1.1.0', [TEAM], 'u-op', []);
     expect(out.members).toEqual([{ orgId: TEAM, orgName: TEAM, hasOrgDefault: true }]);
   });
 
@@ -264,10 +280,10 @@ describe('Canary panel + rollout', () => {
     await release('1.0.0');
     await release('1.1.0', { scanned: false });
     await initial('1.0.0');
-    await expect(consoleSvc.replaceRollout('1.1.0', [A], 'u-op')).rejects.toMatchObject({ statusCode: 409, code: 'TOOLCHAIN_GUARD_UNSCANNED' });
-    await expect(consoleSvc.replaceRollout('1.0.0', [A], 'u-op')).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
-    await expect(consoleSvc.replaceRollout('1.0.0', [SYSTEM], 'u-op')).rejects.toMatchObject({ statusCode: 400 });
-    await expect(consoleSvc.replaceRollout('7.7.7', [A], 'u-op')).rejects.toMatchObject({ statusCode: 404 });
+    await expect(consoleSvc.replaceRollout('1.1.0', [A], 'u-op', [])).rejects.toMatchObject({ statusCode: 409, code: 'TOOLCHAIN_GUARD_UNSCANNED' });
+    await expect(consoleSvc.replaceRollout('1.0.0', [A], 'u-op', [])).rejects.toMatchObject({ statusCode: 409, code: 'CONFLICT' });
+    await expect(consoleSvc.replaceRollout('1.0.0', [SYSTEM], 'u-op', [])).rejects.toMatchObject({ statusCode: 400 });
+    await expect(consoleSvc.replaceRollout('7.7.7', [A], 'u-op', [])).rejects.toMatchObject({ statusCode: 404 });
     expect(audits('toolchain.rollout.update').every((a) => a.outcome === 'failure')).toBe(true);
     expect((await raw.query('SELECT count(*)::int AS n FROM toolchain_rollout')).rows).toEqual([{ n: 0 }]);
   });
@@ -303,7 +319,7 @@ describe('Set as platform default — preview, guards, promotion, notices', () =
     await pipeline(C);
     await pipeline(D);
     await orgDefault(B, '1.0.0');
-    await consoleSvc.replaceRollout('1.2.0', [C], 'u-op');
+    await consoleSvc.replaceRollout('1.2.0', [C], 'u-op', []);
     sent.length = 0;
   }
 
@@ -313,16 +329,16 @@ describe('Set as platform default — preview, guards, promotion, notices', () =
     // promotion itself allows, and a rescan flag on a clean count slipped through.
     await world();
     await raw.query("UPDATE plugins SET vuln_critical_fixable = 2 WHERE name = 'cdk-synth' AND version = '1.1.0'");
-    await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op')).rejects.toMatchObject({ code: 'TOOLCHAIN_GUARD_VULN_FLOOR' });
+    await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op', [])).rejects.toMatchObject({ code: 'TOOLCHAIN_GUARD_VULN_FLOOR' });
     process.env.PLUGIN_VULN_MAX_FINDINGS = '-1';
     try {
-      await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op')).resolves.toBeDefined();
+      await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op', [])).resolves.toBeDefined();
     } finally {
       delete process.env.PLUGIN_VULN_MAX_FINDINGS;
     }
-    await consoleSvc.replaceRollout('1.1.0', [], 'u-op');
+    await consoleSvc.replaceRollout('1.1.0', [], 'u-op', [D]);
     await raw.query("UPDATE plugins SET vuln_critical_fixable = 0, scan_flagged_at = now() WHERE name = 'cdk-synth' AND version = '1.1.0'");
-    await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op')).rejects.toMatchObject({ code: 'TOOLCHAIN_GUARD_VULN_FLOOR' });
+    await expect(consoleSvc.replaceRollout('1.1.0', [D], 'u-op', [])).rejects.toMatchObject({ code: 'TOOLCHAIN_GUARD_VULN_FLOOR' });
   });
 
   it('the preview shows the blast radius and every promotion guard, without writing', async () => {

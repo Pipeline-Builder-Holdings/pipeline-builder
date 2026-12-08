@@ -182,12 +182,15 @@ export default function OrganizationsPage() {
   const [createOpen, setCreateOpen] = useState(false);
 
   const downloadNamespaceYaml = useCallback(async (org: Organization, stepUpToken: string) => {
+    // Browser-side download — render endpoint returns text/yaml with a
+    // Content-Disposition header but we set our own to be explicit.
+    const save = (yaml: string) => triggerBlobDownload(new Blob([yaml], { type: 'application/yaml' }), `pb-org-${org.slug ?? org.id}.yaml`);
     try {
-      const yaml = await api.getOrgNamespaceYaml(org.id, stepUpToken);
-      // Browser-side download — render endpoint returns text/yaml with a
-      // Content-Disposition header but we set our own to be explicit.
-      triggerBlobDownload(new Blob([yaml], { type: 'application/yaml' }), `pb-org-${org.slug ?? org.id}.yaml`);
+      save(await api.getOrgNamespaceYaml(org.id, stepUpToken));
     } catch (err) {
+      // Refused again for step-up: the global dialog replays it and the
+      // replay's YAML is the download.
+      if (continueAfterStepUp<string>(err, save)) return;
       list.setError(formatError(err, 'Failed to download namespace YAML'));
     }
   }, [list]);
@@ -506,14 +509,20 @@ export default function OrganizationsPage() {
             </p>
           ) : undefined}
           onConfirmed={async (stepUpToken) => {
+            const done = () => {
+              invalidate.organizations(); list.refresh();
+              toast.success(`${pendingRestoreOrg.name} restored`);
+            };
             try {
               const res = await api.restoreOrganization(pendingRestoreOrg.id, stepUpToken);
               if (!res.success) throw new Error(res.message || 'Restore failed');
-              invalidate.organizations(); list.refresh();
-              toast.success(`${pendingRestoreOrg.name} restored`);
             } catch (err) {
+              // Same replay rule as Delete above.
+              if (continueAfterStepUp(err, done)) return;
               list.setError(formatError(err, 'Failed to restore organization'));
+              return;
             }
+            done();
           }}
           onClose={() => setPendingRestoreOrg(null)}
         />
@@ -532,14 +541,20 @@ export default function OrganizationsPage() {
         <StepUpModal
           action={`Change ${pendingTierChange.org.name} to the ${pendingTierChange.tier} tier`}
           onConfirmed={async (stepUpToken) => {
+            const done = () => {
+              invalidate.organizations(); list.refresh();
+              toast.success(`${pendingTierChange.org.name} moved to ${pendingTierChange.tier}`);
+            };
             try {
               const res = await api.updateOrganizationTier(pendingTierChange.org.id, pendingTierChange.tier, stepUpToken);
               if (!res.success) throw new Error(res.message || 'Tier change failed');
-              invalidate.organizations(); list.refresh();
-              toast.success(`${pendingTierChange.org.name} moved to ${pendingTierChange.tier}`);
             } catch (err) {
+              // Same replay rule as Delete above.
+              if (continueAfterStepUp(err, done)) return;
               list.setError(formatError(err, 'Failed to change tier'));
+              return;
             }
+            done();
           }}
           onClose={() => setPendingTierChange(null)}
         />

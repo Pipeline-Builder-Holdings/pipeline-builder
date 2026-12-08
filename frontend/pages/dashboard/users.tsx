@@ -321,8 +321,8 @@ export default function UsersPage() {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
     setBulkResult(null);
-    try {
-      const res = await api.bulkDeleteUsers(ids, stepUpToken);
+    type BulkDeleteResponse = Awaited<ReturnType<typeof api.bulkDeleteUsers>>;
+    const report = (res: BulkDeleteResponse) => {
       if (res.success && res.data) {
         const failures = res.data.results.filter((r) => !r.ok);
         setBulkResult({
@@ -337,7 +337,13 @@ export default function UsersPage() {
       } else {
         list.setError(res.message || 'Bulk delete failed');
       }
+    };
+    try {
+      report(await api.bulkDeleteUsers(ids, stepUpToken));
     } catch (err) {
+      // Refused again for step-up: the global dialog replays it, and the
+      // replay's outcome is reported (and pruned from the selection) the same way.
+      if (continueAfterStepUp<BulkDeleteResponse>(err, report)) return;
       list.setError(formatError(err, 'Bulk delete failed'));
     }
   }, [selectedIds, list, replaceSelection]);
@@ -447,6 +453,8 @@ export default function UsersPage() {
       }
       list.refresh();
     } catch (err) {
+      // Refused again for step-up: the global dialog replays it.
+      if (continueAfterStepUp(err, () => list.refresh())) return;
       list.setError(formatError(err, `Failed to ${verb.toLowerCase()} platform-admin`));
     }
   }, [list, pendingGrant]);

@@ -600,11 +600,11 @@ export function createSubscriptionRoutes(): Router {
     // drift the quota service / event log / provider ahead of the document.
     if (runPlanSideEffects) await runPlanSideEffects();
 
-    // An interval change must ALSO re-cadence add-on line items: the provider's
-    // updateSubscription only swaps the BASE item, so without this every bundle
-    // line item stays on the OLD interval's price (silent mis-billing). Rebuild
-    // them at the new cadence from the current (post-prune) add-on set. Skipped
-    // when there are no add-ons (nothing to re-price).
+    // An interval change also re-syncs the add-on line items from the current
+    // (post-prune) add-on set at the new cadence. The provider's
+    // updateSubscription already moved the existing bundle items to the new
+    // interval with the base (Stripe refuses mixed intervals); this makes the
+    // set match the account. Skipped when there are no add-ons.
     if (intervalChanged && subscription.addons?.length) {
       await syncProviderAddons(
         subscription.externalId, subscription.addons, effectiveInterval, orgId,

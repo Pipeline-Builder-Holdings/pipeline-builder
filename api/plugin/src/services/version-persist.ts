@@ -66,6 +66,12 @@ export interface PersistVersionInput {
    * reads in the order things happened.
    */
   onStored?: (plugin: Plugin) => void | Promise<void>;
+  /**
+   * Runs IMMEDIATELY after `deployVersion` stored the row, before even the
+   * source is kept — the point from which the version exists whatever fails
+   * next (the build worker hands its quota slot to the row there).
+   */
+  onDeployed?: (plugin: Plugin) => void | Promise<void>;
 }
 
 /** Store the version and run everything that follows a stored version. */
@@ -92,6 +98,9 @@ export async function persistVersion(input: PersistVersionInput): Promise<Plugin
     userId,
     input.access,
   );
+  // The row exists: the build worker marks its quota slot as the row's here, so
+  // a later step throwing can't have the job's failure path refund it.
+  await input.onDeployed?.(result);
   // Keep the build source before anything else can drop the staging object.
   // Prebuilt images (the ZIP only carried an image tarball) keep none.
   await keepVersionSource({

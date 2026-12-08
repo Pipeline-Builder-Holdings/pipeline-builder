@@ -67,11 +67,15 @@ export function toolchainApi(core: ApiCore) {
     getToolchainCanary: async (releaseVersion: string, opts?: { signal?: AbortSignal; thresholds?: ToolchainGateThresholds }) =>
       core.request<ApiResponse<ToolchainCanaryView>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/canary${thresholdQuery(opts?.thresholds)}`, { signal: opts?.signal }),
 
-    /** Replace the release's canary membership with `orgIds`. */
-    setToolchainRollout: async (releaseVersion: string, orgIds: string[], stepUpToken?: string) =>
+    /**
+     * Replace the release's canary membership with `orgIds`, made from the set
+     * `expectedOrgIds` that was read: when the stored set differs (another
+     * operator changed it), nothing is written — 412 PRECONDITION_FAILED.
+     */
+    setToolchainRollout: async (releaseVersion: string, orgIds: string[], expectedOrgIds: string[], stepUpToken?: string) =>
       core.request<ApiResponse<ToolchainRolloutUpdate>>(`/api/plugins/toolchain/releases/${encodeURIComponent(releaseVersion)}/rollout`, {
         method: 'PUT',
-        body: JSON.stringify({ orgIds }),
+        body: JSON.stringify({ orgIds, expectedOrgIds }),
         headers: core.stepUpHeader(stepUpToken),
       }),
 

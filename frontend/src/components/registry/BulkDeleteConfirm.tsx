@@ -53,6 +53,9 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
   const [progress, setProgress] = useState({ done: 0, succeeded: 0, failed: 0 });
   const [confirmPhrase, setConfirmPhrase] = useState('');
   const [distinctDigests, setDistinctDigests] = useState<number | null>(null);
+  // Tags whose manifest the scan could not read: their digests are unknown, so
+  // the distinct count is only a lower bound while any remain.
+  const [unresolved, setUnresolved] = useState(0);
   const [digestScanDone, setDigestScanDone] = useState(0);
   // ref → digest, from the pre-flight scan. Read at submit time to dedupe.
   const digestByRef = useRef<Map<string, string>>(new Map());
@@ -66,6 +69,7 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
   useEffect(() => {
     let cancelled = false;
     setDistinctDigests(null);
+    setUnresolved(0);
     setDigestScanDone(0);
     const seen = new Set<string>();
     const byRef = new Map<string, string>();
@@ -88,7 +92,10 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
 
     void (async () => {
       const completed = await mapInWaves(refs, PARALLEL_MANIFEST_READS, scanOne, () => cancelled);
-      if (completed) setDistinctDigests(seen.size);
+      if (completed) {
+        setUnresolved(refs.length - byRef.size);
+        setDistinctDigests(seen.size);
+      }
     })();
 
     return () => { cancelled = true; };
@@ -154,7 +161,11 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
   const submitting = batch.pending;
   const submit = () => { void batch.run(); };
 
-  const digestScanProgress = distinctDigests === null
+  // Submit waits for the pre-flight scan: `runBatch` groups tags by the digests
+  // it found, and a tag not yet scanned is its own group — so siblings on one
+  // digest would each be deleted, and all but the first 404 as "failed".
+  const scanning = distinctDigests === null;
+  const digestScanProgress = scanning
     ? `Scanning digests… ${digestScanDone}/${refs.length}`
     : null;
 
@@ -177,7 +188,9 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
             often point at the same manifest. */}
         <div className="text-xs text-fg-muted">
           {digestScanProgress ?? (
-            distinctDigests === refs.length
+            unresolved > 0
+              ? `${unresolved} of ${refs.length} tags couldn't be read, so their digests are unknown — the rest resolve to ${distinctDigests} distinct digest${distinctDigests === 1 ? '' : 's'}, so between ${distinctDigests} and ${(distinctDigests ?? 0) + unresolved} manifests will be removed.`
+              : distinctDigests === refs.length
               ? `All ${refs.length} tags point at distinct digests — ${refs.length} manifest${refs.length === 1 ? '' : 's'} will be deleted.`
               : `${refs.length} tags resolve to ${distinctDigests} distinct digest${distinctDigests === 1 ? '' : 's'} — that's the number of manifests that will actually be removed.`
           )}
@@ -220,8 +233,8 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
             variant="danger"
             size="sm"
             onClick={submit}
-            disabled={submitting || complete || !typeConfirmPassed}
-            title={!typeConfirmPassed ? `Type ${expectedPhrase} above to enable` : undefined}
+            disabled={submitting || complete || scanning || !typeConfirmPassed}
+            title={scanning ? 'Waiting for the digest scan' : !typeConfirmPassed ? `Type ${expectedPhrase} above to enable` : undefined}
           >
             {complete ? 'Done' : submitting ? `Deleting (${progress.done}/${refs.length})…` : `Delete ${refs.length}`}
           </Button>

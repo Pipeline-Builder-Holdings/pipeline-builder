@@ -37,7 +37,7 @@ const SESSION_MARKER_KEY = 'pb.session';
 /** What tabs tell each other on {@link AUTH_CHANNEL_NAME}. */
 type AuthBroadcast =
   | { type: 'access-token'; accessToken: string; organizationId: string | null; sessionIdle?: SessionIdleState | null }
-  | { type: 'signed-out'; reason?: SessionEndReason; idleTimeoutMinutes?: number };
+  | { type: 'signed-out'; reason?: SessionEndReason; idleTimeoutMinutes?: number; deliberate?: boolean };
 
 /**
  * The session layer of the api client: the in-memory access token and the
@@ -203,6 +203,8 @@ export abstract class SessionClient {
         this.resetSession();
         if (message.reason === 'idle') {
           this.notifySessionExpired('idle', typeof message.idleTimeoutMinutes === 'number' ? { idleTimeoutMinutes: message.idleTimeoutMinutes } : {});
+        } else if (message.deliberate === true) {
+          this.notifySessionExpired(message.reason, { deliberate: true });
         } else {
           this.notifySessionExpired(message.reason);
         }
@@ -406,10 +408,12 @@ export abstract class SessionClient {
    * the token in memory and the refresh token an HttpOnly cookie, they can't
    * discover it for themselves. `end` says why (an inactivity sign-out), so
    * every tab lands on the sign-in page with the same explanation.
+   * `deliberate`: the person chose to sign out (or deleted the account), so the
+   * other tabs drop their page instead of keeping it as a return path.
    */
-  clearTokens(end?: { reason: SessionEndReason; idleTimeoutMinutes?: number }) {
+  clearTokens(end?: { reason: SessionEndReason; idleTimeoutMinutes?: number }, opts?: { deliberate?: boolean }) {
     this.resetSession();
-    this.broadcast({ type: 'signed-out', ...(end ?? {}) });
+    this.broadcast({ type: 'signed-out', ...(end ?? {}), ...(opts?.deliberate ? { deliberate: true } : {}) });
   }
 
   /**

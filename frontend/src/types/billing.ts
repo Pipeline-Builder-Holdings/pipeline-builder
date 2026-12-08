@@ -137,6 +137,8 @@ export interface Campaign {
   spentCents: number;
   /** `null` when the budget is unlimited (nothing to remain). */
   remainingCents: number | null;
+  /** The currency of every amount here (lower-case ISO 4217, the server's `BILLING_CURRENCY`). */
+  currency: string;
   grantsCount: number;
   /** One redemption per account across every code in the campaign. */
   exclusive?: boolean;

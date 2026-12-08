@@ -115,6 +115,7 @@ const stubClient = () => ({ get: jest.fn<AnyFn>(), post: jest.fn<AnyFn>() });
 const pipelineClient = jest.fn((..._args: unknown[]) => stubClient());
 const pluginClient = jest.fn((..._args: unknown[]) => stubClient());
 const platformClient = jest.fn((..._args: unknown[]) => stubClient());
+const opsCenterClient = jest.fn((..._args: unknown[]) => stubClient());
 const complianceClient = jest.fn((..._args: unknown[]) => stubClient());
 const reportingClient = jest.fn((..._args: unknown[]) => stubClient());
 const quotaClient = jest.fn((..._args: unknown[]) => stubClient());
@@ -122,7 +123,7 @@ const quotaClient = jest.fn((..._args: unknown[]) => stubClient());
 // is a plain function here rather than a client factory.
 const readInstanceEmailStatus = jest.fn(async () => 'enabled' as const);
 jest.unstable_mockModule('../src/services/internal-http.js', () => ({
-  pipelineClient, pluginClient, platformClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
+  pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient, readInstanceEmailStatus,
 }));
 const auditRecord = jest.fn<AnyFn>();
 
@@ -170,7 +171,7 @@ describe('POST /ask-agent/agent/stream', () => {
     expect(pipelineClient).toHaveBeenCalledWith('Bearer USER-tok', undefined, expect.any(AbortSignal));
     // EVERY service client the tools use is bound to the CALLER's bearer — the
     // agent never acts as a service principal against any of them.
-    for (const client of [pluginClient, platformClient, complianceClient, reportingClient, quotaClient]) {
+    for (const client of [pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient]) {
       expect(client).toHaveBeenCalledWith('Bearer USER-tok', undefined, expect.any(AbortSignal));
     }
     expect(buildAgentTools).toHaveBeenCalled();
@@ -182,7 +183,7 @@ describe('POST /ask-agent/agent/stream', () => {
     streamParts = turn(...text('hi'));
     const req = { ...mockReq({ query: 'help me' }), user: { sub: 'u9', organizationId: 'org-1', principalType: 'user' } };
     await handler(req, mockRes());
-    for (const client of [pipelineClient, pluginClient, platformClient, complianceClient, reportingClient, quotaClient]) {
+    for (const client of [pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient]) {
       expect(client).toHaveBeenCalledWith('Bearer USER-tok', { sub: 'u9', organizationId: 'org-1' }, expect.any(AbortSignal));
     }
   });
@@ -491,7 +492,7 @@ describe('POST /ask-agent/agent/stream — cost controls (client disconnect, gen
     streamParts = turn(...text('hi'));
     await handler(mockReq({ query: 'help me' }), mockRes());
     const deps = (buildAgentTools.mock.calls[0] as unknown as [{ abortSignal: AbortSignal }])[0];
-    for (const client of [pipelineClient, pluginClient, platformClient, complianceClient, reportingClient, quotaClient]) {
+    for (const client of [pipelineClient, pluginClient, platformClient, opsCenterClient, complianceClient, reportingClient, quotaClient]) {
       expect(client.mock.calls[0]?.[2]).toBe(deps.abortSignal);
     }
   });

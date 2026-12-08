@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 99fa5b2b8746cf702bcb7bf63c7761b1480e3e5f676ca17457f82810091e5afc
+// SOURCE-SHA256: 52fc132794d4f451b33ea7677de141ae22740572a9c35bc3650e6acd1d92c562
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1669,7 +1669,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/organization/:id/export",
-              "GDPR data export (+ step-up) — a single JSON blob carrying every Postgres table and every Mongo collection the delete cascade removes (invitations, audit events, IdP config + group mappings, domains, join requests, SAML SLO sessions, service accounts + keys with the key hash stripped, memberships, Role assignments and Roles). The same artifact is captured as the recovery snapshot at soft-delete time; failed names any store that could not be read and truncated any that hit its cap",
+              "GDPR data export (+ step-up) — a single JSON blob carrying every Postgres table and every Mongo collection the delete cascade removes (invitations, audit events, IdP config + group mappings, domains, join requests, SAML SLO sessions, members' org-scoped personal access keys (hash stripped), MFA-reset and impersonation requests, members' per-org preferences, service accounts + keys with the key hash stripped, memberships, Role assignments and Roles). The same artifact is captured as the recovery snapshot at soft-delete time; failed names any store that could not be read and truncated any that hit its cap",
               "org_settings:write"
             ],
             [
@@ -8400,7 +8400,7 @@ export const apiReferenceTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Pipeline execution and plugin build analytics. Time ranges default to the last 30 days. See AWS Deployment -- Report API Endpoints for the full endpoint list with query parameters."
+          "content": "Pipeline execution and plugin build analytics. Time ranges default to the last 30 days; either from or to alone narrows the range (the other side takes its default). A date-only bound (YYYY-MM-DD) is that day's midnight in the request's tz (UTC when tz is absent or unusable), so a dashboard sends the day after its last day as to; a full timestamp is used as-is. See AWS Deployment -- Report API Endpoints for the full endpoint list with query parameters."
         },
         {
           "type": "table",

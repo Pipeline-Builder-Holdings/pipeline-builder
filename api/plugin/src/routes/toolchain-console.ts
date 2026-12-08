@@ -16,7 +16,7 @@
  *   GET    /releases                         the Releases panel
  *   GET    /releases/:v/adoption             the Adoption panel
  *   GET    /releases/:v/canary               canary members + the canary gate (?n=&m=&t=)
- *   PUT    /releases/:v/rollout              replace the canary set              toolchain.rollout.update
+ *   PUT    /releases/:v/rollout              replace the canary set (412 if `expectedOrgIds` is stale)  toolchain.rollout.update
  *   GET    /releases/:v/default-preview      blast radius + promotion guards (?n=&m=&t=)
  *   POST   /releases/:v/default              set as platform default            toolchain.default.set
  *   PATCH  /releases/:v                      release notes                       toolchain.release.notes
@@ -54,6 +54,8 @@ const ThresholdsSchema = z.object({
 
 const RolloutBodySchema = z.object({
   orgIds: z.array(z.string().trim().min(1).max(255)).max(1000),
+  /** The canary set this change was made from: a different stored set is 412 PRECONDITION_FAILED. */
+  expectedOrgIds: z.array(z.string().trim().min(1).max(255)).max(1000),
 }).strict();
 
 const DefaultBodySchema = z.object({
@@ -138,7 +140,7 @@ export function createToolchainConsoleRoutes(): Router {
     if (!v) return;
     const body = validateBody(rc.req, RolloutBodySchema);
     if (!body.ok) return sendBadRequest(rc.res, body.error, ErrorCode.VALIDATION_ERROR);
-    const out = await replaceRollout(v, body.value.orgIds, rc.userId);
+    const out = await replaceRollout(v, body.value.orgIds, rc.userId, body.value.expectedOrgIds);
     rc.ctx.log('COMPLETED', 'Toolchain canary updated', { releaseVersion: v, added: out.added.length, removed: out.removed.length, moved: out.moved.length });
     return sendSuccess(rc.res, 200, out);
   }));

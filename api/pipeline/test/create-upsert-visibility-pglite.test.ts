@@ -135,6 +135,22 @@ describe('create --upsert', () => {
     expect(await stored()).toBe('org');
   });
 
+  it('keeps a paused pipeline paused when the body names no isActive — never reactivates it', async () => {
+    await create({ isActive: false });
+    const { outcome } = await create({ description: 'redeploy' }, true);
+    expect(outcome).toMatchObject({ status: 'saved', inserted: false, pipeline: { isActive: false } });
+    const active = (await owner((q) => q.query<{ is_active: boolean }>(
+      'SELECT is_active FROM pipelines WHERE project = \'shop\' AND organization = \'acme\'',
+    ))).rows[0]?.is_active;
+    expect(active).toBe(false);
+  });
+
+  it('changes isActive when the body names it', async () => {
+    await create({ isActive: false });
+    const { outcome } = await create({ isActive: true }, true);
+    expect(outcome).toMatchObject({ status: 'saved', inserted: false, pipeline: { isActive: true } });
+  });
+
   it('reports the kept visibility to the dry run (preparePipelineCreate) too', async () => {
     await create({ visibility: 'private' });
     const prepared = await runWithTenantContext({ orgId: ROOT, isSuperAdmin: false }, () => preparePipelineCreate(

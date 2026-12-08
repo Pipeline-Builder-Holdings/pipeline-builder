@@ -8,7 +8,8 @@
  *   - State is scoped to the user AND the org: two people sharing a browser
  *     never see each other's favorites.
  *   - A server load that resolves after a toggle does not revert it.
- *   - An empty server is seeded from a populated local cache.
+ *   - The server wins on load, an empty set included: a removal made on
+ *     another device is not undone by this browser's older cache.
  *   - Favorites and notification prefs share ONE server read per scope.
  *   - Another tab's change shows up via the `storage` event.
  */
@@ -132,15 +133,17 @@ describe('useFavorites', () => {
     expect(favs('alice', 'org-a')).toEqual(new Set(['plugin-1']));
   });
 
-  it('seeds an empty server from the local cache instead of wiping it', async () => {
+  it('a favorite removed on another device stays removed (an empty server is not re-seeded from a stale cache)', async () => {
+    // This browser favorited plugin-1 (and the write-through landed); the user
+    // then cleared it on another device, so the server now holds none.
     toggleFavorite('alice', 'org-a', 'plugin-1');
     updatePreferences.mockClear();
     getPreferences.mockResolvedValue(serverPrefs([]));
 
     const { result } = renderHook(() => useFavorites('alice', 'org-a'));
 
-    await waitFor(() => expect(updatePreferences).toHaveBeenCalledWith({ favorites: ['plugin-1'] }));
-    expect(result.current.favorites.has('plugin-1')).toBe(true);
+    await waitFor(() => expect(result.current.favorites.has('plugin-1')).toBe(false));
+    expect(updatePreferences).not.toHaveBeenCalled();
   });
 
   it('shares one server read per (user, org) with notification prefs', async () => {

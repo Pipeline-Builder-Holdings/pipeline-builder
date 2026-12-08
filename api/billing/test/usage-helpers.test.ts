@@ -114,6 +114,20 @@ describe('buildUsageRollup', () => {
     expect(rollup.cost.subscriptionCents).toBe(49000);
   });
 
+  it('never reports 100% while some of the limit is left (995 of 1000 is 99, not 100)', () => {
+    // 100 means AT OR OVER the limit — the frontend's shared `pct` ladder. Plain
+    // rounding put 995/1000 at 100, so the usage bar said "used up" with 5 left.
+    const rollup = buildUsageRollup(null, null, {
+      tier: 'developer',
+      quotas: {
+        apiCalls: { limit: 1000, used: 995, remaining: 5, unlimited: false, resetAt: '2026-06-01T00:00:00Z' },
+        pipelines: { limit: 10, used: 12, remaining: 0, unlimited: false, resetAt: '2026-06-01T00:00:00Z' },
+      },
+    } as any, now);
+    expect(rollup.usage.apiCalls.percentOfLimit).toBe(99);
+    expect(rollup.usage.pipelines.percentOfLimit).toBe(100);
+  });
+
   it('computes percent/remaining for capped quotas and nulls them for unlimited', () => {
     // REAL GET /quotas/:orgId shape: each `quotas[type]` is a QuotaSummary OBJECT
     // `{ limit, used, resetAt, ... }` — limit + used live INSIDE it, with NO

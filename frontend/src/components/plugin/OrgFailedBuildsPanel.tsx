@@ -5,7 +5,7 @@ import { useCallback, useRef, useState } from 'react';
 import { AlertTriangle, XCircle } from 'lucide-react';
 import { FailedJobsTable } from '@/components/build-queue/FailedJobsTable';
 import { toServerPage } from '@/components/build-queue/server-page';
-import type { DlqJob, FailedJob } from '@/components/build-queue/types';
+import { failedJobKey, type DlqJob, type FailedJob } from '@/components/build-queue/types';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RetryError } from '@/components/ui/RetryError';
 import { SectionCard } from '@/components/ui/SectionCard';
@@ -15,7 +15,7 @@ import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 
-type Target = { kind: 'retry' | 'replay' | 'dismiss'; jobId: string };
+type Target = { kind: 'retry' | 'replay' | 'dismiss'; job: FailedJob };
 
 /**
  * Why a retry / replay was refused, in the org's terms. A 404 is a job that is
@@ -71,33 +71,34 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
   const { refetch: refetchDlq } = dlq;
 
   const run = useCallback(async (t: Target) => {
-    if (inFlightRef.current.has(t.jobId)) return;
-    inFlightRef.current.add(t.jobId);
-    setPendingIds((prev) => new Set(prev).add(t.jobId));
+    const key = failedJobKey(t.job);
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    setPendingIds((prev) => new Set(prev).add(key));
     try {
-      // Name the tier queue: the same job id can exist in several tiers.
-      const tier = failed.items?.find((j) => j.id === t.jobId)?.tier ?? undefined;
+      // Name the row's tier queue: the same job id can exist in several tiers.
+      const tier = t.job.tier;
       if (t.kind === 'dismiss') {
-        await api.dismissFailedJob(t.jobId, tier);
+        await api.dismissFailedJob(t.job.id, tier);
         toast.success('Failed build dismissed');
       } else {
-        const res = t.kind === 'retry' ? await api.retryFailedJob(t.jobId, tier) : await api.replayDlqJob(t.jobId);
+        const res = t.kind === 'retry' ? await api.retryFailedJob(t.job.id, tier) : await api.replayDlqJob(t.job.id);
         toast.success(`Re-enqueued as job ${res.data?.newJobId ?? '?'}`);
       }
     } catch (err) {
       toast.error(actionError(err, t.kind));
     } finally {
-      inFlightRef.current.delete(t.jobId);
+      inFlightRef.current.delete(key);
       setPendingIds((prev) => {
         const next = new Set(prev);
-        next.delete(t.jobId);
+        next.delete(key);
         return next;
       });
       // Either way the row's state changed (gone, or already gone).
       if (t.kind !== 'replay') refetchFailed();
       else refetchDlq();
     }
-  }, [toast, refetchFailed, refetchDlq, failed.items]);
+  }, [toast, refetchFailed, refetchDlq]);
 
   const scope = seesEveryOrg ? 'every organization\'s' : 'your organization\'s';
 
@@ -117,12 +118,12 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
               onPageChange={failed.setOffset}
               loading={failed.loading}
               title="failed builds"
-              onAction={(jobId) => setTarget({ kind: 'retry', jobId })}
+              onAction={(job) => setTarget({ kind: 'retry', job })}
               actionPendingIds={pendingIds}
               actionLabel="Retry"
               actionPendingLabel="Retrying…"
               actionTitle="Re-enqueue this failed build"
-              onDismiss={(jobId) => setTarget({ kind: 'dismiss', jobId })}
+              onDismiss={(job) => setTarget({ kind: 'dismiss', job })}
             />
           )}
       </SectionCard>
@@ -142,7 +143,7 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
               loading={dlq.loading}
               title="dead-lettered builds"
               showCategory
-              onAction={(jobId) => setTarget({ kind: 'replay', jobId })}
+              onAction={(job) => setTarget({ kind: 'replay', job })}
               actionPendingIds={pendingIds}
               actionLabel="Replay"
               actionPendingLabel="Replaying…"
@@ -155,19 +156,19 @@ export function OrgFailedBuildsPanel({ seesEveryOrg = false }: {
         <ConfirmDialog
           title={target.kind === 'retry' ? 'Retry failed build?' : target.kind === 'dismiss' ? 'Dismiss failed build?' : 'Replay dead-lettered build?'}
           confirmLabel={target.kind === 'retry' ? 'Retry build' : target.kind === 'dismiss' ? 'Dismiss' : 'Replay'}
-          loading={pendingIds.has(target.jobId)}
+          loading={pendingIds.has(failedJobKey(target.job))}
           onConfirm={async () => { await run(target); setTarget(null); }}
           onCancel={() => setTarget(null)}
         >
           {target.kind === 'dismiss' ? (
             <p>
-              Job <span className="font-mono">{target.jobId.slice(0, 12)}</span> is removed from this list and its
+              Job <span className="font-mono">{target.job.id.slice(0, 12)}</span> is removed from this list and its
               retained build context is deleted, so it can no longer be retried — upload the plugin again to rebuild
               it. No plugin version is affected: a failed build never created one.
             </p>
           ) : (
             <p>
-              Job <span className="font-mono">{target.jobId.slice(0, 12)}</span> will be re-enqueued as a new build. It
+              Job <span className="font-mono">{target.job.id.slice(0, 12)}</span> will be re-enqueued as a new build. It
               takes a slot of your plugin build quota like any other build.
             </p>
           )}

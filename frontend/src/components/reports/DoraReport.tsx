@@ -49,6 +49,8 @@ interface DoraReportProps {
   /** The requested `from` bound (`YYYY-MM-DD`, or ''), to detect a retention
    *  truncation when the backend floors `dora.window.from` later than requested. */
   requestedFrom?: string;
+  /** The reporting timezone the window's bounds were cut in, to name its days. */
+  windowTz?: string;
   /** The page's "Include child teams" scope, so the period-over-period comparison
    *  reads the same org set as `dora` (advanced_reporting; see useDoraComparison). */
   includeDescendants?: boolean;
@@ -104,7 +106,7 @@ function windowDays(window: { from: string; to: string }): number {
 export function DoraReport({
   loading, dora, doraTrend, pipelineOptions, executions, environmentOptions,
   deployments, deployPipelineSelected, markEnvironment, canMark, markReadOnly = false, onMarkOutcome, doraScope,
-  requestedFrom, includeDescendants = false,
+  requestedFrom, windowTz, includeDescendants = false,
 }: DoraReportProps) {
   // The previous equal-length window, for the delta chips (null when not
   // entitled, not comparable, or still loading — the cards then show none).
@@ -150,7 +152,7 @@ export function DoraReport({
         return (
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 -mt-1 mb-3 text-xs text-fg-subtle">
-            {fmtWindow(dora.window) && <span className="tabular-nums">{fmtWindow(dora.window)}</span>}
+            {fmtWindow(dora.window, windowTz) && <span className="tabular-nums">{fmtWindow(dora.window, windowTz)}</span>}
             <span className="inline-flex items-center rounded bg-surface-muted px-1.5 py-0.5">
               Deployment-scoped{dora.filters.environment ? ` · ${dora.filters.environment}` : ''}
             </span>

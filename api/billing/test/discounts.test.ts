@@ -960,7 +960,10 @@ describe('lifecycle reconciliation', () => {
     subDoc = freshSub({ creditBalanceCents: 5000 });
     await reconcileDiscountsOnInvoice(subDoc as any, { id: 'in_1', ending_balance: -2000 }); // -$20 remaining
     expect(subDoc.creditBalanceCents).toBe(2000);
-    expect(mockSubscriptionUpdateOne).toHaveBeenCalledWith({ _id: subDoc._id }, { $set: { creditBalanceCents: 2000 } });
+    expect(mockSubscriptionUpdateOne).toHaveBeenCalledWith(
+      { _id: subDoc._id, lastBalanceInvoiceId: { $ne: 'in_1' } },
+      { $set: { creditBalanceCents: 2000, lastBalanceInvoiceId: 'in_1' } },
+    );
     expect(mockCreateBillingEvent).not.toHaveBeenCalledWith('org-cust', 'credit_exhausted', expect.anything(), expect.anything());
   });
 

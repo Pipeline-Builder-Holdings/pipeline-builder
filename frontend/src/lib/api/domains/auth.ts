@@ -299,8 +299,9 @@ export function authApi(core: ApiCore) {
       try {
         await core.request('/api/auth/logout', { method: 'POST' });
       } finally {
-        // An inactivity sign-out says so to every tab (see `clearTokens`).
-        core.clearTokens(end);
+        // An inactivity sign-out says so to every tab (see `clearTokens`); a
+        // chosen one is deliberate, so no tab keeps its page as a return path.
+        core.clearTokens(end, { deliberate: !end });
       }
       if (sloUrl && typeof window !== 'undefined') window.location.assign(sloUrl);
     },
@@ -436,7 +437,7 @@ export function authApi(core: ApiCore) {
         method: 'DELETE',
         headers: core.stepUpHeader(stepUpToken),
       });
-      core.clearTokens();
+      core.clearTokens(undefined, { deliberate: true });
       return response;
     },
 

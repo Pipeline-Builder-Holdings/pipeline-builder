@@ -411,7 +411,8 @@ describe('reportReview', () => {
   it('a security report on an already-held review still notifies and dispatches; a missing or failing handler never fails the report', async () => {
     const { review } = await published({ status: 'held', holdReason: 'burst' });
     expect(await reviewsSvc.reportReview(REVIEWER({ userId: 'u-1' }), review.id, { category: 'security' })).toEqual({ reported: true });
-    expect(review.holdReason).toBe('burst');
+    // The automatic hold becomes the security report's (the author can no longer delete it away).
+    expect(review).toMatchObject({ status: 'held', holdReason: 'security' });
     expect(notices('N19')).toHaveLength(1);
     db.failNextInsert('plugin_advisories', new Error('advisories down'));
     db.tables.plugin_publish_requests = [];

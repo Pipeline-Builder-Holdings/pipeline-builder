@@ -15,6 +15,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { useToast } from '@/components/ui/Toast';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { ApiError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
 import { gateLines, sameThresholds } from '@/lib/toolchain-console';
 import type { ToolchainCanaryMember, ToolchainConsoleRelease, ToolchainGateThresholds } from '@/types/toolchain';
@@ -75,7 +76,7 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
     const ids = members.map((m) => m.orgId);
     const next = p.kind === 'add' ? [...new Set([...ids, p.orgId])] : ids.filter((id) => id !== p.member.orgId);
     try {
-      const res = await api.setToolchainRollout(v, next, token);
+      const res = await api.setToolchainRollout(v, next, ids, token);
       if (p.kind === 'add') {
         const added = res.data?.members.find((m) => m.orgId === p.orgId);
         toast.success(`${added?.orgName ?? p.orgId} added to the ${v} canary`);
@@ -89,7 +90,14 @@ export function ToolchainCanaryPanel({ release, canWrite, onChanged }: Props) {
       await read.refetch();
       await onChanged();
     } catch (err) {
-      setError(formatError(err, 'Could not change the canary'));
+      if (err instanceof ApiError && err.statusCode === 412) {
+        // Someone else changed the canary since this read: nothing was written.
+        // Show the set as it is now, and let the person make the change on it.
+        setError(`Someone else changed the ${v} canary since it was loaded, so nothing was changed. It has been reloaded — make the change again if it is still needed.`);
+        await read.refetch();
+      } else {
+        setError(formatError(err, 'Could not change the canary'));
+      }
     } finally {
       setPending(null);
     }

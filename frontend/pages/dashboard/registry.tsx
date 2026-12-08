@@ -19,7 +19,7 @@ import { DeleteTagConfirm } from '@/components/registry/DeleteTagConfirm';
 import { DeleteRepoConfirm } from '@/components/registry/DeleteRepoConfirm';
 import { BulkDeleteConfirm } from '@/components/registry/BulkDeleteConfirm';
 import { RecentActionsPanel, type RecentAction } from '@/components/registry/RecentActionsPanel';
-import { openShortcutsOverlay, useShortcutsOverlayOpen } from '@/lib/keyboard-shortcuts';
+import { isTypingTarget, openShortcutsOverlay, useShortcutsOverlayOpen } from '@/lib/keyboard-shortcuts';
 import { RegistryGcModal } from '@/components/registry/RegistryGcModal';
 import { StorageUsageModal } from '@/components/registry/StorageUsageModal';
 import { useRepositoryList } from '@/hooks/useRepositoryList';
@@ -290,12 +290,12 @@ export default function RegistryPage() {
 
   // Keyboard shortcuts (bound at window level), listed in the app-wide `?`
   // overlay (REGISTRY_SHORTCUTS in src/lib/keyboard-shortcuts.ts). Skipped
-  // when typing in a form field or while any modal is open intercepting keys.
+  // for a chord (Cmd/Ctrl/Alt: Cmd+C is the browser's copy, Cmd+D its bookmark,
+  // Ctrl+K the command palette), for an event another handler already took,
+  // when typing in a field or contenteditable, and while any modal is open.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inField = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName);
-      if (inField) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || isTypingTarget(e.target)) return;
       if (copyTag || deleteTag || bulkDelete || shortcutsOpen || deleteRepo || gcOpen || storageOpen) return;
 
       switch (e.key) {
