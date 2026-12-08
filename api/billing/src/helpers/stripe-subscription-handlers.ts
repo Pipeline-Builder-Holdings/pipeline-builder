@@ -571,6 +571,13 @@ export async function handleSubscriptionDeleted(stripeSubscription: Stripe.Subsc
   const subscription = await findSubscriptionByStripeId(externalId);
 
   if (!subscription) {
+    // Stripe does not order `.deleted` against `.created`: acking a deletion
+    // that beat its provisioning let the late `.created` create an ACTIVE,
+    // entitled row for a subscription that had already ended. Throw while the
+    // row is still expected so Stripe redelivers once it exists.
+    if (await awaitsLocalRow(stripeSubscription.metadata, event)) {
+      throw new Error(`Stripe subscription ${externalId} was deleted but has no local row yet (still provisioning); retry`);
+    }
     logger.warn('No subscription found for deleted Stripe subscription', { externalId });
     return;
   }

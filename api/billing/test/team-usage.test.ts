@@ -19,10 +19,12 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 const fetchOwnQuotaSnapshot = jest.fn<AnyFn>();
 const fetchQuotaSnapshot = jest.fn<AnyFn>();
 const fetchSeatUsage = jest.fn<AnyFn>();
+const fetchOwnMemberCount = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/helpers/downstream-client.js', () => ({
   fetchOwnQuotaSnapshot,
   fetchQuotaSnapshot,
   fetchSeatUsage,
+  fetchOwnMemberCount,
 }));
 jest.unstable_mockModule('../src/helpers/billing-helpers.js', () => ({
   billingServiceAuth: (orgId: string) => `Bearer svc-${orgId}`,
@@ -34,6 +36,7 @@ beforeEach(() => {
   fetchOwnQuotaSnapshot.mockReset();
   fetchQuotaSnapshot.mockReset();
   fetchSeatUsage.mockReset();
+  fetchOwnMemberCount.mockReset();
 });
 
 describe('getTeamUsage', () => {
@@ -43,7 +46,7 @@ describe('getTeamUsage', () => {
       name: id,
       quotas: { apiCalls: { used: own[id], limit: -1 } },
     }));
-    fetchSeatUsage.mockResolvedValue({ used: 2, limit: 3 });
+    fetchOwnMemberCount.mockResolvedValue(2);
 
     const rows = await getTeamUsage(['root', 'team-a', 'team-b']);
 
@@ -54,8 +57,23 @@ describe('getTeamUsage', () => {
 
   it('is fail-soft per org: an unreadable team yields nulls, not an exception', async () => {
     fetchOwnQuotaSnapshot.mockResolvedValue(null);
-    fetchSeatUsage.mockResolvedValue(null);
+    fetchOwnMemberCount.mockResolvedValue(null);
     const [row] = await getTeamUsage(['team-a']);
     expect(row).toEqual({ orgId: 'team-a', name: undefined, seats: null, usage: {} });
+  });
+
+  it('reports each org\'s OWN member count, never the pooled account seat total', async () => {
+    // Seats pool at the root: the seat-usage read answers the WHOLE account for
+    // any org in it, so using it printed the account total on every team row.
+    fetchOwnQuotaSnapshot.mockResolvedValue({ quotas: {} });
+    fetchSeatUsage.mockResolvedValue({ used: 12, limit: 15 });
+    const own: Record<string, number> = { 'root': 5, 'team-a': 4, 'team-b': 3 };
+    fetchOwnMemberCount.mockImplementation(async (id: string) => own[id]);
+
+    const rows = await getTeamUsage(['root', 'team-a', 'team-b']);
+
+    expect(rows.map((r) => [r.orgId, r.seats])).toEqual([['root', 5], ['team-a', 4], ['team-b', 3]]);
+    expect(fetchSeatUsage).not.toHaveBeenCalled();
+    expect(fetchOwnMemberCount).toHaveBeenCalledWith('team-a', 'Bearer svc-team-a');
   });
 });

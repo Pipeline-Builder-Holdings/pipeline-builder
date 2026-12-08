@@ -38,7 +38,7 @@ export type MfaRecoveryCodesDocument = HydratedDocument<MfaRecoveryCodesData>;
 
 const mfaRecoveryCodesSchema = new Schema<MfaRecoveryCodesData>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
     codes: {
       type: [{ _id: false, hash: { type: String, required: true }, usedAt: { type: Date, default: null } }],
       default: [],

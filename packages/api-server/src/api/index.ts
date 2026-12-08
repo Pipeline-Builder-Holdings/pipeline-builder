@@ -22,6 +22,9 @@ export * from './get-context.js';
 // App factory
 export * from './app-factory.js';
 
+// The METRICS_SCRAPE_TOKEN gate on /metrics (createApp, and platform's own app)
+export { requireMetricsScrapeToken } from './metrics-scrape-gate.js';
+
 // Health-check helpers
 export * from './health-checks.js';
 

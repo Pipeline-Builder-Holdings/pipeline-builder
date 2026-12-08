@@ -305,6 +305,17 @@ describe('billingIdempotencyKey', () => {
 });
 
 describe('reconcilePendingBillingSubscriptions', () => {
+  it('one org\'s datastore error does not stall the rest of the pass, which then fails loudly', async () => {
+    // The listing is oldest-first, so an org that threw on every pass used to
+    // abort every pass at the same place: no org behind it was ever reconciled.
+    mockListPending.mockResolvedValue([pending({ orgId: 'org-a' }), pending({ orgId: 'org-b' })]);
+    mockPost.mockResolvedValue(CREATED);
+    mockClearPending.mockImplementation(async (orgId) => { if (orgId === 'org-a') throw new Error('mongo blip'); });
+
+    await expect(reconcilePendingBillingSubscriptions()).rejects.toThrow(/1 of 2 pending org/);
+    expect(mockClearPending).toHaveBeenCalledWith('org-b');
+  });
+
   it('retries a marked org with the marker\'s key and clears the marker and any refusal record on success', async () => {
     const p = pending({ orgId: 'org-5' });
     mockListPending.mockResolvedValue([p]);

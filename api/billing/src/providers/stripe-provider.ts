@@ -24,8 +24,8 @@ export const STRIPE_API_VERSION = '2026-11-18.endive';
 
 
 /** Metric names for every Stripe call this provider makes. */
-export const PROVIDER_CALLS_METRIC = 'billing_provider_calls_total';
-export const PROVIDER_CALL_DURATION_METRIC = 'billing_provider_call_duration_seconds';
+const PROVIDER_CALLS_METRIC = 'billing_provider_calls_total';
+const PROVIDER_CALL_DURATION_METRIC = 'billing_provider_call_duration_seconds';
 
 /**
  * Refuse a balance-transaction amount that is not a positive, safe-integer
@@ -236,10 +236,8 @@ export class StripeProvider implements PaymentProvider {
    * invoice, and so no automatic refund. Cancelling an `incomplete` subscription
    * voids its open first invoice.
    *
-   * A refusal on a subscription that is already over at Stripe (`canceled`, or
-   * `incomplete_expired` — which `mapStripeStatus` folds into `incomplete`, so a
-   * caller reading {@link getSubscription} cannot tell) resolves: there is
-   * nothing left to cancel.
+   * A refusal on a subscription that is already over at Stripe (`canceled` or
+   * `incomplete_expired`) resolves: there is nothing left to cancel.
    */
   async cancelSubscriptionNow(externalId: string): Promise<void> {
     logger.warn('Canceling Stripe subscription immediately', { externalId });

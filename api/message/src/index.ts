@@ -6,10 +6,16 @@ import { createApp, runServer, attachRequestContext, postgresHealthCheck } from 
 import { createSoftDeletePurgeScheduler } from '@pipeline-builder/pipeline-data';
 
 import { mountRoutes } from './app-routes.js';
+import { readEveryMessageSetting } from './read-every-setting.js';
 import { attachmentService } from './services/attachment-service.js';
 import { messageService } from './services/message-service.js';
 import { purgeAgedNotifications } from './services/notification-retention.js';
 import { createOnCallSweepScheduler } from './services/oncall-sweep.js';
+
+// Every knob read now, before anything is built: a bad value of one only read
+// later (per sweep, per call) is recorded before runServer's env check, so it
+// refuses the boot instead of warning on first use.
+readEveryMessageSetting();
 
 const logger = createLogger('message');
 const quotaService = createQuotaService();

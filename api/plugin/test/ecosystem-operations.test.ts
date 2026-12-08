@@ -339,6 +339,63 @@ describe('N22 moderation SLA breach', () => {
     expect(out.slaBreachesNotified).toBe(27);
     expect((h.notify.mock.calls[0] as any[])[2].text).toContain('and 2 more');
   });
+
+  it('a transfer the receiving publisher has not answered is not the moderators\' breach; once accepted, its clock starts then', async () => {
+    const views = await import('../src/services/ecosystem/views.js');
+    const { acme } = seedPublishers(db);
+    const now = new Date('2026-09-21T12:00:00Z');
+    const transfer = openRequest(acme.id, {
+      kind: 'transfer',
+      version: null,
+      createdAt: new Date(now.getTime() - 100 * HOUR),
+      payload: { name: 'lint', transfer: { targetPublisherId: 'p-other', response: 'pending' } },
+    });
+    expect(await sla.notifySlaBreaches(now)).toBe(0);
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(views.queueItemView(transfer as any, null, 'lint', { conflict: false, reason: null }, now).slaBreached).toBe(false);
+
+    // Accepted an hour ago: well within the moderators' 48 h.
+    transfer.payload = { name: 'lint', transfer: { targetPublisherId: 'p-other', response: 'accepted', respondedAt: new Date(now.getTime() - HOUR).toISOString() } };
+    expect(await sla.notifySlaBreaches(now)).toBe(0);
+    expect(views.queueItemView(transfer as any, null, 'lint', { conflict: false, reason: null }, now).slaBreached).toBe(false);
+
+    const later = new Date(now.getTime() + 48 * HOUR);
+    expect(await sla.notifySlaBreaches(later)).toBe(1);
+    expect((h.notify.mock.calls[0] as any[])[2].text).toContain('49h old (SLA 48h)');
+    expect(views.queueItemView(transfer as any, null, 'lint', { conflict: false, reason: null }, later).slaBreached).toBe(true);
+  });
+});
+
+describe('the SLA-breached gauge', () => {
+  it('measures on the moderators\' clock: an unanswered transfer is not breached; an accepted one counts from its acceptance', async () => {
+    const { acme } = seedPublishers(db);
+    const now = new Date('2026-09-21T12:00:00Z');
+    const transfer = openRequest(acme.id, {
+      kind: 'transfer',
+      version: null,
+      createdAt: new Date(now.getTime() - 100 * HOUR),
+      payload: { name: 'lint', transfer: { targetPublisherId: 'p-other', response: 'pending' } },
+    });
+    await metrics.sampleEcosystemMetrics(now);
+    expect(gauge('ecosystem_requests_sla_breached', { lane: 'standard' })).toBe(0);
+    transfer.payload = { name: 'lint', transfer: { targetPublisherId: 'p-other', response: 'accepted', respondedAt: new Date(now.getTime() - HOUR).toISOString() } };
+    await metrics.sampleEcosystemMetrics(now);
+    expect(gauge('ecosystem_requests_sla_breached', { lane: 'standard' })).toBe(0);
+    await metrics.sampleEcosystemMetrics(new Date(now.getTime() + 48 * HOUR));
+    expect(gauge('ecosystem_requests_sla_breached', { lane: 'standard' })).toBe(1);
+  });
+});
+
+describe('settings and reserved-name writes', () => {
+  it('two concurrent FIRST writes of one key leave one row — an upsert, not a read-then-insert race on the primary key', async () => {
+    const store = await import('../src/services/ecosystem/store.js');
+    await Promise.all([store.settings.put('race-key', { n: 1 }, 'a'), store.settings.put('race-key', { n: 2 }, 'b')]);
+    expect((db.tables.ecosystem_settings ?? []).filter((r) => r.key === 'race-key')).toHaveLength(1);
+    expect(await store.settings.get('race-key')).toEqual({ n: 2 });
+    await Promise.all([store.reservedNames.put('trivy', 'Aqua', null), store.reservedNames.put('trivy', 'Aqua Security', null)]);
+    expect((db.tables.ecosystem_reserved_names ?? []).filter((r) => r.name === 'trivy')).toHaveLength(1);
+    expect(await store.reservedNames.get('trivy')).toMatchObject({ reason: 'Aqua Security' });
+  });
 });
 
 describe('platform reads (live HTTP implementation)', () => {

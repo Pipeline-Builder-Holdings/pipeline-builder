@@ -52,7 +52,7 @@ export const LAST_ANNOTATION = 'pipeline-builder.io/rung-last';
 /**
  * One row of the ladder. These MUST match the manifests' floor rung, or the
  * first scale-up would silently also change settings nobody chose —
- * postgres-rung-contract.test.ts asserts the floor here equals what
+ * postgres-replica-contract.test.ts asserts the floor here equals what
  * k8s/postgres.yaml ships.
  *
  * Memory is 2Gi per vCPU at every rung; `shared_buffers` 25% of the limit and

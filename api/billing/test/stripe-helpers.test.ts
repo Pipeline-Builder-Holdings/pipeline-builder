@@ -6,14 +6,15 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
-import { apiCoreMock } from './helpers/mock-api-core.js';
+import { apiCoreMock, loggerMock } from './helpers/mock-api-core.js';
 
 const mockFindOne = jest.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockUpdateOne = jest.fn<(...args: unknown[]) => Promise<{ matchedCount: number }>>();
 
 // ESM module mocks must be registered with jest.unstable_mockModule BEFORE the
 // module under test is (dynamically) imported.
-jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
+const logger = loggerMock();
+jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ createLogger: () => logger }));
 
 jest.unstable_mockModule('../src/models/subscription.js', () => ({
   Subscription: {
@@ -61,9 +62,19 @@ describe('mapStripeStatus', () => {
     expect(mapStripeStatus('unpaid')).toBe('canceled');
   });
 
-  it('maps incomplete and incomplete_expired to incomplete', () => {
+  it('maps incomplete and paused (live at Stripe, not entitled) to incomplete', () => {
     expect(mapStripeStatus('incomplete')).toBe('incomplete');
-    expect(mapStripeStatus('incomplete_expired')).toBe('incomplete');
+    expect(mapStripeStatus('paused')).toBe('incomplete');
+  });
+
+  it('maps incomplete_expired to canceled: it is terminal at Stripe, and an `incomplete` row blocks a new subscription forever', () => {
+    expect(mapStripeStatus('incomplete_expired')).toBe('canceled');
+  });
+
+  it('does not warn for paused (a status Stripe documents, not an unknown one)', () => {
+    logger.warn.mockClear();
+    mapStripeStatus('paused');
+    expect(logger.warn).not.toHaveBeenCalled();
   });
 
   it('returns incomplete for unknown statuses', () => {

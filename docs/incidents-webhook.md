@@ -109,7 +109,7 @@ Authorization: Bearer <token>
 | `incidentId` | string (≤255) | yes | Your incident tool's stable id. **Unique per org** — the idempotency key. |
 | `environment` | string (≤255) | yes | The affected deploy environment (e.g. `production`). Must match the `environment` you declared on the deploy stage. |
 | `openedAt` | ISO 8601 (offset) | yes | When the incident opened. Used for deploy correlation. |
-| `resolvedAt` | ISO 8601 (offset) | no | When it resolved. Omit for an open incident; send a follow-up POST to set it. |
+| `resolvedAt` | ISO 8601 (offset) | no | When it resolved. Omit for an open incident; send a follow-up POST to set it. Must not be before `openedAt`. |
 | `severity` | string (≤50) | yes | Free-form (`critical`, `P1`, `warning`, …). |
 
 Example:
@@ -188,7 +188,7 @@ Mapping, per alert:
 
 Same `reporting:ingest` auth and idempotent `(org, incidentId)` upsert as the generic route.
 
-Alerts missing an `environment` label, a `fingerprint` (and no `groupKey`), or a valid `startsAt` are **skipped**, and the response reports `{ received, ingested, skipped, ok }`. A batch of more than **1000** alerts is rejected with `400 VALIDATION_ERROR` so the sender re-batches; it is never silently truncated. Set an `environment` label on your alerting rules that **matches the environment you declared on the deploy stage**.
+Alerts missing an `environment` label, a `fingerprint` (and no `groupKey`), or a valid `startsAt`, or whose `endsAt` is before `startsAt`, are **skipped**, and the response reports `{ received, ingested, skipped, ok }`. A batch of more than **1000** alerts is rejected with `400 VALIDATION_ERROR` so the sender re-batches; it is never silently truncated. Set an `environment` label on your alerting rules that **matches the environment you declared on the deploy stage**.
 
 ## Point your tool here
 

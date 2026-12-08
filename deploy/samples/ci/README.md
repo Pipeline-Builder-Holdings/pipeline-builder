@@ -7,11 +7,11 @@ deploy it to AWS in a single step:
 ```bash
 pipeline-manager template instantiate --name <template> -p <project> \
   --output pipeline-props.json
-pipeline-manager pipeline create --file pipeline-props.json --deploy --region <region>
+pipeline-manager pipeline create --file pipeline-props.json --upsert --deploy --region <region>
 ```
 
 `--deploy` creates the pipeline record on the platform, then runs `cdk deploy`
-for it and registers the deployed CodePipeline ARN. A green CI run therefore
+for it and registers the deployed pipeline by name + region. A green CI run therefore
 means the pipeline both **exists on the platform** and is **deployed to AWS**.
 
 | Provider | Copy to | Sample |
@@ -29,7 +29,7 @@ platform's live catalog, so the template must already be loaded there
 
 ## What each job needs
 
-**Toolchain** (installed by every sample): Node 24+, plus `pipeline-manager` and
+**Toolchain** (installed by every sample): Node >= 26.14, plus `pipeline-manager` and
 `aws-cdk` on `PATH` — `--deploy` shells out to `cdk deploy`. The instantiate step
 needs nothing extra — it runs through the same CLI.
 

@@ -271,5 +271,22 @@ describe('controller-helper', () => {
       handleControllerError(res, new Error('PENDING_STATE_UNAVAILABLE'), 'SSO initiate failed');
       expect(mockSendError).toHaveBeenCalledWith(res, 503, expect.stringContaining('temporarily unavailable'), 'SERVICE_UNAVAILABLE');
     });
+
+    it('answers a full in-memory store (PENDING_STATE_FULL) 503 too — it is transient, not a bug', () => {
+      // A `whenFull: 'refuse'` store throws this from `put`; a caller whose own
+      // map does not name it must still get a retryable answer, not a 500.
+      const res = mockRes();
+      handleControllerError(res, new Error('PENDING_STATE_FULL'), 'Passkey options failed');
+      expect(mockSendError).toHaveBeenCalledWith(res, 503, expect.any(String), 'SERVICE_UNAVAILABLE');
+    });
+  });
+
+  describe('handleControllerError — cast errors', () => {
+    it('names the field but never echoes the caller-supplied value back', () => {
+      const res = mockRes();
+      const err = Object.assign(new Error('Cast failed'), { name: 'CastError', path: '_id', value: '<script>x</script>' });
+      handleControllerError(res, err, 'Lookup failed');
+      expect(mockSendError).toHaveBeenCalledWith(res, 400, 'Invalid _id', 'INVALID_ID');
+    });
   });
 });

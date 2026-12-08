@@ -80,7 +80,7 @@ Key-by-key:
 |---|---|---|
 | **user-token signing key** (ES256) | **platform only** | `deploy/*/certs/token-signing/token-signing.key` → k8s `token-signing-key` Secret; or AWS KMS under `TOKEN_SIGNING_KMS_KEY_ID` |
 | **per-service signing keys** (ES256) — internal service tokens | each service holds ONLY its own | `deploy/*/certs/service-keys/<svc>.key` → k8s `service-key-<svc>` Secret; public halves in `bundle.json` → `service-key-bundle` |
-| `SECRET_ENCRYPTION_KEY` (+ `_PREVIOUS`) | platform, and pipeline (per-org runner signing keys) | `.env`; k8s `app-secrets` Secret |
+| `SECRET_ENCRYPTION_KEY` (+ `_PREVIOUS`) | platform, pipeline (per-org runner signing keys) and plugin (security-notification secrets, submitter emails) | `.env`; k8s `app-secrets` Secret |
 | `ALERT_WEBHOOK_INSTANCE_TOKEN` (+ `_PREVIOUS`) | ops-center (verifier) + Alertmanager (sender) | `.env`; k8s `alertmanager-relay` Secret; ops-center's `ALERT_WEBHOOK_INSTANCES` JSON |
 | image-registry signing key | image-registry (signs) + the Docker registry (verifies) | `deploy/*/certs/image-registry-jwt.{key,crt}` (docker); k8s `registry-token-secret` |
 | **plugin-signing key** (cosign, EC P-256) — plugin images + SBOM attestations | **image-registry only** (signs); plugin holds the PUBLIC key (verifies) | `deploy/*/certs/plugin-signing/plugin-signing.key` → k8s `plugin-signing-key` Secret, or AWS KMS under `PLUGIN_SIGNING_KMS_KEY_ID`; public half `plugin-signing.pub` → `plugin-signing-public-key` |
@@ -153,8 +153,8 @@ Two signers, chosen by `TOKEN_SIGNING_MODE`:
 
 | Mode | Where the private key lives | Rotate with |
 |---|---|---|
-| `local` (docker, minikube, and the AWS default) | `deploy/<target>/certs/token-signing/token-signing.key`, mounted into platform at `/etc/pipeline-builder/keys` | `deploy/bin/token-signing-keys.sh <cert_dir> --rotate` |
-| `kms` (recommended on AWS) | AWS KMS, asymmetric `ECC_NIST_P256`, `SIGN_VERIFY`; platform holds only `kms:Sign` + `kms:GetPublicKey` | create a second KMS key, swap the two env vars |
+| `local` (docker and minikube; opt-in on AWS) | `deploy/<target>/certs/token-signing/token-signing.key`, mounted into platform at `/etc/pipeline-builder/keys` | `deploy/bin/token-signing-keys.sh <cert_dir> --rotate` |
+| `kms` (the default on ec2 and eks) | AWS KMS, asymmetric `ECC_NIST_P256`, `SIGN_VERIFY`, aliased `alias/pipeline-builder-token-signing` (eks `setup.sh` creates it; on ec2 it is a CloudFormation resource); platform holds only `kms:Sign` + `kms:GetPublicKey` | create a second KMS key, swap the two env vars |
 
 ### Steps — `local` mode
 
@@ -209,9 +209,15 @@ Same shape; only the key handling differs.
    aws kms create-alias --alias-name alias/pipeline-builder-token-signing-next \
      --target-key-id "$KEY"
    ```
-   Grant platform's role `kms:Sign` + `kms:GetPublicKey` on it. **Always
-   reference keys by alias, never by ARN** — an ARN embeds the AWS account id,
-   which must never reach config, logs, a token or the JWKS.
+   Grant platform's role `kms:Sign` + `kms:GetPublicKey` on it, and keep
+   `kms:GetPublicKey` on the current key — platform reads the retiring key's
+   public half to keep publishing its `kid`. The deploy's own grant is scoped to
+   the one key it created, so extend it by hand: on **eks** edit the
+   `<cluster>-eks-token-signing` policy (`setup.sh` reuses an existing policy
+   as-is), on **ec2** attach a policy to the instance role (the stack's
+   `pipeline-builder-token-signing-kms` policy names only the stack's key).
+   **Always reference keys by alias, never by ARN** — an ARN embeds the AWS
+   account id, which must never reach config, logs, a token or the JWKS.
 2. Set `TOKEN_SIGNING_KMS_KEY_PREVIOUS_ID` to the CURRENT alias and
    `TOKEN_SIGNING_KMS_KEY_ID` to the incoming one, then restart platform. Both
    `kid`s are now published; the incoming key signs.
@@ -327,9 +333,11 @@ dropped key refused, wrong-signer refused),
 
 ## `SECRET_ENCRYPTION_KEY`
 
-The AES-256-GCM master key behind every encrypted-at-rest secret. Platform and
-pipeline hold it (pipeline for the per-org runner signing keys). **Five** stores
-are wrapped under it, and they do not all migrate the same way:
+The AES-256-GCM master key behind every encrypted-at-rest secret. Platform,
+pipeline and plugin hold it (pipeline for the per-org runner signing keys,
+plugin for its own security-notification and ecosystem-submission secrets).
+**Eight** stores are migrated by the re-encryption tool, and they do not all
+migrate the same way:
 
 | Store | What it holds | Migrated by |
 |---|---|---|
@@ -338,18 +346,45 @@ are wrapped under it, and they do not all migrate the same way:
 | `UserTotp.secret` | each account's authenticator-app secret | `scripts/reencrypt-secrets.js` |
 | `saml_sp_keys.privateKeyEncrypted` | this deployment's SAML SP signing / encryption / test-marker keys | `scripts/reencrypt-secrets.js` |
 | `pipeline_runner_signing_keys.private_key_enc` (Postgres) | every org's runner signing keys | the pipeline re-encrypt job, which `scripts/reencrypt-secrets.js` calls — see [Runner signing keys](#master-key-rotation-and-the-re-encrypt-job) |
+| `plugin_security_notification_prefs.webhook_secret` (Postgres) | an org's plugin-security webhook signing secret | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
+| `plugin_security_notification_prefs.external_email_enc` (Postgres) | an org's external security-notice address | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
+| `plugin_submissions.email_enc` (Postgres) | anonymous submitters' emails, for their transactional notices | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
 
-The tool covers **all five**; the fifth through the pipeline service. Two
+The tool covers **all eight**: the first four itself, the runner keys through
+the pipeline service, and the three plugin columns through the plugin service
+(`POST /internal/plugins/secrets/reencrypt`, platform service token only). Two
 stores are not per-org — `UserTotp` is salted per USER (`user:<userId>`) and the
 SAML SP keys per DEPLOYMENT (`saml-sp-keys`) — so the tool walks them
 separately and reports a count for each store; verify those counts (steps 4 and
 5) before clearing `SECRET_ENCRYPTION_KEY_PREVIOUS`.
+
+The plugin job re-wraps a value only where the column still holds what it
+read, so a concurrent edit is kept. A plugin value it cannot open is listed by
+table, row and column (never the value) and fails the run like any other row;
+if you still clear the previous key, the webhook is sent **unsigned** until an
+org admin re-enters the secret (`PUT /plugins/security-notifications`), the
+external address stops receiving notices until it is re-entered (and
+re-confirmed), and that submitter gets no further notices.
+The pipeline service's deploy grants also keep an encrypted copy, but only for
+the life of a queued deploy (under an hour), so an overlap window longer than
+that covers them.
 
 This one is different from every other secret here: the old key is needed to
 **read** existing rows, so the overlap window is not about tokens in flight — it
 is the time it takes to re-encrypt the stored data.
 `SECRET_ENCRYPTION_KEY_PREVIOUS` is **decrypt-only**; new writes always use the
 current key.
+
+A deployment on the **KMS-wrapped master** (`SECRET_ENCRYPTION_KMS_KEY_ID` +
+`SECRET_ENCRYPTION_KMS_CIPHERTEXT`, AWS targets) rotates the same way with
+different keys: the outgoing wrapped master goes in
+`SECRET_ENCRYPTION_KMS_CIPHERTEXT_PREVIOUS`, plus
+`SECRET_ENCRYPTION_KMS_KEY_ID_PREVIOUS` when the wrapping CMK changed too (it
+defaults to the current key id). `pb_rotate_env_secret` cannot generate a
+KMS-wrapped value, so set these by hand with `pb_set_env_value`; the steps
+below are otherwise unchanged, and the
+`secret_rotation_previous_set{secret="SECRET_ENCRYPTION_KEY"}` probe counts
+either `_PREVIOUS` form.
 
 **Steps**
 
@@ -358,8 +393,9 @@ current key.
    . deploy/bin/gen-env-secrets.sh
    pb_rotate_env_secret deploy/<target>/.env SECRET_ENCRYPTION_KEY hex
    ```
-2. Push `app-secrets` (k8s) and restart platform **and pipeline**. Reads now
-   fall back to the previous key; writes use the new one.
+2. Push `app-secrets` (k8s) and restart platform, pipeline **and plugin**.
+   Reads now fall back to the previous key; writes use the new one. A service
+   left running keeps writing under the old key.
 3. Re-encrypt every stored blob, **inside a platform container** so it inherits
    the same key material and per-org KMS setting:
    ```bash
@@ -371,7 +407,9 @@ current key.
    It walks every org, every IdP config, every authenticator enrolment and the
    SAML SP keys, decrypts each through the fallback and rewrites under the
    current key, then calls the pipeline service's runner-signing-key re-encrypt
-   (a runner-key failure also makes it exit 1). It exits **non-zero** and lists each row it
+   and the plugin service's secret re-encrypt (a failure of either also makes
+   it exit 1). It takes no arguments and refuses any, and records the run as
+   one `admin.secrets.reencrypt` audit event. It exits **non-zero** and lists each row it
    could not decrypt — such a row's secret was written under a key you no longer
    have and must be re-entered by the org admin (AI keys: Settings → AI
    providers; SSO: Admin → org → IdP). Re-run until it reports `failures: 0`.
@@ -399,7 +437,7 @@ current key.
    A deployment whose second factors are all passkeys is unaffected: WebAuthn
    credentials store public keys, which are not encrypted at rest.
 6. `pb_finish_env_rotation deploy/<target>/.env SECRET_ENCRYPTION_KEY`, re-push,
-   restart platform and pipeline.
+   restart platform, pipeline and plugin.
 
 **Verify**
 
@@ -595,6 +633,22 @@ primary while they are gone.
    kubectl delete pod -n pipeline-builder postgres-replica-0
    ```
 
+   The standby volumes are `Retain`, so deleting the claim does not delete the
+   data, and the init container skips the clone whenever `PG_VERSION` is
+   already there. Finish the job per target before the new pod can clone:
+   - **minikube / ec2** (static hostPath PVs `postgres-replica-pv-<n>`): the PV
+     is left `Released` and will not bind to the new claim. Empty its directory
+     on the node (`/data/db-data/postgres-replica-<n>` inside the minikube node,
+     `/opt/pipeline/pipeline-data/db-data/postgres-replica-<n>` on the ec2
+     instance), then release it for the new claim:
+     ```bash
+     kubectl patch pv postgres-replica-pv-0 --type json \
+       -p '[{"op":"remove","path":"/spec/claimRef"}]'
+     ```
+   - **eks** (`pb-ebs`, dynamically provisioned): the new claim gets a fresh
+     volume; the old PV stays `Released` with its EBS volume behind it — delete
+     both once the new standby is streaming.
+
    Repeat per ordinal. One at a time if more than one replica is configured —
    each clone loads the primary, which is the thing being protected.
 
@@ -698,10 +752,15 @@ minting tokens nothing can verify. While both certs are trusted,
      -o jsonpath='{.data.jwt-public\.pem}' | base64 -d > old.crt
    cat new.crt old.crt > bundle.crt        # NEW FIRST
    ```
-2. Update the Secret with the new key + the bundle:
+2. Update the Secret with the new key + the bundle. The Secret also carries
+   `http-secret` (the registry replicas' shared upload-session secret, which
+   the registry Deployment requires), so carry it over unchanged:
    ```bash
+   HTTP_SECRET=$(kubectl -n pipeline-builder get secret registry-token-secret \
+     -o jsonpath='{.data.http-secret}' | base64 -d)
    kubectl -n pipeline-builder create secret generic registry-token-secret \
      --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=bundle.crt \
+     --from-literal=http-secret="$HTTP_SECRET" \
      --dry-run=client -o yaml | kubectl apply -f -
    ```
 3. Restart the **registry** first so it trusts both certs, then
@@ -720,6 +779,7 @@ minting tokens nothing can verify. While both certs are trusted,
    ```bash
    kubectl -n pipeline-builder create secret generic registry-token-secret \
      --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=new.crt \
+     --from-literal=http-secret="$HTTP_SECRET" \
      --dry-run=client -o yaml | kubectl apply -f -
    ```
 6. No credential re-issue is needed: the stored registry credential is an opaque
@@ -1067,7 +1127,11 @@ token only).
   docker compose exec pipeline node scripts/reencrypt-runner-keys.js --org <orgId>
   ```
   (The image puts `lib/` at `/app`, so the repo's `lib/scripts/` is
-  `scripts/` in the container.) Without `--org` it re-wraps every non-retired
+  `scripts/` in the container.) The only argument it accepts is `--org <orgId>`
+  (or `--org=<orgId>`), once, with a 24-character hex organization id; any
+  other argument — a typo included — is refused with exit 1 before anything
+  runs, so a mistyped `--org` never silently widens the run to every org.
+  Without `--org` it re-wraps every non-retired
   row under the current master, decrypting through
   `SECRET_ENCRYPTION_KEY_PREVIOUS` where needed. `--org` reads with the org's
   current provider, then the shared one. It does not know the org's previous
@@ -1075,7 +1139,11 @@ token only).
   org KMS config `PUT`/`DELETE` passes that config to the job. It reports
   `scanned`, `reencrypted` and `failures` (org id and key id per failed row; a
   failed row is left untouched), rewrites each row in its own transaction, and
-  audits `pipeline.runner.key.reencrypt`.
+  exits 0 only when no row failed. It audits `pipeline.runner.key.reencrypt`:
+  the script is not the service, so it writes that event to the pipeline
+  service's durable audit spool in Redis (awaited before it exits), and the
+  running pipeline replicas deliver it to platform. With no Redis configured
+  the event is only logged.
 
 The pipeline service must therefore carry the same `SECRET_ENCRYPTION_KEY`,
 `SECRET_ENCRYPTION_KEY_PREVIOUS` and KMS secret-encryption settings as
@@ -1400,7 +1468,7 @@ looking.
 | The relying-party ID (`rpID`) | Derived from `PLATFORM_FRONTEND_URL` and validated at boot. A registered passkey is bound to it **permanently**, so changing it orphans every credential on the deployment. Treat it as immutable, not as a knob. |
 | Recovery codes | SHA-256 hashes, single-use. Re-minted by the account holder; unaffected by a `SECRET_ENCRYPTION_KEY` rotation. |
 | `PASSWORD_BREACH_CHECK`, `PASSWORD_BREACH_CHECK_URL`, `PASSWORD_BREACH_CHECK_TIMEOUT_MS` | Settings, not credentials. The HIBP range API is **unauthenticated** — there is no API key to hold — and only the first 5 hex characters of a password's SHA-1 ever leave the process. |
-| `FIDO_MDS_URL`, `FIDO_MDS_FETCH_TIMEOUT_MS`, `FIDO_MDS_REFRESH_MS` | Settings. The MDS endpoint is public and unauthenticated; the blob's own signature chain is what makes it trustworthy, not a credential we hold. |
+| `FIDO_MDS_URL`, `FIDO_MDS_FETCH_TIMEOUT_MS`, `FIDO_MDS_REFRESH_MS`, `FIDO_MDS_RETRY_AFTER_FAILURE_MS` | Settings. The MDS endpoint is public and unauthenticated; the blob's own signature chain is what makes it trustworthy, not a credential we hold. |
 | `FIDO_MDS_BLOB_PATH` | Not a secret — but the **file behind it goes stale**, which is the one maintenance task in this table. See below. |
 
 ### Refreshing the FIDO MDS blob (`FIDO_MDS_BLOB_PATH`)
@@ -1418,8 +1486,9 @@ itself**. A stale file means new authenticator models are unknown (their
 registrations are refused) and, worse, models revoked or marked compromised since
 the download are still accepted.
 
-**This path is opt-in and unwired.** `FIDO_MDS_BLOB_PATH` ships commented out in
-every `.env.example` and no deploy target mounts a blob, so choosing it means
+**This path is opt-in and unwired.** `FIDO_MDS_BLOB_PATH` ships empty in every
+`.env.example` (set it to the mounted file, and `FIDO_MDS_URL=off` to stop the
+outbound fetch) and no deploy target mounts a blob, so choosing it means
 you also own getting the file into the container — a ConfigMap or Secret plus a
 volume mount on the k8s targets, a bind mount under compose. The examples below
 assume a `fido-mds` Secret you created; adapt them to whatever you mounted.
@@ -1452,7 +1521,7 @@ actually changed. A registration into an allowlisted org is the end-to-end check
 metadata is still signed metadata, and dropping it would refuse every
 allowlisted registration until the next success. So a bad file is not an
 immediate outage, and `platform_fido_mds_loads_total{outcome="failure"}` is the
-only signal you get. A load is not retried for 5 minutes after a failure, so an
+only signal you get. A load is not retried for 5 minutes after a failure (`FIDO_MDS_RETRY_AFTER_FAILURE_MS`), so an
 unreachable or malformed source costs one timeout per window, not one per
 request. With **no** snapshot at all — a first boot with a bad file — allowlisted
 registrations are refused; orgs with no allowlist are unaffected either way.
@@ -1478,7 +1547,7 @@ finishes the rotation, and `{{ $labels.service }}` names what to restart:
 |---|---|---|
 | `TOKEN_SIGNING_KEY` | [User-token signing key](#user-token-signing-key-es256-rotated-by-kid) | clear `TOKEN_SIGNING_KEY_PREVIOUS_FILE` (or `TOKEN_SIGNING_KMS_KEY_PREVIOUS_ID`), re-create the Secret, restart platform |
 | `SERVICE_SIGNING_KEY` | [Internal service signing keys](#internal-service-signing-keys-es256-per-service) | `service-signing-keys.sh … --finish <service>`, re-push `service-key-bundle`, restart that service |
-| `SECRET_ENCRYPTION_KEY` | [`SECRET_ENCRYPTION_KEY`](#secret_encryption_key) | `pb_finish_env_rotation`, re-push `app-secrets`, restart platform and pipeline — **only after** the re-encryption reports `failures: 0` and steps 4–5 are done |
+| `SECRET_ENCRYPTION_KEY` | [`SECRET_ENCRYPTION_KEY`](#secret_encryption_key) | `pb_finish_env_rotation`, re-push `app-secrets`, restart platform, pipeline and plugin — **only after** the re-encryption reports `failures: 0` and steps 4–5 are done |
 | `ALERT_WEBHOOK_INSTANCE_TOKEN` | [`ALERT_WEBHOOK_INSTANCE_TOKEN`](#alert_webhook_instance_token-alert-relay) | `pb_finish_env_rotation`, re-push `alertmanager-relay`, restart ops-center |
 | `REGISTRY_TOKEN_CERTIFICATE` | [Image-registry signing key](#image-registry-signing-key) | trim the trust bundle to the new cert, restart registry then image-registry |
 
@@ -1497,7 +1566,7 @@ A second alert covers the verifier side of the signing key:
 | Item | Value |
 |---|---|
 | Metric | `jwks_fetch_total{service,source,result}` — counter; `result` is `success`, `error` or `empty` |
-| Alert | `JwksFetchFailing` — `sum by (service) (rate(jwks_fetch_total{result!="success"}[5m])) > 0` `for: 10m`, `severity: critical`, `component: auth` |
+| Alert | `JwksFetchFailing` — `sum by (service) (rate(jwks_fetch_total{result!="success"}[5m])) > 0` `for: 10m`, `severity: critical`, `component: auth`, `tenancy: platform` |
 | Why critical | a verifier that cannot obtain the key set FAILS CLOSED (503) once its 10-minute cache goes stale, so sustained errors are a fleet-wide auth outage forming |
 
 `jwks_unknown_kid_refetch_total{service,source}` counts the one-per-cooldown

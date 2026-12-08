@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `infra store-token --schedule` uploads the token-renew handler as the ONE file
- * in its Lambda zip, so the build bundles it with esbuild. This bundles it the
+ * `infra setup-account` uploads the token-renew handler as the ONE file in the
+ * key-renewal Lambda zip, so the build bundles it with esbuild. This bundles it the
  * way the post-compile step does and asserts the result is self-contained. The
  * runner handler imports api-core's dependency-free `pipeline-runners` subpath;
  * esbuild inlines it (only `@aws-sdk/*` is external), so no mirror is kept.

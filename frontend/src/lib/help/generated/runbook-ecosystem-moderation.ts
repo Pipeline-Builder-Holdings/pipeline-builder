@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/ecosystem-moderation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8662e25e92d3158f4091a988a083edd6a01334348618a8760bbae32ae21b1706
+// SOURCE-SHA256: 5ea5850ce8817daeaeb575392046df440620bae0e3bd0c31326de3eea6ce771e
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -223,6 +223,18 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
               "A request still publishing after an hour (the retries above have not succeeded), or a submission a pod died publishing."
             ],
             [
+              "EcosystemNotificationFailing",
+              "An ecosystem notice (other than N21 / N22) failed to even enter the retry queue, so EcosystemNotificationsDropped can't see it and the org is never told. Check the plugin service's logs for the event named in the alert, and platform's /internal/notify-email relay."
+            ],
+            [
+              "EcosystemMaintenanceStepFailing",
+              "One step of the 15-minute ecosystem maintenance pass keeps failing (the alert names it). For submitter_email_purge, submitter addresses are being kept past their 90-day retention. Check the plugin service's ecosystem-maintenance logs for the step's warning."
+            ],
+            [
+              "EcosystemStatsSweepStale",
+              "The ratings / installs / adoption sweep hasn't completed in 2 hours (it runs every 15 minutes, leader-locked), so the directory serves stale numbers. Check the plugin service's ecosystem-stats scheduler and its leader lock."
+            ],
+            [
               "OfficialAutoApprovalAnomaly",
               "The Official catalog rule is near its daily cap or far above its usual rate. Check recent plugin.request.auto-approve events; OFFICIAL_AUTO_APPROVAL_ENABLED=false stops the rule at once."
             ]
@@ -407,7 +419,7 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Two rules are seeded:"
+          "content": "Three rules are seeded:"
         },
         {
           "type": "list",
@@ -428,6 +440,16 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
         {
           "type": "text",
           "content": "updates of existing Official listings, only from the official-catalog-loader service account, at most 1 version per listing and 50 per day. OFFICIAL_AUTO_APPROVAL_ENABLED=false turns it off for the whole instance."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Remediation fixes: patch/minor new versions of Official listings that"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "carry a nightly remediation fix, only from the system org's plugin-remediation service account (see Automatic remediation)."
         },
         {
           "type": "text",

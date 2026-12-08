@@ -718,7 +718,11 @@ export async function submitAfterBuild(submitter: Caller, pluginId: string): Pro
           listingId: listing.id,
           metadata: Object.fromEntries(offer.map((o) => [o.field, o.value])),
           sources: Object.fromEntries(offer.map((o) => [o.field, o.source ?? 'spec'])),
-        }).catch((err: Error) => ({ request: null, error: err.message }));
+        }).catch((err: unknown) => {
+          // The version request above stands either way; a refused metadata
+          // update is logged rather than silently dropped.
+          logger.warn('Official listing_update after build was refused', { listing: listing.name, error: errorMessage(err) });
+        });
       }
     }
     return { ok: true, message: `Publish request ${request.status === 'approved' ? 'approved' : 'submitted'}`, requestId: request.id, status: request.status };

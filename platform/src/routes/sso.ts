@@ -13,9 +13,8 @@
  * the authorization code) and the SAML `/saml/*` routes (the IdP POSTs the
  * assertion to the ACS, and the landing page redeems the handoff).
  *
- * Route ORDER matters: the two-segment `/:orgId/saml/...` paths are declared
- * before nothing that could shadow them, and the literals (`/discover`,
- * `/start`) precede `/:orgId/...` so neither ever resolves as an org id.
+ * Route ORDER matters: the literals (`/discover`, `/start`, `/logout`) precede
+ * the `/:orgId/...` routes so none of them ever resolves as an org id.
  */
 
 import { audited } from '@pipeline-builder/api-core';
@@ -66,8 +65,11 @@ router.post('/:orgId/saml/complete', signInLimiter, audited('user.login'), compl
 
 /** GET|POST /auth/sso/:orgId/saml/slo - Single Logout endpoint (HTTP-Redirect and
  *  HTTP-POST bindings): the IdP's signed LogoutRequest (IdP-initiated — revokes
- *  that NameID's sessions in this org) or its LogoutResponse to ours. */
-router.get('/:orgId/saml/slo', audited('sso.saml.logout'), handleSamlSlo);
-router.post('/:orgId/saml/slo', audited('sso.saml.logout'), handleSamlSlo);
+ *  that NameID's sessions in this org) or its LogoutResponse to ours.
+ *  Unauthenticated by protocol and costly per call (XML parse, signature check,
+ *  session revocation), so it spends the per-IP `signInLimiter` like the ACS —
+ *  a refused message counts, a valid one does not. */
+router.get('/:orgId/saml/slo', signInLimiter, audited('sso.saml.logout'), handleSamlSlo);
+router.post('/:orgId/saml/slo', signInLimiter, audited('sso.saml.logout'), handleSamlSlo);
 
 export default router;

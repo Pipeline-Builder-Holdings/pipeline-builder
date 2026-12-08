@@ -163,14 +163,19 @@ export async function supportEntitlement(
     };
   }
 
-  const { countActiveSupportContacts } = await import('@pipeline-builder/pipeline-data');
+  const { countActiveSupportContacts, runWithTenantContext } = await import('@pipeline-builder/pipeline-data');
   const scope = (await expandOrgScope(rootOrgId)).map(String);
-  const [used, ownOrgContacts] = await Promise.all([
+  // Privileged tenant context, like `pooledSupportUsage`: `support_contacts` is
+  // RLS-scoped to the request's own org, so under the caller's context the
+  // SUBTREE count would see only that org's rows — a team would read its
+  // siblings' contacts as zero and designate past a cap they had already filled.
+  // The caller is already authorized for this account; the org ids are explicit.
+  const [used, ownOrgContacts] = await runWithTenantContext({ orgId: rootOrgId, isSuperAdmin: true }, () => Promise.all([
     // Subtree: what the pooled cap is measured against.
     countActiveSupportContacts(scope),
     // This org only: who may own a case raised here.
     countActiveSupportContacts([String(orgId)]),
-  ]);
+  ]));
   const within = limit === -1 || used < limit;
   return {
     level,

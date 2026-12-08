@@ -261,9 +261,9 @@ describe('bulkDeleteUsers', () => {
     expect(payload.results[1].error).toMatch(/owner/i);
   });
 
-  it('falls through to raw error text on unknown errors', async () => {
+  it('never echoes an unknown internal error (a cast/driver message names fields and values) — a generic line instead', async () => {
     mockLookupPrimaryOrgId.mockResolvedValue(undefined);
-    mockDeleteUserById.mockRejectedValue(new Error('mongo timeout'));
+    mockDeleteUserById.mockRejectedValue(new Error('Cast to ObjectId failed for value "x" (type string) at path "_id"'));
 
     const res = mockRes();
     await (bulkDeleteUsers as unknown as (req: any, res: any) => Promise<void>)(
@@ -272,7 +272,8 @@ describe('bulkDeleteUsers', () => {
     );
 
     const payload = (res.json as jest.Mock<AnyFn>).mock.calls[0][0].data;
-    expect(payload.results[0].error).toBe('mongo timeout');
+    expect(payload.results[0].error).toBe('Could not delete this user');
+    expect(JSON.stringify(payload)).not.toContain('ObjectId');
   });
 });
 

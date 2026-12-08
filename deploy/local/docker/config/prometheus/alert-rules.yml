@@ -251,19 +251,34 @@ groups:
       # v1.69.0 actually emit when their target is unreachable. The exporters are
       # standalone containers here (the k8s targets run them as sidecars) — see
       # docker-compose.yml and the scrape jobs in prometheus.yml.
-      # SCOPED TO THE PRIMARY. This target runs ONE exporter, pointed at the
-      # primary, so the scoping is defensive rather than load-bearing here — but
-      # it keeps the expression identical to the Kubernetes targets, where the
-      # read replica runs the same exporter image and an unscoped `pg_up == 0`
-      # pages at CRITICAL for a standby, with text about losing writes.
+      # KEYED ON THE ROLE THE SERVER REPORTED — the same expressions as the
+      # Kubernetes targets. This target runs one exporter per server
+      # (postgres-exporter -> postgres, postgres-replica-exporter ->
+      # postgres-replica), and the failover runbook promotes postgres-replica in
+      # place, so "the primary" is whichever one last reported
+      # pb_server_is_primary == 1 (pg_is_in_recovery() in the custom queries).
+      # `on(instance)` pairs each pg_up with its own exporter's role;
+      # `last_over_time` because once Postgres stops answering the custom
+      # queries return nothing, and the last role reported is the one that is
+      # down.
       #
-      # `service != "postgres-replica"` rather than `service == "postgres"`
-      # because this target's pg_up has NO service label at all: it is scraped
-      # through a static config with no relabelling. An absent label satisfies
-      # `!=`, so this matches; `==` would match nothing and silently disable the
-      # alert. (Proven with promtool against both label shapes.)
+      # The second half is the fallback for an exporter that has reported no
+      # role in the last hour: the `service` label decides. The standby's scrape
+      # job sets service="postgres-replica" on its static target; the primary's
+      # has NO service label, and an absent label satisfies `!=` — which is why
+      # it is `service != "postgres-replica"`, never `service == "postgres"`.
+      # (Proven with promtool against every label shape.)
       - alert: PostgresUnreachable
-        expr: pg_up{service!="postgres-replica"} == 0
+        expr: |
+          (
+            pg_up == 0
+              and on(instance) (last_over_time(pb_server_is_primary[1h]) == 1)
+          )
+          or
+          (
+            pg_up{service!="postgres-replica"} == 0
+              unless on(instance) last_over_time(pb_server_is_primary[1h])
+          )
         for: 3m
         labels:
           severity: critical
@@ -271,7 +286,32 @@ groups:
           tenancy: platform
         annotations:
           summary: "Postgres is not answering its exporter"
-          description: "postgres-exporter has been unable to query Postgres for 3m while its own container is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: docker compose logs postgres"
+          description: "postgres-exporter has been unable to query Postgres for 3m while its own container is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: docker compose logs postgres — or, after a failover, docker compose logs postgres-replica."
+
+      # The standby's counterpart, deliberately NOT critical: reads fall back to
+      # the primary, so losing the standby costs throughput and a promotion
+      # candidate, not writes. It also holds a replication SLOT that keeps
+      # retaining WAL on the primary while it is down. Role-keyed like the rule
+      # above, mirrored — the old primary re-seeded as a standby is this warning.
+      - alert: PostgresReplicaUnreachable
+        expr: |
+          (
+            pg_up == 0
+              and on(instance) (last_over_time(pb_server_is_primary[1h]) == 0)
+          )
+          or
+          (
+            pg_up{service="postgres-replica"} == 0
+              unless on(instance) last_over_time(pb_server_is_primary[1h])
+          )
+        for: 5m
+        labels:
+          severity: warning
+          component: postgres
+          tenancy: platform
+        annotations:
+          summary: "A Postgres read replica is not answering its exporter"
+          description: "postgres-exporter has been unable to query a standby for 5m while its own container is healthy. Reads shed back to the primary on their own, so this is throughput, not correctness. The urgent part is the replication SLOT it still holds: that retains WAL on the PRIMARY until consumed, so check PostgresReplicationSlotRetainedBytes and drop the slot if the standby is not coming back. Check: docker compose logs postgres-replica"
 
       # ---- Replication health ----
       # Series come from the postgres-exporter custom query file
@@ -1491,23 +1531,39 @@ groups:
           summary: "Alertmanager cannot deliver to {{ $labels.integration }}"
           description: "Alertmanager failed to deliver notifications through {{ $labels.integration }} in the last 15 minutes, so alerts are being raised and lost. You are reading THIS one only because some other receiver still works - if the failing integration is the only one that pages you, the next outage is silent. Check the webhook URL and the egress policy for alertmanager."
 
-      # The state where nobody is told anything. `alert_delivery_enabled` is
-      # published at ops-center boot from SLACK_ALERTS_ENABLED and ONCALL_ENABLED,
-      # so this fires when BOTH destinations are declared off — reachable today
-      # by setting two booleans, with nothing objecting.
+      # The state where nobody is told anything: no destination CAN deliver.
+      # The same predicate as api-core's `canDeliverAnywhere`, which ops-center
+      # logs at boot from the gauges it publishes here:
       #
+      #   slack.configured  OR  (pager.enabled AND pager.configured)
+      #
+      # Slack counts on `configured` alone. SLACK_ALERTS_ENABLED is only a
+      # declaration — Alertmanager's Slack receivers deliver whenever their
+      # Secret holds real URLs, whatever the flag says — so keying Slack on the
+      # flag would page a healthy deployment that left it at its default. The
+      # PAGER is the opposite: ops-center's webhook skips every page while
+      # ONCALL_ENABLED=false, before it reads the key (sendPagerDutyEvent), so a
+      # routing key alone delivers nothing. The first version summed
+      # `alert_delivery_configured` across both channels and so stayed silent
+      # with a key set, paging off and no Slack — exactly the void this exists
+      # to report.
+      #
+      # `max(...)` on every operand drops the series labels, so the arithmetic
+      # matches label-free scalars-in-vectors; an `and` between the raw
+      # selectors would need identical label sets and they differ by `channel`.
       # `max_over_time` over a long window rather than the instantaneous value:
-      # the gauge is set once per process at boot, so a rolling restart would
-      # blink it absent and resolve the alert while nothing had changed.
+      # the gauges are set once per process at boot, so a rolling restart would
+      # blink them absent and resolve the alert while nothing had changed.
+      # Absent series deliberately do NOT fire — if ops-center has not reported,
+      # we do not know the posture and must not claim delivery is off.
       - alert: AlertDeliveryDisabled
-        # SUM across channels, not `and` between two selectors. `and` is a set
-        # intersection requiring IDENTICAL label sets, and the two sides differ
-        # by `channel` — so the first draft of this rule could never fire at all,
-        # which the promtool negative controls caught. Summing is also what the
-        # condition actually means: no channel is enabled iff the total is zero.
-        # Absent series deliberately do NOT fire — if ops-center has not reported,
-        # we do not know the posture and must not claim delivery is off.
-        expr: sum(max_over_time(alert_delivery_configured[1h])) == 0
+        expr: |
+          (
+            max(max_over_time(alert_delivery_configured{channel="slack"}[1h]))
+            +
+            max(max_over_time(alert_delivery_enabled{channel="pager"}[1h]))
+              * max(max_over_time(alert_delivery_configured{channel="pager"}[1h]))
+          ) == 0
         for: 15m
         labels:
           severity: critical
@@ -1516,7 +1572,7 @@ groups:
           delivery_meta: "true"
         annotations:
           summary: "No platform alert destination is enabled — alerts are firing into a void"
-          description: "Both SLACK_ALERTS_ENABLED and ONCALL_ENABLED are false, so every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all."
+          description: "No destination can deliver: Slack has no webhook URLs (SLACK_ALERTS_CONFIGURED=false, derived at deploy time from Alertmanager's Secret whatever SLACK_ALERTS_ENABLED says), and the pager is not BOTH enabled and keyed — it needs ONCALL_ENABLED=true AND a PAGERDUTY_ROUTING_KEY, and a key with ONCALL_ENABLED=false is skipped, not paged. So every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all. See docs/oncall-paging.md."
 
       # A pager that is configured and REJECTING. The webhook deliberately answers
       # 200 even when dispatch fails — Alertmanager retries a non-2xx, and

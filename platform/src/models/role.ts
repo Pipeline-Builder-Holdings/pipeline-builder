@@ -73,7 +73,7 @@ export type RoleDocument = HydratedDocument<RoleData>;
 
 const roleSchema = new Schema<RoleData>(
   {
-    organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, required: true },
     name: { type: String, required: true },
     description: { type: String },
     grantsRole: { type: String, enum: [...ROLE_GRANTS], default: 'member' },

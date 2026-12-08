@@ -177,6 +177,11 @@ impersonationRequestSchema.index({ jti: 1 }, { sparse: true });
 // publisher finds every LIVE session they opened to end it everywhere.
 impersonationRequestSchema.index({ requesterId: 1, status: 1, expiresAt: 1 });
 
+// The reaper's scan: open (`pending` / `approved`) requests whose window has
+// passed. Rows are never deleted (see below), so without this every pass walks
+// the whole history.
+impersonationRequestSchema.index({ status: 1, expiresAt: 1 });
+
 // NOT a Mongo TTL index: expiry must flip `status` and leave the row in place,
 // because these records are audit evidence. Deleting them would erase the
 // history of who asked for access and what came of it.

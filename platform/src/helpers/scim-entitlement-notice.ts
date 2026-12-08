@@ -22,9 +22,7 @@
  */
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
-import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
-import { toOrgId } from './org-id.js';
-import { Organization, User, UserOrganization } from '../models/index.js';
+import { notifyOrgAdmins } from './org-admin-notice.js';
 
 const logger = createLogger('scim-entitlement-notice');
 
@@ -61,38 +59,21 @@ export async function notifyScimEntitlementLapsed(orgId: string): Promise<boolea
   try {
     if (!(await claimNoticeSlot(orgId))) return false;
 
-    const [org, admins] = await Promise.all([
-      Organization.findById(toOrgId(orgId)).select('name').lean(),
-      UserOrganization.find({ organizationId: toOrgId(orgId), isActive: true, role: { $in: [...ADMIN_ORG_ROLES] } })
-        .select('userId').lean(),
-    ]);
-    if (!org || admins.length === 0) return false;
-    const orgName = (org as { name: string }).name;
-
-    const subject = `SCIM provisioning is limited for ${orgName}`;
-    const body = `Your identity provider called the SCIM API for ${orgName}, but ${orgName} no longer holds the `
-      + 'SSO entitlement that SCIM is part of.\n\n'
-      + 'Deactivating and deleting users still works, so anyone you remove in your directory still loses access here. '
-      + 'Creating users, updating them and changing group membership are being refused.\n\n'
-      + 'Restore the SSO entitlement (Team or Enterprise plan, or the SSO add-on) to resume full provisioning.';
-
-    const users = await User.find({ _id: { $in: admins.map((a) => a.userId) } }).select('email').lean();
-    const emails = users.map((u) => (u as { email: string }).email).filter(Boolean);
-
-    const { emailService } = await import('../utils/email.js');
-    const { sendInAppNotification } = await import('./in-app-notify.js');
-    await Promise.all([
-      emails.length > 0 ? emailService.send({ to: emails, subject, text: body }) : Promise.resolve(true),
-      // Targeted per admin, not org-wide: this is an administrative warning, not
-      // something every member needs in their inbox.
-      ...admins.map((a) => sendInAppNotification({
-        recipientOrgId: orgId,
-        recipientUserId: String((a as { userId: unknown }).userId),
-        subject,
-        content: body,
-      })),
-    ]);
-    logger.info('[SCIM] notified admins that the SSO entitlement lapsed', { orgId, admins: admins.length });
+    const outcome = await notifyOrgAdmins(
+      orgId,
+      (orgName) => `SCIM provisioning is limited for ${orgName}`,
+      (orgName) => `Your identity provider called the SCIM API for ${orgName}, but ${orgName} no longer holds the `
+        + 'SSO entitlement that SCIM is part of.\n\n'
+        + 'Deactivating and deleting users still works, so anyone you remove in your directory still loses access here. '
+        + 'Creating users, updating them and changing group membership are being refused.\n\n'
+        + 'Restore the SSO entitlement (Team or Enterprise plan, or the SSO add-on) to resume full provisioning.',
+    );
+    if (!outcome.addressed) return false;
+    if (!outcome.sent) {
+      logger.warn('[SCIM] entitlement-lapsed notice reached nobody (email and in-app both failed)', { orgId, admins: outcome.admins });
+      return false;
+    }
+    logger.info('[SCIM] notified admins that the SSO entitlement lapsed', { orgId, admins: outcome.admins });
     return true;
   } catch (err) {
     logger.warn('[SCIM] entitlement-lapsed notification failed (best-effort)', { orgId, error: errorMessage(err) });

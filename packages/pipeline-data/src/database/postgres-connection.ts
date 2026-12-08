@@ -23,21 +23,31 @@ export function getSslConfig(explicit?: ConnectionOptions['ssl']): boolean | { r
 }
 
 function getDatabaseConfig() {
-  // Lambda: small pool (each invocation is short-lived, many concurrent instances)
-  // ECS/long-running: larger pool for sustained concurrency
-  const isLambda = pipelineDataConfig.database.isLambda;
-  const defaultPoolSize = isLambda ? 2 : 20;
-  const defaultIdleTimeout = isLambda ? 10000 : 30000;
-
   return {
     host: pipelineDataConfig.database.host,
     port: pipelineDataConfig.database.port,
     database: envStr('DATABASE', 'pipeline_builder'),
     user: envStr('DB_USER', 'postgres'),
     password: pipelineDataConfig.database.password,
-    maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', defaultPoolSize),
-    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', defaultIdleTimeout),
-    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000),
+    ...poolSettings(),
+  };
+}
+
+/**
+ * The primary pool's sizing (`DRIZZLE_*`). Its own function so the boot can read
+ * it (`readEveryPipelineDataSetting`) before the pool exists: the pool is built
+ * after the port opens, past the start-up env check.
+ */
+export function poolSettings(): { maxPoolSize: number; idleTimeoutMillis: number; connectionTimeoutMillis: number } {
+  // Lambda: small pool (each invocation is short-lived, many concurrent instances)
+  // ECS/long-running: larger pool for sustained concurrency
+  const isLambda = pipelineDataConfig.database.isLambda;
+  const defaultPoolSize = isLambda ? 2 : 20;
+  const defaultIdleTimeout = isLambda ? 10000 : 30000;
+  return {
+    maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', defaultPoolSize, { min: 1 }),
+    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', defaultIdleTimeout, { min: 1 }),
+    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
   };
 }
 
@@ -235,7 +245,7 @@ export class Connection {
    * @param timeout - Maximum time to wait for connections to close (ms)
    * @returns Promise that resolves when pool is closed
    */
-  public async close(timeout: number = envInt('DB_CLOSE_TIMEOUT_MS', 5000)): Promise<void> {
+  public async close(timeout: number = envInt('DB_CLOSE_TIMEOUT_MS', 5000, { min: 1 })): Promise<void> {
     if (this.isShuttingDown) {
       logger.warn('Connection is already shutting down');
       return;

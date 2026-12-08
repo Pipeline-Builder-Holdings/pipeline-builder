@@ -23,9 +23,9 @@ For CDK deployment plugins (`cdk-deploy`, `cdk-deploy-multi-region`), see [Deplo
 | Plugin | Purpose | Compute | Secrets | Key Env Vars |
 |--------|---------|---------|---------|--------------|
 | manual-approval | Native CDK approval gate that pauses the pipeline and waits for confirmation in the AWS CodePipeline console | SMALL | None | `APPROVAL_COMMENT` |
-| manual-approval-custom | Approval gate that publishes an SNS notification, then polls for approval with a configurable timeout | SMALL | None (AWS IAM) | `APPROVAL_TOPIC_ARN`, `APPROVAL_MESSAGE`, `APPROVAL_TIMEOUT`, `APPROVAL_URL` |
-| s3-cache | S3 build cache with zstd compression | SMALL | None (AWS IAM) | `CACHE_BUCKET`, `CACHE_KEY`, `CACHE_PATHS`, `CACHE_ACTION` |
-| shell | Run arbitrary OS install/build commands on a clean Ubuntu 24.04 step (git/curl/jq/wget/apt) — the escape hatch when no language/tool plugin fits | SMALL | None | `shellInstall`, `shellCommand`, `shellOutputDir` |
+| manual-approval-custom | Approval gate that publishes an SNS notification, then polls SSM Parameter Store for the approval response with a configurable timeout (`APPROVAL_TIMEOUT`, seconds, default `3600`) | SMALL | None (AWS IAM) | `APPROVAL_TOPIC_ARN`, `APPROVAL_MESSAGE`, `APPROVAL_TIMEOUT`, `APPROVAL_URL` |
+| s3-cache | S3 build cache restore/save with zstd compression; a cache failure warns rather than failing the pipeline | SMALL | None (AWS IAM) | `CACHE_BUCKET`, `CACHE_KEY`, `CACHE_PATHS`, `CACHE_ACTION`, `CACHE_COMPRESSION` |
+| shell | Run arbitrary OS install/build commands on a clean Ubuntu 26.10 step (git/curl/jq/wget/tar/zip/apt) — the escape hatch when no language/tool plugin fits. Takes no metadata or env vars: the pipeline step supplies its own `commands`, and anything written to `shell-output/` is the step's output | SMALL | None | None |
 
 ## CDK Workflow
 
@@ -48,15 +48,13 @@ flowchart LR
     Primary -->|Success| R2[Deploy Region 2]
     R2 -->|Success| R3[Deploy Region 3]
     R3 -->|Success| Done([Complete])
-    Primary -->|Failure| Rollback1[Rollback Primary]
-    R2 -->|Failure| Rollback2[Rollback Region 2]
-    R3 -->|Failure| Rollback3[Rollback Region 3]
-    Rollback1 --> Failed([Failed])
-    Rollback2 --> Failed
-    Rollback3 --> Failed
+    Primary -->|Failure| Failed([Failed])
+    R2 -->|Failure| Rollback[Destroy stacks in regions already deployed]
+    R3 -->|Failure| Rollback
+    Rollback --> Failed
 ```
 
-Deploys to each region one at a time in the order specified by `CDK_REGIONS`. If a deployment fails in any region, subsequent regions are skipped. This is the safest strategy and is recommended for production workloads.
+Deploys to each region one at a time in the order specified by `CDK_REGIONS` (comma-separated). If a deployment fails in any region, subsequent regions are skipped. This is the safest strategy and is recommended for production workloads.
 
 ### Parallel
 
@@ -71,8 +69,8 @@ flowchart LR
     R3 --> Join
     R4 --> Join
     Join -->|All Succeed| Done([Complete])
-    Join -->|Any Failure| RollbackFailed[Rollback Failed Regions]
-    RollbackFailed --> Partial([Partial - Successful Regions Kept])
+    Join -->|Any Failure| Rollback[Destroy stacks in every region that deployed]
+    Rollback --> Failed
     Primary -->|Failure| Failed([Failed])
 ```
 
@@ -84,4 +82,4 @@ When `CDK_PRIMARY_REGION` is set, the deployment always starts with the primary 
 
 ### Rollback on Failure
 
-When `CDK_ROLLBACK_ON_FAILURE=true`, a failed deployment in any region triggers an automatic rollback of that region to the previous known-good state. In sequential mode, this also prevents deployment to subsequent regions. In parallel mode, regions that have already completed successfully are not rolled back -- only the failed region is reverted.
+When `CDK_ROLLBACK_ON_FAILURE=true` (the default), a failed region deployment triggers a rollback that runs `cdk destroy --force` on the stacks in every region that had already deployed successfully in this run (the primary region included). In sequential mode the failure also stops deployment to subsequent regions; in parallel mode the rollback runs after all in-flight regions finish, and destroys every region that succeeded. A failure in the primary region itself aborts the run before any other region deploys, so there is nothing to roll back. With `CDK_ROLLBACK_ON_FAILURE=false`, successfully deployed regions are left in place. Either way the step fails, and a summary is written to `cdk-output/deployment-summary.json`.

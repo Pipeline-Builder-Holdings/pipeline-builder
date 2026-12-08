@@ -314,6 +314,32 @@ describe('executing the other request kinds', () => {
     expect(version.pausedAt).toBeNull();
   });
 
+  it('unpausing a version re-points latest and carries it to the pipelines declaring the listing', async () => {
+    const { acme } = seedPublishers(db);
+    const { listing } = listed(acme, 'lint', '1.0.0');
+    db.seed('plugin_listing_versions', { listingId: listing.id, version: '1.1.0', imageDigest: DIGEST_A, imageRepository: 'public/acme/lint', publishedBy: 'x', pausedAt: new Date() });
+    const u = await requestsSvc.submit(tenant() as any, { kind: 'unpause', listingId: listing.id, version: '1.1.0' });
+    await decisions.approve(MOD_A, u.request.id, null);
+    expect(listing.latestVersion).toBe('1.1.0');
+    expect(h.refreshLatest).toHaveBeenCalledWith('lint', { publisher: 'acme' }, '1.1.0');
+  });
+
+  it('refuses a listing-scoped request once the listing moved to another publisher', async () => {
+    const { acme } = seedPublishers(db);
+    const beta = db.seed('publishers', { handle: 'beta', ownerOrgId: 'org-beta', displayName: 'Beta' });
+    const { listing } = listed(acme, 'lint', '1.0.0');
+    const up = await requestsSvc.submit(tenant() as any, { kind: 'listing_update', listingId: listing.id, metadata: { summary: 'Hijacked' } });
+    const plugin = db.seed('plugins', pluginRow({ version: '1.1.0' }));
+    const nv = await requestsSvc.submit(tenant() as any, { kind: 'new_version', pluginId: plugin.id });
+    // A transfer (or a claim) completed while these waited.
+    listing.publisherId = beta.id;
+    await rejects(decisions.approve(MOD_A, up.request.id, null), 'CONFLICT');
+    await rejects(decisions.approve(MOD_A, nv.request.id, null), 'CONFLICT');
+    expect(listing.summary).toBe('S');
+    expect((db.tables.plugin_listing_versions ?? []).map((v) => v.version)).toEqual(['1.0.0']);
+    expect(db.tables.plugin_publish_requests!.map((r) => r.status)).toEqual(['pending', 'pending']);
+  });
+
   it('transfer waits for the receiving org, then moves the listing and re-signs it', async () => {
     const { acme } = seedPublishers(db);
     const beta = db.seed('publishers', { handle: 'beta', ownerOrgId: 'org-beta', displayName: 'Beta', termsVersion: '2026-09-21' });
@@ -444,6 +470,21 @@ describe('console publisher actions', () => {
     await decisions.secondApprove(MOD_B, item.id, null);
     expect(acme.suspendedAt).toBeNull();
     await rejects(consoleSvc.unsuspendPublisher(MOD_A, acme.id, {}), 'CONFLICT');
+  });
+
+  it('refuses the FIRST approval of a two-person action from a member of the publisher\'s org', async () => {
+    const { acme } = seedPublishers(db);
+    const { listing } = listed(acme, 'lint', '1.0.0', { state: 'suspended' });
+    db.seed('plugin_listing_versions', { listingId: listing.id, version: '0.9.0', imageDigest: DIGEST_A, imageRepository: 'public/acme/lint', publishedBy: 'x', yankedAt: new Date() });
+    await consoleSvc.suspendPublisher(MOD_A, acme.id, { reason: 'malware' });
+    h.membership.mockImplementation(async (orgId: unknown, userId: unknown) => orgId === 'org-acme' && userId === 'mod-a');
+    await rejects(consoleSvc.unsuspendPublisher(MOD_A, acme.id, { reason: 'mine' }), 'SEPARATION_OF_DUTIES');
+    await rejects(consoleSvc.setPublisherTier(MOD_A, acme.id, { tier: 'verified', reason: 'mine' }), 'SEPARATION_OF_DUTIES');
+    await rejects(consoleSvc.setListingState(MOD_A, listing.id, { state: 'listed', reason: 'mine' }), 'SEPARATION_OF_DUTIES');
+    await rejects(consoleSvc.unyankVersion(MOD_A, listing.id, '0.9.0', { reason: 'mine' }), 'SEPARATION_OF_DUTIES');
+    expect(db.tables.plugin_publish_requests ?? []).toHaveLength(0);
+    // An unaffiliated manager opens it.
+    expect(await consoleSvc.unsuspendPublisher(MOD_B, acme.id, { reason: 'cleaned' })).toMatchObject({ status: 'pending_second_approval' });
   });
 
   it('decides lifting a suspension and granting Verified under publishers:verify — a moderate-only manager cannot give the second approval', async () => {
@@ -742,6 +783,29 @@ describe('re-sign job', () => {
     expect(h.registryPost).toHaveBeenCalledWith('/internal/plugin-publications/verify-cache/invalidate', { imageRepository: 'public/acme/lint' }, expect.anything());
   });
 
+  it('skips a version whose image was garbage-collected, so one deleted manifest cannot wedge the job (and its grace) forever', async () => {
+    const { acme } = seedPublishers(db, { tenantTier: 'verified' });
+    const { listing } = listed(acme, 'lint', '1.0.0');
+    db.seed('plugin_listing_versions', {
+      listingId: listing.id,
+      version: '0.9.0',
+      imageDigest: DIGEST_A,
+      imageRepository: 'public/acme/lint',
+      publishedBy: 'x',
+      yankedAt: new Date('2026-01-01'),
+      imageCollectedAt: new Date('2026-03-01'),
+    });
+    await resign.enqueueResign('publisher', acme.id, 'tier_change', 'mod-a', { tier: 'verified', handle: 'acme' });
+    // The registry no longer has the collected digest: re-signing it would 404 on every pass.
+    h.registryPost.mockImplementation(async (path: string, body: any) => (
+      path.endsWith('/resign') && body.digest === DIGEST_A ? { statusCode: 404, body: { message: 'manifest unknown' } } : { statusCode: 200, body: { data: {} } }
+    ));
+    expect(await resign.runResignJobs()).toEqual({ resigned: 1, failed: 0, completed: 1 });
+    expect(await resign.pendingResignJobs()).toEqual([]);
+    const resigned = h.registryPost.mock.calls.filter((c) => c[0] === '/internal/plugin-publications/resign').map((c) => (c[1] as any).digest);
+    expect(resigned).toEqual([DIGEST_B]);
+  });
+
   it('honours the per-pass budget and completes a job whose listing is gone', async () => {
     const { acme } = seedPublishers(db);
     const { listing } = listed(acme, 'lint', '1.0.0');
@@ -860,5 +924,17 @@ describe('Official requests from the loader', () => {
     expect((await requestsSvc.submitAfterBuild(loader() as any, up.id)).status).toBe('pending');
     expect((await bootstrap.bootstrapState()).reason).toBe('first_reviewed_decision');
     expect(DIGEST_A).toBeDefined();
+  });
+
+  it.each([
+    ['rejects a request', 'community', (id: string) => decisions.reject(MOD_A, id, 'no')],
+    ['gives the first of two approvals', 'official', (id: string) => decisions.approve(MOD_A, id, null)],
+  ])('a manager who %s closes the bootstrap exception', async (_why, tier, decide) => {
+    seedPublishers(db, { tenantTier: tier });
+    db.seed('ecosystem_settings', { key: 'bootstrap', value: { openedAt: new Date().toISOString(), closedAt: null, reason: null, approved: 3 } });
+    const { request } = await submitNewListing();
+    await decide(request.id);
+    expect(await bootstrap.bootstrapState()).toMatchObject({ reason: 'first_reviewed_decision', approved: 3 });
+    expect((await bootstrap.bootstrapState()).closedAt).not.toBeNull();
   });
 });

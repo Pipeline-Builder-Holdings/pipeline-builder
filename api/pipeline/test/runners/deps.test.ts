@@ -12,7 +12,7 @@ const mockNames = jest.fn<AnyFn>();
 const mockDescendants = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ fetchParentOrgId: mockParent, fetchOrgNames: mockNames, fetchOrgDescendants: mockDescendants }));
 
-const { createHierarchyClient, createKeyDeps, createPipelineLock, createRateLimiter, resyncKeyCaches, runnerDeps, runnersReady, setDispatchQueue, setRunnerDepsForTesting } = await import('../../src/runners/deps.js');
+const { createHierarchyClient, createKeyDeps, createPipelineLock, createRateLimiter, resyncKeyCaches, runnerDeps, setDispatchQueue, setRunnerDepsForTesting } = await import('../../src/runners/deps.js');
 const { keyedDeps } = await import('../helpers/key-fakes.js');
 const { setKeyInvalidationBusForTesting } = await import('../../src/runners/key-invalidation.js');
 
@@ -180,13 +180,10 @@ describe('runnersAvailable: encryption, tables, pause', () => {
     expect(await bundle(false).runnersAvailable()).toEqual({ available: false, reason: 'encryption_not_configured' });
     const d = bundle(true);
     expect(await d.runnersAvailable()).toEqual({ available: true });
-    setRunnerDepsForTesting(d);
-    expect(await runnersReady()).toBe(true);
     await d.keyStore.setPause({ paused: true, by: 'op', reason: null, at: new Date() });
     expect(await d.runnersAvailable()).toEqual({ available: true }); // cached for 60 s
     resyncKeyCaches(d);
     expect(await d.runnersAvailable()).toEqual({ available: false, reason: 'paused' });
-    expect(await runnersReady()).toBe(false);
   });
 
   it('an unreadable pause row keeps the last answer, or fails closed (paused) with none', async () => {

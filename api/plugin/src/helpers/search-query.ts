@@ -3,5 +3,5 @@
 
 /** The stored form of a directory search query: trimmed, lowercase, inner whitespace collapsed, ≤ 200 chars. */
 export function normalizeSearchQuery(q: string): string {
-  return q.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 200);
+  return q.trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 200).trimEnd();
 }

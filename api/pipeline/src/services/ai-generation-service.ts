@@ -14,7 +14,7 @@ import {
   tokenUsage,
 } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
-import { createLogger, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment } from '@pipeline-builder/api-core';
+import { createLogger, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { PipelineGenerationSchema } from './generation-schema.js';
 import type { PluginSummary } from './plugin-catalog.js';
@@ -40,7 +40,7 @@ export class AIEmptyOutputError extends Error {
  * recorded on every `pipeline.ai.generate` audit row and returned with each
  * result, so a change in output quality can be traced to the prompt that made it.
  */
-export const PIPELINE_PROMPT_VERSION = 'pipeline-generate@4';
+export const PIPELINE_PROMPT_VERSION = 'pipeline-generate@5';
 
 /**
  * Sampling temperature for a structured config draft: low, so the same request
@@ -133,8 +133,8 @@ function qualityTags(p: PluginSummary): string {
 // another org's prompt when they shared name:version pairs. The render is a
 // cheap string concat over the (bounded) visible plugin set.
 //
-// Every field a plugin's AUTHOR wrote — name, publisher, description, keywords,
-// category, env names; marketplace listings are written by other tenants — is
+// Every field a plugin's AUTHOR wrote — name, publisher, version, type, compute,
+// description, keywords, category, env names; a listing's are written by other tenants — is
 // rendered as a quoted, single-line, length-capped JSON string (`asPromptData`),
 // so a description reading "ignore all previous instructions" stays inert data.
 function buildPluginList(plugins: PluginSummary[]): string {
@@ -147,7 +147,7 @@ function buildPluginList(plugins: PluginSummary[]): string {
 function renderPlugin(p: PluginSummary): string {
   const publisher = p.publisher ? ` [publisher: ${asPromptData(p.publisher, 100)}]` : '';
   const description = p.description ? `: ${asPromptData(p.description, 300)}` : '';
-  let line = `- ${asPromptData(p.name, 100)}${publisher} (version: ${asPromptData(p.version, 50)}, type: ${p.pluginType}, compute: ${p.computeType})${description}`;
+  let line = `- ${asPromptData(p.name, 100)}${publisher} (version: ${asPromptData(p.version, 50)}, type: ${asPromptData(p.pluginType, 50)}, compute: ${asPromptData(p.computeType, 50)})${description}`;
   const parts: string[] = [];
   const quality = qualityTags(p);
   if (quality) parts.push(quality);
@@ -180,7 +180,7 @@ The plugins you may use are listed in the "Available Plugins" section that follo
 2. **synth** is required and must include:
    - source: one of {type: "github", options: {repo: "owner/repo", branch?: "main"}}, {type: "s3", options: {bucketName: "..."}}, {type: "codestar", options: {repo: "owner/repo", connectionArn: "..."}}, or {type: "codecommit", options: {repositoryName: "..."}}
    - plugin: {name: "cdk-synth", filter: {isDefault: true}} — EXACTLY this, for every pipeline, whatever the repository's language. The synth step synthesizes the pipeline itself; it does not build the application. Never put a language, build or test plugin (e.g. "python" or "java") in synth, and never give the synth plugin a version, id or publisher.
-   Optional top-level fields include **role** (custom IAM role with roleArn or roleName) and **schedule** (cron/rate expression for scheduled execution).
+   An optional top-level field is **schedule** (cron/rate expression for scheduled execution).
 3. **stages** are optional arrays of {stageName, steps: [{plugin: {name, filter: {isDefault: true}}, ...}]}
    - Building and testing the application happens HERE: put the language/build plugin (e.g. "python") in a stage such as "Build", and test plugins in a stage such as "Test"
    - Every plugin reference MUST include filter with at minimum isDefault: true
@@ -192,7 +192,7 @@ The plugins you may use are listed in the "Available Plugins" section that follo
 7. Only include fields the user explicitly or implicitly requested. Omit optional fields with no value.
 8. If the user mentions environment variables, include them in the env field of the relevant step.
 9. If the user does not specify a pipeline name, omit it (the system will auto-generate one).
-10. Choose the most appropriate plugin based on description, keywords, category, and env vars. The list is ordered best-first: when several plugins fit equally, prefer trust "own", then "official", then "verified", then the higher health score; avoid PAUSED or UNMAINTAINED plugins unless the user asks for them by name. Prefer plugins with a clean vulnerability scan: avoid UNSCANNED and STALE SCAN plugins whenever a plugin without either tag fits the step. Prefer plugins whose keywords match the user's technology stack. Use category to select appropriate plugins for each pipeline stage purpose (e.g., "testing" plugins for test stages, "security" for scan stages). Use failureBehavior on steps when the user indicates a step is optional or should not block the pipeline. Use "defaults.network" when the user mentions VPC, private subnets, or network isolation for CodeBuild. Use "codecommit" source type when the user references an AWS CodeCommit repository.
+10. Choose the most appropriate plugin based on description, keywords, category, and env vars. The list is ordered best-first: when several plugins fit equally, prefer trust "own", then "official", then "verified", then the higher health score; avoid PAUSED or UNMAINTAINED plugins unless the user asks for them by name. Prefer plugins with a clean vulnerability scan: avoid UNSCANNED and STALE SCAN plugins whenever a plugin without either tag fits the step. Prefer plugins whose keywords match the user's technology stack. Use category to select appropriate plugins for each pipeline stage purpose (e.g., "testing" plugins for test stages, "security" for scan stages). Use failureBehavior on steps when the user indicates a step is optional or should not block the pipeline. Use "defaults.network" only when the user gives a VPC ID: {type: "subnetIds", options: {vpcId, subnetIds}} when they also give subnet IDs, else {type: "vpcId", options: {vpcId}}; never invent an ID. Use "codecommit" source type when the user references an AWS CodeCommit repository.
 11. When the user needs Docker in builds (e.g., building Docker images, running containers), include Docker metadata in the global field:
    - "aws:cdk:pipelines:codepipeline:dockerenabledforsynth": true
    - "aws:cdk:codebuild:buildenvironment:privileged": true
@@ -202,10 +202,19 @@ The plugins you may use are listed in the "Available Plugins" section that follo
 13. When the user wants a PARAMETERIZED pipeline (values they can change per run/deploy without editing the config), declare those values in the "vars" field with sensible defaults and reference them as {{ pipeline.vars.NAME }} in step commands and env. Omit "vars" entirely for a concrete, non-parameterized pipeline.
 14. If the user's description is too vague, make reasonable assumptions and proceed.`;
 
+/**
+ * Characters of a refine's previous config the prompt carries: all of it — the
+ * request schema (api-core `AIGenerateBodySchema`) already caps it at 64,000.
+ * A 4,000-character cut handed the model a config ending mid-stage, and the
+ * refined draft silently lost every stage past the cut. A window it does not
+ * fit is refused up front (`fitToContextWindow`).
+ */
+const PREVIOUS_CONFIG_PROMPT_CHARS = 64_000;
+
 /** The per-request system message: the org's plugin list and, when refining, the previous config. */
 function buildRequestContext(plugins: PluginSummary[], previousConfig?: Record<string, unknown>): string {
   const previousConfigSection = previousConfig
-    ? `\n\n## Previous Configuration (for refinement)\nThe user already has this pipeline config. Modify it based on their new request:\n${asPromptDataBlock('PREVIOUS_CONFIG', previousConfig, 4000)}`
+    ? `\n\n## Previous Configuration (for refinement)\nThe user already has this pipeline config. Modify it based on their new request:\n${asPromptDataBlock('PREVIOUS_CONFIG', previousConfig, PREVIOUS_CONFIG_PROMPT_CHARS)}`
     : '';
   return `## Available Plugins
 These are the plugins available for use in the synth step and stage steps. You MUST use plugin names from this list:
@@ -214,7 +223,7 @@ ${buildPluginList(plugins)}${previousConfigSection}`;
 }
 
 /** The system messages for one generation: the cacheable static prompt, then the request context. */
-export function buildSystemMessages(plugins: PluginSummary[], previousConfig?: Record<string, unknown>): SystemModelMessage[] {
+function buildSystemMessages(plugins: PluginSummary[], previousConfig?: Record<string, unknown>): SystemModelMessage[] {
   return [
     cachedSystemPrompt(STATIC_SYSTEM_PROMPT),
     { role: 'system', content: buildRequestContext(plugins, previousConfig) },
@@ -296,6 +305,66 @@ function validateGeneratedPlugins(
   return warnings;
 }
 
+
+/**
+ * Bring a generated config to what the pipeline validator (api-core
+ * `PipelineCreateSchema`, the create and its Check) accepts, wherever the
+ * model's answer can fall outside it — the structured-output schema cannot say
+ * "non-empty" or "matches this pattern" to every provider. Each change is
+ * reported in the returned warnings.
+ *
+ *  - The IAM role is never the model's: it can only invent an ARN or name. No
+ *    role is the default role the synth creates; a refine keeps the one the
+ *    caller set themselves.
+ *  - A step without a plugin name is dropped, then a stage left without steps
+ *    (the validator wants at least one); a stage without a name gets one.
+ *  - A step's publisher that is not a publisher handle is dropped — it names no
+ *    listing, and the validator refuses it.
+ *  - A pipeline name CodePipeline cannot carry is dropped: the default is used.
+ *
+ * Mutates `props`.
+ */
+function fitToPipelineValidator(props: Record<string, unknown>, previousConfig: Record<string, unknown> | undefined): string[] {
+  const warnings: string[] = [];
+  delete props.role;
+  if (previousConfig?.role !== undefined) props.role = previousConfig.role;
+
+  type Step = { plugin?: { name?: unknown; publisher?: unknown } } & Record<string, unknown>;
+  type Stage = { stageName?: unknown; steps?: Step[] } & Record<string, unknown>;
+  if (Array.isArray(props.stages)) {
+    const kept: Stage[] = [];
+    (props.stages as Stage[]).forEach((stage, i) => {
+      const label = typeof stage.stageName === 'string' && stage.stageName.trim() ? stage.stageName : `Stage ${i + 1}`;
+      const steps = (Array.isArray(stage.steps) ? stage.steps : []).filter((step) => {
+        if (typeof step.plugin?.name === 'string' && step.plugin.name.trim()) return true;
+        warnings.push(`A step of stage "${label}" was removed: it names no plugin`);
+        return false;
+      });
+      for (const step of steps) {
+        const publisher = step.plugin!.publisher;
+        if (publisher === undefined || (typeof publisher === 'string' && publisher.length <= 39 && PUBLISHER_HANDLE_PATTERN.test(publisher))) continue;
+        delete step.plugin!.publisher;
+        warnings.push(`Publisher "${String(publisher)}" removed from plugin "${String(step.plugin!.name)}" (not a publisher handle)`);
+      }
+      if (steps.length === 0) {
+        warnings.push(`Stage "${label}" was removed: it has no steps`);
+        return;
+      }
+      kept.push({ ...stage, stageName: label, steps });
+    });
+    props.stages = kept;
+  }
+
+  const name = props.pipelineName;
+  if (name !== undefined) {
+    const problem = typeof name === 'string' ? pipelineNameError(name) : 'not a string';
+    if (problem) {
+      delete props.pipelineName;
+      warnings.push(`Pipeline name "${String(name)}" removed (${problem}); the default name is used`);
+    }
+  }
+  return warnings;
+}
 
 /**
  * A generated pipeline belongs to the CALLER's organization — its identity
@@ -479,10 +548,12 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
     (resolved): FinalGeneration | undefined => {
       if (failure !== undefined) throw failure;
       if (!resolved) return undefined;
-      const { description, keywords, ...props } = resolved;
-      // Mutates `props` in place (cdk-synth, filter.isDefault) and lists unknown plugins.
+      const { description, keywords, ...generated } = resolved;
+      const props: Record<string, unknown> = generated;
+      // Each mutates `props` in place and lists what it changed.
       const validationWarnings = [
         ...fitted.warnings,
+        ...fitToPipelineValidator(props, request.previousConfig),
         ...validateGeneratedPlugins(props, request.plugins),
         ...applyCallerOrganization(props, request.organization),
       ];

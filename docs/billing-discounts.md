@@ -141,7 +141,7 @@ When metering is off, the provider reports `usageCreditSupport: 'none'` and the 
 
 1. **Re-grant** — once per billing period (keyed on the date the subscription's period starts, e.g. `2026-11-16`, the same key the Stripe path uses), the standing recurring discount plus any active combo credits are re-granted onto the local balance. Marketplace has no invoices to drive Stripe's reconciler, so the cycle drives it.
 2. **Withhold** — for each metered add-on dimension, the cycle reports `units − withheld` to `BatchMeterUsage`, where the withheld units' value (at the dimension's configured price, `AWS_MARKETPLACE_DIMENSION_PRICE_MAP`, cents per unit per cycle) is drawn from the balance. Whole units only; the remainder carries forward.
-3. **Consume** — the balance is drawn down **once per dedupe-hour**, only when AWS accepted every record (`unprocessed === 0`), emitting `credit_consumed` and `credit_exhausted` at zero. Multi-pod safe via atomic conditional updates.
+3. **Consume** — the credit is **reserved** (drawn from the balance) **once per dedupe-hour** *before* the reduced quantities are reported, and only a won reservation earns a reduced report. If the report fails, the reservation is given back; if AWS accepts only some records, the unprocessed dimensions' share goes back on the balance. What AWS accepted emits `credit_consumed` (and `credit_exhausted` at zero). Multi-pod safe via atomic conditional updates.
 
 **Known limitation.** Withholding offsets **metered add-on usage only** — never the base plan contract line. So a recurring *plan-percent* discount on an account with little or no metered add-on usage realizes only partially, or not at all. The un-drawable surplus is surfaced via a warn plus the `billing_marketplace_credit_unrealizable_total` metric rather than silently lost.
 
@@ -240,9 +240,9 @@ A promotion **never grants when the provider can't realize a usage credit** (`us
 
 ### Batch activation and backfill
 
-`POST /admin/promotions/:id/activate` grants across the **existing** eligible base now — idempotent per org, budget-bounded, with skips logged rather than silent.
+`POST /admin/promotions/:id/activate` grants across the **existing** eligible base now — idempotent per org, budget-bounded, with skips logged rather than silent. A `referral` promotion cannot be activated (409): it is granted only when a referral qualifies.
 
-A **backfill cron** (`BILLING_PROMOTION_BACKFILL_INTERVAL_MS`, leader-locked) periodically does the same for every active promo, so a grant dropped by a transient failure, or a campaign activated after an org's signup, still lands.
+A **backfill cron** (`BILLING_PROMOTION_BACKFILL_INTERVAL_MS`, leader-locked) periodically does the same for every active `subscription_created` and `plan_change` promotion, so a grant dropped by a transient failure, or a campaign activated after an org's signup, still lands. `manual` and `referral` promotions are never backfilled; the cron only heals their spend counters from the ledger.
 
 ### Clawback
 
@@ -254,8 +254,8 @@ A grant is reversed — ledger row pulled, balance reduced, promotion and campai
 
 A `referral` promotion is **two-sided**. A new org subscribes with a **referral code** — the referrer's org id — via `referralCode` on `POST /billing/subscriptions` (or `/subscriptions/checkout`):
 
-- The **referee** is credited immediately (`value`), and a pending `Referral` is recorded.
-- The **referrer** is credited only once the referee **qualifies**, meaning its *first paid invoice*, with `referrerValue` (or the same as the referee if unset). Gating on first payment defeats fake-referral farming.
+- At signup only a pending `Referral` is recorded; nobody is credited yet.
+- **Both sides** are credited once the referee **qualifies**, meaning its *first paid invoice*: the referee with `value`, the referrer with `referrerValue` (or the same as the referee if unset). Gating both grants on first payment defeats fake-referral farming.
 
 Guards: no self-referral; a referee is referred **at most once** (unique); the referrer must be a real subscribed org; and both grants flow through the shared budget and idempotency machinery — referee keyed per org, referrer keyed per pair. A referral whose referrer grant can't be funded still marks qualified, so it won't retry forever.
 
@@ -278,7 +278,7 @@ All routes are under `/billing`. The discount and campaign routes 404 when `BILL
 | `POST` | `/subscriptions/:id/discounts/preview` | `billing:read` | Self-service preview of a token or alias before redeeming |
 | `POST` | `/subscriptions/:id/discounts` | `billing:manage` | Self-service redeem a token or alias |
 | `DELETE` | `/subscriptions/:id/discounts/:discountId` | `billing:manage` | Stop a standing recurring discount (granted credits persist). One write guarded on that id: 404 when it is not the standing rule, 409 if the rule changed concurrently — a different discount is never cleared |
-| `POST` · `GET` | `/admin/promotions` · `/:id` | `billing:operate` | Create / list / inspect promotions |
+| `POST` · `GET` | `/admin/promotions` · `/:id` | `billing:operate` | Create (ceiling-checked: `value` and `referrerValue`, 400 `DISCOUNT_CEILING_EXCEEDED`) / list / inspect promotions |
 | `PUT` · `DELETE` | `/admin/promotions/:id` | `billing:operate` | Edit / **revoke** (stops future grants) |
 | `POST` | `/admin/promotions/:id/grant` | `billing:operate` | Manual grant to one account |
 | `POST` | `/admin/promotions/:id/activate` | `billing:operate` | [Batch activation](#batch-activation-and-backfill) across the eligible base |
@@ -295,7 +295,7 @@ Discount and promotion records, and the `priceBreakdown` a preview returns, carr
 ## Security and governance
 
 - **Unforgeable codes.** GCM authentication means a discount is only redeemable if a live record exists; a guessed or forged token is rejected. Targeted discounts are additionally bound to one account.
-- **Mint ceilings.** `BILLING_DISCOUNT_MAX_PERCENT` / `BILLING_DISCOUNT_MAX_CENTS` cap the magnitude an operator can mint.
+- **Mint ceilings.** `BILLING_DISCOUNT_MAX_PERCENT` / `BILLING_DISCOUNT_MAX_CENTS` cap the magnitude an operator can mint — on a discount, and on a promotion's `value` and `referrerValue` alike. Over the ceiling is a 400 `DISCOUNT_CEILING_EXCEEDED`.
 - **Reserve-before-apply.** A redemption atomically claims a slot under `maxRedemptions` before mutating the subscription, so concurrent redemptions can't exceed the cap; a failed apply compensates the reservation.
 - **One recurring rule, de-duplicated.** A second standing recurring discount, or re-redeeming an already-redeemed discount, is rejected.
 - **Key loss** makes previously issued Mode-B tokens undecodable, but discounts already applied to subscriptions are unaffected. Provision `BILLING_DISCOUNT_KEYS` as a sealed secret.

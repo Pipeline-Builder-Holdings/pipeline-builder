@@ -37,7 +37,7 @@ Two independent scaling axes, and conflating them is the common mistake:
 
 | Axis | What it changes | Driven by | Bounded by |
 |---|---|---|---|
-| **Vertical (either workload)** | CPU, memory, and the server config derived from memory | the `ops-center` rung controller, from the saturation / underutilisation alerts | the LimitRange: container `cpu 4`, `memory 10Gi` |
+| **Vertical (either workload)** | CPU, memory, and the server config derived from memory | the `ops-center` rung controller, from the saturation / underutilisation alerts | the LimitRange: container `cpu 4`, and `memory 10Gi` on eks, `16Gi` on ec2, `BUILDKIT_MEMORY_LIMIT` (default `3072Mi`) on minikube |
 | **Horizontal (the standbys only)** | Read capacity | a KEDA `ScaledObject`, from CPU/memory utilization | `PG_READ_REPLICA_MAX` (AWS 2, local 1) and the declared standby PVs |
 
 **Stage order is enforced in code, not just documented.** A standby reaches the
@@ -75,8 +75,8 @@ in the product, throttled it toward that request under node pressure, and would
 evict it before any Guaranteed pod.
 
 **A rung change is always two edits, together**: the pod's requests/limits *and*
-the `-c` server flags. `postgres-replica-parity.test.ts` asserts
-`shared_buffers` stays at 25% of the memory limit, so a half-applied rung fails
+the `-c` server flags. `test/deploy-contracts/test/postgres-replica-contract.test.ts`
+asserts `shared_buffers` stays at 25% of the memory limit, so a half-applied rung fails
 the build rather than shipping. Raising the pod alone buys page cache and
 almost nothing else — without these flags Postgres runs on the image default of
 128MB of shared buffers however much memory the pod is given.
@@ -93,7 +93,8 @@ protect it. Hence:
   and sooner on purpose.
 - `work_mem` is allocated per sort or hash **per connection**, so the worst case
   is `work_mem × concurrent operations`, bounded by the pgbouncer budget (110
-  server connections on the primary across both pooler replicas), not by
+  server connections on the primary across both pooler replicas on eks and ec2;
+  55 with the single pooler on minikube and docker), not by
   `max_connections=200`. At 4MB that is ~440MB, which with 512MB of shared
   buffers leaves real headroom under the 2Gi floor. This is the term that turns
   a generous `work_mem` into an OOM rather than a speed-up.
@@ -107,12 +108,13 @@ protect it. Hence:
 `k8s/resource-limits.yaml` is a **LimitRange**, which its own comment is
 emphatic about: *"a HARD admission gate, not a scheduling hint: a container
 whose limit (or request) exceeds it cannot be created at all — the ReplicaSet
-just emits `pods "..." is forbidden` and the Deployment sits at 0/1 with no pod
-to inspect."*
+just emits `pods "..." is forbidden: maximum memory usage per Container is X,
+but limit is Y` and the Deployment sits at 0/1 with no pod to inspect."*
 
-Container max is `cpu "4"`, `memory 10Gi`. So the top rung is admissible with
-**zero headroom**: `4 == 4`. The Pod-level cap (`cpu 6`, `memory 10Gi`) is not
-breached — the ceiling rung plus the `postgres-exporter` sidecar (`100m`/`128Mi`)
+Container max is `cpu "4"` on every k8s target; memory is `10Gi` on eks, `16Gi`
+on ec2, and `${BUILDKIT_MEMORY_LIMIT}` on minikube. So the top rung is admissible
+with **zero headroom** on CPU: `4 == 4`. The Pod-level cap (`cpu 6`; `memory
+10Gi` on eks and minikube, `16Gi` on ec2) is not breached — the ceiling rung plus the `postgres-exporter` sidecar (`100m`/`128Mi`)
 totals 4.1 CPU and ~8.1Gi — but any future sidecar eats that margin.
 
 ## Configuration
@@ -196,15 +198,18 @@ Both move the *whole* rung.
    Running:
 
    ```bash
-   kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \
-     psql -U "$POSTGRES_USER" -d postgres -c "SHOW shared_buffers; SHOW effective_cache_size"
+   kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \
+     'psql -U "$POSTGRES_USER" -d postgres -c "SHOW shared_buffers" -c "SHOW effective_cache_size"'
    ```
 
 **On minikube, check scheduling first.** Its VM is operator-sized at
 `minikube start --cpus=$MK_CPUS`, and those flags are **create-time only** — an
 existing profile does not grow. The floor alone took Postgres from reserving
 0.15 to 1.0 vCPU; the middle and top rungs are generally unreachable on a laptop
-and the ceiling should not be configured there at all.
+and the ceiling should not be configured there at all. Admission bites before
+scheduling does: minikube's LimitRange caps a container's memory at
+`BUILDKIT_MEMORY_LIMIT` (default `3072Mi`), so even the middle rung's `4Gi` is
+forbidden until that is raised.
 
 ### At the ceiling
 
@@ -245,18 +250,24 @@ range, set `PG_READ_REPLICA_MIN` / `PG_READ_REPLICA_MAX` and redeploy.
 - `PostgresReplicationSlotRetainedBytes` and `PostgresReplicationSlotOrphaned`
   are deployed.
 - On **ec2**, a hostPath PV exists for each ordinal. Two are declared
-  (`postgres-replica-0`, `postgres-replica-1`, each with a **distinct** path), and
-  the DataVolume floor (`MinValue` 520 GiB) already counts both claims. Raising
+  (`postgres-replica-pv-0`, `postgres-replica-pv-1`, each with a **distinct**
+  path under `/opt/pipeline/pipeline-data/db-data/`), and the DataVolume floor
+  (`MinValue` 520 GiB) already counts both claims. Raising
   `PG_READ_REPLICA_MAX` past the declared PVs is refused at deploy by
-  `pb_read_replica_env`; add a PV with a distinct `hostPath` and grow
-  `DataVolumeSize` by 20 GiB first. eks needs none of this, because `pb-ebs`
-  provisions dynamically.
+  `pb_read_replica_env`; add a PV with a distinct `hostPath` and grow the data
+  volume first — `storage-size-contract.test.ts` holds `DataVolumeSize`'s
+  `MinValue` at 2x committed storage, so each extra 20 GiB claim raises it by
+  40 GiB. eks needs no PVs, because `pb-ebs` provisions dynamically — but
+  ops-center's `ops-center-pvc-autoexpand` Role names only the standby claims for
+  ordinals 0 and 1, so `pb_read_replica_env` warns and PVC auto-expansion is
+  refused for any further ordinal until you add
+  `postgres-replica-data-postgres-replica-<n>` there.
 
 Verify a new standby is actually streaming, not merely Ready:
 
 ```bash
-kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \
-  psql -U "$POSTGRES_USER" -d postgres -c "SELECT client_addr, state, sync_state FROM pg_stat_replication"
+kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \
+  'psql -U "$POSTGRES_USER" -d postgres -c "SELECT client_addr, state, sync_state FROM pg_stat_replication"'
 ```
 
 **Scaling down** is KEDA's too: one pod per 30 minutes after a 30-minute
@@ -315,16 +326,16 @@ need opposite responses:
    That exporter metric is the real safety net; the app-side gauge is
    supplementary.
 2. **The services cannot reach the standby**, which is not the same as it being
-   behind. The circuit fails
-closed on an unknown lag, so this looks identical to real lag. Check, in order:
+   behind. The circuit fails closed on an unknown lag, so this looks identical
+   to real lag. Check, in order:
 
-1. `DB_READ_DATABASE` — it must be `pipeline_builder_read`, the pgbouncer
-   database whose `[databases]` entry names `host=postgres-read`. Pointing it at
-   `pipeline_builder` sends every read back to the primary through a second pool
-   with nothing to indicate it.
-2. The `allow-postgres-replica-ingress` NetworkPolicy and the
-   `postgres-replica-allow` AuthorizationPolicy. Both fail as a timeout.
-3. The standby's own health.
+   1. `DB_READ_DATABASE` — it must be `pipeline_builder_read`, the pgbouncer
+      database whose `[databases]` entry names `host=postgres-read`. Pointing it
+      at `pipeline_builder` sends every read back to the primary through a second
+      pool with nothing to indicate it.
+   2. The `allow-postgres-replica-ingress` NetworkPolicy and the
+      `postgres-replica-allow` AuthorizationPolicy. Both fail as a timeout.
+   3. The standby's own health.
 
 ### Reads are slow but the standby looks idle
 
@@ -335,7 +346,7 @@ two exist — and the pair is what tells the two remedies apart:
 
 | Firing | Meaning | Do |
 |---|---|---|
-| `PostgresReadPoolExhausted` (± queuing) | The read pool is at its `max_db_connections` | Raise it in `pgbouncer.yaml` **and** check the standby's own `max_connections` — the read pool draws on the standby's budget, not the primary's |
+| `PostgresReadPoolExhausted` (± queuing) | The read pool is at its `max_db_connections` | Raise it in `pgbouncer.yaml` (`config/pgbouncer/pgbouncer.ini` on docker) **and** check the standby's own `max_connections` — the read pool draws on the standby's budget, not the primary's |
 | `PostgresReadPoolQueuing` alone | Connections are free but clients still wait | The standby is slow, not the pool. Look at replay conflicts and long read queries |
 
 Note `DB_READ_MAX_POOL_SIZE` is per service **process** while
@@ -350,10 +361,10 @@ a read-path problem; it fills the primary's volume, and a full volume stops
 Postgres accepting writes.
 
 ```bash
-kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \
-  psql -U "$POSTGRES_USER" -d postgres -c \
+kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \
+  'psql -U "$POSTGRES_USER" -d postgres -c \
   "SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained
-   FROM pg_replication_slots ORDER BY 3 DESC"
+   FROM pg_replication_slots ORDER BY 3 DESC"'
 ```
 
 - **`active = t`** — a standby is attached but behind. Fix the standby; the slot
@@ -379,19 +390,40 @@ rather than letting Postgres start unseeded. If you see this, something bypassed
 it:
 
 ```bash
-kubectl exec -n pipeline-builder postgres-replica-0 -c postgres-replica -- \
-  psql -U "$POSTGRES_USER" -d postgres -c "SELECT pg_is_in_recovery()"
+kubectl exec -n pipeline-builder postgres-replica-0 -c postgres-replica -- sh -c \
+  'psql -U "$POSTGRES_USER" -d postgres -c "SELECT pg_is_in_recovery()"'
 ```
 
 `false` on a pod named `postgres-replica-*` means it is its own primary. Delete
-the PVC and the pod so it re-clones, then drop the orphaned slot.
+the PVC and the pod so it re-clones, then drop the orphaned slot:
+
+```bash
+kubectl delete pvc -n pipeline-builder postgres-replica-data-postgres-replica-0 --wait=false
+kubectl delete pod -n pipeline-builder postgres-replica-0
+```
+
+That is enough on eks, where the recreated claim gets a fresh `pb-ebs` volume
+(the old one is `Retain`ed — delete it once you are sure). On **ec2 and
+minikube** it is not: the standby PVs are `Retain` hostPaths, so the old PV goes
+`Released` (the new claim stays `Pending`) and its directory still holds the
+unseeded cluster, which the init container would skip as already seeded. While
+the recreated pod is `Pending`, empty the PV's directory
+(`/opt/pipeline/pipeline-data/db-data/postgres-replica-<n>` on ec2,
+`/data/db-data/postgres-replica-<n>` in the minikube node) and clear its claim:
+
+```bash
+kubectl patch pv postgres-replica-pv-0 --type=json -p '[{"op":"remove","path":"/spec/claimRef"}]'
+```
 
 ### After a restore
 
 **A restore invalidates every standby.** It rewrites the primary and starts a new
 timeline; a standby still streaming may keep serving its pre-restore copy with
 no error at all. `deploy/bin/restore.sh` prints the re-seed commands when it
-finishes — follow them, then drop the old slots.
+finishes — follow them, including the per-target volume step (on ec2 and
+minikube, empty the hostPath and clear the PV's claim, as in
+[A standby that is healthy and empty](#a-standby-that-is-healthy-and-empty)),
+then drop the old slots.
 
 ## Reference
 
@@ -410,6 +442,14 @@ finishes — follow them, then drop the old slots.
 | `PostgresReplicaUnreachable` | A standby's exporter cannot reach it, 5m | Reads shed on their own; the urgent part is the WAL its slot still retains |
 | `PostgresPrimaryUnderutilised` | Both axes low, 2h | Primary drops a rung (info, not a page) |
 | `PostgresReadReplicaUnderutilised` | Both axes low on a standby, 2h | Standby drops a rung, never below the primary's |
+
+"Primary" and "standby" in these rules mean the **role the server reports**
+(`pb_server_is_primary`, from `pg_is_in_recovery()` in the exporter's custom
+queries, which every Postgres exporter mounts), not the workload hosting it — so
+after a [failover](postgres-failover.md) the promoted `postgres-replica` pod is
+covered by the `PostgresPrimary*`, `PostgresUnreachable` and replication rules.
+The `postgres` / `postgres-replica` workload identity decides only for a server
+whose exporter has reported no role in the last hour.
 
 | Setting | Default | Notes |
 |---|---|---|

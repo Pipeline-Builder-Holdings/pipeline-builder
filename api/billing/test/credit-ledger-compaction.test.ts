@@ -12,9 +12,10 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import { compactCreditLedger, compactStoredCreditLedger, DEFAULT_KEEP_RECENT, type CreditLedgerEntry } from '../src/helpers/credit-ledger-compaction.js';
 
-/** A periodic recurring/combo/promo row (dedupeKey = the period marker). */
+/** A periodic recurring/combo/promo row (dedupeKey = its billing-period key, the UTC start date). */
 function periodic(discountId: string, period: number, cents = 100): CreditLedgerEntry {
-  return { discountId, cents, appliedAt: new Date(Date.UTC(2026, 0, period)), dedupeKey: `p-${period}` };
+  const appliedAt = new Date(Date.UTC(2026, 0, period));
+  return { discountId, cents, appliedAt, dedupeKey: appliedAt.toISOString().slice(0, 10) };
 }
 
 /** Sum a family's cents + grant count across a compacted ledger. */
@@ -43,8 +44,8 @@ describe('compactCreditLedger', () => {
     expect(carry[0]).toMatchObject({ cents: 700, grantCount: 7 });
 
     // The 3 kept rows are the NEWEST periods (idempotency for recent redeliveries).
-    const kept = out.filter((r) => r.dedupeKey?.startsWith('p-')).map((r) => r.dedupeKey);
-    expect(kept).toEqual(['p-8', 'p-9', 'p-10']);
+    const kept = out.filter((r) => !r.dedupeKey?.startsWith('compacted:')).map((r) => r.dedupeKey);
+    expect(kept).toEqual(['2026-01-08', '2026-01-09', '2026-01-10']);
 
     // Loss-less: total cents + grant count are unchanged vs the raw ledger.
     expect(totals(out, 'promo:x')).toEqual({ cents: 1000, grants: 10 });
@@ -125,10 +126,34 @@ describe('compactCreditLedger', () => {
     rows[0] = { ...rows[0], cents: 0, grantCount: 0, clawedBackAt: new Date(Date.UTC(2026, 0, 20)), clawbackRef: 'dispute:dp_1', clawedBackCents: 100 };
     const out = compactCreditLedger(rows, 2);
     const tomb = out.find((r) => r.clawbackRef === 'dispute:dp_1');
-    expect(tomb).toMatchObject({ clawedBackCents: 100, dedupeKey: 'p-1' });
+    expect(tomb).toMatchObject({ clawedBackCents: 100, dedupeKey: '2026-01-01' });
     // Spend stays exact: the tombstone counts 0 grants and its own (consumed) cents.
     expect(totals(out, 'promo:x')).toEqual({ cents: 500, grants: 5 });
     expect(compactCreditLedger(out, 2)).toEqual(out);
+  });
+
+  // A dedupeKey is not always a PERIOD key. One-time promotion grants
+  // (`promo:<id>:<org>`), referrer grants (`…:ref:<referee>`), won-dispute
+  // re-grants (`…:dispute-won:<id>`) and their clawback tombstones carry a
+  // PERMANENT idempotency key — the only thing stopping that grant being made
+  // again. A referrer with more referrals than `keepRecent` had its oldest ones
+  // folded into a carry, erasing those keys (its own referee grant included,
+  // which shares the `promo:<id>` family), so the one-time grant could be
+  // re-issued. Only period-keyed rows are foldable.
+  it('never folds a row whose dedupeKey is a permanent (non-period) idempotency key', () => {
+    const at = (d: number) => new Date(Date.UTC(2026, 0, d));
+    const permanent: CreditLedgerEntry[] = [
+      { discountId: 'promo:p', cents: 500, appliedAt: at(1), dedupeKey: 'promo:p:org-a' },
+      ...Array.from({ length: 5 }, (_, i) => ({ discountId: 'promo:p', cents: 300, appliedAt: at(i + 2), dedupeKey: `promo:p:org-a:ref:org-${i}` })),
+      { discountId: 'promo:p', cents: 300, appliedAt: at(8), dedupeKey: 'promo:p:org-a:ref:org-0:dispute-won:dp_1' },
+      { discountId: 'promo:q', cents: 0, grantCount: 0, appliedAt: at(9), dedupeKey: 'promo:q:org-a', clawedBackAt: at(10) },
+    ];
+    expect(compactCreditLedger(permanent, 1)).toEqual(permanent);
+    // Period-keyed rows of the same family still fold around them.
+    const recurring = Array.from({ length: 4 }, (_, i) => ({ discountId: 'promo:p', cents: 100, appliedAt: at(i + 11), dedupeKey: `promo:p:org-a:2026-01-${String(i + 11)}` }));
+    const out = compactCreditLedger([...permanent, ...recurring], 1);
+    for (const row of permanent) expect(out).toContainEqual(row);
+    expect(out.find((r) => r.dedupeKey === 'compacted:promo:p')).toMatchObject({ cents: 300, grantCount: 3 });
   });
 
   it('exposes a sane default keep window (bounded but well beyond a redelivery window)', () => {

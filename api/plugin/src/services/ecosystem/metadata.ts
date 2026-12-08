@@ -33,7 +33,7 @@ export interface RequestMetadata {
 }
 
 /** One field of a version's effective metadata. */
-export function pluginFieldValue(p: PluginRow, field: PluginCatalogField): unknown {
+function pluginFieldValue(p: PluginRow, field: PluginCatalogField): unknown {
   switch (field) {
     case 'readme': return p.readmeMd ?? null;
     case 'keywords': return p.keywords ?? [];

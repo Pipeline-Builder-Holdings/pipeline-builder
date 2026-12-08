@@ -44,6 +44,13 @@ describe('getRedisClient', () => {
     await expect(getRedisClient()).resolves.toBeUndefined();
   });
 
+  it('never rejects: an invalid Redis configuration resolves to undefined (and is not retried)', async () => {
+    mockCreateEnvRedisClient.mockImplementation(() => { throw new Error('REDIS_URL is not a valid URL'); });
+    await expect(getRedisClient()).resolves.toBeUndefined();
+    await expect(getRedisClient()).resolves.toBeUndefined();
+    expect(mockCreateEnvRedisClient).toHaveBeenCalledTimes(1);
+  });
+
   it('builds once and reuses the client', async () => {
     mockCreateEnvRedisClient.mockReturnValue({ set: jest.fn() });
     await getRedisClient();

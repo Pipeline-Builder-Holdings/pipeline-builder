@@ -83,6 +83,18 @@ describe('sendImpersonationChallenge', () => {
     expect(mockSendConfirmed).not.toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: 'target' }));
   });
 
+  it('under `org_admin`, never asks the TARGET even when the route param re-cases their id', async () => {
+    // The target id comes from the URL; ObjectId hex is case-insensitive, so
+    // `AAAA…` names the same account as the stored `aaaa…`.
+    const stored = '64b7f0c2a1b2c3d4e5f60718';
+    mockUOFind.mockReturnValue(selectLean([{ userId: 'admin-1' }, { userId: stored }]));
+
+    const out = await sendImpersonationChallenge({ ...base, targetUserId: stored.toUpperCase(), mode: 'org_admin' });
+
+    expect(out).toEqual({ attempted: 1, delivered: 1 });
+    expect(mockSendConfirmed).not.toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: stored }));
+  });
+
   it('reports ZERO delivered when every notification fails', async () => {
     mockSendConfirmed.mockResolvedValue(false);
 

@@ -11,7 +11,7 @@
 
 import crypto from 'crypto';
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import DeletedOrgSnapshotChunk from '../models/deleted-org-snapshot-chunk.js';
 import DeletedOrgSnapshot from '../models/deleted-org-snapshot.js';
 
@@ -99,6 +99,22 @@ export async function discardDeletedOrgSnapshot(snapshotId: string): Promise<voi
   const id = new Types.ObjectId(snapshotId);
   await DeletedOrgSnapshot.deleteOne({ _id: id });
   await DeletedOrgSnapshotChunk.deleteMany({ snapshotId: id });
+}
+
+/**
+ * Remove EVERY recovery snapshot of an org (headers + their chunks) — for a
+ * restore: the org is live again, so a copy of its deleted state must not
+ * outlive the retention window it was kept for. In the caller's transaction.
+ */
+export async function discardDeletedOrgSnapshotsForOrg(organizationId: string, session?: ClientSession): Promise<number> {
+  if (!Types.ObjectId.isValid(organizationId)) return 0;
+  const headers = await DeletedOrgSnapshot.find({ organizationId: new Types.ObjectId(organizationId) })
+    .select('_id').session(session ?? null).lean();
+  if (headers.length === 0) return 0;
+  const ids = headers.map((h) => h._id);
+  await DeletedOrgSnapshotChunk.deleteMany({ snapshotId: { $in: ids } }).session(session ?? null);
+  await DeletedOrgSnapshot.deleteMany({ _id: { $in: ids } }).session(session ?? null);
+  return ids.length;
 }
 
 /** The newest snapshot id for an org, or null. */

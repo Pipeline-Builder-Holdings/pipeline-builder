@@ -162,3 +162,17 @@ describe('boolean and list switches', () => {
     ]);
   });
 });
+
+describe('readEveryRegistrySetting', () => {
+  it('reads every getter, so a bad value of one read when its scheduler starts refuses the boot', async () => {
+    for (const [k, v] of Object.entries({ REGISTRY_GC_ENABLED: 'perhaps', REGISTRY_GC_INTERVAL_HOURS: 'daily', REGISTRY_STORAGE_SNAPSHOT_INTERVAL_MS: '1000' })) process.env[k] = v;
+    jest.resetModules();
+    const { readEveryRegistrySetting } = await import('../src/config/tunables.js');
+    const core = await import('@pipeline-builder/api-core');
+    core.resetEnvProblems();
+    readEveryRegistrySetting();
+    expect([...core.envProblems().keys()]).toEqual(expect.arrayContaining(['REGISTRY_GC_ENABLED', 'REGISTRY_GC_INTERVAL_HOURS', 'REGISTRY_STORAGE_SNAPSHOT_INTERVAL_MS']));
+    expect(() => core.assertEnvValid()).toThrow(/REGISTRY_GC_ENABLED="perhaps"/);
+    core.resetEnvProblems();
+  });
+});

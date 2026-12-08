@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envNameFragment, envStr, getTierLimits, isBillingEnabled, STANDARD_TIERS, VALID_QUOTA_TYPES, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
+import { DEFAULT_LEADER_LOCK_TTL_MS, envBool, envInt, envNameFragment, envStr, getTierLimits, readConfigTree, isBillingEnabled, STANDARD_TIERS, VALID_QUOTA_TYPES, QUOTA_RESET_DAYS } from '@pipeline-builder/api-core';
 import type { QuotaType } from '@pipeline-builder/api-core';
 import { tunables, type QuotaTunables } from './config/tunables.js';
 
@@ -72,19 +72,20 @@ if (!mongoUri) {
   throw new Error('MONGODB_URI environment variable is required');
 }
 
-// api-core resolves `DEFAULT_PLAN_TIER` (the tier a new org is seeded with) and
-// silently falls back to `developer` on anything that is not a standard tier.
-// Quota is the service that owns the limits, so it refuses to start on such a
-// value: a typo must not quietly seed every new org on the wrong plan. With
+// api-core resolves `DEFAULT_PLAN_TIER` (the tier a new org is seeded with),
+// falling back to `developer` on anything that is not a standard tier. Quota is
+// the service that owns the limits, so it refuses to start on such a value at
+// import: a typo must not quietly seed every new org on the wrong plan. With
 // billing off the variable is ignored (every org is `unlimited`), so it is not
 // checked then.
+// Case-insensitive, as api-core's own read of it is (`envOneOf`): `Pro` is `pro`.
 const defaultPlanTier = envStr('DEFAULT_PLAN_TIER', '').trim();
-if (isBillingEnabled() && defaultPlanTier && !(STANDARD_TIERS as readonly string[]).includes(defaultPlanTier)) {
+if (isBillingEnabled() && defaultPlanTier && !(STANDARD_TIERS as readonly string[]).includes(defaultPlanTier.toLowerCase())) {
   throw new Error(`DEFAULT_PLAN_TIER="${defaultPlanTier}" is not a standard plan tier; expected one of: ${STANDARD_TIERS.join(', ')}`);
 }
 
 export const config: AppConfig = {
-  port: envInt('PORT', 3000, { min: 1 }),
+  port: envInt('PORT', 3000, { min: 1, max: 65_535 }),
   mongodb: {
     uri: mongoUri,
   },
@@ -132,3 +133,12 @@ export const config: AppConfig = {
   },
   tunables,
 };
+
+/**
+ * Read every value of {@link config} once (the storage-sweep getters are read
+ * only when the sweep is built, after the start-up check), so each bad env value
+ * is recorded before `runServer`'s `assertEnvValid` and refuses the boot.
+ */
+export function readEveryQuotaSetting(): void {
+  readConfigTree(config);
+}

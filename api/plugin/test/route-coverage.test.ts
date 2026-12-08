@@ -113,6 +113,8 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = [
   { method: 'POST', path: '/internal/plugins/orgs/:orgId/lookup', callers: ['pipeline'] },
   // The same outbox, for a GDPR user erasure: anonymize the person's listing reviews.
   { method: 'POST', path: '/internal/plugins/users/:userId/erase', callers: ['platform'] },
+  // platform's reencrypt-secrets script: re-wrap this service's stored secrets after a key rotation.
+  { method: 'POST', path: '/internal/plugins/secrets/reencrypt', callers: ['platform'] },
   // The deploy scripts (init-platform.sh, from an operator's shell through the
   // ingress — no mesh principal): the fresh-install toolchain default.
   { method: 'POST', path: '/plugins/toolchain/initial-default', callers: ['deploy-bootstrap'] },

@@ -94,8 +94,8 @@ six callers: `billing`, `compliance`, `ops-center`, `plugin`, `quota` and `repor
 
 | Variable | Default (code) | Notes |
 |---|---|---|
-| `EMAIL_ENABLED` | `false` | The master switch. Anything but the literal string `true` is off. |
-| `EMAIL_PROVIDER` | `smtp` | `smtp` or `ses`. An unrecognized value logs a warning and falls back to SMTP. |
+| `EMAIL_ENABLED` | `false` | The master switch. `true`, `1`, `yes` or `on` (any case) turns it on; `false`, `0`, `no`, `off` or blank leave it off; any other value refuses the platform service's boot. |
+| `EMAIL_PROVIDER` | `smtp` | `smtp` or `ses` (any case). Any other value refuses the platform service's boot. |
 | `EMAIL_FROM` | `noreply@example.com` | Envelope sender. On the AWS targets this must match the address the IAM policy allows. |
 | `EMAIL_FROM_NAME` | `Platform` | Display name. Every shipped `.env.example` overrides it to `pipeline-builder`. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `localhost` / `587` / `false` | |
@@ -207,7 +207,10 @@ Platform-wide alerts (`tenancy: platform`, or no `tenancy` label) go to the
 ops-team Slack channels — `#ops-pager` for `severity: critical`, `#ops-warnings`
 for `severity: warning`. Per-org alerts (`tenancy: org` + an `org_id` label) are
 relayed to the ops-center service instead and never reach the ops channels; the
-route sets `continue: false`.
+route sets `continue: false`. Both Slack receivers send resolved notifications too,
+and mark them: the title starts `[RESOLVED]` once every alert in the group has
+resolved, and each resolved alert in the text is prefixed *RESOLVED*, so a
+recovery never reads as a fresh incident.
 
 ### The two Slack webhooks
 
@@ -449,9 +452,10 @@ single-use link, valid **24 hours**, to that address. It receives nothing until
 its owner opens `/notifications/confirm` and presses the button — an explicit
 click, so a mail scanner following the link cannot burn the token. Until then the
 badge reads *Pending confirmation* (or *Confirmation link expired*), and **Resend
-confirmation** issues a fresh link. The catalog permits a raw `address` recipient
-on N30–N33, the remediation notices N36–N39 and the tidying digest N41 only; the relay rejects it on
-every other event.
+confirmation** issues a fresh link. Of the notices routed here, the catalog permits a raw `address` recipient
+on N30–N33, the remediation notices N36–N39 and the tidying digest N41; elsewhere only the
+anonymous-submission notices N1, N3 and N4 (to the submitter's own address) take one, and the relay
+rejects it on every other event.
 
 The webhook is sent by the **plugin** service itself, not through the platform
 relay, so it keeps working when outbound email is off. The in-app + email leg

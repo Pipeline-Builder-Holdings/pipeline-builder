@@ -1,6 +1,6 @@
 // GENERATED FROM docs/architecture-flow.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 58c996b46e910588b5f5a97c5fabacce0f2af30b41a12560a6b637641f65a457
+// SOURCE-SHA256: cca5e373e16418c2b40fc4af8e88dc4dff4e1dc5da7d25044970dfa5faac6707
 // SPDX-License-Identifier: Apache-2.0
 import { Workflow } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -403,7 +403,7 @@ export const architectureFlowTopic: HelpTopic = {
             [
               "buildkitd sidecar",
               "Rootless BuildKit daemon for plugin builds",
-              "K8s native sidecar / ECS sidecar / compose service"
+              "K8s native sidecar / compose service"
             ],
             [
               "Registry",

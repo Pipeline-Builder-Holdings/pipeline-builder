@@ -30,6 +30,9 @@ jest.unstable_mockModule('bullmq', () => ({
     add(...a: unknown[]) { return queueAdd(...a); }
     close() { return queueClose(); }
   },
+  // BullMQ fails a job with an UnrecoverableError ahead of its attempt budget
+  // (a thrown one, or a job that stalled past maxStalledCount).
+  UnrecoverableError: class extends Error { constructor(m?: string) { super(m); this.name = 'UnrecoverableError'; } },
   Worker: class {
     constructor(name: string, fn: AnyFn, opts: unknown) { workerCtor(name, opts); processor = fn; }
     on(event: string, fn: AnyFn) { handlers[event] = fn; return this; }
@@ -92,6 +95,16 @@ describe('worker', () => {
     handlers.failed!(job(3), new Error('buildkitd unreachable'));
     await settle();
     expect(failSubmissionPipeline).toHaveBeenCalledWith('sub-1', 'buildkitd unreachable');
+  });
+
+  it('an UNRECOVERABLE failure on an early attempt (e.g. stalled past the limit) also fails the submission closed', async () => {
+    // BullMQ fails the job for good with attempts left, so no later attempt
+    // would ever reach the attempt-count check: the submission sat in review forever.
+    q.startSubmissionWorker();
+    const stalled = Object.assign(new Error('job stalled more than allowable limit'), { name: 'UnrecoverableError' });
+    handlers.failed!(job(1), stalled);
+    await settle();
+    expect(failSubmissionPipeline).toHaveBeenCalledWith('sub-1', 'job stalled more than allowable limit');
   });
 
   it('falls back to the default attempt budget when the job carries none', async () => {

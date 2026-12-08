@@ -1,6 +1,6 @@
 // GENERATED FROM docs/onboarding.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5000916b9ade7ddb8cc7d4af4de1681c9998cc2e5bf1ff7c60f1d7cbd5cad3e5
+// SOURCE-SHA256: 52b47f237846310ecbbfe913ad6021f8a4e74bd2714190c4b04484cd2b9734bd
 // SPDX-License-Identifier: Apache-2.0
 import { Rocket } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -267,7 +267,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Dashboard: open the Organizations page → Create Organization."
+          "content": "Dashboard: as the platform admin, open Platform → All organizations → Create Organization."
         },
         {
           "type": "text",
@@ -284,7 +284,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Nested teams (an org under a parent) are created from the Members page → Create Team. See Org → Team Hierarchy."
+          "content": "Nested teams (an org under a parent) are created from the Members page's Teams tab → Create Team. See Org → Team Hierarchy."
         }
       ]
     },
@@ -321,7 +321,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The key is opaque — it carries nothing you can read, and each service trades it at platform for a 5-minute token. That is what makes revoking it (Dashboard → API Tokens → Access keys) take effect everywhere within five minutes, and what keeps the page's \"last used\" accurate. Rotate before expiry; the page flags a key expiring within 14 days, and one that has never been used."
+          "content": "The key is opaque — it carries nothing you can read, and each service trades it at platform for a 5-minute token. That is what makes revoking it (avatar menu → Security → Access keys) take effect everywhere within five minutes, and what keeps the page's \"last used\" accurate. Rotate before expiry; the page flags a key expiring within 14 days, and one that has never been used."
         }
       ]
     },
@@ -352,7 +352,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "No terminal and no password (a script, an SSO-only account)? Issue the key in the web UI on the organization's Service accounts page, then hand it over without a password:"
+          "content": "No terminal and no password (a script, an SSO-only account)? Issue the key in the web UI on the Service accounts tab of the Security page, then hand it over without a password:"
         },
         {
           "type": "code",
@@ -469,7 +469,7 @@ export const onboardingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A pipeline created in the dashboard is a config until it is deployed. With a deploy-enabled runner (Step 6b) the create flow deploys it for you; otherwise deploy it with pipeline-manager pipeline deploy --id <pipelineId>. A pipeline generated from a Git URL reads the repository through an AWS CodeConnections connection: create one for your Git provider in the AWS console (Developer Tools → Settings → Connections) before you start, and paste its ARN into the review's Source connection. For a GitHub repository, DORA lead time (setup-account --dora) still reads a GitHub token from pipeline-builder/<orgId>/github-token in the deploy account — the connection does not cover commit lookups (DORA Metrics). The review's automatic Check says what would refuse the create before you click it (Developer Guide → AI Prompt)."
+          "content": "A pipeline created in the dashboard is a config until it is deployed. With a deploy-enabled runner (Step 6b) the create flow deploys it for you; otherwise deploy it with pipeline-manager pipeline deploy --id <pipelineId>. A pipeline generated from a Git URL (or from a prompt naming a GitHub repository) reads the repository through an AWS CodeConnections connection or, on github.com, the stored GitHub token: create a connection for your Git provider in the AWS console (Developer Tools → Settings → Connections) before you start. The review's Source connection lists the connections the Deploy with runner's account has for the repository's host; one still pending or in error links to its AWS console page, and Check again picks it up once it is available. You can also paste a connection ARN. Deploying from the dashboard needs a two-factor session: on a password-only sign-in the review says Deploying needs MFA with a link to set it up, and only Create only is available. For a GitHub repository, DORA lead time (setup-account --dora) still reads a GitHub token from pipeline-builder/<orgId>/github-token in the deploy account — the connection does not cover commit lookups (DORA Metrics). The review's automatic Check says what would refuse the create before you click it (Developer Guide → AI Prompt)."
         },
         {
           "type": "list",

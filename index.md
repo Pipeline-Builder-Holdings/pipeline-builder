@@ -171,7 +171,7 @@ flowchart LR
 | Testing | 14 | Jest, Pytest, Cypress, Playwright, k6, Postman, Artillery |
 | Artifact & Registry | 16 | Docker, ECR, GHCR, npm, PyPI, Maven, NuGet, Cargo |
 | Deploy | 13 | Terraform, CloudFormation, Kubernetes, Helm, Pulumi, ECS, Lambda, CDK |
-| Infrastructure | 5 | CDK synth, manual approval, S3 cache, shell |
+| Infrastructure | 4 | Manual approval (built-in and custom), S3 cache, shell — plus the managed CDK synth step |
 | Monitoring | 3 | Datadog, New Relic, Sentry |
 | Notification | 5 | Slack, Teams, PagerDuty, email, GitHub status |
 | AI | 1 | Dockerfile generation (multi-provider) |
@@ -386,6 +386,7 @@ The full docs hub is **[docs/]({{ '/docs/' | relative_url }})**, grouped by task
 | [Billing Providers]({{ '/docs/billing-providers.html' | relative_url }}) | Stripe and AWS Marketplace setup |
 | [Billing Add-on Bundles]({{ '/docs/billing-bundles.html' | relative_url }}) | Stackable add-ons that raise pooled caps and unlock features |
 | [Billing Discounts]({{ '/docs/billing-discounts.html' | relative_url }}) | Coupon codes and usage credits |
+| [API Quotas]({{ '/docs/quotas.html' | relative_url }}) | How calls are metered (apiCalls vs automationCalls), the exempt list, and what a 429 `QUOTA_EXCEEDED` looks like |
 
 ### Operate
 
@@ -400,6 +401,7 @@ The full docs hub is **[docs/]({{ '/docs/' | relative_url }})**, grouped by task
 | [Incident Webhook]({{ '/docs/incidents-webhook.html' | relative_url }}) | Connect PagerDuty, Datadog, or Alertmanager for change failure rate and MTTR |
 | [Support]({{ '/docs/support.html' | relative_url }}) | Support cases with a stated response target: named contacts, three levels, severity, measured first response |
 | [On-call Paging]({{ '/docs/oncall-paging.html' | relative_url }}) | Waking a human for support criticals through PagerDuty Events v2 — off by default |
+| [Release Notes]({{ '/docs/release-notes.html' | relative_url }}) | What changed in each release, why, and what you will see |
 
 ### Runbooks
 

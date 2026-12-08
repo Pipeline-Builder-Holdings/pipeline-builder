@@ -183,6 +183,15 @@ describe('POST /user/tokens/revoke-all', () => {
     expect(mockIssueTokens).toHaveBeenCalledWith(expect.anything(), 'org-1', expect.objectContaining({ kind: 'interactive', permissions: ['plugins:read'] }));
   });
 
+  it('a MACHINE credential revokes everything but is never turned into an interactive session', async () => {
+    // Same reason device approval refuses a machine slot: the replacement would
+    // trade a fixed-lifetime stored credential for an open-ended sign-in.
+    mockFindRefreshSession.mockResolvedValue({ id: 'slot-1', kind: 'machine' });
+    const res = await call(revokeAllTokens, { user: person, body: {}, headers: {} });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockIssueTokens).not.toHaveBeenCalled();
+  });
+
   it('an exchanged key token revokes everything but gets NO replacement session', async () => {
     const keyToken = { sub: 'u1', token_use: 'api_key', jti: 'k1', amr: ['pwd'], aal: 1, auth_time: 0 };
     const res = await call(revokeAllTokens, { user: keyToken, body: {}, headers: {} });

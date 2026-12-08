@@ -117,14 +117,7 @@ export const removeUserGrant = withController('Remove user grant', async (req, r
     // bumps tokenVersion, clears the refresh-session slots) atomically.
     const { changed } = await revokePlatformAdmin(userId);
     if (changed) {
-      // `affectedOrgId` is the SYSTEM org, not whatever org the operator happens
-      // to be browsing. Without it `audit()` falls back to the actor's active
-      // org, so minting a platform administrator from a tenant context wrote the
-      // row into THAT tenant: it entered the tenant's hash chain (keyed on
-      // `affectedOrgId ?? orgId`), the tenant's own `audit:read` holders could
-      // read it, and the system org's trail never showed the grant at all. This
-      // route has no `requireSystemOrg`, so a tenant context is reachable; every
-      // sibling operator action in user-admin.ts already passes this.
+      // Filed under the SYSTEM org for the same reason as the grant above.
       audit(req, 'admin.superadmin.revoke', {
         targetType: 'user',
         targetId: userId,

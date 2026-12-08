@@ -1,6 +1,6 @@
 // GENERATED FROM docs/dora-metrics.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 3911849fc028eeaf04f351373894059074ce2a0d47e093031734891503c53e7c
+// SOURCE-SHA256: 5d20df1f4ce966a5d61534da1e2238603a330f1db578b10d9b8fab112649bbbd
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -135,7 +135,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The correlation window is per-org, self-serve from Settings → Incident Reporting (org-admin), or via PUT /api/reports/settings/incidents. Retention is set by the plan and any retention packs bought in billing; see Retention."
+          "content": "The correlation window is per-org, self-serve from Settings → Incident reporting (org-admin), or via PUT /api/reports/settings/incidents. Retention is set by the plan and any retention packs bought in billing; see Retention."
         }
       ]
     },
@@ -196,7 +196,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A pipeline created in the dashboard (Generate from Git, manual create, a template) is a config until it is deployed. Registering, deploying and running it through a pipeline runner all need its project and organization, because they name its stack. So when a configuration generated from Git has either one blank, Create first asks for them in a Name the pipeline prompt. The project defaults to the repository's name and the organization to your organization's name; Cancel creates nothing. Its page says Not deployed yet with the deploy command. Run pipeline does not deploy: it starts an already-deployed CodePipeline through a pipeline runner. A page that says Deployed but not registered belongs to a pipeline that has reported before but whose registration was removed. It registers itself again on its next pipeline event."
+          "content": "A pipeline created in the dashboard (Generate from Git, manual create, a template) is a config until it is deployed. Registering, deploying and running it through a pipeline runner all need its project and organization, because they name its stack. So when a configuration generated from Git has no project, Create first asks for one in a Name the pipeline prompt. The project defaults to the repository's name; the organization is your organization's pipeline identity, shown read-only (it is not a choice — see Pipeline naming); Cancel creates nothing. Its page says Not deployed yet: with Deploy (to the page's deploy panel) when a runner can deploy it, otherwise with the deploy command. Run pipeline does not deploy: it starts an already-deployed CodePipeline through a pipeline runner. A page that says Deployed but not registered belongs to a pipeline that has reported before but whose registration was removed. It registers itself again on its next pipeline event."
         },
         {
           "type": "text",
@@ -366,7 +366,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A stakeholder report's DORA sections run the same queries as /dora and /dora/trend with the org's incident correlation window (Settings → Incident Reporting), read once per report run — so a report's change failure rate and time to restore match the dashboard for the same period, including for an org with a custom window. The window the report used is stored in its frozen snapshot (incidentWindowHours) and stated in its methodology footer, so a report re-opened after an admin changes the setting still says which window its numbers came from — and its numbers do not change."
+          "content": "A stakeholder report's DORA sections run the same queries as /dora and /dora/trend with the org's incident correlation window (Settings → Incident reporting), read once per report run — so a report's change failure rate and time to restore match the dashboard for the same period, including for an org with a custom window. The window the report used is stored in its frozen snapshot (incidentWindowHours) and stated in its methodology footer, so a report re-opened after an admin changes the setting still says which window its numbers came from — and its numbers do not change."
         }
       ]
     },
@@ -718,7 +718,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Configured self-serve from Settings → Incident Reporting (org-admin). See Incident webhook for the full contract, payload, provider setup, token issuance and admin UI."
+          "content": "Configured self-serve from Settings → Incident reporting (org-admin). See Incident webhook for the full contract, payload, provider setup, token issuance and admin UI."
         },
         {
           "type": "text",
@@ -755,7 +755,7 @@ export const doraMetricsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Range. from / to are optional. With neither, the window is the trailing 30 days and the response is unchanged. An explicit window is capped at the org's DORA retention width and from is floored at the retention horizon, the same rule /dora applies, using the account root's retention. An invalid tz or an inverted or over-wide range returns 400. The scorecard is one aggregate over the window, so tz only changes the grade history's window boundaries.",
+            "Range. from / to are optional. With neither, the window is the trailing 30 days, floored at the org's DORA retention horizon, so a plan that keeps fewer than 30 days of DORA data is never scored past it. An explicit window is capped at the org's DORA retention width and from is floored at the retention horizon, the same rule /dora applies, using the account root's retention. An invalid tz or an inverted or over-wide range returns 400. The scorecard is one aggregate over the window, so tz only changes the grade history's window boundaries.",
             "Grade history. Returns the score and grade for each of the last periods (default and maximum 12) calendar weeks or months, oldest first. Windows are bounded in tz, and weeks start on weekStart. The current window is cut off at now (partial: true). A window the retention horizon cuts starts at the horizon (truncated: true), and a window wholly before it is left out. Nothing is stored: each window is scored on the fly with the scorecard's own function, so a point equals GET …/scorecard?from=<point.from>&to=<point.to>. Compliance and security are current-state signals, read once and applied to every window, so the history moves with delivery (DORA) only. Weekly windows often have fewer than 5 deploys, and their DORA bands are then unscored (\"Not enough data\"), the same as on the card. A window whose DORA scan fails is unavailable (a gap, never an F).",
             "Org history. Covers the same page of pipelines as the leaderboard. It returns each window's org averageScore and grade, which equal the leaderboard's averageScore for that window, plus every row's points, so the leaderboard draws its per-row strips from one read. It costs up to limit × periods per-pipeline DORA scans, runs ORG_SCORECARD_CONCURRENCY at a time, and is reused for 5 minutes per viewer and query, like the roll-up.",
             "Gates. All four need advanced_reporting. The per-pipeline card and its history are on pipelines:read, because roles that hold pipelines:read without reports:read see the pipeline page today. The org leaderboard and its history are reporting data and use reports:read. See Permission Contract."
@@ -807,7 +807,7 @@ export const doraMetricsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Reading it. Settings → Incident Reporting → Retention shows both windows read-only, with a link to the retention packs. GET /api/reports/retention (reports:read, no advanced_reporting) returns the effective eventRetentionDays / doraRetentionDays and the widest range each report serves. Values are 1–730 days, or the -1 unlimited sentinel from the unlimited tier."
+          "content": "Reading it. Settings → Incident reporting → Retention shows both windows read-only, with a link to the retention packs. GET /api/reports/retention (reports:read, no advanced_reporting) returns the effective eventRetentionDays / doraRetentionDays and the widest range each report serves. Values are 1–730 days, or the -1 unlimited sentinel from the unlimited tier."
         },
         {
           "type": "text",

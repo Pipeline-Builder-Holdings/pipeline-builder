@@ -4,7 +4,7 @@
 /** Small shared helpers of the ecosystem services (no I/O). */
 
 import { isSystemOrgId, ErrorCode, MAX_RECIPIENT_RULES, type ListingState } from '@pipeline-builder/api-core';
-import type { PluginListing } from '@pipeline-builder/pipeline-data';
+import type { PluginListing, PluginPublishRequest } from '@pipeline-builder/pipeline-data';
 import { z } from 'zod';
 
 import { EcosystemError } from './context.js';
@@ -35,6 +35,21 @@ export const ACTIVE_LISTING_STATES = ['listed', 'unmaintained'] as const satisfi
 
 /** Whether a listing is live in the directory. */
 export const isActiveListing = (l: Pick<PluginListing, 'state'>): boolean => (ACTIVE_LISTING_STATES as readonly string[]).includes(l.state);
+
+/**
+ * When the moderators' SLA clock starts for an open request, or null while it
+ * is not theirs to decide yet. A transfer waits on the RECEIVING publisher
+ * first (execute.ts refuses it until they accept), so its clock starts at their
+ * acceptance — paging the moderators about a transfer they cannot decide, or
+ * counting the receiver's days against them, was the wrong party's clock.
+ */
+export function moderationClockStart(r: Pick<PluginPublishRequest, 'kind' | 'payload' | 'createdAt'>): Date | null {
+  if (r.kind !== 'transfer') return new Date(r.createdAt);
+  const t = (r.payload as { transfer?: { response?: unknown; respondedAt?: unknown } } | null)?.transfer;
+  if (t?.response !== 'accepted') return null;
+  const at = typeof t.respondedAt === 'string' ? new Date(t.respondedAt) : null;
+  return at && !Number.isNaN(at.getTime()) ? at : new Date(r.createdAt);
+}
 
 /** How long a decided submission keeps its submitter email. */
 export const EMAIL_RETENTION_DAYS = 90;

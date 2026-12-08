@@ -27,7 +27,7 @@ export {
   listRolesWithMembers, addUserToRole, removeUserFromRole,
   createRole, updateRole, deleteRole, ecosystemRoleName,
 } from './role-crud.js';
-export { deliverEcosystemNotification, notifyEcosystemManagerChange } from './ecosystem-notifications.js';
+export { notifyEcosystemManagerChange } from './ecosystem-notifications.js';
 export {
   serviceAccountRoles, serviceAccountRolesFor, setServiceAccountRoles, clearServiceAccountRoles,
 } from './service-account-roles.js';

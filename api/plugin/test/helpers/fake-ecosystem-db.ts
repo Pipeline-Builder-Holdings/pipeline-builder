@@ -372,6 +372,23 @@ export function createFakeEcosystemDb(): FakeEcosystemDb {
           then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) => Promise.resolve().then(doInsert).then(resolve, reject),
           // Upsert on the conflict target's columns: an existing row with the
           // same values is updated with `set`, otherwise the row is inserted.
+          // Insert-unless-present on the conflict target's columns (the
+          // table's key): only the rows actually inserted are returned. Takes
+          // one row or several, like drizzle.
+          onConflictDoNothing: (opts: { target: Col[] }) => {
+            const doInsertNew = () => {
+              const out: Row[] = [];
+              for (const row of Array.isArray(v) ? v as NewRow[] : [v]) {
+                if (table(name).some((r) => opts.target.every((c) => cmpValue(r[c.__col]) === cmpValue(row[c.__col])))) continue;
+                out.push(seed(name, row));
+              }
+              return out;
+            };
+            return {
+              returning: async () => doInsertNew().map((r) => ({ ...r })),
+              then: (resolve: (x: unknown) => unknown, reject: (e: unknown) => unknown) => Promise.resolve().then(doInsertNew).then(resolve, reject),
+            };
+          },
           onConflictDoUpdate: (opts: { target: Col[]; set: NewRow }) => {
             const doUpsert = () => {
               const hit = table(name).find((r) => opts.target.every((c) => cmpValue(r[c.__col]) === cmpValue(v[c.__col])));

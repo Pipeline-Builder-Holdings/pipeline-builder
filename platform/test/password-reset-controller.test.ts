@@ -95,11 +95,38 @@ describe('POST /auth/password/reset-request', () => {
     expect(mockCreateEvent).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failure', details: { reason: 'email-failed' } }));
   });
 
+  it('answers BEFORE the account lookup finishes (its work differs per outcome)', async () => {
+    // Unknown address = one read; a real one = SSO lookup + token upsert. Doing
+    // that work before answering made response time an account-existence oracle.
+    let finishLookup!: (v: unknown) => void;
+    mockRequest.mockReturnValue(new Promise((r) => { finishLookup = r; }));
+    const res = makeRes();
+
+    await Promise.race([requestReset(req, res), tick()]);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json.mock.calls[0][0]).toMatchObject({ message: RESET_REQUEST_MESSAGE });
+
+    finishLookup({ dispatched: false, reason: 'unknown-email' });
+    await tick();
+    expect(mockIncCounter).toHaveBeenCalledWith('platform_password_reset_requests_total', { result: 'unknown_email' });
+  });
+
+  it('a failed lookup after the answer is logged, never surfaced', async () => {
+    mockRequest.mockRejectedValue(new Error('mongo down'));
+    const res = makeRes();
+    await requestReset(req, res);
+    await tick();
+    expect(res.status).toHaveBeenCalledTimes(1);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockIncCounter).toHaveBeenCalledWith('platform_password_reset_requests_total', { result: 'error' });
+  });
+
   it('answers identically when nothing is dispatched', async () => {
     mockRequest.mockResolvedValue({ dispatched: false, reason: 'unknown-email' });
     const res = makeRes();
 
     await requestReset(req, res);
+    await tick();
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json.mock.calls[0][0]).toMatchObject({ message: RESET_REQUEST_MESSAGE });

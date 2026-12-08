@@ -27,7 +27,7 @@ export interface PersonalAccessTokenData {
   serviceAccountId?: Types.ObjectId | null;
   /** SHA-256 (hex) of the presented key — the only stored form of the secret. */
   keyHash: string;
-  /** Key-kind prefix (`pb_pat` today; `pb_sa` once service accounts ship). */
+  /** Key-kind prefix: `pb_pat` (a person's key) or `pb_sa` (a service account's). */
   prefix: ApiKeyPrefix;
   /** Last four characters of the key, for display alongside `prefix`. */
   last4: string;
@@ -96,7 +96,7 @@ const personalAccessTokenSchema = new Schema<PersonalAccessTokenData>(
     // `api-key-service` is the single writer and always sets one.
     userId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     serviceAccountId: { type: Schema.Types.ObjectId, ref: 'ServiceAccount', default: null, index: true },
-    keyHash: { type: String, required: true, unique: true, index: true },
+    keyHash: { type: String, required: true, unique: true },
     prefix: { type: String, required: true, enum: [...API_KEY_PREFIXES] },
     last4: { type: String, required: true, maxlength: 8 },
     name: { type: String, required: true, trim: true, maxlength: 100 },
@@ -105,7 +105,9 @@ const personalAccessTokenSchema = new Schema<PersonalAccessTokenData>(
     // a key that authenticates but may do nothing — and must not be confused
     // with "no subset", which means full access.
     permissions: { type: [String], default: undefined },
-    organizationId: { type: Schema.Types.ObjectId, default: null },
+    // Indexed: the org soft-delete revoke, the org export / purge legs and the
+    // reporting key count all select keys by org.
+    organizationId: { type: Schema.Types.ObjectId, default: null, index: true },
     ipAllowlist: { type: [String], default: undefined },
     createdUserAgent: { type: String, default: null, maxlength: 128 },
     createdIp: { type: String, default: null, maxlength: 64 },

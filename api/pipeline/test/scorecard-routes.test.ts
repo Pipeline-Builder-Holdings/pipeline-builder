@@ -102,7 +102,7 @@ describe('GET /:id/scorecard', () => {
   });
 
   it('threads the org incidentWindowHours OVERRIDE into the DORA compute', async () => {
-    mockGetIncidentSettings.mockResolvedValue({ incidentWindowHours: 72, defaultWindowHours: 24 });
+    mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: 72 }));
     await handler()({ params: { id: 'p1' } }, res());
     expect(mockGetDoraMetrics).toHaveBeenCalledWith(
       'acme', expect.any(String), expect.any(String), ['acme'],
@@ -111,7 +111,7 @@ describe('GET /:id/scorecard', () => {
   });
 
   it('passes undefined when the org has NO incident-window override (env default)', async () => {
-    mockGetIncidentSettings.mockResolvedValue({ incidentWindowHours: null, defaultWindowHours: 24 });
+    mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: null }));
     await handler()({ params: { id: 'p1' } }, res());
     expect(mockGetDoraMetrics).toHaveBeenCalledWith(
       'acme', expect.any(String), expect.any(String), ['acme'],
@@ -122,7 +122,7 @@ describe('GET /:id/scorecard', () => {
   it('scores security against the ROW id, so a mixed-case path id still sees its exposures', async () => {
     const lower = 'abcdef00-0000-4000-8000-0000000000ab';
     mockFindById.mockResolvedValue({ id: lower, name: 'P1' });
-    mockGetIncidentSettings.mockResolvedValue({ incidentWindowHours: null, defaultWindowHours: 24 });
+    mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: null }));
     mockOpenExposures.mockResolvedValueOnce([{ pipelineId: lower, criticalCount: 2, highCount: 1, topFindings: [] }]);
     await handler()({ params: { id: lower.toUpperCase() } }, res());
     const [, , payload] = mockSendSuccess.mock.calls[0];
@@ -130,7 +130,7 @@ describe('GET /:id/scorecard', () => {
   });
 
   it('returns the scorecard consuming the response deploymentFrequency.level', async () => {
-    mockGetIncidentSettings.mockResolvedValue({ incidentWindowHours: null, defaultWindowHours: 24 });
+    mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: null }));
     await handler()({ params: { id: 'p1' } }, res());
     const [, , payload] = mockSendSuccess.mock.calls[0];
     expect(payload.scorecard.dora.deploymentFrequency).toBe('high');
@@ -148,7 +148,7 @@ describe('GET /scorecard (org-wide roll-up)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetDoraMetrics.mockResolvedValue(sampleDora);
-    mockGetIncidentSettings.mockResolvedValue({ incidentWindowHours: null, defaultWindowHours: 24 });
+    mockGetIncidentSettings.mockResolvedValue(settings({ incidentWindowHours: null }));
     rollupCacheStore.clear();
     viewer = 'user-1';
     router = createScorecardRoutes();
@@ -409,6 +409,14 @@ describe('scorecard range (?from&to&tz)', () => {
     const [, from] = mockGetDoraMetrics.mock.calls[0] as [string, string];
     expect(Date.parse(from)).toBeGreaterThan(Date.parse(old.from));
     expect(Math.abs(Date.parse(from) - (Date.now() - 20 * DAY))).toBeLessThan(5_000);
+  });
+
+  it('floors the DEFAULT window at the DORA retention horizon too (a 7-day plan never scores 30 days)', async () => {
+    mockGetIncidentSettings.mockResolvedValue(settings({ doraRetentionDays: 7 }));
+    await routeHandler(router, '/:id/scorecard')({ params: { id: 'p1' }, query: {} }, resStub());
+    const [, from, to] = mockGetDoraMetrics.mock.calls[0] as [string, string, string];
+    expect(Math.abs(Date.parse(from) - (Date.now() - 7 * DAY))).toBeLessThan(5_000);
+    expect(Math.abs(Date.parse(to) - Date.now())).toBeLessThan(5_000);
   });
 
   it('reads the retention of the account ROOT for a team caller', async () => {

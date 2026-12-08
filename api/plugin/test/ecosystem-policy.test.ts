@@ -300,6 +300,15 @@ describe('evaluateAutoRule', () => {
     ]));
   });
 
+  it.each([
+    ['the signature is unknown', { signed: undefined }],
+    ['the scan is unknown', { scanned: undefined }],
+    ['the contract diff is unknown', { diff: undefined }],
+    ['the vulnerability delta is unknown', { vuln: undefined }],
+  ])('fails closed on a new version when %s (the version row was not found)', (_why, over) => {
+    expect(evaluateAutoRule(official, ctx(over)).eligible).toBe(false);
+  });
+
   it('lets a security-lane fix past the caps', () => {
     expect(evaluateAutoRule(official, ctx({ approvedToday: 99, approvedTodayForListing: 9, securityLane: true })).eligible).toBe(true);
   });

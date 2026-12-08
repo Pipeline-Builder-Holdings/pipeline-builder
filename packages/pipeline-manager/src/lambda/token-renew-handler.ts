@@ -3,8 +3,9 @@
 
 /**
  * Scheduled KEY ROTATOR for the service-account credential in Secrets Manager.
- * Deployed + scheduled (once a day) by `pipeline-manager infra store-token
- * --schedule`.
+ * Deployed + scheduled (once a day) by `pipeline-manager infra setup-account`
+ * (the account connector's KEY RENEWAL part), for every credential
+ * `infra store-token` has stored in its home region when it runs.
  *
  * The stored credential is an opaque `pb_sa_…` key, and platform rotates it
  * through two small pre-auth endpoints where the KEY ITSELF is the authorization

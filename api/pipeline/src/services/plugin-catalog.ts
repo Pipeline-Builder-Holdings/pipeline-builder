@@ -132,6 +132,21 @@ const KNOWN_TECH_TERMS = [
   'gradle', 'maven', 'npm', 'yarn', 'pnpm', 'cargo', 'pip', 'poetry', 'composer',
 ];
 
+/** The known technology terms a prompt names as whole words ("pipeline" does not name "pip", nor "google" "go"). */
+function promptTechTerms(prompt: string): string[] {
+  const text = prompt.toLowerCase();
+  return KNOWN_TECH_TERMS.filter((t) => new RegExp(`(?<![a-z0-9])${t.replace(/[.]/g, '\\.')}(?![a-z0-9])`).test(text));
+}
+
+/**
+ * Whether a plugin's name names `term`: one of its hyphen/underscore-separated
+ * parts IS the term, or — for a term of 4+ characters — starts with it
+ * (`nodejs-build` for "node"). A bare substring matched "go" in "mongo-backup".
+ */
+function nameMatches(name: string, term: string): boolean {
+  return name.toLowerCase().split(/[-_/\s]+/).some((part) => part === term || (term.length >= 4 && part.startsWith(term)));
+}
+
 /** Filter plugins to those relevant for a detected project context. */
 function filterPluginsByContext(plugins: PluginSummary[], terms: string[]): PluginSummary[] {
   const contextTerms = new Set(terms.map(t => t.toLowerCase()));
@@ -140,11 +155,7 @@ function filterPluginsByContext(plugins: PluginSummary[], terms: string[]): Plug
   const filtered = plugins.filter(p => {
     if (UNIVERSAL_CATEGORIES.has((p.category || '').toLowerCase())) return true;
     if ((p.keywords ?? []).some(k => contextTerms.has(k.toLowerCase()))) return true;
-    const nameLower = p.name.toLowerCase();
-    for (const term of contextTerms) {
-      if (nameLower.includes(term)) return true;
-    }
-    return false;
+    return [...contextTerms].some((term) => nameMatches(p.name, term));
   });
 
   return filtered.length > 0 ? filtered : plugins;
@@ -254,7 +265,7 @@ export async function getFilteredPlugins(
   const allPlugins = await getAvailablePlugins(orgId);
 
   const terms = 'prompt' in context
-    ? KNOWN_TECH_TERMS.filter(t => context.prompt.toLowerCase().includes(t))
+    ? promptTechTerms(context.prompt)
     : [...context.languages, ...context.frameworks, context.projectType].filter(Boolean);
 
   return terms.length > 0 ? filterPluginsByContext(allPlugins, terms) : allPlugins;

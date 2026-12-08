@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/access-key-cutover.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 78f00baf048000ff9ecaa00efa9a6dfa33bea3b25993cede3d01a0c8b42810df
+// SOURCE-SHA256: baab39eb99d6f32899be16a36a7dfbf7b7518233ce86eb22c2c46332647f803c
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -32,7 +32,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "A key is shown once. Only its SHA-256 is stored, so a lost key is reissued, never recovered.",
             "Every step is repeatable. Re-running it rotates rather than duplicates.",
             "registry-push is not optional on AWS — synth wires it into every build image unconditionally.",
-            "Run infra setup-account after storing the ingest key, or the Lambda reads the platform secret and every ingest is refused 403 (no reporting:ingest scope).",
+            "Store the ingest key before infra setup-account. With reporting on (the default), setup-account refuses to install or update the connector until pipeline-builder/{orgId}/reporting-ingest exists in its home region (--no-reporting installs without it).",
             "Keys are per organization. The stored secrets live at pipeline-builder/{orgId}/…, so each org you onboard needs its own.",
             "audit tokens is the check that matters — it lists every stored credential, its expiry, and whether it is a key at all."
           ]
@@ -83,7 +83,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
             "the registry-push credential CodeBuild presents as Basic auth — required, because synth wires it into every build image unconditionally;",
             "the pipeline_registry:write credential pipeline deploy --store-tokens registers the pipeline with — event ingestion attributes events through that registry;",
             "the reporting:ingest credential the events Lambda reads.",
-            "Redeploy the ingestion Lambda with  so it reads the reporting-ingest secret.",
+            "Install or update the account connector with pipeline-manager infra setup-account — the events Lambda reads the reporting-ingest secret, and setup-account refuses to proceed without it.",
             "Verify with pipeline-manager audit tokens — every stored credential, its expiry, and whether it is a key at all.",
             "Repeat per organization. These secrets are org-scoped; onboarding another org means provisioning its keys too."
           ]
@@ -109,12 +109,12 @@ export const runbookAccessKeysTopic: HelpTopic = {
             ],
             [
               "The reporting:ingest webhook token on the Incident Reporting page",
-              "Settings → Incident reporting",
-              "A scoped key, not a person's credential"
+              "Settings → Incident reporting (POST /user/keys with scope: reporting:ingest, 1-year life)",
+              "A scoped key: it carries only that scope, none of its creator's Roles"
             ],
             [
               "Stored platform credential (pipeline-manager infra store-token)",
-              "POST /organization/:id/service-accounts/:accountId/keys",
+              "POST /organization/:id/service-accounts/provision-key (find-or-create the account and issue its key in one step-up; the UI's New key uses POST /organization/:id/service-accounts/:accountId/keys)",
               "A service-account key. See Machine credentials below"
             ],
             [
@@ -263,7 +263,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Both writes are step-up gated. store-token --step-up auto (the default) re-verifies with the operator's password when one is given, and otherwise opens a browser approval (--step-up totp|browser|password forces one; --from-key stores a key issued in the web UI and needs no password). When you use the password, put it in the environment rather than on the command line (it shows in shell history and in provision plan output):"
+          "content": "Every key write is step-up gated. store-token --step-up auto (the default) re-verifies with the operator's password when one is given, and otherwise opens a browser approval (--step-up totp|browser|password forces one; --from-key stores a key issued in the web UI and needs no password). When you use the password, put it in the environment rather than on the command line (it shows in shell history and in provision plan output):"
         },
         {
           "type": "code",
@@ -272,7 +272,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Then synth and deploy every pipeline (pipeline-manager pipeline synth --id <id> --store-tokens, then deploy) so each build wires …/registry-push into its build image. There is no fallback to …/platform: with no …/registry-push secret, CodeBuild cannot pull its build images. A missing …/pipeline-registry-write secret does not break the build — the synth skips registration and says so — but that pipeline's events then cannot be attributed to its org."
+          "content": "Then synth and deploy every pipeline (PLATFORM_SECRET_NAME=pipeline-builder/<orgId>/platform pipeline-manager pipeline synth --id <id> --store-tokens, then deploy — --store-tokens refuses to run without PLATFORM_SECRET_NAME) so each build wires …/registry-push into its build image. There is no fallback to …/platform: with no …/registry-push secret, CodeBuild cannot pull its build images. A missing …/pipeline-registry-write secret does not break the build — the synth skips registration and says so — but that pipeline's events then cannot be attributed to its org."
         },
         {
           "type": "text",
@@ -345,7 +345,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
             ],
             [
               "deploy plugin/template/compliance loads",
-              "the system-org setup service account",
+              "the system-org setup service account (templates, compliance) and its official-catalog-loader account (plugins)",
               "an admin-password re-login puts a human password in a script"
             ]
           ]
@@ -364,7 +364,7 @@ export const runbookAccessKeysTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "platform_api_key_exchange_total{result=\"success\"} should rise to roughly (number of live keys) × (pods using them) per 5 minutes, and platform_api_key_exchange_failed_total{reason=\"unknown\"} should be zero. A reason=\"unknown\" that keeps climbing is an automation pointed at a key that was never issued or has been revoked — find it in the audit log (user.key.exchange.failed, which records the client IP and user-agent) rather than waiting for a ticket."
+          "content": "platform_api_key_exchange_total{result=\"success\"} should rise to roughly (number of live keys) × (pods using them) per 5 minutes, and platform_api_key_exchange_failed_total{reason=\"unknown\"} should be zero. A reason=\"unknown\" that keeps climbing is an automation pointed at a key that was never issued (a revoked key counts under reason=\"revoked\", an expired one under reason=\"expired\") — find it in the audit log (user.key.exchange.failed, which records the client IP and user-agent) rather than waiting for a ticket."
         },
         {
           "type": "list",

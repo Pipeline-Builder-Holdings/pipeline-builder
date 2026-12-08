@@ -32,7 +32,7 @@
  * pipeline's risk acceptances). It NEVER refuses a save — vulnerability state
  * only grades — so it comes back as {@link StepVulnWarnings} next to the
  * contract violations ({@link checkPluginContracts}), for the save response.
-  */
+ */
 
 import {
   assessVersionVulns, createLogger, errorMessage, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
@@ -129,50 +129,44 @@ export interface StepContractViolation {
   refusal?: { code: ResolutionRefusal['code'] | 'VALIDATION_ERROR' | 'TOOLCHAIN_PIN_VIA_RELEASE'; reason: string; message: string };
 }
 
+/** The step fields a step-level report names. */
+type StepIdentity = { path: string; label: string; name: string; publisher?: string | null };
+
+/** `publisher/name`, or the bare name of an unqualified reference. */
+const qualifiedName = (p: { name: string; publisher?: string | null }): string => (p.publisher ? `${p.publisher}/${p.name}` : p.name);
+
+/** A step's plugin that cannot be used at all: no contract to check, just why. */
+function stepRefusal(step: StepIdentity, version: string, refusal: NonNullable<StepContractViolation['refusal']>): StepContractViolation {
+  return { path: step.path, step: step.label, plugin: qualifiedName(step), version, missing: [], invalid: [], refusal };
+}
+
 /**
  * A managed `cdk-synth` step carrying its own version (or row id): refused —
  * the toolchain is pinned as a whole release with `toolchain.release`.
  */
-function pinViaReleaseViolation(step: { path: string; label: string; name: string; publisher?: string | null }, version: string): StepContractViolation {
-  return {
-    path: step.path,
-    step: step.label,
-    plugin: step.publisher ? `${step.publisher}/${step.name}` : step.name,
-    version,
-    missing: [],
-    invalid: [],
-    refusal: {
-      code: 'TOOLCHAIN_PIN_VIA_RELEASE',
-      reason: 'pin_via_release',
-      message: 'cdk-synth is part of the managed toolchain and can\'t be pinned on its own: remove filter.version and pin the whole release with toolchain.release.',
-    },
-  };
+function pinViaReleaseViolation(step: StepIdentity, version: string): StepContractViolation {
+  return stepRefusal(step, version, {
+    code: 'TOOLCHAIN_PIN_VIA_RELEASE',
+    reason: 'pin_via_release',
+    message: 'cdk-synth is part of the managed toolchain and can\'t be pinned on its own: remove filter.version and pin the whole release with toolchain.release.',
+  });
 }
 
-/**
- * The managed build image (`pipeline-bootstrap`, pluginType `BuildImage`) is the
- * image the synth and self-mutation RUN ON, never a step of its own.
- * Refused by name before any
- * lookup (a tenant can't resolve the system row, and the name is reserved) and
- * by the resolved plugin's type.
- */
 /** `PluginType.BUILD_IMAGE`. */
 const BUILD_IMAGE: PluginType = 'BuildImage';
 
-function buildImageStepViolation(step: { path: string; label: string; name: string; publisher?: string | null }, version: string): StepContractViolation {
-  return {
-    path: step.path,
-    step: step.label,
-    plugin: step.publisher ? `${step.publisher}/${step.name}` : step.name,
-    version,
-    missing: [],
-    invalid: [],
-    refusal: {
-      code: 'VALIDATION_ERROR',
-      reason: 'build_image_not_a_step',
-      message: `${step.name} is a build image (pluginType BuildImage), not a pipeline step; the toolchain release runs every synth on it.`,
-    },
-  };
+/**
+ * The managed build image (`pipeline-bootstrap`, pluginType `BuildImage`) is the
+ * image the synth and self-mutation RUN ON, never a step of its own. Refused by
+ * name before any lookup (a tenant can't resolve the system row, and the name is
+ * reserved) and by the resolved plugin's type.
+ */
+function buildImageStepViolation(step: StepIdentity, version: string): StepContractViolation {
+  return stepRefusal(step, version, {
+    code: 'VALIDATION_ERROR',
+    reason: 'build_image_not_a_step',
+    message: `${step.name} is a build image (pluginType BuildImage), not a pipeline step; the toolchain release runs every synth on it.`,
+  });
 }
 
 /** What a step's reference resolves to: a plugin, a refusal, or nothing at all. */
@@ -393,7 +387,7 @@ async function gradeSteps(
       out.push({
         path: r.path,
         step: r.step,
-        plugin: p.publisher ? `${p.publisher}/${p.name}` : p.name,
+        plugin: qualifiedName(p),
         version: p.version,
         severity: assessment.severity,
         warnings: assessment.warnings.map((w) => ({
@@ -415,7 +409,7 @@ function toViolation(path: string, step: string, plugin: ResolvedContractPlugin,
   return {
     path,
     step,
-    plugin: plugin.publisher ? `${plugin.publisher}/${plugin.name}` : plugin.name,
+    plugin: qualifiedName(plugin),
     version: plugin.version,
     missing: issues.filter((i) => i.problem === 'missing').map((i) => `${i.kind}.${i.key}`),
     invalid: issues
@@ -489,25 +483,12 @@ export async function checkPluginContracts(
     }
     const resolution = await resolve(pluginLookupFilter(step));
     if (!resolution) {
-      unresolved.push({
-        path: step.path,
-        step: step.label,
-        plugin: step.publisher ? `${step.publisher}/${step.name}` : step.name,
-        version: typeof step.filter?.version === 'string' ? step.filter.version : '',
-      });
+      unresolved.push({ path: step.path, step: step.label, plugin: qualifiedName(step), version: stepVersion });
       continue;
     }
     if ('refusal' in resolution) {
       const { code, reason, message } = resolution.refusal;
-      violations.push({
-        path: step.path,
-        step: step.label,
-        plugin: step.publisher ? `${step.publisher}/${step.name}` : step.name,
-        version: typeof step.filter?.version === 'string' ? step.filter.version : '',
-        missing: [],
-        invalid: [],
-        refusal: { code, reason, message },
-      });
+      violations.push(stepRefusal(step, stepVersion, { code, reason, message }));
       continue;
     }
     if (resolution.plugin.pluginType === BUILD_IMAGE) {
@@ -557,6 +538,7 @@ export async function recordPipelineResolution(
   props: unknown,
 ): Promise<void> {
   try {
+    const releasePin = toolchainReleasePin(props);
     // The assembly is shared with the plugin service, which re-resolves the
     // declared side when a publish / yank / delete moves a range (pipeline-data
     // `declaredResolution`); the resolver is this module's, so a save records
@@ -574,7 +556,6 @@ export async function recordPipelineResolution(
       })),
       resolve: (filter) => {
         const parsed = PluginFilterSchema.safeParse(filter);
-        const releasePin = toolchainReleasePin(props);
         return parsed.success
           ? resolveContractPlugin(parsed.data as Partial<PluginFilter>, orgId, parentOrgId, releasePin ? { releasePin } : {})
           : Promise.resolve(null);

@@ -4,7 +4,7 @@
 import bcrypt from 'bcryptjs';
 import mongoose, { Schema, type HydratedDocument, type Model } from 'mongoose';
 import { config } from '../config/index.js';
-import { PASSWORD_RULES } from '../constants/password.js';
+import { PASSWORD_MAX_LENGTH, PASSWORD_RULES } from '../constants/password.js';
 import { OAUTH_PROVIDER_NAMES } from '../types/oauth-provider.js';
 
 /**
@@ -88,12 +88,10 @@ export interface UserData {
   emailVerificationToken?: string;
   emailVerificationExpires?: Date;
   /**
-   * Global super-admin flag. When true, this user is a Pipeline Builder
-   * operator and `isSystemAdmin()` returns true regardless of which org
-   * they're currently scoped to. Replaces "membership in the well-known
-   * 'system' org" as the canonical sysadmin signal; both still work during
-   * the rollout. New ops users should get this flag instead of being
-   * added to the system org.
+   * Global super-admin flag — the ONLY sysadmin signal. When true, this user is
+   * a Pipeline Builder operator: access tokens carry the `isSuperAdmin` claim and
+   * `isSystemAdmin()` returns true regardless of which org they're scoped to.
+   * Membership in the system org confers nothing by itself.
    *
    * Hide from default queries — operators can't grant themselves this via
    * the user-profile API; it's set by the bootstrap allowlist, the sysadmin
@@ -276,7 +274,8 @@ const userSchema = new Schema<UserData, UserModel, UserMethods>(
     isSuperAdmin: {
       type: Boolean,
       default: false,
-      // Indexed because token-issuance hot-path reads it on every login.
+      // Indexed for the "every sysadmin" lookups (`find` / `countDocuments`
+      // on `{ isSuperAdmin: true }`); reading the flag off one user needs none.
       index: true,
       // Hidden from default queries — see the interface JSDoc above.
       // Callers must `.select('+isSuperAdmin')` to read it.
@@ -355,13 +354,17 @@ const userSchema = new Schema<UserData, UserModel, UserMethods>(
 );
 
 /**
- * Validate password strength (the rules in constants/password.ts). Returns the first violation message or `null`
- * if the value satisfies every rule in `PASSWORD_RULES` and meets the
- * configured minimum length.
+ * Validate password strength (the rules in constants/password.ts) — the same
+ * bounds the API's `passwordSchema` applies, so a value one accepts the other
+ * never refuses. Returns the first violation message or `null`.
  */
 function validatePasswordStrength(password: string): string | null {
   if (password.length < config.auth.passwordMinLength) {
     return `Password must be at least ${config.auth.passwordMinLength} characters`;
+  }
+  // bcrypt reads only 72 bytes, and an unbounded value is a hashing DoS.
+  if (password.length > PASSWORD_MAX_LENGTH) {
+    return `Password must be at most ${PASSWORD_MAX_LENGTH} characters`;
   }
   for (const rule of PASSWORD_RULES) {
     if (!rule.test.test(password)) return rule.message;

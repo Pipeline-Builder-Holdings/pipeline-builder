@@ -7,7 +7,6 @@ const complianceClient = createComplianceClient();
 
 type ValidateResult = Awaited<ReturnType<typeof complianceClient.validatePipeline>>;
 
-/** The existing-row fields the compliance re-check reads. */
 /** The stored pipeline an update starts from: its id, plus whatever rule-readable columns the caller has. */
 export interface ComplianceCheckedPipeline {
   id: string;

@@ -17,7 +17,7 @@ import { incCounter } from '@pipeline-builder/api-server';
 import type { ExternalSubscriptionResult, PaymentProvider } from './payment-provider.js';
 import type { MarketplaceConfig } from '../config.js';
 import { isUsablePrice } from '../helpers/marketplace-credit.js';
-import { licenseIdOf } from '../helpers/marketplace-license.js';
+import { licenseIdOf, selectActiveEntitlement } from '../helpers/marketplace-license.js';
 import type { BillingInterval } from '../models/subscription.js';
 import { Subscription } from '../models/subscription.js';
 
@@ -42,6 +42,8 @@ export interface EntitlementResult {
   planId: string;
   dimension: string;
   isEntitled: boolean;
+  /** Whether `AWS_MARKETPLACE_DIMENSION_MAP` knows the dimension (else planId is the developer fallback). */
+  mapped: boolean;
   expirationDate?: Date;
 }
 
@@ -131,8 +133,7 @@ export class AWSMarketplaceProvider implements PaymentProvider {
     planId: string,
     _interval: BillingInterval,
   ): Promise<ExternalSubscriptionResult> {
-    const entitlements = await this.getEntitlements(customerId);
-    const activeEntitlement = entitlements.find((e) => e.isEntitled);
+    const activeEntitlement = selectActiveEntitlement(await this.getEntitlements(customerId));
 
     if (!activeEntitlement) {
       throw new Error(
@@ -354,6 +355,7 @@ export class AWSMarketplaceProvider implements PaymentProvider {
       return {
         planId,
         dimension,
+        mapped: Boolean(mapped),
         isEntitled: ent.Value?.IntegerValue !== undefined
           ? ent.Value.IntegerValue > 0
           : ent.Value?.BooleanValue === true || ent.Value?.StringValue === 'Enabled',

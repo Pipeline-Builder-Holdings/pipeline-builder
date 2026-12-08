@@ -24,7 +24,7 @@ How a failure inside the codebase becomes an HTTP response: **throw a typed `App
 
 Every expected, user-facing failure in service and handler code is expressed as a thrown error object that already knows its own HTTP status and machine-readable `code`. A single translation layer converts it to the wire format.
 
-This is for anyone writing service or route code in this repo. If you are instead *consuming* the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix and billing — and [Plugin Installing](plugin-installing.md#errors-you-may-see) are the reference you want.
+This is for anyone writing service or route code in this repo. If you are instead *consuming* the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and pipeline runner — and [Plugin Installing](plugin-installing.md#errors-you-may-see) are the reference you want.
 
 ## How it works
 
@@ -154,7 +154,7 @@ Each of these carries `details.checks` listing every eligibility check.
 
 | `code` | Status | When |
 |--------|:------:|------|
-| `QUOTA_EXCEEDED` | 429 | With `details.quotaType: 'listings'`: at (or, after a downgrade, over) the plan's listings limit. Every quota refusal carries `details: { quotaType, limit, used, resetAt, upgradeUrl, quota }` and a message naming the quota, the reset date and the upgrade page |
+| `QUOTA_EXCEEDED` | 429 | With `details: { quotaType: 'listings', used, limit }` (plus `rejected: true` when a pending publish request is rejected at approval): at (or, after a downgrade, over) the plan's listings limit. A quota refusal from the shared quota gate (`sendQuotaExceeded`: the `apiCalls` / `automationCalls` check and every counter reservation) carries `details: { quotaType, limit, used, resetAt, upgradeUrl, quota }`, `Retry-After` and `X-Quota-*` headers, and a message naming the quota, the reset date and the upgrade page — see [API Quotas → When a budget runs out](quotas.md#when-a-budget-runs-out) |
 | `AI_MEMBER_SHARE_EXCEEDED` | 429 | An `aiCalls` reservation refused by the account's optional per-member share (`aiCallsPerMemberPct`): the caller's own share for the period is spent, though the organization may have headroom. `details.quota` = `{ type: 'aiCalls', limit: <share>, used, remaining, resetAt }`; `Retry-After` = time to the period reset. See [API Quotas → AI calls](quotas.md#ai-calls) |
 | `AI_TOKEN_BUDGET_EXCEEDED` | 429 | An `aiCalls` reservation refused by the account's optional per-period token budget (`aiTokenBudget`, platform-key tokens in + out). `details.quota.limit` = the budget, `used` = tokens spent this period |
 | `PLUGIN_NOT_INSTALLED` | 403 | A plugin reference, or lookup, needs an install the org doesn't have. `details.reason`: `not_installed`, `pending_approval`, `denied`, `official_explicit` (the policy turned off implicit Official installs) or `version_outside_install` (the requested version is outside the install's range) |
@@ -240,9 +240,11 @@ The four `TOKEN_*` codes are the only 401s a client answers with a token refresh
 | `MISSING_REQUIRED_FIELD` | 400 | A required field is absent from the request body |
 | `DUPLICATE_ENTRY` | 409 | The write would create a record that already exists |
 | `IDEMPOTENCY_IN_PROGRESS` | 409 | A request with the same `Idempotency-Key` is still running. Retry shortly: once it finishes, a retry gets its answer |
+| `RATE_LIMIT_EXCEEDED` | 429 | A platform rate limiter (the per-IP limiter, or a per-org / per-user limiter such as Ask's) refused the request, or an AI provider is rate limiting. Unlike `QUOTA_EXCEEDED`, waiting a moment helps |
 | `PAYLOAD_TOO_LARGE` | 413 | The request body is larger than the route accepts |
 | `COMPLIANCE_VIOLATION` | 403 | A pipeline or plugin write broke one of your organization's blocking compliance rules. See [Compliance](compliance.md) |
 | `COMPLIANCE_SERVICE_UNAVAILABLE` | 503 | A pipeline create, update or deploy couldn't reach the compliance service to check the write, so it was refused rather than let through unchecked |
+| `SERVICE_UNAVAILABLE` | 503 | A dependency the request needs could not answer — for example a quota reservation the quota service could not confirm (`Retry-After: 5`; the org is not over its limit), or no AI provider configured |
 | `DATABASE_ERROR` | 500 | A database operation failed. The message never carries the SQL or its values |
 | `NOT_IMPLEMENTED` | 501 | The configured provider has no such capability |
 
@@ -277,6 +279,28 @@ Synth-time template errors, raised when a pipeline config or plugin spec with `{
 | `DISCOUNT_CEILING_EXCEEDED` | 400 | A discount's value is above the configured ceiling |
 | `DISCOUNT_NOT_FOUND` | 404 | The discount code is invalid or unknown |
 | `DISCOUNT_INACTIVE` | 409 | A token was requested for an inactive discount |
+
+## Pipeline runner codes
+
+Requests that go through a pipeline runner (the cross-account connector — see [AWS deployment → Cross-account pipeline runner](aws-deployment.md#cross-account-pipeline-runner)) use their own catalog, `RUNNER_ERRORS` in `packages/api-core/src/types/pipeline-runners.ts`, which fixes each code's status. None is retried by the platform except where noted.
+
+**The pipeline service's answers:**
+
+| `code` | Status | When |
+|--------|:------:|------|
+| `RUNNERS_UNAVAILABLE` | 409 | Runner deliveries can't happen at all right now. `details.reason`: `paused`, `encryption_not_configured` or `key_service` |
+| `NO_RUNNER`, `RUNNER_UNREACHABLE`, `AMBIGUOUS_RUNNER` | 409 | No runner can take the request, the runner it needs is unreachable, or more than one runner found the pipeline (an org has at most one runner per AWS account) |
+| `PIPELINE_NOT_FOUND_IN_RUNNERS` | 404 | No runner found the pipeline by its `pb.pipeline-id` tag |
+| `RUNNER_PING_FAILED` | 422 | The runner did not answer the signed ping |
+| `RUNNER_REVOKED`, `RUNNER_PENDING`, `RUNNER_LIMIT`, `RUNNER_LABEL_TAKEN`, `RUNNER_ACCOUNT_CHANGED` | 409 | The runner was revoked, has no Function URL yet, the org is at its limit of 20 runners, another runner already has the label, or the runner answered from another AWS account than it was pinned to (an admin must confirm it) |
+| `RUN_REQUEST_RATE_LIMITED`, `TOO_MANY_PENDING` | 429 | Too many runs requested for this pipeline in a short time, or the org already has too many runs waiting for a runner |
+| `RUNNER_KEY_UNREADABLE`, `RUNNER_KEY_MISSING`, `RUNNER_KEY_EXISTS`, `RUNNER_KEY_TRANSITION_IN_PROGRESS`, `RUNNER_KEY_NO_ROTATION`, `RUNNER_KEY_RETIRE_TOO_EARLY`, `RUNNER_KEY_INHERITED`, `RUNNER_KEY_MODE_ROOT_ORG` | 409 | The org's runner signing key can't be used or changed as asked (see [Secret rotation](runbooks/secret-rotation.md)) |
+| `RUNNER_KEY_CONFIRMATION_MISMATCH` | 400 | A key revoke's typed confirmation isn't the end of the active key id |
+| `RUNNER_DEPLOY_UNSUPPORTED`, `DEPLOY_RUNNER_REQUIRED`, `RUNNER_NOT_DEPLOYABLE`, `ALREADY_DEPLOYED`, `DEPLOY_IN_PROGRESS`, `DEPLOY_REGION_NOT_ALLOWED`, `TOOLCHAIN_TOO_OLD_FOR_DEPLOY`, `DEPLOY_NOT_CANCELLABLE` | 409 | A deploy through a runner can't start or be cancelled. `details` carries the specifics (`runners`, `reason`, `requestId`, `regions`, `toolchainRelease`) |
+| `DEPLOY_RATE_LIMITED`, `TOO_MANY_DEPLOYS` | 429 | `DEPLOY_REQUESTS_PER_HOUR` for the org, or `MAX_ACTIVE_DEPLOYS_PER_RUNNER` on the runner |
+| `DEPLOY_GRANT_INVALID` | 401 | The deploy job's grant or session was refused (`details.reason`) |
+
+**A runner's own answers** (recorded on the run request as its `errorCode`): `SIGNATURE_INVALID` (401); `RUNNER_REFUSED`, `RUNNER_PERMISSION_DENIED`, `DEPLOY_NOT_ENABLED`, `SOURCE_REGION_NOT_ALLOWED` (403); `PIPELINE_NOT_FOUND`, `DEPLOY_BUILD_NOT_FOUND`, `SOURCE_CONNECTION_NOT_FOUND`, `INSPECT_BUILD_NOT_FOUND` (404); `AMBIGUOUS_PIPELINE`, `PIPELINE_NOT_TAGGED`, `PIPELINE_IDENTITY_MISMATCH`, `PIPELINE_ALREADY_DEPLOYED`, `SOURCE_CONNECTION_NOT_AVAILABLE`, `SOURCE_CONNECTION_WRONG_ACCOUNT`, `SOURCE_CONNECTION_WRONG_REGION`, `SOURCE_CONNECTION_WRONG_PROVIDER`, `GITHUB_TOKEN_MISSING`, `INSPECT_REGION_UNSUPPORTED`, `INSPECT_BUSY` (409); `RUNNER_ERROR` (500). Only `NOT_YET_VISIBLE`, `DUPLICATE` and `DEPLOY_BUSY` (409) are retried. The platform also records `RUNNER_IDENTITY_MISMATCH`, `RUN_REQUEST_EXPIRED`, `NO_MATCH` and `RUNNER_NOT_ELIGIBLE` on a request by itself; they are never an HTTP answer.
 
 ## Related
 

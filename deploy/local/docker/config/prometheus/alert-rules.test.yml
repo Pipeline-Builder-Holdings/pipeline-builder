@@ -1049,3 +1049,105 @@ tests:
       - eval_time: 30m
         alertname: BillingWebhookClaimReleaseFailing
         exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # Postgres reachability, in THIS target's label shapes. Docker scrapes one
+  # exporter per server through static configs: the primary's pg_up carries
+  # only job/instance, the standby's carries service="postgres-replica" set on
+  # its target. The rules key on the role each server reported
+  # (pb_server_is_primary) and fall back to that label only when no role was
+  # reported — so these cases exist here, not just in the minikube suite.
+  # ---------------------------------------------------------------------------
+
+  # The primary down before it ever reported a role: the fallback fires
+  # critical on the label-less series, and the standby warning stays quiet.
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres-exporter",instance="postgres-exporter:9187"}'
+        values: '0+0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: postgres
+              tenancy: platform
+              job: postgres-exporter
+              instance: "postgres-exporter:9187"
+            exp_annotations:
+              summary: "Postgres is not answering its exporter"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own container is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: docker compose logs postgres — or, after a failover, docker compose logs postgres-replica."
+      - eval_time: 5m
+        alertname: PostgresReplicaUnreachable
+        exp_alerts: []
+
+  # AFTER A FAILOVER: postgres-replica was promoted (it reported
+  # is_primary=1), then stopped answering. That is the write path — critical —
+  # even though its series still carries service="postgres-replica".
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres-replica-exporter",instance="postgres-replica-exporter:9187",service="postgres-replica"}'
+        values: '1 1 1 1 1 0+0x10'
+      - series: 'pb_server_is_primary{job="postgres-replica-exporter",instance="postgres-replica-exporter:9187",service="postgres-replica"}'
+        values: '1 1 1 1 1'
+      # The old primary is stopped (Step 2), its exporter reporting it down too.
+      - series: 'pg_up{job="postgres-exporter",instance="postgres-exporter:9187"}'
+        values: '0+0x15'
+      - series: 'pb_server_is_primary{job="postgres-exporter",instance="postgres-exporter:9187"}'
+        values: '_x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PostgresUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: postgres
+              tenancy: platform
+              job: postgres-exporter
+              instance: "postgres-exporter:9187"
+            exp_annotations:
+              summary: "Postgres is not answering its exporter"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own container is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: docker compose logs postgres — or, after a failover, docker compose logs postgres-replica."
+          - exp_labels:
+              severity: critical
+              component: postgres
+              tenancy: platform
+              job: postgres-replica-exporter
+              instance: "postgres-replica-exporter:9187"
+              service: postgres-replica
+            exp_annotations:
+              summary: "Postgres is not answering its exporter"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own container is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: docker compose logs postgres — or, after a failover, docker compose logs postgres-replica."
+      - eval_time: 12m
+        alertname: PostgresReplicaUnreachable
+        exp_alerts: []
+
+  # A standby (is_primary=0) down: the warning, never the critical.
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres-replica-exporter",instance="postgres-replica-exporter:9187",service="postgres-replica"}'
+        values: '1 1 1 1 1 0+0x10'
+      - series: 'pb_server_is_primary{job="postgres-replica-exporter",instance="postgres-replica-exporter:9187",service="postgres-replica"}'
+        values: '0 0 0 0 0'
+      - series: 'pg_up{job="postgres-exporter",instance="postgres-exporter:9187"}'
+        values: '1+0x15'
+      - series: 'pb_server_is_primary{job="postgres-exporter",instance="postgres-exporter:9187"}'
+        values: '1+0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PostgresUnreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PostgresReplicaUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: postgres
+              tenancy: platform
+              job: postgres-replica-exporter
+              instance: "postgres-replica-exporter:9187"
+              service: postgres-replica
+            exp_annotations:
+              summary: "A Postgres read replica is not answering its exporter"
+              description: "postgres-exporter has been unable to query a standby for 5m while its own container is healthy. Reads shed back to the primary on their own, so this is throughput, not correctness. The urgent part is the replication SLOT it still holds: that retains WAL on the PRIMARY until consumed, so check PostgresReplicationSlotRetainedBytes and drop the slot if the standby is not coming back. Check: docker compose logs postgres-replica"

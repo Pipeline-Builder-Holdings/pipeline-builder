@@ -17,7 +17,7 @@ const logger = createLogger('billing-provider-reconcile');
  * `isProviderOutcomeUnknown`). The local row carries the INTENDED state; the
  * lifecycle pass reads the provider's actual state and adopts it.
  */
-export const PROVIDER_RECONCILE_KEY = 'providerReconcilePending';
+const PROVIDER_RECONCILE_KEY = 'providerReconcilePending';
 
 /** The provider writes whose unknown outcome is reconciled from the provider. */
 export type ReconcileOp = 'cancel' | 'reactivate';
@@ -116,9 +116,11 @@ export async function reconcileUnknownProviderOutcomes(): Promise<void> {
         continue;
       }
       const view = await provider.getSubscription(subscription.externalId);
-      if (!view || typeof view.cancelAtPeriodEnd !== 'boolean') {
+      if (!view || view.status === 'canceled' || typeof view.cancelAtPeriodEnd !== 'boolean') {
         // A deleted/terminal sub (or a provider that doesn't report the flag) is
         // owned by the stale-active pass; this marker has nothing left to settle.
+        // An ended Stripe sub still reports `cancel_at_period_end` (false), and
+        // adopting it would undo a cancel that the provider in fact carried out.
         await clearMarker(subscription, marker);
         incCounter('billing_provider_reconcile_total', { outcome: 'no_flag' });
         continue;

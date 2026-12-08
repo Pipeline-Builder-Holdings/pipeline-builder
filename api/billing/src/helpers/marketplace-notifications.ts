@@ -21,7 +21,7 @@ import { incCounter } from '@pipeline-builder/api-server';
 import { applyPlanTierChange, applyTierIncludedAddonPrune } from './addon-prune.js';
 import { calculatePeriodEnd, createBillingEvent } from './billing-helpers.js';
 import { syncEntitlements } from './entitlement-sync.js';
-import { licenseIdOf, type MarketplaceEvent } from './marketplace-license.js';
+import { licenseIdOf, selectActiveEntitlement, type MarketplaceEvent } from './marketplace-license.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES } from './subscription-status.js';
 import { config } from '../config.js';
 import { MarketplacePendingRegistration } from '../models/marketplace-pending-registration.js';
@@ -155,8 +155,8 @@ export async function handleEntitlementUpdate(licenseArn: string): Promise<void>
     return;
   }
 
-  const entitlements = await provider.getEntitlements(licenseArn);
-  const activeEntitlement = entitlements.find((e) => e.isEntitled);
+  const now = new Date();
+  const activeEntitlement = selectActiveEntitlement(await provider.getEntitlements(licenseArn), now);
   const newPlanId = activeEntitlement?.planId || 'developer';
 
   // Re-derive the billing cadence from the (possibly new) entitlement term. AWS
@@ -174,7 +174,6 @@ export async function handleEntitlementUpdate(licenseArn: string): Promise<void>
   // it LENGTHENS the term (monthly→annual). An existing annual interval is never
   // shortened from the horizon alone; a genuine annual→monthly downgrade arrives as
   // a plan/dimension change and re-cadences through the plan-change path below.
-  const now = new Date();
   const derivedInterval = deriveMarketplaceInterval(activeEntitlement, now);
   const newInterval: BillingInterval =
     subscription.interval === 'monthly' && derivedInterval === 'annual'

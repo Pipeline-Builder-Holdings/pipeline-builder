@@ -477,7 +477,8 @@ export function createOfferRoutes(): Router {
     ...requireSystemOrgPermission('subscriptions:manage'),
     audited('billing.offer.trigger'),
     withRoute(async ({ req, res, ctx, userId }) => {
-      const target = getParam(req.params, 'orgId');
+      // Canonical id, as the exclusion routes store it and subscriptions are keyed.
+      const target = normalizeOrgId(getParam(req.params, 'orgId'));
       if (!target) return sendBadRequest(res, 'orgId is required', ErrorCode.MISSING_REQUIRED_FIELD);
       if (!config.offersEnabled || !config.enabled) {
         return sendError(res, 409, 'Offers are disabled on this deployment', ErrorCode.SERVICE_UNAVAILABLE);

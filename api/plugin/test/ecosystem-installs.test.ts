@@ -339,6 +339,21 @@ describe('approve / deny', () => {
     await rejects(installs.approveInstall(ADMIN(), again.row.id), 'PLUGIN_BLOCKED_BY_POLICY', 'tier');
   });
 
+  it('re-checks the listing pause and the requested version at approval', async () => {
+    const paused = await pending();
+    paused.l.listing.pausedAt = new Date();
+    await rejects(installs.approveInstall(ADMIN(), paused.row.id), 'PLUGIN_UNAVAILABLE', 'paused');
+    expect(paused.row.status).toBe('pending_approval');
+
+    db.reset();
+    const yanked = await pending();
+    yanked.l.versions[0]!.yankedAt = new Date();
+    await rejects(installs.approveInstall(ADMIN(), yanked.row.id), 'PLUGIN_UNAVAILABLE', 'yanked');
+    expect(yanked.row.status).toBe('pending_approval');
+    // Denying stays possible either way.
+    expect((await installs.denyInstall(ADMIN(), yanked.row.id, null)).install.status).toBe('denied');
+  });
+
   it('loses a race cleanly', async () => {
     const { row } = await pending();
     const transition = jest.spyOn(store.installRows, 'transition').mockResolvedValueOnce(null);

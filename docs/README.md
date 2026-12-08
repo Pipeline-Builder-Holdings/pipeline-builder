@@ -67,7 +67,7 @@ The path from nothing to a working pipeline:
 | [Pipeline Manager (CLI)](pipeline-manager.md) | The `pipeline-manager` CLI — `infra provision`, build/deploy pipelines, audits |
 | [Deploy Operations](deploy-operations.md) | Ops runbook — preflight, secrets rotation, backups, teardown |
 | [Secret Rotation](runbooks/secret-rotation.md) | Rotating every secret with zero downtime — JWT, refresh, at-rest key, alert relay, registry signing key |
-| [Access Keys and Machine Credentials](runbooks/access-key-cutover.md) | Issuing personal access keys and provisioning the three stored machine credentials |
+| [Access Keys and Machine Credentials](runbooks/access-key-cutover.md) | Issuing personal access keys and provisioning the four stored machine credentials |
 | [Ecosystem Moderation](runbooks/ecosystem-moderation.md) | For Ecosystem Managers: the publish-request queue, two-person approval, separation of duties, auto-approval rules, takedowns, re-sign jobs, the bootstrap exception |
 | [Support](support.md) | Support cases: named contacts, the three response targets, severity, and how first response is measured |
 | [Postgres Failover](runbooks/postgres-failover.md) | Promoting the streaming standby when the primary is gone — and why not to reach for the nightly dump first |
@@ -134,14 +134,14 @@ Run, secure, and observe the platform.
 | [AWS Deployment](aws-deployment.md) | EC2 / EKS deploy, post-deploy setup, reporting infra, drift detection |
 | [Deploy Operations](deploy-operations.md) | Runbook — preflight, secrets rotation, backups & DR, teardown |
 | [Secret Rotation](runbooks/secret-rotation.md) | Per-secret rotation runbooks — overlap windows, restart order, verification, rollback, the lingering-rotation alert |
-| [Access Keys and Machine Credentials](runbooks/access-key-cutover.md) | Issuing personal keys, provisioning the `platform-automation` / `registry-push` / `reporting-ingest` service accounts, what to watch |
+| [Access Keys and Machine Credentials](runbooks/access-key-cutover.md) | Issuing personal keys, provisioning the `platform-automation` / `registry-push` / `pipeline-register` / `reporting-ingest` service accounts, what to watch |
 | [Postgres Failover](runbooks/postgres-failover.md) | Deciding to promote, recording the asynchronous loss window, stopping the old primary, repointing the write path, re-seeding |
 | [Postgres Scaling](runbooks/postgres-scaling.md) | Three resource rungs, KEDA read replicas, why memory is the dangerous axis, the slot that threatens writes |
 | [Service Mesh](service-mesh.md) | Istio ambient — STRICT mTLS + identity-based L4 authZ, plus per-internal-route L7 policies via a waypoint (local, EC2, EKS) |
 | [Environment Variables](environment-variables.md) | Every configuration variable, by subsystem |
 | [DORA Metrics](dora-metrics.md) | Deploy frequency, change-failure rate, MTTR, measured lead time, build health (Enterprise / Advanced Reporting) |
 | [Stakeholder Reports](stakeholder-reports.md) | Scheduled manager-facing reports — frozen period snapshots, review and publish, recipients, share links (Pro+ add-on) |
-| [Release Notes](release-notes.md) | Changes that move a number you already watch — the November 2026 reporting-accuracy changes and what you will see |
+| [Release Notes](release-notes.md) | What changed and what you will see — December 2026 create-and-deploy from the dashboard, November 2026 plugin remediation, version tidying and reporting accuracy |
 | [Incident Webhook](incidents-webhook.md) | Point PagerDuty/Datadog/Alertmanager at the platform (native Alertmanager adapter, self-serve token, per-org window, admin UI) for automated post-deploy CFR + real MTTR |
 | [Notifications](notifications.md) | Email, Slack, webhooks and the in-app inbox — the operator switches (`EMAIL_ENABLED`, SES, `SLACK_*`, the alert relay) and the per-org settings that ride on them |
 | [On-call Paging](oncall-paging.md) | PagerDuty paging for support criticals and alert-delivery meta-alerts — off by default (`ONCALL_ENABLED`) |
@@ -184,7 +184,7 @@ pipeline-manager auth login          # browser sign-in; stores the session local
 # (in CI instead: export PLATFORM_TOKEN=<access key from "auth pat">)
 
 pipeline-manager plugin upload --file ./node-build.zip   # name + version come from plugin-spec.yaml
-pipeline-manager pipeline create --file ./pipeline-props.json --project my-app --organization my-org
+pipeline-manager pipeline create --file ./pipeline-props.json --project my-app   # organization: your org's identity, set for you
 pipeline-manager pipeline deploy --id <pipeline-id> --profile production
 ```
 
@@ -197,15 +197,13 @@ curl -X POST https://localhost:8443/api/pipelines \
   -H "Content-Type: application/json" \
   -d '{
     "project": "my-app",
-    "organization": "my-org",
     "pipelineName": "my-app-pipeline",
     "visibility": "private",
     "props": {
       "project": "my-app",
-      "organization": "my-org",
       "synth": {
         "source": { "type": "github", "options": { "repo": "my-org/my-app", "branch": "main" } },
-        "plugin": { "name": "cdk-synth", "filter": { "version": "1.0.0" } }
+        "plugin": { "name": "cdk-synth" }
       }
     }
   }'
@@ -235,15 +233,15 @@ new PipelineBuilder(stack, 'MyPipeline', {
   organization: 'my-org',
   synth: {
     source: {
-      type: 'github',
+      type: 'codestar',
       options: { repo: 'my-org/my-app', branch: 'main',
-        connectionArn: 'arn:aws:codestar-connections:us-east-1:...:connection/...' },
+        connectionArn: 'arn:aws:codeconnections:us-east-1:...:connection/...' },
     },
-    plugin: { name: 'cdk-synth', filter: { version: '1.0.0' } },
+    plugin: { name: 'cdk-synth' },  // managed: pinned only through toolchain.release
   },
   stages: [
-    { stageName: 'Test', steps: [{ name: 'unit-tests', plugin: { name: 'jest', filter: { version: '1.0.0' } } }] },
-    { stageName: 'Deploy', steps: [{ name: 'deploy-prod', plugin: { name: 'cdk-deploy', filter: { version: '1.0.0' } }, env: { ENVIRONMENT: 'production' } }] },
+    { stageName: 'Test', steps: [{ plugin: { name: 'jest', filter: { version: '^1' } } }] },
+    { stageName: 'Deploy', steps: [{ plugin: { name: 'cdk-deploy', filter: { version: '^1' } }, env: { ENVIRONMENT: 'production' } }] },
   ],
 });
 ```
@@ -335,7 +333,7 @@ Organizations are the isolation boundary — each one is a self-contained worksp
 
 Register an account, then create one or more organizations. The creator becomes the **owner**.
 
-**From the dashboard** — open the **Organizations** page and click **Create Organization**. (Teams — organizations nested under a parent — are created from the **Members** page with **Create Team**; see [Teams](#teams-org--team-hierarchy).)
+**From the dashboard** — a platform admin opens **Platform → All organizations** and clicks **Create Organization**. (Teams — organizations nested under a parent — are created from the **Members** page's **Teams** tab with **Create Team**; see [Teams](#teams-org--team-hierarchy).)
 
 **From the API:**
 

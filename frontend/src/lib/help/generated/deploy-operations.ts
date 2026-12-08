@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 421903295bdddef6336b8f101403d558bb0de7dd99b75ff94c91fc56e7d407be
+// SOURCE-SHA256: 827fd93805bc61f3bbc62485bb06c1044361b769a6bce4281f473d109b989693
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -959,7 +959,7 @@ export const deployOperationsTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "All targets run an Istio ambient mesh with STRICT mTLS and identity authz."
+          "content": "The three Kubernetes targets (minikube, ec2, eks) run an Istio ambient mesh with STRICT mTLS and identity authz; docker compose runs no mesh."
         },
         {
           "type": "code",
@@ -1016,7 +1016,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "When the full stack plus the Istio mesh exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — LEAN=1 brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, promtail, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses every workload to a single replica."
+          "content": "When the full stack plus the Istio mesh exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — LEAN=1 brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica."
         },
         {
           "type": "text",
@@ -1031,7 +1031,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "It lets ec2 run on a t3.xlarge instead of a t3.2xlarge. Both targets drive the same lean_filter. Full stack is the default for larger machines; eks is unaffected. See Service Mesh: LEAN mode."
+          "content": "It lets ec2 run on a t3.xlarge instead of a t3.2xlarge. Both targets drive the same pb_lean_filter (deploy/bin/k8s-resources.sh). Full stack is the default for larger machines; eks is unaffected. See Service Mesh: LEAN mode."
         },
         {
           "type": "text",
@@ -1064,7 +1064,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Sizing overrides. setup.sh (minikube) and startup.sh (ec2) take env-var overrides: DISK_SIZE=60g (VM disk; default 30g minikube, 40g ec2), ISTIO_VERSION=…, LEAN=1."
+          "content": "Sizing overrides. setup.sh (minikube) and startup.sh (ec2) take env-var overrides: DISK_SIZE=60g (VM disk; default 30g minikube, 80g ec2), ISTIO_VERSION=…, LEAN=1."
         },
         {
           "type": "text",
@@ -1648,7 +1648,7 @@ export const deployOperationsTopic: HelpTopic = {
             ],
             [
               "RunnerDeployPlatformFailures",
-              "deploys failing with failure class platform (pipeline_runner_deploy_failures_total{class=\"platform\"}): the platform side of the path — grant exchange, the job's reads through its session, delivery — not the customer's account",
+              "3 or more deploys in 30 minutes failing with failure class platform (pipeline_runner_deploy_failures_total{class=\"platform\"}): the platform side of the path — grant exchange, the job's reads through its session, delivery — not the customer's account",
               "warning"
             ],
             [
@@ -1677,7 +1677,7 @@ export const deployOperationsTopic: HelpTopic = {
             "Reading a private repository with the stored GitHub token (Generate from Git, inspect_repository): an answer of REPOSITORY_STORED_TOKEN_UNAVAILABLE names why — no runner (the runner's role holds secretsmanager:GetSecretValue on the GitHub token secrets, pipeline-builder//github-token[-??????] and pipeline-builder//github-token/*), a runner that can't be reached, or no token stored in the runner's region (pipeline-manager infra store-github-token --region <region> [--owner <owner>]). The runner logs each inspection without the token; the pipeline service's runner-repository-inspect logs name the failing runner.",
             "Reading a repository through a CodeConnections connection (Generate from Git, inspect_connection_start / _status / _stop): the runner starts its stack's inspect CodeBuild project (pipeline-builder-inspect-<runnerId>, small compute, 10-minute build timeout, no VPC, unprivileged) with the repository as a CodeConnections source override, and the platform polls it every 5 seconds for up to 6 minutes. When the platform gives up — the 6-minute deadline, the person cancelling or leaving, or any failure after the start — it sends inspect_connection_stop (best-effort; it never delays the answer), so an abandoned build doesn't run on to its 10-minute timeout. Each read is one short build — about a minute, billed by CodeBuild by the minute. An answer of REPOSITORY_CONNECTION_READ_FAILED names why in details.reason; clone_failed means the build's DOWNLOAD_SOURCE phase failed (the connection's app isn't installed on the repository's owner, or the branch isn't there — the build's log group /aws/codebuild/pipeline-builder-inspect-<runnerId> says which), region_unsupported that the connection isn't in the runner stack's own region, busy that the project is at its 2 concurrent builds. The snapshot lands in the stack's results bucket as <build uuid>.json, which only the runner can read; it stays re-readable, so a status reply lost in transit is simply polled again, and the bucket's lifecycle deletes it after a day.",
             "SourceOptionsRunnerUnreachable: the Source connection picker lists an account's CodeConnections connections through the runner (a signed list_sources). Failing listings mean the runner can't be reached or answers with something that doesn't parse. Check its health on the Pipeline runners page, the pipeline service's runner-source-options logs and the runner Lambda's logs in its account. Deploys are unaffected: the deploy pre-check doesn't block when the runner can't be reached.",
-            "RunnerReportingEventsFailing: an account connector's events Lambda failed three times to deliver CodePipeline state changes, so they wait in its dead-letter queue. The Pipeline runners page shows which connector (\"Reporting: … failed\"). Check its events Lambda's logs in its account (the reporting-ingest key, the platform URL), then pipeline-manager infra redrive-events --region <home region>."
+            "RunnerReportingEventsFailing: an account connector's events Lambda failed three times to deliver CodePipeline state changes, so they wait in its dead-letter queue. The Pipeline runners page shows which connector (\"Reporting: … failed\"). Check its events Lambda's logs in its account (the reporting-ingest key, the platform URL), then pipeline-manager infra redrive-events --region <home region> (add --stack <connector stack> when that region holds more than one connector with reporting)."
           ]
         },
         {

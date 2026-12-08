@@ -73,7 +73,7 @@ All five legs target the account root. Retention is not a quota type — it reus
 | `BILLING_BUNDLE_<ID>_MONTHLY` / `_ANNUAL` | Override a bundle's price (cents) |
 | `BILLING_BUNDLE_<ID>_GRANT_<DIMENSION>` | Override the grant amount for ONE dimension, e.g. `BILLING_BUNDLE_PLUGIN_PACK_GRANT_CPU_CREDITS=9000`. Applied per key, so a bad value on one dimension leaves the others alone, and a dimension the bundle does not grant is ignored rather than added |
 | `BILLING_BUNDLE_<ID>_TIERS` | JSON array of tiers allowed to buy the bundle |
-| `BILLING_BUNDLE_SEAT_VOLUME_TIERS` | Tune the Member Seat volume-discount thresholds |
+| `BILLING_BUNDLE_<ID>_VOLUME_TIERS` | JSON array of `{minQuantity, discountPercent}` that retunes a pack's volume-discount curve, e.g. `BILLING_BUNDLE_SEAT_VOLUME_TIERS` for Member Seat. Both values must strictly increase; a malformed curve refuses startup |
 | `BILLING_COMBO_<COMBO>_MONTHLY` / `_ANNUAL` | Override a combo's combined price (cents) — e.g. `BILLING_COMBO_ANALYTICS_SUITE_MONTHLY` |
 
 `<ID>` is the bundle id upper-cased: `SEAT`, `PIPELINE_PACK`, `PLUGIN_PACK`, `CPU_CREDITS_PACK`, `API_PACK`, `AUTOMATION_PACK`, `AI_PACK`, `STORAGE_PACK`, `LISTING_PACK`, `RETENTION_PACK`, `DORA_HISTORY_PACK`, `ADVANCED_REPORTING`, `TEAM_USAGE_ANALYTICS`, `COMPLIANCE_STANDARD`, `COMPLIANCE_ADVANCED`, `STAKEHOLDER_REPORTS`, `SUPPORT_STANDARD`, `SUPPORT_PRIORITY`, `SUPPORT_PREMIUM`.
@@ -215,7 +215,7 @@ The **DORA History Pack** also widens the per-org report-query window, which tra
 
 ### Compliance content add-ons
 
-**Standard / Advanced Compliance** unlock curated compliance-content libraries (see [Compliance → Curated content add-ons](compliance.md#curated-content-add-ons-standard--advanced)). Both are purchasable on **Developer / Pro / Team** and **included on Enterprise / Unlimited**, where there is nothing to buy.
+**Standard / Advanced Compliance** unlock curated compliance-content libraries (see [Compliance → Curated content add-ons](compliance.md#curated-content-add-ons-standard--advanced)). Both are purchasable on **Developer / Pro / Team / Business** and **included on Enterprise / Unlimited**, where there is nothing to buy.
 
 **Advanced requires Standard.** The purchase route rejects adding Advanced alone (400), so buy Standard first and add Advanced, or buy the **Compliance Suite** combo to get both at once. Cancelling Standard while Advanced is held **cascade-cancels** Advanced.
 
@@ -238,12 +238,14 @@ Some add-ons are cheaper bought together. When an account holds **every** member
 | Combo | Members | Buy separately | Together | You save |
 |-------|---------|---------------:|---------:|---------:|
 | **Analytics Suite** | Advanced Reporting (DORA) + Team Usage Analytics + Stakeholder Reports | $90 / mo · $900 / yr | **$63 / mo · $630 / yr** | **$27 / mo · $270 / yr** |
-| **Team Growth Bundle** | ≥ 5 Member Seats + Team Usage Analytics | $279.95 / mo · $2,799.95 / yr | **$195.99 / mo · $1,959.99 / yr** | **$83.96 / mo · $839.96 / yr** |
+| **Team Growth Bundle** | ≥ 5 Member Seats + Team Usage Analytics | $254.99 / mo · $2,549.99 / yr ¹ | **$195.99 / mo · $1,959.99 / yr** | **$59.00 / mo · $590.00 / yr** |
 | **Compliance Suite** | Standard Compliance + Advanced Compliance | $129.98 / mo · $1,299.98 / yr | **$90.99 / mo · $909.99 / yr** | **$38.99 / mo · $389.99 / yr** |
 | **Insights Bundle** | Team Usage Analytics + Stakeholder Reports | $60 / mo · $600 / yr | **$42 / mo · $420 / yr** | **$18 / mo · $180 / yr** |
 | **Throughput Bundle** | Plugin Pack + API Pack + AI Pack | $35.97 / mo · $359.97 / yr | **$25.99 / mo · $259.99 / yr** | **$9.98 / mo · $99.98 / yr** |
 | **Scale Bundle** | API Pack + Storage Pack | $31.98 / mo · $319.98 / yr | **$22.99 / mo · $229.99 / yr** | **$8.99 / mo · $89.99 / yr** |
 | **Assured Delivery** | Standard Compliance + ≥ 1 Standard Support contact | $49.98 / mo · $499.98 / yr | **$34.99 / mo · $349.99 / yr** | **$14.99 / mo · $149.99 / yr** |
+
+¹ After the seats' own ≥ 5 volume discount (list: 5 × $49.99 + $30 = $279.95 / mo). The combo credit is measured from what the seats actually cost, so it sits on top of the volume break: ~30% off list in total.
 
 Assured Delivery exists only when `SUPPORT_ENABLED` is on. Its credit is anchored at one contact: further Standard Support contacts bill at their own (volume) price.
 
@@ -252,13 +254,13 @@ How it works:
 - The combo applies **automatically** the moment its members are present — there is nothing extra to buy or redeem.
 - **Minimum-quantity members.** A member can require a minimum quantity: Team Growth needs **≥ 5 Member Seats**. It counts the purchased Seat **add-on**, not the account's total tier seats, and the credit is **flat** — extra seats beyond the minimum don't increase it.
 - **Combo and volume discounts don't stack on the same units.** A tiered member's minimum units are priced inside the combo at the volume rate for that minimum (Team Growth's 5 seats at the ≥ 5 rate), and they get exactly that rate — never the deeper tier the account's total holding reaches. Only the units **above** the combo minimum get the held-quantity volume tier. So 20 seats + Team Usage Analytics bills the combo at its combined price plus 15 seats at the ≥ 15 rate; at exactly 5 seats nothing changes. The combo credit is computed from what the invoice actually charges those minimum units after their volume credit (rounded once over the line, the same way the volume credit itself is), so members held at the minimum net exactly the combined price — not a few cents over it.
-- The saving is shown up front: the add-on **preview** and the add/remove responses include a negative combo line (e.g. `Team Growth Bundle discount −$83.96`), so `totalCents` already reflects the net.
+- The saving is shown up front: the add-on **preview** and the add/remove responses include a negative combo line (e.g. `Team Growth Bundle discount −$59.00`), so `totalCents` already reflects the net.
 - It is **realized** as a recurring usage credit re-granted each billing period, derived fresh from the current add-on composition — the invoice reconciler grants `Σ member price × minQty − combined price` (clamped ≥ 0) per period, idempotent per invoice. An account that comes to qualify starts receiving the credit at its **next invoice**.
 **Why there is both an Analytics Suite and an Insights Bundle.** A combo only applies when the account holds *every* member, and `advanced_reporting` is **included** in Business — so Business cannot buy that member and the three-member Suite can never form there. Without the Insights Bundle a Business account buying the other two paid full list ($60) while a Team account paid $63 for all three. The Insights Bundle is the same pair minus the member the tier already owns, and on Team it simply loses to the Suite's larger credit.
 
 - **Overlap.** Team Usage Analytics belongs to both the Analytics Suite and Team Growth. You always receive the combination of combos giving the **largest total discount**, and no add-on is ever discounted twice — if two combos share a member, only the single best one applies, with ties broken deterministically. So an account with DORA + Team Usage Analytics + seats gets **one** $27 credit (the larger Analytics Suite), not two.
-- Removing a member simply stops the next re-grant — the current period's credit is not clawed back — and emits a `combo_expired` billing event. The **preview** warns "Ends your Team Growth Bundle discount — −$83.96/mo" before you commit.
-- The billing dashboard nudges toward the pairing: when the other member is owned, an unsatisfied member's card shows a **"Completes the Team Growth Bundle — save $83.96/mo"** hint, for the single best combo that card completes.
+- Removing a member simply stops the next re-grant — the current period's credit is not clawed back — and emits a `combo_expired` billing event. The **preview** warns "Ends your Team Growth Bundle discount — $59.00/mo off." before you commit.
+- The billing dashboard nudges toward the pairing: when the other member is owned, an unsatisfied member's card shows a **"Completes the Team Growth Bundle — save $59.00/mo"** hint, for the single best combo that card completes.
 
 **Proration note.** A mid-period seat increase is prorated by the provider at the full unit price; the volume-discount credit reconciles at the **next invoice**, so the discount lags one cycle on the proration amount, then catches up automatically. Steady state — full billing periods — is unaffected.
 

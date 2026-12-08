@@ -7,6 +7,7 @@ import {
   sendBadRequest,
   sendError,
   ErrorCode,
+  errorMessage,
   getParam,
   validateBody,
   audited,
@@ -119,7 +120,7 @@ export function createExecutionRoutes(): Router {
           details: { pipelineId, reason: refusal ? refusal.code.toLowerCase() : 'error', ...(refusal ? { outcome: 'refused' } : {}) },
         });
         if (refusal) return sendError(res, refusal.status, refusal.message, refusal.code, refusal.details);
-        ctx.log('ERROR', 'Failed to queue pipeline execution', { pipelineId });
+        ctx.log('ERROR', 'Failed to queue pipeline execution', { pipelineId, error: errorMessage(err) });
         return sendError(res, 500, 'Failed to trigger pipeline execution', ErrorCode.INTERNAL_ERROR);
       }
     }));
@@ -164,7 +165,7 @@ export function createExecutionRoutes(): Router {
         details: { pipelineId, reason: refusal ? refusal.code.toLowerCase() : 'error', ...(refusal ? { outcome: 'refused' } : {}) },
       });
       if (refusal) return sendError(res, refusal.status, refusal.message, refusal.code, refusal.details);
-      ctx.log('ERROR', 'Failed to queue pipeline execution stop', { pipelineId, executionId });
+      ctx.log('ERROR', 'Failed to queue pipeline execution stop', { pipelineId, executionId, error: errorMessage(err) });
       return sendError(res, 500, 'Failed to stop pipeline execution', ErrorCode.INTERNAL_ERROR);
     }
   }));

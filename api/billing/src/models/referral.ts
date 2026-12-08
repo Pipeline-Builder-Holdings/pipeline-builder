@@ -5,17 +5,17 @@ import mongoose, { Schema, Document } from 'mongoose';
 
 // Types
 
-/** `pending` = referee credited at signup, referrer not yet; `qualified` = the
- *  referee reached the qualifying event (first paid invoice) and the referrer was
- *  credited. Terminal either way — a referee is referred at most once. */
+/** `pending` = recorded at signup, nobody credited yet; `qualified` = the referee
+ *  reached the qualifying event (first paid invoice) and both sides' grants were
+ *  attempted. A referee is referred at most once. */
 const REFERRAL_STATUSES = ['pending', 'qualified'] as const;
 export type ReferralStatus = (typeof REFERRAL_STATUSES)[number];
 
 /**
  * A two-sided referral. Created when a NEW org subscribes with another
- * org's referral code (= the referrer's org id): the referee is credited
- * immediately, and the referrer is credited only once the referee QUALIFIES (first
- * paid invoice) — which defeats fake-referral farming. Both grants flow through the
+ * org's referral code (= the referrer's org id); BOTH the referee and the
+ * referrer are credited only once the referee QUALIFIES (first paid invoice) —
+ * which defeats fake-referral farming. Both grants flow through the
  * shared promotion budget/idempotency machinery; this record tracks the pairing and
  * its lifecycle. `_id` is opaque (`ref_<uuid>`).
  */
@@ -24,7 +24,7 @@ export interface ReferralDocument extends Document<string> {
   promotionId: string;
   referrerOrgId: string;
   refereeOrgId: string;
-  /** Credit granted to the referee at signup (cents). */
+  /** Credit granted to the referee on qualification (cents; 0 until qualified). */
   refereeGrantCents: number;
   /** Credit granted to the referrer on qualification (cents; 0 until qualified). */
   referrerGrantCents: number;

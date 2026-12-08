@@ -11,6 +11,7 @@
 import { createLogger } from '@pipeline-builder/api-core';
 import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
 import { sendInAppNotificationConfirmed } from './in-app-notify.js';
+import { isSameId } from './same-id.js';
 import { describeDuration, IMPERSONATION_REQUEST_TTL_MS, IMPERSONATION_SESSION_TTL_MS } from '../constants/impersonation.js';
 import type { ImpersonationApproverMode } from '../constants/vocabulary.js';
 import { User, UserOrganization } from '../models/index.js';
@@ -23,7 +24,6 @@ const logger = createLogger('impersonation-challenge');
  * nothing to click — the recipient learns someone wants in and has no way to answer.
  */
 const ACCESS_REQUESTS_PATH = '/dashboard/inbox?tab=access-requests';
-
 
 /**
  * Decide where a challenge may go.
@@ -73,8 +73,9 @@ export async function sendImpersonationChallenge(input: {
       role: { $in: [...ADMIN_ORG_ROLES] },
     }).select('userId').lean()).map((a) => String((a as { userId: unknown }).userId))
       // The subject is never asked to approve access to their own account on the
-      // admin route — the decide endpoint refuses them there.
-      .filter((id) => id !== input.targetUserId);
+      // admin route — the decide endpoint refuses them there. Compared as ids:
+      // the target id arrives from the URL and may be re-cased.
+      .filter((id) => !isSameId(id, input.targetUserId));
 
   if (recipients.length === 0) return { attempted: 0, delivered: 0 };
 

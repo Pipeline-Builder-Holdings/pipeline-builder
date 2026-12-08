@@ -107,7 +107,7 @@ export function createStorageRoutes(): Router {
         return sendError(res, 400, 'repo and tag are required', ErrorCode.VALIDATION_ERROR);
       }
       const { repo, tag } = parsed.data;
-      const outcome = await pruneVersion(orgId, repo, tag);
+      const outcome = await pruneVersion(orgId, repo, tag, userId);
       if (!outcome.pruned) {
         const refusal = REFUSAL[outcome.reason ?? 'unknown_version'] ?? REFUSAL.unknown_version!;
         // The refusal is audited as a failed prune, naming the reason: "why

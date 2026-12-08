@@ -52,11 +52,14 @@ describe('POST /logs/ticket (app-factory)', () => {
   let server: Server;
   let base: string;
 
+  let manager: ReturnType<typeof createApp>['sseManager'];
+
   beforeAll(async () => {
     const { app, sseManager } = createApp({ enableRateLimit: false, enableOpenApi: false, enableHelmet: false, logStream: true });
     // The producer (the plugin build submission) binds the stream's owner
     // before handing out the requestId; minting refuses an unbound subject.
     await sseManager.bindStreamOwner(REQ_ID, 'org-acme');
+    manager = sseManager;
     await new Promise<void>((resolve) => {
       server = app.listen(0, () => resolve());
     });
@@ -140,6 +143,25 @@ describe('POST /logs/ticket (app-factory)', () => {
     const otherReqId = '33333333-3333-3333-3333-333333333333';
     const res = await fetch(`${base}/logs/${otherReqId}?ticket=${encodeURIComponent(data.ticket)}`);
     expect(res.status).toBe(401);
+  });
+
+  // The ticket caps are a rate limit (per org) and a capacity limit (in total),
+  // never a plan quota: QUOTA_EXCEEDED made the dashboard show an "upgrade your
+  // plan" notice with no figures and the CLI print "(?/?)".
+  it.each([
+    ['org-limit', 429, 'RATE_LIMIT_EXCEEDED'],
+    ['capacity', 503, 'SERVICE_UNAVAILABLE'],
+  ] as const)('answers a %s refusal with %i %s and a Retry-After of the ticket TTL', async (reason, status, code) => {
+    const spy = jest.spyOn(manager!, 'createTicket').mockResolvedValueOnce({ ok: false, reason });
+    try {
+      const res = await mint(signAccess({ organizationId: 'org-acme' }));
+      expect(res.status).toBe(status);
+      expect(res.headers.get('retry-after')).toBe('30');
+      const body = await res.json() as { code?: string };
+      expect(body.code).toBe(code);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('rejects an anonymous stream subscribe with no ticket (401)', async () => {

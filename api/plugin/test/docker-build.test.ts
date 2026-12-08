@@ -305,6 +305,18 @@ describe('buildAndPush', () => {
     expect(patchWrite![1]).toContain('ENV DEBIAN_FRONTEND=noninteractive');
   });
 
+  it('patches a FROM continued over several lines after its LAST line, and a lowercase `from`', async () => {
+    mockReadFileSync.mockImplementation((file: string) => (String(file).endsWith('metadata.json')
+      ? JSON.stringify({ 'containerimage.digest': DIGEST })
+      : 'FROM \\\n  node:24-slim AS build\nRUN true\nfrom alpine:3.20\nRUN echo hi'));
+    await buildAndPush(makeRequest());
+    const patchWrite = mockWriteFileSync.mock.calls.find((c) => c[0].endsWith('Dockerfile'));
+    expect(patchWrite![1]).toBe(
+      'FROM \\\n  node:24-slim AS build\nENV DEBIAN_FRONTEND=noninteractive\nRUN true\n'
+      + 'from alpine:3.20\nENV DEBIAN_FRONTEND=noninteractive\nRUN echo hi',
+    );
+  });
+
   it('refuses a present context with no Dockerfile as a typed (non-retryable) error, before buildctl runs', async () => {
     mockExistsSync.mockImplementation((p: string) => !String(p).endsWith('Dockerfile'));
     try {

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/audit-events.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 27f44b422eb8e2a0c129fa41a0f485d315764339508efce42fd33ccbe808610a
+// SOURCE-SHA256: e69bb37a90eac11a06c0aa090bac2d854e357dba29597271a840a53d98fc02bf
 // SPDX-License-Identifier: Apache-2.0
 import { ScrollText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -83,7 +83,7 @@ export const auditEventsTopic: HelpTopic = {
             [
               "Registry structured logs",
               "image-registry, additionally",
-              "Emits eventCategory: 'audit' log lines to Loki for a couple of registry operations — see Registry structured-log events"
+              "Emits eventCategory: 'audit' log lines to Loki for three registry operations (tag copy, tag delete, repository prune) — see Registry structured-log events"
             ]
           ]
         },
@@ -196,6 +196,10 @@ export const auditEventsTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Records are deleted after config.audit.retentionDays days by an hourly, leader-locked retention prune (not a Mongo TTL — see Retention watermarks below)."
+        },
+        {
+          "type": "text",
+          "content": "Purging an org destroys its live rows, so the org-purge cascade first copies them, verbatim and in batches of ORG_PURGE_AUDIT_ARCHIVE_BATCH_SIZE (default 1000), into the archived_audit_events collection, keyed by the original _id so a retried purge does not duplicate them. The archive keeps them only for the rest of their retention, not forever: each copy carries expiresAt = its original createdAt + AUDIT_RETENTION_DAYS, enforced by a TTL index."
         }
       ]
     },
@@ -584,7 +588,7 @@ export const auditEventsTopic: HelpTopic = {
             ],
             [
               "Admin / sysadmin",
-              "admin.user.create/update/delete, admin.org.delete, admin.org.export, admin.org-idp.upsert/delete, admin.superadmin.grant/revoke, admin.org.kms-config.upsert/delete (a delete of a partial config — keyId or ciphertext alone — carries details.partialConfigCleared: true), admin.org.kms-config.verify (the post-change verification, 6 minutes after an upsert/delete, found org secrets that do not decrypt under the current KMS config — written under the old key by a replica the cache eviction missed; system actor, always outcome: 'failure', details.unreadableSecrets = field names only, never values; a clean check writes nothing), admin.org.kms-config.runner-keys.reencrypt (a retry of a KMS change's failed runner-signing-key re-wrap, POST /admin/orgs/:orgId/kms-config/runner-keys/reencrypt, which reads the rows still wrapped under the outgoing config the change recorded on the org; details.previousKeyId — null for the shared provider — plus the runner-key counts or error, outcome: 'failure' when it failed again), org.kms.orphaned, org.cascade.dead (a cascade-outbox leg exhausted its retries — an owning service still holds a purged org's or erased user's data; system actor cascade-outbox, details = kind, service, attempts, last statusCode, never the error text), admin.cascade.redrive (an operator put a dead or stuck cascade-outbox leg back in the queue via POST /admin/cascade/:id/redrive once its service was fixed; target is the purged org or erased user, details = legId, kind, service, previousStatus, previousAttempts, resetAttempts and the optional reason), org.data.purge (an owning service — pipeline, plugin, compliance, message, reporting, ops-center, quota, billing — tearing a purged org out of its OWN store on delivery of its cascade-outbox leg; details.owner and per-table row COUNTS, or a failure row naming what did not go, which the outbox retries — for billing, details.remaining counts subscriptions kept because their provider cancel failed), admin.org.tier.update, admin.org.move (sysadmin reparent — details.fromParentOrgId / toParentOrgId, null = standalone root, the resulting tier, membersInvalidated), admin.org.seatLimit.update, admin.org.ai-config.update, org.ai-key.read (an internal AI caller read an org's decrypted provider key through GET /internal/ai/keys; actor the calling service, details.provider only — never key material), admin.user.features.update, admin.console.session (a platform operator entered an admin console — pgAdmin, mongo-express, Grafana, Kiali or the RustFS console; written once per console session when the cookie is minted, not per request; details.consoleClass, expiresInSeconds), admin.impersonate.start, admin.impersonate.request/approve/deny/revoke/breakglass, admin.org.namespace.render. Impersonation rows name the request as details.impersonationRequestId (never requestId, which is the HTTP correlation id). A request created but deliverable to nobody is an admin.impersonate.request with outcome: 'failure' and reason: 'undeliverable'; admin.impersonate.expire is the reaper expiring a request whose window lapsed unanswered or unredeemed (system actor, previousStatus). admin.user.features.update and admin.org.seatLimit.update carry both sides (before/after overrides; previous seats / support contacts / tier). observability.pvc.autoexpand, observability.postgres.rung, observability.node_disk.autoexpand — Alertmanager-driven autoscaling that actually changed infrastructure (or failed trying), attributed to alertmanager:<instance>; details carries the from/to size or rung. Refusals (cooldown, ceiling, disabled) are metered, not recorded. The retention sweep's hard deletes of dashboards and alert destinations/rules are dashboard.purge / alert.destination.purge / alert.rule.purge under the system actor with details.reason: 'retention-purge'"
+              "admin.user.create/update/delete, admin.org.delete, admin.org.export, admin.org-idp.upsert/delete, admin.superadmin.grant/revoke, admin.org.kms-config.upsert/delete (a delete of a partial config — keyId or ciphertext alone — carries details.partialConfigCleared: true), admin.org.kms-config.verify (the post-change verification, 6 minutes after an upsert/delete, found org secrets that do not decrypt under the current KMS config — written under the old key by a replica the cache eviction missed; system actor, always outcome: 'failure', details.unreadableSecrets = field names only, never values; a clean check writes nothing), admin.org.kms-config.runner-keys.reencrypt (a retry of a KMS change's failed runner-signing-key re-wrap, POST /admin/orgs/:orgId/kms-config/runner-keys/reencrypt, which reads the rows still wrapped under the outgoing config the change recorded on the org; details.previousKeyId — null for the shared provider — plus the runner-key counts or error, outcome: 'failure' when it failed again), admin.secrets.reencrypt (one run of the reencrypt-secrets operator script after a SECRET_ENCRYPTION_KEY rotation; system actor on the system org, targetType platform, targetId ; details.mongo per-store counts and failed, details.runnerKeys and details.pluginSecrets { scanned, reencrypted, failed, error? }, or details.error for an aborted run — never key material; outcome: 'failure' when any part failed; written before the script exits, through platform's local audit spool when Mongo is down), plugin.secrets.reencrypt (the plugin service's half of that run, POST /internal/plugins/secrets/reencrypt: system actor on the system org, targetType platform, targetId , details the counts — never a value; outcome: 'failure' when a value did not re-wrap), org.kms.orphaned, org.cascade.dead (a cascade-outbox leg exhausted its retries — an owning service still holds a purged org's or erased user's data; system actor cascade-outbox, details = kind, service, attempts, last statusCode, never the error text), admin.cascade.redrive (an operator put a dead or stuck cascade-outbox leg back in the queue via POST /admin/cascade/:id/redrive once its service was fixed; target is the purged org or erased user, details = legId, kind, service, previousStatus, previousAttempts, resetAttempts and the optional reason), org.data.purge (an owning service — pipeline, plugin, compliance, message, reporting, ops-center, quota, billing — tearing a purged org out of its OWN store on delivery of its cascade-outbox leg; details.owner and per-table row COUNTS, or a failure row naming what did not go, which the outbox retries — for billing, details.remaining counts subscriptions kept because their provider cancel failed), admin.org.tier.update, admin.org.move (sysadmin reparent — details.fromParentOrgId / toParentOrgId, null = standalone root, the resulting tier, membersInvalidated), admin.org.seatLimit.update, admin.org.ai-config.update, org.ai-key.read (an internal AI caller read an org's decrypted provider key through GET /internal/ai/keys; actor the calling service, details.provider only — never key material), admin.user.features.update, admin.console.session (a platform operator entered an admin console — pgAdmin, mongo-express, Grafana, Kiali or the RustFS console; written once per console session when the cookie is minted, not per request; details.consoleClass, expiresInSeconds), admin.impersonate.start, admin.impersonate.request/approve/deny/revoke/breakglass, admin.org.namespace.render. Impersonation rows name the request as details.impersonationRequestId (never requestId, which is the HTTP correlation id). A request created but deliverable to nobody is an admin.impersonate.request with outcome: 'failure' and reason: 'undeliverable'; admin.impersonate.expire is the reaper expiring a request whose window lapsed unanswered or unredeemed (system actor, previousStatus). admin.user.features.update and admin.org.seatLimit.update carry both sides (before/after overrides; previous seats / support contacts / tier). observability.pvc.autoexpand, observability.postgres.rung, observability.node_disk.autoexpand — Alertmanager-driven autoscaling that actually changed infrastructure (or failed trying), attributed to alertmanager:<instance>; details carries the from/to size or rung. Refusals (cooldown, ceiling, disabled) are metered, not recorded. The retention sweep's hard deletes of dashboards and alert destinations/rules are dashboard.purge / alert.destination.purge / alert.rule.purge under the system actor with details.reason: 'retention-purge'"
             ],
             [
               "Denied access",
@@ -870,12 +874,12 @@ export const auditEventsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Audit page: two quick filters sit next to the authz.denied one —"
+            "Audit page: two ecosystem quick filters sit next to the authz.denied one —"
           ]
         },
         {
           "type": "text",
-          "content": "Ecosystem (publisher., plugin.listing., plugin.request., plugin.install., org.plugin-install-policy.update) and Moderation (plugin.submission., plugin.request.approve / reject / auto-approve / second-approve, plugin.review.hold / release / remove, publisher.suspend / unsuspend / verify., ecosystem.*). A group is one GET /audit?actions=<a>,<b>,… request: each entry is a prefix (ending in .) or an exact action, matched anchored and ORed, and ANDed with any action= substring filter. At most 25 entries."
+          "content": "Ecosystem (publisher., plugin.listing., plugin.request., plugin.install., org.plugin-install-policy.update) and Moderation (plugin.submission., plugin.request.approve / reject / auto-approve / second-approve, plugin.review.hold / release / remove, publisher.suspend / unsuspend / verify., ecosystem.). A third, Remediation, sits beside them for the nightly plugin CVE fixes (plugin.remediation., plugin.remediation_level.update, plugin.remediation_settings.update, pipeline.remediation-upgrades.update, plugin.delete-all / restore-all / purge-all). A group is one GET /audit?actions=<a>,<b>,… request: each entry is a prefix (ending in .) or an exact action, matched anchored and ORed, and ANDed with any action= substring filter. At most 25 entries."
         },
         {
           "type": "text",
@@ -883,7 +887,7 @@ export const auditEventsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Review actions (W4) carry details.listing (publisher/name) and, as they apply, rating, version, verifiedUse, held (the hold reason of a new or edited review that went to moderation), changed (the edited fields) and the report category — never the review, reply or report text. A hold triggered automatically by reports or a security report is recorded with actor system, orgId = the system org and details.trigger; moderator decisions (plugin.review.hold / release / remove, and plugin.review.reply.delete with details.by: moderator) also use the system org. affectedOrgId is the publisher's org. plugin.review.anonymize is reserved for GDPR user deletion, which is not wired to platform's account deletion yet."
+          "content": "Review actions (W4) carry details.listing (publisher/name) and, as they apply, rating, version, verifiedUse, held (the hold reason of a new or edited review that went to moderation), changed (the edited fields) and the report category — never the review, reply or report text. A hold triggered automatically by reports or a security report is recorded with actor system, orgId = the system org and details.trigger; moderator decisions (plugin.review.hold / release / remove, and plugin.review.reply.delete with details.by: moderator) also use the system org. affectedOrgId is the publisher's org. plugin.review.anonymize is the GDPR user-deletion scrub, delivered by platform's cascade outbox as the account deletion's user.erased leg (see the Support row above)."
         },
         {
           "type": "text",
@@ -1012,6 +1016,53 @@ export const auditEventsTopic: HelpTopic = {
               "Resolved manifest digest that was actually deleted"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "registry.repo.delete"
+        },
+        {
+          "type": "text",
+          "content": "Emitted by image-registry's DELETE /api/images/{name} after a successful repository prune — every manifest in the repository deleted (used to remove empty or dead repositories from the catalog). Its durable twin on the Mongo trail is registry.image.delete with details.scope: 'repo'."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Field",
+            "Type",
+            "Description"
+          ],
+          "rows": [
+            [
+              "event",
+              "'registry.repo.delete'",
+              "Constant discriminator"
+            ],
+            [
+              "actor",
+              "string",
+              "req.user.sub of the caller who initiated the prune"
+            ],
+            [
+              "repo",
+              "string",
+              "Repository name"
+            ],
+            [
+              "deletedManifests",
+              "number",
+              "Count of unique manifest digests actually deleted"
+            ],
+            [
+              "deletedTags",
+              "number",
+              "Count of tags the repository held before the prune"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Every registry structured-log event also carries the optional correlation fields requestId (the originating HTTP request) and traceId (the active OpenTelemetry trace), so a Loki line can be lined up with the Mongo trail."
         }
       ]
     },

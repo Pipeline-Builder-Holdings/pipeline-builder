@@ -4,6 +4,7 @@
 import { requireAuth, sendSuccess, sendError, ErrorCode, createLogger, writeSseHeaders, type SseTicketStore } from '@pipeline-builder/api-core';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import type { SSEManager } from './sse-connection-manager.js';
+import { SSE_TICKET_RETRY_AFTER_SEC } from './sse-ticket-broker.js';
 
 const logger = createLogger('sse-ticket-channel');
 
@@ -46,9 +47,13 @@ export function registerSseTicketChannel(app: Express, opts: SseTicketChannelOpt
     if (!orgId) return sendError(res, 400, 'Token missing organization', ErrorCode.VALIDATION_ERROR);
     const result = await ticketStore.issue(orgId);
     if (!result.ok) {
+      // A live ticket frees its slot by its TTL at the latest. These caps are a
+      // rate / capacity limit, never a plan quota (QUOTA_EXCEEDED would make
+      // clients show an "upgrade your plan" notice).
+      res.setHeader('Retry-After', String(SSE_TICKET_RETRY_AFTER_SEC));
       return result.reason === 'total'
-        ? sendError(res, 503, `The ${label} subsystem is at capacity`, ErrorCode.QUOTA_EXCEEDED)
-        : sendError(res, 429, `Too many ${label} tickets issued`, ErrorCode.QUOTA_EXCEEDED);
+        ? sendError(res, 503, `The ${label} subsystem is at capacity`, ErrorCode.SERVICE_UNAVAILABLE)
+        : sendError(res, 429, `Too many ${label} tickets issued`, ErrorCode.RATE_LIMIT_EXCEEDED);
     }
     return sendSuccess(res, 200, { ticket: result.ticket });
   });
@@ -64,7 +69,7 @@ export function registerSseTicketChannel(app: Express, opts: SseTicketChannelOpt
     // runs the response is committed at 200 and a later 429 is silently dropped.
     // The org is the subject, so the per-ORG cap applies (not the per-request one).
     const added = sseManager.addOrgClient(ticket.orgId, res);
-    if (!added) return void sendError(res, 429, `Too many ${label} connections`, ErrorCode.QUOTA_EXCEEDED);
+    if (!added) return void sendError(res, 429, `Too many ${label} connections`, ErrorCode.RATE_LIMIT_EXCEEDED);
     writeSseHeaders(res);
     res.flushHeaders();
     logger.info('SSE client connected', { channel: label, orgId: ticket.orgId });

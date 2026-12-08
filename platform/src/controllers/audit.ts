@@ -254,6 +254,15 @@ export async function ingestAuditEvent(req: Request, res: Response): Promise<voi
   if (!body.actorId || typeof body.actorId !== 'string') {
     return sendError(res, 400, 'actorId is required');
   }
+  // Shape-checked HERE, not left to the schema: a cast failure in the append is
+  // a 5xx, which the remote-audit client retries — the same event, forever.
+  const badString = (['actorEmail', 'affectedOrgId', 'targetType', 'targetId'] as const)
+    .find((f) => body[f] !== undefined && body[f] !== null && typeof body[f] !== 'string');
+  if (badString) return sendError(res, 400, `${badString} must be a string`);
+  if (body.details !== undefined && body.details !== null
+    && (typeof body.details !== 'object' || Array.isArray(body.details))) {
+    return sendError(res, 400, 'details must be an object');
+  }
 
   // Tenant binding: a non-sysadmin service token records events for ITS org only
   // (see resolveServiceTenant). `affectedOrgId` may name another org only when

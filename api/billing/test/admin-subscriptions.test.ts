@@ -92,6 +92,12 @@ jest.unstable_mockModule('../src/models/billing-event.js', () => ({
     deleteMany: mockBillingEventDeleteMany,
   },
 }));
+// The purge also drops the org's offers, usage profiles, veto and invoice mirror.
+const purgeDeleteMany = () => ({ deleteMany: jest.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({ deletedCount: 0 }) });
+jest.unstable_mockModule('../src/models/offer.js', () => ({ Offer: purgeDeleteMany() }));
+jest.unstable_mockModule('../src/models/usage-profile.js', () => ({ UsageProfile: purgeDeleteMany() }));
+jest.unstable_mockModule('../src/models/offer-exclusion.js', () => ({ OfferExclusion: purgeDeleteMany() }));
+jest.unstable_mockModule('../src/models/billing-invoice.js', () => ({ BillingInvoice: purgeDeleteMany() }));
 
 const mockBuildSubscriptionResponse = jest.fn((sub: any, _planName?: string, _tier?: string) => ({
   id: sub._id?.toString() || sub.id,
@@ -1210,6 +1216,25 @@ describe('GET /events (customer-scoped, billing:read)', () => {
     expect(mockBillingEventFind).toHaveBeenCalledWith({ orgId: 'org-1' });
     expect(mockBillingEventCountDocuments).toHaveBeenCalledWith({ orgId: 'org-1' });
     expect(mockSendSuccess).toHaveBeenCalledWith(expect.anything(), 200, expect.objectContaining({ total: 1 }));
+  });
+
+  it('never shows the account an internal failure message recorded on its own event', async () => {
+    // A failed entitlement sync records the transport error (an internal host,
+    // port or URL) for operators; the account sees the reason, not the text.
+    const leanFn = jest.fn<AnyFn>().mockResolvedValue([{
+      _id: { toString: () => 'evt-10' },
+      orgId: 'org-1',
+      type: 'subscription_updated',
+      details: { reason: 'tier_sync_failed', tier: 'pro', error: 'connect ECONNREFUSED 10.0.4.17:3000' },
+      createdAt: new Date('2026-07-29'),
+    }]);
+    mockBillingEventFind.mockReturnValue({ sort: () => ({ skip: () => ({ limit: () => ({ lean: leanFn }) }) }) });
+    mockBillingEventCountDocuments.mockResolvedValue(1);
+
+    await handler(mockReq(), mockRes());
+
+    const body = mockSendSuccess.mock.calls[0][2] as { events: Array<{ details: Record<string, unknown> }> };
+    expect(body.events[0].details).toEqual({ reason: 'tier_sync_failed', tier: 'pro' });
   });
 });
 

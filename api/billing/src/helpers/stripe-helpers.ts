@@ -9,10 +9,16 @@ import type { SubscriptionStatus, SubscriptionDocument } from '../models/subscri
 const logger = createLogger('stripe-helpers');
 
 /** Stripe status → internal SubscriptionStatus lookup.
- *  `unpaid` maps to `canceled` (not `past_due`): Stripe sets `unpaid` only
- *  after the configured grace period has expired with the invoice still
- *  unpaid, so by our policy the subscription is gone and tier should
- *  downgrade — same as an explicit cancel. */
+ *  - `unpaid` maps to `canceled` (not `past_due`): Stripe sets `unpaid` only
+ *    after the configured grace period has expired with the invoice still
+ *    unpaid, so by our policy the subscription is gone and tier should
+ *    downgrade — same as an explicit cancel.
+ *  - `incomplete_expired` maps to `canceled`: it is TERMINAL at Stripe (the
+ *    first invoice was voided). Folded into `incomplete` it left the row
+ *    `incomplete` for good, and an `incomplete` row makes POST /subscriptions
+ *    answer 409 — the org could never subscribe again.
+ *  - `paused` (a trial that ended with no payment method) maps to `incomplete`:
+ *    still live at Stripe and resumable, but not entitled. */
 const STRIPE_STATUS_MAP: Record<string, SubscriptionStatus> = {
   active: 'active',
   trialing: 'trialing',
@@ -20,7 +26,8 @@ const STRIPE_STATUS_MAP: Record<string, SubscriptionStatus> = {
   canceled: 'canceled',
   unpaid: 'canceled',
   incomplete: 'incomplete',
-  incomplete_expired: 'incomplete',
+  incomplete_expired: 'canceled',
+  paused: 'incomplete',
 };
 
 /**

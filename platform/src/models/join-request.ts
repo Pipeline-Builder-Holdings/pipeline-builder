@@ -10,7 +10,7 @@ import { Schema, model, Types, type HydratedDocument } from 'mongoose';
  * user can't stack duplicate pending requests against the same org.
  */
 const JOIN_REQUEST_STATUSES = ['pending', 'approved', 'denied'] as const;
-export type JoinRequestStatus = (typeof JOIN_REQUEST_STATUSES)[number];
+type JoinRequestStatus = (typeof JOIN_REQUEST_STATUSES)[number];
 
 export interface JoinRequestData {
   organizationId: Types.ObjectId;
@@ -28,9 +28,9 @@ export type JoinRequestDocument = HydratedDocument<JoinRequestData>;
 
 const joinRequestSchema = new Schema<JoinRequestData>(
   {
-    organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, required: true },
     userId: { type: Schema.Types.ObjectId, required: true },
-    email: { type: String, required: true, lowercase: true },
+    email: { type: String, required: true, lowercase: true, trim: true },
     status: { type: String, enum: [...JOIN_REQUEST_STATUSES], default: 'pending' },
     decidedBy: { type: Schema.Types.ObjectId },
     decidedAt: { type: Date },

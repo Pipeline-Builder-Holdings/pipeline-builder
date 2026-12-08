@@ -19,7 +19,7 @@ npm install @pipeline-builder/pipeline-core
 ## Highlights
 
 - **You declare a `synth` source and a set of `stages`**; the construct synthesizes the AWS resources.
-- **Each step is a containerized plugin**, drawn from a catalog of 119.
+- **Each step is a containerized plugin**, drawn from a catalog of 118 (plus the managed toolchain's `cdk-synth`).
 - **Fine-grained behaviour layers on through typed props and [metadata keys](metadata-keys.md)** — VPC, IAM roles, secrets, cross-account, scheduling, artifacts.
 - **Three levels of IAM control**: the pipeline role, the step's build project role, and the step's action role.
 - **Secrets resolve per org** from `pipeline-builder/{orgId}/{secretName}` and are injected as `SECRETS_MANAGER` build variables, never baked into an image.
@@ -130,7 +130,7 @@ synth: {
 }
 ```
 
-Without a `token`, a GitHub source authenticates with the org's Secrets Manager secret `pipeline-builder/<orgId>/github-token` (the PipelineBuilder `orgId` prop; DORA lead time reads the same secret). Store it once per account/region with `pipeline-manager infra store-github-token --region <region>` — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no `orgId` refuses a token-less GitHub source; there is no fallback to CDK's bare `github-token` secret. The runner deploy job checks the secret is there before CloudFormation runs (`ACCOUNT_SECRETS_MISSING`, naming this command).
+Without a `token`, a GitHub source authenticates with the org's Secrets Manager secret `pipeline-builder/<orgId>/github-token` (the PipelineBuilder `orgId` prop; DORA lead time reads the same secret). A `token` given explicitly must be a Secrets Manager reference (a `SecretValue`, a secret ARN or `secretsmanager:<name>`); a raw plaintext token is refused unless `allowPlainTextToken: true`, which bakes it into the template. Store the org secret once per account/region with `pipeline-manager infra store-github-token --region <region>` — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no `orgId` refuses a token-less GitHub source; there is no fallback to CDK's bare `github-token` secret. The runner deploy job checks the secret is there before CloudFormation runs (`ACCOUNT_SECRETS_MISSING`, naming this command).
 
 **Per-owner tokens.** A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: `pipeline-manager infra store-github-token --region <region> --owner <github-owner>` writes `pipeline-builder/<orgId>/github-token/<owner>` (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default `pipeline-builder/<orgId>/github-token`. The runner deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy.
 
@@ -251,12 +251,16 @@ stages: [
 | `preCommands` | `string[]` | Run before plugin build commands |
 | `postCommands` | `string[]` | Run after plugin build commands |
 | `inputArtifact` | `ArtifactKey` | Input from a previous step's output |
+| `additionalInputArtifacts` | `{ artifact: ArtifactKey; directory?: string }[]` | Further step outputs, each mounted at `directory` (default: the artifact's `outputDirectory`) |
+
+A stage itself takes `stageName`, `steps`, an optional `alias` (the CodePipeline stage name; default `<stageName>-alias`) and an optional `environment`, which marks it as a deploy stage in the `pb.deploys` tag for DORA metrics.
 
 ### Plugin Options
 
 ```typescript
 plugin: {
   name: 'jest',                    // Required: registered plugin name
+  publisher: 'acme',              // Optional: an installed ecosystem publisher's listing
   alias: 'jest-unit',             // Alias for multiple uses of same plugin
   filter: {                        // Optional lookup filter
     version: '^1.2',               // Pin or range the version: 1.2.3, ^1, ~1.2, 1.x, latest

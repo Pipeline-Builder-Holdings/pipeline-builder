@@ -57,6 +57,7 @@ const Subscription = {
   countDocuments: jest.fn<AnyFn>(),
   aggregate: jest.fn<AnyFn>(),
   findOneAndUpdate: jest.fn<AnyFn>(),
+  findOne: jest.fn<AnyFn>(),
   updateOne: jest.fn<AnyFn>(),
 };
 jest.unstable_mockModule('../src/models/subscription.js', () => ({ Subscription }));
@@ -206,6 +207,17 @@ describe('batchEvaluatePromotion — activation / backfill', () => {
     expect(Subscription.find).not.toHaveBeenCalled();
   });
 
+  // A REFERRAL promotion is granted only to a referee whose referral QUALIFIED
+  // (and to its referrer) — `qualifyReferral`. Batch-granting it to the whole
+  // base handed every org the referee credit with no referral at all, and
+  // banked it under the referee's dedupeKey, so a real referral later found it
+  // "already granted".
+  it('never batch-grants a referral promotion', async () => {
+    base = [sub({ orgId: 'a' })];
+    await expect(engine.batchEvaluatePromotion(promo({ trigger: { event: 'referral' } }))).resolves.toEqual(zero);
+    expect(Subscription.find).not.toHaveBeenCalled();
+  });
+
   it('tallies granted / already-granted / budget-skipped / failed orgs over the base', async () => {
     base = [
       sub({ orgId: 'granted' }),
@@ -281,7 +293,7 @@ describe('grantRecurringPromotions — per-period re-grant', () => {
     // Only the one grant reached the ledger, as a guarded atomic write.
     expect(Subscription.findOneAndUpdate).toHaveBeenCalledTimes(1);
     expect(Subscription.findOneAndUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ creditLedger: { $not: { $elemMatch: { dedupeKey: 'promo:ok:org_1:2026-09' } } } }),
+      expect.objectContaining({ 'creditLedger.dedupeKey': { $ne: 'promo:ok:org_1:2026-09' } }),
       expect.objectContaining({ $inc: { creditBalanceCents: 490 } }),
       { new: true },
     );
@@ -294,7 +306,7 @@ describe('grantRecurringPromotions — per-period re-grant', () => {
     const s = sub({ externalCustomerId: undefined });
     await engine.grantRecurringPromotions(s, '2026-10');
     expect(Subscription.findOneAndUpdate).toHaveBeenCalledTimes(2);
-    expect(createBillingEvent).toHaveBeenCalledWith('org_1', 'promotion_granted', expect.objectContaining({ promotionId: 'a', periodKey: '2026-10' }), 'sub_1');
+    expect(createBillingEvent).toHaveBeenCalledWith('org_1', 'promotion_granted', expect.objectContaining({ promotionId: 'a', periodKey: '2026-10' }), 'sub_1', undefined);
     expect(Promotion.updateOne).toHaveBeenCalledWith({ _id: 'b' }, { $inc: { spentCents: -500, grantsCount: -1 } });
     expect(s.creditLedger).toHaveLength(0);
   });
@@ -306,6 +318,8 @@ describe('clawback guards', () => {
     await expect(engine.clawbackRecentPromotions(sub())).resolves.toBe(0);
     cfg.promotions.enabled = true;
     Subscription.updateOne.mockResolvedValue({ modifiedCount: 0 });
+    // The fresh read shows the row already tombstoned by the other cancel.
+    Subscription.findOne.mockResolvedValue({ creditBalanceCents: 0, creditLedger: [{ dedupeKey: 'k', clawedBackAt: new Date() }] });
     const s = sub({ creditBalanceCents: 300, creditLedger: [{ discountId: 'promo:p1', cents: 500, dedupeKey: 'k', appliedAt: new Date() }, { discountId: 'promo:p2', cents: 1, dedupeKey: 'old' }] });
     await expect(engine.clawbackRecentPromotions(s)).resolves.toBe(0);
     expect(Promotion.updateOne).not.toHaveBeenCalled();

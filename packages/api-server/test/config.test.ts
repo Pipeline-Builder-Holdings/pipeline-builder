@@ -83,3 +83,18 @@ describe('apiServerConfig', () => {
     expect(problems.get('REQUEST_TIMEOUT_MS')).toMatch(/outside the allowed range/);
   });
 });
+
+describe('readEveryApiServerSetting', () => {
+  const LAZY = ['SSE_MAX_TOTAL_CLIENTS', 'MONGO_MAX_POOL', 'MONGO_SERVER_SELECTION_MS', 'DB_READ_WRITE_PIN_TTL_SECONDS'];
+  afterEach(() => { for (const k of LAZY) delete process.env[k]; });
+
+  it('reads every getter, so a bad value of one read per construction / connect refuses the boot', async () => {
+    jest.resetModules();
+    const { readEveryApiServerSetting } = await import('../src/config.js');
+    const { assertEnvValid, envProblems } = await import('@pipeline-builder/api-core');
+    Object.assign(process.env, { SSE_MAX_TOTAL_CLIENTS: 'lots', MONGO_MAX_POOL: '0', MONGO_SERVER_SELECTION_MS: '5s', DB_READ_WRITE_PIN_TTL_SECONDS: '0' });
+    expect(LAZY.filter((k) => envProblems().has(k))).toEqual([]);
+    readEveryApiServerSetting();
+    expect(() => assertEnvValid()).toThrow(/SSE_MAX_TOTAL_CLIENTS="lots"[\s\S]*MONGO_MAX_POOL="0"[\s\S]*MONGO_SERVER_SELECTION_MS="5s"[\s\S]*DB_READ_WRITE_PIN_TTL_SECONDS="0"/);
+  });
+});

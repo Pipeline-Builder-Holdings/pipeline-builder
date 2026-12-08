@@ -153,7 +153,7 @@ organization is still yours to create — this is where onboarding a new org rea
 Organizations are the isolation boundary — pipelines, plugins, compliance rules, quotas,
 secrets, and billing are all scoped to one. The creator becomes the **owner**.
 
-**Dashboard:** open the **Organizations** page → **Create Organization**.
+**Dashboard:** as the platform admin, open **Platform → All organizations** → **Create Organization**.
 
 **API:**
 
@@ -168,8 +168,8 @@ number appended on a collision) and never changes: it is the organization every
 pipeline of the org is named after, and a team's pipelines are named
 `<root-slug>-<team-slug>` (see [Pipeline naming](developer-guide.md#pipeline-naming)).
 
-Nested **teams** (an org under a parent) are created from the **Members** page →
-**Create Team**. See [Org → Team Hierarchy](README.md#teams-org--team-hierarchy).
+Nested **teams** (an org under a parent) are created from the **Members** page's
+**Teams** tab → **Create Team**. See [Org → Team Hierarchy](README.md#teams-org--team-hierarchy).
 
 ---
 
@@ -205,8 +205,8 @@ to a specific org with `--org`, and use `--quiet` to print only the export line 
 `eval`.
 
 The key is opaque — it carries nothing you can read, and each service trades it at
-platform for a 5-minute token. That is what makes revoking it (Dashboard → API
-Tokens → Access keys) take effect everywhere within five minutes, and what keeps the
+platform for a 5-minute token. That is what makes revoking it (avatar menu →
+**Security** → **Access keys**) take effect everywhere within five minutes, and what keeps the
 page's "last used" accurate. Rotate before expiry; the page flags a key expiring
 within 14 days, and one that has never been used.
 
@@ -247,7 +247,7 @@ step-up-gated call), so a passwordless account approves four times in the browse
 once per key.
 
 > **No terminal and no password** (a script, an SSO-only account)? Issue the key in
-> the web UI on the organization's **Service accounts** page, then hand it over
+> the web UI on the **Service accounts** tab of the **Security** page, then hand it over
 > without a password:
 >
 > ```bash
@@ -380,10 +380,16 @@ Five ways in — pick whichever fits ([Developer Guide → Five Ways](developer-
 A pipeline created in the dashboard is a config until it is deployed. With a
 deploy-enabled runner (Step 6b) the create flow deploys it for you; otherwise
 deploy it with `pipeline-manager pipeline deploy --id <pipelineId>`. A pipeline
-generated from a Git URL reads the repository through an **AWS CodeConnections
-connection**: create one for your Git provider in the AWS console (Developer
-Tools → Settings → Connections) before you start, and paste its ARN into the
-review's **Source connection**. For a GitHub repository, DORA lead time
+generated from a Git URL (or from a prompt naming a GitHub repository) reads the
+repository through an **AWS CodeConnections connection** or, on github.com, the
+stored GitHub token: create a connection for your Git provider in the AWS console
+(Developer Tools → Settings → Connections) before you start. The review's
+**Source connection** lists the connections the **Deploy with** runner's account
+has for the repository's host; one still pending or in error links to its AWS
+console page, and **Check again** picks it up once it is available. You can also
+paste a connection ARN. Deploying from the dashboard needs a two-factor session:
+on a password-only sign-in the review says **Deploying needs MFA** with a link to
+set it up, and only **Create only** is available. For a GitHub repository, DORA lead time
 (`setup-account --dora`) still reads a GitHub token from
 `pipeline-builder/<orgId>/github-token` in the deploy account — the connection
 does not cover commit lookups ([DORA Metrics](dora-metrics.md#3-turn-on-lead-time-if-you-want-it)).

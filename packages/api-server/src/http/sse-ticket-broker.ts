@@ -24,16 +24,24 @@ export type CreateTicketResult =
   | { ok: false; reason: SseTicketRefusal };
 
 /**
+ * Seconds a refused mint should wait before asking again: a live ticket frees
+ * its slot when it is redeemed or, at the latest, when its TTL lapses.
+ */
+export const SSE_TICKET_RETRY_AFTER_SEC = Math.ceil(SSE_TICKET_TTL_MS / 1000);
+
+/**
  * Every reason {@link SseTicketBroker.createTicket} refuses a ticket, with the
  * HTTP answer it gets. One row per reason, so a new reason cannot ship without
  * a status. `forbidden` deliberately does not confirm the subject exists — a
- * plain 403 leaks nothing about which requestIds are live.
+ * plain 403 leaks nothing about which requestIds are live. The caps are a
+ * RATE limit (per org) and a capacity limit (in total), never a plan quota:
+ * QUOTA_EXCEEDED would make clients show an "upgrade your plan" notice.
  */
 export const SSE_TICKET_REFUSALS = {
   'forbidden': { status: 403, message: 'Not authorized for this log stream', code: ErrorCode.INSUFFICIENT_PERMISSIONS },
-  'org-limit': { status: 429, message: 'Too many log stream tickets issued', code: ErrorCode.QUOTA_EXCEEDED },
-  'capacity': { status: 503, message: 'Log streaming subsystem at capacity', code: ErrorCode.QUOTA_EXCEEDED },
-} as const satisfies Record<string, { status: number; message: string; code: ErrorCode }>;
+  'org-limit': { status: 429, message: 'Too many log stream tickets issued', code: ErrorCode.RATE_LIMIT_EXCEEDED, retryAfterSec: SSE_TICKET_RETRY_AFTER_SEC },
+  'capacity': { status: 503, message: 'Log streaming subsystem at capacity', code: ErrorCode.SERVICE_UNAVAILABLE, retryAfterSec: SSE_TICKET_RETRY_AFTER_SEC },
+} as const satisfies Record<string, { status: number; message: string; code: ErrorCode; retryAfterSec?: number }>;
 
 /** Why a ticket was refused (a key of {@link SSE_TICKET_REFUSALS}). */
 export type SseTicketRefusal = keyof typeof SSE_TICKET_REFUSALS;

@@ -394,7 +394,10 @@ function patchDockerfile(contextDir: string, dockerfile: string) {
     throw new ValidationError(`Dockerfile "${dockerfile}" not found in the build context`);
   }
   const src = fs.readFileSync(file, 'utf-8');
-  fs.writeFileSync(file, src.replace(/^(FROM\s+[^\n]+)/gm, '$1\nENV DEBIAN_FRONTEND=noninteractive'));
+  // Instructions are case-insensitive, and a `FROM` may continue over several
+  // `\`-terminated lines: the ENV goes after the LAST of them, or it would be
+  // spliced into the middle of the FROM instruction.
+  fs.writeFileSync(file, src.replace(/^(FROM[ \t](?:[^\n]*\\[ \t]*\r?\n)*[^\n]*)/gim, '$1\nENV DEBIAN_FRONTEND=noninteractive'));
 }
 
 function flagBuildArgs(args?: Record<string, string>): string[] {
@@ -415,7 +418,12 @@ const RE_REPO = /^[a-z0-9][a-z0-9._-]*$/;
 // `version` field. Cannot start with a separator.
 const RE_TAG = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 const RE_NET = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
-const RE_ARG_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/**
+ * A build-arg name: what a Dockerfile `ARG` can declare. Enforced at upload
+ * (plugin-spec `validateBuildArgs`) as well as here, so a key the build would
+ * refuse never reaches the queue.
+ */
+export const BUILD_ARG_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function validateRegistryAndName(name: string, registry: RegistryInfo) {
   if (!RE_HOST.test(registry.host)) throw new ValidationError(`Invalid registry host: ${registry.host}`);
@@ -428,7 +436,7 @@ function validate({ registry, name, version, buildArgs }: BuildRequest) {
   validateRegistryAndName(name, registry);
   if (!RE_TAG.test(version)) throw new ValidationError(`Invalid plugin version (must be a valid Docker tag): ${version}`);
   for (const [k, v] of Object.entries(buildArgs || {})) {
-    if (!RE_ARG_KEY.test(k)) throw new ValidationError(`Invalid build arg key: ${k}`);
+    if (!BUILD_ARG_KEY_RE.test(k)) throw new ValidationError(`Invalid build arg key: ${k}`);
     if (typeof v !== 'string' || v.length > 4096) throw new ValidationError(`Invalid build arg value for ${k}`);
   }
 }

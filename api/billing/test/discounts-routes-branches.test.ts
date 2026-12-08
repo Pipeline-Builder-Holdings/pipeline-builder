@@ -151,6 +151,35 @@ describe('admin: mint', () => {
   });
 });
 
+describe('admin: mint and edit — references that do not resolve', () => {
+  it('refuses an unknown campaign (named in the body or in the code) before minting', async () => {
+    Campaign.exists.mockResolvedValueOnce(null);
+    await call('post', '/admin/discounts', { body: { code: 'PCT10', campaign: 'sprnig' } });
+    expect(sendBadRequest).toHaveBeenLastCalledWith({}, "Unknown campaign 'sprnig' — create the campaign first", 'VALIDATION_ERROR');
+    parseAuthoringForm.mockReturnValueOnce({ value: 10, unit: 'percent', kind: 'once', campaign: 'from-code' });
+    Campaign.exists.mockResolvedValueOnce(null);
+    await call('post', '/admin/discounts', { body: { code: 'PCT10' } });
+    expect(sendBadRequest).toHaveBeenLastCalledWith({}, "Unknown campaign 'from-code' — create the campaign first", 'VALIDATION_ERROR');
+    expect(Discount.create).not.toHaveBeenCalled();
+    expectNoEffects();
+  });
+
+  it('refuses a bundle scope the catalog does not have, at mint and at edit', async () => {
+    await call('post', '/admin/discounts', { body: { code: 'PCT10', appliesToBundles: ['nope'] } });
+    expect(sendBadRequest).toHaveBeenLastCalledWith({}, 'Unknown bundle id(s) in appliesToBundles: nope', 'VALIDATION_ERROR');
+    expect(Discount.create).not.toHaveBeenCalled();
+    await call('put', '/admin/discounts/:id', { body: { appliesToBundles: ['nope'] } });
+    expect(sendBadRequest).toHaveBeenLastCalledWith({}, 'Unknown bundle id(s) in appliesToBundles: nope', 'VALIDATION_ERROR');
+    expect(Discount.findByIdAndUpdate).not.toHaveBeenCalled();
+    expectNoEffects();
+  });
+
+  it('accepts an empty bundle scope on edit', async () => {
+    await call('put', '/admin/discounts/:id', { body: { appliesToBundles: [] } });
+    expect(Discount.findByIdAndUpdate).toHaveBeenCalledWith('disc_1', { $set: { appliesToBundles: [] } }, { new: true });
+  });
+});
+
 describe('admin: mint — a reused alias', () => {
   it('answers 409 naming the alias (the unique index used to surface as a 500) and records nothing', async () => {
     Discount.create.mockRejectedValueOnce(Object.assign(new Error('E11000 duplicate key'), { code: 11000 }));

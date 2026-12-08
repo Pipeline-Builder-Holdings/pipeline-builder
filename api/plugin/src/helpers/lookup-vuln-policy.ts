@@ -28,9 +28,10 @@ export async function consumptionPolicyFor(scope: { orgId: string; rootOrgId?: s
 /** A live pipeline of `orgId` (id + name), or null — the ownership check every pipeline-scoped call starts with. */
 export async function ownedPipeline(orgId: string, pipelineId: string): Promise<{ id: string; name: string | null } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(pipelineId)) return null;
+  // `id::text` is always lower case, so the id is compared in lower case too.
   const rows = await withTenantTx((tx) => executeRows<{ id: string; pipeline_name: string | null }>(tx, sql`
     SELECT id::text AS id, pipeline_name FROM pipelines
-     WHERE id::text = ${pipelineId} AND lower(org_id) = ${orgId.toLowerCase()} AND deleted_at IS NULL
+     WHERE id::text = ${pipelineId.toLowerCase()} AND lower(org_id) = ${orgId.toLowerCase()} AND deleted_at IS NULL
   `));
   return rows[0] ? { id: rows[0].id, name: rows[0].pipeline_name } : null;
 }

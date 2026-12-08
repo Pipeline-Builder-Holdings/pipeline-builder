@@ -6,7 +6,7 @@ import { createApp, runServer, attachRequestContext, mongoHealthCheck, connectMo
 import mongoose from 'mongoose';
 
 import { mountRoutes } from './app-routes.js';
-import { config } from './config.js';
+import { config, readEveryQuotaSetting } from './config.js';
 import { startStorageNoticeSweep, stopStorageNoticeSweep } from './services/storage-notice-sweep.js';
 
 const logger = createLogger('quota-service');
@@ -48,6 +48,10 @@ logger.info('Effective plan tiers', {
     VALID_TIERS.map((t) => [t, { label: PLAN_TIERS[t].label, ...PLAN_TIERS[t].limits }]),
   ),
 });
+
+// Every knob read now: a bad value of one only read later (the storage sweep's)
+// is recorded before runServer's env check, so it refuses the boot.
+readEveryQuotaSetting();
 
 runServer(app, {
   name: 'Quota Service',

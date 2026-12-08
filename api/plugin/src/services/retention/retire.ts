@@ -20,8 +20,8 @@
  *     normal delete path, which sets `purge_after`.
  *
  * A version that stopped being retirable during its notice has its deprecation
- * reversed (`{ deprecated: false }`, unless it was already deprecated before
- * the pass took it) and its retirement row deleted.
+ * reversed (`{ deprecated: false }` — the row's and the listed copy's, each only
+ * when the pass made it) and its retirement row deleted.
  *
  * Notices are GROUPED: the per-version notices of the services are suppressed
  * and every org hears once per pass (N35), with each affected version and the
@@ -179,8 +179,9 @@ async function deprecate(plan: PluginPlan, d: VersionDecision, cfg: RetentionCon
   const already = row.deprecatedAt !== null;
   if (!already) await pluginService.setDeprecated(row, SYSTEM_ORG_ID, SYSTEM_ACTOR_ID, { deprecated: true, message });
   const fact = plan.facts.find((f) => f.pluginId === d.pluginId);
-  if (plan.listing && fact?.listing && !fact.listing.deprecated) {
-    await systemSetListedDeprecation(plan.listing.listing, plan.listing.publisher, d.version, {
+  const deprecatesListing = !!(plan.listing && fact?.listing && !fact.listing.deprecated);
+  if (deprecatesListing) {
+    await systemSetListedDeprecation(plan.listing!.listing, plan.listing!.publisher, d.version, {
       deprecated: true, message, actor: SYSTEM_ACTOR_ID, via: 'retention', notify: false,
     });
   }
@@ -193,6 +194,7 @@ async function deprecate(plan: PluginPlan, d: VersionDecision, cfg: RetentionCon
     listingVersionId: fact?.listing?.id ?? null,
     rule: d.rule,
     deprecatedByRetention: !already,
+    listingDeprecatedByRetention: deprecatesListing,
     deprecatedAt: now,
     yankedAt: null,
     collectedAt: null,
@@ -203,19 +205,23 @@ async function deprecate(plan: PluginPlan, d: VersionDecision, cfg: RetentionCon
   incCounter(RETIRED_COUNTER, { stage: 'deprecate' });
 }
 
-/** Reverse a deprecation the pass made, and forget the retirement. */
+/**
+ * Reverse the deprecations the pass made — the row's and the listed copy's,
+ * each only when its record says retention made it (with no record left,
+ * another pass reversed it first and neither is ours) — and forget the retirement.
+ */
 async function reverse(plan: PluginPlan, d: VersionDecision): Promise<void> {
   const R = schema.pluginRetirement;
   const [rec] = await elevatedRead((tx) => tx.select().from(R).where(eq(R.pluginId, d.pluginId)));
-  if (rec?.deprecatedByRetention !== false) {
+  if (rec?.deprecatedByRetention === true) {
     const row = await plugins.byId(d.pluginId, SYSTEM_ORG_ID);
     if (row?.deprecatedAt) await pluginService.setDeprecated(row, SYSTEM_ORG_ID, SYSTEM_ACTOR_ID, { deprecated: false });
-    const fact = plan.facts.find((f) => f.pluginId === d.pluginId);
-    if (plan.listing && fact?.listing?.deprecated) {
-      await systemSetListedDeprecation(plan.listing.listing, plan.listing.publisher, d.version, {
-        deprecated: false, message: null, actor: SYSTEM_ACTOR_ID, via: 'retention',
-      });
-    }
+  }
+  const fact = plan.facts.find((f) => f.pluginId === d.pluginId);
+  if (rec?.listingDeprecatedByRetention === true && plan.listing && fact?.listing?.deprecated) {
+    await systemSetListedDeprecation(plan.listing.listing, plan.listing.publisher, d.version, {
+      deprecated: false, message: null, actor: SYSTEM_ACTOR_ID, via: 'retention',
+    });
   }
   await elevatedRead((tx) => tx.delete(R).where(eq(R.pluginId, d.pluginId)));
   audit('reverse', { pluginId: d.pluginId, name: plan.name, version: d.version, digest: d.digest, rule: d.rule });

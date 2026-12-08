@@ -691,6 +691,9 @@ export const REMOTE_AUDIT_ACTIONS = [
   'plugin.review.release',
   'plugin.review.remove',
   'plugin.review.anonymize',
+  // A SECRET_ENCRYPTION_KEY rotation re-wrapped the plugin service's stored
+  // secrets (details: scanned / reencrypted / failed counts, never a value).
+  'plugin.secrets.reencrypt',
   'plugin.review.reply.create',
   'plugin.review.reply.update',
   'plugin.review.reply.delete',

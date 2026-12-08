@@ -135,6 +135,33 @@ export const PLUGIN_INTERNAL = {
     response: z.object({ userId: z.string(), reviews: z.number() }),
   }),
   /**
+   * The plugin half of a `SECRET_ENCRYPTION_KEY` rotation (platform's
+   * `reencrypt-secrets` script calls it after its own Mongo pass): re-wrap every
+   * secret the plugin service stores in Postgres under the current key —
+   * `plugin_security_notification_prefs.webhook_secret` and `.external_email_enc`
+   * (salted by the org) and `plugin_submissions.email_enc` (salted by the system
+   * org). Reads fall back to `SECRET_ENCRYPTION_KEY_PREVIOUS` as `decryptSecret`
+   * does. Each value is written only where the column still holds the value
+   * read, so a concurrent edit is never overwritten. Idempotent. 200 even with
+   * failures (an unreadable value stays as it was and is reported by table, row
+   * and column — never the value); 500 only when the job could not run.
+   */
+  reencryptSecrets: defineInternalEndpoint({
+    id: 'plugin.reencryptSecrets',
+    service: 'plugin',
+    method: 'POST',
+    path: '/internal/plugins/secrets/reencrypt',
+    callers: ['platform'],
+    auth: 'Service token from platform (system-org member); the caller is authorized by its key-bound service name.',
+    params: z.object({}),
+    body: z.object({}).strict(),
+    response: z.object({
+      scanned: z.number().int().nonnegative(),
+      reencrypted: z.number().int().nonnegative(),
+      failures: z.array(z.object({ table: z.string(), rowId: z.string(), column: z.string(), error: z.string() })),
+    }),
+  }),
+  /**
    * A plugin lookup FOR an org, on behalf of a runner's deploy job (the
    * pipeline service's session facade `POST …/runner/deploys/:requestId/plugin-lookup`
    * proxies it; the job holds a deploy session, never a user token). Same

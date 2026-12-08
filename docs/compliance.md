@@ -32,7 +32,7 @@ Written for platform teams defining policy and for operators running the service
 
 ## How it works
 
-1. **Inline check** — a plugin upload, update or deploy, or a pipeline create or update (single and bulk), calls `/compliance/validate/...` synchronously. `error` and `critical` violations block the operation with a 403.
+1. **Inline check** — a plugin upload, update or deploy, a pipeline create or update (single and bulk), or a pipeline deploy request, calls `/compliance/validate/...` synchronously. `error` and `critical` violations block the operation with a 403.
 2. **Rule merge** — the engine evaluates the org's own rules plus its active subscribed published rules. A parent rule marked `propagateToChildren` also applies to nested teams.
 3. **Async re-check** — plugin and pipeline mutations enqueue a BullMQ event; a background worker re-evaluates the changed entity under its own tenant scope.
 4. **Bulk / scheduled scans** — `POST /compliance/scans`, or a cron scan-schedule, sweeps the org's full inventory through the same engine on demand or on a recurring basis.
@@ -330,6 +330,7 @@ These add-ons gate only the **curated libraries**. Authoring your own rules (`co
 | Plugin update (`PUT /api/plugins/:id`, `PUT /api/plugins/bulk/update`) | Blocked (403) if `error` or `critical` violations |
 | Pipeline create (`POST /api/pipelines`, bulk create) | Blocked (403) if `error` or `critical` violations |
 | Pipeline update (`PUT /api/pipelines/:id`, bulk update) | Blocked (403) when the change touches a field rules read |
+| Pipeline deploy (`POST /api/pipelines/:pipelineId/deploys`) | The stored pipeline is re-checked as it is now before the deploy is queued: blocked (403 `COMPLIANCE_VIOLATION`, "Deploy blocked by compliance rules") if `error` or `critical` violations |
 
 Warnings are logged and returned but do not block. Blocked responses include violation details:
 
@@ -467,9 +468,11 @@ Add your own by creating `deploy/compliance/standard/rules/<name>/rule.json` + `
 |----------|---------|-------------|
 | `COMPLIANCE_SERVICE_HOST` | `compliance` | Hostname (used by plugin/pipeline services to reach compliance) |
 | `COMPLIANCE_SERVICE_PORT` | `3000` | Port |
+| `COMPLIANCE_BYPASS` | `false` | Set on the **calling** (plugin/pipeline) service: `true` turns an unreachable compliance service into a pass (fail-open). Unset, an outage rejects the write with `503 COMPLIANCE_SERVICE_UNAVAILABLE` |
+| `COMPLIANCE_VALIDATE_TIMEOUT_MS` | `4000` | Set on the calling service: per-attempt timeout of a validation call |
 | `CACHE_TTL_COMPLIANCE_RULES_SECONDS` | `60` | Active rules cache TTL (seconds) |
 | `COMPLIANCE_AUDIT_RETENTION_DAYS` | `180` | Retention for the audit log, finished scans and the notification log (one daily prune) |
-| `COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS` | `7` | How far ahead of `expiresAt` the daily expiry sweep warns the org (one in-app notice per exemption); the same sweep moves lapsed approved exemptions to `expired` |
+| `COMPLIANCE_EXEMPTION_EXPIRY_WARN_DAYS` | `7` | How far ahead of `expiresAt` (1–90 days) the daily expiry sweep warns the org (one in-app notice per exemption); the same sweep moves lapsed approved exemptions to `expired` |
 | `COMPLIANCE_MAX_REGEX_LENGTH` | `100` | Max length of a user-supplied `regex` pattern |
 | `COMPLIANCE_REGEX_TIMEOUT_MS` | `50` | Wall-clock cap on one `regex` match; a match that runs over counts as a violation |
 | `COMPLIANCE_MAX_ATTRIBUTE_DEPTH` | `10` | Max nesting depth of entity attributes evaluated |
@@ -484,8 +487,11 @@ Add your own by creating `deploy/compliance/standard/rules/<name>/rule.json` + `
 | `COMPLIANCE_DIGEST_MAX_PAGES_PER_FLUSH` | `20` | Digests sent per org per flush |
 | `COMPLIANCE_PREVIEW_ENTITY_CAP` | `1000` | Most entities a rule-impact preview evaluates (1–100000); a larger set is reported as truncated |
 | `COMPLIANCE_PREVIEW_CONCURRENCY` | `20` | Preview evaluation concurrency (1–200) |
-| `COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS` / `COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS` | `86400000` / `60000` | Retention prune cadence and first-run delay |
-| `COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS` / `COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS` | `86400000` / `90000` | Exemption expiry sweep cadence and first-run delay |
+| `COMPLIANCE_AUDIT_PRUNE_INTERVAL_MS` / `COMPLIANCE_AUDIT_PRUNE_STARTUP_DELAY_MS` | `86400000` / `60000` | Retention prune cadence (at least 60000) and first-run delay |
+| `COMPLIANCE_AUDIT_PRUNE_BATCH_SIZE` | `5000` | Rows deleted per retention-prune batch (1–100000) |
+| `COMPLIANCE_AUDIT_PRUNE_LOCK_TTL_MS` | `120000` | Retention prune cross-pod leader-lock TTL (ms, at least 1000; default `LEADER_LOCK_DEFAULT_TTL_MS`) |
+| `COMPLIANCE_EXEMPTION_EXPIRY_INTERVAL_MS` / `COMPLIANCE_EXEMPTION_EXPIRY_STARTUP_DELAY_MS` | `86400000` / `90000` | Exemption expiry sweep cadence (at least 60000) and first-run delay |
+| `COMPLIANCE_EXEMPTION_EXPIRY_LOCK_TTL_MS` | `120000` | Exemption expiry sweep cross-pod leader-lock TTL (ms, at least 1000; default `LEADER_LOCK_DEFAULT_TTL_MS`) |
 | `SCAN_SCHEDULER_INTERVAL_MS` | `60000` | Scan scheduler interval (ms, at least 1000) |
 | `SCAN_LOCK_TTL_MS` | `120000` | Scan scheduler cross-pod leader-lock TTL (ms, at least 1000) |
 | `COMPLIANCE_SCAN_STALE_TIMEOUT_MS` | `7200000` | A scan still `running` after this long is marked `failed` by the next scheduler sweep (minimum 60000), so a crashed scan can't block rule-change re-scans |

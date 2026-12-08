@@ -36,6 +36,11 @@ const logger = createLogger('s3-client');
 
 let client: S3Client | null = null;
 
+/** Path-style bucket addressing (`S3_FORCE_PATH_STYLE`, default on). */
+export function s3ForcePathStyle(): boolean {
+  return envBool('S3_FORCE_PATH_STYLE', true);
+}
+
 /**
  * The process-wide S3 client, built from env on first use.
  *
@@ -58,7 +63,7 @@ export function s3Client(): S3Client {
     ...(endpoint ? { endpoint } : {}),
     // Path-style is required by RustFS, the bundled object store (no
     // virtual-host bucket DNS), and harmless against real S3.
-    forcePathStyle: envBool('S3_FORCE_PATH_STYLE', true),
+    forcePathStyle: s3ForcePathStyle(),
     credentials: { accessKeyId, secretAccessKey },
   });
   return client;

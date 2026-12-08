@@ -174,6 +174,10 @@ export function applyPolicyUpdate(base: ConsumptionPolicy, input: unknown): Cons
     if (!OFFICIAL_INSTALLS_MODES.includes(b.officialInstalls as OfficialInstalls)) return 'officialInstalls must be implicit or explicit';
     next.officialInstalls = b.officialInstalls as OfficialInstalls;
   }
+  if (b.shadowing !== undefined) {
+    if (!SHADOWING_MODES.includes(b.shadowing as ShadowingMode)) return 'shadowing must be allow, warn or deny';
+    next.shadowing = b.shadowing as ShadowingMode;
+  }
   if (b.warnFixableHigh !== undefined) {
     if (b.warnFixableHigh !== null && !(Number.isInteger(b.warnFixableHigh) && (b.warnFixableHigh as number) >= 0)) {
       return 'warnFixableHigh must be a non-negative integer or null';

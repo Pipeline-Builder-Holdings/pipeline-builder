@@ -25,7 +25,7 @@ import {
   confirmSNSSubscription,
   type SNSMessage,
 } from '../helpers/marketplace-helpers.js';
-import { isMarketplaceEvent, licenseIdOf } from '../helpers/marketplace-license.js';
+import { isMarketplaceEvent, licenseIdOf, selectActiveEntitlement } from '../helpers/marketplace-license.js';
 import {
   deriveMarketplaceInterval,
   getMarketplaceProvider,
@@ -124,6 +124,12 @@ export function createMarketplaceRoutes(): Router {
           ErrorCode.MISSING_REQUIRED_FIELD,
         );
       }
+      // A JSON body can carry any shape; only a string is a token. Anything else
+      // reached the AWS SDK and came back as an opaque 500.
+      if (typeof token !== 'string') {
+        incCounter('billing_marketplace_resolve_total', { result: 'bad-token' });
+        return sendError(res, 400, 'Marketplace registration token must be a string', ErrorCode.VALIDATION_ERROR);
+      }
 
       // A body-supplied orgId is never honored here: this route is
       // unauthenticated (AWS-redirected) and binding happens later in `claim`
@@ -197,7 +203,8 @@ export function createMarketplaceRoutes(): Router {
 
         // Step 3: Get entitlements to determine tier
         const entitlements = await provider.getEntitlements(resolved.licenseArn);
-        const activeEntitlement = entitlements.find((e) => e.isEntitled);
+        // Entitled, unexpired, preferring a mapped dimension (see selectActiveEntitlement).
+        const activeEntitlement = selectActiveEntitlement(entitlements);
         const planId = activeEntitlement?.planId || 'developer';
 
         // Step 4: Verify the plan exists

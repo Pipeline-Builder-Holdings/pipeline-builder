@@ -139,7 +139,6 @@ export interface KeyRefusal<R extends string> {
   organizationId?: string;
 }
 
-/** The refusal-side identity of a resolved key record. */
 /**
  * The `$set` for a successful exchange: `lastUsedAt`, plus the CLI version
  * when the caller sent one — an exchange without it (a background refresh, a
@@ -149,6 +148,7 @@ export function usageStamp(clientVersion?: string): { lastUsedAt: Date; lastClie
   return { lastUsedAt: new Date(), ...(clientVersion ? { lastClientVersion: clientVersion } : {}) };
 }
 
+/** A refusal carrying the refusal-side identity of a resolved key record (for the audit row). */
 function refusalOf<R extends string>(
   reason: R,
   record: { _id: unknown; organizationId?: unknown } | null | undefined,
@@ -607,9 +607,6 @@ class ApiKeyService {
   // budget meter) as an ordinary exchange, so a disabled account, a dead org, a
   // disallowed address or an exhausted budget stops rotation too.
   // -------------------------------------------------------------------------
-
-  /** Why a rotate/revoke-sibling was refused. Audited; never told apart to the caller. */
-  // (Reuses ExchangeRefusal and adds the two rotation-only reasons.)
 
   /**
    * Mint a SIBLING key on the account that owns `rawKey`, without touching the

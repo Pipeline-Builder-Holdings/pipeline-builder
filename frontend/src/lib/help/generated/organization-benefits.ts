@@ -1,6 +1,6 @@
 // GENERATED FROM docs/organization-benefits.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b6776b30169c71da3bf73aef8dfe7f608acd676da74c17f274cc51b43470c1b3
+// SOURCE-SHA256: b93434a224d11ea781e5f0ab5be6e70663ebfb0fc1d9f226f218a5dac509e716
 // SPDX-License-Identifier: Apache-2.0
 import { Building2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -166,8 +166,8 @@ export const organizationBenefitsTopic: HelpTopic = {
               "Slack, Microsoft Teams, email, PagerDuty, GitHub status"
             ],
             [
-              "Infrastructure (5)",
-              "CDK synth, S3 cache, manual approval, shell"
+              "Infrastructure (4)",
+              "Manual approval (built-in and custom), S3 cache, shell — plus the managed CDK synth step, which is not counted among the 118"
             ],
             [
               "Monitoring (3)",
@@ -669,7 +669,7 @@ export const organizationBenefitsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Add-on bundles — stackable packs that adjust one dimension: per-Seat (with volume discounts, Team+), Pipeline Pack (+5 pipelines with +25 plugins, Team+), Plugin Pack (+10), CPU Credits Pack (+500), API Pack (+25k calls), Automation Pack (+25k automation calls), AI Pack (+100 calls), Storage Pack (+10 GB), Listing Pack (+5 plugin-ecosystem listings, free), Standard Retention Pack (+90 days) and DORA History Pack (+365 days), plus the Scale Bundle combo, the feature bundles (Advanced Reporting, Team Usage Analytics, Standard/Advanced Compliance, Stakeholder Reports) and the per-contact support bundles (Standard, Priority, Premium upgrade). SSO is not an add-on — it comes with the Team tier and up."
+          "content": "Add-on bundles — stackable packs that adjust one dimension: per-Seat (with volume discounts, Team+), Pipeline Pack (+5 pipelines with +25 plugins, Team+), Plugin Pack (+10), CPU Credits Pack (+500), API Pack (+25k calls), Automation Pack (+25k automation calls), AI Pack (+100 calls), Storage Pack (+10 GB), Listing Pack (+5 plugin-ecosystem listings, free), Standard Retention Pack (+90 days) and DORA History Pack (+365 days), plus the discounted combos (Analytics Suite, Team Growth, Compliance Suite, Insights, Throughput, Scale and Assured Delivery), the feature bundles (Advanced Reporting, Team Usage Analytics, Standard/Advanced Compliance, Stakeholder Reports) and the per-contact support bundles (Standard, Priority, Premium upgrade). SSO is not an add-on — it comes with the Team tier and up."
         },
         {
           "type": "text",

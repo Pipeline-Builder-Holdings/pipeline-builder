@@ -24,7 +24,6 @@ import { pipelineService } from '../services/pipeline-service.js';
 
 const complianceClient = createComplianceClient();
 
-
 /**
  * `POST /pipelines/validate` — run every create-time check and write NOTHING.
  *
@@ -147,10 +146,12 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
       } catch (err) {
         // Not fail-closed: a validate is a preview, and refusing to report the
         // other checks because compliance is down makes --dry-run useless during
-        // an outage. The create it previews is still fail-closed.
+        // an outage. The create it previews is still fail-closed. The cause can
+        // name the compliance service's internal address: logged, never answered.
+        ctx.log('WARN', 'Compliance dry-run failed during validate', { error: errorMessage(err) });
         warnings.push({
           stage: 'compliance',
-          message: `Compliance rules could not be evaluated (${errorMessage(err)}). The create itself will be refused while the compliance service is unavailable.`,
+          message: 'Compliance rules could not be evaluated (the compliance service is unavailable). The create itself will be refused while it is.',
         });
       }
 

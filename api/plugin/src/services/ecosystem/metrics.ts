@@ -43,11 +43,12 @@ import { pendingResignJobs } from './resign.js';
 import { STALLED_GAUGE, stalledRequests, stalledSubmissions } from './stalled.js';
 import { OPEN_STATUSES, requests } from './store.js';
 import { submissions } from './submissions-store.js';
+import { moderationClockStart } from './util.js';
 import { config } from '../../config.js';
 
 
 /** How often the approver count is re-read from platform. */
-export const APPROVER_SAMPLE_MS = 5 * 60_000;
+const APPROVER_SAMPLE_MS = 5 * 60_000;
 /** Open requests considered per sample (the queue is small; this only caps a pathological backlog). */
 const SAMPLE_LIMIT = 5_000;
 const LANES = ['standard', 'security'] as const;
@@ -62,8 +63,10 @@ export function slaHoursFor(lane: string): number {
 }
 
 /** Whether an open request is past its lane's SLA at `now`. */
-export function slaBreached(r: Pick<PluginPublishRequest, 'lane' | 'createdAt'>, now: Date): boolean {
-  return now.getTime() - new Date(r.createdAt).getTime() > slaHoursFor(r.lane) * 3_600_000;
+export function slaBreached(r: Pick<PluginPublishRequest, 'kind' | 'payload' | 'lane' | 'createdAt'>, now: Date): boolean {
+  // On the MODERATORS' clock: never a transfer still waiting on the receiving publisher.
+  const start = moderationClockStart(r);
+  return start !== null && now.getTime() - start.getTime() > slaHoursFor(r.lane) * 3_600_000;
 }
 
 /** One sample of every ecosystem gauge. Exported for tests. */

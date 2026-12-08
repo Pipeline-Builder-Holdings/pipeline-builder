@@ -27,6 +27,7 @@ const mockEnsureBaselineRole = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockRecomputeUserOrgRole = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockUserUpdateOne = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => undefined);
 const mockUoExists = jest.fn<(...a: unknown[]) => unknown>(() => null);
+const mockResetTokenDeleteMany = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => ({ deletedCount: 1 }));
 const mockUoDeleteMany = jest.fn<(...a: unknown[]) => unknown>(() => ({ session: async () => undefined }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
@@ -69,8 +70,8 @@ jest.unstable_mockModule('../src/services/roles-service.js', () => ({
 }));
 
 jest.unstable_mockModule('../src/models/index.js', () => ({
-  // Linking stub: the shared user cascade removes forgot-password tokens.
-  PasswordResetToken: {},
+  // Forgot-password links die with an admin password reset / email change.
+  PasswordResetToken: { deleteMany: (...a: unknown[]) => mockResetTokenDeleteMany(...a) },
   JoinRequest: {},
   // The user-delete cascade also removes the account's passkeys.
   WebAuthnCredential: { deleteMany: jest.fn(async () => ({ deletedCount: 0 })) },
@@ -81,7 +82,12 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
   // Linking stubs: user-profile/auth SUTs import these from the models barrel.
   PersonalAccessToken: {},
   UserPreferences: {},
-  User: { findById: (...a: unknown[]) => mockUserFindById(...a), updateOne: (...a: unknown[]) => mockUserUpdateOne(...a) },
+  User: {
+    findById: (...a: unknown[]) => mockUserFindById(...a),
+    updateOne: (...a: unknown[]) => mockUserUpdateOne(...a),
+    // The email-uniqueness read: nobody else holds the address.
+    findOne: () => ({ session: async () => null }),
+  },
   Organization: { findById: jest.fn() },
   UserOrganization: {
     findOne: (...a: unknown[]) => mockUoFindOne(...a),
@@ -245,5 +251,60 @@ describe('UserAdminService.updateUserById — removal from every org (sysadmin)'
       .rejects.toThrow(UA_CANNOT_CHANGE_OWNER);
     expect(mockUoDeleteMany).not.toHaveBeenCalled();
     expect(mockUserSave).not.toHaveBeenCalled();
+  });
+});
+
+describe('UserAdminService.updateUserById — email change (platform admin)', () => {
+  const ID = '507f1f77bcf86cd799439011';
+  const sysadminOpts = { actor: { isSuperAdmin: true, isOrgAdmin: false, permissions: [] } };
+
+  it('returns the REPLACED address so its owner can be told, and un-verifies the new one', async () => {
+    const user: any = { _id: ID, email: 'old@example.com', isEmailVerified: true, save: mockUserSave };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+
+    const result = await userAdminService.updateUserById(ID, { email: 'New@Example.com' }, sysadminOpts);
+
+    expect(result.previousEmail).toBe('old@example.com');
+    expect(result.changes).toEqual(['email']);
+    expect(user.email).toBe('new@example.com');
+    expect(user.isEmailVerified).toBe(false);
+  });
+
+  it('re-sending the CURRENT address is not a change — the account stays verified and nobody is told', async () => {
+    const user: any = { _id: ID, email: 'same@example.com', isEmailVerified: true, save: mockUserSave };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+
+    const result = await userAdminService.updateUserById(ID, { email: ' Same@Example.com ' }, sysadminOpts);
+
+    expect(result.previousEmail).toBeUndefined();
+    expect(result.changes).toEqual([]);
+    expect(user.isEmailVerified).toBe(true);
+  });
+});
+
+describe('UserAdminService.updateUserById — outstanding forgot-password links', () => {
+  const ID = '507f1f77bcf86cd799439011';
+  const sysadminOpts = { actor: { isSuperAdmin: true, isOrgAdmin: false, permissions: [] } };
+
+  it('voids them on an admin password reset', async () => {
+    const user: any = { _id: ID, email: 'a@example.com', save: mockUserSave };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+    await userAdminService.updateUserById(ID, { password: 'N3w-Passw0rd!' }, sysadminOpts);
+    expect(mockResetTokenDeleteMany).toHaveBeenCalledWith({ userId: ID }, { session: { id: 'sess' } });
+  });
+
+  it('voids them on an admin email change (the link went to the OLD address)', async () => {
+    const user: any = { _id: ID, email: 'a@example.com', save: mockUserSave };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+    await userAdminService.updateUserById(ID, { email: 'b@example.com' }, sysadminOpts);
+    expect(mockResetTokenDeleteMany).toHaveBeenCalledWith({ userId: ID }, { session: { id: 'sess' } });
+  });
+
+  it('leaves them alone on a role-only change', async () => {
+    const user: any = { _id: 'u1', tokenVersion: 3, save: mockUserSave, lastActiveOrgId: 'org-1' };
+    mockUserFindById.mockReturnValue(userFindByIdResolving(user));
+    mockUoFindOne.mockReturnValue(uoFindOneResolving({ role: 'member', save: jest.fn() }));
+    await userAdminService.updateUserById('u1', { role: 'admin' }, orgAdminOpts);
+    expect(mockResetTokenDeleteMany).not.toHaveBeenCalled();
   });
 });

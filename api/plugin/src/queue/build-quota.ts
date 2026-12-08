@@ -10,7 +10,7 @@
  */
 
 import { createLogger, decrementQuota, PLUGIN_REMEDIATION_JOB_NAME, errorMessage, getServiceAuthHeader, reserveQuota } from '@pipeline-builder/api-core';
-import type { QuotaService } from '@pipeline-builder/api-core';
+import type { QuotaReserveResult, QuotaService } from '@pipeline-builder/api-core';
 import type { Job } from 'bullmq';
 
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
@@ -62,12 +62,17 @@ export function releasePluginQuota(job: Job<PluginBuildJobData>, quotaService: Q
  *   keeping accounting balanced with no double-credit). Only a SYSTEM ADMIN's
  *   re-enqueue proceeds slot-less; the caller refuses anyone else's.
  */
-export async function reserveReplaySlot(quotaService: QuotaService, orgId: string, authHeader: string, jobId: string): Promise<{
-  quotaReleased: boolean;
-  reservedResetAt?: string;
-  /** Why no slot was reserved: the org is at its cap, or the quota service couldn't confirm. */
-  noSlot?: 'cap' | 'unavailable';
-}> {
+/**
+ * What {@link reserveReplaySlot} got. `noSlot` says why no slot was reserved:
+ * the org is at its cap (with the quota the service reported, for the
+ * refusal's details), or the quota service couldn't confirm.
+ */
+export type ReplaySlot =
+  | { quotaReleased: boolean; reservedResetAt?: string; noSlot?: undefined }
+  | { quotaReleased: true; noSlot: 'unavailable' }
+  | { quotaReleased: true; noSlot: 'cap'; quota: QuotaReserveResult['quota'] };
+
+export async function reserveReplaySlot(quotaService: QuotaService, orgId: string, authHeader: string, jobId: string): Promise<ReplaySlot> {
   try {
     const reservation = await reserveQuota(quotaService, orgId, 'plugins', authHeader);
     if (reservation.exceeded) {
@@ -78,7 +83,7 @@ export async function reserveReplaySlot(quotaService: QuotaService, orgId: strin
         return { quotaReleased: true, noSlot: 'unavailable' };
       }
       logger.warn('Re-enqueue has no plugin-quota slot (org at cap)', { jobId, orgId });
-      return { quotaReleased: true, noSlot: 'cap' };
+      return { quotaReleased: true, noSlot: 'cap', quota: reservation.quota };
     }
     // A fail-open pass (QUOTA_RESERVE_FAIL_OPEN, quota service unreachable)
     // reserved NOTHING: the re-run proceeds, but owns no slot to give back —

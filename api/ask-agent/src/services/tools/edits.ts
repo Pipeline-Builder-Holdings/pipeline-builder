@@ -44,7 +44,7 @@
 
 import { tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
-import { PLUGIN_CATALOG_FIELDS, pickRuleAttributes } from '@pipeline-builder/api-core';
+import { PLUGIN_CATALOG_FIELDS, PipelineTemplateUpdateSchema, PipelineUpdateSchema, PluginUpdateSchema, pickRuleAttributes } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -54,7 +54,7 @@ import { ASK_PROVENANCE, declined } from '../proposals.js';
 import { restoreSecrets } from '../secret-redaction.js';
 import type { AgentToolDeps } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asRecord, buildDiff, settle, unwrap } from '../tool-helpers.js';
+import { asRecord, buildDiff, schemaProblems, settle, unwrap } from '../tool-helpers.js';
 
 /**
  * Editable pipeline fields. `visibility`, `isDefault` and `isActive` are
@@ -73,6 +73,18 @@ const PLUGIN_EDIT_FIELDS = PLUGIN_CATALOG_FIELDS;
 const PIPELINE_COMMIT: CommitTarget = { service: 'pipeline', method: 'PUT', path: '/pipelines/:id', permission: 'pipelines:write' };
 const PLUGIN_COMMIT: CommitTarget = { service: 'plugin', method: 'PUT', path: '/plugins/:id', permission: 'plugins:write' };
 const TEMPLATE_COMMIT: CommitTarget = { service: 'pipeline', method: 'PUT', path: '/pipeline-templates/:id', permission: 'templates:write' };
+
+/**
+ * The body schema of each commit route — the api-core schema `PUT /pipelines/:id`,
+ * `PUT /plugins/:id` and `PUT /pipeline-templates/:id` validate with. The commit
+ * payload (`pick(proposed, changedFields)`) is checked against it before the
+ * draft is offered, so a value the route would 400 (a role shape the pipeline
+ * validator refuses, a template input with no `type`) is declined here, where
+ * the model can correct it, instead of failing when the user presses Apply.
+ */
+interface PayloadSchema {
+  safeParse(v: unknown): { success: true } | { success: false; error: Parameters<typeof schemaProblems>[0] };
+}
 
 /** The `changes` object the model supplies. Field names are checked against the tool's allowlist. */
 const ChangesSchema = z
@@ -113,6 +125,8 @@ export function editTools(deps: AgentToolDeps): ToolSet {
     changes: Record<string, unknown>;
     reason?: string;
     commit: CommitTarget;
+    /** The commit route's body schema. */
+    payload: PayloadSchema;
     label: (current: Record<string, unknown>) => string;
   }): Promise<EditProposal | DeclinedProposal> {
     const read = await settle(opts.read);
@@ -148,6 +162,15 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         ? `None of the requested fields is editable here. Editable: ${opts.allowed.join(', ')}.`
         : 'The requested values already match the current ones — nothing to change.';
       return { ...declined(opts.kind, why), refusedFields: diff.refusedFields };
+    }
+
+    // Exactly what Apply sends (secrets restored), judged by the route that receives it.
+    const verdict = opts.payload.safeParse(diff.proposed);
+    if (!verdict.success) {
+      return {
+        ...declined(opts.kind, `The change is not one the ${noun} update API accepts: ${schemaProblems(verdict.error)}. Correct those fields and propose it again.`),
+        refusedFields: diff.refusedFields,
+      };
     }
 
     return {
@@ -195,6 +218,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           changes: asRecord(changes),
           reason,
           commit: PIPELINE_COMMIT,
+          payload: PipelineUpdateSchema,
           label: (c) => String(c.pipelineName ?? c.project ?? id),
         });
         if (!('changedFields' in proposal)) return proposal;
@@ -235,6 +259,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           changes: asRecord(changes),
           reason,
           commit: PLUGIN_COMMIT,
+          payload: PluginUpdateSchema,
           label: (c) => String(c.name ?? id),
         });
         if (!('changedFields' in proposal)) return proposal;
@@ -279,6 +304,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
           changes: asRecord(changes),
           reason,
           commit: TEMPLATE_COMMIT,
+          payload: PipelineTemplateUpdateSchema,
           label: (c) => String(c.name ?? id),
         });
         if (!('changedFields' in proposal)) return proposal;

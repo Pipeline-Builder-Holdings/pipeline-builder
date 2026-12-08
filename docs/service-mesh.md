@@ -290,8 +290,9 @@ surfaces:
 - **Per-org namespaces** (`pb-org-*`, enterprise tier): build pods run under
   `sa/org-workload` in a separate namespace, so `registry` and `image-registry`
   allow the `source.namespaces: ["pb-org-*"]` wildcard for the build/push path.
-- **`db-backup` CronJob** (eks): its `db-backup` SA is allow-listed on
-  postgres/mongodb/rustfs (eks runs RustFS).
+- **`db-backup` CronJob** (ec2 and eks): its `db-backup` SA is allow-listed on
+  postgres (and its read replica), mongodb and rustfs, plus pushgateway and
+  alertmanager for reporting its runs.
 
 ### Kubelet probe carve-outs
 
@@ -451,5 +452,5 @@ kubectl -n pipeline-builder create token kiali
 The three `k8s/` trees are parallel copies. The **policy model is identical**
 across them (same SAs, PeerAuthentications, AuthorizationPolicies); only these
 differ: nginx carve-out port (local adds 8443), Redis Sentinel (aws), per-org +
-`db-backup` (aws/eks), and the install mechanics (istiod HA + Auto Mode notes on
+`db-backup` (ec2 and eks), and the install mechanics (istiod HA + Auto Mode notes on
 eks). Keep them in sync when editing.

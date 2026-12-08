@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/postgres-failover.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e4e06468942be9a00d0e846e6dd2a1eb92b3cb708bb7ab4ff39f03adf6844543
+// SOURCE-SHA256: 27af01ea3a98e88eb26e20b815808e3fee36900946f3cd252089a6cacdf2edde
 // SPDX-License-Identifier: Apache-2.0
 import { Siren } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -132,7 +132,7 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Every service writes through DB_HOST=pgbouncer:6432, and pgbouncer's pipeline_builder pool is host=postgres. So the write path is service → pgbouncer → postgres Service → primary pod, and the single thing that has to change on promotion is which pod that Service selects."
+          "content": "Every service writes through DB_HOST=pgbouncer:6432, and pgbouncer's pipeline_builder pool is host=postgres. So the write path is service → pgbouncer → postgres Service → primary pod, and the single thing on that path that has to change on promotion is which pod that Service selects."
         }
       ]
     },
@@ -188,6 +188,10 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "On eks and ec2 KEDA may be running a second standby, postgres-replica-1. Promote postgres-replica-0 regardless: a StatefulSet scales in from its highest ordinal, so a promoted postgres-replica-1 is the first pod KEDA's scale-down deletes."
+        },
+        {
+          "type": "text",
           "content": "Step 2 — stop the old primary coming back"
         },
         {
@@ -223,29 +227,59 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "One patch. pgbouncer keeps host=postgres and needs no reload, because what changes is which pod that Service name resolves to:"
+          "content": "One patch. pgbouncer keeps host=postgres and needs no reload, because what changes is which pod that Service name resolves to. Select the promoted pod by name, not by app: postgres-replica alone — that label also matches any second standby, and a Service carrying both would round-robin writes onto a read-only standby:"
         },
         {
           "type": "code",
-          "content": "kubectl -n pipeline-builder patch svc postgres \\\n  -p '{\"spec\":{\"selector\":{\"app\":\"postgres-replica\"}}}'",
+          "content": "kubectl -n pipeline-builder patch svc postgres \\\n  -p '{\"spec\":{\"selector\":{\"app\":\"postgres-replica\",\"statefulset.kubernetes.io/pod-name\":\"postgres-replica-0\"}}}'",
           "language": "sh"
         },
         {
           "type": "text",
-          "content": "pgbouncer's existing server connections are to an address that no longer answers, so they fail and are re-established against the new target. Writes resume within seconds; in-flight transactions at the moment of failure are lost and the application sees connection errors, which is the expected shape — see pgbouncer sidecar SPOF for why a broken pooler looks like db ECONNRESET with clean Postgres logs."
+          "content": "pgbouncer's existing server connections are to an address that no longer answers, so they fail and are re-established against the new target. Writes resume within seconds; in-flight transactions at the moment of failure are lost and the application sees connection errors, which is the expected shape. A dropped pooler connection is logged as the transport error (ECONNRESET and the like) in the error message, not as a Postgres dbCode, so expect clean Postgres logs."
         },
         {
           "type": "text",
-          "content": "Verify from a service, not just from psql:"
+          "content": "Verify from a service, not just from psql. The pgbouncer container carries the application role as DB_USER / DB_PASSWORD; expand them inside the pod, not in your shell:"
         },
         {
           "type": "code",
-          "content": "kubectl -n pipeline-builder exec deploy/pgbouncer -c pgbouncer -- \\\n  psql \"postgres://$PGBOUNCER_USER:$PGBOUNCER_PASS@localhost:6432/pipeline_builder\" \\\n  -tAc \"SELECT pg_is_in_recovery(), current_setting('transaction_read_only');\"",
+          "content": "kubectl -n pipeline-builder exec deploy/pgbouncer -c pgbouncer -- sh -c \\\n  'PGPASSWORD=\"$DB_PASSWORD\" psql -h 127.0.0.1 -p 6432 -U \"$DB_USER\" -d pipeline_builder \\\n     -tA -c \"SELECT pg_is_in_recovery()\" -c \"SHOW transaction_read_only\"'",
           "language": "sh"
         },
         {
           "type": "text",
           "content": "Both should be f / off. If transaction_read_only is on, you are still talking to a standby and the patch has not taken effect."
+        },
+        {
+          "type": "text",
+          "content": "Open the promoted pod to its own standbys. The k8s targets admit only the pooler, pgAdmin and db-backup to app: postgres-replica pods (the allow-postgres-replica-ingress NetworkPolicy and the postgres-replica-allow AuthorizationPolicy). Replication into the promoted pod — from a surviving postgres-replica-1 or from the re-seeded postgres pod in Step 5 — is otherwise dropped and presents as a timeout:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder patch networkpolicy allow-postgres-replica-ingress --type=json -p '[\n  {\"op\":\"add\",\"path\":\"/spec/ingress/0/from/0/podSelector/matchExpressions/0/values/-\",\"value\":\"postgres-replica\"},\n  {\"op\":\"add\",\"path\":\"/spec/ingress/0/from/0/podSelector/matchExpressions/0/values/-\",\"value\":\"postgres\"}]'\nkubectl -n pipeline-builder patch authorizationpolicy postgres-replica-allow --type=json -p '[\n  {\"op\":\"add\",\"path\":\"/spec/rules/0/from/0/source/principals/-\",\"value\":\"cluster.local/ns/pipeline-builder/sa/postgres-replica\"},\n  {\"op\":\"add\",\"path\":\"/spec/rules/0/from/0/source/principals/-\",\"value\":\"cluster.local/ns/pipeline-builder/sa/postgres\"}]'",
+          "language": "sh"
+        },
+        {
+          "type": "text",
+          "content": "The next deploy re-applies both policies from the manifests and removes these entries, so redo them after any redeploy until the roles are restored."
+        },
+        {
+          "type": "text",
+          "content": "A surviving postgres-replica-1 streams through the postgres Service, so it follows the patch on its own, but its slot lived on the old primary. Create it on the promoted pod, or its walreceiver fails with replication slot does not exist:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl -n pipeline-builder exec postgres-replica-0 -c postgres-replica -- \\\n  psql -U postgres -c \"SELECT pg_create_physical_replication_slot('replica_postgres_replica_1');\"",
+          "language": "sh"
+        },
+        {
+          "type": "text",
+          "content": "If it still cannot follow the new timeline (it had received WAL past the promotion point), drop that slot and re-seed it instead — see Postgres Scaling for the delete-and-re-clone steps; its init container creates the slot again."
+        },
+        {
+          "type": "text",
+          "content": "On docker there is no Service to patch. Stop the old primary (docker compose stop postgres, and keep it out of any later docker compose up), promote with docker compose exec postgres-replica psql -U postgres -c \"SELECT pg_promote(wait => true, wait_seconds => 60);\", then change host=postgres to host=postgres-replica on the pipeline_builder and pipeline_builder_public lines of config/pgbouncer/pgbouncer.ini and docker compose restart pgbouncer."
         },
         {
           "type": "text",
@@ -263,17 +297,17 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "corrupt disk) and bring it up empty."
+          "content": "corrupt disk) empty, and keep deploy/postgres at 0 replicas while you do. On eks delete the postgres-data PVC and re-apply postgres.yaml for a fresh pb-ebs volume (pb-ebs is reclaimPolicy: Retain, so the old EBS volume is left Released for you to delete). On ec2 and minikube the postgres-pv PersistentVolume is a Retain hostPath: empty its directory (/opt/pipeline/pipeline-data/db-data/postgres on ec2, /data/db-data/postgres in the minikube node) and clear its claim (kubectl patch pv postgres-pv --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]') so the re-created PVC can bind. Do not start the Deployment on the empty volume: the entrypoint would initdb an independent cluster — the first-init trap postgres-replica guards against with its basebackup init container, which the postgres Deployment does not have."
         },
         {
           "type": "list",
           "items": [
-            "Seed it from the new primary the same way postgres-replica seeds itself:"
+            "Seed the empty volume from the new primary the same way postgres-replica"
           ]
         },
         {
           "type": "text",
-          "content": "pg_basebackup -R --create-slot --slot=<name> against the promoted pod."
+          "content": "seeds itself — pg_basebackup -R -X stream --create-slot --slot=<name> against postgres-replica-0, as DB_REPLICATION_USER, run from a one-off pod that mounts postgres-data — then scale deploy/postgres to 1. With PG_VERSION present the entrypoint skips initdb, and the standby.signal that -R wrote brings it up as a standby. The Step 4 policy patch is what lets it reach the promoted pod."
         },
         {
           "type": "list",
@@ -287,7 +321,51 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Until a standby is streaming, pb_replication_connected_standbys is 0 and PostgresReplicationStopped fires. That alert is correct during this window; do not silence it beyond the time you expect re-seeding to take."
+          "content": "The alerts follow the promotion. Every Postgres exporter — the postgres Deployment's, each postgres-replica pod's, and on docker both postgres-exporter and postgres-replica-exporter — runs the same custom queries (postgres-exporter-queries, PG_EXPORTER_EXTEND_QUERY_PATH). They report pb_server_is_primary from pg_is_in_recovery(), and the replication queries return rows only on a server that is not in recovery. So once pg_promote returns, postgres-replica-0's own exporter starts publishing pb_replication_connected_standbys, pb_replication_slot_* and pb_replication_client_replay_lag_bytes, and what you should expect is:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "PostgresReplicationStopped fires within 10 minutes — the promoted pod has"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "no standby until Step 5 finishes. That is the truth (\"you are down to one copy\"), not noise; it resolves when the re-seeded standby starts streaming."
+        },
+        {
+          "type": "list",
+          "items": [
+            "PostgresReplicationSlotRetainedBytes / PostgresReplicationSlotOrphaned"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "watch the slots on the promoted pod, including one you created in Step 4 for a surviving standby that has not attached yet."
+        },
+        {
+          "type": "list",
+          "items": [
+            "PostgresUnreachable and PostgresReplicaUnreachable key on the role the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "server last reported (last_over_time(pb_server_is_primary[1h]), joined to its own pg_up by instance), not on the service label: the promoted pod going down is the critical, and the old primary re-seeded as a standby is the warning. Only an exporter that has reported no role in the last hour falls back to the service label."
+        },
+        {
+          "type": "list",
+          "items": [
+            "The PostgresPrimary* and PostgresReadReplica* resource rules select both"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "database containers from cAdvisor and keep the pods whose exporter last reported pb_server_is_primary == 1 (primary rules) or == 0 (standby rules), joined on(pod); so the promoted pod's CPU and memory drive the primary alerts. Again, the container name decides only for a pod with no reported role."
+        },
+        {
+          "type": "text",
+          "content": "Check the role directly if anything looks off: pb_server_is_primary in Prometheus should be 1 for exactly one pod."
         },
         {
           "type": "text",
@@ -325,6 +403,10 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
             [
               "PG_READ_REPLICA_MIN / MAX",
               "eks and ec2. KEDA owns the standby count; the StatefulSet declares no replicas. Scaling the StatefulSet by hand is re-applied away."
+            ],
+            [
+              "POSTGRES_RUNG_ENABLED",
+              "true on eks and ec2. The alerts follow the promotion (Step 5), but the rung controller maps them to workloads by name: a PostgresPrimary* alert on the promoted pod patches the postgres Deployment (scaled to zero, or the re-seeded standby), and a PostgresReadReplica* alert on that re-seeded standby patches the postgres-replica StatefulSet — whose container restart is now a primary restart. Set it to false on ops-center until the roles are restored."
             ]
           ]
         }

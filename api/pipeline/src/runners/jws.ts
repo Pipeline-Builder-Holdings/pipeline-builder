@@ -69,18 +69,20 @@ export function verifyEdDsaJws(token: string, keys: readonly Ed25519Jwk[]): { he
   const parts = token.split('.');
   if (parts.length !== 3) throw new JwsVerifyError('malformed');
   const [h, p, s] = parts as [string, string, string];
-  let header: JwsHeader;
-  let payload: Record<string, unknown>;
+  const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  let header: unknown;
+  let payload: unknown;
   try {
-    header = JSON.parse(fromB64url(h).toString('utf8')) as JwsHeader;
-    payload = JSON.parse(fromB64url(p).toString('utf8')) as Record<string, unknown>;
+    header = JSON.parse(fromB64url(h).toString('utf8'));
+    payload = JSON.parse(fromB64url(p).toString('utf8'));
   } catch {
     throw new JwsVerifyError('malformed');
   }
+  if (!isObject(header) || !isObject(payload)) throw new JwsVerifyError('malformed');
   if (header.alg !== 'EdDSA') throw new JwsVerifyError('alg');
   const jwk = keys.find((k) => k.kid === header.kid);
   if (!jwk) throw new JwsVerifyError('unknown kid');
   const pub = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: jwk.x }, format: 'jwk' });
   if (!edVerify(null, Buffer.from(`${h}.${p}`), pub, fromB64url(s))) throw new JwsVerifyError('signature');
-  return { header, payload };
+  return { header: header as unknown as JwsHeader, payload };
 }

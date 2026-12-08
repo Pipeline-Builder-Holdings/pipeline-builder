@@ -81,7 +81,7 @@ One thing it does **not** give: a dead-man switch. PagerDuty heartbeat monitorin
 
 ### The inbound leg answers the two questions the outbound one cannot
 
-PagerDuty posts incident state changes back to `POST /observability/oncall-ack`, signed with `X-PagerDuty-Signature: v1=<hex>` — an HMAC-SHA256 over the **raw** body, which is why that path mounts `express.raw`: verifying a re-serialized object fails every time, and the obvious way out of that is to stop verifying. The header can carry several comma-separated `v1=` values, which is how a secret rotates without downtime, so any match is accepted. With no secret configured the route refuses everything — fail closed, because an unverified webhook that writes an audit row and a latency metric lets anyone who learns the URL assert that a page was handled.
+PagerDuty posts incident state changes back to `POST /observability/oncall-ack` (`/api/observability/oncall-ack` through the gateway), signed with `X-PagerDuty-Signature: v1=<hex>` — an HMAC-SHA256 over the **raw** body, which is why that path mounts `express.raw`: verifying a re-serialized object fails every time, and the obvious way out of that is to stop verifying. The header can carry several comma-separated `v1=` values, which is how a secret rotates without downtime, so any match is accepted. With no secret configured the route refuses everything — fail closed, because an unverified webhook that writes an audit row and a latency metric lets anyone who learns the URL assert that a page was handled.
 
 That buys two facts. **Who picked it up**, recorded as `pagerduty:<agent id>` and deliberately *not* resolved to a local user — the provider owns contact methods and their verification, and inventing that mapping would assert an identity this system cannot attest to. And **that the first responder did not**, which is a separate audit action because it is the fact a rota gets adjusted on.
 
@@ -108,15 +108,18 @@ A 202 means PagerDuty **has** the event. It says nothing about whether a phone r
 | `ONCALL_ENABLED` | `false` | Opt-in, against the usual opt-out grain — like `BILLING_METERING_ENABLED`, a feature needing an external credential defaults off. A pager with no key would page nobody while reporting success. |
 | `PAGERDUTY_ROUTING_KEY` | — | **Per-service integration key.** Not a REST API key. Classified into the app Secret automatically by the `_KEY` suffix rule, never the world-readable ConfigMap. |
 | `ONCALL_EVENTS_URL` | — (`https://events.pagerduty.com/v2/enqueue` when `ONCALL_PROVIDER=pagerduty`) | An override wins over the provider's endpoint; required with `ONCALL_PROVIDER=custom` for another Events-v2-compatible service, which keeps the provider swappable without touching four `alertmanager.yml` copies. |
-| `ONCALL_EVENTS_TIMEOUT_MS` | `5000` | A hung pager must not hold an Alertmanager connection open. |
+| `ONCALL_EVENTS_TIMEOUT_MS` | `5000` | A hung pager must not hold an Alertmanager connection open. Also bounds the rota read. |
 | `SLACK_ALERTS_ENABLED` | `false` | Whether ops-team Slack is declared on. Opt-in, matching `ONCALL_ENABLED`, so a deployment states which destinations it wants rather than inheriting a channel it may not have. |
 | `SLACK_ALERTS_CONFIGURED` | `false` | **Derived at deploy time**, not authored: `pb_check_alert_delivery` sets it from whether the webhook URLs are real. It exists because the URLs never enter the ops-center process, and it is what keeps `AlertDeliveryDisabled` keyed on reality rather than on the declaration. |
 | `ONCALL_CASE_LEAD_MINUTES` | `120` | How long before `response_due_at` the per-case trigger starts paging. |
 | `ONCALL_SWEEP_INTERVAL_MS` | `300000` | Sweep cadence (min `10000`). A tick is idempotent, so a missed one costs lead time and nothing else. |
 | `ONCALL_SWEEP_BATCH_SIZE` | `100` | Cap on cases paged per tick; a tick past it is an incident, which the fleet alert covers. |
+| `ONCALL_SWEEP_STARTUP_DELAY_MS` | `60000` | Settle before the first tick, so a half-booted replica does not page (min `0`). |
+| `ONCALL_SWEEP_LOCK_TTL_MS` | `120000` | Sweep leader-lock TTL — a crash-recovery window only (min `1000`). |
 | `ONCALL_PROVIDER` | `pagerduty` | `pagerduty` \| `custom`. `custom` **requires** `ONCALL_EVENTS_URL` and does not fall back. There is no `opsgenie` value: nothing documents Opsgenie accepting the Events v2 shape, and naming a provider this client cannot talk to would be discovered at 3am. |
 | `PAGERDUTY_WEBHOOK_SECRET` | — | Verifies the inbound leg. Empty ⇒ the ack route refuses everything. |
 | `PAGERDUTY_API_TOKEN` | — | REST token for the rota check. Account-wide, so deliberately separate from the routing key. Empty ⇒ no coverage gauge. |
+| `PAGERDUTY_API_URL` | `https://api.pagerduty.com` | REST base URL the rota check reads `GET /oncalls` from. |
 | `ONCALL_SCHEDULE_GAP_LOOKAHEAD_HOURS` | `48` | How far ahead the coverage check looks (1–2160). |
 | `PAGERDUTY_ESCALATION_POLICY_IDS` | — | Comma-separated; narrows the rota check to these escalation policies. Empty ⇒ every policy the token can see. |
 | `ONCALL_ROTA_INTERVAL_MS` | `900000` | How often ops-center refreshes the coverage gauge (min `60000`). Leader-locked. |
@@ -127,7 +130,12 @@ A 202 means PagerDuty **has** the event. It says nothing about whether a phone r
 
 **`oncall:manage`** is a system-org-only permission carried by the seeded **Platform Operator** Role and no other named Role (Super Admins hold it implicitly; a custom system-org Role can too). It reads the posture (`GET /observability/oncall-status`, booleans only — never a credential, since reading a routing key back would turn a read permission into a credential grant) and sends a test page (`POST /observability/oncall-test`, audited because it rings a phone, keyed `test:<timestamp>` so it can never collapse onto or resolve a real incident). The test page always answers 200 with `{ sent, skipped, status?, error? }`: `sent: false` with the provider's `error` when the provider refused or was unreachable, `skipped: true` when paging is off.
 
-`ONCALL_ENABLED=true` with an empty routing key is **refused at deploy time**, not warned: somebody asked for paging and would not be getting it. Setting both `SLACK_ALERTS_ENABLED=false` and `ONCALL_ENABLED=false` is permitted and fires `AlertDeliveryDisabled` — reachable today by setting two booleans, with nothing else objecting.
+`ONCALL_ENABLED=true` with an empty routing key is **refused at deploy time**, not warned: somebody asked for paging and would not be getting it. Setting both `SLACK_ALERTS_ENABLED=false` and `ONCALL_ENABLED=false` is permitted, with nothing else objecting. `AlertDeliveryDisabled` is keyed on whether anything **can deliver**, the same predicate ops-center logs at boot (`canDeliverAnywhere`): Slack configured, **or** the pager both enabled and keyed. It fires when neither holds:
+
+- **Slack** counts on `alert_delivery_configured{channel="slack"}` alone — a real webhook URL (`SLACK_ALERTS_CONFIGURED=true`) delivers whatever `SLACK_ALERTS_ENABLED` says, because the flag cannot remove the receivers (below).
+- **The pager** counts only when `alert_delivery_enabled{channel="pager"}` **and** `alert_delivery_configured{channel="pager"}` are both 1. A `PAGERDUTY_ROUTING_KEY` with `ONCALL_ENABLED=false` delivers nothing — the webhook skips every page before it reads the key — so a key alone does not keep the alert quiet.
+
+So the alert fires for no Slack URL with no routing key, **and** for no Slack URL with a routing key but `ONCALL_ENABLED=false`. Enabled-without-a-key is the separate `OnCallEnabledButUnconfigured`.
 
 ### What the Slack knob can and cannot do
 
@@ -145,7 +153,7 @@ Both are gauges because they are **states** of the deployment, and both posture 
 
 `oncall_cases_due` is a gauge, written on every tick including the ticks that find nothing: a gauge reports a state only if it is written when the state is zero. `OnCallCasesBreachingUnpaged` reads it against `alert_delivery_configured{channel="pager"}` and fires when cases are inside the window and nothing is configured to page — the obligation existing without the coverage, which is the failure this whole feature is about.
 
-The rest of the alert set: `OnCallEnabledButUnconfigured` (paging on, no routing key), `OnCallDispatchFailing` (any `rejected|error|redirected|unconfigured` send in the last hour), `OnCallScheduleGap` (`oncall_schedule_uncovered_seconds > 0`), `OnCallRotaUnreadable` (the rota read returned only `unknown` for an hour), and `OnCallPageUnacknowledged` (a warning: pages accepted in the last 6h and no `acknowledged` webhook). The inbound leg is counted on `oncall_ack_webhook_total{outcome}` (`acknowledged`, `escalated`, `resolved`, `unacknowledged`, `bad_signature`, `no_secret`, `malformed`, `unrecognized`, `ignored`) and escalations also on `oncall_escalations_total`; non-pageable alerts the webhook receives (including every `info`/`none` alert, routed there so they are not silently dropped) on `oncall_alerts_ignored_total{severity}`.
+The rest of the alert set: `OnCallEnabledButUnconfigured` (paging on, no routing key), `OnCallDispatchFailing` (any `rejected|error|redirected|unconfigured` send in the last hour), `OnCallScheduleGap` (`oncall_schedule_uncovered_seconds > 0`), `OnCallRotaUnreadable` (the rota read returned only `unknown` for an hour, counted on `oncall_rota_reads_total{outcome}` — `covered`, `uncovered`, `unknown`), and `OnCallPageUnacknowledged` (a warning: pages accepted in the last 6h and no `acknowledged` webhook). The inbound leg is counted on `oncall_ack_webhook_total{outcome}` (`acknowledged`, `escalated`, `resolved`, `unacknowledged`, `bad_signature`, `no_secret`, `malformed`, `unrecognized`, `ignored`) and escalations also on `oncall_escalations_total`; non-pageable alerts the webhook receives (including every `info`/`none` alert, routed there so they are not silently dropped) on `oncall_alerts_ignored_total{severity}`; alerts Alertmanager dropped from a batch over `max_alerts: 64` on `oncall_alerts_truncated_total`.
 
 All of it is on the **Product health** dashboard, under *Alert delivery*.
 

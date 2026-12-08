@@ -320,6 +320,22 @@ export async function fetchSeatUsage(orgId: string, auth: string): Promise<SeatU
   return { limit: asNumber(body.data?.limit), used: asNumber(body.data?.used) };
 }
 
+/**
+ * An org's OWN active member count — its membership alone, NOT the account pool —
+ * from platform's GET /organization/:orgId/members (`data.pagination.total`).
+ *
+ * For per-TEAM breakdowns: `fetchSeatUsage` answers for the account ROOT
+ * (seats pool across the subtree), so it reports the same account total for every
+ * org in it. One row is requested — only the total is read. `null` on read
+ * failure or a missing / non-numeric total.
+ */
+export async function fetchOwnMemberCount(orgId: string, auth: string): Promise<number | null> {
+  const body = await getJson<{ data?: { pagination?: { total?: unknown } } }>(
+    config.platformService, `/organization/${encodeURIComponent(orgId)}/members?status=active&limit=1`, orgId, auth,
+  );
+  return asNumber(body?.data?.pagination?.total);
+}
+
 /** One support-contact dimension's pooled cap and current designations. */
 export interface SupportContactFigures {
   /** Enforced cap. -1 = unlimited. */

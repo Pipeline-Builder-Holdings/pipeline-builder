@@ -65,7 +65,7 @@ async function scrapeOnce(): Promise<void> {
 
 /**
  * Start the scraper. Idempotent — safe to call multiple times. Returns a
- * stop function; also wire SIGTERM to stop in index.ts.
+ * stop function; index.ts stops it from its graceful-shutdown hooks.
  */
 export function startPlatformMetricsScraper(intervalMs: number = config.observability.scraperIntervalMs): () => void {
   if (timer) return stopPlatformMetricsScraper;

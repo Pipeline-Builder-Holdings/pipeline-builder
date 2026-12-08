@@ -385,6 +385,12 @@ describe('POST /portal (billing portal session)', () => {
     expect(mockSendSuccess).toHaveBeenCalledWith(expect.anything(), 200, { url: 'https://portal.example/session' });
   });
 
+  it('ignores an opaque or malformed Origin and falls back to the configured frontend URL', async () => {
+    mockSubscriptionFindOne.mockResolvedValue(makeSubscription({ externalCustomerId: 'cus-1' }));
+    await handler(mockReq({ headers: { origin: 'null' } }), mockRes());
+    expect(mockCreatePortal).toHaveBeenCalledWith('cus-1', 'https://app.example/dashboard/usage?tab=billing');
+  });
+
   it('falls back to the configured frontend URL when there is no Origin header', async () => {
     mockSubscriptionFindOne.mockResolvedValue(makeSubscription({ externalCustomerId: 'cus-1' }));
     await handler(mockReq({ headers: {} }), mockRes());
@@ -718,6 +724,17 @@ describe('DELETE /subscriptions/:id/addons/:bundleId (remove)', () => {
     await getHandler(method, path)(mockReq(over), mockRes());
     expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 409, expect.stringContaining('concurrently'), 'CONFLICT');
     expect(mockSyncEntitlements).not.toHaveBeenCalled();
+  });
+
+  it('404s removing a bundle the account does not hold, writing nothing', async () => {
+    // It used to commit the unchanged set: a provider re-sync, a billing event
+    // and an audit row for a removal that never happened.
+    withActiveSub(makeSubscription({ addons: [{ bundleId: 'bulk_operations', quantity: 1 }] }));
+    await handler(mockReq({ params: { bundleId: 'seat_pack' } }), mockRes());
+    expect(mockSendError).toHaveBeenCalledWith(expect.anything(), 404, expect.stringContaining('not held'), 'NOT_FOUND');
+    expect(mockSubscriptionFindOneAndUpdate).not.toHaveBeenCalled();
+    expect(mockSyncProviderAddons).not.toHaveBeenCalled();
+    expect(mockAuditRecord).not.toHaveBeenCalled();
   });
 
   it('removes the bundle, syncs, and returns 200', async () => {
@@ -1091,6 +1108,21 @@ describe('GET /plan-preview — interval', () => {
   it('names the currency of its amounts', async () => {
     withActiveSub(makeSubscription({ interval: 'monthly' }));
     expect((await preview({ tier: 'business' }))?.preview).toMatchObject({ currency: 'cad' });
+  });
+
+  // The surviving add-ons are quoted at what the invoice NETS: a held combo is a
+  // standing credit every period, so summing list (volume only) overstated the
+  // quoted total by the whole combo credit.
+  it('nets the surviving add-ons of the combo credit the composition earns', async () => {
+    withActiveSub(makeSubscription({ interval: 'monthly', addons: [{ bundleId: 'seat_pack', quantity: 2 }, { bundleId: 'bulk_operations', quantity: 1 }] }));
+    mockActiveComboCredits.mockReturnValue([{ comboId: 'c', name: 'C', creditCents: 500 }]);
+    try {
+      const out = (await preview({ tier: 'business' }))?.preview as { survivingAddonCents?: number } | undefined;
+      // 2 x 1000 + 2000 list − 500 combo credit.
+      expect(out?.survivingAddonCents).toBe(3500);
+    } finally {
+      mockActiveComboCredits.mockReturnValue([]);
+    }
   });
 
   it('refuses an unknown interval', async () => {

@@ -94,6 +94,15 @@ function toDiscountResponse(d: DiscountDocument): Record<string, unknown> {
 }
 
 /**
+ * The ACCOUNT's view of a discount it just redeemed: what it got, nothing more.
+ * A public alias is shared by every account that redeems it, so its redemption
+ * count, cap, campaign, scope and lifecycle are the vendor's bookkeeping.
+ */
+function toRedeemedDiscountResponse(d: DiscountDocument): Record<string, unknown> {
+  return { id: d._id, value: d.value, unit: d.unit, currency: BILLING_CURRENCY, kind: d.kind };
+}
+
+/**
  * Discount management + redemption routes (behind BILLING_DISCOUNTS_ENABLED).
  * See docs/billing-discounts.md.
  *
@@ -412,7 +421,7 @@ export function createDiscountRoutes(): Router {
       details: { discountId: discount._id, kind: discount.kind, affectedOrgId: orgId, via: 'self-service' },
     });
     logger.info('Discount redeemed (self-service)', { discountId: discount._id, orgId });
-    return sendSuccess(res, 200, { discount: toDiscountResponse(discount), applied: result.kind, priceBreakdown: result.breakdown });
+    return sendSuccess(res, 200, { discount: toRedeemedDiscountResponse(discount), applied: result.kind, priceBreakdown: result.breakdown });
   }));
 
   // DELETE /billing/subscriptions/:id/discounts/:discountId — stop a standing

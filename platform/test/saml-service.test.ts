@@ -73,7 +73,6 @@ jest.unstable_mockModule('../src/utils/redis-client.js', () => ({
 
 const {
   buildSamlAuthorizeRequest,
-  buildSamlAuthorizeUrl,
   buildSamlLogoutRequestUrl,
   buildSamlLogoutResponseUrl,
   buildSamlMetadata,
@@ -120,7 +119,7 @@ function cfg(overrides: Partial<Parameters<typeof validateSamlResponse>[0]> = {}
  * mints twice.
  */
 async function mintRequestId(): Promise<string> {
-  lastRequestId = requestIdFromAuthorizeUrl(await buildSamlAuthorizeUrl(cfg(), 'state-1'));
+  lastRequestId = requestIdFromAuthorizeUrl((await buildSamlAuthorizeRequest(cfg(), 'state-1')).url);
   return lastRequestId;
 }
 
@@ -191,7 +190,7 @@ describe('service-provider identity', () => {
 
 describe('SP-initiated authorize request', () => {
   it('redirects to the IdP SSO url carrying the state as RelayState', async () => {
-    const url = await buildSamlAuthorizeUrl(cfg(), 'state-abc');
+    const url = (await buildSamlAuthorizeRequest(cfg(), 'state-abc')).url;
     expect(url.startsWith('https://idp.test/sso/saml?')).toBe(true);
     const params = new URL(url).searchParams;
     expect(params.get('RelayState')).toBe('state-abc');
@@ -199,17 +198,17 @@ describe('SP-initiated authorize request', () => {
   });
 
   it('refuses to build a request for an incomplete configuration', async () => {
-    await expect(buildSamlAuthorizeUrl(cfg({ certificates: [] }), 's')).rejects.toThrow('SAML_INCOMPLETE_CONFIG');
+    await expect(buildSamlAuthorizeRequest(cfg({ certificates: [] }), 's')).rejects.toThrow('SAML_INCOMPLETE_CONFIG');
   });
 
   it('leaves the AuthnRequest unsigned by default', async () => {
-    const params = new URL(await buildSamlAuthorizeUrl(cfg(), 's')).searchParams;
+    const params = new URL((await buildSamlAuthorizeRequest(cfg(), 's')).url).searchParams;
     expect(params.get('Signature')).toBeNull();
     expect(params.get('SigAlg')).toBeNull();
   });
 
   it('signs the AuthnRequest with the SP signing key when the org opts in', async () => {
-    const url = new URL(await buildSamlAuthorizeUrl(cfg({ signAuthnRequests: true }), 'state-s'));
+    const url = new URL((await buildSamlAuthorizeRequest(cfg({ signAuthnRequests: true }), 'state-s')).url);
     const sigAlg = url.searchParams.get('SigAlg');
     const signature = url.searchParams.get('Signature');
     expect(sigAlg).toBe('http://www.w3.org/2001/04/xmldsig-more#rsa-sha256');
@@ -480,7 +479,7 @@ describe('encrypted assertions', () => {
 
 describe('dry-run (test connection) isolation', () => {
   it('accepts a test assertion only through the test path', async () => {
-    const testRequestId = requestIdFromAuthorizeUrl(await buildSamlAuthorizeUrl(cfg(), 'ssotest.x', { test: true }));
+    const testRequestId = requestIdFromAuthorizeUrl((await buildSamlAuthorizeRequest(cfg(), 'ssotest.x', { test: true })).url);
     const response = goodResponse({ inResponseTo: testRequestId });
     // The SIGN-IN path has never heard of this request id.
     await expect(validateSamlResponse(cfg(), response, 's', 's', { expectedRequestId: testRequestId }))
@@ -534,6 +533,14 @@ describe('single logout — SP-initiated', () => {
       validateSamlLogoutMessage(cfg({ sloUrl: IDP_SLO }), { binding: 'redirect', ...msg }),
     ]);
     expect(outcomes.filter((o) => o.status === 'fulfilled')).toHaveLength(1);
+  });
+
+  it('refuses a signed LogoutResponse addressed to some other endpoint', async () => {
+    const url = await buildSamlLogoutRequestUrl(cfg({ sloUrl: IDP_SLO }), session, '');
+    const inResponseTo = requestIdFromLogoutUrl(url);
+    const msg = buildRedirectLogoutResponse(keys, { issuer: IDP_ENTITY, destination: 'https://other-sp.test/saml/slo', inResponseTo });
+    await expect(validateSamlLogoutMessage(cfg({ sloUrl: IDP_SLO }), { binding: 'redirect', ...msg }))
+      .rejects.toThrow('SAML_INVALID_LOGOUT');
   });
 
   it('refuses a LogoutResponse answering a request we never sent', async () => {
@@ -590,6 +597,27 @@ describe('single logout — IdP-initiated', () => {
     const forged = buildPostLogoutRequest(keys, { ...base, signWith: generateIdpKeyPair().privateKey });
     await expect(validateSamlLogoutMessage(cfg(), { binding: 'post', body: { SAMLRequest: forged } }))
       .rejects.toThrow('SAML_INVALID_LOGOUT');
+  });
+
+  // node-saml only LOGS a Destination that is not ours. A LogoutRequest the IdP
+  // signed for ANOTHER service provider (it sends one to every SP during a
+  // single logout) could then be replayed here to end this deployment's
+  // sessions for that NameID.
+  it('refuses a signed LogoutRequest addressed to some other endpoint, on both bindings', async () => {
+    const elsewhere = 'https://other-sp.test/saml/slo';
+    const redirect = buildRedirectLogoutRequest(keys, { ...base, destination: elsewhere });
+    await expect(validateSamlLogoutMessage(cfg(), { binding: 'redirect', ...redirect })).rejects.toThrow('SAML_INVALID_LOGOUT');
+    const post = buildPostLogoutRequest(keys, { ...base, destination: elsewhere });
+    await expect(validateSamlLogoutMessage(cfg(), { binding: 'post', body: { SAMLRequest: post } }))
+      .rejects.toThrow('SAML_INVALID_LOGOUT');
+  });
+
+  // The endpoint is unauthenticated and the redirect binding is DEFLATE-encoded:
+  // a few KB of query string can inflate to megabytes of XML for the parser.
+  it('refuses a redirect-binding message that inflates past the size cap, before parsing it', async () => {
+    const huge = buildRedirectLogoutRequest(keys, { ...base, nameId: `${'a'.repeat(300_000)}@acme.test` });
+    expect(huge.query.SAMLRequest.length).toBeLessThan(16_384);
+    await expect(validateSamlLogoutMessage(cfg(), { binding: 'redirect', ...huge })).rejects.toThrow('SAML_INVALID_LOGOUT');
   });
 
   it('answers with a SIGNED LogoutResponse to the IdP SLO url', async () => {

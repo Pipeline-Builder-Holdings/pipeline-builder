@@ -32,7 +32,7 @@ The quota service holds one counter per org per quota type per period (`QUOTA_RE
 |--------|----------|-----------|
 | `apiCalls` | People — browser sessions | Tier, API call packs, Member Seat |
 | `automationCalls` | Non-interactive credentials — org service accounts (`pb_sa_…`: self-mutating pipelines, registration, reporting ingest, registry push) and personal access keys (`pb_pat_…`, and any token minted while holding one) | Tier (sized for automation), Automation Packs |
-| `aiCalls` | Any AI generation or Ask request — **in addition to** the `apiCalls`/`automationCalls` the call itself costs | Tier, AI call packs |
+| `aiCalls` | Any AI generation or Ask request — **in addition to** the `apiCalls`/`automationCalls` the call itself costs | Tier, AI call packs, Member Seat |
 | `storageBytes` | Registry bytes your plugin images occupy — a **level**, not a per-period rate | Tier, Storage Packs |
 
 ## How it works
@@ -78,7 +78,7 @@ The cap is **soft**: at 100% the account gets the "reached" notice and automatio
 |---------|------------------|
 | platform | `/user`, `/users`, `/organization` (incl. support contacts), `/invitation`, `/audit` |
 | ask-agent | `/ask-agent` (the draft-outcome ping is mounted outside it — see [AI assistant usage report](#ai-assistant-usage-report)) |
-| ops-center | `/observability` (except the Alertmanager / PagerDuty machine webhooks, which carry no user), `/dashboards` |
+| ops-center | `/observability` (except the Alertmanager / PagerDuty machine webhooks, which carry no user, and the browser's `/observability/client-vitals` telemetry, mounted ahead of the prefix), `/dashboards` |
 | pipeline | `/pipelines`, `/pipeline-templates` |
 | plugin | every user prefix (plugins, installs, publisher, reviews, queue status, pipeline security, exposures, triage, runtime check, security notifications, kept setup images) |
 | message | `/messages` |
@@ -120,12 +120,12 @@ X-Quota-Used: 25000
 X-Quota-Remaining: 0
 X-Quota-Reset: 2026-11-05T00:00:00.000Z
 
-{ "success": false, "code": "QUOTA_EXCEEDED", "message": "…",
+{ "success": false, "statusCode": 429, "code": "QUOTA_EXCEEDED", "message": "…",
   "details": { "quotaType": "apiCalls", "limit": 25000, "used": 25000,
                "resetAt": "2026-11-05T00:00:00.000Z", "upgradeUrl": "/dashboard/usage?tab=billing", "quota": { … } } }
 ```
 
-`Retry-After` is the time to the period reset, not a back-off hint. A 429 **without** `code: QUOTA_EXCEEDED` is an ordinary rate limit.
+`Retry-After` is the time to the period reset, not a back-off hint. A 429 **without** `code: QUOTA_EXCEEDED` is an ordinary rate limit. Two reservation answers differ: a reservation the quota service could not confirm is `503 SERVICE_UNAVAILABLE` with `Retry-After: 5` (the org is not over its limit, so it is never reported as a quota refusal), and an [optional AI control](#ai-calls) answers with its own 429 code.
 
 - **Dashboard:** a global notice on every page names the quota and links to the upgrade page, whichever service refused.
 - **CLI (`pipeline-manager`):** prints `API call quota reached (25,000/25,000); resets 2026-11-05. Upgrade: https://<platform>/dashboard/usage?tab=billing` and does not suggest retrying. A plain 429 keeps "rate limit exceeded — wait a moment". `synth`, `deploy`, `plugin verify` and `security-report upload` send `X-Pipeline-Id`, so the ledger attributes their calls to the pipeline.
@@ -136,7 +136,7 @@ Every other budget on this page counts THINGS — pipelines, plugins, API calls.
 `cpuCredits` counts **build compute**: one credit is one vCPU-minute, and a
 plugin image build costs its wall-clock minutes multiplied by the vCPU its
 builder occupies, rounded up to the whole credit. At the shipped 1.5 vCPU that
-is about 2 credits a minute, so a ten-minute build costs 15.
+is 1.5 credits a minute, so a ten-minute build costs 15.
 
 The unit is deliberately abstract rather than "build minutes". The figures only
 work as minutes if you also know the vCPU behind them — "11,250 build minutes"
@@ -146,15 +146,15 @@ a cost.
 
 | Tier | CPU credits / month | Roughly |
 |------|--------------------:|---------|
-| Developer | 4,500 | 100 ten-minute builds |
+| Developer | 4,500 | 100 thirty-minute builds |
 | Pro | 11,250 | 250 |
 | Team | 22,500 | 500 |
 | Business | 45,000 | 1,000 |
 | Enterprise | 67,500 | 1,500 |
 
-A **CPU Credits Pack** adds 500 credits a month on any tier and stacks (with a
-volume discount from five packs). The `plugins` and `pipelines` packs carry
-credits of their own, sized so a pack that lets you build more plugins also
+A **CPU Credits Pack** adds 500 credits a month on any paid tier (not Developer)
+and stacks, up to 22 packs (with a volume discount from five packs). The
+`plugins` and `pipelines` packs carry credits of their own, sized so a pack that lets you build more plugins also
 pays for building them.
 
 **The window is a month, not three days.** Credits are the one budget on a
@@ -178,11 +178,13 @@ one thing that would not be acceptable.
   retry. Without that distinction a job retried to exhaustion would charge once
   per attempt.
 - **Sample-catalog and install-time builds are exempt**, so a fresh install does
-  not spend your first budget on its own seed data.
+  not spend your first budget on its own seed data. So are the platform's nightly
+  CVE remediation builds.
 - **The build machine multiplies the charge, and the arithmetic runs one way in
   each direction.** Five machines are available — **Small, Standard, Medium,
-  Large, X-Large** — metered at 0.5x, 1x, 2x, 4x and 8x the vCPU. Above Standard
-  a build that parallelises finishes sooner for roughly the same credits and one
+  Large, X-Large** — metered at 0.5x, 1x, 2x, 4x and 8x the vCPU (Small and
+  Standard on every tier, Medium from Team, Large from Business, X-Large from
+  Enterprise). Above Standard a build that parallelises finishes sooner for roughly the same credits and one
   that does not costs the multiple, so **a bigger machine can never cost less**.
   Below Standard it mirrors: a CPU-bound build takes twice as long at half the
   vCPU and costs the *same*, while an I/O-bound one costs about half, so **Small
@@ -314,15 +316,17 @@ The Quotas page shows **AI assistant usage** beside *What used this*: how much t
 - **Scope.** By default the org's own usage. `includeDescendants=true` rolls up over the account (the org and its teams), with a per-team breakdown by team name, and is honoured only for a `reports:rollup` holder (the reporting rule). Anyone else silently gets their own org.
 - **Calendar.** Buckets honour `tz` / `weekStart` with the same parsers the reporting dashboards use. The panel sends the org's report timezone and week start (or the browser's zone). The ledger is hourly in UTC, so in a zone whose offset is not a whole hour (e.g. Asia/Kolkata) a boundary hour falls wholly on one side.
 - **Call counts** come from the ledger buckets' `calls` counter: one per after-the-call usage report, i.e. per call that reached the provider (BYOK and weight-0 calls included).
-- **Costs.** Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the `/ask-agent` `apiCalls` meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, `ai_generation` and its per-user cap. It is counted on `ai_draft_outcomes_total{feature,outcome}` (lost forwards: `ai_draft_outcome_forward_failures_total`).
+- **Costs.** Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the `/ask-agent` `apiCalls` meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, `ai_generation`, the org's AI switch and its per-user cap (`ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN`, default 20). It is counted on `ai_draft_outcomes_total{feature,outcome}` (lost forwards: `ai_draft_outcome_forward_failures_total`).
 
 ## Configuration
 
 | Setting | Effect |
 |---------|--------|
 | `PLAN_TIER_<TIER>_API_CALLS`, `PLAN_TIER_<TIER>_AUTOMATION_CALLS` | Per-tier budgets ([Environment variables](environment-variables.md)) |
-| `QUOTA_RESET_DAYS` | Period length |
+| `QUOTA_RESET_DAYS` | Period length (default 3) |
 | `QUOTA_AUTOMATION_GRACE_PCT` | Soft band above the `automationCalls` cap (default 10, 0 = hard) |
+| `QUOTA_STORAGE_GRACE_PCT` | Push grace band above the `storageBytes` cap (default 10, 0 = hard) |
+| `QUOTA_CPU_CREDITS_PERIOD_DAYS` | `cpuCredits` period length (default 30) |
 | `QUOTA_CHECK_CACHE_TTL_MS`, `QUOTA_CHECK_DENIED_CACHE_MS` | Per-pod check cache (5 s allowed / ≤ 60 s denied) |
 | `QUOTA_CHECK_TIMEOUT_MS` | Check read budget before failing open (300 ms) |
 | `QUOTA_INCREMENT_FLUSH_MS`, `QUOTA_INCREMENT_BUFFER_MAX` | Increment batching interval (1 s; 0 = per request) and buffer bound |

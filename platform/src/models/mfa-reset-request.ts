@@ -20,8 +20,8 @@ import mongoose, { Schema, Types, type HydratedDocument } from 'mongoose';
  * by a partial unique index, so two admins racing to file one produce exactly
  * one.
  */
-export const MFA_RESET_REQUEST_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const;
-export type MfaResetRequestStatus = typeof MFA_RESET_REQUEST_STATUSES[number];
+const MFA_RESET_REQUEST_STATUSES = ['pending', 'approved', 'denied', 'expired'] as const;
+type MfaResetRequestStatus = typeof MFA_RESET_REQUEST_STATUSES[number];
 
 export interface MfaResetRequestData {
   /** The org whose admins may act on the request (the requester's authority). */

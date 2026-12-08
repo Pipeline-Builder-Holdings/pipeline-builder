@@ -40,6 +40,7 @@ import {
   ADVISORY_STATES,
   SYSTEM_ACTOR_ID,
   SYSTEM_ORG_ID,
+  type EcosystemRecipientSpec,
 } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { renderUntrustedMarkdown } from '@pipeline-builder/api-server/markdown';
@@ -72,7 +73,7 @@ const logger = createLogger('ecosystem-advisories');
 
 export const ADVISORY_SUMMARY_MAX = 300;
 /** Details markdown cap (bytes, UTF-8). */
-export const ADVISORY_DETAILS_MAX_BYTES = 32 * 1024;
+const ADVISORY_DETAILS_MAX_BYTES = 32 * 1024;
 export const ADVISORY_MAX_IDS = 50;
 /** A vulnerability id: `CVE-2026-1234`, `GHSA-xxxx-xxxx-xxxx`, `RUSTSEC-2026-0001`, `ALAS-2026-1234`, … */
 const VULN_ID = /^[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9._:-]{1,60}$/;
@@ -571,20 +572,30 @@ export async function fanOutAdvisory(a: Advisory): Promise<number> {
     const done = new Set(await deliveryStore.orgsFor(a.id));
     const content = n21Content(a, listing, publisher, false);
     let told = 0;
+    // Claim, then send: the ledger row is written BEFORE the notice, so an
+    // overlapping fan-out (the publish's own and the maintenance retry) skips
+    // the orgs this one claimed instead of telling them twice. A failed send
+    // releases its claim for the retry.
+    const send = async (orgIds: readonly string[], recipients: (claimed: string[]) => EcosystemRecipientSpec[]) => {
+      const claimed = await deliveryStore.claim(a.id, orgIds);
+      if (claimed.length === 0) return;
+      try {
+        await enqueueEcosystemNotification('N21', recipients(claimed), content, { immediate: true });
+      } catch (err) {
+        await deliveryStore.release(a.id, claimed);
+        throw err;
+      }
+      told += claimed.length;
+    };
     // The publisher first (its managers); an installing publisher org is covered by this notice.
     const publisherOrg = publisher.ownerOrgId?.toLowerCase() ?? null;
     if (publisherOrg && !done.has(publisherOrg)) {
-      await enqueueEcosystemNotification('N21', [publisherManagers(publisherOrg)], content, { immediate: true });
-      await deliveryStore.record(a.id, [publisherOrg]);
+      await send([publisherOrg], () => [publisherManagers(publisherOrg)]);
       done.add(publisherOrg);
-      told++;
     }
     const pending = (await affectedInstallers(a, listing, publisher)).filter((o) => !done.has(o));
     for (let i = 0; i < pending.length; i += RELAY_RECIPIENT_CHUNK) {
-      const chunk = pending.slice(i, i + RELAY_RECIPIENT_CHUNK);
-      await enqueueEcosystemNotification('N21', chunk.map(orgApprovers), content, { immediate: true });
-      await deliveryStore.record(a.id, chunk);
-      told += chunk.length;
+      await send(pending.slice(i, i + RELAY_RECIPIENT_CHUNK), (claimed) => claimed.map(orgApprovers));
     }
     if (told > 0) incCounter('ecosystem_advisory_notified_orgs_total', {}, told);
     return told;

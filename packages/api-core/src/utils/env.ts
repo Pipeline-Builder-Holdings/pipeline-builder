@@ -65,6 +65,21 @@ export function assertEnvValid(): void {
   throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
 }
 
+/**
+ * Read every value of a config object once (nested sections included), so each
+ * bad env value behind a getter is recorded before {@link assertEnvValid} runs.
+ * A getter read only per call would otherwise record its problem AFTER the boot
+ * check: a warning and the fallback instead of a refused start. Every service
+ * calls this on its own config (and the shared packages' read-all functions)
+ * before it starts listening.
+ */
+export function readConfigTree(node: object): void {
+  for (const key of Object.keys(node)) {
+    const value: unknown = (node as Record<string, unknown>)[key];
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) readConfigTree(value);
+  }
+}
+
 /** The recorded problems, by variable name — for tests and diagnostics. */
 export function envProblems(): ReadonlyMap<string, string> {
   return problems;

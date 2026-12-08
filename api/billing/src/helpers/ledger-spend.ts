@@ -32,6 +32,10 @@ export interface LedgerSpend {
  */
 export async function aggregateLedgerSpend(rowMatch: Record<string, unknown>): Promise<LedgerSpend> {
   const agg = await Subscription.aggregate([
+    // The same predicate BEFORE the unwind (a dotted path matches a document
+    // when any element does), so only subscriptions holding a matching row are
+    // unwound — not every ledger in the collection.
+    { $match: rowMatch },
     { $unwind: '$creditLedger' },
     { $match: rowMatch },
     {

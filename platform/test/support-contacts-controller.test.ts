@@ -42,6 +42,7 @@ const mockEntitlement = jest.fn<AnyFn>();
 const mockDesignate = jest.fn<AnyFn>();
 const mockCountPremium = jest.fn<AnyFn>();
 const mockSetPremium = jest.fn<AnyFn>();
+const mockTenantCtx = jest.fn<AnyFn>();
 const mockRevoke = jest.fn<AnyFn>();
 const mockListContacts = jest.fn<AnyFn>();
 const mockAudit = jest.fn<AnyFn>();
@@ -73,6 +74,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   setSupportContactPremium: (...a: unknown[]) => mockSetPremium(...a),
   revokeSupportContact: (...a: unknown[]) => mockRevoke(...a),
   listActiveSupportContacts: (...a: unknown[]) => mockListContacts(...a),
+  runWithTenantContext: (ctx: unknown, fn: () => unknown) => { mockTenantCtx(ctx); return fn(); },
 }));
 
 jest.unstable_mockModule('../src/helpers/audit.js', () => ({ audit: mockAudit }));
@@ -135,6 +137,9 @@ const entitled = (over: Record<string, unknown> = {}) => mockEntitlement.mockRes
   ...over,
 });
 
+/** The pooled caps the write is checked against: the account subtree, keyed at its root. */
+const CAPS = { scope: ['root', 'org-1', 'org-2'], lockKey: 'root', limit: 5, premiumLimit: 2 };
+
 const call = async (handler: unknown, r: Record<string, unknown> = {}) => {
   const res = mockRes();
   await (handler as (a: any, b: any) => Promise<void>)(req(r), res);
@@ -148,7 +153,8 @@ beforeEach(() => {
   mockMembership.mockResolvedValue({ _id: 'member-1' });
   mockRevoke.mockResolvedValue({ revoked: true, openCases: [] });
   mockCountPremium.mockResolvedValue(0);
-  mockSetPremium.mockResolvedValue(true);
+  mockSetPremium.mockResolvedValue('moved');
+  mockDesignate.mockResolvedValue('designated');
   entitled();
 });
 
@@ -198,7 +204,7 @@ describe('addSupportContact', () => {
     // `isPremium` is echoed even when false, so a caller never has to infer the
     // level it got from the absence of a field.
     expect(body.data).toEqual({ userId: USER, isPremium: false });
-    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', false);
+    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', false, CAPS);
     // level/limit/usedBefore: a later dispute about who was entitled to raise a
     // case turns on what was true when they were nominated, not on what the
     // account holds today.
@@ -352,7 +358,7 @@ describe('the premium UPGRADE', () => {
     const out = await level(USER, true);
     expect(out.status).toBe(200);
     expect(out.body.data).toEqual({ userId: USER, isPremium: true });
-    expect(mockSetPremium).toHaveBeenCalledWith('org-1', USER, true);
+    expect(mockSetPremium).toHaveBeenCalledWith('org-1', USER, true, CAPS);
     expect(mockAudit).toHaveBeenCalledWith(expect.anything(), 'support.contact.upgrade', expect.objectContaining({
       targetId: USER,
       details: { premium: true, premiumLimit: 2 },
@@ -403,7 +409,7 @@ describe('the premium UPGRADE', () => {
     entitled({ premium: false, premiumLimit: 0 });
     mockCountPremium.mockResolvedValue(99);
     expect((await level(USER, false)).status).toBe(200);
-    expect(mockSetPremium).toHaveBeenCalledWith('org-1', USER, false);
+    expect(mockSetPremium).toHaveBeenCalledWith('org-1', USER, false, expect.objectContaining({ lockKey: 'root' }));
   });
 
   it('rejects a non-boolean premium and a malformed user id', async () => {
@@ -415,7 +421,7 @@ describe('the premium UPGRADE', () => {
   });
 
   it('404s a user who is not a contact here', async () => {
-    mockSetPremium.mockResolvedValue(false);
+    mockSetPremium.mockResolvedValue('not_found');
     const out = await level(USER, true);
     expect(out.status).toBe(404);
     expect(mockAudit).not.toHaveBeenCalled();
@@ -437,7 +443,7 @@ describe('designation can upgrade in the same step', () => {
     const out = await call(addSupportContact, { body: { userId: USER, premium: true } });
     expect(out.status).toBe(201);
     expect(out.body.data).toEqual({ userId: USER, isPremium: true });
-    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', true);
+    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', true, CAPS);
     expect(mockAudit.mock.calls[0]![2]).toMatchObject({ details: { premium: true } });
   });
 
@@ -453,7 +459,44 @@ describe('designation can upgrade in the same step', () => {
   it('designates at the baseline when premium is not asked for', async () => {
     const out = await call(addSupportContact, { body: { userId: USER } });
     expect(out.status).toBe(201);
-    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', false);
+    expect(mockDesignate).toHaveBeenCalledWith('org-1', USER, 'admin-1', false, CAPS);
     expect(mockCountPremium).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The cap is re-checked AT THE WRITE, under a per-account lock (pipeline-data).
+ * The pre-check above gives the clear message in the common case; a designation
+ * that raced another one past it is refused by the write, and must be answered
+ * with the same 403, never a 201 for a row that was not written.
+ */
+describe('a cap lost at the write (a concurrent designation took the last slot)', () => {
+  it('runs the write ELEVATED at the account root, so the subtree count sees sibling teams', async () => {
+    await call(addSupportContact, { body: { userId: USER } });
+    expect(mockTenantCtx).toHaveBeenCalledWith({ orgId: 'root', isSuperAdmin: true });
+  });
+
+  it('answers the at-cap 403 and audits nothing', async () => {
+    mockDesignate.mockResolvedValue('contact_cap');
+    const out = await call(addSupportContact, { body: { userId: USER } });
+    expect(out.status).toBe(403);
+    expect(out.body.message).toMatch(/All 5 support contacts are in use across this account/);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers the premium-cap 403 for a designation that asked for 24x7', async () => {
+    mockDesignate.mockResolvedValue('premium_cap');
+    const out = await call(addSupportContact, { body: { userId: USER, premium: true } });
+    expect(out.status).toBe(403);
+    expect(out.body.message).toMatch(/All 2 Premium Support upgrade\(s\) are in use/);
+    expect(mockAudit).not.toHaveBeenCalled();
+  });
+
+  it('answers the premium-cap 403 for an upgrade, and audits nothing', async () => {
+    mockSetPremium.mockResolvedValue('premium_cap');
+    const out = await call(setSupportContactLevel, { params: { id: 'org-1', userId: USER }, body: { premium: true } });
+    expect(out.status).toBe(403);
+    expect(out.body.message).toMatch(/All 2 Premium Support upgrade\(s\) are in use/);
+    expect(mockAudit).not.toHaveBeenCalled();
   });
 });

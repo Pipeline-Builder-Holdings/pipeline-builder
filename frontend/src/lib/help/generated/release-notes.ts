@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 301c5381f5ff2f2dc144aaf8450f0fc9bd654229ad995050fd593809052a5cca
+// SOURCE-SHA256: 5f2654fc302d3e5217c012d23eef2ee55ff74b4ff48efa03dfadd79c7fadd1ac
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -17,7 +17,7 @@ export const releaseNotesTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Changes that move a number you already watch. Each entry says what changed, why, and what you will see."
+          "content": "Changes that move a number you already watch, or change how you create and deploy. Each entry says what changed, why, and what you will see."
         }
       ]
     },
@@ -28,6 +28,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
+            "Create and deploy from the dashboard (December 2026): a pipeline generated from a Git URL or a prompt picks its source connection from the deploy account, is checked before it is created, and deploys through a pipeline runner without the CLI.",
             "Reporting accuracy (November 2026): several dashboard numbers are now counted more strictly, so some will move. Published stakeholder reports do not change.",
             "New on Pipelines → Failures: your own error patterns by category, flaky stages, and failures grouped per pipeline.",
             "Unknown lead time is explained: the DORA lead-time card says why it could not be measured and how to fix it.",
@@ -49,13 +50,52 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Every org that runs pipelines needs an active 7.0.0 runner, the system org included. Runners are the only way the platform starts and stops pipelines. An org without an active runner at version 7.0.0 or later in the pipeline's account cannot run: Run answers NO_RUNNER and the run fails. Check Settings → Organization → Pipeline runners in each org (system org too) and install or upgrade a runner before deploying. MIN_RUNNER_VERSION (Environment Variables) is the oldest version the dispatcher accepts.",
+            "Every org that runs pipelines needs an active 7.0.0 runner, the system org included. Runners are the only way the platform starts and stops pipelines. An org without an active runner at version 7.0.0 or later in the pipeline's account cannot run: Run answers NO_RUNNER and the run fails. Check Settings → Organization → Pipelines → Pipeline runners in each org (system org too) and install or upgrade a runner before deploying. MIN_RUNNER_VERSION (Environment Variables) is the oldest version the dispatcher accepts.",
             "Some data starts with this release. These are collected only from the moment this release is deployed, so charts and reports that use them are empty or partial for periods before it. Nothing is backfilled:",
             "approval categories;",
             "CodeBuild queue and provisioning phases;",
             "AI draft outcomes (accepted or discarded) and AI call counts;",
             "runner accepted_at, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.",
             "After deploying, watch for the first successful storage snapshot. The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap cannot push images (the gate fails closed). Confirm that registry_storage_snapshot_last_success_timestamp_seconds appears and advances, and that RegistryStorageSnapshotStale does not fire. See Deploy Operations for the snapshot's signals."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "december-2026-create-and-deploy-from-the-dashboard",
+      "title": "December 2026: create and deploy from the dashboard",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Generating a pipeline used to end at a saved config: you then created an AWS CodeConnections connection, pasted its ARN, and deployed with the CLI. Now the create dialog takes the pipeline all the way to a deployed one."
+        },
+        {
+          "type": "text",
+          "content": "What changed"
+        },
+        {
+          "type": "list",
+          "items": [
+            "The source connection comes from the deploy account. The review's Source connection lists the AWS CodeConnections connections the Deploy with runner's account has for the repository's host, plus the stored GitHub token on github.com and a pasted ARN. A connection still pending or in error links to its page in the AWS console, and Check again picks it up once it is available. The From prompt tab gets the same picker for a GitHub repository. See Developer Guide: AI Prompt.",
+            "Private repositories can be read. Generate from a Git URL reads a private repository with a token you paste for that one read, the stored GitHub token (inside your account, through a runner) or a CodeConnections connection, or generates from the URL alone.",
+            "A Check before you create. The review checks the draft as you edit it (source, plugin contracts, compliance rules, quota, an existing pipeline for the project) and says what would refuse the create. You can remove any generated step or stage, with Undo.",
+            "Create only, or Create and deploy. Create only is the main action; Create and deploy deploys through the runner shown under Deploy with. Deploying needs a two-factor session: on a password-only sign-in the dialog says Deploying needs MFA with a link to set it up. A runner that can't deploy yet offers Enable deploys in AWS. See Deploying a pipeline through a runner.",
+            "A default connector. An organization can name one account connector as its default (Make default on Pipeline runners, or pipeline-manager infra setup-account --default); deploys, the source connection list and repository reads use it when nobody chooses one. See The default connector.",
+            "Pipeline names come from your organization. A pipeline's organization is your org's slug and is set for you; a different one is refused (400 PIPELINE_ORGANIZATION_MISMATCH). Once a pipeline is deployed, nothing that would rename its CodePipeline or stack can change (409 PIPELINE_IDENTITY_FROZEN). See Pipeline naming.",
+            "Generated drafts pass the create. The generator no longer writes an IAM role (the pipeline uses the role its synth creates; a refine keeps one you set), writes a network only when you give a VPC ID and then in the typed { type, options } form, and never writes a step's inputArtifact. Anything it has to drop is listed as a warning in the review.",
+            "Passkeys no longer hang. Passkey sign-in no longer waits forever with no prompt, and Create passkey no longer spins on Safari. See Passkey sign-in troubleshooting."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What you will see"
+        },
+        {
+          "type": "list",
+          "items": [
+            "The create dialog's tabs are Git URL, From prompt, Upload and Wizard, and its footer reads ⋯ More · Cancel · Create only ▾.",
+            "A line above the footer naming the account, region, runner and connection the pipeline will deploy through.",
+            "Make default on each connector under Settings → Organization → Pipelines → Pipeline runners."
           ]
         }
       ]
@@ -87,7 +127,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Automatic tidying under Settings → Organization → Plugin security: the mode, the number of days, and a preview of what the next pass would do.",
+            "Automatic tidying under Settings → Organization → Pipelines → Plugin security: the mode, the number of days, and a preview of what the next pass would do.",
             "A Stale badge with the deactivation date and a Keep button on plugin versions, a Never tidy switch per plugin, and the bytes tidying will free in the Storage section.",
             "Lookups of a version tidying deactivated answer with a PLUGIN_TIDY_DEACTIVATED warning.",
             "New notice N41 and audit actions plugin.tidy.warned, plugin.tidy.deactivated, plugin.tidy.retired, plugin.tidy.kept and plugin.tidy.settings.update."
@@ -133,7 +173,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "A remediation card on each plugin version, a Remediations tab on the Plugins page, and Plugin security settings (mode, library upgrade level, pipeline rollout) under Settings → Organization.",
+            "A remediation card on each plugin version, a Remediations tab on the Plugins page, and Plugin security settings (mode, library upgrade level, pipeline rollout) under Settings → Organization → Pipelines.",
             "An upgrade proposal banner, wave status and rollback history on the pipeline's security tab.",
             "New notices N36 to N40, and new audit actions plugin.remediation.*, plugin.delete-all, plugin.restore-all, plugin.purge-all and pipeline.remediation-upgrades.update."
           ]

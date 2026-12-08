@@ -65,8 +65,10 @@ export async function autoApprovalFacts(r: Req, publisher: Publisher, listing: P
   return base;
 }
 
+type Facts = Awaited<ReturnType<typeof autoApprovalFacts>>;
+
 /** Evaluate one rule for `r` (rate counters included). */
-export async function evaluateRuleFor(rule: EcosystemAutoApprovalRule, r: Req, facts: Awaited<ReturnType<typeof autoApprovalFacts>>): Promise<{ eligible: boolean; reasons: string[] }> {
+async function evaluateRuleFor(rule: EcosystemAutoApprovalRule, r: Req, facts: Facts): Promise<{ eligible: boolean; reasons: string[] }> {
   const conditions = (rule.conditions ?? {}) as AutoRuleConditions;
   const since = new Date(Date.now() - DAY_MS);
   // The caps count approvals of the SAME kind ("1 auto-approved VERSION per
@@ -81,17 +83,17 @@ export async function evaluateRuleFor(rule: EcosystemAutoApprovalRule, r: Req, f
   });
 }
 
-/** The first ENABLED rule that approves `r`, and why each rule declined. */
-export async function matchingRule(r: Req, publisher: Publisher, listing: PluginListing | null, plugin: PluginRow | null): Promise<{ rule: EcosystemAutoApprovalRule | null; reasons: string[] }> {
-  if (r.kind !== 'new_version' && r.kind !== 'listing_update') return { rule: null, reasons: [`${r.kind} requests are never auto-approved`] };
+/** The first ENABLED rule that approves `r`, why each rule declined, and the facts they were judged on. */
+export async function matchingRule(r: Req, publisher: Publisher, listing: PluginListing | null, plugin: PluginRow | null): Promise<{ rule: EcosystemAutoApprovalRule | null; reasons: string[]; facts: Facts | null }> {
+  if (r.kind !== 'new_version' && r.kind !== 'listing_update') return { rule: null, reasons: [`${r.kind} requests are never auto-approved`], facts: null };
   const facts = await autoApprovalFacts(r, publisher, listing, plugin);
   const reasons: string[] = [];
   for (const rule of (await rules.list()).filter((x) => x.enabled)) {
     const verdict = await evaluateRuleFor(rule, r, facts);
-    if (verdict.eligible) return { rule, reasons: [] };
+    if (verdict.eligible) return { rule, reasons: [], facts };
     reasons.push(...verdict.reasons.map((why) => `${rule.name}: ${why}`));
   }
-  return { rule: null, reasons: reasons.length ? reasons : ['no auto-approval rule is enabled'] };
+  return { rule: null, reasons: reasons.length ? reasons : ['no auto-approval rule is enabled'], facts };
 }
 
 /**
@@ -101,7 +103,7 @@ export async function matchingRule(r: Req, publisher: Publisher, listing: Plugin
  * read "0 of 1 today" and both be approved. Null when the cap filled meanwhile
  * (or the request was decided).
  */
-async function claimForRule(r: Req, rule: EcosystemAutoApprovalRule, facts: Awaited<ReturnType<typeof autoApprovalFacts>>): Promise<Req | null> {
+async function claimForRule(r: Req, rule: EcosystemAutoApprovalRule, facts: Facts): Promise<Req | null> {
   return atomically(async () => {
     await elevated((tx) => tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ecosystem-auto-rule:${rule.id}`}))`));
     if (!(await evaluateRuleFor(rule, r, facts)).eligible) return null;
@@ -137,9 +139,9 @@ export async function autoDecide(r: Req, publisher: Publisher, submitter: Caller
   } else {
     const listing = r.listingId ? await listings.byId(r.listingId) : null;
     const plugin = r.pluginId ? await plugins.byId(r.pluginId) : null;
-    const rule = (await matchingRule(r, publisher, listing, plugin)).rule;
-    if (!rule) return null;
-    claimed = await claimForRule(r, rule, await autoApprovalFacts(r, publisher, listing, plugin));
+    const { rule, facts } = await matchingRule(r, publisher, listing, plugin);
+    if (!rule || !facts) return null;
+    claimed = await claimForRule(r, rule, facts);
   }
   if (!claimed) return null;
   try {

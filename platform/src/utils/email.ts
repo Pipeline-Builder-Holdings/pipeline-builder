@@ -54,14 +54,6 @@ export interface InvitationEmailData {
   role: string;
   invitationType?: InvitationType;
   allowedOAuthProviders?: OAuthProviderName[];
-  /**
-   * BCP-47 locale for date formatting in the invitation email
-   * (e.g., the `expiresAt` "expires on …" string).
-   * Defaults to `'en-US'`. No caller passes this today — the field exists
-   * so future i18n work (e.g., recipient-language detection) can flow
-   * through without another signature change.
-   */
-  locale?: string;
 }
 
 /**
@@ -233,9 +225,10 @@ class EmailService {
     // would inject markup into admins' inboxes.
     const safeRequester = htmlEscape(requesterEmail);
     const safeOrg = htmlEscape(organizationName);
+    const product = config.email.fromName;
     const subject = `New request to join ${organizationName}`;
-    const text = `${requesterEmail} has requested to join ${organizationName} on Pipeline Builder. Review it in Settings → Domain-based join.`;
-    const html = `<p><strong>${safeRequester}</strong> has requested to join <strong>${safeOrg}</strong> on Pipeline Builder.</p><p>Review it in <em>Settings → Domain-based join</em>.</p>`;
+    const text = `${requesterEmail} has requested to join ${organizationName} on ${product}. Review it in Settings → Domain-based join.`;
+    const html = `<p><strong>${safeRequester}</strong> has requested to join <strong>${safeOrg}</strong> on ${htmlEscape(product)}.</p><p>Review it in <em>Settings → Domain-based join</em>.</p>`;
     return this.send({ to: adminEmails, subject, text, html });
   }
 
@@ -258,9 +251,10 @@ class EmailService {
   /** Notify a user that their domain-based join request was approved or denied. */
   async sendJoinRequestDecision(userEmail: string, organizationName: string, approved: boolean): Promise<boolean> {
     const subject = approved ? `You’ve been added to ${organizationName}` : `Your request to join ${organizationName} was declined`;
+    const product = config.email.fromName;
     const text = approved
-      ? `Your request to join ${organizationName} on Pipeline Builder was approved — you can switch to it from the org menu.`
-      : `Your request to join ${organizationName} on Pipeline Builder was declined. Contact an org admin if you think this is a mistake.`;
+      ? `Your request to join ${organizationName} on ${product} was approved — you can switch to it from the org menu.`
+      : `Your request to join ${organizationName} on ${product} was declined. Contact an org admin if you think this is a mistake.`;
     // `text` interpolates the (target-org-controlled) org name, so escape before
     // embedding it in the HTML body.
     const html = `<p>${htmlEscape(text)}</p>`;

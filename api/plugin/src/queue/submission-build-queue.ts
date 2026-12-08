@@ -9,13 +9,15 @@
  * so no tenant credential, org slot or `plugins` row is ever involved.
  *
  * One job per submission (the job id IS the submission id, so a re-verify can't
- * double-run it); a job that keeps failing on infrastructure fails the
- * submission closed (`pipeline` gate) rather than leaving it in review forever.
+ * double-run it); a job that keeps failing on infrastructure — or fails
+ * unrecoverably, e.g. stalled past BullMQ's limit — fails the submission closed
+ * (`pipeline` gate) rather than leaving it in review forever.
  */
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
 
+import { isFinalAttempt } from './build-failures.js';
 import { getConnectionForDb } from './connections.js';
 
 const logger = createLogger('submission-build-queue');
@@ -67,18 +69,30 @@ export function startSubmissionWorker(): void {
   worker.on('failed', (job, err) => {
     if (!job) return;
     logger.warn('Submission gate run failed', { submissionId: job.data.submissionId, attempt: job.attemptsMade, error: errorMessage(err) });
-    if (job.attemptsMade < (job.opts.attempts ?? ATTEMPTS)) return;
+    // `isFinalAttempt`, not the attempt count alone: BullMQ fails an
+    // UnrecoverableError (a job stalled past maxStalledCount among them) with
+    // attempts left, and no later attempt would ever fail the submission closed.
+    if (!isFinalAttempt({ attemptsMade: job.attemptsMade, opts: { attempts: job.opts.attempts ?? ATTEMPTS } }, err)) return;
     void import('../services/ecosystem/submission-pipeline.js')
       .then(({ failSubmissionPipeline }) => failSubmissionPipeline(job.data.submissionId, errorMessage(err)))
       .catch((e) => logger.error('Could not fail a stuck submission closed', { submissionId: job.data.submissionId, error: errorMessage(e) }));
   });
-  worker.on('error', (err) => logger.error('Submission worker error', { error: err.message }));
+  worker.on('error', (err) => logger.error('Submission worker error', { error: errorMessage(err) }));
 }
 
-/** Stop the worker and close the queue (graceful shutdown). */
-export async function shutdownSubmissionQueue(): Promise<void> {
-  await worker?.close();
-  worker = null;
-  await queue?.close();
-  queue = null;
+let closing: Promise<void> | null = null;
+
+/**
+ * Stop the worker and close the queue (graceful shutdown). Concurrent calls
+ * share one close (the build queue's shutdown and the service's both call it),
+ * so neither returns before the worker has actually stopped.
+ */
+export function shutdownSubmissionQueue(): Promise<void> {
+  closing ??= (async () => {
+    await worker?.close();
+    worker = null;
+    await queue?.close();
+    queue = null;
+  })().finally(() => { closing = null; });
+  return closing;
 }

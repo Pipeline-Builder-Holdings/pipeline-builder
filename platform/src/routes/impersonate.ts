@@ -28,8 +28,11 @@ const router: Router = Router({ mergeParams: true });
  *     session was already opened with proves nothing an attacker holding that
  *     session doesn't already have.
  *
- * Deciding and revoking stay as they were: they only ever remove access, and the
- * decider is answering a question about their own account.
+ * Deciding and revoking carry no route-level assurance gate. Revoking only ever
+ * removes access. Deciding is a PERSON's answer (the subject, a tenant admin, or
+ * the second sysadmin on break-glass), so the controller refuses machine
+ * principals outright and demands an MFA-grade session for the one decision
+ * that grants emergency access: APPROVING a break-glass request.
  */
 
 /**
@@ -39,9 +42,10 @@ const router: Router = Router({ mergeParams: true });
  * would otherwise be swallowed by the `:userId` parameter and treated as an
  * impersonation of a user literally named "requests".
  *
- * No step-up on either: the decider is answering a question about their OWN
- * account, and revoking only ever REMOVES access — gating the off-switch behind
- * a password prompt would make it harder to stop a session than to allow one.
+ * No step-up on either. Revoking only ever REMOVES access — gating the
+ * off-switch behind a password prompt would make it harder to stop a session
+ * than to allow one. Deciding is gated in the controller instead: person-only,
+ * and an aal-2 session to APPROVE break-glass (denying stays open).
  */
 /** What the caller can act on. No step-up: listing grants nothing, and the
  *  impersonated user — usually not an admin — must be able to find a request to
@@ -70,7 +74,9 @@ router.post(
     'never the requester; then ORDINARY requests are decided by the named approver, or by an '
       + 'admin/owner of the target org (or an ancestor of it) holding `impersonation:approve` — '
       + 'a superadmin is REFUSED here on purpose, because consent belongs to the tenant. '
-      + 'BREAK-GLASS requests are the opposite: a second superadmin and nobody else (four-eyes).',
+      + 'BREAK-GLASS requests are the opposite: a second superadmin and nobody else (four-eyes), '
+      + 'from an MFA-grade (aal2) session to APPROVE. Always a PERSON: service accounts and service '
+      + 'principals are refused, whatever Roles they hold.',
     { reachableBy: ['superadmin', 'tenant-admin', 'subject'], permissions: ['impersonation:approve'] },
   ),
   audited('admin.impersonate.approve', 'admin.impersonate.deny'),

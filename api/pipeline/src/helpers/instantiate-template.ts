@@ -22,7 +22,8 @@ export interface TemplateLike {
 /** Coerce a supplied input value to its declared type. */
 function coerceInput(type: TemplateInput['type'], value: unknown, name: string): string | number | boolean {
   if (type === 'number') {
-    const n = typeof value === 'number' ? value : Number(value);
+    // Only a number or a numeric string: `Number()` would read a blank string as 0 and a boolean as 0 / 1.
+    const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
     if (!Number.isFinite(n)) throw new ValidationError(`Template input "${name}" must be a finite number`);
     return n;
   }

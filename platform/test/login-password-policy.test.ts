@@ -27,6 +27,8 @@ const mockVerifyCode = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockFindByCredentials = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockShortfall = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => null);
 const mockAssertAcceptable = jest.fn<(...a: unknown[]) => Promise<void>>(async () => undefined);
+const mockAssertIssuable = jest.fn<(...a: unknown[]) => Promise<void>>(async () => undefined);
+const mockHasUnspentRecoveryCodes = jest.fn<(...a: unknown[]) => Promise<boolean>>(async () => false);
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendError: (res: any, status: number, msg: string, code?: string) => res.status(status).json({ success: false, message: msg, code }),
@@ -53,7 +55,6 @@ jest.unstable_mockModule('../src/helpers/password-lockout.js', () => ({
   PasswordLockedOutError: class extends Error {},
   assertPasswordNotLocked: jest.fn(async () => undefined),
   recordPasswordFailure: jest.fn(async () => undefined),
-  clearPasswordFailures: jest.fn(async () => undefined),
   reservePasswordAttempt: jest.fn(async (userId: string) => ({ userId, reservationId: 'r1' })),
   completePasswordAttempt: jest.fn(async () => undefined),
   releasePasswordAttempt: jest.fn(async () => undefined),
@@ -72,7 +73,7 @@ jest.unstable_mockModule('../src/services/index.js', () => ({
   auditService: { createEvent: jest.fn(async () => undefined) },
 }));
 jest.unstable_mockModule('../src/services/recovery-codes-service.js', () => ({
-  verifyRecoveryCode: jest.fn(), hasUnspentRecoveryCodes: async () => false,
+  verifyRecoveryCode: jest.fn(), hasUnspentRecoveryCodes: (...a: unknown[]) => mockHasUnspentRecoveryCodes(...a),
 }));
 jest.unstable_mockModule('../src/services/mfa-enrolment.js', () => ({ clearResetGraceOnEnrolment: jest.fn(async () => false), clearMfaNudgeOnEnrolment: jest.fn(async () => undefined) }));
 jest.unstable_mockModule('../src/services/totp-service.js', () => ({
@@ -93,6 +94,7 @@ jest.unstable_mockModule('../src/services/session/access-tokens.js', () => ({
 jest.unstable_mockModule('../src/services/session/refresh-sessions.js', () => ({
   hashRefreshToken: (t: string) => `h:${t}`,
   issueTokens: (...a: unknown[]) => mockIssueTokens(...a),
+  assertSessionIssuable: (...a: unknown[]) => mockAssertIssuable(...a),
   renewSessionTokens: jest.fn(async () => null),
   switchSessionOrg: jest.fn(),
 }));
@@ -143,6 +145,8 @@ beforeEach(() => {
   _resetAllPendingStoresForTests();
   mockHasActiveTotp.mockResolvedValue(false);
   mockShortfall.mockResolvedValue(null);
+  mockAssertIssuable.mockResolvedValue(undefined);
+  mockHasUnspentRecoveryCodes.mockResolvedValue(false);
   mockFindByCredentials.mockResolvedValue({
     _id: { toString: () => 'u1' }, email: 'p@example.com', lastActiveOrgId: { toString: () => 'org-1' },
   });
@@ -175,6 +179,34 @@ describe('POST /auth/login with a password below the org policy', () => {
     expect(await peekMfaChallenge(data(res).challengeId)).toMatchObject({ passwordChangeMinLength: 14 });
   });
 
+  // The forced change rewrites the password and ends every session, so it is
+  // only offered when the password alone would have opened a session: in an org
+  // that requires MFA, a password without a second factor must not be able to
+  // change the account's password (and sign the person out everywhere).
+  it('opens no change handle when the org would refuse the password alone a session', async () => {
+    mockShortfall.mockResolvedValue({ minLength: 14, orgId: 'org-1' });
+    mockAssertIssuable.mockRejectedValue(new Error('MFA_REQUIRED_FOR_ORG'));
+    const res = makeRes();
+    await login(req({ identifier: 'p@example.com', password: 'OldPassw0rd' }), res);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.json.mock.calls[0][0]).toMatchObject({ code: 'MFA_REQUIRED' });
+    expect(mockAudit).not.toHaveBeenCalledWith(expect.anything(), 'user.password.change_required', expect.anything());
+    expect(mockIssueTokens).not.toHaveBeenCalled();
+  });
+
+  it('...and a passkey account with recovery codes is asked for one FIRST, carrying the requirement', async () => {
+    mockShortfall.mockResolvedValue({ minLength: 14, orgId: 'org-1' });
+    mockAssertIssuable.mockRejectedValue(new Error('MFA_REQUIRED_FOR_ORG'));
+    mockHasUnspentRecoveryCodes.mockResolvedValue(true);
+    const res = makeRes();
+    await login(req({ identifier: 'p@example.com', password: 'OldPassw0rd' }), res);
+
+    expect(data(res)).toMatchObject({ mfaRequired: true, methods: ['recovery'] });
+    expect(data(res).passwordChangeRequired).toBeUndefined();
+    expect(await peekMfaChallenge(data(res).challengeId)).toMatchObject({ recoveryOnly: true, passwordChangeMinLength: 14 });
+  });
+
   it('a compliant password signs in exactly as before', async () => {
     const res = makeRes();
     await login(req({ identifier: 'p@example.com', password: 'LongEnoughPassw0rd' }), res);
@@ -195,5 +227,18 @@ describe('POST /auth/mfa/verify when the password owes a change', () => {
     expect(mockIssueTokens).not.toHaveBeenCalled();
     // Bound to the tokenVersion recorded at PASSWORD PROOF (carried by the MFA challenge).
     expect(await peekPasswordChangeChallenge(payload.challengeId)).toMatchObject({ amr: ['pwd', 'mfa'], aal: 2, orgId: 'org-1', tokenVersion: 2 });
+  });
+});
+
+describe('POST /auth/mfa/verify when verification FAULTS (not a wrong code)', () => {
+  it('answers 500, audits no failed sign-in, and hands the challenge back', async () => {
+    mockVerifyCode.mockRejectedValue(new Error('connection reset by peer'));
+    const { challengeId } = await createMfaChallenge('u1', 'org-1', { tokenVersion: 2 });
+    const res = makeRes();
+    await verifyMfaLogin(req({ challengeId, code: '123456' }), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(mockAudit).not.toHaveBeenCalledWith(expect.anything(), 'user.login.failed', expect.anything());
+    expect(await peekMfaChallenge(challengeId)).toMatchObject({ userId: 'u1' });
   });
 });

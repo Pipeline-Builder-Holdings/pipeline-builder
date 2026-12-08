@@ -146,7 +146,7 @@ export function notifyListingUnmaintained(publisher: Publisher, listing: PluginL
 }
 
 /** Changelog + vulnerability delta lines for an upgrade notice. */
-export function upgradeDetails(from: Pick<PluginListingVersion, 'vulnCritical' | 'vulnHigh'> | null, to: PluginListingVersion): string {
+function upgradeDetails(from: Pick<PluginListingVersion, 'vulnCritical' | 'vulnHigh'> | null, to: PluginListingVersion): string {
   const delta = vulnDelta(from ? { critical: from.vulnCritical, high: from.vulnHigh } : null, { critical: to.vulnCritical, high: to.vulnHigh });
   const vuln = delta.newCritical || delta.newHigh
     ? `Vulnerabilities: ${delta.newCritical} new critical, ${delta.newHigh} new high.`

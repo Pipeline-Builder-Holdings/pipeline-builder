@@ -182,7 +182,7 @@ Ready-to-copy configurations that instantiate a pipeline template, then create *
 
 | Sample | Platform | Copy to | AWS auth | Highlight |
 |--------|----------|---------|----------|-----------|
-| [github-actions](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/github-actions/deploy-pipeline.yml) | GitHub Actions | `.github/workflows/deploy-pipeline.yml` | OIDC role assumption | `workflow_dispatch` with `template_name` / `project` / `organization` inputs |
+| [github-actions](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/github-actions/deploy-pipeline.yml) | GitHub Actions | `.github/workflows/deploy-pipeline.yml` | OIDC role assumption | `workflow_dispatch` with `template_name` / `project` inputs |
 | [gitlab](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/gitlab/.gitlab-ci.yml) | GitLab CI/CD | `.gitlab-ci.yml` | OIDC ID token → STS | `id_tokens` + `assume-role-with-web-identity` |
 | [circleci](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/circleci/config.yml) | CircleCI | `.circleci/config.yml` | OIDC token → STS | Context-scoped secrets, `$CIRCLE_OIDC_TOKEN` |
 
@@ -192,7 +192,7 @@ All three are **idempotent**: re-running with the same config upserts the record
 
 ### GitHub Actions
 
-[`github-actions/deploy-pipeline.yml`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/github-actions/deploy-pipeline.yml) — triggered manually via `workflow_dispatch` (with `template_name`, `project` and `organization` inputs), and includes a commented `push` trigger. It requests `id-token: write` and assumes `AWS_DEPLOY_ROLE_ARN` with [`aws-actions/configure-aws-credentials`](https://github.com/aws-actions/configure-aws-credentials), so no long-lived keys are stored. `PLATFORM_BASE_URL` / `PLATFORM_TOKEN` come from Actions secrets.
+[`github-actions/deploy-pipeline.yml`](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/blob/main/deploy/samples/ci/github-actions/deploy-pipeline.yml) — triggered manually via `workflow_dispatch` (with `template_name` and `project` inputs), and includes a commented `push` trigger. It requests `id-token: write` and assumes `AWS_DEPLOY_ROLE_ARN` with [`aws-actions/configure-aws-credentials`](https://github.com/aws-actions/configure-aws-credentials), so no long-lived keys are stored. `PLATFORM_BASE_URL` / `PLATFORM_TOKEN` come from Actions secrets.
 
 ### GitLab CI/CD
 

@@ -403,10 +403,13 @@ export const revokeAllTokens = withController('Revoke all tokens', async (req, r
   const user = await userProfileService.revokeAllSessions(userId);
   audit(req, 'user.tokens.revoke-all', { targetType: 'user', targetId: userId });
 
-  // Only a person's own session survives the sign-out with a fresh slot; a key
-  // token (just revoked with every other key) or an impersonation token gets
-  // no replacement — deriving one would mint a session from a dead credential.
-  if (!callerHasSessionSlot(req)) {
+  // Only a person's own INTERACTIVE session survives the sign-out with a fresh
+  // slot. A key token (just revoked with every other key) or an impersonation
+  // token gets no replacement — deriving one would mint a session from a dead
+  // credential — and neither does a MACHINE slot (generate-token): replacing it
+  // with an interactive session would trade a fixed-lifetime stored credential
+  // for an open-ended sign-in (the rule device approval applies too).
+  if (!callerHasSessionSlot(req) || callerSlot?.kind !== 'interactive') {
     return sendSuccess(res, 200, { revoked: true });
   }
 

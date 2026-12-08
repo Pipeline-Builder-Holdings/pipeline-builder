@@ -19,9 +19,9 @@
  * reason, never key material). One `keys` invalidation per affected org.
  */
 
-import { actorId, decryptSecret, encryptSecret, errorMessage, getDefaultKeyProvider, isEncryptedBlob, PerOrgKmsKeyProvider, SYSTEM_ORG_ID, type EncryptedBlob, type KeyProvider, type PerOrgKmsConfig } from '@pipeline-builder/api-core';
+import { actorId, decryptSecret, encryptSecret, errorMessage, getDefaultKeyProvider, PerOrgKmsKeyProvider, SYSTEM_ORG_ID, type EncryptedBlob, type KeyProvider, type PerOrgKmsConfig } from '@pipeline-builder/api-core';
 import type { RunnerDeps } from './deps.js';
-import { baseKeyProvider, evictOrgKms } from './key-crypto.js';
+import { baseKeyProvider, evictOrgKms, parseStored } from './key-crypto.js';
 
 export interface ReencryptInput {
   orgId?: string;
@@ -95,9 +95,7 @@ export async function reencryptRunnerKeys(deps: RunnerDeps, input: ReencryptInpu
       const changed = await deps.keyStore.transaction(async (tx) => {
         const row = await tx.lockKeyById(id);
         if (!row || row.state === 'retired' || !row.privateKeyEnc) return false;
-        const blob: unknown = JSON.parse(row.privateKeyEnc);
-        if (!isEncryptedBlob(blob)) throw new Error('stored key is not an encrypted blob');
-        const pem = await decryptWithAny(blob, row.orgId, providers.read);
+        const pem = await decryptWithAny(parseStored(row.privateKeyEnc), row.orgId, providers.read);
         const next = JSON.stringify(await encryptSecret(pem, row.orgId, providers.write));
         await tx.updateKey(row.id, { privateKeyEnc: next });
         return true;

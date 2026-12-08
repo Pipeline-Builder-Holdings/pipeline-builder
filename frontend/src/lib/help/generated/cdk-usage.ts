@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4c32fbd0ab26b7944e5fe85efa73d1cad042383c4b68881e459fc630d671c4f2
+// SOURCE-SHA256: 5884f4cceae0f5eb95f2254eeb90c00874655c70d52d173084fb273a0e6826e3
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -34,7 +34,7 @@ export const cdkUsageTopic: HelpTopic = {
           "type": "list",
           "items": [
             "You declare a synth source and a set of stages; the construct synthesizes the AWS resources.",
-            "Each step is a containerized plugin, drawn from a catalog of 119.",
+            "Each step is a containerized plugin, drawn from a catalog of 118 (plus the managed toolchain's cdk-synth).",
             "Fine-grained behaviour layers on through typed props and metadata keys — VPC, IAM roles, secrets, cross-account, scheduling, artifacts.",
             "Three levels of IAM control: the pipeline role, the step's build project role, and the step's action role.",
             "Secrets resolve per org from pipeline-builder/{orgId}/{secretName} and are injected as SECRETS_MANAGER build variables, never baked into an image.",
@@ -236,7 +236,7 @@ export const cdkUsageTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). Store it once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The runner deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
+          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). A token given explicitly must be a Secrets Manager reference (a SecretValue, a secret ARN or secretsmanager:<name>); a raw plaintext token is refused unless allowPlainTextToken: true, which bakes it into the template. Store the org secret once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The runner deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
         },
         {
           "type": "text",
@@ -380,8 +380,17 @@ export const cdkUsageTopic: HelpTopic = {
               "inputArtifact",
               "ArtifactKey",
               "Input from a previous step's output"
+            ],
+            [
+              "additionalInputArtifacts",
+              "{ artifact: ArtifactKey; directory?: string }[]",
+              "Further step outputs, each mounted at directory (default: the artifact's outputDirectory)"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "A stage itself takes stageName, steps, an optional alias (the CodePipeline stage name; default <stageName>-alias) and an optional environment, which marks it as a deploy stage in the pb.deploys tag for DORA metrics."
         },
         {
           "type": "text",
@@ -389,7 +398,7 @@ export const cdkUsageTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "plugin: {\n  name: 'jest',                    // Required: registered plugin name\n  alias: 'jest-unit',             // Alias for multiple uses of same plugin\n  filter: {                        // Optional lookup filter\n    version: '^1.2',               // Pin or range the version: 1.2.3, ^1, ~1.2, 1.x, latest\n  },                               // (omit it to use the plugin's default version)\n  metadata: {                      // Plugin-level metadata overrides\n    'aws:cdk:codebuild:buildenvironment:computetype': 'BUILD_GENERAL1_MEDIUM',\n  },\n}",
+          "content": "plugin: {\n  name: 'jest',                    // Required: registered plugin name\n  publisher: 'acme',              // Optional: an installed ecosystem publisher's listing\n  alias: 'jest-unit',             // Alias for multiple uses of same plugin\n  filter: {                        // Optional lookup filter\n    version: '^1.2',               // Pin or range the version: 1.2.3, ^1, ~1.2, 1.x, latest\n  },                               // (omit it to use the plugin's default version)\n  metadata: {                      // Plugin-level metadata overrides\n    'aws:cdk:codebuild:buildenvironment:computetype': 'BUILD_GENERAL1_MEDIUM',\n  },\n}",
           "language": "typescript"
         }
       ]

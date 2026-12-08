@@ -5,6 +5,7 @@ import {
   SYSTEM_ACTOR_ID,
   getParam,
   ErrorCode,
+  errorMessage,
   resolveVisibility,
   sendBadRequest,
   sendError,
@@ -193,7 +194,7 @@ export function createPipelineTemplateRoutes(): Router {
     try {
       props = instantiateTemplateProps(template, { ...validation.value, organization });
     } catch (err) {
-      return sendBadRequest(res, (err as Error).message, ErrorCode.VALIDATION_ERROR);
+      return sendBadRequest(res, errorMessage(err), ErrorCode.VALIDATION_ERROR);
     }
 
     // A template that carries a source: the values filled into it must make one
@@ -235,7 +236,7 @@ export function createPipelineTemplateRoutes(): Router {
     try {
       validatePipelineTemplates({ props: body.props }, { template: true });
     } catch (err) {
-      return sendBadRequest(res, (err as Error).message, ErrorCode.TEMPLATE_VALIDATION_FAILED);
+      return sendBadRequest(res, errorMessage(err), ErrorCode.TEMPLATE_VALIDATION_FAILED);
     }
 
     // Every `{{ vars.X }}` must be a declared input — caught here, not at synth.
@@ -267,8 +268,9 @@ export function createPipelineTemplateRoutes(): Router {
       props: withoutToolchainPin(body.props),
       inputs: body.inputs ?? [],
       visibility,
-      // Owner is always the creator on create (client-supplied ownerId ignored).
-      ownerId: userId ?? SYSTEM_ACTOR_ID,
+      // Owner is always the creator on create (client-supplied ownerId ignored);
+      // withRoute answers '' for a principal with no user id, so `||`, not `??`.
+      ownerId: userId || SYSTEM_ACTOR_ID,
       ownerType: 'user',
       ...(body.lifecycle !== undefined ? { lifecycle: body.lifecycle } : {}),
       ...(body.criticality !== undefined ? { criticality: body.criticality } : {}),
@@ -321,7 +323,7 @@ export function createPipelineTemplateRoutes(): Router {
       try {
         validatePipelineTemplates({ props: body.props }, { template: true });
       } catch (err) {
-        return sendBadRequest(res, (err as Error).message, ErrorCode.TEMPLATE_VALIDATION_FAILED);
+        return sendBadRequest(res, errorMessage(err), ErrorCode.TEMPLATE_VALIDATION_FAILED);
       }
     }
     // Declared-vars are checked on the template AS IT WILL BE whenever either

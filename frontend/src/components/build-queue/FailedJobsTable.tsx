@@ -168,8 +168,8 @@ export function FailedJobsTable({
         cellClassName: 'text-right whitespace-nowrap',
         locked: true,
         render: (job) => (<div className="inline-flex items-center justify-end gap-2">{job.contextAvailable === false ? (
-          // Explicitly false only: the DLQ view omits the field, and an absent
-          // value must not take the action away there.
+          // Explicitly false only: an absent value (an older listing shape)
+          // must not take the action away. Both the failed and the DLQ views send it.
           //
           // A LINK, not a label. This used to be a `<span>` whose only explanation
           // lived in a `title` tooltip, sitting in the Actions column and phrased as an

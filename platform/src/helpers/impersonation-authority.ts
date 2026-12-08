@@ -49,7 +49,7 @@
 
 import { isSystemOrgId, userHasPermission } from '@pipeline-builder/api-core';
 import type { Request } from 'express';
-import { isOrgAdmin } from './controller-helper.js';
+import { isOrgAdmin, isSameOrg } from './controller-helper.js';
 import { isAncestorOrg } from './org-hierarchy.js';
 
 export type ImpersonationAuthority =
@@ -136,6 +136,6 @@ export async function isTenantAdminOf(req: Request, orgId: string): Promise<bool
   if (!isOrgAdmin(req) || !userHasPermission(req, 'impersonation:approve')) return false;
   const actingOrgId = req.user?.organizationId;
   if (!actingOrgId) return false;
-  if (actingOrgId === orgId) return true;
+  if (isSameOrg(actingOrgId, orgId)) return true;
   return isAncestorOrg(actingOrgId, orgId);
 }

@@ -63,7 +63,7 @@ export type ServiceAccountDocument = HydratedDocument<ServiceAccountData>;
 
 const serviceAccountSchema = new Schema<ServiceAccountData>(
   {
-    organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, required: true },
     name: { type: String, required: true, trim: true, maxlength: 64 },
     description: { type: String, default: null, maxlength: 256 },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },

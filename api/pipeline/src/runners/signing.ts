@@ -19,17 +19,11 @@ import {
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { ed25519Jwk, signEdDsaJws, type Ed25519Jwk } from './jws.js';
 
-/** The signed request's fixed protocol fields. */
-export { RUN_REQUEST_ISS, RUN_REQUEST_TYP };
-
-/** `status` is read-only: the runner reports an execution's state (GetPipelineExecution). */
-export type SignedAction = RunnerAction;
-
 /** What one signed run request asserts (iss/iat/exp are added by the signer). */
 export interface RunRequestClaimsInput {
   runnerId: string;
   requestId: string;
-  action: SignedAction;
+  action: RunnerAction;
   pipelineId?: string;
   hint?: { region: string; pipelineName: string };
   executionId?: string;

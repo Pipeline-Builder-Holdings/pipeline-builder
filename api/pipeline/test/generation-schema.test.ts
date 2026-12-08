@@ -42,3 +42,30 @@ describe('PipelineGenerationSchema vocabularies', () => {
     expect(PipelineGenerationSchema.safeParse(props({ visibility: 'everyone' })).success).toBe(false);
   });
 });
+
+/**
+ * Every field the model may write must reach the pipeline in the shape the
+ * pipeline reads — a shape only the generation schema accepts fails the draft's
+ * Check or its synth.
+ */
+describe('PipelineGenerationSchema shapes match the pipeline', () => {
+  const base = props({});
+
+  it('writes defaults.network as the typed NetworkConfig the synth and the console read', () => {
+    const subnets = { type: 'subnetIds', options: { vpcId: 'vpc-1', subnetIds: ['subnet-a', 'subnet-b'] } };
+    const parsed = PipelineGenerationSchema.safeParse({ ...base, defaults: { network: subnets } });
+    expect(parsed.success && parsed.data.defaults?.network).toEqual(subnets);
+    const vpc = { type: 'vpcId', options: { vpcId: 'vpc-1' } };
+    const byVpc = PipelineGenerationSchema.safeParse({ ...base, defaults: { network: vpc } });
+    expect(byVpc.success && byVpc.data.defaults?.network).toEqual(vpc);
+    // The untyped shape the synth refuses ("Unknown network config type").
+    expect(PipelineGenerationSchema.safeParse({ ...base, defaults: { network: { vpcId: 'vpc-1', subnetIds: ['subnet-a'] } } }).success).toBe(false);
+  });
+
+  it('never carries a step inputArtifact (the pipeline reads an artifact key the model cannot know, not a step name)', () => {
+    const step = { plugin: { name: 'build' }, inputArtifact: 'Build' };
+    const parsed = PipelineGenerationSchema.safeParse({ ...base, stages: [{ stageName: 'Test', steps: [step] }] });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.stages?.[0]?.steps[0]).not.toHaveProperty('inputArtifact');
+  });
+});

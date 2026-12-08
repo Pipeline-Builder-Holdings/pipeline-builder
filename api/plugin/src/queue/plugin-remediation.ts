@@ -30,7 +30,9 @@
  * admin approves it through routes/toolchain-fixes.ts. A canary fixture runs as a dry run (never
  * published). Errors: a fail-closed engine error (SOURCE_CHECKSUM_MISMATCH)
  * fails it at once; anything else is retried by BullMQ and fails it
- * (`error`, a short code) on the last attempt.
+ * (`error`, a short code) on the last attempt — through the worker's `failed`
+ * handler ({@link failAbandonedRemediation}) when the run could not end the row
+ * itself.
  */
 
 import * as fs from 'fs';
@@ -46,6 +48,7 @@ import {
   pluginRemediationJobId,
   type QuotaService,
   errorMessage,
+  isSystemOrgId,
   nextRemediationVersion,
   remediationArtifactPrefix,
   remediationDiffKey,
@@ -55,19 +58,23 @@ import {
   type RemediationVersionBump,
   type PluginSmokeTest,
 } from '@pipeline-builder/api-core';
-import type { PluginRemediation } from '@pipeline-builder/pipeline-data';
+import { schema, type PluginRemediation } from '@pipeline-builder/pipeline-data';
 import { DelayedError, type Job, type Queue } from 'bullmq';
+import { and, eq, isNull } from 'drizzle-orm';
 
 import { getHealthRedisConnection, getOrgTier, getTierQueue } from './connections.js';
 import { remediationConfig } from '../config.js';
+import { openOfficialListingFix } from '../services/ecosystem/remediation-fixes.js';
 import { putRemediationArtifact } from '../services/plugin-sources.js';
 import { recordCanaryOutcome, isCanaryPlugin } from '../services/remediation/canary.js';
 import { keepLease, release, tryAcquire, type SemaphoreRedis } from '../services/remediation/concurrency.js';
 import { runRemediationEngine, type EngineOutcome } from '../services/remediation/engine.js';
-import { countStage, sendOwnerRequest } from '../services/remediation/lifecycle.js';
+import { advisoryIds, auditRemediation, countCleared, countStage, sendOwnerRequest } from '../services/remediation/lifecycle.js';
 import type { RemediationPorts } from '../services/remediation/ports.js';
 import { publishCandidate, recordFromRow, RemediationPublishAbort, smokeCommand } from '../services/remediation/publish.js';
-import { getRemediation, newestCleanOwnerVersion, pluginRow, readSettings, takenVersions, updateRemediation } from '../services/remediation/store.js';
+import { recordRolloutStart } from '../services/remediation/rollout-start.js';
+import { startTenantRollout } from '../services/remediation/rollout.js';
+import { elevatedTx, getRemediation, newestCleanOwnerVersion, pluginRow, readSettings, takenVersions, updateRemediation } from '../services/remediation/store.js';
 import type { ToolchainInputsStore } from '../services/remediation/toolchain-inputs.js';
 import type { ToolchainPorts } from '../services/remediation/toolchain.js';
 import { sendRemediationNotice } from '../services/remediation-notices.js';
@@ -122,10 +129,33 @@ export async function processRemediationJob(job: Job<PluginRemediationJobData>, 
     if (r.ran) return r.value;
   } finally {
     stop();
-    await release(redis, 'tenant', row.id).catch(() => undefined);
+    // A lost release only holds the fleet slot until its lease lapses.
+    await release(redis, 'tenant', row.id).catch((err) =>
+      logger.warn('Remediation slot release failed; it lapses with its lease', { remediationId: row.id, error: errorMessage(err) }));
   }
   await job.moveToDelayed(Date.now() + REMEDIATION_SLOT_RETRY_MS, token);
   throw new DelayedError();
+}
+
+/**
+ * End the row of a remediation job that FAILED FOR GOOD — its last attempt, or
+ * an UnrecoverableError (a stall past BullMQ's limit) — called from the tier
+ * worker's `failed` handler. The run fails its own row for an engine error on
+ * its last attempt, but anything else it throws (a store read, a notice, the
+ * stall) failed only the job and left the row active forever, where the
+ * active-version unique index blocks every later remediation of that version.
+ *
+ * Conditional like every other end: a row no longer active, an undecided
+ * proposal (it waits for a person, not for the job) and a toolchain candidate
+ * awaiting approval (its own sweep resumes it) are left alone.
+ */
+export async function failAbandonedRemediation(data: Pick<PluginRemediationJobData, 'remediationId'>, err: Error): Promise<void> {
+  const row = await getRemediation(data.remediationId);
+  if (!row || !(ACTIVE_BUILD_REMEDIATION_STAGES as readonly string[]).includes(row.stage)) return;
+  if (row.stage === 'awaiting_approval' && (!row.decidedAt || row.kind === 'toolchain')) return;
+  const code = (err as { code?: unknown }).code;
+  await fail(row, typeof code === 'string' && code ? code : 'JOB_ERROR');
+  logger.warn('Remediation job failed for good; its row is ended', { remediationId: row.id, error: errorMessage(err) });
 }
 
 async function fail(row: PluginRemediation, code: string, outcome: 'error' | 'cancelled' = 'error'): Promise<'failed'> {
@@ -158,6 +188,10 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   // NULL once the version was purged (its fix record outlives it): nothing to rebuild.
   const from = row.pluginId ? await pluginRow(row.pluginId) : null;
   if (!from || from.deletedAt) return fail(row, 'VERSION_DELETED', 'cancelled');
+  // A previous attempt already STORED this remediation's fix version and died
+  // before the row said so: finish that publish rather than build another.
+  const stored = await storedFixVersion(row);
+  if (stored) return resumeStoredFix(row, stored);
   const settings = await readSettings(row.orgId);
   if (settings.mode === 'off' && !approved) return fail(row, 'MODE_OFF', 'cancelled');
 
@@ -296,6 +330,54 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
     logger.warn('Remediation publish failed', { remediationId: row.id, error: errorMessage(err) });
     return fail(row, (err as { code?: string }).code ?? 'PUBLISH_FAILED');
   }
+}
+
+/**
+ * The fix version a previous attempt of `row` already stored, if any: the live
+ * version whose `remediation_id` is this remediation (publish.ts sets it on the
+ * INSERT; a unique index keeps it to one).
+ */
+async function storedFixVersion(row: PluginRemediation): Promise<{ id: string; version: string; imageDigest: string | null } | null> {
+  const p = schema.plugin;
+  const [hit] = await elevatedTx((tx) => tx.select({ id: p.id, version: p.version, imageDigest: p.imageDigest }).from(p)
+    .where(and(eq(p.remediationId, row.id), eq(p.orgId, row.orgId), isNull(p.deletedAt))).limit(1)) as Array<{ id: string; version: string; imageDigest: string | null }>;
+  return hit ?? null;
+}
+
+/**
+ * Finish the publish of a fix version a crashed attempt stored (publish.ts
+ * `publishCandidate` from its row update on): the row goes `published`, then
+ * the rollout starts (a tenant fix) or the listing request opens (an official
+ * one). Without this BullMQ's retry rebuilt and published a SECOND fix version.
+ */
+async function resumeStoredFix(row: PluginRemediation, fix: { id: string; version: string; imageDigest: string | null }): Promise<JobResult> {
+  const outcome = (row.remaining ?? []).length > 0 ? 'partial' : 'cleared';
+  const published = await updateRemediation(row.id, {
+    stage: 'published', toVersion: fix.version, toPluginId: fix.id, publishedAt: new Date(), outcome,
+  }, ACTIVE_BUILD_REMEDIATION_STAGES);
+  if (!published) return 'skipped'; // cancelled meanwhile: the cancel stands
+  logger.warn('Resumed the publish of a fix version a previous attempt stored', { remediationId: row.id, toPluginId: fix.id, toVersion: fix.version });
+  countStage('published', outcome);
+  countCleared(published);
+  auditRemediation('plugin.remediation.published', published, {
+    toVersion: fix.version,
+    toPluginId: fix.id,
+    imageDigest: fix.imageDigest,
+    cleared: advisoryIds(published.cleared ?? []),
+    publishMode: published.publishMode,
+    fixMethods: published.fixMethods,
+    resumed: true,
+  });
+  if (isSystemOrgId(published.orgId)) {
+    if (fix.imageDigest) {
+      await openOfficialListingFix({ remediationId: published.id, toPluginId: fix.id, toVersion: fix.version, digest: fix.imageDigest })
+        .catch((err: unknown) => logger.warn('Official listing fix not opened', { remediationId: published.id, error: errorMessage(err) }));
+    }
+    return published.stage;
+  }
+  // A failed start is counted and retried by the nightly sweep, as at publish.
+  const started = await recordRolloutStart(published, await startTenantRollout(published), 'publish');
+  return (started.row ?? published).stage;
 }
 
 let quota: QuotaService | null = null;

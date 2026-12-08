@@ -972,6 +972,7 @@ describe('PATCH /support/:id/satisfaction — the one write staff may NOT make',
     mockRateCase.mockResolvedValue(false);
     const out = await rate({ satisfaction: 4 });
     expect(out.status).toBe(409);
+    expect(out.body.code).toBe('CONFLICT');
     expect(out.body.message).toMatch(/resolved or closed/i);
   });
 

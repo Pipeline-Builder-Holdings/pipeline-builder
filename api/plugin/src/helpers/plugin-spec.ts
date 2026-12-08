@@ -16,7 +16,7 @@ import YAML from 'yaml';
 
 
 import { getBuildStrategy } from './build-strategy.js';
-import { BUILD_TEMP_ROOT } from './docker-build.js';
+import { BUILD_ARG_KEY_RE, BUILD_TEMP_ROOT } from './docker-build.js';
 import type { BuildType } from './docker-build.js';
 import type { PluginConfig, PluginContractFields } from './plugin-helpers.js';
 import { pluginIdentityProblem } from './plugin-identity.js';
@@ -67,7 +67,9 @@ const MAX_YAML_BYTES = serviceConfig.upload.maxYamlBytes;
  * the library default. `label` names the source for error messages.
  */
 function parseBoundedYaml(text: string, label: string): unknown {
-  if (text.length > MAX_YAML_BYTES) {
+  // BYTES, as the cap is named and as `readBoundedText` measures it: a
+  // character count lets multi-byte text through at up to four times the cap.
+  if (Buffer.byteLength(text, 'utf-8') > MAX_YAML_BYTES) {
     throw new ValidationError(`${label} exceeds the maximum allowed size (${MAX_YAML_BYTES} bytes)`);
   }
   return YAML.parse(text, { maxAliasCount: 100 });
@@ -253,7 +255,8 @@ export function validatePluginTemplates(pluginSpec: PluginSpec): void {
 /**
  * Validate Docker build arguments.
  * Must be a plain object with string keys/values, max 20 entries,
- * keys up to 1000 characters and values up to 4096 characters.
+ * keys that are `ARG` names ({@link BUILD_ARG_KEY_RE}, the build's own check)
+ * up to 1000 characters, and values up to 4096 characters.
  *
  * @param buildArgs - Build arguments to validate
  * @throws ValidationError if build arguments are invalid
@@ -273,6 +276,9 @@ export function validateBuildArgs(buildArgs: unknown): asserts buildArgs is Reco
     }
     if (key.length > 1000) {
       throw new ValidationError(`buildArgs key exceeds 1000 characters: ${key.slice(0, 50)}...`);
+    }
+    if (!BUILD_ARG_KEY_RE.test(key)) {
+      throw new ValidationError(`buildArgs key must be a build-arg name (${BUILD_ARG_KEY_RE}): ${JSON.stringify(key.slice(0, 50))}`);
     }
     if (value.length > 4096) {
       throw new ValidationError(`buildArgs value for "${key}" exceeds 4096 characters`);

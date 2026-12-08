@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a506e02a7e80a6fbc018d48e4f224d15e46f78f73fe13bc95d11ac5360bf978c
+// SOURCE-SHA256: 0cf5f9201052352c8949a5e02ffd38943d1d69420d232b0f4670b4df84dd32ba
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -962,6 +962,18 @@ export const permissionsTopic: HelpTopic = {
             [
               "Impersonation, per-org KMS, IdP config, platform-admin grants (+ second-factor step-up)",
               "Access-key creation and opening a machine credential (person only)"
+            ],
+            [
+              "Pipeline runner and runner-signing-key writes (org_settings:write, + step-up); deploying a pipeline through a runner and refreshing its runner link (pipelines:write, + step-up)",
+              ""
+            ],
+            [
+              "Container-image copy, delete and garbage collection (registry:write / registry:purge)",
+              ""
+            ],
+            [
+              "Every route gated on a system-org-only permission (requireSystemOrgPermission)",
+              ""
             ]
           ]
         },
@@ -1063,7 +1075,7 @@ export const permissionsTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Access tokens are short-lived (15 min) and carry a tokenVersion. On any privilege change (role edit, permission change, superadmin grant/revoke), platform bumps the user's tokenVersion and publishes it to a Redis-backed revocation store; requireAuth rejects a token whose version is behind (fail-open if Redis is unavailable — auth then degrades to natural token expiry, never a lockout)."
+          "content": "Access tokens are short-lived (15 min, JWT_EXPIRES_IN) and carry a version: the sum of the user's tokenVersion and claimsVersion. A privilege change (Role edit or assignment, permission change, membership, tier or feature change) bumps claimsVersion, which stales every outstanding access token and costs the person only a silent refresh; a hard revocation (sign-out-everywhere, a password change or reset, an MFA factor reset, a superadmin grant/revoke) bumps tokenVersion, which also kills every refresh token and session. Platform publishes the new version to a Redis-backed revocation store (authrev:tv:<userId>), and requireAuth on every service rejects a token whose version is behind (fail-open if Redis is unavailable — auth then degrades to natural token expiry, never a lockout). See Session validity."
         }
       ]
     },
@@ -1428,7 +1440,7 @@ export const permissionsTopic: HelpTopic = {
           "rows": [
             [
               "List, send, revoke, resend",
-              "invitations:manage, or ownership of the org"
+              "invitations:manage at the route (send, revoke and resend also obey the org's admin-actions MFA policy); the service then re-checks the caller against the invitation's own org — invitations:manage there, or its ownership"
             ],
             [
               "Invite someone as admin",
@@ -1674,7 +1686,7 @@ export const permissionsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Issuing the key is the privileged act, and that is permission-gated: service_accounts:manage + step-up, on the ordinary key-mint route above. The UI for it sits on Settings → Single Sign-On, gated on the same permission. See SCIM 2.0 provisioning for the seat, verified-domain, session-revocation and post-downgrade rules."
+          "content": "Issuing the key is the privileged act, and that is permission-gated: service_accounts:manage + step-up, on the ordinary key-mint route above. The UI for it sits on Settings → Organization → Integrations → Single sign-on, gated on the same permission. See SCIM 2.0 provisioning for the seat, verified-domain, session-revocation and post-downgrade rules."
         }
       ]
     },

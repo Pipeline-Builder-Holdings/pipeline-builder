@@ -212,7 +212,7 @@
     "systemAdmin": false,
     "servicePrincipal": false,
     "dynamicAuthz": [
-      "never the requester; then ORDINARY requests are decided by the named approver, or by an admin/owner of the target org (or an ancestor of it) holding `impersonation:approve` — a superadmin is REFUSED here on purpose, because consent belongs to the tenant. BREAK-GLASS requests are the opposite: a second superadmin and nobody else (four-eyes)."
+      "never the requester; then ORDINARY requests are decided by the named approver, or by an admin/owner of the target org (or an ancestor of it) holding `impersonation:approve` — a superadmin is REFUSED here on purpose, because consent belongs to the tenant. BREAK-GLASS requests are the opposite: a second superadmin and nobody else (four-eyes), from an MFA-grade (aal2) session to APPROVE. Always a PERSON: service accounts and service principals are refused, whatever Roles they hold."
     ],
     "internalCallers": [],
     "stepUp": false,

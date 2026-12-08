@@ -37,16 +37,22 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 // org-1. `principalType: 'service'` is what makes it a service principal, and the
 // `service:<name>` subject is what `requireInternalService` reads to decide
 // whether pipeline is one of the callers this ingest admits.
-jest.unstable_mockModule('../src/middleware/index.js', () => ({
-  requireServiceAuth: (req: any, _res: unknown, next: () => void) => {
-    req.user = req.user ?? SERVICE_PRINCIPAL;
-    next();
-  },
-  requireAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
-  // GET /audit/verify mirrors its handler's sysadmin gate at the route layer;
-  // this suite only exercises the ingest, so a pass-through is enough.
-  requireSystemAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
-}));
+const stubServiceAuth = (req: any, _res: unknown, next: () => void) => {
+  req.user = req.user ?? SERVICE_PRINCIPAL;
+  next();
+};
+jest.unstable_mockModule('../src/middleware/index.js', async () => {
+  const { requireInternalService } = await import('@pipeline-builder/api-core');
+  return {
+    requireServiceAuth: stubServiceAuth,
+    // The real composition (middleware/auth.ts) around the stub above.
+    internalServiceOnly: (callers: readonly string[]) => [stubServiceAuth, requireInternalService({ callers: [...callers] })],
+    requireAuth: (_req: unknown, _res: unknown, next: () => void) => next(),
+    // GET /audit/verify mirrors its handler's sysadmin gate at the route layer;
+    // this suite only exercises the ingest, so a pass-through is enough.
+    requireSystemAdmin: (_req: unknown, _res: unknown, next: () => void) => next(),
+  };
+});
 
 jest.unstable_mockModule('../src/services/audit-head-export.js', () => ({
   verifyAuditChainAnchored: jest.fn(),
@@ -328,6 +334,33 @@ describe('POST /audit/events — occurredAt (display-only emission time)', () =>
     const res = await post({ action: 'pipeline.create', actorId: 'svc-user', occurredAt: 1234567890 });
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockCreateEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /audit/events — field shapes', () => {
+  // A non-string field reached the append, where the schema refused it with a
+  // 5xx — which the remote-audit client retries, the same event, forever.
+  it.each([
+    ['actorEmail', { nested: true }],
+    ['targetType', ['pipeline']],
+    ['targetId', { $gt: '' }],
+    ['affectedOrgId', 42],
+    ['details', 'not-an-object'],
+    ['details', ['a', 'b']],
+  ])('400-rejects a malformed %s BEFORE the append path', async (field, value) => {
+    const res = await post({
+      action: 'pipeline.create', actorId: 'system', orgId: '000000000000000000000001', [field]: value,
+    }, {}, { ...SERVICE_PRINCIPAL, organizationId: '000000000000000000000001' });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockCreateEvent).not.toHaveBeenCalled();
+  });
+
+  it('accepts the optional fields when they are well-formed', async () => {
+    const res = await post({
+      action: 'pipeline.create', actorId: 'u-1', actorEmail: 'a@b.c', targetType: 'pipeline', targetId: 'p-1', details: { k: 1 },
+    });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockCreateEvent).toHaveBeenCalledWith(expect.objectContaining({ actorEmail: 'a@b.c', targetType: 'pipeline', targetId: 'p-1', details: { k: 1 } }));
   });
 });
 

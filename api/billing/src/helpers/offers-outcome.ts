@@ -75,7 +75,10 @@ export async function attributeConversion(orgId: string, purchase: Purchase, now
       status: 'sent',
       sentAt: { $gte: cutoff },
     }).sort({ sentAt: -1 });
-    if (!offer || !offer.sentAt) return false;
+    if (!offer || !offer.sentAt) {
+      await recordAccountConversion(orgId, purchase, cutoff, now);
+      return false;
+    }
     // Past its own expiry is not a conversion, even inside the window above:
     // the account was told the offer had lapsed.
     if (offer.expiresAt && offer.expiresAt < now) return false;
@@ -90,7 +93,7 @@ export async function attributeConversion(orgId: string, purchase: Purchase, now
     );
     if (claimed.modifiedCount === 0) return false;
 
-    const match = skuMatch(offer.offerType, offer.targetTier ?? null, purchase);
+    const match = skuMatch(offer.offerType, offer.targetTier ?? null, purchase, offer.targetBundles);
     emitCounter('billing_offer_conversions_total', {
       type: offer.offerType,
       holdout: String(offer.holdout),
@@ -108,6 +111,29 @@ export async function attributeConversion(orgId: string, purchase: Purchase, now
 }
 
 /**
+ * Record a purchase by an account with NO open offer on its latest decision row
+ * inside the window — status untouched, no offer-conversion counter.
+ *
+ * This is what lets the HOLDOUT arm convert at all: a holdout account is never
+ * sent an offer, so crediting only `sent` rows made its conversions
+ * structurally zero and every lift a pure overstatement. Both arms are credited
+ * the same way (intent-to-treat), so `measureLift` compares like with like.
+ * Once per row (`conversionMs` unset), like the offer credit.
+ */
+async function recordAccountConversion(orgId: string, purchase: Purchase, cutoff: Date, now: Date): Promise<void> {
+  const row = await Offer.findOne({
+    orgId,
+    createdAt: { $gte: cutoff },
+    conversionMs: { $exists: false },
+  }).sort({ createdAt: -1 });
+  if (!row?.createdAt) return;
+  await Offer.updateOne(
+    { _id: row._id, conversionMs: { $exists: false } },
+    { $set: { boughtSku: purchase.sku, conversionMs: Math.max(0, now.getTime() - row.createdAt.getTime()) } },
+  );
+}
+
+/**
  * Did the account buy what it was offered?
  *
  * `exact` for a tier offer answered by that tier. `kind` for a purchase of the
@@ -116,16 +142,22 @@ export async function attributeConversion(orgId: string, purchase: Purchase, now
  * and capacity is what they bought. `other` for anything else, which is the
  * reading worth acting on.
  */
-export function skuMatch(offerType: OfferType, targetTier: string | null, purchase: Purchase): 'exact' | 'kind' | 'other' {
+export function skuMatch(
+  offerType: OfferType,
+  targetTier: string | null,
+  purchase: Purchase,
+  targetBundles: ReadonlyArray<{ bundleId: string }> = [],
+): 'exact' | 'kind' | 'other' {
   if (offerType === 'upgrade') {
     if (purchase.kind !== 'tier') return 'other';
     return targetTier && purchase.sku === targetTier ? 'exact' : 'kind';
   }
-  // A pack or a basket is answered by buying capacity. The offer does not name
-  // one bundle id today — the cheapest pack is quoted in the copy, not stored
-  // as a target — so a bundle purchase is `kind` rather than `exact`, and
-  // saying `exact` would claim a precision the record does not have.
-  return purchase.kind === 'bundle' ? 'kind' : 'other';
+  // A pack or a basket is answered by buying capacity: `exact` when the purchase
+  // includes a bundle the decision proposed (`targetBundles`; a multi-item
+  // purchase arrives comma-joined), `kind` for some other pack.
+  if (purchase.kind !== 'bundle') return 'other';
+  const bought = new Set(purchase.sku.split(','));
+  return targetBundles.some((b) => bought.has(b.bundleId)) ? 'exact' : 'kind';
 }
 
 /** Coarse time-to-conversion buckets, so the counter stays low-cardinality. */
@@ -203,7 +235,7 @@ export interface LiftReport {
   holdout: LiftArm;
   /** `offered.conversionRate - holdout.conversionRate`. Can be NEGATIVE. */
   lift: number;
-  /** Conversions by whether the account bought what it was offered. */
+  /** Redeemed-offer conversions by the SKU actually bought (`unknown` when unrecorded). */
   skuMatch: Record<string, number>;
   /** Conversions by time-to-conversion bucket. */
   timeToConversion: Record<string, number>;
@@ -242,7 +274,10 @@ export async function measureLift(): Promise<LiftReport> {
           // exceed 1 and overstate whichever arm it happened in — and since only
           // the offered arm receives repeat offers, that bias runs in favour of
           // the thing being measured.
-          converted: { $max: { $cond: [{ $eq: ['$status', 'redeemed'] }, 1, 0] } },
+          // Converted = a purchase was recorded on any of its rows: a redeemed
+          // offer, or (either arm) a purchase with no open offer — see
+          // `recordAccountConversion`. Status alone left the holdout at zero.
+          converted: { $max: { $cond: [{ $eq: [{ $type: '$conversionMs' }, 'missing'] }, 0, 1] } },
         },
       },
       {
@@ -264,7 +299,8 @@ export async function measureLift(): Promise<LiftReport> {
     // a read of every converted offer into memory either, which grew with the
     // whole conversion history on every admin page load.
     Offer.aggregate<{ _id: string; count: number }>([
-      { $match: { conversionMs: { $type: 'number' } } },
+      // Offer conversions only: time-to-conversion measures an OFFER.
+      { $match: { status: 'redeemed', conversionMs: { $type: 'number' } } },
       { $group: { _id: conversionBucketExpr(), count: { $sum: 1 } } },
     ]),
   ]);

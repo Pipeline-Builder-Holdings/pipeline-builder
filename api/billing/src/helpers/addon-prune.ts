@@ -325,8 +325,9 @@ export interface PlanTierChangeOptions {
    * Defaults to false, which is the safe direction: `past_due` stays manageable
    * after the grace downgrade so the customer can fix their billing, and a plan
    * change from that state would otherwise re-sync the plan's nominal tier and
-   * restore paid entitlements without a payment — permanently, since the drift
-   * reconciler skips `past_due` rows. The Stripe webhook is authoritative about
+   * restore paid entitlements without a payment (until the next drift pass,
+   * which expects a grace-downgraded row at the developer baseline, pulled them
+   * back). The Stripe webhook is authoritative about
    * WHICH plan the sub is on, not about whether the invoice was paid, so it
    * keeps the default too; `handlePaymentSucceeded` clears the marker on real
    * recovery. Only the sysadmin override opts out, because that is a human

@@ -12,7 +12,7 @@
  *  - APPROVE (second approval) publishes the quarantined digest
  *    `quarantine/<id>` → `public/community/<name>` with a fresh `unverified`
  *    signature, creates or extends the community listing, and tells the
- * submitter (N4);
+ *    submitter (N4);
  *  - REJECT marks the submission rejected and tells the submitter why (N4);
  *  - a `claim` of a community listing, when approved and the claimer's
  *    verified email matches the one that submitted it, links those
@@ -208,15 +208,16 @@ export async function publishSubmission(r: PluginPublishRequest, publisher: Publ
   const gate = await submissionNameGate(s.name, s.emailHash);
   if (!gate.ok) throw new ConflictError(`The name no longer passes: ${gate.message}`, ErrorCode.NAME_TAKEN);
 
-  let listing = r.listingId ? await listings.byId(r.listingId) : await listings.byName(publisher.id, s.name);
+  const listing = r.listingId ? await listings.byId(r.listingId) : await listings.byName(publisher.id, s.name);
+  // Whether the listing already has versions (an empty shell may be reused by anyone).
+  const existed = listing !== null && (await versions.countForListing(listing.id)) > 0;
   if (listing) {
     if (!isActiveListing(listing) || listing.publisherId !== publisher.id) {
       throw new ConflictError(`community/${s.name} is not live under the community publisher.`);
     }
     // No recorded owner (purged, or never approved) is NOT "anyone may extend it".
     const owner = await listingOwnerHash(listing.id);
-    const empty = (await versions.countForListing(listing.id)) === 0;
-    if (!empty && (!owner || owner !== s.emailHash)) throw new ConflictError(`community/${s.name} belongs to another submitter.`);
+    if (existed && (!owner || owner !== s.emailHash)) throw new ConflictError(`community/${s.name} belongs to another submitter.`);
     if (await versions.get(listing.id, s.version)) throw new ConflictError(`${s.version} is already published to community/${s.name}.`);
   }
 
@@ -226,7 +227,6 @@ export async function publishSubmission(r: PluginPublishRequest, publisher: Publ
   let version: PluginListingVersion;
   let updated: PluginListing | null;
   let target: PluginListing;
-  const existed = listing !== null && (await versions.countForListing(listing.id)) > 0;
   try {
     const published = await publishImage({
       sourceRepository: facts.imageRepository,

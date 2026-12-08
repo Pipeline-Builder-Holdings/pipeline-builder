@@ -93,7 +93,16 @@ jest.unstable_mockModule('../src/helpers/waiver-report.js', () => ({ reportVulnW
 const mockRecordAudit = jest.fn();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ createScheduler: mockCreateScheduler, recordAudit: mockRecordAudit }));
 const mockHealthRedis = { get: jest.fn(), set: jest.fn() };
-jest.unstable_mockModule('../src/queue/connections.js', () => ({ getHealthRedisConnection: () => mockHealthRedis }));
+jest.unstable_mockModule('../src/queue/connections.js', () => ({ getHealthRedisConnection: () => mockHealthRedis, enqueueBuild: jest.fn() }));
+// The remediation queueing a completed pass ends with (own suite:
+// remediation-lifecycle.test.ts): only WHERE it runs is asserted here.
+/** The tenant context each remediation-queueing call ran in. */
+const queueingContexts: unknown[] = [];
+const mockQueuePassRemediations = jest.fn(async () => { queueingContexts.push(currentContext); return { queued: 0 }; });
+const mockEnsureRemediationCanaries = jest.fn(async () => { queueingContexts.push(currentContext); });
+jest.unstable_mockModule('../src/services/remediation/queueing.js', () => ({ queuePassRemediations: mockQueuePassRemediations }));
+jest.unstable_mockModule('../src/services/remediation/canary.js', () => ({ ensureRemediationCanaries: mockEnsureRemediationCanaries }));
+jest.unstable_mockModule('../src/queue/plugin-remediation.js', () => ({ enqueueRemediationJob: jest.fn() }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   Config: { get: () => ({ host: 'registry', port: 5000, network: '', http: true }) },
 }));
@@ -182,6 +191,7 @@ beforeEach(() => {
   db.reset();
   tenantContexts.length = 0;
   syncContexts.length = 0;
+  queueingContexts.length = 0;
   mockOpenRescanDraft.mockResolvedValue({ id: 'adv-1' });
   mockRefreshVulnDb.mockResolvedValue(undefined);
   mockAssertVulnDbFresh.mockResolvedValue(DB_BUILT_AT);
@@ -212,7 +222,8 @@ describe('rescanAllPlugins — (a) tenant plugin rows', () => {
     expect(mockRefreshVulnDb).toHaveBeenCalledWith({ force: true });
     expect(mockRefreshVulnDb.mock.invocationCallOrder[0]!).toBeLessThan(mockAssertVulnDbFresh.mock.invocationCallOrder[0]!);
     expect(mockAssertVulnDbFresh.mock.invocationCallOrder[0]!).toBeLessThan(mockScanPluginImage.mock.invocationCallOrder[0]!);
-    expect(tenantContexts).toEqual([{ isSuperAdmin: true }]);
+    // The pass, then the remediation queueing after it: both elevated, none tenant-scoped.
+    expect(tenantContexts).toEqual([{ isSuperAdmin: true }, { isSuperAdmin: true }]);
     // The pass's DB build time rides every scan (read once, not per image).
     expect(mockScanPluginImage).toHaveBeenCalledWith({ orgId: 'org-1', name: 'p-1', imageDigest: DIGEST('a') }, expect.objectContaining({ host: 'registry' }), 'rescan', { dbBuiltAt: DB_BUILT_AT });
     expect(r).toEqual({
@@ -445,6 +456,18 @@ describe('rescanAllPlugins — (a) tenant plugin rows', () => {
     mockRefreshVulnDb.mockRejectedValue(new Error('db offline'));
     await expect(rescan.rescanAllPlugins()).rejects.toThrow('db offline');
     expect(mockScanPluginImage).not.toHaveBeenCalled();
+  });
+});
+
+describe('rescanAllPlugins — remediation queueing', () => {
+  it('queues the pass\'s remediations (and the canaries) under the ELEVATED tenant context', async () => {
+    // It ran after the pass's own context had closed, so every store read and
+    // notice it made below the elevated helpers ran with no tenant scope.
+    plugin('p1');
+    await rescan.rescanAllPlugins();
+    expect(mockQueuePassRemediations).toHaveBeenCalledTimes(1);
+    expect(mockEnsureRemediationCanaries).toHaveBeenCalledTimes(1);
+    expect(queueingContexts).toEqual([{ isSuperAdmin: true }, { isSuperAdmin: true }]);
   });
 });
 
@@ -880,6 +903,22 @@ describe('Run now', () => {
     expect(h.store.rows[0]).toMatchObject({ trigger: 'manual', requestedBy: 'u-admin', outcome: 'completed' });
     expect(mockIncCounter).toHaveBeenCalledWith('plugin_vuln_rescan_runs_total', { outcome: 'completed', trigger: 'manual' });
     expect((await rescan.runRescanTick(h.deps as any)).decision.kind).toBe('wait');
+  });
+
+  it('a Run now whose pass could not START stays pending for the next tick (not consumed and lost)', async () => {
+    const h = harness('2026-12-01T09:00:00Z');
+    await rescan.requestRescan('u-admin', h.deps as any);
+    // Another pass claimed the running row between the decision and the start.
+    h.store.start.mockResolvedValueOnce(null);
+    expect((await rescan.runRescanTick(h.deps as any)).decision).toMatchObject({ kind: 'wait', reason: 'running' });
+    // The start itself failing (Postgres away) must not drop it either.
+    h.store.start.mockRejectedValueOnce(new Error('db down'));
+    await expect(rescan.runRescanTick(h.deps as any)).rejects.toThrow('db down');
+    const t = await rescan.runRescanTick(h.deps as any);
+    expect(t.decision).toMatchObject({ kind: 'run', trigger: 'manual' });
+    await t.pass;
+    expect(h.store.rows[0]).toMatchObject({ trigger: 'manual', requestedBy: 'u-admin' });
+    expect(h.redis.kv.has(rescan.RESCAN_REQUEST_KEY)).toBe(false);
   });
 
   it('is limited to once every 15 minutes (the refusal says when it is next allowed)', async () => {

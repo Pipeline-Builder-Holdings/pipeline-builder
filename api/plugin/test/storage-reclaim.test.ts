@@ -52,6 +52,13 @@ jest.unstable_mockModule('../src/services/plugin-sources.js', () => ({
   },
 }));
 
+/** The plugin service's half: config-only references, and retiring a pruned version. */
+const mockCountPipelinesUsing = jest.fn<AnyFn>(async () => 0);
+const mockRetirePrunedVersion = jest.fn<AnyFn>(async () => ({}));
+jest.unstable_mockModule('../src/services/plugin-service.js', () => ({
+  pluginService: { countPipelinesUsing: mockCountPipelinesUsing, retirePrunedVersion: mockRetirePrunedVersion },
+}));
+
 const { reclaimPlan, pruneVersion, setStorageRegistryClientForTests } = await import('../src/services/storage-reclaim.js');
 
 const get = jest.fn<AnyFn>();
@@ -70,6 +77,7 @@ beforeEach(() => {
   keptSourcesThrow = false;
   setStorageRegistryClientForTests({ get, delete: del } as never);
   del.mockResolvedValue({ statusCode: 200, body: { data: {} } });
+  mockCountPipelinesUsing.mockResolvedValue(0);
 });
 
 describe('reclaimPlan', () => {
@@ -174,7 +182,7 @@ describe('reclaimPlan', () => {
 
 describe('pruneVersion', () => {
   const eligible = () => {
-    versions = [{ name: 'app', version: '1.0.0', imageDigest: 'sha256:a' }];
+    versions = [{ id: 'id-app-1', name: 'app', version: '1.0.0', imageDigest: 'sha256:a', isDefault: true } as never];
     breakdown([{ repo: 'org-acme/app', tag: '1.0.0', totalBytes: 50 * MB, marginalBytes: 30 * MB, published: false }]);
   };
 
@@ -187,6 +195,31 @@ describe('pruneVersion', () => {
     expect(del).toHaveBeenCalledWith('/internal/storage-prune/acme?repo=org-acme%2Fapp&tag=1.0.0', expect.not.objectContaining({
       body: expect.anything(),
     }));
+  });
+
+  it('REGRESSION: a pruned version stops resolving — the plugin service retires it (inactive, not the default)', async () => {
+    eligible();
+    const outcome = await pruneVersion('acme', 'org-acme/app', '1.0.0', 'u-1');
+    expect(outcome).toEqual(expect.objectContaining({ pruned: true }));
+    expect(mockRetirePrunedVersion).toHaveBeenCalledWith({ id: 'id-app-1', name: 'app', version: '1.0.0', isDefault: true }, 'acme', 'u-1');
+  });
+
+  it('REGRESSION: refuses a version a pipeline CONFIG names but never resolved (the delete path\'s rule)', async () => {
+    eligible();
+    mockCountPipelinesUsing.mockResolvedValue(1);
+    const outcome = await pruneVersion('acme', 'org-acme/app', '1.0.0');
+    expect(outcome).toEqual(expect.objectContaining({ pruned: false, reason: 'in_use' }));
+    expect(mockCountPipelinesUsing).toHaveBeenCalledWith('acme', expect.objectContaining({ name: 'app', version: '1.0.0', isDefault: true }));
+    expect(del).not.toHaveBeenCalled();
+    expect(mockRetirePrunedVersion).not.toHaveBeenCalled();
+  });
+
+  it('REGRESSION: a registry that could not be reached (no reply at all) is not a pruned version', async () => {
+    eligible();
+    del.mockResolvedValue(undefined);
+    const outcome = await pruneVersion('acme', 'org-acme/app', '1.0.0');
+    expect(outcome).toEqual({ pruned: false, repo: 'org-acme/app', tag: '1.0.0', freedBytes: 0, reason: 'registry_unavailable' });
+    expect(mockRetirePrunedVersion).not.toHaveBeenCalled();
   });
 
   it('RE-CHECKS eligibility at the moment of deletion, not from the request', async () => {

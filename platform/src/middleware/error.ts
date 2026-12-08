@@ -34,6 +34,19 @@ function pickClientErrorCode(status: number): ErrorCode {
 }
 
 /**
+ * The HTTP status an error answers with: its `status` (or, as `http-errors` and
+ * body-parser also set it, `statusCode`) when that is an integer error status
+ * (400–599), else 500. Anything else — a 2xx/3xx, an out-of-range number, a
+ * string — is a thrown value that never meant to describe the response, and
+ * passing it through would send `err.message` to the client under a status the
+ * 5xx scrub below does not cover.
+ */
+function errorStatus(err: { status?: unknown; statusCode?: unknown }): number {
+  const status = err.status ?? err.statusCode;
+  return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
+}
+
+/**
  * Global error handler for uncaught errors in route handlers.
  * Logs error details and returns a standardized error response.
  *
@@ -43,26 +56,29 @@ function pickClientErrorCode(status: number): ErrorCode {
  * @param _next - Express next function (unused, required for error handler signature)
  */
 export function errorHandler(
-  err: Error & { status?: number },
+  err: Error & { status?: number; statusCode?: number },
   req: Request,
   res: Response,
   _next: NextFunction,
 ): void {
-  const status = err.status || 500;
-
-  logger.error(`${req.method} ${req.originalUrl} - ${status}`, {
-    message: err.message,
-    stack: err.stack,
-  });
+  const status = errorStatus(err);
 
   // 5xx errors must NEVER leak `err.message` to clients — the message can
   // contain internal-state info (file paths, query fragments, secrets in
-  // bad-config messages). Log the real details above; respond generically.
+  // bad-config messages). Log the real details (stack included); respond generically.
   if (status >= 500) {
+    logger.error(`${req.method} ${req.originalUrl} - ${status}`, {
+      message: err.message,
+      stack: err.stack,
+    });
     return sendError(res, status, 'Internal server error', ErrorCode.INTERNAL_ERROR);
   }
 
-  // 4xx: client-visible. Pick a code keyed on the status so clients can
-  // branch on it instead of parsing the human message.
+  // 4xx: the caller's mistake (malformed JSON, an oversized body), not ours — a
+  // warning without a stack trace, so a client's bad requests don't read as
+  // server faults in the error log.
+  logger.warn(`${req.method} ${req.originalUrl} - ${status}`, { message: err.message });
+  // Client-visible. Pick a code keyed on the status so clients can branch on it
+  // instead of parsing the human message.
   sendError(res, status, err.message, pickClientErrorCode(status));
 }

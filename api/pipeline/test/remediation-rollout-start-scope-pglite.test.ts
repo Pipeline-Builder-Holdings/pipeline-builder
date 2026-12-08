@@ -60,6 +60,16 @@ describe('rollout start without a tenant scope (the internal start call)', () =>
     expect((await loadRows(rem)).map((r) => ({ pipelineId: r.pipelineId, state: r.state }))).toEqual([{ pipelineId, state: 'proposed' }]);
   });
 
+  it('a start scoped to a TEAM answers the team\'s org default under its live root, not the team read as a root', async () => {
+    const TEAM = 'aaaaaaaaaaaaaaaaaaaaaac1';
+    const ROOT = 'aaaaaaaaaaaaaaaaaaaaaac2';
+    // The root applies; the team has no row of its own (inherit).
+    await tdb.asOwner((q) => q.query("INSERT INTO plugin_remediation_settings (org_id, rollout, allow_pipeline_apply) VALUES ($1, 'apply', true)", [ROOT]));
+    const out = await createRolloutEngine({ ...deps, ancestors: async (orgId) => (orgId === TEAM ? [ROOT] : []) })
+      .start(randomUUID(), { orgId: TEAM, plugin: 'nothing-uses-me', publisher: null, fromVersion: '1.0.0', toVersion: '1.0.1', toPluginId: randomUUID(), advisoryIds: [], criticalCleared: 0, highCleared: 0, kev: false });
+    expect(out.orgDefault).toBe('apply');
+  });
+
   it('a system plan never resolves a member\'s PRIVATE draft (as synth for a system actor would not)', async () => {
     const OTHER_ORG = 'aaaaaaaaaaaaaaaaaaaaaab1';
     const pipelineId = randomUUID();

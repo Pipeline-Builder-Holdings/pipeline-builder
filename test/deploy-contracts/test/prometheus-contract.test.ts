@@ -152,7 +152,14 @@ describe.each(K8S_TARGETS)('istio mesh metrics — %s', (target) => {
     // severity:critical alert whose text says "every service loses writes" and
     // whose remediation points at deploy/postgres, for a standby whose loss the
     // read path already absorbs by falling back.
-    expect(rules).toContain('expr: pg_up{service!="postgres-replica"} == 0');
+    //
+    // Scoped by the ROLE the server reported first (pb_server_is_primary from
+    // pg_is_in_recovery(), joined to its own pg_up by instance), so a standby
+    // the failover runbook promoted in place pages here; the workload label
+    // below is only the fallback for an exporter that reported no role.
+    const block = rules.slice(rules.indexOf('- alert: PostgresUnreachable\n'), rules.indexOf('- alert: PostgresReplicaUnreachable'));
+    expect(block).toContain('and on(instance) (last_over_time(pb_server_is_primary[1h]) == 1)');
+    expect(block).toContain('pg_up{service!="postgres-replica"} == 0\n              unless on(instance) last_over_time(pb_server_is_primary[1h])');
     expect(rules).not.toContain('expr: pg_up == 0');
     // `!=` and not `==`: an ABSENT label satisfies `!=`, and on docker it IS
     // absent — that target scrapes through a static config with no
@@ -163,16 +170,17 @@ describe.each(K8S_TARGETS)('istio mesh metrics — %s', (target) => {
   });
 
   it('gives the standby its own, non-critical unreachable alert', () => {
-    // Only where the standby HAS an exporter — docker runs a single one,
-    // pointed at the primary, and observes its standby from the primary's side
-    // (PostgresReplicationStopped) instead.
+    // Role-keyed like the primary's: a server that last reported itself a
+    // standby (pb_server_is_primary == 0) — including an old primary re-seeded
+    // as one — with the service label as the fallback.
     const rules = read(`${target}/config/prometheus/alert-rules.yml`);
-    expect(rules).toContain('expr: pg_up{service="postgres-replica"} == 0');
     const block = rules.slice(rules.indexOf('- alert: PostgresReplicaUnreachable'));
+    expect(block).toContain('and on(instance) (last_over_time(pb_server_is_primary[1h]) == 0)');
+    expect(block).toContain('pg_up{service="postgres-replica"} == 0');
     // Losing a standby costs read throughput and a promotion candidate — not
     // writes, and not correctness. Paging for it would train people to ignore
     // the channel that carries the primary's alert.
-    expect(/severity: warning/.test(block.slice(0, 400))).toBe(true);
+    expect(/severity: warning/.test(block.slice(0, block.indexOf('- alert:', 10)))).toBe(true);
   });
 
   it('ships Grafana and Kiali as LEAN-droppable admin UIs', () => {
@@ -483,16 +491,6 @@ describe('alert-rules.yml is one file, copied', () => {
     'ContainerOOMKilled',
   ];
   /**
-   * Alerts that need the POD-LABEL relabelling the `kubernetes-pods` scrape job
-   * does. docker scrapes its exporters through static configs with no
-   * relabelling, so its series carry `job`/`instance` and no `service` label —
-   * there is nothing for `service="postgres-replica"` to match. It also runs a
-   * single postgres-exporter, pointed at the primary, so its standby is
-   * observed from the PRIMARY's side instead (PostgresReplicationStopped,
-   * which docker does carry).
-   */
-  const POD_LABEL_ONLY = ['PostgresReplicaUnreachable'];
-  /**
    * Alerts needing the pgbouncer-exporter sidecar, which docker does not run at
    * all — a pre-existing gap on that target, not one read-splitting introduced.
    * Their metric names were verified by running the pinned exporter image
@@ -543,7 +541,7 @@ describe('alert-rules.yml is one file, copied', () => {
     // Docker has no istiod and no sidecars, so those two rules would alert forever;
     // no kubelet, so the PersistentVolume rules would have no series at all;
     // and no Kubernetes API, so the CronJob rules have nothing to read.
-    expect(k8s.filter((a) => !docker.includes(a)).sort()).toEqual([...MESH_ONLY, ...KUBELET_ONLY, ...KUBE_STATE_ONLY, ...POD_LABEL_ONLY, ...PGBOUNCER_EXPORTER_ONLY, ...RUNG_CONTROLLER_ONLY, ...KUBE_DNS_ONLY, ...WAYPOINT_ONLY].sort());
+    expect(k8s.filter((a) => !docker.includes(a)).sort()).toEqual([...MESH_ONLY, ...KUBELET_ONLY, ...KUBE_STATE_ONLY, ...PGBOUNCER_EXPORTER_ONLY, ...RUNG_CONTROLLER_ONLY, ...KUBE_DNS_ONLY, ...WAYPOINT_ONLY].sort());
     // Nothing the other way round: a rule must never exist ONLY on the dev stack.
     expect(docker.filter((a) => !k8s.includes(a))).toEqual([]);
   });

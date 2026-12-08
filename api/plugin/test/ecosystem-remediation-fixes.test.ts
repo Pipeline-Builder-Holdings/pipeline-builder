@@ -254,6 +254,7 @@ describe('the remediationOnly condition', () => {
     submitterServiceAccount: 'plugin-remediation',
     bump: 'patch' as const,
     breaking: false,
+    diff: policy.contractDiff(policy.specSnapshot(pluginRow() as any), policy.specSnapshot(pluginRow() as any)),
     vuln: { newCritical: 0, newHigh: 0 },
     signed: true,
     scanned: true,
@@ -290,7 +291,7 @@ describe('the patch export for deploy/plugins/** maintainers', () => {
     'index 1111111..2222222 100644',
     '--- a/Dockerfile',
     '+++ b/Dockerfile',
-    '@@ -1,2 +1,2 @@',
+    '@@ -1 +1 @@',
     '-RUN apt-get install -y openssl',
     '+RUN apt-get install -y openssl=3.0.2',
     '--- package.json\t2026-01-01',
@@ -307,6 +308,28 @@ describe('the patch export for deploy/plugins/** maintainers', () => {
     expect(() => fixes.officialExportDiff('--- a/../../etc/passwd\n+++ b/../../etc/passwd', 'lint')).toThrow('escapes');
     expect(() => fixes.officialExportDiff('+++ /etc/passwd', 'lint')).toThrow('escapes');
     expect(() => fixes.officialPluginDir('../x')).toThrow();
+  });
+
+  it('re-roots only the file headers: hunk lines that merely START with `--`/`++` are content, left untouched', () => {
+    const patch = [
+      'diff --git a/init.sql b/init.sql',
+      '--- a/init.sql',
+      '+++ b/init.sql',
+      '@@ -1,3 +1,3 @@',
+      ' SELECT 1;',
+      '--- dropped',
+      '+++ counter',
+      ' SELECT 2;',
+      '--- a/Dockerfile',
+      '+++ b/Dockerfile',
+      '@@ -1 +1 @@',
+      '-FROM alpine:3.18',
+      '+FROM alpine:3.20',
+    ].join('\n');
+    const out = fixes.officialExportDiff(patch, 'lint', 'quality').split('\n');
+    expect(out.slice(1, 3)).toEqual(['--- a/deploy/plugins/quality/lint/init.sql', '+++ b/deploy/plugins/quality/lint/init.sql']);
+    expect(out.slice(5, 7)).toEqual(['--- dropped', '+++ counter']);
+    expect(out.slice(8, 10)).toEqual(['--- a/deploy/plugins/quality/lint/Dockerfile', '+++ b/deploy/plugins/quality/lint/Dockerfile']);
   });
 
   it('stores it with the remediation for system-org admins, and only for system-org remediations', async () => {

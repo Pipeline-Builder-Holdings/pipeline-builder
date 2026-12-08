@@ -34,11 +34,13 @@ import {
   type ContractHttpClient,
   type ContractResponse,
   type InternalCallResult,
+  SYSTEM_ACTOR_ID,
 } from '@pipeline-builder/api-core';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { distinctPipelines, findVersionReferences, runWithTenantContext, withTenantTx, schema, type VersionReferenceTarget } from '@pipeline-builder/pipeline-data';
 import { and, eq, isNull } from 'drizzle-orm';
 
+import { pluginService } from './plugin-service.js';
 import { sourceBytesByVersion } from './plugin-sources.js';
 import { config } from '../config.js';
 
@@ -180,15 +182,17 @@ async function fetchBreakdown(orgId: string): Promise<RegistryBreakdown | null> 
 }
 
 /** The org's live (not soft-deleted) versions, keyed by their registry tag. */
-async function ownedVersions(orgId: string): Promise<Map<string, { name: string; version: string; imageDigest: string | null }>> {
+interface OwnedVersion { id: string; name: string; version: string; imageDigest: string | null; isDefault: boolean }
+
+async function ownedVersions(orgId: string): Promise<Map<string, OwnedVersion>> {
   const p = schema.plugin;
   const rows = await withTenantTx((tx) => tx
-    .select({ name: p.name, version: p.version, imageDigest: p.imageDigest })
+    .select({ id: p.id, name: p.name, version: p.version, imageDigest: p.imageDigest, isDefault: p.isDefault })
     .from(p)
     .where(and(eq(p.orgId, orgId), isNull(p.deletedAt))));
   // A version's registry tag IS its version string, so the tag is the join key.
   // Keyed by `name:version` because two plugins may carry the same version.
-  return new Map(rows.map((r) => [`${r.name}:${r.version}`, { name: r.name, version: r.version, imageDigest: r.imageDigest ?? null }]));
+  return new Map(rows.map((r) => [`${r.name}:${r.version}`, { id: r.id, name: r.name, version: r.version, imageDigest: r.imageDigest ?? null, isDefault: r.isDefault === true }]));
 }
 
 /** `org-<id>/<plugin>` → `<plugin>`; null for anything outside the namespace. */
@@ -205,6 +209,11 @@ function pluginNameFromRepo(repo: string, orgId: string): string | null {
  * would read as "nothing to free" — the opposite of the truth.
  */
 export async function reclaimPlan(orgId: string): Promise<ReclaimPlan | null> {
+  return (await computePlan(orgId))?.plan ?? null;
+}
+
+/** {@link reclaimPlan}, plus the owned rows it was joined against (the prune needs their ids). */
+async function computePlan(orgId: string): Promise<{ plan: ReclaimPlan; owned: Map<string, OwnedVersion> } | null> {
   const breakdown = await fetchBreakdown(orgId);
   if (!breakdown) return null;
 
@@ -273,7 +282,7 @@ export async function reclaimPlan(orgId: string): Promise<ReclaimPlan | null> {
     .sort((a, b) => b.bytes - a.bytes);
   const sourceBytes = sources.reduce((sum, s) => sum + s.bytes, 0);
 
-  return {
+  const plan: ReclaimPlan = {
     orgId,
     bytes: breakdown.bytes,
     // Only ELIGIBLE candidates count toward what pruning could free. Summing
@@ -286,6 +295,7 @@ export async function reclaimPlan(orgId: string): Promise<ReclaimPlan | null> {
     incomplete: breakdown.incomplete || sourcesIncomplete,
     computedAt: breakdown.computedAt,
   };
+  return { plan, owned };
 }
 
 /** The outcome of a prune attempt, for the route's response and its audit row. */
@@ -304,14 +314,23 @@ export interface PruneOutcome {
  * Re-checks eligibility against a FRESH plan rather than trusting the caller:
  * the surface's figures may be a minute old, and in that minute a pipeline
  * could have started referencing the version. The check that matters is the one
- * at the moment of deletion.
+ * at the moment of deletion — and it applies the version-delete rule too: a
+ * pipeline CONFIG naming the version (no build has resolved it yet) blocks it.
+ *
+ * A pruned version is then retired (inactive, no longer the default) so
+ * nothing resolves it to the manifest just deleted.
  */
-export async function pruneVersion(orgId: string, repo: string, tag: string): Promise<PruneOutcome> {
-  const plan = await reclaimPlan(orgId);
-  if (!plan) return { pruned: false, repo, tag, freedBytes: 0, reason: 'registry_unavailable' };
-  const candidate = plan.candidates.find((c) => c.repo === repo && c.tag === tag);
+export async function pruneVersion(orgId: string, repo: string, tag: string, userId: string = SYSTEM_ACTOR_ID): Promise<PruneOutcome> {
+  const computed = await computePlan(orgId);
+  if (!computed) return { pruned: false, repo, tag, freedBytes: 0, reason: 'registry_unavailable' };
+  const candidate = computed.plan.candidates.find((c) => c.repo === repo && c.tag === tag);
   if (!candidate) return { pruned: false, repo, tag, freedBytes: 0, reason: 'unknown_version' };
   if (!candidate.eligible) return { pruned: false, repo, tag, freedBytes: 0, reason: candidate.reason };
+  // An eligible candidate always has its owned row (else it is unknown_version).
+  const row = computed.owned.get(`${candidate.pluginName}:${candidate.version}`)!;
+  if (await pluginService.countPipelinesUsing(orgId, row) > 0) {
+    return { pruned: false, repo, tag, freedBytes: 0, reason: 'in_use' };
+  }
 
   const c = client();
   if (!c.delete) throw new Error('image-registry client cannot delete');
@@ -329,10 +348,14 @@ export async function pruneVersion(orgId: string, repo: string, tag: string): Pr
     logger.warn('Registry unreachable for the storage prune', { orgId, repo, tag, error: errorMessage(err) });
     return { pruned: false, repo, tag, freedBytes: 0, reason: 'registry_unavailable' };
   }
-  if (!res.ok && res.reason === 'status') {
-    logger.warn('Registry refused the storage prune', { orgId, repo, tag, status: res.status });
+  // Only a confirmed delete counts. `unreachable` is a transport failure the
+  // client swallowed (nothing confirmed); `invalid-response` is a 2xx whose
+  // body did not parse — the registry did delete.
+  if (!res.ok && res.reason !== 'invalid-response') {
+    logger.warn('Registry did not confirm the storage prune', { orgId, repo, tag, reason: res.reason, status: res.reason === 'status' ? res.status : undefined });
     return { pruned: false, repo, tag, freedBytes: 0, reason: 'registry_unavailable' };
   }
+  await pluginService.retirePrunedVersion({ id: row.id, name: row.name, version: row.version, isDefault: row.isDefault }, orgId, userId);
   logger.info('Pruned a version to reclaim storage', { orgId, repo, tag, freedBytes: candidate.marginalBytes });
   return { pruned: true, repo, tag, freedBytes: candidate.marginalBytes, reason: null };
 }

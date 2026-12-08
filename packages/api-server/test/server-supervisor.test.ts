@@ -37,6 +37,7 @@ let dbUp = true;
 const closeConnection = jest.fn(async () => undefined);
 jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@pipeline-builder/pipeline-core', {
   Config: { get: () => ({ port: 0, platformUrl: 'http://platform' }), getAny: () => ({ serviceName: 'test' }) },
+  readEveryPipelineCoreSetting: () => undefined,
   CoreConstants: new Proxy({}, { get: () => 60_000 }),
 }));
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {

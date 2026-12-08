@@ -33,7 +33,9 @@ import {
   designateSupportContact,
   listActiveSupportContacts,
   revokeSupportContact,
+  runWithTenantContext,
   setSupportContactPremium,
+  type SupportContactCaps,
 } from '@pipeline-builder/pipeline-data';
 import { Types } from 'mongoose';
 import { audit } from '../helpers/audit.js';
@@ -52,9 +54,39 @@ import { User, UserOrganization } from '../models/index.js';
  * is not part of that payload.
  */
 async function supportScope(orgId: string): Promise<string[]> {
-  const { rootOrgId } = await resolveOrgLineage(orgId);
-  return (await expandOrgScope(rootOrgId)).map(String);
+  return (await accountScope(orgId)).scope;
 }
+
+async function accountScope(orgId: string): Promise<{ rootOrgId: string; scope: string[] }> {
+  const { rootOrgId } = await resolveOrgLineage(orgId);
+  return { rootOrgId: String(rootOrgId), scope: (await expandOrgScope(rootOrgId)).map(String) };
+}
+
+/**
+ * Run a cap-checked contact write. The caps are re-checked INSIDE the write,
+ * under a per-account lock (see pipeline-data `designateSupportContact`): the
+ * pre-checks in the handlers give the clear message in the common case, but a
+ * count taken before the write let two concurrent designations both see room.
+ *
+ * Elevated at the account root, like `supportEntitlement`'s own count:
+ * `support_contacts` is RLS-scoped to the request's org, so under the caller's
+ * context the subtree count would read sibling teams as zero. The caller has
+ * already been authorized for this account and every org id is explicit.
+ */
+async function withContactCaps<T>(
+  orgId: string,
+  entitlement: { limit: number; premiumLimit: number },
+  write: (caps: SupportContactCaps) => Promise<T>,
+): Promise<T> {
+  const { rootOrgId, scope } = await accountScope(orgId);
+  const caps: SupportContactCaps = { scope, lockKey: rootOrgId, limit: entitlement.limit, premiumLimit: entitlement.premiumLimit };
+  return runWithTenantContext({ orgId: rootOrgId, isSuperAdmin: true }, () => write(caps));
+}
+
+const atContactCap = (limit: number) =>
+  `All ${limit} support contacts are in use across this account. Remove one, or add contacts in Billing.`;
+const atPremiumCap = (premiumLimit: number) =>
+  `All ${premiumLimit} Premium Support upgrade(s) are in use across this account. Downgrade one, or add upgrades in Billing.`;
 
 /** A 24-hex id, or null — the shape every id below has to clear first. */
 function objectId(value: unknown): Types.ObjectId | null {
@@ -153,11 +185,7 @@ export const addSupportContact = withController('Designate support contact', asy
     return sendError(res, 403, 'This account has no support add-on. Buy a support level in Billing first.');
   }
   if (!entitlement.canDesignate) {
-    return sendError(
-      res,
-      403,
-      `All ${entitlement.limit} support contacts are in use across this account. Remove one, or add contacts in Billing.`,
-    );
+    return sendError(res, 403, atContactCap(entitlement.limit));
   }
 
   // Membership, not merely existence: a support contact speaks for this org, so
@@ -179,7 +207,11 @@ export const addSupportContact = withController('Designate support contact', asy
     if (refusal) return sendError(res, 403, refusal);
   }
 
-  await designateSupportContact(String(toOrgId(orgId)), String(targetId), req.user!.sub, wantsPremium);
+  const outcome = await withContactCaps(orgId, entitlement, (caps) =>
+    designateSupportContact(String(toOrgId(orgId)), String(targetId), req.user!.sub, wantsPremium, caps));
+  // A concurrent designation took the last slot between the pre-check and the write.
+  if (outcome === 'contact_cap') return sendError(res, 403, atContactCap(entitlement.limit));
+  if (outcome === 'premium_cap') return sendError(res, 403, atPremiumCap(entitlement.premiumLimit));
 
   audit(req, 'support.contact.designate', {
     targetType: 'support_contact',
@@ -261,7 +293,7 @@ async function premiumUpgradeRefusal(
   if (entitlement.premiumLimit === -1) return null;
   const used = await countPremiumSupportContacts(await supportScope(orgId));
   if (used >= entitlement.premiumLimit) {
-    return `All ${entitlement.premiumLimit} Premium Support upgrade(s) are in use across this account. Downgrade one, or add upgrades in Billing.`;
+    return atPremiumCap(entitlement.premiumLimit);
   }
   return null;
 }
@@ -300,8 +332,10 @@ export const setSupportContactLevel = withController('Set support contact level'
     if (refusal) return sendError(res, 403, refusal);
   }
 
-  const moved = await setSupportContactPremium(String(toOrgId(orgId)), String(targetId), premium);
-  if (!moved) return sendError(res, 404, 'That user is not a support contact for this organization');
+  const outcome = await withContactCaps(orgId, entitlement, (caps) =>
+    setSupportContactPremium(String(toOrgId(orgId)), String(targetId), premium, caps));
+  if (outcome === 'premium_cap') return sendError(res, 403, atPremiumCap(entitlement.premiumLimit));
+  if (outcome === 'not_found') return sendError(res, 404, 'That user is not a support contact for this organization');
 
   audit(req, premium ? 'support.contact.upgrade' : 'support.contact.downgrade', {
     targetType: 'support_contact',

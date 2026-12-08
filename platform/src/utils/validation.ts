@@ -60,15 +60,25 @@ export function validateBody<T>(
 export const emailSchema = z.string().max(320).regex(EMAIL_PATTERN, 'Invalid email address');
 
 /**
- * Password schema: enforces minimum length and every rule in `PASSWORD_RULES`
- * (uppercase, lowercase, digit). Rules are sourced from `models/user.ts` so
- * the Mongoose pre-save hook and the Zod-based request validators stay in
- * lockstep; adding a rule there propagates here automatically.
+ * Password schema: enforces the length bounds and every rule in `PASSWORD_RULES`
+ * (uppercase, lowercase, digit). Rules come from `constants/password.ts`, which
+ * the User model's pre-save hook reads too, so the two stay in lockstep.
  */
 const passwordSchema = PASSWORD_RULES.reduce(
   (schema, rule) => schema.regex(rule.test, rule.message),
   z.string().min(config.auth.passwordMinLength).max(PASSWORD_MAX_LENGTH),
 );
+
+/** A 24-hex ObjectId string, normalised to lowercase. Ids that the service
+ *  turns into an ObjectId (or compares to one as a string) must not accept
+ *  arbitrary text: a malformed value otherwise reaches `new ObjectId(...)` as a
+ *  500, or misses an equality match on case. */
+const objectIdSchema = z.string().trim().regex(/^[a-f0-9]{24}$/i, 'must be a 24-character hex id').transform((v) => v.toLowerCase());
+
+/** An organization display name. Trimmed BEFORE the length check, as the
+ *  Organization model trims before ITS check: an untrimmed `'  a  '` passed here
+ *  and then failed the model's minlength as an unmapped validation error. */
+const orgNameSchema = z.string().trim().min(2).max(100);
 
 // Auth Schemas
 
@@ -77,7 +87,7 @@ export const registerSchema = z.object({
   username: z.string().min(2).max(30).regex(/^[a-z0-9_-]+$/i, 'Username must contain only letters, numbers, hyphens, and underscores'),
   email: emailSchema,
   password: passwordSchema,
-  organizationName: z.string().min(2).max(100).optional(),
+  organizationName: orgNameSchema.optional(),
   planId: z.string().optional(),
   /** Registering to accept an invitation: the inviting org's password policy
    *  applies to the new password (see helpers/password-policy.ts). */
@@ -88,7 +98,7 @@ export const registerSchema = z.object({
  *  org and optionally pick a plan. Both optional — an empty body just clears the
  *  onboarding flag. */
 export const completeOnboardingSchema = z.object({
-  organizationName: z.string().min(2).max(100).optional(),
+  organizationName: orgNameSchema.optional(),
   planId: z.string().optional(),
 });
 
@@ -232,14 +242,14 @@ export const sendInvitationSchema = z.object({
   // one person to one team meant switching org first, then inviting, then
   // granting team membership from a third page. The controller verifies the
   // target is the actor's own org or a descendant of it — the schema cannot.
-  targetOrgId: z.string().min(1).optional(),
+  targetOrgId: objectIdSchema.optional(),
 });
 
 // Organization Schemas
 
 /** Create organization schema (name required, tier defaults to the configured DEFAULT_PLAN_TIER). */
 export const createOrganizationSchema = z.object({
-  name: z.string().min(2).max(100),
+  name: orgNameSchema,
   description: z.string().max(500).optional(),
   // Self-serve org creation may only pick a STANDARD (billing-selectable) tier —
   // NOT `unlimited` (the uncapped billing-off default), which would be a billing
@@ -249,7 +259,7 @@ export const createOrganizationSchema = z.object({
   // Org → team hierarchy: when set, create this org as a team nested under
   // `parentOrgId`. The caller must be an admin/owner of the parent (or an
   // ancestor); the parent must itself be a root org (one level of nesting).
-  parentOrgId: z.string().min(1).optional(),
+  parentOrgId: objectIdSchema.optional(),
 });
 
 /** Reusable org slug rule (constants/org-slug.ts) — the same rule the
@@ -269,7 +279,7 @@ const orgSlugSchema = z
  *  only editable here. An empty body is refused rather than silently no-op'ing. */
 export const updateOrganizationSchema = z
   .object({
-    name: z.string().trim().min(2).max(100).optional(),
+    name: orgNameSchema.optional(),
     slug: orgSlugSchema.optional(),
     description: z.string().max(500).optional(),
   })
@@ -384,7 +394,7 @@ export const updateAuthenticatorPolicySchema = z.object({
  *  no-op'ing. Reuses the sysadmin name bounds; adds the slug rule. */
 export const updateOrgIdentitySchema = z
   .object({
-    name: z.string().trim().min(2).max(100).optional(),
+    name: orgNameSchema.optional(),
     slug: orgSlugSchema.optional(),
   })
   .refine((d) => d.name !== undefined || d.slug !== undefined, {
@@ -502,7 +512,7 @@ export const provisionServiceAccountKeySchema = z.object({
 
 /** Organization ownership transfer schema. */
 export const transferOwnershipSchema = z.object({
-  newOwnerId: z.string().min(1, 'New owner ID is required'),
+  newOwnerId: objectIdSchema,
 });
 
 
@@ -524,7 +534,9 @@ export const orgKmsConfigSchema = z.object({
   keyId: z.string()
     .min(1, 'keyId is required (KMS CMK key UUID or alias/<name>)')
     .refine(
-      (v) => /^[0-9a-f-]{36}$/.test(v) || v.startsWith('alias/'),
+      // An alias name is `[A-Za-z0-9/_-]` (AWS's own rule) — no `:`, so an ARN
+      // cannot ride in behind an `alias/` prefix.
+      (v) => /^[0-9a-f-]{36}$/.test(v) || /^alias\/[A-Za-z0-9/_-]{1,250}$/.test(v),
       'keyId must be a bare KMS key UUID or an alias/<name> — a full ARN is rejected because it embeds the AWS account id',
     ),
   ciphertextBase64: z.string()

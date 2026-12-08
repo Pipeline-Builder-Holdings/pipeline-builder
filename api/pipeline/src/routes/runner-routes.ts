@@ -79,11 +79,8 @@ import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pip
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import {
-  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDto, runnerJwksUrl, setOrgDefaultRunner, testRunner, updateRunner,
+  clearOrgDefaultRunner, confirmRunnerAccount, listRunners, registerRunner, revokeRunner, runnerDto, setOrgDefaultRunner, testRunner, updateRunner,
 } from '../runners/admin.js';
-
-/** The absolute per-runner JWKS URL (admin.ts owns it). */
-export { runnerJwksUrl };
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
 import { reencryptRunnerKeys } from '../runners/key-reencrypt.js';
 import {
@@ -148,7 +145,7 @@ function sendUnavailable(res: Response, reason: RunnersUnavailableReason | undef
   sendError(res, runnerErrorStatus('RUNNERS_UNAVAILABLE'), RUNNERS_UNAVAILABLE_MESSAGES[r], 'RUNNERS_UNAVAILABLE', { reason: r });
 }
 
-/** 409 RUNNERS_UNAVAILABLE (paused, or no secret encryption) — checked before any step-up is spent. */
+/** 409 RUNNERS_UNAVAILABLE (paused, or no secret encryption) — checked before any step-up is spent. Shared by every runner-backed router. */
 export async function requireRunnersAvailable(_req: Request, res: Response, next: NextFunction): Promise<void> {
   const a = await runnerDeps().runnersAvailable();
   if (!a.available) return sendUnavailable(res, a.reason);
@@ -175,8 +172,8 @@ async function isOrgDefault(deps: RunnerDeps, orgId: string, parentOrgId: string
   return (await orgDefaultRunner(deps, orgId, await eligibleRunners(deps, orgId, parentOrgId))).defaultRunnerId === runnerId;
 }
 
-/** Map a runner refusal to the error envelope (`code` + optional `details`). */
-function sendRunnerError(res: Response, err: unknown): boolean {
+/** Map a runner refusal to the error envelope (`code` + optional `details`); false for anything else. Shared by every runner-backed router. */
+export function sendRunnerError(res: Response, err: unknown): boolean {
   if (!(err instanceof RunnerRouteError)) return false;
   sendError(res, err.status, err.message, err.code, err.details);
   return true;

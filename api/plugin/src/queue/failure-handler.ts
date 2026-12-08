@@ -244,7 +244,10 @@ export function createBuildFailedHandler(sseManager: SSEManager, quotaService: Q
         totalAttempts,
       };
 
+      // The size cap is housekeeping: its scan failing must not abandon a
+      // retryable build, so it is logged and the hand-off goes ahead.
       enforceDlqMaxSize(quotaService)
+        .catch((capErr) => logger.warn('DLQ size enforcement failed; handing the build over anyway', { jobId: job.id, error: errorMessage(capErr) }))
         .then(() => getDeadLetterQueue().add(dlqJobId(job.queueName, String(job.id)), dlqData, {
           jobId: dlqJobId(job.queueName, String(job.id)),
           attempts: cfg.dlqMaxAttempts,

@@ -38,6 +38,7 @@ jest.unstable_mockModule('../src/helpers/billing-helpers.js', () => ({
 }));
 jest.unstable_mockModule('../src/helpers/downstream-client.js', () => ({
   fetchSeatUsage: jest.fn(async () => ({ limit: 10, used: 3 })),
+  fetchOwnMemberCount: jest.fn(async () => 3),
   fetchQuotaSnapshot: jest.fn(async (orgId: string) => ({
     tier: 'team',
     name: `Org ${orgId}`,
@@ -234,7 +235,10 @@ const { createBillingSummaryRoutes } = await import('../src/routes/billing-summa
 const invoice = (over: any = {}) => ({
   id: 'in_1',
   subtotal: 4900,
-  total: 2900,
+  // Stripe's `total` is after discounts and tax but BEFORE the customer balance
+  // is applied — the 2000c of usage credit drawn below lowers `amount_paid`
+  // (and `amount_due`), never `total`.
+  total: 4900,
   total_taxes: [],
   amount_paid: 2900,
   starting_balance: -5000,
@@ -255,6 +259,18 @@ describe('ingestStripeInvoice', () => {
     // -3000 − (-5000) = 2000 cents of usage credit applied this invoice.
     expect(row.creditCents).toBe(2000);
     expect(row.status).toBe('paid');
+  });
+
+  // NET is what the account was billed AFTER its usage credit. Stripe's `total`
+  // excludes the customer balance, so mirroring it as-is left every discount
+  // (all of which are usage credits) out of "net billed", while the Marketplace
+  // row — subtotal and credit rising together, net 0 — already subtracted it.
+  it('records NET = Stripe total − usage credit consumed, so a credit lowers net billed', async () => {
+    await ingestStripeInvoice('org-1', invoice({ id: 'in_net', subtotal: 4900, total: 4900, amount_paid: 2900, starting_balance: -5000, ending_balance: -3000 }));
+    expect(store.get('in_net')).toMatchObject({ subtotalCents: 4900, creditCents: 2000, totalCents: 2900, amountPaidCents: 2900 });
+    // No credit drawn: net is the total.
+    await ingestStripeInvoice('org-1', invoice({ id: 'in_plain', total: 4900, amount_paid: 4900, starting_balance: 0, ending_balance: 0 }));
+    expect(store.get('in_plain').totalCents).toBe(4900);
   });
 
   it('is idempotent — a redelivered invoice updates the same row', async () => {
@@ -294,7 +310,7 @@ describe('recordMarketplaceConsumption', () => {
 describe('getBillingSummary', () => {
   it('reconciles gross − credit = net across the account', async () => {
     await ingestStripeInvoice('org-1', invoice({ id: 'in_1' }));
-    await ingestStripeInvoice('org-1', invoice({ id: 'in_2', subtotal: 4900, ending_balance: 0, starting_balance: -1000, total: 3900 }));
+    await ingestStripeInvoice('org-1', invoice({ id: 'in_2', subtotal: 4900, ending_balance: 0, starting_balance: -1000, total: 4900 }));
     const summary = await getBillingSummary('org-1');
     expect(summary.scope).toBe('account');
     expect(summary.totalsByCurrency).toHaveLength(1);
@@ -341,7 +357,7 @@ describe('getBillingSummary', () => {
     await ingestStripeInvoice('org-1', invoice({ id: 'u1' }));
     await ingestStripeInvoice('org-1', invoice({ id: 'u2' }));
     await ingestStripeInvoice('org-1', invoice({ id: 'e1', currency: 'eur', subtotal: 3000, total: 3000, amount_paid: 3000, starting_balance: 0, ending_balance: 0 }));
-    await ingestStripeInvoice('org-1', invoice({ id: 'g1', currency: 'gbp', subtotal: 1000, total: 900, amount_paid: 900, starting_balance: -100, ending_balance: 0 }));
+    await ingestStripeInvoice('org-1', invoice({ id: 'g1', currency: 'gbp', subtotal: 1000, total: 1000, amount_paid: 900, starting_balance: -100, ending_balance: 0 }));
     const summary = await getBillingSummary('org-1');
     // Sorted by currency code; nothing summed across currencies.
     expect(summary.totalsByCurrency.map((t) => [t.currency, t.grossBilledCents, t.netBilledCents, t.invoiceCount])).toEqual([
@@ -355,7 +371,7 @@ describe('getBillingSummary', () => {
 describe('getAdminBillingSummary (cross-account)', () => {
   it('aggregates across all accounts with a per-org breakdown', async () => {
     await ingestStripeInvoice('org-1', invoice({ id: 'a' }));
-    await ingestStripeInvoice('org-2', invoice({ id: 'b', subtotal: 4900, total: 3900, ending_balance: 0, starting_balance: -1000 }));
+    await ingestStripeInvoice('org-2', invoice({ id: 'b', subtotal: 4900, total: 4900, ending_balance: 0, starting_balance: -1000 }));
     const admin = await getAdminBillingSummary();
     expect(admin.invoiceCount).toBe(2);
     expect(admin.totalsByCurrency).toEqual([expect.objectContaining({ currency: 'usd', grossBilledCents: 9800, invoiceCount: 2 })]);
@@ -373,9 +389,9 @@ describe('getAdminBillingSummary (cross-account)', () => {
   });
 
   it('$group grand-totals + per-org breakdown equal the old in-JS sums', async () => {
-    await ingestStripeInvoice('org-1', invoice({ id: 'a', subtotal: 4900, total: 2900 }));
+    await ingestStripeInvoice('org-1', invoice({ id: 'a', subtotal: 4900, total: 4900 }));
     await ingestStripeInvoice('org-1', invoice({ id: 'a2', subtotal: 1000, total: 800, amount_paid: 800, starting_balance: 0, ending_balance: 0 }));
-    await ingestStripeInvoice('org-2', invoice({ id: 'b', subtotal: 4900, total: 3900, ending_balance: 0, starting_balance: -1000 }));
+    await ingestStripeInvoice('org-2', invoice({ id: 'b', subtotal: 4900, total: 4900, ending_balance: 0, starting_balance: -1000 }));
 
     // Reference: the removed find()-and-loop grand totals + per-org fold.
     const all = [...store.values()];

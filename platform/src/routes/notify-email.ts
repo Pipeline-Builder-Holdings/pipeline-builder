@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM_INTERNAL, contractRoute, requireInternalService } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, contractRoute } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { notifyEmail, notifyEmailStatus } from '../controllers/notify-email.js';
-import { requireServiceAuth } from '../middleware/index.js';
+import { internalServiceOnly } from '../middleware/index.js';
 
 /** Where `mount.ts` mounts this router — the contracts' paths are under it. */
 export const NOTIFY_EMAIL_MOUNT = '/internal/notify-email';
@@ -43,7 +43,7 @@ const router: Router = Router();
  */
 const { notifyEmail: SEND, notifyEmailStatus: STATUS } = PLATFORM_INTERNAL;
 
-router.post(contractRoute(SEND, NOTIFY_EMAIL_MOUNT), requireServiceAuth, requireInternalService({ callers: [...SEND.callers] }), notifyEmail);
+router.post(contractRoute(SEND, NOTIFY_EMAIL_MOUNT), ...internalServiceOnly(SEND.callers), notifyEmail);
 
 /**
  * GET /internal/notify-email/status — `{ enabled }`: whether this instance can
@@ -75,6 +75,6 @@ router.post(contractRoute(SEND, NOTIFY_EMAIL_MOUNT), requireServiceAuth, require
  * member is asking — may read it while it may NOT appear on the send route
  * above. Same service-only gate either way.
  */
-router.get(contractRoute(STATUS, NOTIFY_EMAIL_MOUNT), requireServiceAuth, requireInternalService({ callers: [...STATUS.callers] }), notifyEmailStatus);
+router.get(contractRoute(STATUS, NOTIFY_EMAIL_MOUNT), ...internalServiceOnly(STATUS.callers), notifyEmailStatus);
 
 export default router;

@@ -477,7 +477,7 @@ function grypeLocations(raw: unknown): PluginScanFindingLocation[] | null {
 }
 
 /** A Critical/High finding grype reported without a package type: the scan did not complete. */
-export class GrypeFindingIncompleteError extends Error {
+class GrypeFindingIncompleteError extends Error {
   constructor(readonly advisoryId: string, readonly missing: 'type') {
     super(`grype finding ${advisoryId} has no package ${missing}; the scan is incomplete`);
     this.name = 'GrypeFindingIncompleteError';

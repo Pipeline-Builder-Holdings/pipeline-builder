@@ -38,6 +38,16 @@ const mockEventDeleteMany = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/billing-event.js', () => ({
   BillingEvent: { deleteMany: mockEventDeleteMany },
 }));
+// The org's other billing-side rows: offers + their signal store, the
+// do-not-offer veto, and the invoice mirror.
+const mockOfferDeleteMany = jest.fn<AnyFn>();
+const mockProfileDeleteMany = jest.fn<AnyFn>();
+const mockExclusionDeleteMany = jest.fn<AnyFn>();
+const mockInvoiceDeleteMany = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/models/offer.js', () => ({ Offer: { deleteMany: mockOfferDeleteMany } }));
+jest.unstable_mockModule('../src/models/usage-profile.js', () => ({ UsageProfile: { deleteMany: mockProfileDeleteMany } }));
+jest.unstable_mockModule('../src/models/offer-exclusion.js', () => ({ OfferExclusion: { deleteMany: mockExclusionDeleteMany } }));
+jest.unstable_mockModule('../src/models/billing-invoice.js', () => ({ BillingInvoice: { deleteMany: mockInvoiceDeleteMany } }));
 
 /** The IMMEDIATE cancel — what a purge uses (the org is past its restore window). */
 const mockCancel = jest.fn<AnyFn>();
@@ -90,6 +100,9 @@ beforeEach(() => {
   mockSubscriptionDeleteMany.mockResolvedValue({ deletedCount: 1 });
   mockSubscriptionDistinct.mockResolvedValue([]);
   mockEventDeleteMany.mockResolvedValue({ deletedCount: 3 });
+  for (const m of [mockOfferDeleteMany, mockProfileDeleteMany, mockExclusionDeleteMany, mockInvoiceDeleteMany]) {
+    m.mockResolvedValue({ deletedCount: 2 });
+  }
 });
 
 describe('POST /billing/internal/orgs/:orgId/purge', () => {
@@ -105,7 +118,7 @@ describe('POST /billing/internal/orgs/:orgId/purge', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({
       success: true,
-      data: { orgId: 'org-9', tables: { subscriptions: 1, billingEvents: 3 }, remaining: {} },
+      data: { orgId: 'org-9', tables: { subscriptions: 1, billingEvents: 3, offers: 2, usageProfiles: 2, offerExclusions: 2, invoices: 2 }, remaining: {} },
     });
     // The removed subscription is mirrored, attributed to the system actor.
     expect(mockRecordAudit).toHaveBeenCalledWith(expect.objectContaining({
@@ -116,7 +129,7 @@ describe('POST /billing/internal/orgs/:orgId/purge', () => {
       actorId: 'system',
       affectedOrgId: 'org-9',
       targetId: 'org-9',
-      details: { owner: 'billing', tables: { subscriptions: 1, billingEvents: 3 } },
+      details: { owner: 'billing', tables: { subscriptions: 1, billingEvents: 3, offers: 2, usageProfiles: 2, offerExclusions: 2, invoices: 2 } },
     }));
   });
 
@@ -138,7 +151,7 @@ describe('POST /billing/internal/orgs/:orgId/purge', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith({
       success: true,
-      data: { orgId: 'org-9', tables: { subscriptions: 1, billingEvents: 3 }, remaining: { subscriptions: 1 } },
+      data: { orgId: 'org-9', tables: { subscriptions: 1, billingEvents: 3, offers: 2, usageProfiles: 2, offerExclusions: 2, invoices: 0 }, remaining: { subscriptions: 1 } },
     });
     // Only the cancelled one is recorded as removed; the purge row is a failure.
     const removed = mockRecordAudit.mock.calls.filter(([e]: any[]) => e.action === 'billing.subscription.delete').map(([e]: any[]) => e.targetId);
@@ -283,5 +296,22 @@ describe('purgeOrgBilling — which subscriptions are cancelled, and how', () =>
     await call();
     expect(mockCancelAtPeriodEnd).toHaveBeenCalledWith('ext-a');
     expect(store).toEqual([]);
+  });
+
+  it('drops the org\'s offers, usage profiles, do-not-offer veto and invoice mirror — nothing of it outlives the org', async () => {
+    seed({ _id: 'sub-a', status: 'active', externalId: 'ext-a', planId: 'pro' });
+    await call();
+    expect(mockOfferDeleteMany).toHaveBeenCalledWith({ orgId: 'org-9' });
+    expect(mockProfileDeleteMany).toHaveBeenCalledWith({ orgId: 'org-9' });
+    expect(mockExclusionDeleteMany).toHaveBeenCalledWith({ orgId: 'org-9' });
+    expect(mockInvoiceDeleteMany).toHaveBeenCalledWith({ orgId: 'org-9' });
+  });
+
+  it('keeps the invoice mirror while a subscription is still billing at the provider (the retry purges it)', async () => {
+    seed({ _id: 'sub-a', status: 'active', externalId: 'ext-a', planId: 'pro' });
+    mockCancel.mockRejectedValue(new Error('stripe down'));
+    await call();
+    expect(store.map((r) => r._id)).toEqual(['sub-a']);
+    expect(mockInvoiceDeleteMany).not.toHaveBeenCalled();
   });
 });

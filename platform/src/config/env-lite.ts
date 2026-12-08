@@ -14,7 +14,7 @@
  * reload. Documented in docs/environment-variables.md with the rest.
  */
 
-import { envBool, envInt, envList, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, envList, envOneOf, envStr } from '@pipeline-builder/api-core';
 
 export const envLite = {
   /**
@@ -51,7 +51,7 @@ export const envLite = {
    * disagrees with the token inside it.
    */
   get refreshTokenExpiresInSeconds(): number {
-    return envInt('REFRESH_TOKEN_EXPIRES_IN', 2592000);
+    return envInt('REFRESH_TOKEN_EXPIRES_IN', 2592000, { min: 1 });
   },
 
   /** Per-org KMS data keys for secret encryption (opt-in). */
@@ -59,9 +59,13 @@ export const envLite = {
     return envBool('SECRET_ENCRYPTION_PER_ORG_KMS', false);
   },
 
-  /** Postgres RLS context enforcement mode as configured (reported, not enforced, here). */
+  /**
+   * Postgres RLS context enforcement mode (reported, not enforced, here). Unset,
+   * it is the mode pipeline-data actually enforces: strict in production, warn
+   * elsewhere. A value outside the three is recorded (pipeline-data refuses it too).
+   */
   get rlsContextMode(): string {
-    return envStr('RLS_CONTEXT_MODE', 'warn').toLowerCase();
+    return envOneOf('RLS_CONTEXT_MODE', ['silent', 'warn', 'strict'], process.env.NODE_ENV === 'production' ? 'strict' : 'warn');
   },
 
   /**

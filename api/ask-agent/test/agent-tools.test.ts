@@ -179,6 +179,26 @@ describe('buildAgentTools — docs + catalog reads', () => {
     }
     expect(tools.inspect_pipeline.inputSchema.safeParse({ id: '6f1c2a3b-0000-4000-8000-000000000000' }).success).toBe(true);
   });
+
+  it('a delegated tool\'s inputs carry the target route\'s OWN bounds, so a draft the route would 400 is never sent', () => {
+    const tools = makeTools();
+    // POST /pipelines/generate + /plugins/generate: AIGenerateBodySchema.prompt (1..MAX_PROMPT_LENGTH, default 5000).
+    for (const name of ['propose_pipeline', 'propose_plugin']) {
+      expect(tools[name].inputSchema.safeParse({ prompt: '' }).success).toBe(false);
+      expect(tools[name].inputSchema.safeParse({ prompt: 'x'.repeat(5001) }).success).toBe(false);
+      expect(tools[name].inputSchema.safeParse({ prompt: 'node CI' }).success).toBe(true);
+    }
+    // POST /pipelines/generate/from-url + /pipelines/analyze/from-url: no credentials in the URL.
+    for (const name of ['propose_pipeline_from_repo', 'propose_plugin_from_repo']) {
+      expect(tools[name].inputSchema.safeParse({ gitUrl: 'https://user:pw@github.com/o/r' }).success).toBe(false);
+      expect(tools[name].inputSchema.safeParse({ gitUrl: '' }).success).toBe(false);
+      expect(tools[name].inputSchema.safeParse({ gitUrl: 'https://github.com/o/r' }).success).toBe(true);
+    }
+    // POST /pipeline-templates/:id/instantiate: InstantiateTemplateSchema.
+    expect(tools.propose_pipeline_from_template.inputSchema.safeParse({ templateId: 't1', project: '' }).success).toBe(false);
+    expect(tools.propose_pipeline_from_template.inputSchema.safeParse({ templateId: 't1', project: 'p', pipelineName: '' }).success).toBe(false);
+    expect(tools.propose_pipeline_from_template.inputSchema.safeParse({ templateId: 't1', project: 'p' }).success).toBe(true);
+  });
 });
 
 // -- DIAGNOSIS ---------------------------------------------------------------
@@ -265,6 +285,22 @@ describe('diagnosis — inspect_plugin_build', () => {
     // A member without `plugins:write` still gets the half they can see.
     expect(out.failedJobs).toEqual({ unavailable: expect.stringContaining('403') });
     expect(postedPaths()).toEqual([]);
+  });
+
+  it('never reads the build queue for a system-org queue operator — that view spans EVERY org', async () => {
+    plugin.get.mockResolvedValue({ data: { jobs: [{ id: 'j1', pluginName: 'other-orgs-plugin', error: 'boom' }] } });
+    const out = await makeTools({ orgId: '000000000000000000000001', holdsPermission: () => true }).inspect_plugin_build.execute({}, {});
+    const read = plugin.get.mock.calls.map((args: unknown[]) => String(args[0]));
+    expect(read.some((p) => p.startsWith('/plugins/queue/'))).toBe(false);
+    expect(out.failedJobs).toEqual({ unavailable: expect.stringContaining('every organization') });
+    expect(out.triage).toEqual({ unavailable: expect.stringContaining('every organization') });
+    expect(JSON.stringify(out)).not.toContain('other-orgs-plugin');
+  });
+
+  it('still reads the org-scoped queue for a system-org member WITHOUT plugin_queue:manage', async () => {
+    plugin.get.mockResolvedValue({ data: { jobs: [{ id: 'j1', pluginName: 'p', error: 'boom' }] } });
+    const out = await makeTools({ orgId: '000000000000000000000001', holdsPermission: (p) => p !== 'plugin_queue:manage' }).inspect_plugin_build.execute({}, {});
+    expect(out.failedJobs).toEqual([expect.objectContaining({ jobId: 'j1' })]);
   });
 
   it('works with no plugin id (queue-wide triage)', async () => {
@@ -815,7 +851,7 @@ describe('propose_template — in-process generation, validated like the create 
   });
 
   it('drafts a template, charges its own aiCalls slot, caps output tokens, and settles with the tokens', async () => {
-    templateStream({ name: 'node-ci', props: { project: '{{ vars.NAME }}' }, inputs: [{ name: 'NAME' }] });
+    templateStream({ name: 'node-ci', props: { project: '{{ vars.NAME }}' }, inputs: [{ name: 'NAME', type: 'string' }] });
     const out = await call('propose_template', { prompt: 'reusable node CI' });
     expect(chargeAiCall).toHaveBeenCalledWith('propose_template', 'ask-template@2');
     expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ maxOutputTokens: 512, model: { id: 'm' } }));
@@ -865,6 +901,23 @@ describe('propose_template — in-process generation, validated like the create 
     expect(charge.settle).toHaveBeenCalledTimes(1);
   });
 
+  it('DECLINES a draft the template create API would refuse (an input with no `type`), naming the field', async () => {
+    templateStream({ name: 'node-ci', props: { project: '{{ vars.NAME }}' }, inputs: [{ name: 'NAME' }] });
+    const out = await call('propose_template', { prompt: 'reusable node CI' });
+    expect(out).toMatchObject({ kind: 'template', error: expect.stringContaining('inputs.0.type') });
+    expect(out).not.toHaveProperty('template');
+    // The generation still ran (and is settled) — only the offer is withheld.
+    expect(charge.settle).toHaveBeenCalledTimes(1);
+  });
+
+  it('drafts with the create API\'s own schema, so the model is told every required field', async () => {
+    templateStream({ name: 't', props: {}, inputs: [] });
+    await call('propose_template', { prompt: 'x' });
+    const output = mockStreamText.mock.calls[0]![0].output as { schema: { safeParse: (v: unknown) => { success: boolean } } };
+    expect(output.schema.safeParse({ name: 't', props: {}, inputs: [{ name: 'A' }] }).success).toBe(false);
+    expect(output.schema.safeParse({ name: 't', props: {}, inputs: [{ name: 'A', type: 'number', default: 3 }] }).success).toBe(true);
+  });
+
   it('catches an UNDECLARED {{ vars.X }} — creatable before, and only failing at synth', async () => {
     templateStream({ name: 't', props: { project: '{{ vars.REGION }}' }, inputs: [] });
     const out = await call('propose_template', { prompt: 'x' });
@@ -901,7 +954,7 @@ describe('propose_template — in-process generation, validated like the create 
 // -- EDIT PROPOSALS ----------------------------------------------------------
 
 describe('edit — propose_pipeline_edit', () => {
-  const current = { id: 'p1', pipelineName: 'api', description: 'old', keywords: ['a'], props: { project: 'p', synth: { stages: ['build'] } } };
+  const current = { id: 'p1', pipelineName: 'api', description: 'old', keywords: ['a'], props: { project: 'p', synth: { plugin: { name: 'cdk-synth' }, stages: ['build'] } } };
 
   it('returns CURRENT and PROPOSED for only the fields that really changed', async () => {
     pipeline.get.mockResolvedValue({ data: { pipeline: current } });
@@ -909,7 +962,7 @@ describe('edit — propose_pipeline_edit', () => {
       id: 'p1',
       // `description` is unchanged — it must NOT appear in the diff, so a
       // reviewer cannot be shown padding.
-      changes: { description: 'old', props: { project: 'p', synth: { stages: ['build', 'test'] } } },
+      changes: { description: 'old', props: { project: 'p', synth: { plugin: { name: 'cdk-synth' }, stages: ['build', 'test'] } } },
       reason: 'adds a test stage',
     });
     expect(out).toMatchObject({
@@ -969,6 +1022,18 @@ describe('edit — propose_pipeline_edit', () => {
     expect(out).toMatchObject({ error: expect.stringContaining('already match') });
   });
 
+  it.each([
+    ['a role shape the pipeline validator refuses', { props: { ...current.props, role: { type: 'roleArn', options: {} } } }, 'props.role'],
+    ['props without the synth plugin', { props: { project: 'p', synth: {} } }, 'props.synth.plugin'],
+    ['keywords that are not a list', { keywords: 'a,b' }, 'keywords'],
+    ['an empty pipeline name', { pipelineName: '' }, 'pipelineName'],
+  ])('DECLINES %s — PUT /pipelines/:id would 400 the applied draft', async (_label, changes, field) => {
+    pipeline.get.mockResolvedValue({ data: { pipeline: current } });
+    const out = await call('propose_pipeline_edit', { id: 'p1', changes });
+    expect(out).toMatchObject({ kind: 'pipeline-edit', error: expect.stringContaining(field) });
+    expect(out).not.toHaveProperty('proposed');
+  });
+
   it('declines when the current state cannot be read (no baseline to diff against)', async () => {
     pipeline.get.mockRejectedValue(new Error('GET /pipelines/p1 -> 404'));
     const out = await call('propose_pipeline_edit', { id: 'p1', changes: { pipelineName: 'x' } });
@@ -984,7 +1049,7 @@ describe('secrets never reach the model, and an edit never persists a placeholde
     pipelineName: 'api',
     props: {
       project: 'p',
-      synth: { source: { type: 'github', options: { repo: 'o/r', token: SECRET_TOKEN } }, env: { DEPLOY_KEY: SECRET_ENV, EMPTY: '' } },
+      synth: { plugin: { name: 'cdk-synth' }, source: { type: 'github', options: { repo: 'o/r', token: SECRET_TOKEN } }, env: { DEPLOY_KEY: SECRET_ENV, EMPTY: '' } },
       stages: [{ stageName: 'build', steps: [{ plugin: { name: 'node' }, env: { NPM_TOKEN: 'npm_tok_value' } }] }],
     },
   });
@@ -1042,7 +1107,7 @@ describe('secrets never reach the model, and an edit never persists a placeholde
 
   it('restores a secret by its tag even when the model MOVED the step that carries it', async () => {
     const view = await modelView();
-    const props = { ...view.props, stages: [{ stageName: 'lint', steps: [] }, ...view.props.stages] };
+    const props = { ...view.props, stages: [{ stageName: 'lint', steps: [{ plugin: { name: 'eslint' } }] }, ...view.props.stages] };
     pipeline.get.mockResolvedValue({ data: stored() });
     const out = await call('propose_pipeline_edit', { id: 'p1', changes: { props } });
     expect((out.proposed as any).props.stages[1].steps[0].env).toEqual({ NPM_TOKEN: 'npm_tok_value' });
@@ -1143,6 +1208,13 @@ describe('edit — propose_plugin_edit', () => {
     expect(plugin.post).not.toHaveBeenCalled();
   });
 
+  it('DECLINES a catalog value PUT /plugins/:id would refuse (keywords that are not a list)', async () => {
+    plugin.get.mockResolvedValue({ data: { plugin: { id: 'pl1', name: 'trivy', keywords: ['scan'] } } });
+    const out = await call('propose_plugin_edit', { id: 'pl1', changes: { keywords: 'scan, security' } });
+    expect(out).toMatchObject({ kind: 'plugin-edit', error: expect.stringContaining('keywords') });
+    expect(out).not.toHaveProperty('proposed');
+  });
+
   it('dry-runs the WHOLE edited spec, not only the changed fields', async () => {
     plugin.get.mockResolvedValue({ data: { plugin: { id: 'pl1', name: 'trivy', category: 'security', description: 'old' } } });
     await call('propose_plugin_edit', { id: 'pl1', changes: { description: 'new description' } });
@@ -1176,6 +1248,15 @@ describe('edit — propose_template_edit', () => {
       problems: [expect.objectContaining({ kind: 'undeclared-variable', severity: 'error', variable: 'REGION' })],
     });
     expect(out.commit).toEqual({ service: 'pipeline', method: 'PUT', path: '/pipeline-templates/:id', permission: 'templates:write' });
+  });
+
+  it('DECLINES an input PUT /pipeline-templates/:id would refuse (no `type`), naming the field', async () => {
+    pipeline.get.mockResolvedValue({
+      data: { template: { id: 't1', name: 'node', props: { project: '{{ vars.REGION }}' }, inputs: [{ name: 'REGION', type: 'string' }] } },
+    });
+    const out = await call('propose_template_edit', { id: 't1', changes: { inputs: [{ name: 'REGION' }, { name: 'ZONE', type: 'string' }] } });
+    expect(out).toMatchObject({ kind: 'template-edit', error: expect.stringContaining('inputs.0.type') });
+    expect(out).not.toHaveProperty('proposed');
   });
 
   it('skips validation for a metadata-only edit', async () => {
@@ -1277,6 +1358,15 @@ describe('remediation — propose_compliance_exemption', () => {
     // Filing is a write (pending row + notification); approval is a SEPARATE
     // endpoint, so the request POST is not itself the human gate.
     expect(postedPaths()).not.toContain('/compliance/exemptions');
+  });
+
+  it('DECLINES an expiry in the past — POST /compliance/exemptions refuses one', async () => {
+    compliance.get.mockResolvedValue({ data: { rule: { id: ruleId, name: 'No root containers', isActive: true } } });
+    const out = await call('propose_compliance_exemption', {
+      ruleId, entityType: 'plugin', entityId, reason: 'vendor image requires root', expiresAt: '2020-01-01T00:00:00Z',
+    });
+    expect(out).toMatchObject({ kind: 'compliance-exemption-request', error: expect.stringContaining('future') });
+    expect(out).not.toHaveProperty('request');
   });
 
   it('declines for an inactive rule (nothing is being blocked by it)', async () => {

@@ -244,6 +244,27 @@ describe('consumption policy', () => {
     expect(effectiveConsumptionPolicy(rows, 'other-team', 'root').allowedTiers).toEqual(['official']);
   });
 
+  it('persists every field the install-policy route accepts (shadowing included)', () => {
+    const base = policyOf(null);
+    expect(base.shadowing).toBe('warn');
+    expect(applyPolicyUpdate(base, { shadowing: 'deny' })).toMatchObject({ shadowing: 'deny' });
+    expect(applyPolicyUpdate(base, { shadowing: 'allow' })).toMatchObject({ shadowing: 'allow' });
+    expect(applyPolicyUpdate(base, { shadowing: 'sometimes' })).toMatch(/shadowing must be allow, warn or deny/);
+    // Every policy key is accepted by the route body; each must round-trip.
+    const full = {
+      allowedTiers: ['official'],
+      requireApprovalTiers: ['unverified'],
+      secretsAllowedTiers: ['official'],
+      blockOnAdvisory: 'high',
+      officialInstalls: 'explicit',
+      shadowing: 'deny',
+      blockedListings: [{ publisher: 'acme', name: 'lint' }],
+      warnFixableHigh: 5,
+    };
+    expect(Object.keys(full).sort()).toEqual(Object.keys(DEFAULT_CONSUMPTION_POLICY).sort());
+    expect(applyPolicyUpdate(base, full)).toEqual(full);
+  });
+
   it('validates a policy update', () => {
     const base = policyOf(null);
     expect(applyPolicyUpdate(base, { warnFixableHigh: -1 })).toMatch(/warnFixableHigh/);

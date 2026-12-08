@@ -1,9 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
+import { isSystemOrgId, DEFAULT_TIER, MAX_ORG_DEPTH, normalizeOrgId, PLAN_TIERS, SYSTEM_ORG_SLUG, pipelineOrganizationIdentity, tierAllowsTeams } from '@pipeline-builder/api-core';
 import type { ClientSession, Types } from 'mongoose';
 import { RESERVED_ORG_NAME } from './auth-errors.js';
+import { discardDeletedOrgSnapshotsForOrg } from './deleted-org-snapshot-store.js';
 import { ORG_NOT_FOUND, ORG_RESTORE_PLATFORM_DELETED, SYSTEM_ORG_DELETE_FORBIDDEN, ORG_SLUG_IMMUTABLE } from './org-errors.js';
 import { orgHierarchyService } from './org-hierarchy-service.js';
 import { applyAIProviderKeyUpdates, buildProvidersMap } from './organization-ai-secrets.js';
@@ -256,6 +257,11 @@ class OrganizationService {
    * have a baseline even before the quota service is ever called.
    */
   async create(userId: string, body: CreateOrgInput): Promise<{ id: string; name: string; slug: string; description: string; tier: PlanTier; parentOrgId?: string }> {
+    // `parentOrgId` is a STRING column every hierarchy walk compares exactly,
+    // while Mongo finds the parent by a re-cased id. Stored as sent, a re-cased
+    // id made a team its account could not see: outside the pooled seat count
+    // and the quota pool, with locally-unlimited quotas.
+    const parentOrgId = normalizeOrgId(body.parentOrgId);
     return withMongoTransaction(async (session) => {
       // A team (child org) is a pooled sub-unit of the root: it inherits the
       // root's tier and gets locally-unlimited quotas (-1) so ONLY the root's
@@ -267,8 +273,8 @@ class OrganizationService {
       // so it isn't missing them until the next billing sync (mirrors how
       // setSeatLimit propagates featureEntitlements to existing descendants).
       let inheritedFeatures: string[] = [];
-      if (body.parentOrgId) {
-        const parent = await Organization.findById(toOrgId(body.parentOrgId))
+      if (parentOrgId) {
+        const parent = await Organization.findById(toOrgId(parentOrgId))
           .select('tier featureEntitlements').session(session).lean();
         tier = parent?.tier ?? DEFAULT_TIER;
         inheritedFeatures = (parent?.featureEntitlements as string[] | undefined) ?? [];
@@ -292,7 +298,7 @@ class OrganizationService {
 
       // Org → team hierarchy: nest under the parent when requested. Stored as a
       // string id so the descendant-expansion helpers match on string ids.
-      if (body.parentOrgId) orgData.parentOrgId = String(body.parentOrgId);
+      if (parentOrgId) orgData.parentOrgId = parentOrgId;
 
       const [org] = await Organization.create([orgData], { session });
       await UserOrganization.create([{ userId, organizationId: org._id, role: 'owner' }], { session });
@@ -307,19 +313,22 @@ class OrganizationService {
         slug: org.slug,
         description: org.description || '',
         tier,
-        ...(body.parentOrgId && { parentOrgId: String(body.parentOrgId) }),
+        ...(parentOrgId && { parentOrgId }),
       };
     });
   }
 
   /**
-   * Validate a prospective team parent: it must exist, be a **root** org (one
-   * level of nesting), and be on a tier that includes teams (`team`/`enterprise`).
+   * Validate a prospective team parent: it must exist and be live (not
+   * soft-deleted), be a **root** org (one level of nesting), and be on a tier
+   * that includes teams (`team`/`enterprise`).
    * Returns `'ok'`, `'not-found'`, `'not-root'`, or `'tier-forbidden'`.
    */
   async checkParentEligible(parentOrgId: string): Promise<'ok' | 'not-found' | 'not-root' | 'tier-forbidden'> {
-    const parent = await Organization.findById(toOrgId(parentOrgId)).select('parentOrgId tier').lean();
-    if (!parent) return 'not-found';
+    const parent = await Organization.findById(toOrgId(parentOrgId)).select('parentOrgId tier deletedAt').lean();
+    // A tombstoned org is gone to every product surface (addMember refuses it
+    // too): a team created under it would be a live org in a dead account.
+    if (!parent || parent.deletedAt) return 'not-found';
     if (parent.parentOrgId) return 'not-root';
     if (!tierAllowsTeams(parent.tier)) return 'tier-forbidden';
     return 'ok';
@@ -515,11 +524,12 @@ class OrganizationService {
   }
 
   /**
-   * Delete an org and all related rows in a single transaction   * - UserOrganization rows (memberships)
-   * - User.lastActiveOrgId references
-   * - The Organization itself
+   * Hard-delete an org and all related rows in a single transaction:
+   *   - UserOrganization rows (memberships), Role assignments and Roles;
+   *   - User.lastActiveOrgId references and per-org feature overrides;
+   *   - the Organization itself.
    *
-   * Throws ORG_NOT_FOUND or SYSTEM_ORG_DELETE_FORBIDDEN  the controller maps
+   * Throws ORG_NOT_FOUND or SYSTEM_ORG_DELETE_FORBIDDEN — the controller maps
    * these to HTTP status via withController's error map.
    */
   async delete(id: string, opts: { withinTx?: (session: ClientSession) => Promise<unknown> } = {}): Promise<void> {
@@ -565,8 +575,7 @@ class OrganizationService {
    * org with this id (already purged, never deleted, or unknown) so the
    * controller can 404 — a purged org (or one past its purge deadline, whose
    * purge may be under way) is gone and cannot be restored.
-   */
-  /**
+   *
    * `byPlatform`: the caller is a platform operator. A platform delete (a
    * takedown, `deletedByPlatform`) refuses anyone else with
    * ORG_RESTORE_PLATFORM_DELETED.
@@ -594,6 +603,10 @@ class OrganizationService {
       org.purgeAfter = null;
       org.deletedByPlatform = undefined;
       await org.save({ session });
+      // The recovery snapshot (an export of the org's members, roles and
+      // settings) was kept only for the retention window; a live org has no
+      // deleted state to recover, so it goes with the tombstone.
+      await discardDeletedOrgSnapshotsForOrg(id, session);
 
       const memberships = await UserOrganization.find({ organizationId: toOrgId(id), isActive: true })
         .select('userId').session(session).lean();

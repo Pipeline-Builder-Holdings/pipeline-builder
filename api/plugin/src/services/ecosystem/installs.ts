@@ -564,7 +564,7 @@ function decideChange(caller: Caller, id: string, approve: boolean, reason: stri
   }, async (row, _listing, ref) => {
     const change = row.pendingChange!;
     if (approve) {
-    // Re-validated at decision time: the version may be yanked, paused or blocked by now.
+      // Re-validated at decision time: the version may be yanked, paused or blocked by now.
       const plan = await planInstallChange(caller, row, { version: change.version, versionPolicy: change.versionPolicy });
       await applyInstallChange(caller, row, { versionPolicy: plan.versionPolicy, version: plan.target.version }, ref, { requestedBy: change.requestedBy }, { decidingPending: change });
       ecosystemAudit({ action: 'plugin.install.change-approve', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: caller.orgId, targetType: 'plugin-install', targetId: row.id, details: { listing: ref, requestedBy: change.requestedBy, to: { versionPolicy: change.versionPolicy, version: change.version } } });
@@ -596,8 +596,8 @@ export function rejectInstallChange(caller: Caller, id: string, reason: unknown)
 export async function removeInstall(caller: Caller, id: string) {
   need(caller, 'plugins:install');
   const row = await ownRow(caller, id);
-  // A member withdraws their own request; removing anyone else's needs plugins:install
-  // (already held) — an active install is org state every holder may remove.
+  // plugins:install (checked above) covers both: a member withdrawing a pending
+  // request, and removing an active install — org state every holder may remove.
   if (!await installRows.remove(row.id)) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Install not found');
   const [listing] = await listingSource.liveListings({ ids: [row.listingId] });
   const [publisher] = listing ? await listingSource.publishersByIds([listing.publisherId]) : [];
@@ -637,9 +637,15 @@ function decide(caller: Caller, id: string, approve: boolean, reason: string | n
     if (row.status !== 'pending_approval') throw new ConflictError(`This install is ${row.status}, not waiting for approval.`);
   }, async (row, listing, ref) => {
     if (approve) {
-    // Re-check the policy at decision time: it may have changed since the request.
-      const { state } = await standing(caller, listing);
+      // Re-checked at decision time, exactly as createInstall checked them: the
+      // policy may have changed, the listing may have been paused (a paused
+      // listing takes no new installs), and the requested version may have
+      // been yanked, paused or blocked by an advisory since the request.
+      const { state, policy } = await standing(caller, listing);
       refuseBlocked(state);
+      if (listing.pausedAt) refuse({ code: 'PLUGIN_UNAVAILABLE', reason: 'paused', message: `${ref} is paused by its publisher and takes no new installs.` });
+      const blocks = (v: string) => blockingAdvisories(state.advisories, v, policy).length > 0;
+      baselineVersion(ref, state.versions, row.pinnedVersion ?? undefined, policy, blocks, null);
     }
     const decided = await installRows.transition(row.id, 'pending_approval', {
       status: approve ? 'active' : 'denied',

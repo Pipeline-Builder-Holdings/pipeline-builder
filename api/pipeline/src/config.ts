@@ -10,15 +10,17 @@
  * a suite set `process.env` between cases). Every read is a LITERAL envInt /
  * envBool call so the env-documented guard sees it.
  *
+ * A getter read only per call would record a bad value AFTER the boot's
+ * `assertEnvValid` (a warning, then the fallback), so `index.ts` calls
+ * {@link readEveryConfigValue} before `runServer`: a typo'd knob refuses the
+ * boot like every other.
+ *
  * Not here: the runner settings (`runners/vocabulary.ts` `runnerSettings`),
  * which take an injectable env object so the runner suites can drive them
  * without touching `process.env`.
  */
 
 import { envBool, envInt } from '@pipeline-builder/api-core';
-
-/** Default for `PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS`. */
-const DEFAULT_EXEC_IDEMPOTENCY_WINDOW_SECONDS = 10;
 
 export interface PipelineServiceConfig {
   scorecard: {
@@ -59,7 +61,7 @@ export interface PipelineServiceConfig {
     readonly idempotencyWindowSeconds: number;
   };
   remediation: {
-    /** The deployment's plugin-remediation knob (only the literal `false` turns it off). */
+    /** The deployment's plugin-remediation knob (a boolean: `false`/`0`/`no`/`off` turn it off). */
     readonly enabled: boolean;
     /** The leader-locked rollout worker. */
     rollout: {
@@ -102,12 +104,8 @@ export const config: PipelineServiceConfig = {
     get ipRateLimitPerMin() { return envInt('DEPLOY_SESSION_IP_RATE_LIMIT_PER_MIN', 1200, { min: 1 }); },
   },
   execution: {
-    // Below 1 is the default rather than a clamp to 1: a window of 0 (or a
-    // negative) is a typo, and the default is the safe double-submit guard.
-    get idempotencyWindowSeconds() {
-      const n = envInt('PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS', DEFAULT_EXEC_IDEMPOTENCY_WINDOW_SECONDS);
-      return n >= 1 ? n : DEFAULT_EXEC_IDEMPOTENCY_WINDOW_SECONDS;
-    },
+    // A window below 1 s is a typo: recorded, so it refuses the boot (read there by readEveryConfigValue).
+    get idempotencyWindowSeconds() { return envInt('PIPELINE_EXEC_IDEMPOTENCY_WINDOW_SECONDS', 10, { min: 1 }); },
   },
   remediation: {
     get enabled() { return envBool('PLUGIN_REMEDIATION_ENABLED', true); },
@@ -124,3 +122,14 @@ export const config: PipelineServiceConfig = {
     },
   },
 };
+
+/**
+ * Read every value of {@link config} once, so each bad env value is recorded
+ * before the boot's `assertEnvValid` (see the module doc).
+ */
+export function readEveryConfigValue(node: object = config): void {
+  for (const key of Object.keys(node)) {
+    const value: unknown = (node as Record<string, unknown>)[key];
+    if (value && typeof value === 'object') readEveryConfigValue(value);
+  }
+}

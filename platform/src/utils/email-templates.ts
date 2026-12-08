@@ -67,7 +67,11 @@ function loadTemplate(name: string): string {
   return tpl;
 }
 
-function substitute(tpl: string, vars: Record<string, string>, templateName: string): string {
+/**
+ * Replace `{{key}}` placeholders. `html` escapes every value except the
+ * {@link RAW_HTML_KEYS}; a plain-text template takes values verbatim.
+ */
+function substitute(tpl: string, vars: Record<string, string>, templateName: string, html: boolean): string {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
     const raw = vars[key];
     if (raw === undefined) {
@@ -76,16 +80,16 @@ function substitute(tpl: string, vars: Record<string, string>, templateName: str
       }
       return '';
     }
-    return RAW_HTML_KEYS.has(key) ? raw : htmlEscape(raw);
+    return !html || RAW_HTML_KEYS.has(key) ? raw : htmlEscape(raw);
   });
 }
 
 function renderTemplate(name: string, vars: Record<string, string>): string {
-  const inner = substitute(loadTemplate(`${name}.html`), vars, name);
+  const inner = substitute(loadTemplate(`${name}.html`), vars, name, true);
   const layout = loadTemplate('layout.html');
   // Layout's `{{body}}` is in RAW_HTML_KEYS, so the already-escaped inner
   // content is not double-escaped.
-  return substitute(layout, { body: inner, title: vars.title ?? 'Notification' }, 'layout');
+  return substitute(layout, { body: inner, title: vars.title ?? 'Notification' }, 'layout', true);
 }
 
 /**
@@ -93,16 +97,30 @@ function renderTemplate(name: string, vars: Record<string, string>): string {
  * Unknown placeholders are replaced with an empty string.
  */
 function renderTextTemplate(name: string, vars: Record<string, string>): string {
-  const tpl = loadTemplate(`${name}.txt`);
-  return tpl.replace(/\{\{(\w+)\}\}/g, (_match, key) => {
-    const raw = vars[key];
-    if (raw === undefined) {
-      if (process.env.NODE_ENV !== 'production') {
-        logger.warn('Missing text template variable', { template: name, key });
-      }
-      return '';
-    }
-    return raw;
+  return substitute(loadTemplate(`${name}.txt`), vars, name, false);
+}
+
+/** "a member" / "an admin" / "an owner" — the role with its article. */
+function roleWithArticle(role: string): string {
+  return /^[aeiou]/i.test(role) ? `an ${role}` : `a ${role}`;
+}
+
+/**
+ * An expiry instant as the recipient should read it: date AND time, in UTC,
+ * labelled. A date-only string in the SERVER's timezone named the wrong day for
+ * anyone east or west of it (an invitation expiring 23:30 UTC is "tomorrow" in
+ * Tokyo) and said nothing about the hour.
+ */
+function formatExpiry(at: Date): string {
+  return at.toLocaleString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'UTC',
+    timeZoneName: 'short',
   });
 }
 
@@ -185,15 +203,8 @@ function buildOAuthHtml(data: InvitationEmailData): string {
 
 /** Build invitation email content (subject, text, html). */
 export function invitationTemplate(data: InvitationEmailData): EmailContent {
-  const inviteUrl = `${config.app.frontendUrl}/invite/accept?token=${data.invitationToken}`;
-  // Locale is currently always 'en-US' in production — we accept a per-call
-  // override on InvitationEmailData for future i18n, but no caller passes
-  // one today. Keep the default hard-coded here until the platform learns
-  // recipient locale (e.g., from User.preferences).
-  const locale = data.locale ?? 'en-US';
-  const expiresFormatted = data.expiresAt.toLocaleDateString(locale, {
-    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
-  });
+  const inviteUrl = `${config.app.frontendUrl}/invite/accept?token=${encodeURIComponent(data.invitationToken)}`;
+  const expiresFormatted = formatExpiry(data.expiresAt);
   const oauthText = buildOAuthText(data);
   const oauthHtml = buildOAuthHtml(data);
 
@@ -201,7 +212,7 @@ export function invitationTemplate(data: InvitationEmailData): EmailContent {
   const text = `
 Hello,
 
-${data.inviterName} has invited you to join ${data.organizationName} as a ${data.role}.
+${data.inviterName} has invited you to join ${data.organizationName} as ${roleWithArticle(data.role)}.
 
 Click the link below to accept the invitation:
 ${inviteUrl}
@@ -270,7 +281,7 @@ export function addedToOrganizationTemplate(
   organizationName: string,
   role: string,
 ): EmailContent {
-  const roleLabel = role === 'member' ? 'a member' : `an ${role}`;
+  const roleLabel = roleWithArticle(role);
   const subject = `You've been added to ${organizationName}`;
   const text = `
 Hello ${recipientName},

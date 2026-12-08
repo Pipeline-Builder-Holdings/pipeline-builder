@@ -66,10 +66,10 @@ import { DAY_MS } from '../../helpers/time.js';
 const logger = createLogger('ecosystem-maintenance');
 
 /** Grace reminders, in days left. */
-export const GRACE_REMINDER_DAYS = [14, 3] as const;
+const GRACE_REMINDER_DAYS = [14, 3] as const;
 
 /** Counter: a maintenance step that failed, by `step` (alerted). */
-export const MAINTENANCE_STEP_FAILED_COUNTER = 'ecosystem_maintenance_step_failed_total';
+const MAINTENANCE_STEP_FAILED_COUNTER = 'ecosystem_maintenance_step_failed_total';
 
 const reminderKey = (id: string) => `grace-reminders:${id}`;
 const overLimitKey = (id: string) => `over-listings-limit:${id}`;

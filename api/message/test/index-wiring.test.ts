@@ -154,6 +154,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', async () => {
 });
 
 // -- Service / helper stand-ins -----------------------------------------------
+// The boot read-all reads real env through the real packages; not this suite's concern.
+jest.unstable_mockModule('../src/read-every-setting.js', () => ({ readEveryMessageSetting: () => undefined }));
 jest.unstable_mockModule('../src/services/message-service.js', () => ({
   messageService: {
     findDeletedById: mockFindDeletedById,

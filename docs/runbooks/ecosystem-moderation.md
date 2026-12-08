@@ -106,6 +106,9 @@ The paging half is Prometheus (all targets; the list is in
 | `EcosystemPublishRetrying` / `RegistryPublicPublishFailing` | Approved requests are failing to publish into `public/*`: image-registry unreachable, slow or failing a step. Nothing is lost: each keeps its approval (an automatic or bootstrap one included) and is retried with backoff. Check image-registry's health and its `Plugin publication failed` log; `registry_public_publish_duration_seconds{step}` shows which step is slow. |
 | `EcosystemPublishGaveUp` | A publish kept failing for 24 hours and its request went back to the queue; its error is on the request. Fix the cause, then approve it again. |
 | `EcosystemPublishStalled` | A request still publishing after an hour (the retries above have not succeeded), or a submission a pod died publishing. |
+| `EcosystemNotificationFailing` | An ecosystem notice (other than N21 / N22) failed to even enter the retry queue, so `EcosystemNotificationsDropped` can't see it and the org is never told. Check the plugin service's logs for the event named in the alert, and platform's `/internal/notify-email` relay. |
+| `EcosystemMaintenanceStepFailing` | One step of the 15-minute ecosystem maintenance pass keeps failing (the alert names it). For `submitter_email_purge`, submitter addresses are being kept past their 90-day retention. Check the plugin service's ecosystem-maintenance logs for the step's warning. |
+| `EcosystemStatsSweepStale` | The ratings / installs / adoption sweep hasn't completed in 2 hours (it runs every 15 minutes, leader-locked), so the directory serves stale numbers. Check the plugin service's ecosystem-stats scheduler and its leader lock. |
 | `OfficialAutoApprovalAnomaly` | The Official catalog rule is near its daily cap or far above its usual rate. Check recent `plugin.request.auto-approve` events; `OFFICIAL_AUTO_APPROVAL_ENABLED=false` stops the rule at once. |
 
 The **Plugin ecosystem** Grafana dashboard (`/grafana/`, folder *Pipeline
@@ -196,7 +199,7 @@ approval.
 
 ## Auto-approval rules
 
-Two rules are seeded:
+Three rules are seeded:
 
 - **Verified updates**: patch/minor versions and text-only listing updates from
   Verified publishers.
@@ -205,6 +208,10 @@ Two rules are seeded:
   `official-catalog-loader` service account, at most **1 version per listing
   and 50 per day**. `OFFICIAL_AUTO_APPROVAL_ENABLED=false` turns it off for the
   whole instance.
+- **Remediation fixes**: patch/minor new versions of Official listings that
+  carry a nightly remediation fix, only from the system org's
+  `plugin-remediation` service account (see
+  [Automatic remediation](../plugin-publishing.md#automatic-remediation)).
 
 Every rule also requires a signed, scanned image with no new critical or high
 vulnerabilities and no new secrets, egress hosts, required inputs or root. The

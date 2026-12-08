@@ -17,7 +17,7 @@ import { Organization, User, UserOrganization } from '../models/index.js';
 import type { PlanTier } from '../models/organization.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
-const logger = createLogger('organization-service');
+const logger = createLogger('organization-quota');
 
 /**
  * BILLING-OWNED retention dimensions persisted ONLY to `dora_settings` (via the

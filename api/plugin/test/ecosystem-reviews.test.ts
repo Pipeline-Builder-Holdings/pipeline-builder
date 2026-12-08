@@ -151,11 +151,21 @@ describe('createReview', () => {
   it('caps new reviews per org per day', async () => {
     const { listing } = seedListing();
     process.env.REVIEW_ORG_DAILY_LIMIT = '2';
-    db.seed('plugin_reviews', { listingId: listing.id, rating: 3, authorUserId: 'u-1', authorOrgId: 'org-b' });
-    db.seed('plugin_reviews', { listingId: listing.id, rating: 3, authorUserId: 'u-2', authorOrgId: 'org-b', createdAt: new Date(Date.now() - 2 * 86_400_000) });
+    db.seed('plugin_reviews', { listingId: listing.id, rating: 3, authorUserId: 'u-1', authorOrgId: 'org-b', authorRootOrgId: 'org-b' });
+    db.seed('plugin_reviews', { listingId: listing.id, rating: 3, authorUserId: 'u-2', authorOrgId: 'org-b', authorRootOrgId: 'org-b', createdAt: new Date(Date.now() - 2 * 86_400_000) });
     await reviewsSvc.createReview(REVIEWER(), 'acme', 'lint', { rating: 4 });
     const err = await rejects(reviewsSvc.createReview(REVIEWER({ userId: 'u-3' }), 'acme', 'lint', { rating: 4 }), 'RATE_LIMIT_EXCEEDED');
     expect(err.details).toEqual({ reason: 'org_daily_limit', limit: 2 });
+  });
+
+  it('counts the cap per ROOT org: reviews from its teams share it, so creating teams cannot multiply it', async () => {
+    seedListing();
+    process.env.REVIEW_ORG_DAILY_LIMIT = '2';
+    await reviewsSvc.createReview(REVIEWER({ userId: 'u-1', orgId: 'team-1', parentOrgId: 'org-b' }), 'acme', 'lint', { rating: 4 });
+    await reviewsSvc.createReview(REVIEWER({ userId: 'u-2', orgId: 'team-2', parentOrgId: 'org-b' }), 'acme', 'lint', { rating: 4 });
+    expect(db.tables.plugin_reviews!.map((r) => [r.authorOrgId, r.authorRootOrgId])).toEqual([['team-1', 'org-b'], ['team-2', 'org-b']]);
+    await rejects(reviewsSvc.createReview(REVIEWER({ userId: 'u-3', orgId: 'team-3', parentOrgId: 'org-b' }), 'acme', 'lint', { rating: 4 }), 'RATE_LIMIT_EXCEEDED');
+    await rejects(reviewsSvc.createReview(REVIEWER({ userId: 'u-4' }), 'acme', 'lint', { rating: 4 }), 'RATE_LIMIT_EXCEEDED');
   });
 
   it('is read-only with the flag off, and refuses machine credentials', async () => {
@@ -254,6 +264,18 @@ describe('updateReview / deleteReview', () => {
     await rejects(reviewsSvc.updateReview(REVIEWER(), review.id, { rating: 9 }), 'VALIDATION_ERROR');
     db.tables.plugin_reviews![0]!.status = 'removed';
     await rejects(reviewsSvc.updateReview(REVIEWER(), review.id, { rating: 1 }), 'CONFLICT');
+  });
+
+  it('a removed review, or one held on reports or a moderator, cannot be deleted (and re-posted clean); an automatic hold can', async () => {
+    const { review } = await mine();
+    const stored = db.tables.plugin_reviews![0]!;
+    for (const [status, holdReason] of [['removed', null], ['held', 'security'], ['held', 'reports'], ['held', 'moderator']] as const) {
+      Object.assign(stored, { status, holdReason });
+      await rejects(reviewsSvc.deleteReview(REVIEWER(), review.id), 'CONFLICT');
+      expect(db.tables.plugin_reviews).toHaveLength(1);
+    }
+    Object.assign(stored, { status: 'held', holdReason: 'burst' });
+    expect(await reviewsSvc.deleteReview(REVIEWER(), review.id)).toEqual({ deleted: true });
   });
 
   it('deletes: audit and the listing loses the rating', async () => {
@@ -546,7 +568,8 @@ describe('review moderation', () => {
     db.seed('plugin_review_replies', { reviewId: review.id, publisherId: listing.publisherId, bodyMd: 'r', bodyHtml: '<p>r</p>' });
     await rejects(moderation.removeReply(MOD(), review.id, {}), 'MISSING_REQUIRED_FIELD');
     expect((await moderation.removeReply(MOD(), review.id, { reason: 'abusive' })).review.reply).toBeNull();
-    expect(lastAudit()).toMatchObject({ action: 'plugin.review.reply.delete', orgId: SYSTEM_ORG, details: { by: 'moderator' } });
+    // The required reason is the moderator's record of WHY: it is audited, not discarded.
+    expect(lastAudit()).toMatchObject({ action: 'plugin.review.reply.delete', orgId: SYSTEM_ORG, details: { by: 'moderator', reason: 'abusive' } });
     await rejects(moderation.removeReply(MOD(), review.id, { reason: 'x' }), 'NOT_FOUND');
     await rejects(moderation.holdReview(MOD(), 'nope', { reason: 'x' }), 'NOT_FOUND');
   });

@@ -305,10 +305,15 @@ async function executeUnpause(e: Execution): Promise<void> {
   if (r.version) {
     const v = await versions.get(l.id, r.version);
     if (!v) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Version not found');
-    await versions.update(v.id, { pausedAt: null });
     // The reverse of the pause path: an unpaused version is live again and may
-    // be the newest, so `latestVersion` is recomputed rather than left behind.
-    await recomputeLatest(l.id);
+    // be the newest, so `latestVersion` is recomputed (with the unpause, in one
+    // transaction) and carried to the pipelines declaring the listing, as a
+    // publish or an unyank does.
+    const latest = await atomically(async () => {
+      await versions.update(v.id, { pausedAt: null });
+      return recomputeLatest(l.id);
+    });
+    await refreshPipelinesLatest(latest, publisher.handle);
   } else {
     await listings.update(l.id, { pausedAt: null });
   }
@@ -415,6 +420,13 @@ export async function execute(r: Req, publisher: Publisher, actor: string, opts:
   const executor = Object.hasOwn(EXECUTORS, r.kind) ? EXECUTORS[r.kind] : undefined;
   if (!executor) throw new EcosystemError(ErrorCode.VALIDATION_ERROR, `${r.kind} requests are not decided here.`);
   const listing = r.listingId ? await listings.byId(r.listingId) : null;
+  // Every listing-scoped request is made by (or, for a system-side one, filed
+  // against) the listing's publisher at the time. A transfer or claim that
+  // completed while it waited moved the listing to someone else: executing it
+  // now would act on another publisher's listing in the old one's name.
+  if (listing && listing.publisherId !== publisher.id) {
+    throw new ConflictError(`${listing.name} moved to another publisher after this request was made; it can no longer be executed.`);
+  }
   await executor({ r, publisher, listing, actor, payload: payloadOf(r) });
   if (opts.human) await closeBootstrap('first_reviewed_decision', actor);
   // A decision that queued a re-sign (tier, handle, owner, suspension) starts it

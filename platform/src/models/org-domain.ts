@@ -44,7 +44,7 @@ export type OrgDomainDocument = HydratedDocument<OrgDomainData>;
 
 const orgDomainSchema = new Schema<OrgDomainData>(
   {
-    organizationId: { type: Schema.Types.ObjectId, required: true, index: true },
+    organizationId: { type: Schema.Types.ObjectId, required: true },
     domain: { type: String, required: true, lowercase: true, trim: true },
     verified: { type: Boolean, default: false },
     verificationToken: { type: String, required: true },

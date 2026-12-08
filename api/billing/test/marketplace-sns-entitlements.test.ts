@@ -644,6 +644,33 @@ describe('POST /marketplace/sns — License Updated', () => {
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
+  it('takes the plan from the MAPPED entitled dimension, not whichever AWS lists first', async () => {
+    const doc = subDoc({ status: 'active', planId: 'team' });
+    mockSubscriptionFindOne.mockReturnValue(query(doc));
+    // An unmapped dimension resolves to developer; first-match downgraded a paying org.
+    mockGetEntitlements.mockResolvedValue([
+      { isEntitled: true, mapped: false, planId: 'developer', dimension: 'Seats' },
+      { isEntitled: true, mapped: true, planId: 'team', dimension: 'team-dim' },
+    ]);
+    await handler({ body: snsEnvelope({ Message: event(UPDATED) }) }, mockRes());
+
+    expect(doc.planId).toBe('team');
+    expect(mockSyncEntitlements).not.toHaveBeenCalled();
+  });
+
+  it('ignores an entitlement whose term already expired when picking the plan', async () => {
+    const doc = subDoc({ status: 'active', planId: 'team' });
+    mockSubscriptionFindOne.mockReturnValue(query(doc));
+    mockGetEntitlements.mockResolvedValue([
+      { isEntitled: true, mapped: true, planId: 'enterprise', dimension: 'enterprise', expirationDate: new Date(Date.now() - 86_400_000) },
+      { isEntitled: true, mapped: true, planId: 'team', dimension: 'team-dim' },
+    ]);
+    await handler({ body: snsEnvelope({ Message: event(UPDATED) }) }, mockRes());
+
+    expect(doc.planId).toBe('team');
+    expect(mockSyncEntitlements).not.toHaveBeenCalled();
+  });
+
   it('is a no-op when the entitled plan AND cadence are unchanged (no save/sync/event)', async () => {
     const doc = subDoc({ status: 'active', planId: 'team', interval: 'monthly' });
     mockSubscriptionFindOne.mockReturnValue(query(doc));

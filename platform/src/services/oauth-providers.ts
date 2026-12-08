@@ -248,6 +248,19 @@ function createOidcStyleProvider(opts: {
 
 const optionalString = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
+/**
+ * The provider's subject — the account-link key — required to be present.
+ * `String(undefined)` would otherwise make every subject-less answer link on the
+ * literal "undefined", so the second such sign-in would land in the first
+ * person's account.
+ */
+function requireSubject(value: unknown): string {
+  if ((typeof value !== 'string' && typeof value !== 'number') || String(value).trim() === '') {
+    throw new Error(OAUTH_USERINFO_FAILED);
+  }
+  return String(value);
+}
+
 // Google provider
 //
 // PKCE: YES. Google documents `code_challenge` / `code_challenge_method=S256`
@@ -271,12 +284,10 @@ function createGoogleProvider(): OAuthProvider {
     reauthAuthorizeParams: { prompt: 'select_account', max_age: '0' },
     // OIDC userinfo: `sub` is the same stable numeric Google account id the old
     // oauth2/v2 endpoint returned as `id`, so linked accounts keep matching.
-    toUserInfo: (d) => ({
-      id: String(d.sub),
-      email: requireVerifiedEmail(d.email, d.email_verified === true),
-      name: optionalString(d.name),
-      picture: optionalString(d.picture),
-    }),
+    toUserInfo: (d) => {
+      const email = requireVerifiedEmail(d.email, d.email_verified === true);
+      return { id: requireSubject(d.sub), email, name: optionalString(d.name), picture: optionalString(d.picture) };
+    },
   });
 }
 
@@ -338,7 +349,7 @@ function createGitHubProvider(): OAuthProvider {
       const verified = emails.find((e) => e.verified && e.primary) ?? emails.find((e) => e.verified);
       const email = requireVerifiedEmail(verified?.email ?? emails[0].email, verified !== undefined);
 
-      return { id: String(profile.id), email, name: optionalString(profile.name), picture: optionalString(profile.avatar_url) };
+      return { id: requireSubject(profile.id), email, name: optionalString(profile.name), picture: optionalString(profile.avatar_url) };
     },
   };
 }
@@ -396,7 +407,8 @@ function createFacebookProvider(): OAuthProvider {
         OAUTH_USERINFO_FAILED,
       );
       const picture = (data.picture as { data?: { url?: string } } | undefined)?.data?.url;
-      return { id: String(data.id), email: requireVerifiedEmail(data.email, true), name: optionalString(data.name), picture };
+      const email = requireVerifiedEmail(data.email, true);
+      return { id: requireSubject(data.id), email, name: optionalString(data.name), picture };
     },
   };
 }
@@ -436,12 +448,10 @@ function createMicrosoftProvider(): OAuthProvider {
         throw new Error(OAUTH_MICROSOFT_TENANT_NOT_PINNED);
       }
     },
-    toUserInfo: (d) => ({
-      id: String(d.sub ?? d.oid),
-      email: requireVerifiedEmail(d.email, true),
-      name: optionalString(d.name),
-      picture: optionalString(d.picture),
-    }),
+    toUserInfo: (d) => {
+      const email = requireVerifiedEmail(d.email, true);
+      return { id: requireSubject(d.sub ?? d.oid), email, name: optionalString(d.name), picture: optionalString(d.picture) };
+    },
   });
 }
 
@@ -464,12 +474,10 @@ function createGitLabProvider(): OAuthProvider {
     authorizeUrl: config.oauth.gitlab.authorizeUrl || `${baseUrl}/oauth/authorize`,
     tokenUrl: config.oauth.gitlab.tokenUrl || `${baseUrl}/oauth/token`,
     userinfoUrl: config.oauth.gitlab.userinfoUrl || `${baseUrl}/oauth/userinfo`,
-    toUserInfo: (d) => ({
-      id: String(d.sub),
-      email: requireVerifiedEmail(d.email, d.email_verified === true),
-      name: optionalString(d.name),
-      picture: optionalString(d.picture),
-    }),
+    toUserInfo: (d) => {
+      const email = requireVerifiedEmail(d.email, d.email_verified === true);
+      return { id: requireSubject(d.sub), email, name: optionalString(d.name), picture: optionalString(d.picture) };
+    },
   });
 }
 
@@ -495,15 +503,13 @@ function createLinkedInProvider(): OAuthProvider {
     tokenUrl,
     userinfoUrl,
     supportsPkce: false,
-    toUserInfo: (d) => ({
-      id: String(d.sub),
-      email: requireVerifiedEmail(
+    toUserInfo: (d) => {
+      const email = requireVerifiedEmail(
         d.email,
         d.email_verified === undefined || d.email_verified === true || d.email_verified === 'true',
-      ),
-      name: optionalString(d.name),
-      picture: optionalString(d.picture),
-    }),
+      );
+      return { id: requireSubject(d.sub), email, name: optionalString(d.name), picture: optionalString(d.picture) };
+    },
   });
 }
 

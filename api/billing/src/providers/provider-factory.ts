@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, type BillingProvider } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { AWSMarketplaceProvider } from './aws-marketplace-provider.js';
 import type { PaymentProvider } from './payment-provider.js';
@@ -20,7 +20,7 @@ export function getPaymentProvider(): PaymentProvider {
   if (cachedProvider) return cachedProvider;
 
   /** Provider factories keyed by billing provider type. */
-  const factories: Record<string, () => PaymentProvider> = {
+  const factories: Record<BillingProvider, () => PaymentProvider> = {
     'aws-marketplace': () => {
       if (!config.marketplace.productCode) {
         throw new Error('AWS_MARKETPLACE_PRODUCT_CODE is required when BILLING_PROVIDER=aws-marketplace');
@@ -44,7 +44,10 @@ export function getPaymentProvider(): PaymentProvider {
     },
   };
 
-  const factory = factories[config.billingProvider] ?? factories.stub;
+  // No fallback: the stub grants every plan without charging, so an unknown
+  // value (config validation refuses one at boot) must not quietly become it.
+  const factory = Object.hasOwn(factories, config.billingProvider) ? factories[config.billingProvider] : undefined;
+  if (!factory) throw new Error(`Unknown BILLING_PROVIDER "${String(config.billingProvider)}"`);
   cachedProvider = factory();
 
   return cachedProvider;

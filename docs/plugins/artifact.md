@@ -43,6 +43,8 @@ flowchart LR
 
 `docker-build` handles login, build, and push for ECR, DockerHub, and custom registries (`REGISTRY_TYPE`). It supports multi-stage targets (`DOCKER_TARGET`), build-arg injection (`DOCKER_BUILD_ARGS`), and layer caching (`DOCKER_CACHE_FROM`), and can run build-only without pushing via `REGISTRY_TYPE=none`. Built image metadata is written to `docker-output/`.
 
+Before pushing, `docker-build` and `ecr-push` scan the built image with trivy (`IMAGE_SCAN`, default `true`; `IMAGE_SCAN_SEVERITY`, default `HIGH,CRITICAL`). The scan is report-only unless `IMAGE_SCAN_FAIL_ON` names a severity threshold (for example `CRITICAL`), in which case findings at that level stop the push; `IMAGE_SCAN_IGNORE_UNFIXED=true` skips findings with no fix. JSON and SARIF reports are written to `docker-output/security/` (`registry-output/security/` for `ecr-push`), and `PB_UPLOAD_SECURITY_REPORTS=true` uploads the SARIF to the platform.
+
 ## Container Registries
 
 | Plugin | Registry | Compute | Secrets | Key Env Vars |
@@ -74,6 +76,8 @@ flowchart LR
 
 ## Helm Charts
 
+`helm-push` supports OCI registries only (`HELM_REGISTRY_TYPE=oci`, pushed with helm's native `helm push`); the former `chartmuseum` type was removed in 1.1.0.
+
 | Plugin | Registry | Compute | Secrets | Key Env Vars |
 |--------|----------|---------|---------|--------------|
-| helm-push | OCI / ChartMuseum | SMALL | None | `HELM_REGISTRY`, `HELM_REGISTRY_TYPE`, `HELM_CHART_PATH`, `CHART_VERSION` |
+| helm-push | OCI | SMALL | None | `HELM_REGISTRY`, `HELM_REGISTRY_TYPE`, `HELM_CHART_PATH`, `CHART_VERSION` |

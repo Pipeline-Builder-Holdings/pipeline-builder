@@ -838,11 +838,57 @@ export async function isSupportContact(orgIds: readonly string[], userId: string
 }
 
 /**
- * Designate a support contact.
+ * The pooled caps a contact write is checked against, and the account it pools at.
  *
- * The CAP is not enforced here — the caller holds it, because the limit lives on
- * the Mongo org doc and this module only reaches Postgres. Mirrors how seats are
- * capped in platform rather than in the row writer.
+ * The limits live on the Mongo org doc, which this module cannot reach, so the
+ * caller resolves them; the COUNT is taken here, inside the write's transaction.
+ * `scope` is the account subtree, `lockKey` the root org id, `-1` = unlimited.
+ */
+export interface SupportContactCaps {
+  scope: readonly string[];
+  lockKey: string;
+  limit: number;
+  premiumLimit: number;
+}
+
+/** Why a designation did or did not land. */
+export type DesignateOutcome = 'designated' | 'contact_cap' | 'premium_cap';
+
+/**
+ * Serialize every cap-checked contact write for one account. A count taken
+ * before the write (in the controller) let two concurrent designations both see
+ * room and both insert, past the cap the account bought; under this lock the
+ * second one counts the first's row. Released at commit.
+ */
+async function lockContactCaps(tx: Parameters<Parameters<typeof withTenantTx>[0]>[0], lockKey: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`support-contact-cap:${lockKey}`}))`);
+}
+
+/** Live contacts (or live premium contacts) in the scope, read inside the caller's tx. */
+async function countContactsIn(
+  tx: Parameters<Parameters<typeof withTenantTx>[0]>[0],
+  scope: readonly string[],
+  premiumOnly: boolean,
+): Promise<number> {
+  if (scope.length === 0) return 0;
+  const rows = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(schema.supportContact)
+    .where(and(
+      inArray(schema.supportContact.orgId, [...scope]),
+      eq(schema.supportContact.isActive, true),
+      ...(premiumOnly ? [eq(schema.supportContact.isPremium, true)] : []),
+    ));
+  return rows[0]?.n ?? 0;
+}
+
+/**
+ * Designate a support contact, within the account's pooled caps.
+ *
+ * The caps are checked HERE, under a per-account advisory lock in the insert's
+ * own transaction (see {@link lockContactCaps}). The subtree count needs a
+ * privileged tenant context, since `support_contacts` is RLS-scoped to the
+ * request's own org: the caller runs this elevated after authorizing the account.
  *
  * `support_contact_org_user_uq` is partial on `is_active = true`, so
  * re-designating someone previously revoked inserts a fresh row rather than
@@ -852,12 +898,21 @@ export async function designateSupportContact(
   orgId: string,
   userId: string,
   designatedBy: string,
-  isPremium = false,
-): Promise<void> {
-  await withTenantTx(async (tx) => {
+  isPremium: boolean,
+  caps: SupportContactCaps,
+): Promise<DesignateOutcome> {
+  return withTenantTx(async (tx) => {
+    if (caps.limit !== -1 || (isPremium && caps.premiumLimit !== -1)) {
+      await lockContactCaps(tx, caps.lockKey);
+      if (caps.limit !== -1 && await countContactsIn(tx, caps.scope, false) >= caps.limit) return 'contact_cap';
+      if (isPremium && caps.premiumLimit !== -1 && await countContactsIn(tx, caps.scope, true) >= caps.premiumLimit) {
+        return 'premium_cap';
+      }
+    }
     await tx.insert(schema.supportContact)
       .values({ orgId, userId, designatedBy, isPremium })
       .onConflictDoNothing();
+    return 'designated';
   });
 }
 
@@ -910,9 +965,8 @@ export async function isPremiumSupportContact(orgIds: readonly string[], userId:
  * Upgrade or downgrade a LIVE contact.
  *
  * Guarded on `is_active` so a revoked row cannot be upgraded back into
- * relevance, and returns whether a row actually moved — the caller counts
- * against the premium cap before calling, and a silent no-op would let that
- * count drift from reality.
+ * relevance. An UPGRADE is checked against the pooled premium cap under the same
+ * per-account lock as designation; a downgrade frees a slot and is never capped.
  *
  * Deliberately does NOT touch the case rows: `support_case.level` is frozen at
  * open, so downgrading somebody never weakens a promise already made on a case
@@ -922,17 +976,24 @@ export async function setSupportContactPremium(
   orgId: string,
   userId: string,
   isPremium: boolean,
-): Promise<boolean> {
-  const rows = await withTenantTx((tx) => tx
-    .update(schema.supportContact)
-    .set({ isPremium })
-    .where(and(
-      eq(schema.supportContact.orgId, orgId),
-      eq(schema.supportContact.userId, userId),
-      eq(schema.supportContact.isActive, true),
-    ))
-    .returning({ id: schema.supportContact.id }));
-  return rows.length > 0;
+  caps: SupportContactCaps,
+): Promise<'moved' | 'not_found' | 'premium_cap'> {
+  return withTenantTx(async (tx) => {
+    if (isPremium && caps.premiumLimit !== -1) {
+      await lockContactCaps(tx, caps.lockKey);
+      if (await countContactsIn(tx, caps.scope, true) >= caps.premiumLimit) return 'premium_cap';
+    }
+    const rows = await tx
+      .update(schema.supportContact)
+      .set({ isPremium })
+      .where(and(
+        eq(schema.supportContact.orgId, orgId),
+        eq(schema.supportContact.userId, userId),
+        eq(schema.supportContact.isActive, true),
+      ))
+      .returning({ id: schema.supportContact.id });
+    return rows.length > 0 ? 'moved' : 'not_found';
+  });
 }
 
 /**

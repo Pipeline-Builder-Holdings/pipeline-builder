@@ -67,5 +67,24 @@ describe('error middleware', () => {
       // (could contain stack/secret fragments); status + INTERNAL_ERROR stay.
       expect(mockSendError).toHaveBeenCalledWith(res, 500, 'Internal server error', 'INTERNAL_ERROR');
     });
+
+    it('answers a non-error status (2xx/3xx, out of range, non-numeric) as a generic 500 — never echoing the message', () => {
+      // A thrown error carrying `status: 200` used to be sent as a 200 whose body
+      // was the raw `err.message`: the 5xx scrub keyed on `status >= 500` only.
+      for (const status of [200, 302, 99, 600, 'teapot', 404.5]) {
+        jest.clearAllMocks();
+        const err = Object.assign(new Error('internal detail /srv/secret'), { status }) as unknown as Error & { status?: number };
+        const res = mockRes();
+        errorHandler(err, mockReq(), res, jest.fn<AnyFn>());
+        expect(mockSendError).toHaveBeenCalledWith(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+      }
+    });
+
+    it('honours `statusCode` (http-errors / body-parser) when `status` is absent', () => {
+      const err = Object.assign(new Error('request entity too large'), { statusCode: 413 }) as Error & { status?: number };
+      const res = mockRes();
+      errorHandler(err, mockReq(), res, jest.fn<AnyFn>());
+      expect(mockSendError).toHaveBeenCalledWith(res, 413, 'request entity too large', 'PAYLOAD_TOO_LARGE');
+    });
   });
 });

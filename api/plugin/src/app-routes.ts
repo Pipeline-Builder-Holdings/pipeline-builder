@@ -67,11 +67,11 @@ export function mountRoutes(app: Express, { quotaService, sseManager }: PluginRo
   app.use('/public/plugin-security-notifications', createPublicSecurityNotificationRoutes());
   app.use('/public', createPublicDirectoryRoutes());
 
-  // -- Service-to-service routes (image-registry → the team parent-pull set).
-  //    Each route carries its own `requireInternalService` caller list.
-  app.use('/internal', requireAuth, createInternalRoutes());
-  // The pipeline service's remediation rollout reports (its own requireInternalService).
-  app.use('/internal', requireAuth, createInternalRemediationRoutes());
+  // -- Service-to-service routes (image-registry, platform's purge outbox, the
+  //    pipeline service's deploy lookups and remediation rollout reports). ONE
+  //    `requireAuth` for both routers; each route carries its own
+  //    `requireInternalService` caller list.
+  app.use('/internal', requireAuth, createInternalRoutes(), createInternalRemediationRoutes());
 
   // -- apiCalls quota for the whole user surface, ONCE, ahead of every /plugins
   //    router (the upload route included). `apiCallsQuota` meters each 2xx and
@@ -88,17 +88,18 @@ export function mountRoutes(app: Express, { quotaService, sseManager }: PluginRo
   // -- Managed toolchain: the fresh-install initial default. Identity-gated by its own
   //    chain (requireAuth({ acceptServices: ['deploy-bootstrap'] }) +
   //    requireInternalService(['deploy-bootstrap'])) — the only route in this
-  //    service that opts in to that signer — so
-  //    BEFORE the shared org chain below — that service token carries no
+  //    service that opts in to that signer. Mounted BEFORE the shared org chain
+  //    below, whose requireOrgId would refuse it: that service token carries no
   //    tenant org. The org-default routes are mounted on the same prefix
   //    BEHIND the shared chain below (they act on the caller's own org).
   app.use(TOOLCHAIN_MOUNT, createToolchainRoutes());
 
-  // -- Upload route FIRST — manages its own middleware (auth → orgId →
-  //    plugins:write → rate limit → multer → tenant scope). Must be registered
-  //    before the shared chain below so no auth/quota middleware runs on a
-  //    multipart upload before multer can parse the body. It only matches
-  //    `POST /plugins`; everything else falls straight through.
+  // -- Upload routes FIRST — they manage their own middleware (auth → orgId →
+  //    plugins:write → rate limit → multer, then tenant scope on the upload).
+  //    Must be registered before the shared chain below so no auth/quota
+  //    middleware runs on a multipart upload before multer can parse the body.
+  //    They only match `POST /plugins` and its dry run `POST /plugins/inspect`;
+  //    everything else falls straight through.
   app.use('/plugins', createUploadPluginRoutes(quotaService, sseManager));
 
   // -- ONE shared auth + orgId + idempotency + tenant-scope pass ---------------

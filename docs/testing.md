@@ -75,6 +75,7 @@ The through-line is that a test which *looks* like it covers something must actu
    Bare `npx eslint` fails with "couldn't find an eslint.config.js" — that is the invocation, not the tooling.
 5. **Autofix locally, never in CI.** The `eslint` task only checks; it never passes `--fix`, so CI fails on a lint error instead of silently rewriting the file. Use the per-project task: `pnpm --filter <project> lint:fix`, or `npx projen lint:fix` inside the project.
 6. **Refresh snapshots deliberately.** `test` runs `jest --ci`, so a stale snapshot fails. Update with `test:update`.
+7. **Browser tests run apart from the gate.** `pnpm --filter frontend test:e2e` runs Playwright (`frontend/playwright.config.ts`, specs in `frontend/e2e/`) against `next dev` on `E2E_PORT` (default 3311), or against `E2E_BASE_URL` when set, with every `/api/**` request answered by the stubs in `e2e/support/backend.ts`. It has two projects: `chromium` (journeys and axe scans) and `screenshots` (`screenshots.spec.ts`, visual baselines rendered on Linux only). Run or rewrite the baselines inside the Playwright Docker image with `pnpm --filter frontend test:e2e:screenshots` (add `--update-snapshots`). `test:lighthouse` runs Lighthouse CI over a production build. CI runs each as its own job in `.github/workflows/test.yml` (`frontend e2e`, sharded in two, and `frontend lighthouse`), not as part of `build`.
 
 ## Module mocks: always spread the real module
 
@@ -257,11 +258,11 @@ One more thing the file does deliberately: a block of `jest.mock` stubs for leaf
 
 #### 2. Every write route is accounted for
 
-The rule covers every write route, not only those carrying a feature / step-up / scope / assurance gate: every write route in every service's generated route table (the suite asserts there are more than 250) must be either mapped to a control or given a `ROUTE_DISPOSITIONS` entry — a named category plus the caller that was actually looked up. The categories are `machine-only`, `machine-credential`, `external-callback`, `pre-session`, `session-plumbing`, `own-account`, `step-up-resume`, `sysadmin-console`, `same-control` and `no-ui`.
+The rule covers every write route, not only those carrying a feature / step-up / scope / assurance gate: every write route in every service's generated route table (the suite asserts there are more than 250) must be either mapped to a control or given a `ROUTE_DISPOSITIONS` entry — a named category plus the caller that was actually looked up. The categories are `machine-only`, `machine-credential`, `external-callback`, `pre-session`, `session-plumbing`, `own-account`, `step-up-resume`, `sysadmin-console`, `same-control`, `server-supplied-url` (a control fetches a URL the API handed it, so the path never appears as a literal in the client) and `no-ui`.
 
 Four rules keep the registry from becoming a rubber stamp:
 
-- a `same-control` entry must name a `CONTROLS` row that really exists (so leaning on another control's gate means leaning on a gate this file proves);
+- a `same-control` or `server-supplied-url` entry must name a `CONTROLS` row that really exists (so leaning on another control's gate means leaning on a gate this file proves), and a `server-supplied-url` entry must also name the response field carrying the URL and the component that fetches it;
 - a `machine-only` entry is checked against the route table's own `internalCallers` / `servicePrincipal`;
 - a `no-ui` entry is checked against the **api client**: the suite indexes every `/api/...` endpoint in `src/lib/api/domains/*.ts` and `src/lib/api/core.ts` (applying the three nginx rewrites that are not a bare prefix strip) and fails if a method for the route exists, because that is exactly what makes "no UI reaches this" false;
 - and the reverse — a category that NAMES a surface (`sysadmin-console`, `same-control`, `own-account`, `session-plumbing`, `step-up-resume`, `pre-session`) must have a client method, because a control that cannot call the route cannot exist.
@@ -312,13 +313,9 @@ The same treatment for reads. Each was looked up, and each is a peer-service or 
 
 `KNOWN_UI_GATE_MISMATCHES` pins the routes whose control checks a *different* gate from the one the route enforces. It is a findings list, not an allowlist: the count is asserted, so a new mismatch fails the build, and fixing one fails until the entry is removed.
 
-The costly direction is **LOOSER** — a control shown to someone the API will refuse:
+The costly direction is **LOOSER** — a control shown to someone the API will refuse. None is pinned today: "Cancel scan" in `ScanDetail` honours its `readOnly` prop, the message thread's edit / reply / attach controls follow `messages:write`, and an Ask plugin proposal's **Create plugin** asks for `plugins:write`.
 
-- `compliance POST /compliance/scans/:id/cancel` — `ScanDetail` renders "Cancel scan" with no gate at all (it takes no `readOnly` prop), on a `compliance:read` page, against a `compliance:write` route.
-- `message PATCH /messages/:id`, `POST /messages/:id/reply`, `POST /messages/attachments` — the thread edit / reply composer / attach control are not wrapped in `canWrite`; page gate `messages:read` vs route `messages:write`.
-- `plugin POST /plugins/deploy-generated` — the "Create" action on a plugin proposal in `AskPanel` is gated only by the `ai_generation` entitlement, not by `plugins:write`. The Create-plugin modal's own path is gated.
-
-The rest are STRICTER (the UI asks for more than the route does, e.g. the build-queue replay/retry gate on system admin where the route asks for `plugins:write`) or DIFFERENT (`POST /pipeline-templates/:id/instantiate` is gated on `pipelines:write` while the route requires `templates:read`).
+The list holds one entry, and it is DIFFERENT rather than looser: `POST /pipeline-templates/:id/instantiate` is gated on `pipelines:write` in the UI ("Use template") while the route requires `templates:read` — accepted, because instantiating only renders props for a create that needs `pipelines:write` anyway. Each entry must say LOOSER, STRICTER, DIFFERENT or MIXED in its reason.
 
 ## Tests are type-checked
 

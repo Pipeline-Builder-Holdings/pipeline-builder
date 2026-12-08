@@ -24,7 +24,7 @@ type Req = PluginPublishRequest;
 // Bootstrap exception
 // -----------------------------------------------------------------------------
 
-export const BOOTSTRAP_KEY = 'bootstrap';
+const BOOTSTRAP_KEY = 'bootstrap';
 
 export interface BootstrapState {
   openedAt: string | null;

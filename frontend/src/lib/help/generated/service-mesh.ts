@@ -1,6 +1,6 @@
 // GENERATED FROM docs/service-mesh.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 746399d51ba9c409620b1edbb9cf131b4bba87f71699f1aa3904cf31f417a9df
+// SOURCE-SHA256: 16545802baf0b432643f3a43b2b1d8f98b3748fa7e4635fc521ed717973a4a78
 // SPDX-License-Identifier: Apache-2.0
 import { Network } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -487,12 +487,12 @@ export const serviceMeshTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "db-backup CronJob (eks): its db-backup SA is allow-listed on"
+            "db-backup CronJob (ec2 and eks): its db-backup SA is allow-listed on"
           ]
         },
         {
           "type": "text",
-          "content": "postgres/mongodb/rustfs (eks runs RustFS)."
+          "content": "postgres (and its read replica), mongodb and rustfs, plus pushgateway and alertmanager for reporting its runs."
         },
         {
           "type": "text",
@@ -685,7 +685,7 @@ export const serviceMeshTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "The three k8s/ trees are parallel copies. The policy model is identical across them (same SAs, PeerAuthentications, AuthorizationPolicies); only these differ: nginx carve-out port (local adds 8443), Redis Sentinel (aws), per-org + db-backup (aws/eks), and the install mechanics (istiod HA + Auto Mode notes on eks). Keep them in sync when editing."
+          "content": "The three k8s/ trees are parallel copies. The policy model is identical across them (same SAs, PeerAuthentications, AuthorizationPolicies); only these differ: nginx carve-out port (local adds 8443), Redis Sentinel (aws), per-org + db-backup (ec2 and eks), and the install mechanics (istiod HA + Auto Mode notes on eks). Keep them in sync when editing."
         }
       ]
     }

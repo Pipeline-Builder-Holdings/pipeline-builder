@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { join } from 'node:path';
-import { envInt, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, envStr } from '@pipeline-builder/api-core';
 
 /**
  * The Ask service's env-tunable settings, in one place.
  *
- * Every value is read through api-core's `envInt` / `envStr` so the docs-drift
+ * Every value is read through api-core's `envInt` / `envStr` / `envBool` so the docs-drift
  * guard (`packages/api-core/test/env-documented.test.ts`) sees it. Plain values
  * resolve once at import time. The members declared as getters re-read the
  * environment on every access, deliberately: the schedule window and the
@@ -53,7 +53,7 @@ interface AppConfig {
   docsDir: string;
   /** The self-hosted model's scale schedule. Every member is read per call. */
   schedule: {
-    /** `ASK_SCHEDULE_ENABLED` is exactly `'true'`. */
+    /** `ASK_SCHEDULE_ENABLED` (any boolean spelling; an unrecognised value is reported and reads false). */
     readonly enabled: boolean;
     /** Scale-up cron ('' when unset). */
     readonly up: string;
@@ -93,8 +93,7 @@ export const config: AppConfig = {
   docsDir: envStr('ASK_DOCS_DIR', join(process.cwd(), 'docs')),
   schedule: {
     get enabled() {
-      // Exact match: the deploy scripts write the literal `true`.
-      return envStr('ASK_SCHEDULE_ENABLED', '') === 'true';
+      return envBool('ASK_SCHEDULE_ENABLED', false);
     },
     get up() {
       return envStr('ASK_SCHEDULE_UP', '');

@@ -114,7 +114,7 @@ describe('deliverPush', () => {
       expect(d.fetchMock).not.toHaveBeenCalled();
     }
     const odd = testDeps({ signerFor: async () => { throw new Error('boom'); } });
-    expect(await deliverPush(odd, runnerRow({ id: '0e0e0e0e-0000-4000-8000-000000000001' }), claims())).toEqual({ kind: 'fail', code: 'RUNNERS_UNAVAILABLE' });
+    expect(await deliverPush(odd, runnerRow({ id: '0e0e0e0e-0000-4000-8000-000000000001' }), claims())).toEqual({ kind: 'fail', code: 'RUNNERS_UNAVAILABLE', reason: 'key_service' });
     const d2 = testDeps();
     expect(await deliverPush(d2, runnerRow({ id: '0e0e0e0e-0000-4000-8000-000000000001', functionUrl: '' }), claims())).toEqual({ kind: 'fail', code: 'RUNNER_ERROR' });
     expect(paused.fetchMock).not.toHaveBeenCalled();

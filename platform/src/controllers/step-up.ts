@@ -91,8 +91,6 @@ export const stepUpVerify = withController('Step-up password verify', async (req
     }
   } else {
     await recordPasswordFailure(userId, attempt.reservationId);
-  }
-  if (!ok) {
     // Audit the failure so compromised-session anomalies show up. We
     // never log the attempted password.
     audit(req, 'user.login.failed', {

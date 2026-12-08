@@ -265,6 +265,26 @@ describe('update / delete (guardrails)', () => {
     expect(out.map((m) => m.scimManaged)).toEqual([true, false]);
   });
 
+  // A Role deleted after the rule was written grants nothing any more (the
+  // resolver drops it), so it must not lock the rule against edits: before, the
+  // "what it grants today" check refused the stale id with RL_ROLE_NOT_FOUND and
+  // the rule could be neither fixed nor removed.
+  it('still edits a rule that names a since-deleted Role', async () => {
+    const doc = stored(['r1', 'deleted']);
+    mappingFindOne.mockReturnValue(query(doc));
+    roleFind.mockReturnValue(query([role('r1')]));
+    const out = await idpGroupMappingService.update(ORG, 'm1', 'u1', { roleIds: ['r1'] }, ADMIN);
+    expect(doc.save).toHaveBeenCalled();
+    expect(out.roleIds).toEqual(['r1']);
+  });
+
+  it('still deletes a rule that names a since-deleted Role', async () => {
+    mappingFindOne.mockReturnValue(query(stored(['r1', 'deleted'])));
+    roleFind.mockReturnValue(query([role('r1')]));
+    await idpGroupMappingService.delete(ORG, 'm1', ADMIN);
+    expect(mappingDeleteOne).toHaveBeenCalledWith({ _id: 'm1' });
+  });
+
   it('deletes a rule an admin is allowed to grant', async () => {
     mappingFindOne.mockReturnValue(query(stored(['r1'])));
     roleFind.mockReturnValue(query([role('r1')]));

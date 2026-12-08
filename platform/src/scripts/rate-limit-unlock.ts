@@ -27,35 +27,25 @@
  */
 
 import { createEnvRedisClient, createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { parseCliArgs } from './cli-args.js';
 import { unlockTargets } from '../helpers/rate-limit-unlock.js';
 
 const logger = createLogger('rate-limit-unlock');
 
 const USAGE = 'Usage: node scripts/rate-limit-unlock.js [--ip <address>] [--identifier <email or username>] [--dry-run]';
 
-interface Args { ip?: string; identifier?: string; dryRun: boolean; invalid?: string }
-
-function parseArgs(argv: readonly string[]): Args {
-  const out: Args = { dryRun: false };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--ip') out.ip = argv[++i];
-    else if (arg === '--identifier') out.identifier = argv[++i];
-    else if (arg === '--dry-run') out.dryRun = true;
-    else out.invalid = `Unknown argument: ${arg}`;
-  }
-  return out;
-}
-
 interface DelClient { del(...keys: string[]): Promise<number>; exists(key: string): Promise<number>; quit(): Promise<unknown> }
 
 async function main(): Promise<number> {
-  const args = parseArgs(process.argv.slice(2));
-  if (args.invalid || (!args.ip && !args.identifier)) {
-    logger.error(args.invalid ? `${args.invalid}. ${USAGE}` : USAGE);
+  const { values, flags, invalid } = parseCliArgs(process.argv.slice(2), { values: ['--ip', '--identifier'], flags: ['--dry-run'] });
+  const ip = values['--ip'];
+  const identifier = values['--identifier'];
+  if (invalid || (!ip && !identifier)) {
+    logger.error(invalid ? `${invalid}. ${USAGE}` : USAGE);
     return 1;
   }
-  const targets = unlockTargets({ ip: args.ip, identifier: args.identifier });
+  const dryRun = flags.has('--dry-run');
+  const targets = unlockTargets({ ip, identifier });
 
   const redis = createEnvRedisClient<DelClient>('rate-limit-unlock');
   if (!redis) {
@@ -65,8 +55,8 @@ async function main(): Promise<number> {
   try {
     for (const { bucket, key } of targets) {
       const present = (await redis.exists(key)) === 1;
-      if (!args.dryRun && present) await redis.del(key);
-      logger.info(`${args.dryRun ? 'Would clear' : present ? 'Cleared' : 'Already empty'}: ${bucket}`, { key });
+      if (!dryRun && present) await redis.del(key);
+      logger.info(`${dryRun ? 'Would clear' : present ? 'Cleared' : 'Already empty'}: ${bucket}`, { key });
     }
   } finally {
     await redis.quit().catch(() => undefined);

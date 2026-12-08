@@ -136,6 +136,7 @@ const mockOrgSlotsBackedByLiveBuilds = jest.fn<AnyFn>().mockResolvedValue(true);
 const mockOrgSlotCap = jest.fn<AnyFn>((orgId: string) => (orgId === SYSTEM_ORG_CAP_ORG ? 12 : 3));
 const SYSTEM_ORG_CAP_ORG = 'sys-org-cap';
 const mockStartOrgSlotHeartbeat = jest.fn<AnyFn>(() => mockStopSlotHeartbeat);
+const mockFailAbandonedRemediation = jest.fn<AnyFn>().mockResolvedValue(undefined);
 
 // Shared central-trail spy: the tier queue, the failure handler and the DLQ all
 // emit through api-core's `recordAudit` — so one spy captures every
@@ -327,6 +328,13 @@ function registerMocks() {
       hdel: jest.fn<(...args: any[]) => any>().mockResolvedValue(1),
       hgetall: jest.fn<(...args: any[]) => any>().mockResolvedValue({}),
     }),
+  }));
+
+  // The remediation job runner (own suite: remediation-lifecycle.test.ts); only
+  // the worker's wiring of its terminal failure is asserted here.
+  jest.unstable_mockModule('../src/queue/plugin-remediation.js', () => ({
+    processRemediationJob: jest.fn<AnyFn>(),
+    failAbandonedRemediation: mockFailAbandonedRemediation,
   }));
 
   // The weekly blob-GC hold reads the real clock: off by default, so a run that
@@ -642,6 +650,15 @@ describe('plugin-build-queue', () => {
       expect(afterWorkerCtorCalls).toBe(beforeWorkerCtorCalls);
     });
 
+    it('gives EVERY worker — the DLQ worker included — an error listener', () => {
+      // A BullMQ Worker emits 'error' on a Redis/connection failure, and an
+      // EventEmitter with no 'error' listener THROWS it: an unlistened DLQ
+      // worker turned a Redis blip into an uncaught exception.
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      const errorListeners = mockWorkerOn.mock.calls.filter((c: any) => c[0] === 'error').length;
+      expect(errorListeners).toBe(mockWorkerCtor.mock.calls.length);
+    });
+
     it('registers failed and error event handlers', () => {
       const sse = makeSseManager();
       const quota = makeQuotaService();
@@ -651,6 +668,44 @@ describe('plugin-build-queue', () => {
       const events = mockWorkerOn.mock.calls.map((c: any) => c[0]);
       expect(events).toContain('failed');
       expect(events).toContain('error');
+    });
+  });
+
+  describe('a remediation job\'s failure', () => {
+    const remediationJob = (attemptsMade: number) => ({
+      id: 'rem-1',
+      name: 'plugin-remediation',
+      queueName: 'plugin-build-developer',
+      attemptsMade,
+      opts: { attempts: 2 },
+      data: { kind: 'plugin-remediation', remediationId: 'r-1', orgId: 'org-1', pluginName: 'lint' },
+    });
+
+    it('ends the remediation row once the job failed for good — and only then', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      const failed = getTierFailedHandler();
+
+      await failed(remediationJob(1), new Error('registry down'));
+      expect(mockFailAbandonedRemediation).not.toHaveBeenCalled();
+
+      const err = new Error('registry down');
+      await failed(remediationJob(2), err);
+      expect(mockFailAbandonedRemediation).toHaveBeenCalledWith(expect.objectContaining({ remediationId: 'r-1' }), err);
+    });
+
+    it('a stall past BullMQ\'s limit (UnrecoverableError, attempts left) also ends the row', async () => {
+      const { UnrecoverableError } = await import('bullmq');
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+
+      await getTierFailedHandler()(remediationJob(1), new UnrecoverableError('job stalled more than allowable limit'));
+      expect(mockFailAbandonedRemediation).toHaveBeenCalledTimes(1);
+    });
+
+    it('never touches the build-failure path (no quota, no stream, no audit)', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      await getTierFailedHandler()(remediationJob(2), new Error('x'));
+      expect(mockIncrementQuota).not.toHaveBeenCalled();
+      expect(terminalFailedEmits()).toHaveLength(0);
     });
   });
 
@@ -1829,6 +1884,22 @@ describe('plugin-build-queue', () => {
       expect(mockQueueClose).toHaveBeenCalled();
     });
 
+    it('closes the submission worker BEFORE tearing down the shared Redis connections', async () => {
+      // The submission worker rides the same db-0 connection. Shut down
+      // concurrently with the build queue, its in-flight quarantine build could
+      // finish onto a connection that had already been disconnected.
+      const submissions = await import('../src/queue/submission-build-queue.js');
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      submissions.startSubmissionWorker();
+      const workers = mockWorkerCtor.mock.calls.length;
+
+      await queueModule.shutdownQueue();
+
+      expect(mockWorkerClose).toHaveBeenCalledTimes(workers);
+      const lastWorkerClose = Math.max(...mockWorkerClose.mock.invocationCallOrder);
+      expect(lastWorkerClose).toBeLessThan(Math.min(...mockQueueClose.mock.invocationCallOrder));
+    });
+
     it('handles shutdown when nothing was initialized', async () => {
       await expect(queueModule.shutdownQueue()).resolves.toBeUndefined();
     });
@@ -1940,6 +2011,21 @@ describe('plugin-build-queue', () => {
       await flush();
 
       expect(job.remove).not.toHaveBeenCalled();
+    });
+
+    it('a failed DLQ capacity scan does NOT abandon the build: the hand-off still happens', async () => {
+      // The size cap is housekeeping. Its scan failing (a slow getJobCounts) used
+      // to reject the whole hand-off chain, which then abandoned a RETRYABLE
+      // build terminally and released its slot.
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockQueueGetJobCounts.mockRejectedValueOnce(new Error('scan timed out'));
+      const job = makeJob(makeJobData(), { attemptsMade: 2 });
+      await getTierFailedHandler()(job, new Error('Docker build failed'));
+      await flush();
+
+      expect(mockQueueAdd).toHaveBeenCalledWith('dlq-plugin-build-developer:job-1', expect.any(Object), expect.any(Object));
+      expect(job.remove).toHaveBeenCalledTimes(1);
+      expect(terminalFailedEmits()).toHaveLength(0);
     });
 
     it('emits exactly one terminal failed at tier budget exhaustion (no DLQ hand-off)', async () => {
@@ -2149,6 +2235,46 @@ describe('plugin-build-queue', () => {
       expect(mockAuditRecord.mock.calls[0][0].details.errorMessage).toBe('Docker build failed');
     });
 
+    it('a DLQ final failure KEEPS the build context, so the abandoned record can be replayed', async () => {
+      // The DLQ retains its failed records (removeOnFail: false) precisely so an
+      // operator can replay one once the outage is over. Deleting the context
+      // here made every replay die in ensureLocalBuildContext after reserving
+      // a slot; eviction and purge are what hand the context back.
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockExistsSync.mockReturnValue(true);
+      const storage = await import('../src/services/plugin-artifact-storage.js');
+
+      getDlqFailedHandler()(makeDlqJob({ lastError: 'registry down' }, { attemptsMade: 3, opts: { attempts: 3 } }), new Error('redis down'));
+      await flush();
+
+      expect(mockRmSync).not.toHaveBeenCalled();
+      expect(storage.deletePluginArtifact).not.toHaveBeenCalled();
+      expect(terminalFailedEmits()).toEqual(['plugin.build.failed']);
+    });
+
+    it('a DLQ give-up (budget spent) keeps the build context too', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockExistsSync.mockReturnValue(true);
+      const storage = await import('../src/services/plugin-artifact-storage.js');
+
+      await getDlqProcessor()(makeDlqJob({ totalAttempts: 8, lastError: 'Docker build failed' }));
+
+      expect(mockRmSync).not.toHaveBeenCalled();
+      expect(storage.deletePluginArtifact).not.toHaveBeenCalled();
+    });
+
+    it('a DLQ record whose context is GONE is marked so a replay is refused up front', async () => {
+      const { BuildContextMissingError } = await import('../src/queue/build-workspace.js');
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      const job = makeDlqJob({ lastError: 'registry down' }, { attemptsMade: 1, opts: { attempts: 3 } });
+
+      getDlqFailedHandler()(job, new BuildContextMissingError('/tmp/build-ctx (no S3 key to restore from)'));
+      await flush();
+
+      expect(job.updateData).toHaveBeenCalledWith(expect.objectContaining({ contextCleaned: true }));
+      expect(terminalFailedEmits()).toEqual(['plugin.build.failed']);
+    });
+
     it('does NOT emit a terminal failed on a non-final DLQ retry failure', async () => {
       const sse = makeSseManager();
       const quota = makeQuotaService();
@@ -2208,6 +2334,17 @@ describe('plugin-build-queue', () => {
 
       await expect(requeueModule.replayDlqJob('dlq-job-1', quota, SYSADMIN)).rejects.toMatchObject({ statusCode: 409 });
       expect(mockQueueAdd).not.toHaveBeenCalled();
+    });
+
+    it('refuses (409) a DLQ record whose build context is gone — nothing reserved, queued or removed', async () => {
+      const quota = makeQuotaService();
+      const dlqJob = makeReplayableDlqJob({ data: makeJobData({ contextCleaned: true }) });
+      mockQueueGetJob.mockResolvedValue(dlqJob);
+
+      await expect(requeueModule.replayDlqJob('dlq-job-1', quota, SYSADMIN)).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockReserveQuota).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+      expect(dlqJob.remove).not.toHaveBeenCalled();
     });
 
     it('replays a completed record that GAVE UP (budget spent, never handed off)', async () => {
@@ -2319,8 +2456,20 @@ describe('plugin-build-queue', () => {
     it('refuses a slot-less re-run for anyone but a system admin (at cap → 429, quota down → 503)', async () => {
       const quota = makeQuotaService();
       mockQueueGetJob.mockResolvedValue(makeReplayableDlqJob());
-      mockReserveQuota.mockResolvedValueOnce({ exceeded: true, quota: { type: 'plugins', limit: 1, used: 1, remaining: 0 } });
-      await expect(requeueModule.replayDlqJob('dlq-job-1', quota, MEMBER)).rejects.toMatchObject({ statusCode: 429, code: 'QUOTA_EXCEEDED' });
+      mockReserveQuota.mockResolvedValueOnce({ exceeded: true, quota: { type: 'plugins', limit: 1, used: 1, remaining: 0, resetAt: '2026-12-31T00:00:00.000Z' } });
+      // The refusal carries the standard quota details (quotaType, limit, used, resetAt, upgradeUrl).
+      await expect(requeueModule.replayDlqJob('dlq-job-1', quota, MEMBER)).rejects.toMatchObject({
+        statusCode: 429,
+        code: 'QUOTA_EXCEEDED',
+        details: {
+          quotaType: 'plugins',
+          limit: 1,
+          used: 1,
+          resetAt: '2026-12-31T00:00:00.000Z',
+          upgradeUrl: '/dashboard/usage?tab=billing',
+          quota: { type: 'plugins', limit: 1, used: 1, remaining: 0, resetAt: '2026-12-31T00:00:00.000Z' },
+        },
+      });
       mockReserveQuota.mockResolvedValueOnce({ exceeded: true, unavailable: true, quota: { type: 'plugins', limit: 1, used: 1, remaining: 0 } });
       await expect(requeueModule.replayDlqJob('dlq-job-1', quota, MEMBER)).rejects.toMatchObject({ statusCode: 503 });
       expect(mockQueueAdd).not.toHaveBeenCalled();

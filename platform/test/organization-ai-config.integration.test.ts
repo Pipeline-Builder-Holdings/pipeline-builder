@@ -61,7 +61,7 @@ suite('organization AI config (real Mongo)', () => {
     expect(view).toEqual(expect.objectContaining({ aiEnabled: false }));
     expect(view.providers.openai.configured).toBe(false);
     expect(view.providers.anthropic.configured).toBe(true);
-    const stored = await m.Organization.findById(orgId).lean();
+    const stored = await m.Organization.findById(orgId).select('aiProviderKeys').lean();
     expect(stored.aiProviderKeys.anthropic).toMatch(/^\{/);
     expect(stored.aiProviderKeys.openai).toBeUndefined();
   });

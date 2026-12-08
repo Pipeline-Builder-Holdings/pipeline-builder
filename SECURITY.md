@@ -47,7 +47,7 @@ Out of scope: vulnerabilities in third-party dependencies or upstream images tha
 
 For context when assessing an issue:
 
-- Container images are scanned before they are published (fixable High/Critical findings block the release), signed keyless with Sigstore cosign, and carry an SPDX SBOM attestation. Deploy manifests pin images by verified digest.
+- Container images are scanned before they are published (fixable findings at or above the `GRYPE_FAIL_ON` severity — Critical by default — block the release), signed keyless with Sigstore cosign, and carry an SPDX SBOM attestation. Deploy manifests pin images by verified digest.
 - Published images and third-party images pinned in the deploy tree are rescanned nightly for newly disclosed vulnerabilities.
 - npm packages are published with provenance from the release workflow.
 - Every pull request runs dependency auditing, secret scanning and CodeQL.

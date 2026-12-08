@@ -283,7 +283,7 @@ describe('resetFactors — what a reset actually does', () => {
     expect(user.mfaResetGraceUntil).toEqual(result!.graceUntil);
     expect(result!.graceUntil.getTime() - before).toBeGreaterThanOrEqual(svc.MFA_RESET_GRACE_DEFAULT_HOURS * 3600_000 - 1000);
     // The stateless services only learn about the bump through the publish.
-    expect(mockPublishRevocation).toHaveBeenCalledWith(MEMBER);
+    expect(mockPublishRevocation).toHaveBeenCalledWith(MEMBER, 4);
     // …and a key minted by whoever held the account dies with the sessions.
     expect(mockRevokeAllKeys).toHaveBeenCalledWith(MEMBER);
     expect(result!.accessKeysRevoked).toBe(2);
@@ -611,7 +611,7 @@ describe('directMfaReset — the single-person sysadmin path', () => {
     const result = await svc.directMfaReset({ targetUserId: MEMBER, actor: actor(SYSADMIN, 'root@pipeline-builder.test', true) });
 
     expect(result).toMatchObject({ userId: MEMBER, tokenVersion: 4 });
-    expect(mockPublishRevocation).toHaveBeenCalledWith(MEMBER);
+    expect(mockPublishRevocation).toHaveBeenCalledWith(MEMBER, 4);
     // Leaving the request pending would let a second admin "approve" a reset
     // that already happened, producing a second bump and a confusing trail.
     expect(db.requests[0]).toMatchObject({ status: 'denied', decisionNote: 'Superseded by a direct reset' });

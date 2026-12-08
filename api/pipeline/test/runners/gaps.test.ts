@@ -181,6 +181,26 @@ describe('G5 caps', () => {
     expect(runnerSettings({ MAX_PENDING_PER_ORG: '7.9', RUN_REQUESTS_PER_MINUTE: '1e2', MAX_IN_FLIGHT_PER_RUNNER: '4 ' }))
       .toMatchObject({ maxPendingPerOrg: 500, runRequestsPerMinute: 6, maxInFlightPerRunner: 4 });
   });
+
+  it('the dispatch and retention settings are digits only too: a fraction is the default, not a truncation', () => {
+    expect(runnerSettings({ RUNNER_DISPATCH_CONCURRENCY: '4.5', RUNNER_REQUEST_RETENTION_DAYS: '7.9', RUNNER_FAILED_REQUEST_RETENTION_DAYS: '1e1' }))
+      .toMatchObject({ dispatchConcurrency: 16, retentionDays: 90, failedRetentionDays: 30 });
+  });
+
+  it('a bad or fractional value in the process environment is recorded, so the boot refuses it', async () => {
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    Object.assign(process.env, { MAX_PENDING_PER_ORG: '7.9', RUNNER_DISPATCH_CONCURRENCY: '4.5', RUNNER_KEY_MAX_AGE_DAYS: '0', RUNNER_REQUEST_RETENTION_DAYS: 'ninety' });
+    try {
+      expect(runnerSettings()).toMatchObject({ maxPendingPerOrg: 500, dispatchConcurrency: 16, retentionDays: 90 });
+      const { tunable } = await import('../../src/runners/vocabulary.js');
+      expect(tunable('RUNNER_KEY_MAX_AGE_DAYS')).toBe(365);
+      expect(envProblems().get('MAX_PENDING_PER_ORG')).toBe('MAX_PENDING_PER_ORG="7.9" is not a whole number of at least 1 (digits only)');
+      expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['RUNNER_DISPATCH_CONCURRENCY', 'RUNNER_KEY_MAX_AGE_DAYS', 'RUNNER_REQUEST_RETENTION_DAYS']));
+    } finally {
+      resetEnvProblems();
+    }
+  });
 });
 
 describe('G8 retention sweep', () => {

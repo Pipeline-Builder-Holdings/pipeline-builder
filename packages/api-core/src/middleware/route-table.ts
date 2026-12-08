@@ -157,13 +157,6 @@ export function getRouteGates(fn: unknown): readonly RouteGate[] {
 }
 
 /**
- * Declare the audit action(s) a route emits. A no-op middleware whose only job
- * is to put the action on the route table, so the coverage test can require an
- * audit declaration on every write route. Place it in the route's chain:
- * `router.post('/', audited('pipeline.create'), handler)`. The handler still
- * emits the event itself.
- */
-/**
  * Declare authorization that the handler resolves (see the `dynamicAuthz` gate).
  * A no-op middleware, exactly like {@link audited}: it records the rule on the
  * route table so the contract can print it.
@@ -189,6 +182,13 @@ export function dynamicAuthz(
   );
 }
 
+/**
+ * Declare the audit action(s) a route emits. A no-op middleware whose only job
+ * is to put the action on the route table, so the coverage test can require an
+ * audit declaration on every write route. Place it in the route's chain:
+ * `router.post('/', audited('pipeline.create'), handler)`. The handler still
+ * emits the event itself.
+ */
 export function audited(...actions: string[]): (req: unknown, res: unknown, next: () => void) => void {
   return tagRouteGate(function auditedRoute(_req: unknown, _res: unknown, next: () => void) { next(); }, { kind: 'audit', actions });
 }

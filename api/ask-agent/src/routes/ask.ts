@@ -265,10 +265,13 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // silently. Nothing is bypassed: an answer rating can only follow a turn that
   // was itself gated, and `requireAskAccess` still applies.
   //
-  // No quota: nothing is generated and no provider is contacted. Answers with
-  // the ordinary success envelope rather than a bare 204 — the browser client
-  // parses every 2xx as the envelope and treats an empty body as a malformed
-  // response, so a 204 would make every rating throw in the caller.
+  // No aiCalls reservation: nothing is generated and no provider is contacted.
+  // It is still metered like every route under the `/ask-agent` mount
+  // (app-routes): `apiCallsQuota` counts each 2xx as ONE apiCall and refuses it
+  // once the org's apiCalls are spent, and the per-org Ask rate limit applies.
+  // Answers with the ordinary success envelope rather than a bare 204 — the
+  // browser client parses every 2xx as the envelope and treats an empty body as
+  // a malformed response, so a 204 would make every rating throw in the caller.
   router.post('/feedback', requireAskAccess, audited('ask.feedback'), withRoute(async ({ req, res, orgId, userId }) => {
     const parsed = validateBody(req, AskFeedbackSchema);
     if (!parsed.ok) return sendBadRequest(res, parsed.error);

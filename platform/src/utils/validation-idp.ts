@@ -26,12 +26,9 @@ const idpProviderSchema = z.enum(IDP_PROVIDERS);
 
 /** AWS Cognito user-pool id, e.g. `us-east-1_Ab12Cd34`. NOT an AWS account id. */
 const userPoolIdSchema = z.string().regex(/^[\w-]+_[A-Za-z0-9]+$/, 'Invalid Cognito userPoolId');
-/** AWS region, e.g. `us-east-1`. */
-const awsRegionSchema = z.string().regex(/^[a-z]{2}-[a-z]+-\d$/, 'Invalid AWS region');
+/** AWS region, e.g. `us-east-1` or the multi-part `us-gov-west-1`. */
+const awsRegionSchema = z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d{1,2}$/, 'Invalid AWS region');
 
-/** Create/upsert an org IdP config. Core credentials are required non-empty
- *  strings; `generic-oidc` additionally requires a discoveryUrl, and `cognito`
- *  requires region + userPoolId (from which the discovery URL is derived). */
 /** Name of the id_token claim carrying group memberships. Claim names are
  *  JSON keys and are frequently namespaced (`cognito:groups`,
  *  `https://acme.example/groups`), so the shape is deliberately permissive —
@@ -125,6 +122,9 @@ function requiredFieldsPresent(data: {
   return !!data.provider && !!data.clientId && !!data.clientSecret;
 }
 
+/** Create/upsert an org IdP config. Core credentials are required non-empty
+ *  strings; `generic-oidc` additionally requires a discoveryUrl, and `cognito`
+ *  requires region + userPoolId (from which the discovery URL is derived). */
 export const orgIdpCreateSchema = z.object({
   orgId: z.string().min(1),
   protocol: idpProtocolSchema.optional(),

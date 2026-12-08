@@ -5,6 +5,7 @@ import { createLogger, createQuotaService, wireServiceSecurity } from '@pipeline
 import { createApp, runServer, attachRequestContext } from '@pipeline-builder/api-server';
 
 import { mountRoutes } from './app-routes.js';
+import { readEveryAskAgentSetting } from './read-every-setting.js';
 import { getDocsIndex } from './services/docs-index.js';
 
 const logger = createLogger('ask-agent');
@@ -30,6 +31,10 @@ logger.info('All /ask-agent routes registered');
 getDocsIndex()
   .then((index) => logger.info('Ask docs index ready', { chunks: index.size }))
   .catch((err) => logger.error('Failed to build ask docs index', { error: String(err) }));
+
+// Every knob read now: a bad value of one only read per call is recorded before
+// runServer's env check, so it refuses the boot instead of warning later.
+readEveryAskAgentSetting();
 
 // No datastore (see above): skip runServer's default PostgreSQL readiness probe.
 // Left on, the readiness guard would 503 every request until a Postgres

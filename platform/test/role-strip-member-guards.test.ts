@@ -35,6 +35,7 @@ jest.unstable_mockModule('../src/helpers/session-revocation.js', () => ({
 }));
 jest.unstable_mockModule('../src/models/index.js', () => ({
   PersonalAccessToken: {},
+  IdpGroupMapping: {},
   UserPreferences: {},
   Role: { find: (...a: unknown[]) => mockRoleFind(...a) },
   RoleAssignment: {

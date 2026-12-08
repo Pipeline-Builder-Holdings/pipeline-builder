@@ -11,7 +11,10 @@ USER root
 
 # ─── Prisma Cloud (twistcli) ───
 # twistcli is downloaded at runtime from the Prisma Cloud console URL
-# This ensures version compatibility with your console
+# This ensures version compatibility with your console. The build step runs as
+# uid 1000, so it lands in a directory that user owns (not /usr/local/bin).
+RUN install -d -o 1000 -g 1000 -m 0755 /opt/twistcli
+ENV PATH=/opt/twistcli:$PATH
 
 # ─── Checkov (Prisma Cloud IaC scanner - open source) ───
 # In its own virtualenv, not the system Python: on 26.10, python3-pip pulls the

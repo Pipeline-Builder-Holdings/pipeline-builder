@@ -50,3 +50,35 @@ describe('ASK_AGENT_MAX_STEPS', () => {
     expect((await freshConfig()).model.maxAgentSteps).toBe(20);
   });
 });
+
+describe('ASK_SCHEDULE_ENABLED', () => {
+  afterEach(() => { delete process.env.ASK_SCHEDULE_ENABLED; });
+
+  it('reads any spelling of a boolean, not only the exact lowercase `true`', async () => {
+    const config = await freshConfig();
+    for (const on of ['true', 'TRUE', 'True', '1', 'yes']) {
+      process.env.ASK_SCHEDULE_ENABLED = on;
+      expect([on, config.schedule.enabled]).toEqual([on, true]);
+    }
+    for (const off of ['false', 'FALSE', '0', 'no', '']) {
+      process.env.ASK_SCHEDULE_ENABLED = off;
+      expect([off, config.schedule.enabled]).toEqual([off, false]);
+    }
+  });
+});
+
+describe('readEveryAskAgentSetting', () => {
+  afterEach(() => { delete process.env.ASK_SCHEDULE_ENABLED; delete process.env.BEDROCK_ENABLED; });
+
+  it('reads every knob (ai-core\'s too), so a bad value of one read per call refuses the boot', async () => {
+    jest.resetModules();
+    const { readEveryAskAgentSetting } = await import('../src/read-every-setting.js');
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    process.env.ASK_SCHEDULE_ENABLED = 'sometimes';
+    process.env.BEDROCK_ENABLED = 'perhaps';
+    readEveryAskAgentSetting();
+    expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['ASK_SCHEDULE_ENABLED', 'BEDROCK_ENABLED']));
+    resetEnvProblems();
+  });
+});
