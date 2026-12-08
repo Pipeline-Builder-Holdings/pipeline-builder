@@ -8,7 +8,7 @@
 
 import jwt from 'jsonwebtoken';
 import { platformJwksCache } from '../services/jwks-cache.js';
-import { SERVICE_SUBJECT_PREFIX, isServiceKid, verifyServiceJwt } from '../services/service-keys.js';
+import { SERVICE_SUBJECT_PREFIX, assertServiceKeysReadable, isServiceKid, verifyServiceJwt } from '../services/service-keys.js';
 import { AUTH_METHODS, PRINCIPAL_TYPES, TOKEN_USES, type JwtPayload } from '../types/common.js';
 import { envStr, isProductionEnv } from '../utils/env.js';
 import { USER_TOKEN_ALGORITHM, decodeJwtHeader } from '../utils/jwk.js';
@@ -93,9 +93,12 @@ export async function verifyUserJwt<T = JwtPayload>(token: string): Promise<T> {
  * - a `kid` published in the per-service key bundle → an INTERNAL SERVICE token
  *   ({@link signServiceToken}), verified with that service's key; its `sub` must
  *   name the same service, so one service can never speak for another.
+ * - a token that claims `principalType: 'service'` but whose `kid` the bundle
+ *   does not publish → refused without touching the JWKS: 401 when the bundle
+ *   is readable, `ServiceKeyError` (503) when it is not.
  * - anything else → a platform-signed USER token, verified against platform's
  *   published JWKS. A token claiming `principalType: 'service'` is refused
- *   here: an internal identity may not ride the user signing key.
+ *   here too: an internal identity may not ride the user signing key.
  *
  * Anything that is not ES256 with a `kid` fails in both chains, which is what
  * makes "no HS256 token is accepted anywhere" a property of the code.
@@ -125,11 +128,29 @@ export async function verifyBearerToken(
     return claims;
   }
 
+  // A token that CLAIMS to be a service principal but whose `kid` the bundle
+  // does not publish. The claim is unverified, but it only picks WHICH refusal
+  // to give — the user chain below would refuse a service principal too. Without
+  // this, an unreadable bundle (a mount blip at boot) sent every peer's token
+  // down the user chain: a pointless JWKS refetch per request and a terminal
+  // 401 TOKEN_INVALID for what is really "keys unavailable" — the retryable 503
+  // `requireAuth` documents for the service chain.
+  if (claimsServicePrincipal(token)) {
+    assertServiceKeysReadable(); // throws ServiceKeyError → 503
+    throw new jwt.JsonWebTokenError('No published service key for this token');
+  }
+
   const claims = await verifyUserJwt(token);
   if (claims.principalType === 'service') {
     throw new jwt.JsonWebTokenError('Service principals may not be signed with the user signing key');
   }
   return claims;
+}
+
+/** Whether a token's UNVERIFIED payload names a service principal (routing only, never trust). */
+function claimsServicePrincipal(token: string): boolean {
+  const payload = jwt.decode(token, { json: true });
+  return payload?.principalType === 'service';
 }
 
 /**

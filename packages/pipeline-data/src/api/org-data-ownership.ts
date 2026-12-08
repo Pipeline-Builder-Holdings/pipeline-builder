@@ -156,6 +156,8 @@ export const ORG_DATA_OWNERSHIP: Readonly<Record<OrgDataOwner, OrgDataSlice>> = 
       t(schema.complianceScanSchedule, 'compliance_scan_schedules'),
       t(schema.complianceNotificationPreference, 'compliance_notification_preferences', ['webhook_secret']),
       t(schema.complianceNotificationLog, 'compliance_notification_log'),
+      // The billing-sync watermark (raw-SQL table): a deleted org's must not outlive it.
+      t(schema.complianceEntitlementWatermark, 'compliance_entitlement_watermark'),
     ],
   },
   'message': {

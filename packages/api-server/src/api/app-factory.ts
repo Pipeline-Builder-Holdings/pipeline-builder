@@ -14,10 +14,11 @@ import swaggerUi from 'swagger-ui-express';
 import { v7 as uuid } from 'uuid';
 import { etagMiddleware } from './etag-middleware.js';
 import { createEnvRedisIdempotencyStore, markRequestTimedOut, setIdempotencyStore, type IdempotencyStore } from './idempotency-middleware.js';
-import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
 import { requireMetricsScrapeToken } from './metrics-scrape-gate.js';
+import { metricsMiddleware, metricsHandler, incCounter, setGauge } from './metrics.js';
 import { createSharedRateLimitStore } from './rate-limit-store.js';
 import { readinessGuard, withReadinessState } from './readiness.js';
+import { installTerminalHandler } from './terminal-handler.js';
 import { currentTraceId } from './tracing.js';
 import { apiServerConfig } from '../config.js';
 import { SSEManager, SSE_REQUEST_ID_RE } from '../http/sse-connection-manager.js';
@@ -299,7 +300,7 @@ function mountRateLimiter(app: Express, serviceName: string): void {
  */
 export const REQUEST_TIMEOUT_MS = apiServerConfig.server.requestTimeoutMs;
 
-/** Request timeout, duration logging and HTTP metrics. */
+/** Request timeout and duration logging. */
 function applyRequestTelemetry(app: Express): void {
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setTimeout(REQUEST_TIMEOUT_MS, () => {
@@ -318,11 +319,15 @@ function applyRequestTelemetry(app: Express): void {
     const start = Date.now();
     res.on('finish', () => {
       const duration = Date.now() - start;
-      // Log `req.path` (no query string) — a stray `?token=`/`?ticket=` must not be
-      // persisted verbatim on every request (mirrors the authz-denial auditor's strip).
-      durationLogger.info(`${req.method} ${req.path} ${res.statusCode} ${duration}ms`, {
+      // The path without its query string — a stray `?token=`/`?ticket=` must not
+      // be persisted verbatim on every request (mirrors the authz-denial
+      // auditor's strip). From `originalUrl`, not `req.path`: a router that
+      // answered never restored its mount prefix, so `req.path` here is the
+      // mount-relative remainder (`/abc` for `/pipelines/abc`).
+      const path = req.originalUrl.split('?')[0];
+      durationLogger.info(`${req.method} ${path} ${res.statusCode} ${duration}ms`, {
         method: req.method,
-        path: req.path,
+        path,
         statusCode: res.statusCode,
         durationMs: duration,
         requestId: req.requestId,
@@ -331,8 +336,6 @@ function applyRequestTelemetry(app: Express): void {
     next();
   });
 
-  // Prometheus metrics middleware — records request duration and count
-  app.use(metricsMiddleware());
 }
 
 /**
@@ -456,6 +459,9 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   // instrumented module loads. `currentTraceId()` then reads the active span.
 
   const app = express();
+  // Uncaught errors and unmatched paths get the JSON error envelope, never
+  // Express's HTML page (a stack trace outside production).
+  installTerminalHandler(app);
 
   applySecurityHeaders(app, options, enableOpenApi);
   applyBodyParsing(app, options);
@@ -478,6 +484,12 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
     res.setHeader('X-Request-Id', requestId);
     runWithAuditContext(auditContextFromRequest(req, { requestId, traceId: currentTraceId() }), next);
   });
+
+  // HTTP metrics (request duration + count). Ahead of the readiness guard, the
+  // version gate and the global limiter, so their 503 / 426 / 429 answers are
+  // counted too — an outage the readiness guard answers must show up in the 5xx
+  // rate. Probe and scrape endpoints are skipped inside the middleware.
+  app.use(metricsMiddleware());
 
   mountInfraEndpoints(app, options, serviceName, enableOpenApi);
   // A CLI older than PIPELINE_MANAGER_MIN_VERSION gets 426 "run --upgrade"

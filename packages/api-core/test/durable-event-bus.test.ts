@@ -118,6 +118,22 @@ describe('durable event bus', () => {
   beforeEach(() => { jest.useRealTimers(); });
   afterEach(() => { jest.useRealTimers(); });
 
+  it('never issues BLOCK 0 (block forever): a 0 block time is raised to 1 ms', async () => {
+    const fake = makeFakeStream();
+    const blocks: number[] = [];
+    const read = fake.xreadgroup.bind(fake);
+    fake.xreadgroup = async (...args: (string | number)[]) => {
+      blocks.push(Number(args[6]));
+      return read(...args);
+    };
+    const bus = createRedisDurableEventBus(fake as never);
+    const sub = bus.subscribe({ topic: 't', group: 'g', consumer: 'c', handler: async () => undefined, blockMs: 0 });
+    await new Promise((r) => setTimeout(r, 20));
+    await sub.stop();
+    expect(blocks.length).toBeGreaterThan(0);
+    expect(blocks.every((b) => b >= 1)).toBe(true);
+  });
+
   it('publish XADDs and returns the stream id', async () => {
     const fake = makeFakeStream();
     const bus = createRedisDurableEventBus(fake as never);

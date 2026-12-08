@@ -28,6 +28,26 @@ describe('WIZARD_STEPS', () => {
 // validateStep
 // ---------------------------------------------------------------------------
 describe('validateStep', () => {
+  // POST/PUT /pipelines refuse a description over 2000 characters and more than
+  // 50 keywords (or one over 64): step 0 says so before the server does.
+  it('refuses on step 0 the description and keywords the pipeline service refuses', () => {
+    const state = createInitialFormState();
+    state.description = 'd'.repeat(2001);
+    state.keywords = Array.from({ length: 51 }, (_, i) => `k${i}`).join(', ');
+    let errors = validateStep(state, 0);
+    expect(errors.description).toMatch(/2000/);
+    expect(errors.keywords).toMatch(/50/);
+
+    state.description = 'd'.repeat(2000);
+    state.keywords = `ok, ${'k'.repeat(65)}`;
+    errors = validateStep(state, 0);
+    expect(errors.description).toBeUndefined();
+    expect(errors.keywords).toMatch(/64/);
+
+    state.keywords = Array.from({ length: 50 }, () => 'k'.repeat(64)).join(', ');
+    expect(validateStep(state, 0).keywords).toBeUndefined();
+  });
+
   it('should return pipeline errors for step 0', () => {
     const state = createInitialFormState();
     // project empty — an error; the organization is the server-set identity, never one;

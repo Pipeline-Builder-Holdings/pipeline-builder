@@ -96,8 +96,10 @@ export {
 // handling (`signServiceJwt`, the bundle, the test reset hook) is reachable only
 // by deep import from inside api-core and its testing helpers.
 export {
+  assertServiceKeysReadable,
   isServiceKid,
   OPT_IN_SERVICE_SIGNERS,
+  ServiceKeyError,
   serviceIdentity,
   verifyServiceJwt,
   withoutServiceAuthorityClaims,

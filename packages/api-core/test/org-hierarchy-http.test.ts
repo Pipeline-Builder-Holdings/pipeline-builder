@@ -126,6 +126,29 @@ describe('fetchParentOrgId', () => {
     mockGet.mockRejectedValue(new Error('ETIMEDOUT'));
     await expect(fetchParentOrgId('child', OPTS)).rejects.toThrow('ETIMEDOUT');
   });
+
+  // Platform answers a root org with an EXPLICIT `parentOrgId: null`. A strict
+  // caller (a compliance scan, report scoping) reading a body without that
+  // field as "root" would treat a team as parent-less and skip its parent's
+  // inherited rules — exactly what `throwOnHttpError` exists to prevent.
+  it.each([
+    ['no data', { success: true }],
+    ['no parentOrgId field', { data: {} }],
+    ['a non-string parent', { data: { parentOrgId: 42 } }],
+  ])('throws on a malformed 200 body (%s) when throwOnHttpError is set', async (_label, body) => {
+    mockGet.mockResolvedValue({ statusCode: 200, body, headers: {} });
+    await expect(fetchParentOrgId('child', { ...OPTS, throwOnHttpError: true })).rejects.toThrow(/malformed body/);
+  });
+
+  it('still reads an explicit null parent as a root org when throwOnHttpError is set', async () => {
+    mockGet.mockResolvedValue({ statusCode: 200, body: { data: { parentOrgId: null } }, headers: {} });
+    await expect(fetchParentOrgId('root', { ...OPTS, throwOnHttpError: true })).resolves.toBeUndefined();
+  });
+
+  it('never returns a non-string parent to a lenient caller', async () => {
+    mockGet.mockResolvedValue({ statusCode: 200, body: { data: { parentOrgId: 42 } }, headers: {} });
+    await expect(fetchParentOrgId('child', OPTS)).resolves.toBeUndefined();
+  });
 });
 
 describe('fetchOrgNames', () => {

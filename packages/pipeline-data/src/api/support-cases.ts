@@ -12,7 +12,7 @@
  */
 
 import { LIVE_SUPPORT_CASE_STATUSES, type SupportCaseStatus } from '@pipeline-builder/api-core';
-import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, ne, not, sql, type SQL } from 'drizzle-orm';
 import { CURSOR_SORT_KEY, decodeCursor, encodeCursor, isCastableTo, keysetAfter } from './keyset-cursor.js';
 import { schema } from '../database/drizzle-schema.js';
 import type { SupportCase } from '../database/schema/support.js';
@@ -864,11 +864,18 @@ async function lockContactCaps(tx: Parameters<Parameters<typeof withTenantTx>[0]
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`support-contact-cap:${lockKey}`}))`);
 }
 
-/** Live contacts (or live premium contacts) in the scope, read inside the caller's tx. */
+/**
+ * Live contacts (or live premium contacts) in the scope OTHER than `target`,
+ * read inside the caller's tx. The target's own live row is left out: a write
+ * about a contact who already holds the slot (re-designating them, re-upgrading
+ * a premium one) takes no new slot, so counting it refused an idempotent repeat
+ * at the cap.
+ */
 async function countContactsIn(
   tx: Parameters<Parameters<typeof withTenantTx>[0]>[0],
   scope: readonly string[],
   premiumOnly: boolean,
+  target: { orgId: string; userId: string },
 ): Promise<number> {
   if (scope.length === 0) return 0;
   const rows = await tx
@@ -878,6 +885,7 @@ async function countContactsIn(
       inArray(schema.supportContact.orgId, [...scope]),
       eq(schema.supportContact.isActive, true),
       ...(premiumOnly ? [eq(schema.supportContact.isPremium, true)] : []),
+      not(and(eq(schema.supportContact.orgId, target.orgId), eq(schema.supportContact.userId, target.userId))!),
     ));
   return rows[0]?.n ?? 0;
 }
@@ -904,14 +912,23 @@ export async function designateSupportContact(
   return withTenantTx(async (tx) => {
     if (caps.limit !== -1 || (isPremium && caps.premiumLimit !== -1)) {
       await lockContactCaps(tx, caps.lockKey);
-      if (caps.limit !== -1 && await countContactsIn(tx, caps.scope, false) >= caps.limit) return 'contact_cap';
-      if (isPremium && caps.premiumLimit !== -1 && await countContactsIn(tx, caps.scope, true) >= caps.premiumLimit) {
+      const target = { orgId, userId };
+      if (caps.limit !== -1 && await countContactsIn(tx, caps.scope, false, target) >= caps.limit) return 'contact_cap';
+      if (isPremium && caps.premiumLimit !== -1 && await countContactsIn(tx, caps.scope, true, target) >= caps.premiumLimit) {
         return 'premium_cap';
       }
     }
+    // Re-designating a LIVE contact is idempotent, except that asking for
+    // premium upgrades them (the premium cap was checked above): the caller
+    // reports `isPremium` from the request, so a silent no-op left a standard
+    // contact reported — and audited — as premium. Never a downgrade.
     await tx.insert(schema.supportContact)
       .values({ orgId, userId, designatedBy, isPremium })
-      .onConflictDoNothing();
+      .onConflictDoUpdate({
+        target: [schema.supportContact.orgId, schema.supportContact.userId],
+        targetWhere: sql`${schema.supportContact.isActive} = true`,
+        set: { isPremium: sql`${schema.supportContact.isPremium} OR excluded.is_premium` },
+      });
     return 'designated';
   });
 }
@@ -981,7 +998,7 @@ export async function setSupportContactPremium(
   return withTenantTx(async (tx) => {
     if (isPremium && caps.premiumLimit !== -1) {
       await lockContactCaps(tx, caps.lockKey);
-      if (await countContactsIn(tx, caps.scope, true) >= caps.premiumLimit) return 'premium_cap';
+      if (await countContactsIn(tx, caps.scope, true, { orgId, userId }) >= caps.premiumLimit) return 'premium_cap';
     }
     const rows = await tx
       .update(schema.supportContact)

@@ -122,23 +122,33 @@ function maskIds(path: string): string {
  * `/metrics` endpoint that is not auth-gated by default.
  */
 export function routeLabel(req: Pick<Request, 'route' | 'baseUrl'>): string {
-  const base = maskIds(req.baseUrl ?? '');
+  // Lowercased: Express matches mount paths case-insensitively and `baseUrl`
+  // echoes the caller's spelling, so `/PIPELINES` and `/PiPeLiNeS` would each
+  // be a series of their own.
+  const base = maskIds(req.baseUrl ?? '').toLowerCase();
   if (req.route?.path) return base + String(req.route.path);
   return base ? `${base}/*` : '<unmatched>';
 }
 
+/** Liveness / readiness probes and the scrape endpoint: not counted as traffic. */
+const UNMETERED_PATHS = new Set(['/health', '/ready', '/metrics']);
+
 /**
  * Express middleware that records request duration and count.
  *
- * Must be registered before route handlers so `res.on('finish')` fires
- * after the response is sent.
+ * Must be registered before every middleware that can answer a request (the
+ * readiness guard, the limiters) and before route handlers, so their answers
+ * are counted; `res.on('finish')` fires after the response is sent.
  */
 export function metricsMiddleware() {
   return (req: Request, res: Response, next: NextFunction): void => {
-    // NOTE: no /metrics or /health skip needed here — both endpoints are
-    // registered in app-factory BEFORE this middleware (createHealthRouter and
-    // app.get('/metrics') both terminate the response), so neither ever reaches
-    // this handler.
+    // Mounted ahead of the probe and scrape endpoints (so the readiness guard's
+    // and the limiters' answers are counted), which therefore skip it here:
+    // orchestrator probes and Prometheus scrapes are not traffic.
+    if (UNMETERED_PATHS.has(req.path.toLowerCase())) {
+      next();
+      return;
+    }
     const end = httpRequestDuration.startTimer();
 
     res.on('finish', () => {

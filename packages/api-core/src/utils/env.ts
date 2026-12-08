@@ -27,6 +27,15 @@ export function envNameFragment(name: string): string {
 }
 
 /**
+ * The longest delay Node's `setTimeout` / `setInterval` honour (2^31 - 1 ms).
+ * A larger one fires after 1 ms instead (with a `TimeoutOverflowWarning`), so a
+ * "30 day" timeout would time every call out at once and a "30 day" interval
+ * would spin. Pass it as `max` to every millisecond knob that becomes a timer
+ * delay, which turns such a value into a refused boot.
+ */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/**
  * Values an operator SET that a reader could not honour as written, keyed by
  * variable name. A reader never throws, because many of them run at import time
  * (a module constant, a config object) and in test suites that pin the

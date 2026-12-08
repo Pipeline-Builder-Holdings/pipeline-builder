@@ -325,6 +325,20 @@ export const complianceNotificationPreference = pgTable('compliance_notification
 });
 
 /**
+ * Per-org watermark for the billing → compliance entitlement sync: the newest
+ * entitlement change (`occurredAt`) already applied, so an out-of-order push
+ * can't revert a newer state. Read and written with raw SQL by the compliance
+ * service's entitlement-watermark store; declared here so the org-data
+ * ownership map (and so the org purge) covers it.
+ *
+ * @table compliance_entitlement_watermark
+ */
+export const complianceEntitlementWatermark = pgTable('compliance_entitlement_watermark', {
+  orgId: text('org_id').primaryKey(),
+  lastOccurredAt: timestamp('last_occurred_at', { withTimezone: true }).notNull(),
+});
+
+/**
  * Log of all compliance notifications sent.
  *
  * @table compliance_notification_log

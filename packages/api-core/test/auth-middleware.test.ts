@@ -11,7 +11,7 @@ import { isSystemAdmin, requirePermission, requireSystemAdmin, setAuthzDenialAud
 import type { AuthzDenialInfo } from '../src/middleware/permission-gates.js';
 import { setTokenRevocationStore, isAccessTokenRevoked, type TokenRevocationStore } from '../src/middleware/revocation.js';
 import { signServiceToken, getServiceAuthHeader, isServicePrincipal, verifyServicePrincipal } from '../src/middleware/service-tokens.js';
-import { verifyServiceJwt } from '../src/services/service-keys.js';
+import { _resetServiceKeysForTests, verifyServiceJwt } from '../src/services/service-keys.js';
 import type { AnyFn } from '../src/testing/any-fn.js';
 import { installTestServiceKeys, type TestServiceKeysHandle } from '../src/testing/service-tokens.js';
 import {
@@ -391,6 +391,51 @@ describe('isSystemAdmin', () => {
 // Service tokens are minted by callers who can't forward a user JWT (cron,
 // webhooks, queue workers). They must satisfy `requireAuth` end-to-end and
 // be distinguishable from real user tokens via `isServicePrincipal`.
+
+describe('requireAuth — a service token the key bundle cannot vouch for', () => {
+  async function run(token: string) {
+    const req = createMockReq({ headers: { authorization: `Bearer ${token}` } });
+    const res = createMockRes();
+    const next = jest.fn<AnyFn>();
+    requireAuth(req, res, next);
+    await settle();
+    return { res, next };
+  }
+
+  it('answers a retryable 503 (not 401 TOKEN_INVALID) while the bundle cannot be read', async () => {
+    const token = serviceToken('billing', { orgId: 'org-1', role: 'member' });
+    const bundleFile = process.env.SERVICE_KEY_BUNDLE_FILE;
+    process.env.SERVICE_KEY_BUNDLE_FILE = `${bundleFile}.missing`;
+    _resetServiceKeysForTests();
+    try {
+      const { res, next } = await run(token);
+      expect(next).not.toHaveBeenCalled();
+      expect(res._status).toBe(503);
+      expect((res._json as { code: string }).code).toBe('SERVICE_UNAVAILABLE');
+      // Never routed down the USER chain: no JWKS round-trip for a service kid.
+      expect(jwks.fetchCount()).toBe(0);
+    } finally {
+      process.env.SERVICE_KEY_BUNDLE_FILE = bundleFile;
+      _resetServiceKeysForTests();
+    }
+  });
+
+  it('refuses 401 TOKEN_INVALID, without a JWKS round-trip, when the readable bundle does not publish its kid', async () => {
+    const token = serviceToken('billing', { orgId: 'org-1', role: 'member' });
+    serviceKeys.publish(['platform', 'compliance', 'plugin', 'evil']);
+    _resetServiceKeysForTests();
+    try {
+      const { res, next } = await run(token);
+      expect(next).not.toHaveBeenCalled();
+      expect(res._status).toBe(401);
+      expect((res._json as { code: string }).code).toBe('TOKEN_INVALID');
+      expect(jwks.fetchCount()).toBe(0);
+    } finally {
+      serviceKeys.publish(['billing', 'platform', 'compliance', 'plugin', 'evil']);
+      _resetServiceKeysForTests();
+    }
+  });
+});
 
 describe('signServiceToken', () => {
   /** Verify through the per-service chain, as a peer service would. */
@@ -842,6 +887,49 @@ describe('requireAuth — read-only impersonation (S1)', () => {
 
   it('does not affect a normal token writing', async () => {
     expect((await runAuth(await reqWith('POST', {}))).passed).toBe(true);
+  });
+});
+
+describe('requireAuth — a revoked credential is refused before any authorization gate', () => {
+  afterEach(() => { setTokenRevocationStore(undefined); setAuthzDenialAuditor(undefined); });
+
+  function runAuth(req: Request, options?: Parameters<typeof requireAuth>[0]) {
+    return new Promise<{ status: number; passed: boolean; body?: any }>((resolve) => {
+      const res = createMockRes();
+      const origJson = res.json.bind(res);
+      (res as any).json = (b: unknown) => { const r = origJson(b); resolve({ status: res._status, passed: false, body: b }); return r; };
+      const done = () => resolve({ status: 0, passed: true });
+      if (options) requireAuth(options as never)(req, res, done);
+      else requireAuth(req, res, done);
+    });
+  }
+  async function reqWith(method: string, claims: Record<string, unknown>) {
+    const token = await userToken({ sub: 'target', organizationId: 'org1', tokenVersion: 1, ...claims });
+    return createMockReq({ method, headers: { authorization: `Bearer ${token}` } } as Partial<Request>);
+  }
+
+  it('an ENDED read-only impersonation session writing gets 401 TOKEN_REVOKED, not the read-only 403, and no authz.denied', async () => {
+    const denials: AuthzDenialInfo[] = [];
+    setAuthzDenialAuditor((i) => denials.push(i));
+    setTokenRevocationStore(revocationStore({ getCurrentVersion: async () => 1, getSessionRevocation: async () => 'revoked' }));
+    const out = await runAuth(await reqWith('POST', { impersonatorId: 'sysadmin', impersonationReadOnly: true, jti: 'sess-x' }));
+    expect(out.status).toBe(401);
+    expect(JSON.stringify(out.body)).toContain('TOKEN_REVOKED');
+    expect(denials).toHaveLength(0);
+  });
+
+  it('a revoked single-factor session on a minAssurance route gets TOKEN_REVOKED (sign in again), not MFA_REQUIRED', async () => {
+    setTokenRevocationStore(revocationStore({ getCurrentVersion: async () => 5 }));
+    const out = await runAuth(await reqWith('GET', { tokenVersion: 3 }), { minAssurance: 2 });
+    expect(out.status).toBe(401);
+    expect(JSON.stringify(out.body)).toContain('TOKEN_REVOKED');
+  });
+
+  it('a revoked bootstrap enrolment session gets TOKEN_REVOKED, not MFA_ENROLLMENT_REQUIRED', async () => {
+    setTokenRevocationStore(revocationStore({ getCurrentVersion: async () => 5 }));
+    const out = await runAuth(await reqWith('GET', { tokenVersion: 3, mfaEnrollmentPending: true }));
+    expect(out.status).toBe(401);
+    expect(JSON.stringify(out.body)).toContain('TOKEN_REVOKED');
   });
 });
 

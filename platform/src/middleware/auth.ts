@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { clientVersionOf, createLogger, ErrorCode, hasValidIdentityClaims, isOpaqueApiKey, isServiceTokenDenied, isSystemAdmin, recordAuthzDenial, requireInternalService, resolveUserPermissions, runDeferredQuotaCheck, sendError, tagRouteGate } from '@pipeline-builder/api-core';
+import { clientVersionOf, createLogger, ErrorCode, hasValidIdentityClaims, isOpaqueApiKey, isServiceTokenDenied, isSystemAdmin, recordAuthzDenial, requireInternalService, resolveUserPermissions, runDeferredQuotaCheck, sendError, ServiceKeyError, tagRouteGate } from '@pipeline-builder/api-core';
 import { isAdminOrgRole, type OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { Request, RequestHandler, Response, NextFunction } from 'express';
 import { denyReadOnlyImpersonationWrite, isWriteBlockedByImpersonation } from './require-write-access.js';
@@ -161,6 +161,19 @@ function denyToken(res: Response, reason: 'verify_failed' | 'wrong_token_type' |
 }
 
 /**
+ * Answer a token whose validity is UNKNOWN because the per-service key bundle
+ * could not be read (`ServiceKeyError` from `verifyPlatformJwt`): a retryable
+ * 503, as api-core's `requireAuth` answers it — never a 401 that tells a peer
+ * service its token is bad during our mount blip. Returns true when it answered.
+ */
+function refuseKeysUnavailable(res: Response, error: unknown): boolean {
+  if (!(error instanceof ServiceKeyError)) return false;
+  logger.warn('Rejecting request: service signing keys unavailable', { error: error.message });
+  sendError(res, 503, 'Token verification is temporarily unavailable; please retry', ErrorCode.SERVICE_UNAVAILABLE);
+  return true;
+}
+
+/**
  * The Bearer credential, or `undefined` once the 401 has already been written.
  *
  * A MISSING header and a MALFORMED one answer with different codes on purpose:
@@ -284,7 +297,8 @@ export async function requireAuth(
   let decoded: AccessTokenPayload;
   try {
     decoded = verifyAccessToken(token);
-  } catch {
+  } catch (error) {
+    if (refuseKeysUnavailable(res, error)) return;
     // Token verification failed - return unauthorized without exposing error details
     return denyToken(res, 'verify_failed');
   }
@@ -538,7 +552,8 @@ export async function requireServiceAuth(
     // organizationId without re-decoding the token.
     req.user = decoded;
     next();
-  } catch {
+  } catch (error) {
+    if (refuseKeysUnavailable(res, error)) return;
     return sendError(res, 401, 'Token invalid', ErrorCode.TOKEN_INVALID);
   }
 }

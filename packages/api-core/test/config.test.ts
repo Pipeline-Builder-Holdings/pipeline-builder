@@ -60,6 +60,52 @@ describe('apiCoreConfig', () => {
     expect(problems().get(name)).toMatch(/not an integer/);
   });
 
+  // Node's setTimeout/setInterval treat a delay past 2^31-1 ms as 1 ms (with a
+  // TimeoutOverflowWarning), so a "30 day" timeout or interval would fire at
+  // once: every internal call timing out instantly, a drain loop spinning.
+  it.each([
+    ['HTTP_CLIENT_TIMEOUT_MS', (c: any) => c.httpClient.timeoutMs],
+    ['HTTP_CLIENT_RETRY_DELAY_MS', (c: any) => c.httpClient.retryDelayMs],
+    ['HTTP_CLIENT_MAX_RETRY_AFTER_MS', (c: any) => c.httpClient.maxRetryAfterMs],
+    ['QUOTA_CHECK_TIMEOUT_MS', (c: any) => c.quota.checkTimeoutMs],
+    ['QUOTA_SERVICE_TIMEOUT_MS', (c: any) => c.quota.requestTimeoutMs],
+    ['COMPLIANCE_VALIDATE_TIMEOUT_MS', (c: any) => c.compliance.validateTimeoutMs],
+    ['AUDIT_SPOOL_DRAIN_INTERVAL_MS', (c: any) => c.auditSpool.drainIntervalMs],
+    ['LEADER_LOCK_DEFAULT_TTL_MS', (c: any) => c.leaderLock.defaultTtlMs],
+    ['LEADER_LOCK_READY_TIMEOUT_MS', (c: any) => c.leaderLock.readyTimeoutMs],
+    ['REDIS_REQUEST_READY_TIMEOUT_MS', (c: any) => c.redis.requestReadyTimeoutMs],
+  ])('%s past the Node timer ceiling is recorded and clamped', async (name, get) => {
+    process.env[name] = '3000000000';
+    try {
+      const { cfg, problems } = await fresh();
+      expect(get(cfg)).toBe(2_147_483_647);
+      expect(problems().get(name)).toMatch(/outside the allowed range/);
+    } finally {
+      delete process.env[name];
+    }
+  });
+
+  // BLOCK 0 is "block forever" to XREADGROUP: the consumer would never reclaim,
+  // dead-letter or stop. A min-idle of 0 lets every consumer steal a peer's
+  // in-flight entries on each pass, so a slow-but-healthy handler's entry is
+  // redelivered concurrently and dead-lettered after maxDeliveries passes.
+  // An org's AI switch-off must take effect within the same 5 minutes a
+  // cleared key does (ORG_AI_KEY_TTL_MS), not whenever a long TTL lapses.
+  it.each([
+    ['EVENT_BUS_BLOCK_MS', '0', (c: any) => c.eventBus.blockMs, 1],
+    ['EVENT_BUS_MIN_IDLE_MS', '0', (c: any) => c.eventBus.minIdleMs, 1000],
+    ['ORG_AI_ACCESS_TTL_MS', '86400000', (c: any) => c.orgAi.accessTtlMs, 300_000],
+  ])('%s=%s is recorded and clamped', async (name, raw, get, want) => {
+    process.env[name] = raw;
+    try {
+      const { cfg, problems } = await fresh();
+      expect(get(cfg)).toBe(want);
+      expect(problems().get(name)).toMatch(/outside the allowed range/);
+    } finally {
+      delete process.env[name];
+    }
+  });
+
   it('records a leader-lock TTL below its 1 s floor', async () => {
     process.env.LEADER_LOCK_DEFAULT_TTL_MS = '10';
     const { cfg, problems } = await fresh();

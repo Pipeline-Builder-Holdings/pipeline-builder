@@ -153,14 +153,50 @@ async function pkOf(table: string): Promise<string> {
   return r.rows[0].attname;
 }
 
+/** Catalog entities carrying the three-rung `visibility` ladder (besides pipeline_templates). */
+const VISIBILITY_CATALOG_TABLES = ['pipelines', 'plugins', 'dashboards'] as const;
+
+/**
+ * Org-private configuration, delivery state, live tokens and operational data:
+ * OWN ORG ONLY, with no system-org read carve-out (the system org's webhook
+ * URLs, webhook secrets, unsubscribe tokens, reports, deploy analytics and
+ * security findings are its own business).
+ */
+const ORG_PRIVATE_TABLES = [
+  'org_alert_destinations', 'alert_destination_status', 'org_alert_rules',
+  'compliance_notification_preferences', 'compliance_notification_log',
+  'compliance_audit_log', 'compliance_exemptions', 'compliance_rule_subscriptions',
+  'compliance_scans', 'compliance_scan_schedules',
+  'plugin_security_notification_prefs',
+  'report_definitions', 'report_runs', 'report_share_links', 'report_recipients',
+  'pipeline_registry', 'pipeline_events',
+  'deployment_outcomes', 'ingest_health', 'incidents', 'dora_settings',
+  'dora_deployments', 'execution_daily_rollups',
+  'pipeline_plugin_resolution', 'plugin_vuln_exposure',
+  'pipeline_step_lookups', 'pipeline_security_reports',
+  'pipeline_step_manifests', 'plugin_installs', 'plugin_install_policies',
+  'plugin_advisory_deliveries',
+  'support_cases', 'support_case_counters',
+] as const;
+
+/** The only tables that keep the "every org reads the system org's rows" carve-out. */
+const SYSTEM_SHARED_TABLES = [
+  'compliance_policies', 'compliance_rules', 'compliance_rule_history',
+  'compliance_entitlement_watermark', 'plugin_kept_setup_images', 'support_contacts',
+] as const;
+
 /** Tables governed by the GENERIC org-scope policy set (have `org_id` + rls_org_read). */
 async function genericTables(): Promise<string[]> {
   // `org_toolchain_default*` reuse the rls_org_* names for their own-org legs but
   // have NO system-row-visible carve-out (system org reads all instead), so the
   // generic expectations don't apply — they get their own suite below.
+  // The visibility-ladder catalog entities reuse the rls_org_* names too, but
+  // their system-row carve-out is limited to the PUBLIC rung — their own suite
+  // below.
   const dedicated = new Set([
     'messages', 'message_attachments', 'pipeline_templates',
     'org_toolchain_default', 'org_toolchain_default_history',
+    ...VISIBILITY_CATALOG_TABLES,
   ]);
   const r = await db.query<{ tablename: string }>(
     `SELECT DISTINCT p.tablename FROM pg_policies p
@@ -216,7 +252,9 @@ describe('reflection: every tenant table is RLS-enabled and FORCEd', () => {
 describe('generic org-scoped tables — per-table isolation', () => {
   it('isolates every table: cross-org invisible + unwritable, system readable but not writable', async () => {
     const tables = await genericTables();
-    expect(tables.length).toBeGreaterThanOrEqual(28);
+    // Exactly the shared-content tables: a new table must not silently pick up
+    // the system-row read carve-out.
+    expect([...tables].sort()).toEqual([...SYSTEM_SHARED_TABLES].sort());
     const failures: string[] = [];
 
     for (const table of tables) {
@@ -398,9 +436,110 @@ describe('message_attachments — follow the message; writes are the uploader’
   });
 });
 
+describe('messages + attachments sent BY the system org — only their recipient reads them', () => {
+  // Staff replies to a tenant's support case, and the files attached to them,
+  // are system-org rows addressed to ONE tenant. A blanket "every org reads the
+  // system org's rows" carve-out handed every other tenant that conversation.
+  it('a system-org message to org B, and its attachment, are invisible to org A', async () => {
+    const toB = await seed('messages', SYSTEM_ORG, { recipient_org_id: ORG_B });
+    const att = await seed('message_attachments', SYSTEM_ORG, { message_id: toB.id });
+    const broadcast = await seed('messages', SYSTEM_ORG, { recipient_org_id: '*' });
+    await asTenant(db, { orgId: ORG_A }, async (q) => {
+      const ids = (await q.query<{ id: string }>('SELECT id FROM messages WHERE id = ANY($1)', [[toB.id, broadcast.id]])).rows.map((r) => r.id);
+      expect(ids).toEqual([broadcast.id]);
+      expect((await q.query('SELECT id FROM message_attachments WHERE id = $1', [att.id])).rows).toHaveLength(0);
+    });
+    await asTenant(db, { orgId: ORG_B }, async (q) => {
+      expect((await q.query('SELECT id FROM messages WHERE id = $1', [toB.id])).rows).toHaveLength(1);
+      expect((await q.query('SELECT id FROM message_attachments WHERE id = $1', [att.id])).rows).toHaveLength(1);
+    });
+  });
+});
+
+describe('catalog entities (pipelines, plugins, dashboards) — the system carve-out is the PUBLIC rung only', () => {
+  // A system-org pipeline's `props` carries source tokens and env, a plugin row
+  // its build configuration: the generic "every org reads the system org's rows"
+  // carve-out exposed the system org's PRIVATE and ORG-rung rows to every
+  // tenant. Only the public rung is the shared catalog (the app layer's own rule).
+  it.each(VISIBILITY_CATALOG_TABLES)('%s: own rows + system PUBLIC only; system private/org and other orgs invisible', async (table) => {
+    const pub = await seed(table, SYSTEM_ORG, { visibility: 'public' });
+    const priv = await seed(table, SYSTEM_ORG, { visibility: 'private' });
+    const orgRung = await seed(table, SYSTEM_ORG, { visibility: 'org' });
+    const other = await seed(table, ORG_B, { visibility: 'public' });
+    const own = await seed(table, ORG_A, { visibility: 'private' });
+    const all = [pub.id, priv.id, orgRung.id, other.id, own.id];
+    await asTenant(db, { orgId: ORG_A }, async (q) => {
+      const ids = (await q.query<{ id: string }>(`SELECT id FROM ${table} WHERE id = ANY($1)`, [all])).rows.map((r) => r.id);
+      expect(ids.sort()).toEqual([pub.id, own.id].sort());
+      expect((await q.query(`DELETE FROM ${table} WHERE id = $1`, [pub.id])).affectedRows).toBe(0);
+      expect((await q.query(`UPDATE ${table} SET org_id = org_id WHERE id = ANY($1)`, [[pub.id, other.id]])).affectedRows).toBe(0);
+      expect((await q.query(`UPDATE ${table} SET org_id = org_id WHERE id = $1`, [own.id])).affectedRows).toBe(1);
+    });
+    await expectRlsError(asTenant(db, { orgId: ORG_A }, (q) =>
+      q.query(`UPDATE ${table} SET org_id = $2 WHERE id = $1`, [own.id, ORG_B])));
+    // The system org reads all of its own rows; a sysadmin reaches every org's.
+    await asTenant(db, { orgId: SYSTEM_ORG }, async (q) => {
+      expect((await q.query(`SELECT id FROM ${table} WHERE id = ANY($1)`, [all])).rows).toHaveLength(3);
+    });
+    await asTenant(db, { orgId: ORG_A, isSysadmin: true }, async (q) => {
+      expect((await q.query(`SELECT id FROM ${table} WHERE id = ANY($1)`, [all])).rows).toHaveLength(5);
+    });
+    // No tenant context: the public system catalog only.
+    await asTenant(db, {}, async (q) => {
+      expect((await q.query<{ id: string }>(`SELECT id FROM ${table} WHERE id = ANY($1)`, [all])).rows.map((r) => r.id)).toEqual([pub.id]);
+    });
+  });
+
+  it('dashboard_panels of a NON-public system dashboard are invisible to other orgs', async () => {
+    const privDash = await seed('dashboards', SYSTEM_ORG, { visibility: 'org' });
+    const pubDash = await seed('dashboards', SYSTEM_ORG, { visibility: 'public' });
+    const hidden = await seed('dashboard_panels', SYSTEM_ORG, { dashboard_id: privDash.id });
+    const shown = await seed('dashboard_panels', SYSTEM_ORG, { dashboard_id: pubDash.id });
+    await asTenant(db, { orgId: ORG_A }, async (q) => {
+      const ids = (await q.query<{ id: string }>('SELECT id FROM dashboard_panels WHERE id = ANY($1)', [[hidden.id, shown.id]])).rows.map((r) => r.id);
+      expect(ids).toEqual([shown.id]);
+    });
+  });
+});
+
+describe('org-private config, delivery state and tokens — own org only (no system-org read carve-out)', () => {
+  // The system org's alert destination targets (Slack / webhook URLs), webhook
+  // secrets, report unsubscribe tokens and share-link hashes were readable by
+  // EVERY org through the generic system-row carve-out — and
+  // `listEnabledAlertDestinations` documents RLS as its tenancy gate.
+  it.each(ORG_PRIVATE_TABLES)('%s: own row visible; other org AND system org invisible and unwritable', async (table) => {
+    const pk = await pkOf(table);
+    const a = await seed(table, ORG_A);
+    const b = await seed(table, ORG_B);
+    const sys = await seed(table, SYSTEM_ORG);
+    const all = [a[pk], b[pk], sys[pk]];
+    await asTenant(db, { orgId: ORG_A }, async (q) => {
+      const seen = (await q.query<{ id: unknown }>(`SELECT ${pk} AS id FROM ${table} WHERE ${pk} = ANY($1)`, [all])).rows.map((r) => r.id);
+      expect(seen).toEqual([a[pk]]);
+      expect((await q.query(`UPDATE ${table} SET org_id = org_id WHERE ${pk} = ANY($1)`, [[b[pk], sys[pk]]])).affectedRows).toBe(0);
+      expect((await q.query(`DELETE FROM ${table} WHERE ${pk} = ANY($1)`, [[b[pk], sys[pk]]])).affectedRows).toBe(0);
+      expect((await q.query(`UPDATE ${table} SET org_id = org_id WHERE ${pk} = $1`, [a[pk]])).affectedRows).toBe(1);
+    });
+    await expectRlsError(asTenant(db, { orgId: ORG_A }, (q) =>
+      q.query(`UPDATE ${table} SET org_id = $2 WHERE ${pk} = $1`, [a[pk], ORG_B])));
+    // The system org (without the sysadmin flag) is a tenant here like any other.
+    await asTenant(db, { orgId: SYSTEM_ORG }, async (q) => {
+      const seen = (await q.query<{ id: unknown }>(`SELECT ${pk} AS id FROM ${table} WHERE ${pk} = ANY($1)`, [all])).rows.map((r) => r.id);
+      expect(seen).toEqual([sys[pk]]);
+    });
+    await asTenant(db, { orgId: ORG_A, isSysadmin: true }, async (q) => {
+      expect((await q.query(`SELECT ${pk} FROM ${table} WHERE ${pk} = ANY($1)`, [all])).rows).toHaveLength(3);
+    });
+    await asTenant(db, {}, async (q) => {
+      expect((await q.query(`SELECT ${pk} FROM ${table} WHERE ${pk} = ANY($1)`, [all])).rows).toHaveLength(0);
+    });
+  });
+});
+
 describe('dashboard_panels — scoped through the dashboard', () => {
   it('system panels are readable but not deletable; other orgs’ panels are invisible', async () => {
-    const sysPanel = await seed('dashboard_panels', SYSTEM_ORG);
+    const sysDash = await seed('dashboards', SYSTEM_ORG, { visibility: 'public' });
+    const sysPanel = await seed('dashboard_panels', SYSTEM_ORG, { dashboard_id: sysDash.id });
     const bPanel = await seed('dashboard_panels', ORG_B);
     const aPanel = await seed('dashboard_panels', ORG_A);
     await asTenant(db, { orgId: ORG_A }, async (q) => {

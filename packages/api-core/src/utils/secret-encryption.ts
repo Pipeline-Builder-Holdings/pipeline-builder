@@ -121,12 +121,21 @@ export class EnvKeyProvider implements KeyProvider {
 async function kmsDecrypt32(keyId: string, ciphertextB64: string, region?: string, endpoint?: string): Promise<Buffer> {
   const { KMSClient, DecryptCommand } = await import('@aws-sdk/client-kms');
   const client = new KMSClient({ region, ...(endpoint ? { endpoint } : {}) });
-  const resp = await client.send(new DecryptCommand({
-    KeyId: keyId,
-    CiphertextBlob: Buffer.from(ciphertextB64, 'base64'),
-  }));
-  if (!resp.Plaintext) throw new Error(`KMS Decrypt returned an empty Plaintext for key ${keyId}`);
-  const buf = Buffer.from(resp.Plaintext);
+  let plaintext: Uint8Array | undefined;
+  try {
+    const resp = await client.send(new DecryptCommand({
+      KeyId: keyId,
+      CiphertextBlob: Buffer.from(ciphertextB64, 'base64'),
+    }));
+    plaintext = resp.Plaintext;
+  } finally {
+    // One client per Decrypt, so release its keep-alive agent and sockets now:
+    // the per-org provider re-decrypts every org each cache TTL, and an
+    // undestroyed client per call accumulated for the life of the process.
+    client.destroy();
+  }
+  if (!plaintext) throw new Error(`KMS Decrypt returned an empty Plaintext for key ${keyId}`);
+  const buf = Buffer.from(plaintext);
   if (buf.length !== 32) throw new Error(`KMS Decrypt returned ${buf.length}-byte key for ${keyId}; expected 32`);
   return buf;
 }

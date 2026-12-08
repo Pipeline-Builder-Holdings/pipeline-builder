@@ -201,6 +201,18 @@ describe('buildRouteTable', () => {
     expect(table[0].permissions[0].permissions).toEqual(['pipelines:read']);
   });
 
+  it('does not credit a route\'s .all() entry with gates registered for one method only', () => {
+    const app = express();
+    const router = Router();
+    router.route('/x').get(requireSystemAdmin, noop).all(noop);
+    app.use('/', requireAuth, router);
+
+    const table = buildRouteTable(app);
+    expect(entry(table, 'GET', '/x').systemAdmin).toBe(true);
+    // A POST reaches the `.all()` handler WITHOUT running the GET-only gate.
+    expect(entry(table, '*', '/x').systemAdmin).toBe(false);
+  });
+
   it('summarizes writes, ungated routes and missing audits', () => {
     const app = express();
     app.get('/open', noop);

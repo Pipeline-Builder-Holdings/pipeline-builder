@@ -79,7 +79,7 @@ export interface SubscribeOptions<T = unknown> {
   handler: (env: EventEnvelope<T>) => Promise<void>;
   /** Max messages per read (default 16). */
   batchSize?: number;
-  /** XREADGROUP block time in ms (default 5000). */
+  /** XREADGROUP block time in ms (default 5000; at least 1 — `BLOCK 0` would wait forever). */
   blockMs?: number;
   /** A pending message idle this long (ms) is reclaimed from a dead consumer (default 60000). */
   minIdleMs?: number;
@@ -223,7 +223,10 @@ export function createRedisDurableEventBus(
       const key = streamKey(topic);
       const dlqKey = deadLetterStreamKey(topic);
       const batch = Math.max(1, subOpts.batchSize ?? DEFAULT_BATCH);
-      const blockMs = Math.max(0, subOpts.blockMs ?? DEFAULT_BLOCK_MS);
+      // At least 1: `BLOCK 0` means "block until an entry arrives", which would
+      // park the loop in one read — no reclaim, no dead-lettering, and a
+      // `stop()` that never returns on a quiet topic.
+      const blockMs = Math.max(1, subOpts.blockMs ?? DEFAULT_BLOCK_MS);
       const minIdle = Math.max(0, subOpts.minIdleMs ?? DEFAULT_MIN_IDLE_MS);
       const maxDeliveries = Math.max(1, subOpts.maxDeliveries ?? DEFAULT_MAX_DELIVERIES);
 

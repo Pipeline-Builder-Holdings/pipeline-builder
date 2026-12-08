@@ -156,3 +156,50 @@ describe('listCasesDueForPage (on-call sweep)', () => {
     expect((await svc.listCasesDueForPage(3_600_000)).map((c) => c.id).sort()).toEqual([uuid(21), uuid(22)]);
   });
 });
+
+/**
+ * The pooled contact caps count the TARGET's own live row. An account at its
+ * premium cap re-sending "make A premium" for a contact who already IS premium
+ * was refused (`premium_cap`), and re-designating an existing contact at the
+ * contact cap was refused (`contact_cap`) — though neither write takes a slot.
+ * The count must leave out the row the write is about.
+ */
+describe('support contact caps count only OTHER contacts', () => {
+  const caps = (premiumLimit: number, limit: number) => ({ scope: [ORG_A], lockKey: ORG_A, limit, premiumLimit });
+
+  beforeAll(async () => {
+    await db.query('DELETE FROM support_contacts');
+    await db.query(`INSERT INTO support_contacts (org_id, user_id, designated_by, is_premium)
+                    VALUES ($1, 'alice', 'admin', true), ($1, 'bob', 'admin', true)`, [ORG_A]);
+  });
+
+  it('re-upgrading a contact who is already premium at the premium cap is not refused', async () => {
+    await expect(svc.setSupportContactPremium(ORG_A, 'alice', true, caps(2, 5))).resolves.toBe('moved');
+  });
+
+  it('upgrading a third contact at the premium cap is still refused', async () => {
+    await db.query('INSERT INTO support_contacts (org_id, user_id, designated_by) VALUES ($1, \'carol\', \'admin\')', [ORG_A]);
+    await expect(svc.setSupportContactPremium(ORG_A, 'carol', true, caps(2, 5))).resolves.toBe('premium_cap');
+  });
+
+  it('re-designating an existing contact at the contact cap is not refused; a new one is', async () => {
+    await expect(svc.designateSupportContact(ORG_A, 'alice', 'admin', false, caps(-1, 3))).resolves.toBe('designated');
+    await expect(svc.designateSupportContact(ORG_A, 'dave', 'admin', false, caps(-1, 3))).resolves.toBe('contact_cap');
+  });
+
+  // The route answers 201 `{ isPremium: true }` and audits `premium: true` on
+  // 'designated'; re-designating a live contact WITH premium used to hit the
+  // unique index's DO NOTHING and leave the row standard — and never downgrade.
+  it('re-designating an existing contact with premium upgrades it (within the premium cap); without premium keeps it', async () => {
+    await expect(svc.designateSupportContact(ORG_A, 'carol', 'admin', true, caps(3, 5))).resolves.toBe('designated');
+    await expect(svc.designateSupportContact(ORG_A, 'alice', 'admin', false, caps(3, 5))).resolves.toBe('designated');
+    const r = await db.query<{ user_id: string; is_premium: boolean }>(
+      'SELECT user_id, is_premium FROM support_contacts WHERE org_id = $1 AND is_active ORDER BY user_id', [ORG_A],
+    );
+    expect(r.rows).toEqual([
+      { user_id: 'alice', is_premium: true },
+      { user_id: 'bob', is_premium: true },
+      { user_id: 'carol', is_premium: true },
+    ]);
+  });
+});

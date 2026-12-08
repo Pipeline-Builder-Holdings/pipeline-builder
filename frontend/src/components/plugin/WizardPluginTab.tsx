@@ -9,7 +9,7 @@ import { BuildShapeFields } from './BuildShapeFields';
 import { BuildCostHint, buildCreditsBlocked } from '@/components/ui/BuildCostHint';
 import { useOwnQuota } from '@/hooks/useOwnQuota';
 import type { BuildClass, BuildSize } from '@pipeline-builder/api-core/build-catalog';
-import { PLUGIN_COMPUTE_TYPES, PLUGIN_FAILURE_BEHAVIORS, STEP_PLUGIN_TYPES } from '@pipeline-builder/api-core/plugin-catalog';
+import { PLUGIN_COMPUTE_TYPES, PLUGIN_DESCRIPTION_MAX, PLUGIN_FAILURE_BEHAVIORS, STEP_PLUGIN_TYPES } from '@pipeline-builder/api-core/plugin-catalog';
 import { Textarea } from '@/components/ui/Textarea';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Button } from '@/components/ui/Button';
@@ -23,6 +23,7 @@ import api from '@/lib/api';
 import { isConcurrencyConflict } from '@/lib/api/concurrency';
 import { listAllPlugins } from '@/lib/list-all';
 import { formatError } from '@/lib/constants';
+import { parseCatalogText } from '@/lib/plugin-catalog';
 import type { Plugin, Visibility } from '@/types';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useMutation } from '@/hooks/useMutation';
@@ -321,6 +322,15 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
     if (!SEMVER_RE.test(version.trim())) return 'Version must be a semantic version (e.g. 1.0.0).';
     if (toLines(commands).length === 0) return 'At least one run command is required.';
     if (!dockerfile.trim()) return 'A Dockerfile is required (this builds a container image for the plugin).';
+    return catalogBoundsProblem();
+  };
+
+  /** The catalog bounds the deploy and `PUT /plugins/:id` apply (description, keywords). */
+  const catalogBoundsProblem = (): string | null => {
+    for (const [field, text] of [['description', description], ['keywords', keywords]] as const) {
+      const parsed = parseCatalogText(field, text);
+      if (!parsed.ok) return `${field === 'description' ? 'Description' : 'Keywords'}: ${parsed.error}.`;
+    }
     return null;
   };
 
@@ -333,6 +343,8 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
 
   const handleSave = async () => {
     if (!selectedId) { setError('Select a plugin to edit.'); return; }
+    const problem = catalogBoundsProblem();
+    if (problem) { setError(problem); return; }
     setError(null); setConflict(false); setSuccess(null);
     await saveM.run(selectedId);
   };
@@ -442,7 +454,7 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
           </div>
 
           <FormField label="Description">
-            <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this plugin does" disabled={disabled || isWorking} />
+            <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={PLUGIN_DESCRIPTION_MAX} placeholder="What this plugin does" disabled={disabled || isWorking} />
           </FormField>
 
           <div className="grid grid-cols-2 gap-4">

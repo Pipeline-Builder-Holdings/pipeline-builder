@@ -331,14 +331,24 @@ export abstract class CrudService<
    * dependents are torn down first by `onBeforePurge` in the SAME tx (a
    * FK-blocking child can't strand the parent; a throw aborts the batch), then
    * `onAfterPurge` handles external side-effects best-effort. Returns the ids.
+   *
+   * The pick LOCKS its rows (`FOR UPDATE`). The DELETE matches on id alone, so
+   * without the lock a restore committing between the two statements cleared
+   * `deleted_at` and the DELETE then hard-deleted the row the user had just
+   * brought back (its dependents already torn down by `onBeforePurge`). With
+   * it, a restore that committed first is re-checked out of the pick, and one
+   * that comes second waits and then finds no tombstone (404). `skipLocked`
+   * (the sweep) passes over rows another transaction holds; they are retried
+   * next tick.
    */
-  private async purgeWhere(conditions: SQL[], limit: number): Promise<string[]> {
+  private async purgeWhere(conditions: SQL[], limit: number, skipLocked: boolean): Promise<string[]> {
     const purgedIds = await withTenantTx(async (tx) => {
       const doomed = await tx
         .select(this.row({ id: this.cols.id }))
         .from(this.schema)
         .where(and(...conditions))
         .limit(limit)
+        .for('update', skipLocked ? { skipLocked: true } : {})
         .then(r => (r as Array<{ id: unknown }>).map(d => String(d.id)));
 
       if (doomed.length === 0) return [];
@@ -1180,7 +1190,10 @@ export abstract class CrudService<
       .select()
       .from(this.schema)
       .where(and(...conditions))
-      .orderBy(desc(this.cols.deletedAt!))
+      // `id` breaks ties: a bulk delete stamps one `deleted_at` on every row it
+      // tombstones, and an order left undefined within a tie lets OFFSET pages
+      // repeat or skip rows.
+      .orderBy(desc(this.cols.deletedAt!), desc(this.cols.id))
       .limit(limit)
       .offset(offset)
       .then(r => drizzleRows<TEntity>(r)));
@@ -1199,7 +1212,7 @@ export abstract class CrudService<
   async purgeExpired(now: Date, limit = 500): Promise<number> {
     if (!this.cols.deletedAt || !this.cols.purgeAfter) return 0;
     const guard = this.purgeGuard();
-    const purged = await this.purgeWhere([sql`${this.cols.deletedAt} IS NOT NULL`, sql`${this.cols.purgeAfter} < ${now}`, ...(guard ? [guard] : [])], limit);
+    const purged = await this.purgeWhere([sql`${this.cols.deletedAt} IS NOT NULL`, sql`${this.cols.purgeAfter} < ${now}`, ...(guard ? [guard] : [])], limit, /* skipLocked */ true);
     return purged.length;
   }
 
@@ -1229,7 +1242,7 @@ export abstract class CrudService<
   async purgeById(id: string, orgId?: string): Promise<string | null> {
     if (!this.cols.deletedAt) return null;
     const guard = this.purgeGuard();
-    const [purgedId] = await this.purgeWhere([...this.tombstoneConditions(orgId, id), ...(guard ? [guard] : [])], 1);
+    const [purgedId] = await this.purgeWhere([...this.tombstoneConditions(orgId, id), ...(guard ? [guard] : [])], 1, /* skipLocked */ false);
     return purgedId ?? null;
   }
 }

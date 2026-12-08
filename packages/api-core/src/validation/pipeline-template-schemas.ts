@@ -3,6 +3,7 @@
 
 import { z } from 'zod';
 import { BaseFilterSchema, BooleanQuerySchema, CatalogMetadataShape, VisibilitySchema } from './common-schemas.js';
+import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
 
 /**
  * One declared template input — mirrors the `TemplateInput` type. The `name` is
@@ -37,8 +38,8 @@ export const PipelineTemplateCreateSchema = z.object({
   // Bounded to the DB column widths so an over-length value is a clean 400,
   // not a Postgres length error surfaced as a 500.
   name: z.string().min(1, 'Template name is required').max(255),
-  description: z.string().max(2000).optional(),
-  keywords: z.array(z.string().max(64)).max(50).optional(),
+  description: z.string().max(PIPELINE_DESCRIPTION_MAX).optional(),
+  keywords: z.array(z.string().max(PIPELINE_KEYWORD_MAX_LENGTH)).max(PIPELINE_KEYWORDS_MAX).optional(),
   category: z.string().min(1).max(50).optional(),
   visibility: VisibilitySchema.optional(),
   // Template body: a BuilderProps with `{{ vars.* }}` placeholders.
@@ -50,8 +51,8 @@ export const PipelineTemplateCreateSchema = z.object({
 export const PipelineTemplateUpdateSchema = z.object({
   ...CatalogMetadataShape,
   name: z.string().min(1).max(255).optional(),
-  description: z.string().max(2000).optional(),
-  keywords: z.array(z.string().max(64)).max(50).optional(),
+  description: z.string().max(PIPELINE_DESCRIPTION_MAX).optional(),
+  keywords: z.array(z.string().max(PIPELINE_KEYWORD_MAX_LENGTH)).max(PIPELINE_KEYWORDS_MAX).optional(),
   category: z.string().min(1).max(50).optional(),
   visibility: VisibilitySchema.optional(),
   props: z.record(z.string(), z.unknown()).optional(),

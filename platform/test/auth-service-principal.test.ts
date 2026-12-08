@@ -56,6 +56,7 @@ const { requireAuth, requireServiceAuth } = await import('../src/middleware/auth
 // Deep path — not intercepted by the barrel mock. The slot is a plain
 // `res.locals` key, so arming through the real module is what the mount does.
 const { armDeferredQuotaCheck } = await import('@pipeline-builder/api-core/lib/middleware/deferred-quota-check.js');
+const { ServiceKeyError } = await import('@pipeline-builder/api-core/lib/services/service-keys.js');
 
 function makeRes() {
   const res: any = {};
@@ -175,6 +176,26 @@ describe('service-token kill-switch (SERVICE_TOKEN_DENYLIST)', () => {
     const next = jest.fn();
     await requireServiceAuth({ headers: { authorization: 'Bearer svc-token' } } as any, makeRes(), next);
     expect(next).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The service key bundle could not be read: the token's validity is UNKNOWN,
+// which is our outage, not a bad credential — a retryable 503, never a 401 that
+// tells the calling service its token is invalid.
+describe('service-key bundle unreadable', () => {
+  it.each([
+    ['requireAuth', requireAuth],
+    ['requireServiceAuth', requireServiceAuth],
+  ])('%s answers 503 SERVICE_UNAVAILABLE, not 401', async (_name, mw) => {
+    mockVerifyAccessToken.mockImplementation(() => { throw new ServiceKeyError('bundle unreadable'); });
+    const next = jest.fn();
+    const res = makeRes();
+
+    await mw({ headers: { authorization: 'Bearer svc-token' } } as any, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect((res.json as jest.Mock<AnyFn>).mock.calls[0][0]).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
   });
 });
 

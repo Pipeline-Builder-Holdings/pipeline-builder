@@ -175,3 +175,23 @@ describe('createHealthRouter', () => {
     expect(typeof router).toBe('function'); // Express Router is a function
   });
 });
+
+describe('a dependency check that never answers', () => {
+  // A hung datastore ping (an exhausted pool, a half-open socket) used to hang
+  // /health too, so the LIVENESS probe timed out and the orchestrator
+  // restarted a process that was fine — the restart /health exists to avoid.
+  const hung = { serviceName: 'test-service', checkDependencies: () => new Promise<never>(() => undefined) };
+
+  it('/health still answers 200, reporting the dependency state as unknown', async () => {
+    const res = mockRes();
+    await createHealthCheck(hung)(mockReq(), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'healthy', dependencies: { check: 'unknown' } }));
+  });
+
+  it('/ready answers 503 promptly instead of hanging until the probe times out', async () => {
+    const res = mockRes();
+    await createReadinessCheck(hung)(mockReq(), res);
+    expect(res.status).toHaveBeenCalledWith(503);
+  });
+});

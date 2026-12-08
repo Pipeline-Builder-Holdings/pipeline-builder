@@ -10,11 +10,15 @@
 
 import {
   organizationNameSegment,
+  pipelineDescriptionError,
   pipelineIdentityIsLossy,
+  pipelineKeywordsError,
   pipelineNameError,
   pipelineNameSegment,
   projectNameError,
 } from '@pipeline-builder/api-core/pipeline-naming';
+
+export { PIPELINE_DESCRIPTION_MAX } from '@pipeline-builder/api-core/pipeline-naming';
 
 /** A `{{ … }}` template: the server checks the value it resolves to, not the template. */
 const isTemplated = (value: string) => value.includes('{{');
@@ -28,6 +32,16 @@ const isTemplated = (value: string) => value.includes('{{');
 export function projectFieldError(project: string, organization: string | null): string | null {
   if (isTemplated(project)) return null;
   return projectNameError(project, organization ?? '');
+}
+
+/** Why the description field's value would be refused by the pipeline service, or null. */
+export function descriptionFieldError(description: string): string | null {
+  return pipelineDescriptionError(description.trim());
+}
+
+/** Why the comma-separated keywords field would be refused by the pipeline service, or null. */
+export function keywordsFieldError(keywords: string): string | null {
+  return pipelineKeywordsError(keywords.split(',').map((k) => k.trim()).filter(Boolean));
 }
 
 /** Why a typed pipeline name cannot be used, or null (empty = derived by the server). */

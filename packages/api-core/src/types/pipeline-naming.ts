@@ -169,6 +169,27 @@ export function pipelineNameError(name: string): string | null {
   return null;
 }
 
+/** Longest pipeline description (a template's bound too: it instantiates into one). */
+export const PIPELINE_DESCRIPTION_MAX = 2000;
+/** Most keywords on a pipeline. */
+export const PIPELINE_KEYWORDS_MAX = 50;
+/** Longest pipeline keyword. */
+export const PIPELINE_KEYWORD_MAX_LENGTH = 64;
+
+/** Why `description` cannot be a pipeline's description, or null. */
+export function pipelineDescriptionError(description: string): string | null {
+  return description.length > PIPELINE_DESCRIPTION_MAX
+    ? `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters (it is ${description.length}).`
+    : null;
+}
+
+/** Why `keywords` cannot be a pipeline's keywords, or null. */
+export function pipelineKeywordsError(keywords: readonly string[]): string | null {
+  if (keywords.length > PIPELINE_KEYWORDS_MAX) return `At most ${PIPELINE_KEYWORDS_MAX} keywords (there are ${keywords.length}).`;
+  const long = keywords.find((k) => k.length > PIPELINE_KEYWORD_MAX_LENGTH);
+  return long !== undefined ? `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters ("${long.slice(0, 20)}…" is ${long.length}).` : null;
+}
+
 /**
  * The create-time checks `POST /pipelines/validate` runs, in the order it runs
  * them — the `stage` each problem or warning in its report names. The pipeline

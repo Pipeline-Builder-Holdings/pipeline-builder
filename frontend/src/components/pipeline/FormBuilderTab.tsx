@@ -17,7 +17,7 @@ import WizardStepper from './WizardStepper';
 import { WIZARD_STEPS, validateStep, getStepStatuses } from '@/lib/wizard-validation';
 import { formatError } from '@/lib/constants';
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
-import { pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
+import { descriptionFieldError, keywordsFieldError, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
 import { useReportDraftName, type PipelineDraftName } from '@/components/pipeline/DeployWithField';
 import { useReportCheckDraft, type CheckDraft } from '@/hooks/usePipelineCheck';
 
@@ -202,6 +202,13 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
     const liveName = pipelineNameFieldError(state.pipelineName);
     if (liveName) configErrors.pipelineName = liveName;
     else delete configErrors.pipelineName;
+    // Description and keywords carry the service's bounds, also checked as typed.
+    const liveDescription = descriptionFieldError(state.description);
+    if (liveDescription) configErrors.description = liveDescription;
+    else delete configErrors.description;
+    const liveKeywords = keywordsFieldError(state.keywords);
+    if (liveKeywords) configErrors.keywords = liveKeywords;
+    else delete configErrors.keywords;
 
     // Shared section renderers
     const pipelineConfigContent = (

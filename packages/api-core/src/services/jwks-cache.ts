@@ -28,7 +28,7 @@
 
 import type { KeyObject } from 'crypto';
 import { PLATFORM_AUTH_BREAKER_CLASS } from './circuit-breaker.js';
-import { envInt, envStr } from '../utils/env.js';
+import { MAX_TIMER_MS, envInt, envStr } from '../utils/env.js';
 import {
   JWKS_PATH,
   isJwksDocument,
@@ -218,7 +218,7 @@ export class JwksCache {
 
 /** Budget of one JWKS fetch, ms (`JWKS_FETCH_TIMEOUT_MS`). Read per fetch. */
 export function jwksFetchTimeoutMs(): number {
-  return envInt('JWKS_FETCH_TIMEOUT_MS', 3000, { min: 1 });
+  return envInt('JWKS_FETCH_TIMEOUT_MS', 3000, { min: 1, max: MAX_TIMER_MS });
 }
 
 /**

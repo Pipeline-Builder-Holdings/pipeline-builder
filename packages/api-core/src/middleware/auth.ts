@@ -232,6 +232,20 @@ async function verifyAndAttach(
     return sendError(res, HttpStatus.UNAUTHORIZED, 'Service token revoked', ErrorCode.TOKEN_REVOKED);
   }
 
+  // Session invalidation (token-version store, single-credential revocation,
+  // impersonation-session liveness). No store registered ⇒ only impersonation
+  // sessions are checked. The check itself never rejects.
+  //
+  // Runs BEFORE every authorization gate below: a revoked credential is not an
+  // identity, so it must get 401 TOKEN_REVOKED (→ sign in again) — not the
+  // read-only-impersonation 403, the bootstrap-enrolment 403 or an assurance
+  // MFA_REQUIRED that would send the client to the wrong remedy and file an
+  // `authz.denied` audit event against a session that no longer exists.
+  if (needsRevocationCheck(decoded)) {
+    const refusal = await checkRevocation(decoded);
+    if (refusal) return sendError(res, HttpStatus.UNAUTHORIZED, refusal, ErrorCode.TOKEN_REVOKED);
+  }
+
   req.user = { ...decoded };
 
   // READ-ONLY IMPERSONATION. The token names the operator AND says it may only
@@ -300,14 +314,6 @@ async function verifyAndAttach(
   const reqCtx = (req as Request & { context?: { identity: RequestIdentity } }).context;
   if (reqCtx) {
     reqCtx.identity = getIdentity(req as unknown as HttpRequest);
-  }
-
-  // Session invalidation (token-version store + impersonation-session
-  // liveness). No store registered ⇒ only impersonation sessions are checked.
-  // The check itself never rejects.
-  if (needsRevocationCheck(decoded)) {
-    const refusal = await checkRevocation(decoded);
-    if (refusal) return sendError(res, HttpStatus.UNAUTHORIZED, refusal, ErrorCode.TOKEN_REVOKED);
   }
 
   // The apiCalls check a mount armed (api-server `apiCallsQuota`) runs here,

@@ -31,19 +31,18 @@ function mockRes(): any {
 }
 
 describe('metricsMiddleware', () => {
-  it('no longer special-cases /metrics or /health (dead branch removed)', () => {
-    // /metrics and /health are registered in app-factory BEFORE this middleware
-    // and terminate the response, so they never reach it. The former in-handler
-    // skip was dead code and was removed — the middleware now treats these paths
-    // like any other (registers a finish listener) if it ever does see them.
+  it('skips the probe and scrape endpoints, which it now runs ahead of', () => {
+    // Mounted before the readiness guard and the limiters (so their answers are
+    // counted), the middleware also sees /health, /ready and /metrics — which
+    // are not traffic and stay out of the series.
     const middleware = metricsMiddleware();
-    for (const path of ['/metrics', '/health']) {
+    for (const path of ['/metrics', '/health', '/ready', '/HEALTH']) {
       const req = mockReq(path);
       const res = mockRes();
       const next = jest.fn();
       middleware(req, res, next);
       expect(next).toHaveBeenCalled();
-      expect(res.on).toHaveBeenCalledWith('finish', expect.any(Function));
+      expect(res.on).not.toHaveBeenCalled();
     }
   });
 

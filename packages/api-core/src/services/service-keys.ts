@@ -206,9 +206,19 @@ function parseBundle(raw: string, file: string): Map<string, { serviceName: stri
     throw new ServiceKeyError(`${file} has no "services" object`);
   }
   const byKid = new Map<string, { serviceName: string; key: KeyObject }>();
+  // A kid names ONE signer. Published under two names it is ambiguous, and
+  // letting the last name win let a key held for one service (say the
+  // out-of-cluster deploy-bootstrap key) sign as another everywhere. Such a kid
+  // is trusted for neither name.
+  const conflicted = new Set<string>();
   for (const [serviceName, entry] of Object.entries(services)) {
     for (const jwk of entry?.keys ?? []) {
       if (!jwk?.kid) continue;
+      const prior = byKid.get(jwk.kid);
+      if (conflicted.has(jwk.kid) || (prior && prior.serviceName !== serviceName)) {
+        conflicted.add(jwk.kid);
+        continue;
+      }
       try {
         byKid.set(jwk.kid, { serviceName, key: publicKeyFromJwk(jwk) });
       } catch (error) {
@@ -217,6 +227,10 @@ function parseBundle(raw: string, file: string): Map<string, { serviceName: stri
         logger.warn('Skipping unusable service key', { serviceName, kid: jwk.kid, error: errorMessage(error) });
       }
     }
+  }
+  for (const kid of conflicted) {
+    byKid.delete(kid);
+    logger.error('Service key published under more than one service name; trusting it for none', { kid });
   }
   if (byKid.size === 0) throw new ServiceKeyError(`${file} contained no usable service keys`);
   return byKid;
@@ -279,8 +293,9 @@ function verificationKeys(): Map<string, { serviceName: string; key: KeyObject }
  * is routed between the two ES256 chains: both user and service tokens are
  * ES256 with a `kid`, and `kid` is an RFC 7638 thumbprint, so ownership of the
  * id — not a claim inside the token — decides which key set may verify it.
- * Returns `false` (never throws) when no bundle can be read; the token then
- * takes the user chain and is rejected there.
+ * Returns `false` (never throws) when no bundle can be read; `verifyBearerToken`
+ * then uses {@link assertServiceKeysReadable} to answer a token claiming to be a
+ * service principal with a retryable 503 rather than a 401.
  */
 export function isServiceKid(kid: string): boolean {
   try {
@@ -288,6 +303,17 @@ export function isServiceKid(kid: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Throw {@link ServiceKeyError} when no verification bundle can be read at all
+ * (no copy in hand and the file unreadable). For a verifier that must tell
+ * "this service key is not published" (401) from "the published keys cannot be
+ * read" (retryable 503) after {@link isServiceKid} — which folds both into
+ * `false` — has answered.
+ */
+export function assertServiceKeysReadable(): void {
+  verificationKeys();
 }
 
 

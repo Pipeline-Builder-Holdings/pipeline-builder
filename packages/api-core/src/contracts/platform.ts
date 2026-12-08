@@ -52,7 +52,6 @@ const stringList = z.unknown().optional().transform((v): string[] => (
 /** A non-negative finite count, or a parse failure. */
 const count = z.number().finite().nonnegative();
 
-/** System-org member service token; the caller is authorized by its key-bound name. */
 /**
  * An org's per-org KMS config (api-core's `PerOrgKmsConfig`): the CMK id and the
  * KMS-wrapped master. ONE schema for `orgKmsConfig`'s answer and the pipeline
@@ -60,7 +59,10 @@ const count = z.number().finite().nonnegative();
  */
 export const PerOrgKmsConfigSchema = z.object({ keyId: z.string().min(1), ciphertextBase64: z.string().min(1) });
 
+/** System-org member service token; the caller is authorized by its key-bound name. */
 const SERVICE_TOKEN = 'Service token (system-org member); the caller is authorized by its key-bound service name.';
+/** A service token SCOPED to the path org: its `orgId` claim must equal `:orgId`, else 403. */
+const ORG_SCOPED_TOKEN = 'Service token SCOPED to the path org (`orgId` claim must equal :orgId, else 403).';
 
 // ---------------------------------------------------------------------------
 // /internal/notify-email
@@ -274,7 +276,7 @@ const postureCount = z.unknown().optional().transform((v): number => {
 
 const AI_ORG_ID = /^(?:[a-f0-9]{24}|system)$/i;
 const AI_PROVIDERS = new Set(AI_KEY_PROVIDER_IDS);
-const AI_AUTH = 'Service token SCOPED to the path org (`orgId` claim must equal :orgId, else 403).';
+const AI_AUTH = ORG_SCOPED_TOKEN;
 
 // ---------------------------------------------------------------------------
 // /internal/ops (ops-center)
@@ -432,7 +434,7 @@ export const PLATFORM_INTERNAL = {
     method: 'GET',
     path: '/internal/reporting/org-entitlement/:orgId',
     callers: ['reporting'],
-    auth: SERVICE_TOKEN,
+    auth: ORG_SCOPED_TOKEN,
     params: z.object({ orgId: orgIdParam }),
     response: z.object({
       entitled: z.boolean(),
@@ -471,7 +473,7 @@ export const PLATFORM_INTERNAL = {
     method: 'GET',
     path: '/internal/reporting/report-readers/:orgId',
     callers: ['reporting'],
-    auth: AI_AUTH,
+    auth: ORG_SCOPED_TOKEN,
     params: z.object({ orgId: orgIdParam }),
     response: z.object({
       userIds: stringList,

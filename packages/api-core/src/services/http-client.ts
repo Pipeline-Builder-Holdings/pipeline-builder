@@ -13,6 +13,7 @@ import {
   type RetryConfig,
 } from './retry-strategy.js';
 import { apiCoreConfig } from '../config.js';
+import { SAFE_CLIENT_INNER } from './safe-client-inner.js';
 import { HttpStatus } from '../constants/http-status.js';
 import type { ServiceConfig } from '../types/common.js';
 import { sleep } from '../utils/concurrency.js';
@@ -47,8 +48,13 @@ const DEFAULT_MAX_RESPONSE_BYTES = apiCoreConfig.httpClient.maxResponseBytes;
 /** A response body exceeded the client's `maxResponseBytes`. Not retried. */
 export class ResponseTooLargeError extends Error {
   readonly code = 'RESPONSE_TOO_LARGE';
-  constructor(limit: number) {
-    super(`Response body exceeded ${limit} bytes`);
+  constructor(
+    limit: number,
+    /** The status the peer answered with: the request WAS delivered. */
+    readonly statusCode: number,
+    readonly headers: http.IncomingHttpHeaders,
+  ) {
+    super(`Response body (status ${statusCode}) exceeded ${limit} bytes`);
     this.name = 'ResponseTooLargeError';
   }
 }
@@ -330,8 +336,11 @@ export class InternalHttpClient {
     // front so it never burns retries or feeds the circuit breaker (which would
     // otherwise shed traffic to a perfectly healthy downstream). This also
     // stops protocol injection / request smuggling: request() is only reached
-    // from here.
-    if (path.includes('://') || path.startsWith('//') || /[\r\n\0]/.test(path)) {
+    // from here. `[^!-ÿ]` is exactly what Node's `http.request`
+    // refuses (ERR_UNESCAPED_CHARACTERS: a space, a control char, anything past
+    // latin1) — left to Node, an unencoded id in a path was retried and then
+    // recorded as a DOWNSTREAM failure, so a caller bug opened the breaker.
+    if (path.includes('://') || path.startsWith('//') || /[^!-ÿ]/.test(path)) {
       throw new Error(`Invalid request path: ${path}`);
     }
 
@@ -534,7 +543,7 @@ export class InternalHttpClient {
           received += chunk.length;
           if (received > maxBytes) {
             logger.warn('HTTP response exceeded size cap', { host: this.config.host, path, maxBytes });
-            fail(new ResponseTooLargeError(maxBytes));
+            fail(new ResponseTooLargeError(maxBytes, res.statusCode || HttpStatus.INTERNAL_SERVER_ERROR, res.headers));
             req.destroy();
             return;
           }
@@ -646,6 +655,14 @@ export function createSafeClient(config: ServiceConfig, options?: HttpClientOpti
   const client = new InternalHttpClient(config, options);
 
   return {
+    /**
+     * The throwing client underneath, for `callInternal`: it must tell a
+     * transport failure (nothing known — `unreachable`) from a peer that answered
+     * with an unreadable body (the request WAS delivered), which this wrapper's
+     * `null` collapses into one.
+     */
+    [SAFE_CLIENT_INNER]: client,
+
     /**
      * Safe GET request - returns null on error.
      */

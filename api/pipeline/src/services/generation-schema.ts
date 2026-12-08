@@ -1,7 +1,9 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PIPELINE_SOURCE_TRIGGERS, PLUGIN_FAILURE_BEHAVIORS, VisibilitySchema } from '@pipeline-builder/api-core';
+import {
+  PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX, PIPELINE_SOURCE_TRIGGERS, PLUGIN_FAILURE_BEHAVIORS, VisibilitySchema,
+} from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 /** Structured-output schema for AI pipeline generation — the BuilderProps shape the model must produce. */
@@ -115,8 +117,13 @@ export const PipelineGenerationSchema = z.object({
   project: z.string().describe('Project identifier (lowercase, alphanumeric with hyphens)'),
   organization: z.string().describe('Organization identifier (lowercase, alphanumeric with hyphens)'),
   pipelineName: z.string().optional().describe('Optional custom pipeline name'),
-  description: z.string().optional().describe('Human-readable description of the pipeline'),
-  keywords: z.array(z.string()).optional().describe('Keywords for categorizing this pipeline'),
+  // The create's bounds (POST /pipelines): in the JSON schema the model answers
+  // in, so a draft is never one the create refuses — an answer past them is an
+  // AIOutputInvalidError (`schema-mismatch`), as any other shape error.
+  description: z.string().max(PIPELINE_DESCRIPTION_MAX).optional()
+    .describe(`Human-readable description of the pipeline (at most ${PIPELINE_DESCRIPTION_MAX} characters)`),
+  keywords: z.array(z.string().max(PIPELINE_KEYWORD_MAX_LENGTH)).max(PIPELINE_KEYWORDS_MAX).optional()
+    .describe(`Keywords for categorizing this pipeline (at most ${PIPELINE_KEYWORDS_MAX}, each at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters)`),
   synth: SynthSchema.describe('Synthesis step configuration'),
   stages: z.array(StageSchema).optional().describe('Pipeline stages after synth'),
   global: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe('Global metadata inherited by all steps'),

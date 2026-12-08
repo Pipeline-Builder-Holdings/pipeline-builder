@@ -70,6 +70,22 @@ describe('PluginDeployGeneratedSchema', () => {
     expect(PluginDeployGeneratedSchema.safeParse({ ...validBody, name }).success).toBe(false);
   });
 
+  // The ZIP upload and `PUT /plugins/:id` bound description and keywords
+  // (PLUGIN_CATALOG_FIELD_SCHEMAS); this route stored them unbounded.
+  it.each([
+    ['a description over PLUGIN_DESCRIPTION_MAX', { description: 'd'.repeat(2001) }],
+    ['more than PLUGIN_KEYWORDS_MAX keywords', { keywords: Array.from({ length: 11 }, (_, i) => `k${i}`) }],
+    ['a keyword over PLUGIN_KEYWORD_MAX_LENGTH', { keywords: ['k'.repeat(33)] }],
+  ])('refuses %s, as the catalog does', (_label, over) => {
+    expect(PluginDeployGeneratedSchema.safeParse({ ...validBody, ...over }).success).toBe(false);
+  });
+
+  it('accepts a description and keywords at the catalog bounds', () => {
+    expect(PluginDeployGeneratedSchema.safeParse({
+      ...validBody, description: 'd'.repeat(2000), keywords: Array.from({ length: 10 }, () => 'k'.repeat(32)),
+    }).success).toBe(true);
+  });
+
   it('accepts a 64-character name', () => {
     expect(PluginDeployGeneratedSchema.safeParse({ ...validBody, name: 'a'.repeat(64) }).success).toBe(true);
   });

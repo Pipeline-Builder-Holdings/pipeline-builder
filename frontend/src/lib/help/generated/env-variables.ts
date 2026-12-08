@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: c22944ff45deb3ec8697f87f875aa2922fdfe4742dcf2c95b31961e5be2adee2
+// SOURCE-SHA256: 992a888b9bf8b6c8c20c481b99c583227f92fbfe249843cb50891df5c97c9036
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -455,7 +455,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "JWKS_FETCH_TIMEOUT_MS",
               "3000",
-              "Timeout on one JWKS fetch. Verifiers keep serving a key set they already hold if a refresh fails, and FAIL CLOSED (503) if they never obtained one. Minimum 1."
+              "Timeout on one JWKS fetch. Verifiers keep serving a key set they already hold if a refresh fails, and FAIL CLOSED (503) if they never obtained one. Minimum 1, maximum 2147483647."
             ]
           ]
         },
@@ -618,7 +618,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AUDIT_SPOOL_DRAIN_INTERVAL_MS",
               "30000",
-              "How often every service drains its durable Redis audit spool to the audit store (platform writes Mongo; the others forward to platform)."
+              "How often every service drains its durable Redis audit spool to the audit store (platform writes Mongo; the others forward to platform). Minimum 1, maximum 2147483647."
             ],
             [
               "AUDIT_SPOOL_MAX_DEPTH",
@@ -685,7 +685,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ONCALL_DEADMAN_INTERVAL_MS",
               "60000",
-              "Beat interval. The external service's expected window should be comfortably larger — a single missed beat during a deploy must not page. Minimum 1000."
+              "Beat interval. The external service's expected window should be comfortably larger — a single missed beat during a deploy must not page. Minimum 1000, maximum 2147483647."
             ],
             [
               "SLACK_ALERTS_ENABLED",
@@ -715,7 +715,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ONCALL_EVENTS_TIMEOUT_MS",
               "5000",
-              "Wall-clock cap on one paging call. Bounded because the caller is a webhook handler: a hung pager must not hold an Alertmanager connection open, and a page that arrives late is no better than one that failed. Minimum 1."
+              "Wall-clock cap on one paging call. Bounded because the caller is a webhook handler: a hung pager must not hold an Alertmanager connection open, and a page that arrives late is no better than one that failed. Minimum 1, maximum 2147483647."
             ],
             [
               "ONCALL_CASE_LEAD_MINUTES",
@@ -746,7 +746,7 @@ export const envVariablesTopic: HelpTopic = {
               "ONCALL_PROVIDER",
               "pagerduty",
               "pagerduty \\",
-              "custom. pagerduty pins the known Events v2 endpoint; custom means another implementation of the same wire format and requires ONCALL_EVENTS_URL — it does not fall back, because falling back is how a typo'd URL quietly pages the wrong account or pages nobody while reporting success. There is deliberately no opsgenie value: nothing documents Opsgenie accepting the Events v2 shape (its own API takes message/alias/priority, not summary/severity/dedup_key), so naming it would be a config option this client cannot actually talk to — discovered at 3am on the one call that had to work."
+              "custom (case-insensitive; any other value refuses startup rather than silently meaning pagerduty). pagerduty pins the known Events v2 endpoint; custom means another implementation of the same wire format and requires ONCALL_EVENTS_URL — it does not fall back, because falling back is how a typo'd URL quietly pages the wrong account or pages nobody while reporting success. There is deliberately no opsgenie value: nothing documents Opsgenie accepting the Events v2 shape (its own API takes message/alias/priority, not summary/severity/dedup_key), so naming it would be a config option this client cannot actually talk to — discovered at 3am on the one call that had to work."
             ],
             [
               "PAGERDUTY_WEBHOOK_SECRET",
@@ -2655,7 +2655,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_CHECK_TIMEOUT_MS",
               "300",
-              "Budget for one apiCalls/automationCalls (and other counter) quota CHECK read, with no retry; past it the gate fails open (quota_fail_open_total). storageBytes checks keep the client's longer timeout — a measured read behind the registry's fail-closed push gate. Minimum 1."
+              "Budget for one apiCalls/automationCalls (and other counter) quota CHECK read, with no retry; past it the gate fails open (quota_fail_open_total). storageBytes checks keep the client's longer timeout — a measured read behind the registry's fail-closed push gate. Minimum 1, maximum 2147483647."
             ],
             [
               "QUOTA_CHECK_CACHE_TTL_MS",
@@ -3485,7 +3485,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "API_KEY_EXCHANGE_TIMEOUT_MS",
               "3000",
-              "Per-request timeout when a service trades an opaque access key for a short-lived token. A timeout answers 503 (never a pass) and increments api_key_exchange_failures_total{reason=\"unavailable\"}. Minimum 1."
+              "Per-request timeout when a service trades an opaque access key for a short-lived token. A timeout answers 503 (never a pass) and increments api_key_exchange_failures_total{reason=\"unavailable\"}. Minimum 1, maximum 2147483647."
             ],
             [
               "API_KEY_EXCHANGE_CACHE_MAX",
@@ -3733,7 +3733,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_BYPASS",
               "false",
-              "Bypass compliance checks when service is unavailable (dev/DR only)"
+              "Bypass compliance checks when the service is unavailable — unreachable, timed out, circuit open, or answering 5xx/408/429 (dev/DR only). An answer it did give (a 4xx, a 2xx without a verdict) is still enforced."
             ],
             [
               "COMPLIANCE_ENABLED",
@@ -4677,7 +4677,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "COMPLIANCE_VALIDATE_TIMEOUT_MS",
               "4000",
-              "Per-attempt timeout for the fail-closed compliance validate call (now retried, so a transient blip doesn't reject a legit upload/create). Minimum 1."
+              "Per-attempt timeout for the fail-closed compliance validate call (now retried, so a transient blip doesn't reject a legit upload/create). Minimum 1, maximum 2147483647."
             ],
             [
               "HTTP_CLIENT_MAX_SOCKETS",
@@ -4717,12 +4717,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LEADER_LOCK_DEFAULT_TTL_MS",
               "120000",
-              "Leader-lock TTL (ms, at least 1000) when a job sets none — the default of every *_LOCK_TTL_MS on this page. Every service"
+              "Leader-lock TTL (ms, at least 1000, at most 2147483647) when a job sets none — the default of every *_LOCK_TTL_MS on this page. Every service"
             ],
             [
               "LEADER_LOCK_READY_TIMEOUT_MS",
               "10000",
-              "How long (ms) a locked job waits for Redis to connect before it skips that cycle. Every service. Minimum 1."
+              "How long (ms) a locked job waits for Redis to connect before it skips that cycle. Every service. Minimum 1, maximum 2147483647."
             ],
             [
               "EVENT_BUS_STREAM_MAXLEN",
@@ -4737,12 +4737,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "EVENT_BUS_BLOCK_MS",
               "5000",
-              "How long (ms) one event-bus read blocks waiting for entries. Every service. Minimum 0."
+              "How long (ms) one event-bus read blocks waiting for entries. Every service. Minimum 1 (0 would mean \"block forever\": no reclaim, no dead-lettering, no clean stop)."
             ],
             [
               "EVENT_BUS_MIN_IDLE_MS",
               "60000",
-              "Idle time (ms) before a peer's unacknowledged entry is claimed by another consumer. Every service. Minimum 0."
+              "Idle time (ms) before a peer's unacknowledged entry is claimed by another consumer. Every service. Minimum 1000 — keep it above your slowest handler, or a peer's in-flight entry is redelivered concurrently and dead-lettered early."
             ],
             [
               "EVENT_BUS_MAX_DELIVERIES",
@@ -4788,7 +4788,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "HTTP_CLIENT_TIMEOUT_MS",
               "5000",
-              "Internal HTTP client timeout — a TOTAL deadline for the whole exchange (connect, send, full body), not just socket idle. Also read by ops-center's platform client and the quota service's relay client. At least 1; a smaller value refuses startup."
+              "Internal HTTP client timeout — a TOTAL deadline for the whole exchange (connect, send, full body), not just socket idle. Also read by ops-center's platform client and the quota service's relay client. At least 1, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "HTTP_CLIENT_MAX_RETRIES",
@@ -4798,7 +4798,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "HTTP_CLIENT_RETRY_DELAY_MS",
               "200",
-              "Internal HTTP client retry delay. At least 0; a negative value refuses startup."
+              "Internal HTTP client retry delay. At least 0, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "HTTP_CLIENT_MAX_RATE_LIMIT_RETRIES",
@@ -4808,7 +4808,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "HTTP_CLIENT_MAX_RETRY_AFTER_MS",
               "60000",
-              "Longest Retry-After (ms) the internal HTTP client honours; a longer one fails the call instead of waiting. Minimum 1."
+              "Longest single wait (ms) between internal HTTP client attempts: a peer's longer Retry-After is capped to it, and so is the computed exponential back-off. Minimum 1, maximum 2147483647."
             ],
             [
               "REQUEST_TIMEOUT_MS",
@@ -4818,7 +4818,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "REDIS_REQUEST_READY_TIMEOUT_MS",
               "2000",
-              "How long (ms) a request waits for a cold Redis connection before carrying on without it. Minimum 1."
+              "How long (ms) a request waits for a cold Redis connection before carrying on without it. Minimum 1, maximum 2147483647."
             ],
             [
               "HEALTH_POSTGRES_TIMEOUT_MS",
@@ -4843,7 +4843,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "QUOTA_SERVICE_TIMEOUT_MS",
               "5000",
-              "Per-attempt timeout of every service's calls to the quota service (api-core's quota client: reserve, decrement, usage, tier reads). Counter CHECK reads use the shorter QUOTA_CHECK_TIMEOUT_MS instead"
+              "Per-attempt timeout of every service's calls to the quota service (api-core's quota client: reserve, decrement, usage, tier reads). Counter CHECK reads use the shorter QUOTA_CHECK_TIMEOUT_MS instead. Minimum 1, maximum 2147483647."
             ],
             [
               "BILLING_SERVICE_TIMEOUT_MS",
@@ -5453,7 +5453,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "ORG_AI_ACCESS_TTL_MS",
               "30000",
-              "How long a service reuses an org's AI switch + configured-provider list read from platform. Minimum 0."
+              "How long a service reuses an org's AI switch + configured-provider list read from platform. Minimum 0, maximum 300000 (an admin switching AI off takes effect within 5 minutes, like a cleared key)."
             ],
             [
               "ORG_AI_KEY_TTL_MS",
