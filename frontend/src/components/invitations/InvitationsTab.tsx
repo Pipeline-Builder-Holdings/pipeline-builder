@@ -40,7 +40,7 @@ import { hasPermission } from '@/lib/auth-helpers';
 export default function InvitationsTab() {
   const uid = useId();
   // The read gate (`invitations:manage`) comes from the nav entry via page-access.
-  const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, isReadOnly, can } = useAuthGuard();
+  const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, isAdmin, isReadOnly, can } = useAuthGuard();
   const toast = useToast();
   // Role admins/owners (via bundle) and custom-group members granted it.
   // `can()` is read-only-aware: it gates the WRITE controls. The READS (the
@@ -59,9 +59,9 @@ export default function InvitationsTab() {
   // this is null and the form stays enabled — the server still refuses per
   // address. Re-read after each send (pending invites reserve seats).
   const seatQ = useFetch(async (signal) => {
-    if (!user?.organizationId || !canViewInvitations) return null;
+    if (!user?.organizationId || !canViewInvitations || !(isAdmin || isSuperAdmin)) return null;
     return (await api.getOrganizationSeatUsage(user.organizationId, { signal })).data ?? null;
-  }, [user?.organizationId, canViewInvitations]);
+  }, [user?.organizationId, canViewInvitations, isAdmin, isSuperAdmin]);
   const seatUsage: AccountSeatUsage | null = seatQ.data ?? null;
 
   // The org's teams (its whole subtree), so a team's invitations can be listed

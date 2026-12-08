@@ -92,6 +92,12 @@ describe('hasPermission / role guards', () => {
     expect(isOrgAdmin(superAdmin)).toBe(false);
   });
 
+  it('an owner/admin of the SYSTEM org is not an org admin (the server refuses them too)', () => {
+    const systemOrgAdmin = { ...owner, role: 'admin', organizationId: '000000000000000000000001' } as User;
+    expect(isOrgAdmin(systemOrgAdmin)).toBe(false);
+    expect(isOrgAdmin({ ...owner, organizationId: 'org-1' } as User)).toBe(true);
+  });
+
   it('is null-safe', () => {
     expect(hasPermission(null, 'pipelines:read')).toBe(false);
     expect(isSystemAdmin(null)).toBe(false);

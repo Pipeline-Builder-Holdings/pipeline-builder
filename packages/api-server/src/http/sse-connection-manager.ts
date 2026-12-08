@@ -54,6 +54,14 @@ export interface SSEManagerOptions {
   /** Interval for cleanup checks in milliseconds (default: 5 minutes) */
   cleanupIntervalMs?: number;
   /**
+   * How often every open stream gets an SSE comment (`: keepalive`), in ms
+   * (default 25 s). A stream with no events would otherwise sit silent past
+   * the gateway's read timeout (nginx 60 s, a load balancer's idle timeout),
+   * which cuts it mid-response: browsers report ERR_HTTP2_PROTOCOL_ERROR and
+   * reconnect. EventSource ignores comment lines.
+   */
+  keepaliveMs?: number;
+  /**
    * Hard cap on total open connections per process. Defaults to 1000 from
    * `SSE_MAX_TOTAL_CLIENTS`. New connections beyond this are rejected at
    * `addClient()`. Tune up if your service serves > 1000 concurrent SSE
@@ -175,6 +183,7 @@ export class SSEManager {
   private readonly maxClientsPerOrg: number;
   private readonly clientTimeoutMs: number;
   private cleanupInterval: NodeJS.Timeout | null = null;
+  private keepaliveInterval: NodeJS.Timeout | null = null;
   /** Cross-pod fan-out bus (undefined ⇒ local-only delivery). */
   private relay?: SSERelay;
   private readonly relayFactory?: () => SSERelay | null;
@@ -199,6 +208,8 @@ export class SSEManager {
 
     const cleanupIntervalMs = options.cleanupIntervalMs ?? apiServerConfig.sse.cleanupIntervalMs; // 5 minutes
     this.startCleanupInterval(cleanupIntervalMs);
+    this.keepaliveInterval = setInterval(() => this.keepalive(), options.keepaliveMs ?? apiServerConfig.sse.keepaliveMs);
+    this.keepaliveInterval.unref();
 
     // Wire the cross-pod relay: subscribe once on startup so frames PUBLISHED by
     // any other pod are re-emitted to THIS pod's local clients. Frames we
@@ -729,6 +740,16 @@ export class SSEManager {
     };
   }
 
+  /** One SSE comment to every live client (see {@link SSEManagerOptions.keepaliveMs}). */
+  private keepalive(): void {
+    for (const clients of this.clients.values()) {
+      for (const client of clients) {
+        if (isGone(client.res)) continue;
+        try { client.res.write(': keepalive\n\n'); } catch { /* closed between the check and the write; cleanup reaps it */ }
+      }
+    }
+  }
+
   /**
    * Start periodic cleanup of stale connections
    */
@@ -794,6 +815,10 @@ export class SSEManager {
     if (this.cleanupInterval) {
       clearInterval(this.cleanupInterval);
       this.cleanupInterval = null;
+    }
+    if (this.keepaliveInterval) {
+      clearInterval(this.keepaliveInterval);
+      this.keepaliveInterval = null;
     }
 
     for (const requestId of [...this.clients.keys()]) {

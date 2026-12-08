@@ -200,9 +200,9 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // this is account-wide even when viewing a team. Best-effort; admins only.
   // Re-checked on any membership change (total shifts on add/remove/reactivate).
   const seatQ = useFetch(async (signal) => {
-    if (!user?.organizationId || !canManageMembers) return null;
+    if (!user?.organizationId || !canManageMembers || !(isAdmin || isSuperAdmin)) return null;
     return (await api.getOrganizationSeatUsage(user.organizationId, { signal })).data ?? null;
-  }, [user?.organizationId, canManageMembers, list.pagination.total], { keepPreviousData: true, tags: [queryTags.orgMembers()] });
+  }, [user?.organizationId, canManageMembers, isAdmin, isSuperAdmin, list.pagination.total], { keepPreviousData: true, tags: [queryTags.orgMembers()] });
   const seatUsage = seatQ.data;
   const seatLoadWarning = !!seatQ.error;
 
