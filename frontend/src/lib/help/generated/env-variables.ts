@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 399af923fee516675f01ab3792b5faf01a7668dc8044ac885bfcd5d5cf71ee29
+// SOURCE-SHA256: 86e604eb3dc9aa495fccfcd60946dff1b9189063160e3a2a3fe2722e61b6e713
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -4997,6 +4997,11 @@ export const envVariablesTopic: HelpTopic = {
               "SSE_CLEANUP_INTERVAL_MS",
               "300000",
               "SSE cleanup interval (5 min). At least 1, at most 2147483647; a value outside that refuses startup."
+            ],
+            [
+              "SSE_KEEPALIVE_MS",
+              "25000",
+              "How often every open SSE stream gets a : keepalive comment. Keep it under the gateway read timeout (nginx 60 s) and any load balancer idle timeout, or idle streams are cut mid-response (browsers report ERR_HTTP2_PROTOCOL_ERROR). At least 1000, at most 55000; a value outside that refuses startup."
             ],
             [
               "SSE_STREAM_TIMEOUT_MS",

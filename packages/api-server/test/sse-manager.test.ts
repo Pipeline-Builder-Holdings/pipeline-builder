@@ -613,3 +613,35 @@ describe('SSEManager', () => {
     });
   });
 });
+
+describe('SSEManager keepalive', () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  it('writes an SSE comment to every live client on each keepalive tick, so an idle stream outlives proxy read timeouts', () => {
+    jest.useFakeTimers();
+    const m = new SSEManager({ cleanupIntervalMs: 3_600_000, keepaliveMs: 20_000 });
+    const res = mockSseRes();
+    m.addClient('req-k', res);
+    const before = res.writtenData.length;
+
+    jest.advanceTimersByTime(19_999);
+    expect(res.writtenData.length).toBe(before);
+    jest.advanceTimersByTime(1);
+    expect(res.writtenData.slice(before)).toEqual([': keepalive\n\n']);
+    jest.advanceTimersByTime(20_000);
+    expect(res.writtenData.slice(before)).toEqual([': keepalive\n\n', ': keepalive\n\n']);
+    m.shutdown();
+  });
+
+  it('skips a client whose socket has ended', () => {
+    jest.useFakeTimers();
+    const m = new SSEManager({ cleanupIntervalMs: 3_600_000, keepaliveMs: 1_000 });
+    const res = mockSseRes();
+    m.addClient('req-k2', res);
+    res.writableEnded = true;
+    const before = res.writtenData.length;
+    jest.advanceTimersByTime(1_000);
+    expect(res.writtenData.length).toBe(before);
+    m.shutdown();
+  });
+});

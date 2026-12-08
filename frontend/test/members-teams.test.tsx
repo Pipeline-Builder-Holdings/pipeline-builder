@@ -401,3 +401,20 @@ describe('Pending two-factor resets panel', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
+
+describe('Pooled seat usage', () => {
+  it('an org admin reads it', async () => {
+    mockApi.getOrganizationSeatUsage = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: { used: 1, limit: 3 } });
+    render(<MembersPage />);
+    await waitFor(() => expect(mockApi.getOrganizationSeatUsage).toHaveBeenCalledWith('org-1', expect.anything()));
+  });
+
+  it('a delegated non-admin holding members:manage never asks (the endpoint is org-admin only and would 403)', async () => {
+    mockAuthGuard({ isAdmin: false, isSuperAdmin: false, user: { id: 'me', organizationId: 'org-1', permissions: ['members:manage'] }, can: () => true });
+    mockApi.getOrganizationSeatUsage = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: { used: 1, limit: 3 } });
+    mockApi.getOrganizationMembers = jest.fn<AnyFn>().mockResolvedValue({ success: true, data: { members: [], pagination: { total: 0, offset: 0, limit: 25 } } });
+    render(<MembersPage />);
+    await waitFor(() => expect(mockApi.getOrganizationMembers).toHaveBeenCalled());
+    expect(mockApi.getOrganizationSeatUsage).not.toHaveBeenCalled();
+  });
+});
