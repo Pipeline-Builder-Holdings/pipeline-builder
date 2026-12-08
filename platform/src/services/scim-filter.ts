@@ -173,10 +173,16 @@ export function patchPairs(op: ScimPatchOperation): Array<[string, unknown]> {
   throw scimInvalidSyntax('Each PATCH operation must carry a `path`, or a `value` object of attributes.');
 }
 
-/** Coerce the many spellings of a boolean an IdP may send for `active`. */
+/** Coerce the spellings of a boolean an IdP may send for `active` (Entra sends
+ *  the strings "True"/"False"). Anything else is refused rather than read as
+ *  `false` — which would deactivate the member on a malformed value. */
 export function asBoolean(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
-  if (typeof value === 'string') return value.toLowerCase() === 'true';
+  if (typeof value === 'string') {
+    const v = value.trim().toLowerCase();
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+  }
   throw scimInvalidValue('`active` must be a boolean.');
 }
 

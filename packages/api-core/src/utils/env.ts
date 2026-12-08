@@ -27,6 +27,15 @@ export function envNameFragment(name: string): string {
 }
 
 /**
+ * The longest delay Node's `setTimeout` / `setInterval` honour (2^31 - 1 ms).
+ * A larger one fires after 1 ms instead (with a `TimeoutOverflowWarning`), so a
+ * "30 day" timeout would time every call out at once and a "30 day" interval
+ * would spin. Pass it as `max` to every millisecond knob that becomes a timer
+ * delay, which turns such a value into a refused boot.
+ */
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/**
  * Values an operator SET that a reader could not honour as written, keyed by
  * variable name. A reader never throws, because many of them run at import time
  * (a module constant, a config object) and in test suites that pin the
@@ -63,6 +72,21 @@ export function assertEnvValid(): void {
   if (problems.size === 0) return;
   const lines = [...problems.values()].map((m) => `  - ${m}`);
   throw new Error(`Invalid environment configuration:\n${lines.join('\n')}`);
+}
+
+/**
+ * Read every value of a config object once (nested sections included), so each
+ * bad env value behind a getter is recorded before {@link assertEnvValid} runs.
+ * A getter read only per call would otherwise record its problem AFTER the boot
+ * check: a warning and the fallback instead of a refused start. Every service
+ * calls this on its own config (and the shared packages' read-all functions)
+ * before it starts listening.
+ */
+export function readConfigTree(node: object): void {
+  for (const key of Object.keys(node)) {
+    const value: unknown = (node as Record<string, unknown>)[key];
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) readConfigTree(value);
+  }
 }
 
 /** The recorded problems, by variable name — for tests and diagnostics. */

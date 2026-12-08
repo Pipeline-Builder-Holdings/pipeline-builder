@@ -1,6 +1,6 @@
 // GENERATED FROM docs/observability-logs.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ba61ca9da37cd46607835b600d0fecd53a42eb9ec8e1b679891d6e228120e1ff
+// SOURCE-SHA256: 5f11312d0e8b3e43b87fe7558eb552ff55439b6b1d527e8a2b18719ca4f87a5d
 // SPDX-License-Identifier: Apache-2.0
 import { FileSearch } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -59,7 +59,7 @@ export const observabilityLogsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "A service logs a line inside a request scope. The logger stamps the request's orgId, userId and requestId from the tenant scope (setLogContextProvider, wired once in api-server's tenant-context.ts) — an explicit field on the call wins — and sets logTenant, the tenant the line is routed to (see Lines about another organization). Keys that carry secrets (passwords, tokens, secrets, authorization, cookies, API keys, private keys, credentials, prompts, request bodies and headers) are redacted before the line is written, nested objects included.",
+            "A service logs a line inside a request scope. The logger stamps the request's orgId, userId and requestId from the tenant scope (setLogContextProvider, wired once in api-server's tenant-context.ts) — an explicit field on the call wins — and sets logTenant, the tenant the line is routed to (see Lines about another organization). Keys that carry secrets (passwords, tokens, secrets, authorization, cookies, API keys, private keys, Stripe keys, MongoDB URIs, credentials, prompts, request bodies and headers) are redacted before the line is written, nested objects included.",
             "Masking runs at ingest. Credential-shaped values are replaced with [REDACTED] before the line is stored — and again on the way out.",
             "Grafana Alloy routes the line. Its loki.process pipeline promotes orgId to structured metadata and uses stage.tenant to send the line to the logTenant organization's Loki tenant. The stored line is the service's whole JSON record — message plus every field the service logged (error, status, code, requestId, trace_id and the rest). Alloy used to cut the line down to its message, which threw those fields away at ingest; nothing is dropped now. A line that isn't JSON (nginx, Postgres) is stored as written.",
             "A line with no logTenant goes to _infra. Anything written outside a request scope — service startup, background workers, nginx, Postgres, Loki itself — lands in the infrastructure tenant, visible only to system administrators. This is fail-closed by construction.",
@@ -137,6 +137,16 @@ export const observabilityLogsTopic: HelpTopic = {
               "LOKI_BASE_SELECTOR",
               "ops-center env",
               "Anchor matcher when no label is constrained; defaults to service_name=~\".+\""
+            ],
+            [
+              "LOKI_QUERY_TIMEOUT_MS",
+              "ops-center env",
+              "Timeout of one Loki query; defaults to 30000"
+            ],
+            [
+              "LOG_EXPORT_MAX_BYTES / LOG_EXPORT_MAX_ENTRIES / LOG_EXPORT_DEADLINE_MS",
+              "ops-center env",
+              "The download caps; default 104857600 (100 MB) / 1000000 / 60000"
             ]
           ]
         },
@@ -251,7 +261,7 @@ export const observabilityLogsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Grant logs:export deliberately. Viewing rides observability:read, which the built-in Member role already has; export is granted to admins and owners by default so an organization can let members read logs on screen while withholding bulk egress."
+            "Grant logs:export deliberately. Viewing rides observability:read, which the built-in Member role already has; export is granted to admins and owners by default (and carried by the Security Officer role template) so an organization can let members read logs on screen while withholding bulk egress."
           ]
         },
         {
@@ -366,7 +376,7 @@ export const observabilityLogsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The download runs the same compiled query, tenant scope and masking as the search on screen — it is not a separate path, so you get exactly what you can see. Each file opens with a preamble recording the organization, filter, window and masking notice."
+          "content": "The download runs the same compiled query, tenant scope and masking as the search on screen — it is not a separate path, so you get exactly what you can see. A .log file opens with a preamble recording the organization, filter, window and masking notice; a .jsonl file has no preamble, so every line stays a JSON object."
         },
         {
           "type": "table",
@@ -405,7 +415,7 @@ export const observabilityLogsTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "JWTs, Bearer tokens, AWS access keys, Stripe / GitHub (classic and fine-grained) / GitLab / Slack tokens, credentials embedded in connection strings and URLs, ?token=-style query parameters, inline secret= assignments, private-key headers, and AWS account identifiers."
+          "content": "The platform's own access keys, JWTs, Bearer tokens, AWS access keys, Stripe / GitHub (classic and fine-grained) / GitLab / Slack tokens, credentials embedded in connection strings and URLs, ?token=-style query parameters, inline secret= assignments, JSON fields whose key is on the sensitive-key list, private-key headers, and AWS account identifiers."
         }
       ]
     },

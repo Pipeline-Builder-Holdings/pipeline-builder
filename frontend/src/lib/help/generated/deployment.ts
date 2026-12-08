@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 291fc3875637f99da8cee2b06eee0b159f20c258f35eca2b050e4d574c2b8fb3
+// SOURCE-SHA256: 4bb0f8663e450146005b9d8b56223f116a48d951626a90c4bf43d8a33c4163ad
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -114,7 +114,7 @@ export const deploymentTopic: HelpTopic = {
           "items": [
             "Have a domain in a public Route 53 hosted zone. Without it there is no cert and no deployment.",
             "Choose the mode. Private (default) puts the ALB inside the VPC; public makes it internet-facing. See Deployment modes.",
-            "Provision with infra provision, or the target's bin/setup.sh. Use --plan first to see what will happen.",
+            "Provision with infra provision, or the target's bin/setup.sh. Use infra provision --json first to see what will happen.",
             "Decide about email. --email is the default on both AWS targets and provisions the whole SES path; --no-email opts out. See Email (SES).",
             "Complete the post-deploy steps — they are not optional: store the four service credentials, then deploy the EventBridge reporting infrastructure.",
             "Verify at the access points. The admin consoles are on by default on AWS (ADMIN_CONSOLES_ENABLED=true) and each sits behind its own permission plus the system org and an AAL2 session; set the flag false to make all five 404 instead.",
@@ -231,8 +231,8 @@ export const deploymentTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "auto (default) — init-platform runs once the platform is up, registering the admin (with the default password) and loading plugins/compliance/samples. The AWS targets self-run it as part of the deploy: EC2 on first boot (UserData → on the box as the minikube user — watch with aws ssm start-session … && sudo tail -f /var/log/user-data.log); EKS in setup.sh's final phase, reaching the cluster over a kubectl port-forward. local/minikube run it from infra provision.",
-            "manual — don't init; infra provision surfaces the exact step for you to run yourself (do this to set real admin credentials PLATFORM_IDENTIFIER/PLATFORM_PASSWORD instead of the default).",
+            "auto (default) — init-platform runs once the platform is up, registering the admin and loading plugins/compliance/samples. On the AWS targets the admin password is never a shared default: the one you supply (EC2's AdminPassword parameter; PLATFORM_PASSWORD / ADMIN_PASSWORD for EKS), else a random one written to a root-only credentials file (/home/minikube/.admin-credentials on the EC2 instance, deploy/aws/eks/.admin-credentials on the machine running EKS setup.sh). local/minikube use the dev default unless PLATFORM_IDENTIFIER / PLATFORM_PASSWORD are exported. The AWS targets self-run it as part of the deploy: EC2 on first boot (UserData → on the box as the minikube user — watch with aws ssm start-session … && sudo tail -f /var/log/user-data.log); EKS in setup.sh's final phase, reaching the cluster over a kubectl port-forward. local/minikube run it from infra provision.",
+            "manual — don't init; infra provision surfaces the exact step for you to run yourself (do this to register the admin with credentials you choose, PLATFORM_IDENTIFIER/PLATFORM_PASSWORD).",
             "skip — don't initialize at all (no register, no loads)."
           ]
         },
@@ -394,7 +394,7 @@ export const deploymentTopic: HelpTopic = {
           "items": [
             "AWS CLI configured with credentials for the target account/region.",
             "A registered domain and its public Route 53 hosted zone — required. The stack requests a DNS-validated ACM cert for the domain against this zone, so setup.sh refuses to start without --domain + --hosted-zone-id.",
-            "A GitHub account + personal access token (PAT). The service images live on GitHub Container Registry (ghcr.io/mwashburn160/); they're public, but GitHub rate-limits anonymous* pulls (60/hr) which trips mid-deploy when all 10 images pull at once. Generate your own PAT under your GitHub account: on GitHub go to Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) (https://github.com/settings/tokens) and check only the read:packages scope. Then pass --ghcr-token <your-pat> (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See GhcrToken rejected for the fine-grained-PAT option and details.",
+            "A GitHub account + personal access token (PAT). The service images live on GitHub Container Registry (ghcr.io/mwashburn160/); they're public, but GitHub rate-limits anonymous* pulls (60/hr) which trips mid-deploy when all 12 service images pull at once. Generate your own PAT under your GitHub account: on GitHub go to Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic) (https://github.com/settings/tokens) and check only the read:packages scope. Then pass --ghcr-token <your-pat> (ghcr.io validates only the token for PAT auth — there is no username flag to set; the deploy uses a fixed internal value). Don't reuse a token from these docs or another deployment. See GhcrToken rejected for the fine-grained-PAT option and details.",
             "EC2 only: an EC2 key pair in the target region (--key-pair) for break-glass serial-console access (routine access is via SSM)."
           ]
         },
@@ -634,6 +634,90 @@ export const deploymentTopic: HelpTopic = {
               "No",
               "main",
               "Branch to deploy"
+            ],
+            [
+              "GitRef",
+              "No",
+              "(empty)",
+              "Tag, branch or commit SHA to pin the checkout to (a reproducible deploy or rollback); empty tracks the tip of GitBranch"
+            ],
+            [
+              "DeployMode",
+              "No",
+              "private",
+              "public (internet-facing ALB) or private (internal ALB, plus the VPC interface endpoints and a Route 53 private zone) — see Deployment mode"
+            ],
+            [
+              "AutoInit",
+              "No",
+              "true",
+              "Run init-platform on first boot (register the admin, build the bootstrap image, load plugins, compliance rules and sample pipelines; adds ~30-60 min, progress in /var/log/user-data.log). false leaves it to you"
+            ],
+            [
+              "AdminPassword",
+              "No",
+              "(empty)",
+              "Initial admin (admin@internal) password for AutoInit. Empty generates a random one into a root-only file (sudo cat /home/minikube/.admin-credentials over SSM), never logged"
+            ],
+            [
+              "DataVolumeSnapshotRetention",
+              "No",
+              "7",
+              "Daily data-volume snapshots kept (Data Lifecycle Manager, 03:00 UTC, 1-90) — on this single-node target the snapshots are the backups"
+            ],
+            [
+              "BillingProvider",
+              "No",
+              "stub",
+              "stub, aws-marketplace or stripe; must match BILLING_PROVIDER in .env (see Billing providers)"
+            ],
+            [
+              "TokenSigningKmsAlias",
+              "No",
+              "alias/pipeline-builder-token-signing",
+              "Alias of the KMS signing key the stack creates for TOKEN_SIGNING_MODE=kms; must match TOKEN_SIGNING_KMS_KEY_ID in .env. Two stacks in one account need different aliases"
+            ],
+            [
+              "SecretEncryptionKmsKeyId",
+              "No",
+              "(empty)",
+              "Single-master KMS mode: the CMK (alias or key id, never an ARN) wrapping SECRET_ENCRYPTION_KEY; pair with SECRET_ENCRYPTION_KMS_CIPHERTEXT in .env"
+            ],
+            [
+              "SecretEncryptionPerOrgKms",
+              "No",
+              "false",
+              "Per-org KMS mode: each org's master wrapped under its own CMK (the instance role gets kms:Decrypt)"
+            ],
+            [
+              "EmailEnabled",
+              "No",
+              "true",
+              "Provision an SES sending identity for DomainName and set EMAIL_ENABLED — see Email (SES)"
+            ],
+            [
+              "CreateSesIdentity",
+              "No",
+              "true",
+              "false when the domain is already a verified SES identity in this account and region"
+            ],
+            [
+              "EmailFrom / EmailFromName",
+              "No",
+              "(empty) / pipeline-builder",
+              "Sender address (scopes the ses:SendEmail grant; empty = noreply@<DomainName>) and display name"
+            ],
+            [
+              "AlertEmail",
+              "No",
+              "(empty)",
+              "Address subscribed to the SES bounce/complaint SNS topic"
+            ],
+            [
+              "SlackCriticalWebhookUrl / SlackWarningWebhookUrl",
+              "No",
+              "(empty)",
+              "Platform-wide Alertmanager Slack webhooks (critical, warning), held in Secrets Manager; set both or neither"
             ]
           ]
         },
@@ -1032,6 +1116,30 @@ export const deploymentTopic: HelpTopic = {
               "No",
               "us-east-1",
               "AWS region"
+            ],
+            [
+              "--slack-critical-url / --slack-warning-url",
+              "No",
+              "—",
+              "Platform-wide Alertmanager Slack webhooks (critical, warning); --no-ops-slack runs without them"
+            ],
+            [
+              "--eks-version",
+              "No",
+              "1.36",
+              "EKS Kubernetes version for a fresh cluster (latest tracks the newest)"
+            ],
+            [
+              "--no-auto-init",
+              "No",
+              "—",
+              "Skip phase 9's init-platform (it runs by default; AUTO_INIT=false does the same)"
+            ],
+            [
+              "--from-phase / --to-phase / --only-phase",
+              "No",
+              "1 / 10",
+              "Run a subset of the phases"
             ]
           ]
         },
@@ -1873,7 +1981,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Each run writes its own secret and its own rotation stack:"
+          "content": "Each run writes its own secret (rotation is the account connector's, below):"
         },
         {
           "type": "table",
@@ -2134,7 +2242,7 @@ export const deploymentTopic: HelpTopic = {
           "rows": [
             [
               "--region <region>",
-              "AWS region to scan. Defaults to AWS_REGION env, then CDK_DEFAULT_REGION, then us-east-1."
+              "AWS region to scan. Defaults to AWS_REGION, then AWS_DEFAULT_REGION, then CDK_DEFAULT_REGION, then us-east-1."
             ],
             [
               "--org <orgId>",
@@ -2246,13 +2354,13 @@ export const deploymentTopic: HelpTopic = {
           "type": "list",
           "items": [
             "The rule. Each org has at most one connector (runner) in a given AWS account. One covers every region in its --regions, so an org never needs a second: re-run setup-account with the same --region to update it (it is found whatever its name; --account <id or name> names it explicitly). There are no runner groups and no failover.",
-            "Identity. The connector id is the runner's platform id: every signed request's aud, the suffix of every resource name; it never changes. Its name is free text (1-64 characters, unique per org ignoring case): --name sets it, admins rename it on the Pipeline runners page (audited old → new), and requests carry it as an informational claim. Every reply echoes the connector id, the request id, the AWS account, the home region and (for an action naming a region) that region; the platform refuses a reply whose id or request id or region does not match, and pins the connector to the AWS account and home region of its first reply. A reply from another account or home region marks it unhealthy and nothing is delivered until an admin confirms the change (Confirm account on the Pipeline runners page, POST /api/pipelines/runners/:id/confirm-account, audited).",
+            "Identity. The connector id is the runner's platform id: every signed request's aud, the suffix of every resource name; it never changes. Its name is free text (1-64 characters, unique per org ignoring case): --name sets it, admins rename it on the Pipeline runners page (audited old → new), and requests carry it as an informational claim. Every reply echoes the connector id, the request id, the AWS account, the home region and (for an action naming a region) that region; the platform refuses a reply whose id or request id or region does not match, and pins the connector to the AWS account and home region of its first reply. A reply from another account or home region marks it unhealthy and nothing is delivered until an admin confirms the change (Confirm account on the Pipeline runners page, POST /api/pipelines/runners/:id/confirm-account, audited); a later pong does not clear it. The signed ping that checks an endpoint not stored yet (a new runner, or a changed URL) is refused RUNNER_ACCOUNT_CHANGED when it answers from another account or home region, without flagging the stored connector, whose own endpoint keeps working.",
             "The template exceeds CloudFormation's 51,200-byte inline limit, so setup-account uploads it to the home region's CDK bootstrap bucket (--bootstrap creates one). A stack policy, set before every update, refuses replacing the runner endpoint, the deploy grant key or the reporting queues, and deleting a part that stays enabled. --permissions-boundary <arn> applies one IAM permissions boundary to every role in the connector's stacks.",
             "How it is enforced. setup-account runs with your AWS credentials, lists the runner stacks in the account and reads each one's RUNNER_ID. A runner of your own org there makes it refuse and point you at updating it. The platform learns the AWS account id and home region only from the connector's own replies, and pins to them (see Identity).",
             "Different orgs may share an account. Each installs its own runner (stacks are named pipeline-builder-runner-<runnerId>, so they never collide), and setup-account warns that the account is shared. Runners are never shared across unrelated orgs, and each runner trusts only its owning org's keys.",
             "A shared account is a shared trust boundary. Anyone with AWS access there can reach both orgs' pipelines directly, and each runner's IAM role can act on any pipeline matching its prefixes. Give each org distinct pipeline-name prefixes (--allowed-prefixes, the runner's ALLOWED_PIPELINE_PREFIXES). The pb.pipeline-id tag check still applies to every request, and discovery only probes the requesting org's runners, so one org never sees another's AMBIGUOUS_RUNNER.",
             "Teams. A team uses its parent's runner when the parent shares it (shareWithTeams, on by default), signed with the parent's key. If the team installs its own runner in the same account, setup-account warns and asks first (--yes in scripts), and from then on the team's own runner wins: discovery takes the nearest level with a match (own, then parent, …), and two matches at the same level give AMBIGUOUS_RUNNER. Eligibility is checked again just before each delivery: a queued run whose parent runner was un-shared, or whose team moved under another parent, fails with RUNNER_NOT_ELIGIBLE instead of being sent, and the pipeline's link to that runner is cleared so the next run finds a runner again.",
-            "Health. With no failover, a broken runner stops every pipeline in its account, so the platform sends a signed ping to every active runner each minute (RUNNER_HEALTH_PING_INTERVAL_SECONDS). Two failed pings in a row (RUNNER_UNHEALTHY_AFTER_PINGS), or one SIGNATURE_INVALID / RUNNER_REFUSED reply, mark it unhealthy: the owning org's admins (and admins of teams it is shared with) get a notice, the panel and each affected pipeline page show a banner, and RunnerUnreachable fires. Queued runs resume when it answers again."
+            "Health. With no failover, a broken runner stops every pipeline in its account, so the platform sends a signed ping to every active runner each minute (RUNNER_HEALTH_PING_INTERVAL_SECONDS). Two failed pings in a row (RUNNER_UNHEALTHY_AFTER_PINGS), or one SIGNATURE_INVALID / RUNNER_REFUSED reply, mark it unhealthy: the owning org's admins (and admins of teams it is shared with) get a notice, the panel and each affected pipeline page show a banner, and RunnerUnreachable fires. Queued runs resume when it answers again: the first successful reply recovers it (decided by the stored health, so two replies arriving together recover it, audit it and notify the orgs once), except a runner flagged for an account change, which stays unhealthy until an admin confirms the account."
           ]
         },
         {
@@ -2444,7 +2552,7 @@ export const deploymentTopic: HelpTopic = {
             ],
             [
               "Execution role",
-              "tag:GetResources; codepipeline:StartPipelineExecution, StopPipelineExecution, GetPipelineExecution, ListTagsForResource (exactly the calls the handler makes) on arn:<partition>:codepipeline:<region>:<account>:<prefix>, one ARN per allowlisted region and prefix. For the Source connection picker: codeconnections: / codestar-connections: ListConnections and ListHosts (AWS allows no resource scoping for a List), GetConnection and GetHost on the account's connections and hosts in the allowlisted regions, and secretsmanager:DescribeSecret on the GitHub token secrets only — pipeline-builder//github-token (bare, and with AWS's 6-character suffix -??????) and pipeline-builder//github-token/. For Generate from Git on a private repository: secretsmanager:GetSecretValue on those same secrets only — the runner reads the token, sends it only to api.github.com and never returns or logs it. For Generate from Git through a CodeConnections connection: codebuild:StartBuild / BatchGetBuilds / StopBuild on the stack's own inspect project only, codeconnections:PassConnection / codestar-connections:PassConnection on the account's connections in the stack's region — only to codebuild.amazonaws.com — and s3:GetObject on the inspect results bucket's objects (no delete: the bucket's one-day lifecycle removes them). The inspect project's own role may use (UseConnection, GetConnectionToken, GetConnection) the account's connections in that region, write the results bucket and its log group, nothing else; the bucket is SSE-S3 encrypted, blocks public access, refuses non-TLS requests, lets only that role write and only the runner read, denies everyone else reads and deletes, and expires objects after a day. With deploys on, the deploy project's CodeBuild calls. CloudWatch Logs. Nothing else."
+              "tag:GetResources; codepipeline:StartPipelineExecution, StopPipelineExecution, GetPipelineExecution, ListTagsForResource (exactly the calls the handler makes) on arn:<partition>:codepipeline:<region>:<account>:<prefix>, one ARN per allowlisted region and prefix. For the Source connection picker: codeconnections: / codestar-connections: ListConnections and ListHosts (AWS allows no resource scoping for a List), GetConnection and GetHost on the account's connections and hosts in the allowlisted regions, and secretsmanager:DescribeSecret on the GitHub token secrets only — pipeline-builder//github-token (bare, and with AWS's 6-character suffix -??????) and pipeline-builder//github-token/. For Generate from Git on a private repository: secretsmanager:GetSecretValue on those same secrets only — the runner reads the token, sends it only to api.github.com and never returns or logs it. For Generate from Git through a CodeConnections connection: codebuild:StartBuild / BatchGetBuilds / StopBuild on the stack's own inspect project only, codeconnections:PassConnection / codestar-connections:PassConnection on the account's connections in the stack's region — only to codebuild.amazonaws.com — and s3:GetObject on the inspect results bucket's objects (no delete: the bucket's one-day lifecycle removes them). With reporting on, sqs:GetQueueAttributes on the reporting dead-letter queue and ssm:GetParameter on the events Lambda's last-event parameter, for the reporting health its pong carries. The inspect project's own role may use (UseConnection, GetConnectionToken, GetConnection) the account's connections in that region, write the results bucket and its log group, nothing else; the bucket is SSE-S3 encrypted, blocks public access, refuses non-TLS requests, lets only that role write and only the runner read, denies everyone else reads and deletes, and expires objects after a day. With deploys on, the deploy project's CodeBuild calls. CloudWatch Logs. Nothing else."
             ],
             [
               "Allowlist",
@@ -2637,7 +2745,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A pipeline created in the dashboard (Generate from Git, the wizard, a template) is only a config until it is deployed. With deploys enabled on a runner, the dashboard deploys it into that runner's AWS account without anyone handing the platform AWS credentials: the create flow's Next step: deploy it and a never-deployed pipeline's page show Deploy through a pipeline runner. Exactly one runner able to deploy it is pre-selected (Deploy to label (region), then step-up); several give a dropdown (runners that cannot deploy it are listed, disabled, with the reason: deploys not enabled, update required, not answering, prefix or region allowlist, or a parent's runner whose owner has not let teams deploy through it); none explains why and shows the setup command. pipeline-manager pipeline deploy --id <id> with your own credentials stays the alternative."
+          "content": "A pipeline created in the dashboard (Generate from Git, the wizard, a template) is only a config until it is deployed. With deploys enabled on a runner, the dashboard deploys it into that runner's AWS account without anyone handing the platform AWS credentials: the create flow's Next step: deploy it and a never-deployed pipeline's page show Deploy through a pipeline runner. Exactly one runner able to deploy it is pre-selected (Deploy to label (region), then step-up); several give a dropdown (runners that cannot deploy it are listed, disabled, with the reason: deploys not enabled, update required, not answering, prefix or region allowlist, a parent's runner whose owner has not let teams deploy through it, or — for a pipeline reading its source through a CodeConnections connection — a runner in another AWS account or region than that connection, see The default connector); none explains why and shows the setup command. Deploying needs a two-factor session (the deploys route requires assurance 2 and a step-up): on a single-factor session the panel says Deploying needs MFA, with a link to set it up, instead of offering Deploy or Retry, and a deploy Create and deploy hands the panel to start waits until the session's assurance is known, then is not started on a single-factor session. pipeline-manager pipeline deploy --id <id> with your own credentials stays the alternative."
         },
         {
           "type": "text",

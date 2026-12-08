@@ -25,7 +25,7 @@
 import { createLogger, errorMessage, SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
 import {
   IN_PROGRESS_RUN_REQUEST_STATUSES, RUNNER_API_ERROR_CODES, RUNNER_DEPLOY_METRICS, runnerSupportsAction,
-  type RunDeployClaim, type RunnerCapability, type RunnerReplyErrorCode, type RunnerReportingHealth, type RunRequestStatus, type TerminalRunRequestStatus,
+  type RunDeployClaim, type RunnerCapability, type RunnerHealth, type RunnerReplyErrorCode, type RunnerReportingHealth, type RunRequestStatus, type TerminalRunRequestStatus,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { deliverPush, verdictCode, type ReplyVerdict } from './delivery.js';
 import type { RunnerDeps } from './deps.js';
@@ -150,7 +150,11 @@ async function applyVerdict(deps: RunnerDeps, request: RunRequestRow, runner: Ru
     if (verdict.code === 'PIPELINE_NOT_FOUND' && (request.action === 'start' || request.action === 'stop')) {
       await deps.store.setRegistryRunner(request.pipelineId, request.orgId, null, runner.id).catch(() => false);
       const { rediscoverRequest } = await import('./routing.js');
-      if (await rediscoverRequest(deps, request, runner).catch(() => false)) return { done: false, retryInMs: 0 };
+      const moved = await rediscoverRequest(deps, request, runner).catch((err: unknown) => {
+        logger.warn('Runner re-discovery failed; the request fails PIPELINE_NOT_FOUND', { requestId: request.id, error: errorMessage(err) });
+        return false;
+      });
+      if (moved) return { done: false, retryInMs: 0 };
     }
     await finishRequest(deps, request, 'failed', { errorCode: verdict.code });
     return { done: true };
@@ -229,19 +233,20 @@ export function auditRunnerScopeChange(deps: RunnerDeps, runner: RunnerRow, next
 /**
  * A reachable runner: reset failures, stamp delivery, learn its version and
  * scope (a scope change is audited, by `actorId`: the admin whose Test carried
- * the pong, else the system); recover if unhealthy.
+ * the pong, else the system); recover if unhealthy. The recovery is decided by
+ * the STORED health (conditional, like {@link markUnreachable}): of two
+ * concurrent successes only one recovers, and a success read with a stale
+ * healthy row still recovers. Resolves to whether this call recovered it.
  */
 export async function recordRunnerSuccess(
   deps: RunnerDeps, runner: RunnerRow,
   info: { runnerVersion?: string; regions?: string[]; capabilities?: RunnerCapability[]; pipelinePrefixes?: string[]; reporting?: RunnerReportingHealth },
   actorId: string = SYSTEM_ACTOR_ID,
-): Promise<void> {
+): Promise<boolean> {
   const now = new Date(deps.now());
-  const wasUnhealthy = runner.health !== 'healthy';
   await deps.store.updateRunner(runner.id, {
     consecutiveFailures: 0,
     lastDeliveryAt: now,
-    health: 'healthy',
     ...(info.runnerVersion ? { version: info.runnerVersion } : {}),
     ...(info.regions ? { regions: info.regions } : {}),
     // A pong says what the bundle can do NOW (a re-run setup-account adds or drops deploy:1).
@@ -259,15 +264,16 @@ export async function recordRunnerSuccess(
     ...(info.capabilities ? { capabilities: info.capabilities } : {}),
     ...(info.pipelinePrefixes ? { pipelinePrefixes: info.pipelinePrefixes } : {}),
   }, actorId);
-  if (wasUnhealthy) {
-    healthAudit(deps, runner, 'healthy');
-    const resumed = await resumeRunner(deps, runner.id);
-    await notifyRunnerOrgs(deps, runner, {
-      subject: `Pipeline runner "${runner.label}" is reachable again`,
-      content: `The pipeline runner "${runner.label}" answered the platform again. Runs through it have resumed${resumed > 0 ? ` (${resumed} queued run${resumed === 1 ? '' : 's'} picked up)` : ''}.`,
-      priority: 'normal',
-    });
-  }
+  const recovered = await deps.store.markRunnerHealthy(runner.id);
+  if (!recovered) return false;
+  healthAudit(deps, recovered, 'unreachable', 'healthy');
+  const resumed = await resumeRunner(deps, runner.id);
+  await notifyRunnerOrgs(deps, recovered, {
+    subject: `Pipeline runner "${recovered.label}" is reachable again`,
+    content: `The pipeline runner "${recovered.label}" answered the platform again. Runs through it have resumed${resumed > 0 ? ` (${resumed} queued run${resumed === 1 ? '' : 's'} picked up)` : ''}.`,
+    priority: 'normal',
+  });
+  return true;
 }
 
 /**
@@ -293,7 +299,7 @@ export async function recordRunnerFailure(deps: RunnerDeps, runner: RunnerRow, i
 async function markUnreachable(deps: RunnerDeps, runner: RunnerRow, cause: string): Promise<RunnerRow | null> {
   const updated = await deps.store.markRunnerUnreachable(runner.id);
   if (!updated) return null;
-  healthAudit(deps, runner, 'unreachable');
+  healthAudit(deps, runner, 'healthy', 'unreachable');
   const every = Math.round(runnerSettings().healthPingIntervalMs / 1000);
   // Never names the URL.
   await notifyRunnerOrgs(deps, runner, {
@@ -316,14 +322,14 @@ async function notifyRunnerOrgs(deps: RunnerDeps, runner: Pick<RunnerRow, 'id' |
   }
 }
 
-function healthAudit(deps: RunnerDeps, runner: RunnerRow, health: string): void {
+function healthAudit(deps: RunnerDeps, runner: RunnerRow, from: RunnerHealth, to: RunnerHealth): void {
   deps.audit({
     action: 'pipeline.runner.health',
     actorId: SYSTEM_ACTOR_ID,
     orgId: runner.orgId,
     targetType: 'pipeline_runner',
     targetId: runner.id,
-    details: { from: runner.health, to: health },
+    details: { from, to },
   });
 }
 
@@ -557,17 +563,17 @@ async function healthPing(deps: RunnerDeps, runner: RunnerRow, unhealthyAfterPin
   try {
     verdict = await deliverPush(deps, runner, { runnerId: runner.id, requestId: deps.newId(), action: 'ping', requestedBy: SYSTEM_RUNNER_PING });
   } catch (err) {
-    // The platform could not sign (the org's key is missing or unreadable): not the runner's fault.
+    // deliverPush answers every delivery problem as a verdict; a throw is the
+    // platform's own (a store write failed): never counted against the runner.
     logger.warn('Runner health ping not sent', { runnerId: runner.id, error: errorMessage(err) });
     return 'skipped';
   }
   if (verdict.kind === 'success') {
     state.failedPings.delete(runner.id);
-    const wasUnhealthy = runner.health !== 'healthy';
-    await recordRunnerSuccess(deps, runner, verdict);
-    return wasUnhealthy ? 'recovered' : 'ok';
+    return (await recordRunnerSuccess(deps, runner, verdict)) ? 'recovered' : 'ok';
   }
   const code = verdictCode(verdict) ?? '';
+  // The platform refused before sending (paused, the org's key missing or unreadable): not the runner's fault.
   if (PLATFORM_SIDE.has(code)) return 'skipped';
   if (verdict.kind === 'not_yet_visible' || (verdict.kind === 'retry' && !verdict.transport)) return 'ok'; // it answered
   if (runner.health !== 'healthy') return 'failed'; // still down: keep pinging

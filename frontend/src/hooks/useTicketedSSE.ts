@@ -16,6 +16,9 @@
  * stream from a message (return `true` from `onMessage`), which stops any
  * further reconnects until `subscriptionKey` changes.
  *
+ * A mint refused with a Retry-After (the ticket caps' 429 / 503) waits at
+ * least that long before the next mint.
+ *
  * A mint refused for good — a 401 that is not the transient
  * SESSION_REFRESH_UNAVAILABLE, or a 403 — stops at once and calls `onGiveUp`:
  * retrying it would only hammer the ticket endpoint with the same refusal.
@@ -32,6 +35,15 @@ function isNonRetryableTicketError(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
   if (err.statusCode === 403) return true;
   return err.statusCode === 401 && err.code !== SESSION_REFRESH_UNAVAILABLE;
+}
+
+/**
+ * The server's Retry-After on a refused mint, in ms (0 when absent). The ticket
+ * endpoints answer their caps with 429 / 503 and a Retry-After of the ticket
+ * TTL: a re-mint before then would only be refused again.
+ */
+function retryAfterMs(err: unknown): number {
+  return err instanceof ApiError && typeof err.retryAfter === 'number' && err.retryAfter > 0 ? err.retryAfter * 1000 : 0;
 }
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -102,11 +114,11 @@ export function useTicketedSSE(opts: TicketedSSEOptions): { connected: boolean; 
     onGiveUpRef.current?.();
   }, []);
 
-  const scheduleReconnect = useCallback(() => {
+  const scheduleReconnect = useCallback((minDelayMs = 0) => {
     if (stoppedRef.current) return;
     const attempt = (reconnectAttemptRef.current += 1);
     if (attempt > maxRetriesRef.current) { giveUp(); return; }
-    const delay = cappedBackoffMs(attempt - 1, MESSAGE_SSE_BASE_RETRY_DELAY_MS, MAX_RECONNECT_DELAY_MS);
+    const delay = Math.max(minDelayMs, cappedBackoffMs(attempt - 1, MESSAGE_SSE_BASE_RETRY_DELAY_MS, MAX_RECONNECT_DELAY_MS));
     reconnectTimerRef.current = setTimeout(() => setTicketKey((k) => k + 1), delay);
   }, [giveUp]);
   useEffect(() => () => clearTimeout(reconnectTimerRef.current), []);
@@ -144,7 +156,7 @@ export function useTicketedSSE(opts: TicketedSSEOptions): { connected: boolean; 
         if (cancelled) return;
         setUrl(null);
         if (isNonRetryableTicketError(err)) giveUp();
-        else scheduleReconnect();
+        else scheduleReconnect(retryAfterMs(err));
       });
     return () => { cancelled = true; };
   }, [subscriptionKey, ticketKey, scheduleReconnect, giveUp]);
@@ -159,7 +171,8 @@ export function useTicketedSSE(opts: TicketedSSEOptions): { connected: boolean; 
     }
     return close;
   }, []);
-  const { connected, everConnected } = useSSE({ url, onMessage, onRetriesExhausted: scheduleReconnect });
+  const onRetriesExhausted = useCallback(() => scheduleReconnect(), [scheduleReconnect]);
+  const { connected, everConnected } = useSSE({ url, onMessage, onRetriesExhausted });
   useEffect(() => {
     if (!connected) return;
     const stable = setTimeout(() => { reconnectAttemptRef.current = 0; }, SSE_STABLE_CONNECTION_MS);

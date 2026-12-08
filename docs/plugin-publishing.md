@@ -72,7 +72,7 @@ Managing the publisher profile requires `publishers:manage`. Submitting listing 
 | Tier | Who | How it is earned |
 |------|-----|------------------|
 | **Official** | The platform's own catalog (the `pipeline-builder` publisher, owned by the system org) | Every listing and version is approved by two Ecosystem Managers, except the one-time initial catalog load and gate-green routine updates from the catalog loader. |
-| **Verified** | A publisher on the **Team** or **Enterprise** plan, with a DNS-verified domain and two-factor authentication on every owner, whose application the system org approved | Apply from the Publisher page. The badge is earned through review and can be withdrawn. It is never sold. |
+| **Verified** | A publisher on the **Team**, **Business** or **Enterprise** plan (or a self-hosted instance with billing off), with a DNS-verified domain and two-factor authentication on every owner, whose application the system org approved | Apply from the Publisher page. The badge is earned through review and can be withdrawn. It is never sold. |
 | **Community** | Any signed-in organization, on any plan, within its listings limit | Each listing is approved by the system org. |
 | **Unverified** | Anyone, without an account, through [Submitting without an account](#submitting-without-an-account). Listed under the platform's `community` publisher | Every version passes the automated checks and is approved by two Ecosystem Managers. |
 
@@ -89,6 +89,7 @@ Publishing is available on every plan, within a **listings** limit: the number o
 | Developer | 3 | — |
 | Pro | 10 | — |
 | Team | 25 | Yes |
+| Business | 50 | Yes |
 | Enterprise | 100 | Yes |
 | Self-hosted (billing off) | Unlimited | Yes |
 
@@ -374,6 +375,7 @@ Every change to the ecosystem is a request. Open requests show on the Publisher 
 | Claim | Take a reserved handle, or a listing under the platform's `community` publisher | `publishers:manage` |
 | Profile change | Change your handle or display name | `publishers:manage` |
 | Verified | Apply for the Verified badge (Team, Business and Enterprise) | `publishers:manage` |
+| Advisory | A security-advisory draft on one of your listings; only the system org publishes or withdraws it | `publishers:manage` |
 
 You can have at most one open request of each kind for the same listing and version.
 
@@ -392,7 +394,7 @@ When you submit a version request, the version's image digest is recorded on the
 
 ### Publishing from a script or the loader
 
-`POST /api/plugins/upload` accepts `publishRequest=true` (together with `visibility=public`). Once the build completes, the plugin service submits a new-listing request (or a new-version request if the name is already listed) as the uploader. The Official catalog loader (`deploy/bin/load-plugins.sh`) uploads every plugin this way.
+`POST /api/plugins/upload` accepts `publishRequest=true` (together with `visibility=public`; it needs `plugins:publish`, and without `visibility=public` it is refused with 400). Once the build completes, the plugin service submits a new-listing request (or a new-version request if the name is already listed) as the uploader. The Official catalog loader (`deploy/bin/load-plugins.sh`) uploads every plugin this way.
 
 ### Publishing from the CLI
 
@@ -441,9 +443,10 @@ The metadata your plugin package already declares is detected and pre-filled. Yo
 - **Review.** Managers see each request against your previous approved version: metadata with provenance, contract changes (secrets, egress hosts, required inputs, environment keys, commands, running as root), the vulnerability delta, the Dockerfile, the SBOM package delta, the icon and your history as a publisher.
 - **Two people** approve every Official request, Verified applications and moderation actions such as lifting a suspension. One person can't give both approvals.
 - **No self-dealing.** A manager who belongs to your organization can't decide your request.
-- **Auto-approval rules.** The system org can auto-approve low-risk requests. Two rules are seeded:
+- **Auto-approval rules.** The system org can auto-approve low-risk requests. Three rules are seeded:
   - *Verified updates*: a patch or minor version of an existing listing from a Verified publisher, or a text-only listing update;
-  - *Official catalog*: the same for the Official catalog, only when submitted by the catalog loader, capped at one version per listing and 50 versions a day, and switchable off with `OFFICIAL_AUTO_APPROVAL_ENABLED`.
+  - *Official catalog*: the same for the Official catalog, only when submitted by the catalog loader, capped at one version per listing and 50 versions a day, and switchable off with `OFFICIAL_AUTO_APPROVAL_ENABLED`;
+  - *Remediation fixes*: a patch or minor new version of an Official listing that carries a nightly [remediation](#automatic-remediation) fix, submitted by the system org's `plugin-remediation` service account.
 
   A rule never approves a major or `breaking` version, a new listing, a version with new critical or high vulnerabilities, or one that adds secrets, egress hosts, required inputs or root.
 - **Security-fix lane.** A version or yank request linked to a security advisory on the listing goes to a priority lane with a 4-hour target, and managers are told at once. It stays open even when you're over your listings limit.
@@ -459,6 +462,8 @@ Pause a listing or one version from the Publisher page's **Listings** tab. It ta
 - A **paused version** is hidden and skipped when a new install resolves a version range. Installs already on it keep it.
 
 Unpausing is a request, decided by the system org.
+
+**Deprecating a listed version** works the same way: from the **Listings** tab (`POST /api/plugins/publisher/listings/:listingId/deprecate`, `plugins:publish`) it takes effect at once, without review, because it only narrows — lookup warns, AI selection skips the version, and installers get N14. There is no publisher-side un-deprecate.
 
 ## Reviews of your listings
 

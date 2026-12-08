@@ -11,8 +11,10 @@ import { serviceEndpoint } from '../utils/service-registry.js';
 const logger = createLogger('compliance-client');
 
 /**
- * When true, compliance checks are bypassed if the service is unavailable
- * (fail-open). Default is fail-closed (errors propagate and block the operation).
+ * When true, compliance checks are bypassed if the service is UNAVAILABLE —
+ * unreachable, timed out, circuit open, or answering 5xx/408/429 (fail-open).
+ * An answer it did give (a 4xx, a 2xx without a verdict) is never bypassed.
+ * Default is fail-closed (errors propagate and block the operation).
  */
 const COMPLIANCE_BYPASS = apiCoreConfig.compliance.bypass;
 
@@ -99,7 +101,7 @@ export interface ComplianceClient {
 
 /**
  * Return a pass-through result when COMPLIANCE_BYPASS is enabled and the
- * compliance service is unreachable.
+ * compliance service is unavailable.
  */
 function bypassResult(context: Record<string, unknown>): ComplianceCheckResult {
   logger.warn('COMPLIANCE_BYPASS: Service unavailable, allowing request', context);
@@ -112,6 +114,22 @@ function bypassResult(context: Record<string, unknown>): ComplianceCheckResult {
     rulesSkipped: 0,
     exemptionsApplied: [],
   };
+}
+
+/** Statuses that mean "the compliance service could not answer right now". */
+function isUnavailableStatus(status: number): boolean {
+  return status >= 500 || status === 408 || status === 429;
+}
+
+/**
+ * A thrown client error that is the peer's CONTENT (a 2xx whose body is not
+ * JSON, or one past the size cap) — the service answered, so it is not an
+ * outage and COMPLIANCE_BYPASS does not apply. Matched by `code`, the stable
+ * contract of `InvalidResponseBodyError` / `ResponseTooLargeError`.
+ */
+function isPeerContentError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'INVALID_RESPONSE_BODY' || code === 'RESPONSE_TOO_LARGE';
 }
 
 /**
@@ -184,10 +202,14 @@ export function createComplianceClient(config?: Partial<ServiceConfig>): Complia
     return response.body.data;
   }
 
-  // Shared body for all four validate/dry-run calls: POST → unwrap, and on a
-  // transport/HTTP failure either return a fail-open bypass result (when
-  // COMPLIANCE_BYPASS) or rethrow. The four methods differ ONLY in path, request
-  // body, op label, and bypass context.
+  // Shared body for all four validate/dry-run calls: POST → unwrap. When the
+  // service is UNAVAILABLE — no answer (connection error, timeout, open
+  // circuit), or a 5xx / 408 / 429 — COMPLIANCE_BYPASS returns a fail-open
+  // pass-through. Anything the service actually ANSWERED stays fail-closed even
+  // under bypass: a 4xx (attributes it rejects, a token it refuses) and a 2xx
+  // without a verdict. Bypassing those let any request compliance refuses to
+  // evaluate (an oversized attribute → 400) skip every rule. The four methods
+  // differ ONLY in path, request body, op label, and bypass context.
   async function runValidation(
     orgId: string,
     authHeader: string,
@@ -196,15 +218,17 @@ export function createComplianceClient(config?: Partial<ServiceConfig>): Complia
     op: string,
     bypassCtx: Record<string, unknown>,
   ): Promise<ComplianceCheckResult> {
+    let response: { statusCode: number; body: { success?: boolean; data?: ComplianceCheckResult; message?: string } };
     try {
-      const response = await client.post<{ success: boolean; data: ComplianceCheckResult; message?: string }>(
+      response = await client.post<{ success: boolean; data: ComplianceCheckResult; message?: string }>(
         path, body, validateOptions(orgId, authHeader),
       );
-      return unwrap(response, op);
     } catch (error) {
-      if (COMPLIANCE_BYPASS) return bypassResult(bypassCtx);
+      if (COMPLIANCE_BYPASS && !isPeerContentError(error)) return bypassResult(bypassCtx);
       throw error;
     }
+    if (COMPLIANCE_BYPASS && isUnavailableStatus(response.statusCode)) return bypassResult(bypassCtx);
+    return unwrap(response, op);
   }
 
   return {

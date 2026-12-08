@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f5520dabea1e23280ff1379d09629f2fe1f7defa4da03d97d8550c7c9747a66c
+// SOURCE-SHA256: 4cc7f3c1c0e090c82725ae25a63408a7c363383fa2e8ba809d7608ccc5e098e9
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -47,7 +47,7 @@ export const errorHandlingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix and billing — and Plugin Installing are the reference you want."
+          "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and pipeline runner — and Plugin Installing are the reference you want."
         }
       ]
     },
@@ -468,7 +468,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "QUOTA_EXCEEDED",
               "429",
-              "With details.quotaType: 'listings': at (or, after a downgrade, over) the plan's listings limit. Every quota refusal carries details: { quotaType, limit, used, resetAt, upgradeUrl, quota } and a message naming the quota, the reset date and the upgrade page"
+              "With details: { quotaType: 'listings', used, limit } (plus rejected: true when a pending publish request is rejected at approval): at (or, after a downgrade, over) the plan's listings limit. A quota refusal from the shared quota gate (sendQuotaExceeded: the apiCalls / automationCalls check and every counter reservation) carries details: { quotaType, limit, used, resetAt, upgradeUrl, quota }, Retry-After and X-Quota-* headers, and a message naming the quota, the reset date and the upgrade page — see API Quotas → When a budget runs out"
             ],
             [
               "AI_MEMBER_SHARE_EXCEEDED",
@@ -809,6 +809,11 @@ export const errorHandlingTopic: HelpTopic = {
               "A request with the same Idempotency-Key is still running. Retry shortly: once it finishes, a retry gets its answer"
             ],
             [
+              "RATE_LIMIT_EXCEEDED",
+              "429",
+              "A platform rate limiter (the per-IP limiter, or a per-org / per-user limiter such as Ask's) refused the request, or an AI provider is rate limiting. Unlike QUOTA_EXCEEDED, waiting a moment helps"
+            ],
+            [
               "PAYLOAD_TOO_LARGE",
               "413",
               "The request body is larger than the route accepts"
@@ -822,6 +827,11 @@ export const errorHandlingTopic: HelpTopic = {
               "COMPLIANCE_SERVICE_UNAVAILABLE",
               "503",
               "A pipeline create, update or deploy couldn't reach the compliance service to check the write, so it was refused rather than let through unchecked"
+            ],
+            [
+              "SERVICE_UNAVAILABLE",
+              "503",
+              "A dependency the request needs could not answer — for example a quota reservation the quota service could not confirm (Retry-After: 5; the org is not over its limit), or no AI provider configured"
             ],
             [
               "DATABASE_ERROR",
@@ -957,6 +967,89 @@ export const errorHandlingTopic: HelpTopic = {
               "A token was requested for an inactive discount"
             ]
           ]
+        }
+      ]
+    },
+    {
+      "id": "pipeline-runner-codes",
+      "title": "Pipeline runner codes",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Requests that go through a pipeline runner (the cross-account connector — see AWS deployment → Cross-account pipeline runner) use their own catalog, RUNNER_ERRORS in packages/api-core/src/types/pipeline-runners.ts, which fixes each code's status. None is retried by the platform except where noted."
+        },
+        {
+          "type": "text",
+          "content": "The pipeline service's answers:"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "code",
+            "Status",
+            "When"
+          ],
+          "rows": [
+            [
+              "RUNNERS_UNAVAILABLE",
+              "409",
+              "Runner deliveries can't happen at all right now. details.reason: paused, encryption_not_configured or key_service"
+            ],
+            [
+              "NO_RUNNER, RUNNER_UNREACHABLE, AMBIGUOUS_RUNNER",
+              "409",
+              "No runner can take the request, the runner it needs is unreachable, or more than one runner found the pipeline (an org has at most one runner per AWS account)"
+            ],
+            [
+              "PIPELINE_NOT_FOUND_IN_RUNNERS",
+              "404",
+              "No runner found the pipeline by its pb.pipeline-id tag"
+            ],
+            [
+              "RUNNER_PING_FAILED",
+              "422",
+              "The runner did not answer the signed ping"
+            ],
+            [
+              "RUNNER_REVOKED, RUNNER_PENDING, RUNNER_LIMIT, RUNNER_LABEL_TAKEN, RUNNER_ACCOUNT_CHANGED",
+              "409",
+              "The runner was revoked, has no Function URL yet, the org is at its limit of 20 runners, another runner already has the label, or the runner answered from another AWS account than it was pinned to (an admin must confirm it)"
+            ],
+            [
+              "RUN_REQUEST_RATE_LIMITED, TOO_MANY_PENDING",
+              "429",
+              "Too many runs requested for this pipeline in a short time, or the org already has too many runs waiting for a runner"
+            ],
+            [
+              "RUNNER_KEY_UNREADABLE, RUNNER_KEY_MISSING, RUNNER_KEY_EXISTS, RUNNER_KEY_TRANSITION_IN_PROGRESS, RUNNER_KEY_NO_ROTATION, RUNNER_KEY_RETIRE_TOO_EARLY, RUNNER_KEY_INHERITED, RUNNER_KEY_MODE_ROOT_ORG",
+              "409",
+              "The org's runner signing key can't be used or changed as asked (see Secret rotation)"
+            ],
+            [
+              "RUNNER_KEY_CONFIRMATION_MISMATCH",
+              "400",
+              "A key revoke's typed confirmation isn't the end of the active key id"
+            ],
+            [
+              "RUNNER_DEPLOY_UNSUPPORTED, DEPLOY_RUNNER_REQUIRED, RUNNER_NOT_DEPLOYABLE, ALREADY_DEPLOYED, DEPLOY_IN_PROGRESS, DEPLOY_REGION_NOT_ALLOWED, TOOLCHAIN_TOO_OLD_FOR_DEPLOY, DEPLOY_NOT_CANCELLABLE",
+              "409",
+              "A deploy through a runner can't start or be cancelled. details carries the specifics (runners, reason, requestId, regions, toolchainRelease)"
+            ],
+            [
+              "DEPLOY_RATE_LIMITED, TOO_MANY_DEPLOYS",
+              "429",
+              "DEPLOY_REQUESTS_PER_HOUR for the org, or MAX_ACTIVE_DEPLOYS_PER_RUNNER on the runner"
+            ],
+            [
+              "DEPLOY_GRANT_INVALID",
+              "401",
+              "The deploy job's grant or session was refused (details.reason)"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "A runner's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request by itself; they are never an HTTP answer."
         }
       ]
     },

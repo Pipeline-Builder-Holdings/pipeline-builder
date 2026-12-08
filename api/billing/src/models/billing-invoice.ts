@@ -36,7 +36,7 @@ export interface BillingInvoiceDocument extends Document {
   /** Usage credit consumed this invoice. */
   creditCents: number;
   taxCents: number;
-  /** NET = subtotal − discount − credit + tax. */
+  /** NET = subtotal − discount + tax − credit (Stripe `total` minus the usage credit consumed). */
   totalCents: number;
   amountPaidCents: number;
   currency: string;

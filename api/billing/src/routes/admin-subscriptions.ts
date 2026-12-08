@@ -83,6 +83,19 @@ function toBillingEventResponse(event: {
 }
 
 /**
+ * {@link toBillingEventResponse} for the ACCOUNT's own view. A failed downstream
+ * sync records its transport error text in `details.error` for operators — an
+ * internal host, port or URL, which is not the account's to read. The `reason`
+ * beside it says what failed.
+ */
+function toAccountBillingEventResponse(event: Parameters<typeof toBillingEventResponse>[0]) {
+  const view = toBillingEventResponse(event);
+  if (!view.details || typeof view.details !== 'object' || !('error' in view.details)) return view;
+  const { error: _internal, ...details } = view.details as Record<string, unknown>;
+  return { ...view, details };
+}
+
+/**
  * Create the admin-only billing router (system admin required).
  *
  * Registers:
@@ -571,7 +584,7 @@ export function createAdminSubscriptionRoutes(): Router {
         BillingEvent.find({ orgId }).sort({ createdAt: -1 }).skip(offset).limit(limit).lean(),
         BillingEvent.countDocuments({ orgId }),
       ]);
-      const result = events.map(toBillingEventResponse);
+      const result = events.map(toAccountBillingEventResponse);
       return sendSuccess(res, 200, { events: result, total, limit, offset });
     }),
   );

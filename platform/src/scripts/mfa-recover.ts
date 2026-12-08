@@ -41,6 +41,7 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import mongoose from 'mongoose';
+import { parseCliArgs } from './cli-args.js';
 import { config } from '../config/index.js';
 import { MFA_RESET_GRACE_MAX_HOURS } from '../helpers/mfa-policy.js';
 import { recoverMfa } from '../services/mfa-recovery.js';
@@ -49,19 +50,19 @@ const logger = createLogger('mfa-recover');
 
 const USAGE = 'Usage: node scripts/mfa-recover.js --email <address> [--operator <who>] [--grace-hours <1-168>]';
 
-/** Parsed `--flag value` arguments. */
+/** Parsed arguments; `--grace-hours` range-checked. */
 function parseArgs(argv: readonly string[]): { email?: string; operator?: string; graceHours?: number; invalid?: string } {
-  const out: { email?: string; operator?: string; graceHours?: number; invalid?: string } = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--email') {out.email = argv[++i];} else if (arg === '--operator') {out.operator = argv[++i];} else if (arg === '--grace-hours') {
-      const raw = argv[++i];
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > MFA_RESET_GRACE_MAX_HOURS) out.invalid = `--grace-hours must be an integer from 1 to ${MFA_RESET_GRACE_MAX_HOURS}`;
-      else out.graceHours = n;
-    } else {out.invalid = `Unknown argument: ${arg}`;}
+  const { values, invalid } = parseCliArgs(argv, { values: ['--email', '--operator', '--grace-hours'] });
+  if (invalid) return { invalid };
+  const raw = values['--grace-hours'];
+  let graceHours: number | undefined;
+  if (raw !== undefined) {
+    graceHours = Number(raw);
+    if (!Number.isInteger(graceHours) || graceHours < 1 || graceHours > MFA_RESET_GRACE_MAX_HOURS) {
+      return { invalid: `--grace-hours must be an integer from 1 to ${MFA_RESET_GRACE_MAX_HOURS}` };
+    }
   }
-  return out;
+  return { email: values['--email'], operator: values['--operator'], graceHours };
 }
 
 async function main(): Promise<number> {

@@ -58,11 +58,12 @@ describe('getPaymentProvider', () => {
     expect(provider.kind).toBe('stub');
   });
 
-  it('returns the stub provider when billingProvider is unknown', async () => {
+  it('refuses an unknown billingProvider instead of silently running the free stub', async () => {
+    // The stub grants every plan without charging: falling back to it on a value
+    // config validation somehow let through would give billing away.
     mockConfig.billingProvider = 'mystery';
     const { getPaymentProvider } = await import('../src/providers/provider-factory.js');
-    const provider = getPaymentProvider() as unknown as { kind: string };
-    expect(provider.kind).toBe('stub');
+    expect(() => getPaymentProvider()).toThrow('Unknown BILLING_PROVIDER "mystery"');
   });
 
   it('returns the AWS provider when configured', async () => {

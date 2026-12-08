@@ -15,7 +15,7 @@
  * picked up by the docs-drift test.
  */
 
-import { envFloat, envInt, envStr } from '@pipeline-builder/api-core';
+import { envFloat, envInt, envStr, readConfigTree } from '@pipeline-builder/api-core';
 
 export interface ApiServerConfig {
   /** Per-pod quota-check cache (`checkQuota`). */
@@ -143,6 +143,16 @@ export const apiServerConfig: ApiServerConfig = {
     get serverSelectionTimeoutMs() { return envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1 }); },
   },
   readReplica: {
-    get writePinTtlSeconds() { return envInt('DB_READ_WRITE_PIN_TTL_SECONDS', 10); },
+    get writePinTtlSeconds() { return envInt('DB_READ_WRITE_PIN_TTL_SECONDS', 10, { min: 1 }); },
   },
 };
+
+/**
+ * Read every value of {@link apiServerConfig} once, so a bad value of a getter
+ * read only per construction / per connect / per write (the SSE caps, the Mongo
+ * pool, the write pin) is recorded before `startServer`'s `assertEnvValid` and
+ * refuses the boot instead of warning on first use.
+ */
+export function readEveryApiServerSetting(): void {
+  readConfigTree(apiServerConfig);
+}

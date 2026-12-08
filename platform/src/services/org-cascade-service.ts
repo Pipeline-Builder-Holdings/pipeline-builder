@@ -50,6 +50,7 @@ import {
 } from './org-errors.js';
 import { deleteServiceAccountsForOrg, revokeServiceAccountKeysForOrg } from './service-account-cascade.js';
 import { config } from '../config/index.js';
+import { recordRetentionWatermark } from '../helpers/audit-chain.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { publishAccessKeyRevocation, publishUsersRevocation } from '../helpers/session-revocation.js';
 import ArchivedAuditEvent from '../models/archived-audit-events.js';
@@ -190,6 +191,19 @@ async function cascadeMongo(orgId: string, report: CascadeReport): Promise<void>
 }
 
 /**
+ * When an archived event expires: the moment the LIVE row would have — its
+ * `createdAt` plus the audit retention — so the purge preserves an event for
+ * the rest of its retention, never past it (the privacy policy's "audit logs
+ * are kept for 90 days"). An event with no readable `createdAt` gets the full
+ * window from the archive time.
+ */
+export function archivedAuditExpiry(event: { createdAt?: unknown }, archivedAt: Date): Date {
+  const created = event.createdAt instanceof Date ? event.createdAt : new Date(String(event.createdAt ?? ''));
+  const base = Number.isNaN(created.getTime()) ? archivedAt : created;
+  return new Date(base.getTime() + config.audit.retentionDays * 86_400_000);
+}
+
+/**
  * ARCHIVE the org's audit trail to a durable, TTL-free store, THEN delete the
  * live rows of its own hash chain.
  *
@@ -206,24 +220,21 @@ async function cascadeMongo(orgId: string, report: CascadeReport): Promise<void>
  * tenant's tamper-evidence. The `admin.org.delete` event for this purge is
  * written by the purge sweep after the cascade returns, so it is not at risk.
  *
+ * WATERMARKED, then deleted up to the watermark — exactly like the retention
+ * prune (services/audit-retention.ts). The chain's HEAD document outlives the
+ * purge: the purge sweep's own `admin.org.delete` row (and the KMS-orphan row)
+ * is appended to this chain at the next `seq`, and without a signed watermark
+ * for the deleted prefix `/audit/verify` would report that survivor as
+ * `head-truncated` — a false tamper signal. The delete is bounded to the
+ * highest `seq` ARCHIVED, so a row appended while the archive streamed is
+ * never deleted without a durable copy — it stays live (still chained to the
+ * watermark) until the retention prune takes it.
+ *
  * STREAMED in fixed batches, never materialized: a tenant at the retention
  * ceiling has millions of events, and one bulkWrite built from the whole trail
  * would OOM the pod — which, the archive being fail-closed, the next sweep
  * would repeat for the same org forever.
  */
-/**
- * When an archived event expires: the moment the LIVE row would have — its
- * `createdAt` plus the audit retention — so the purge preserves an event for
- * the rest of its retention, never past it (the privacy policy's "audit logs
- * are kept for 90 days"). An event with no readable `createdAt` gets the full
- * window from the archive time.
- */
-export function archivedAuditExpiry(event: { createdAt?: unknown }, archivedAt: Date): Date {
-  const created = event.createdAt instanceof Date ? event.createdAt : new Date(String(event.createdAt ?? ''));
-  const base = Number.isNaN(created.getTime()) ? archivedAt : created;
-  return new Date(base.getTime() + config.audit.retentionDays * 86_400_000);
-}
-
 async function archiveAndDeleteAuditEvents(
   orgId: string,
 ): Promise<{ archive: CascadeReport['auditArchive']; deleted: number }> {
@@ -250,10 +261,17 @@ async function archiveAndDeleteAuditEvents(
       batch = [];
     };
 
+    // The newest archived link of this org's OWN chain — what the watermark
+    // names and the delete stops at.
+    let chainTail: { seq: number; hash: string; createdAt: Date } | null = null;
     const cursor = AuditEvent.find({ $or: [{ orgId }, { affectedOrgId: orgId }] })
       .lean().cursor({ batchSize: config.organization.purgeAuditArchiveBatchSize });
     try {
       for await (const leanDoc of cursor) {
+        const { affectedOrgId, seq, hash, createdAt } = leanDoc as { affectedOrgId?: string; seq?: unknown; hash?: unknown; createdAt?: unknown };
+        if (affectedOrgId === orgId && typeof seq === 'number' && typeof hash === 'string' && (!chainTail || seq > chainTail.seq)) {
+          chainTail = { seq, hash, createdAt: createdAt instanceof Date ? createdAt : new Date(String(createdAt)) };
+        }
         batch.push({ ...leanDoc });
         if (batch.length >= config.organization.purgeAuditArchiveBatchSize) await flush();
       }
@@ -262,7 +280,9 @@ async function archiveAndDeleteAuditEvents(
       await cursor.close();
     }
 
-    const auditRes = await AuditEvent.deleteMany({ affectedOrgId: orgId });
+    if (!chainTail) return { archive: { ok: true, archived }, deleted: 0 };
+    await recordRetentionWatermark(orgId, chainTail);
+    const auditRes = await AuditEvent.deleteMany({ affectedOrgId: orgId, seq: { $lte: chainTail.seq } });
     return { archive: { ok: true, archived }, deleted: auditRes.deletedCount ?? 0 };
   } catch (err) {
     logger.error(

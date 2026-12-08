@@ -23,6 +23,7 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import mongoose from 'mongoose';
+import { parseCliArgs } from './cli-args.js';
 import { config } from '../config/index.js';
 import { latestSnapshotIdForOrg, readDeletedOrgSnapshot } from '../services/deleted-org-snapshot-store.js';
 
@@ -31,17 +32,11 @@ const logger = createLogger('deleted-org-snapshot');
 const USAGE = 'Usage: node scripts/deleted-org-snapshot.js (--org <orgId> | --snapshot <snapshotId>)';
 
 async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
-  let org: string | undefined;
-  let snapshot: string | undefined;
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--org') {org = argv[++i];} else if (argv[i] === '--snapshot') {snapshot = argv[++i];} else {
-      logger.error(`Unknown argument: ${argv[i]}. ${USAGE}`);
-      return 1;
-    }
-  }
-  if (!org && !snapshot) {
-    logger.error(USAGE);
+  const { values, invalid } = parseCliArgs(process.argv.slice(2), { values: ['--org', '--snapshot'] });
+  const org = values['--org'];
+  const snapshot = values['--snapshot'];
+  if (invalid || (!org && !snapshot)) {
+    logger.error(invalid ? `${invalid}. ${USAGE}` : USAGE);
     return 1;
   }
 

@@ -70,7 +70,7 @@ A Java team gets build, test, lint, security scan and deploy stages in minutes �
 | **Artifact** (16) | Docker, ECR, GHCR, npm, PyPI, Maven, NuGet, Cargo |
 | **Deploy** (13) | Terraform, CloudFormation, Kubernetes, Helm, Pulumi, ECS, Lambda |
 | **Notification** (5) | Slack, Microsoft Teams, email, PagerDuty, GitHub status |
-| **Infrastructure** (5) | CDK synth, S3 cache, manual approval, shell |
+| **Infrastructure** (4) | Manual approval (built-in and custom), S3 cache, shell — plus the managed CDK synth step, which is not counted among the 118 |
 | **Monitoring** (3) | Datadog, New Relic, Sentry |
 | **AI** (1) | Multi-provider Dockerfile generation |
 
@@ -248,7 +248,7 @@ AI allowances are far smaller than API allowances because an AI call carries an 
 
 **Unlimited tier.** Beyond the five subscription tiers there is an **Unlimited** tier where every quota above is `-1` and every gated feature is on. It exists for **billing-disabled** deployments: when `BILLING_ENABLED=false` there is nothing to meter or sell, so newly created orgs default to Unlimited and run everything uncapped. When billing is **enabled**, Unlimited is a valid stored tier but is never displayed, selectable or purchasable — it is excluded from the plans list and every tier picker, so only Developer/Pro/Team/Business/Enterprise are ever offered.
 
-**Add-on bundles** — stackable packs that adjust one dimension: per-Seat (with volume discounts, Team+), Pipeline Pack (+5 pipelines with +25 plugins, Team+), Plugin Pack (+10), CPU Credits Pack (+500), API Pack (+25k calls), Automation Pack (+25k automation calls), AI Pack (+100 calls), Storage Pack (+10 GB), Listing Pack (+5 plugin-ecosystem listings, **free**), Standard Retention Pack (+90 days) and DORA History Pack (+365 days), plus the Scale Bundle combo, the feature bundles (Advanced Reporting, Team Usage Analytics, Standard/Advanced Compliance, Stakeholder Reports) and the per-contact support bundles (Standard, Priority, Premium upgrade). SSO is **not** an add-on — it comes with the Team tier and up.
+**Add-on bundles** — stackable packs that adjust one dimension: per-Seat (with volume discounts, Team+), Pipeline Pack (+5 pipelines with +25 plugins, Team+), Plugin Pack (+10), CPU Credits Pack (+500), API Pack (+25k calls), Automation Pack (+25k automation calls), AI Pack (+100 calls), Storage Pack (+10 GB), Listing Pack (+5 plugin-ecosystem listings, **free**), Standard Retention Pack (+90 days) and DORA History Pack (+365 days), plus the discounted combos (Analytics Suite, Team Growth, Compliance Suite, Insights, Throughput, Scale and Assured Delivery), the feature bundles (Advanced Reporting, Team Usage Analytics, Standard/Advanced Compliance, Stakeholder Reports) and the per-contact support bundles (Standard, Priority, Premium upgrade). SSO is **not** an add-on — it comes with the Team tier and up.
 
 **Effective limit = tier base + Σ(bundle grant × quantity)**, and the result pools across the account's teams. This lets an account that needs a little more headroom buy the pack instead of jumping a whole tier. See [Billing Add-on Bundles](billing-bundles.md) for the full catalog, prices and pooling rules.
 

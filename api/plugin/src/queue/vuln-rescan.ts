@@ -709,9 +709,13 @@ async function queueRemediations(candidates: RemediationCandidate[]): Promise<vo
       import('../services/remediation/canary.js'),
       import('./connections.js'),
     ]);
-    const queued = await queuePassRemediations(candidates, { enqueue: (orgId, data, opts) => enqueueRemediationJob(orgId, data, opts) });
-    logger.info('Remediations queued after the rescan pass', { ...queued });
-    await ensureRemediationCanaries((jobName, data) => enqueueBuild('unlimited', jobName, data));
+    // Elevated, like the pass itself: this runs after the pass's own tenant
+    // context has closed, and it reads and writes across every org.
+    await runWithTenantContext({ isSuperAdmin: true }, async () => {
+      const queued = await queuePassRemediations(candidates, { enqueue: (orgId, data, opts) => enqueueRemediationJob(orgId, data, opts) });
+      logger.info('Remediations queued after the rescan pass', { ...queued });
+      await ensureRemediationCanaries((jobName, data) => enqueueBuild('unlimited', jobName, data));
+    });
   } catch (err) {
     logger.error('Remediation queueing failed after a completed pass', { error: errorMessage(err) });
   }
@@ -911,15 +915,15 @@ export async function runRescanTick(deps: RescanTickDeps): Promise<{ decision: R
 
   let pass: Promise<void> | null = null;
   if (decision.kind === 'run') {
-    let requestedBy: string | null = null;
-    if (decision.manual) {
-      const raw = await deps.redis.getdel(RESCAN_REQUEST_KEY);
-      try { requestedBy = raw ? String((JSON.parse(raw) as { requestedBy?: unknown }).requestedBy ?? '') || null : null; } catch { requestedBy = null; }
-    }
+    // A Run now is READ here and consumed only once its pass has a row: taken
+    // before the start, a start that lost the race for the running row (null)
+    // or threw dropped the request, and the admin's Run now never ran.
+    const requestedBy = decision.manual ? ((await pendingRequest(deps.redis))?.requestedBy || null) : null;
     const id = await deps.store.start({ slotAt: decision.slotAt, trigger: decision.trigger, requestedBy });
     if (id === null) {
       decision = { kind: 'wait', reason: 'running', until: null };
     } else {
+      if (decision.manual) await deps.redis.getdel(RESCAN_REQUEST_KEY);
       pass = runPass(deps, id, decision.trigger, decision.slotAt);
     }
   }
@@ -936,7 +940,7 @@ export class RescanRequestRefused extends Error {
 }
 
 /**
- * Queue a Run now (POST /plugins/admin/vuln-rescan/run): the next tick starts
+ * Queue a Run now (POST /plugins/ecosystem/vuln-rescan/run): the next tick starts
  * a manual pass — or, when one is running, the tick after it ends. At most one
  * request per {@link RESCAN_REQUEST_WINDOW_MS}; a repeat inside the window is
  * refused with the time the next one is allowed, and requests never stack.
@@ -987,7 +991,7 @@ export interface RescanStatusDto {
   runs: RescanRunDto[];
 }
 
-/** GET /plugins/admin/vuln-rescan: the schedule, the run in progress, a pending Run now and the last 10 runs. */
+/** GET /plugins/ecosystem/vuln-rescan: the schedule, the run in progress, a pending Run now and the last 10 runs. */
 export async function rescanStatus(deps: RescanTickDeps = defaultDeps(getHealthRedisConnection() as unknown as RescanRedis)): Promise<RescanStatusDto> {
   const now = deps.now();
   const schedule = parseCron(deps.schedule);

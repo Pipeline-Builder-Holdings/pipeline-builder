@@ -51,6 +51,8 @@ jest.unstable_mockModule('../src/services/cascade-outbox.js', () => ({
   enqueueCascade: jest.fn(async () => []),
 }));
 jest.unstable_mockModule('../src/models/index.js', () => ({
+  // A password change drops any outstanding forgot-password link (services/password-rotation.ts).
+  PasswordResetToken: { deleteMany: async () => ({ deletedCount: 0 }) },
   // `listOrganizations` reads the caller's Role assignments to label each
   // membership with the Roles they hold there (the org switcher's row label).
   // This suite only exercises the user PROJECTION, so empty stubs satisfy the

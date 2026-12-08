@@ -39,9 +39,15 @@ jest.unstable_mockModule('mongoose', () => {
 // A pass-through stand-in for the real service-token verification: it leaves
 // `req.user` exactly as the test set it, so the ROUTE-LEVEL suite below can
 // present any principal and let the real `requireInternalService` decide.
-jest.unstable_mockModule('../src/middleware/index.js', () => ({
-  requireServiceAuth: jest.fn<AnyFn>((_req: any, _res: any, next: any) => next()),
-}));
+jest.unstable_mockModule('../src/middleware/index.js', async () => {
+  const requireServiceAuth = jest.fn<AnyFn>((_req: any, _res: any, next: any) => next());
+  const { requireInternalService } = await import('@pipeline-builder/api-core');
+  return {
+    requireServiceAuth,
+    // The real composition (middleware/auth.ts) around the stub above.
+    internalServiceOnly: (callers: readonly string[]) => [requireServiceAuth, requireInternalService({ callers: [...callers] })],
+  };
+});
 
 jest.unstable_mockModule('../src/models/index.js', () => ({
   // Linking stubs: user-profile/auth SUTs import these from the models barrel.

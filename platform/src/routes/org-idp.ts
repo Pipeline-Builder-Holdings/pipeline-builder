@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- *  sysadmin routes for per-org IdP configuration (scaffolding).
- *
- * Mounted under `/admin/org-idp` so the route prefix mirrors the
- * existing admin surfaces. The runtime auth dispatcher that consumes
- * these configs lands in a follow-up gated on the customer's IdP choice.
+ * Sysadmin (fleet) routes for per-org IdP configuration, mounted under
+ * `/admin/org-idp`. The configs they write are what the per-org SSO sign-in
+ * routes (`routes/sso.ts`) consume; an org's own admins manage the same record
+ * through `/organization/:id/idp`.
  */
 
 import { audited, requireAssurance, requirePermission, requireStepUp, STRONG_STEP_UP_METHODS } from '@pipeline-builder/api-core';

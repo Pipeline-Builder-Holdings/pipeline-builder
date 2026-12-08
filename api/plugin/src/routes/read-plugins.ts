@@ -19,6 +19,7 @@ import { sql } from 'drizzle-orm';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
 import { registerVulnerabilityRoutes } from './plugin-vulnerabilities.js';
+import { firstIssueMessage } from './validation-message.js';
 import { acceptancesFor, assessmentFor, consumptionPolicyFor, NO_ACCEPTANCES, ownedPipeline } from '../helpers/lookup-vuln-policy.js';
 import { isDeprecatedVersion, isYankedVersion } from '../helpers/managed-toolchain.js';
 import { pipelinePluginRefs } from '../helpers/pipeline-plugin-refs.js';
@@ -141,7 +142,7 @@ function parseReleasePin(raw: unknown): string | undefined | { error: string } {
 }
 
 /** Whether a lookup filter pins ONE version exactly (by id or an exact version). */
-export function isPinnedFilter(filter: PluginFilter): boolean {
+function isPinnedFilter(filter: PluginFilter): boolean {
   return filter.id !== undefined || (filter.version !== undefined && !isVersionRange(filter.version));
 }
 
@@ -440,7 +441,7 @@ export function lookupFromBody(body: unknown, parentOrgId: string | undefined, r
   const { filter, context, releasePin } = (body ?? {}) as { filter?: unknown; context?: unknown; releasePin?: unknown };
   if (!filter || typeof filter !== 'object') return sendBadRequest(res, 'Filter is required in request body', ErrorCode.MISSING_REQUIRED_FIELD);
   const parsed = PluginFilterSchema.safeParse(filter);
-  if (!parsed.success) return sendBadRequest(res, `Invalid filter: ${parsed.error.message}`, ErrorCode.VALIDATION_ERROR);
+  if (!parsed.success) return sendBadRequest(res, `Invalid filter: ${firstIssueMessage(parsed.error)}`, ErrorCode.VALIDATION_ERROR);
   const lookupContext = parseLookupContext(context);
   if (typeof lookupContext === 'string') return sendBadRequest(res, lookupContext, ErrorCode.VALIDATION_ERROR);
   const pin = parseReleasePin(releasePin);

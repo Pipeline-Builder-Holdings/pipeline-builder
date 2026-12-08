@@ -219,23 +219,35 @@ async function recordStalePeriodEvent(
   }, subscription._id.toString());
 }
 
+/** Dunning state adopted alongside a period: the provider renewed, but the renewal is unpaid. */
+interface AdoptedDunning {
+  status: 'past_due';
+  firstFailedAt: Date;
+}
+
 /**
  * Move a stale row onto a new period, guarded on the period end this pass read:
  * a concurrent pass or a provider webhook that moved the period first wins, and
- * this returns false without writing. Mirrors the write onto the in-memory doc.
+ * this returns false without writing. `dunning` moves the row into `past_due` in
+ * the same write. Mirrors the write onto the in-memory doc.
  */
 async function adoptPeriod(
-  subscription: Pick<SubscriptionDocument, '_id' | 'currentPeriodStart' | 'currentPeriodEnd'>,
+  subscription: Pick<SubscriptionDocument, '_id' | 'currentPeriodStart' | 'currentPeriodEnd' | 'status' | 'firstFailedAt'>,
   start: Date,
   end: Date,
+  dunning?: AdoptedDunning,
 ): Promise<boolean> {
   const res = await Subscription.updateOne(
     { _id: subscription._id, currentPeriodEnd: subscription.currentPeriodEnd },
-    { $set: { currentPeriodStart: start, currentPeriodEnd: end } },
+    { $set: { currentPeriodStart: start, currentPeriodEnd: end, ...dunning } },
   );
   if (res.modifiedCount === 0) return false;
   subscription.currentPeriodStart = start;
   subscription.currentPeriodEnd = end;
+  if (dunning) {
+    subscription.status = dunning.status;
+    subscription.firstFailedAt = dunning.firstFailedAt;
+  }
   return true;
 }
 
@@ -269,7 +281,8 @@ async function renewLocally(subscription: SubscriptionDocument, now: Date, reaso
  *   to developer via `syncEntitlements` (empty add-ons), reusing the grace
  *   path's dedupe discipline. Flipping status also drops the row from this scan.
  * - Provider reports it RENEWED (period advanced into the future) → the webhook
- *   was merely late: advance `currentPeriodEnd` locally, do NOT downgrade.
+ *   was merely late: adopt the provider's period, do NOT downgrade. A renewal
+ *   the provider reports `past_due` also moves the row into dunning.
  * - Anything else (marketplace/event-driven, no read capability, inconclusive
  *   lookup, or still-active-but-not-advanced) → record for investigation, never
  *   downgrade. This must NOT false-downgrade a genuinely-renewed sub.
@@ -445,11 +458,20 @@ async function checkExpiredSubscriptions(): Promise<void> {
         // Provider renewed — the webhook was merely late. Adopt the provider's
         // period (drops the row from this scan) and do NOT downgrade. The START
         // moves too: it keys the period's credits and bounds its usage window.
+        // A renewal whose payment FAILED (provider `past_due`, its payment_failed
+        // and `.updated` webhooks missed as well) enters dunning in the same write:
+        // adopting only the period kept the row `active` — paid tier, no grace
+        // clock — for a whole unpaid period. The local row is active/trialing
+        // here, so this opens a new lapse and the clock starts now.
         const start = view.currentPeriodStart ?? subscription.currentPeriodEnd;
-        if (!(await adoptPeriod(subscription, start, view.currentPeriodEnd))) continue;
+        const previousStatus = subscription.status;
+        const dunning: AdoptedDunning | undefined = view.status === 'past_due' ? { status: 'past_due', firstFailedAt: now } : undefined;
+        if (!(await adoptPeriod(subscription, start, view.currentPeriodEnd, dunning))) continue;
 
         await createBillingEvent(subscription.orgId, 'subscription_updated', {
           reason: 'provider_verified_renewal_late_webhook',
+          previousStatus,
+          newStatus: subscription.status,
           currentPeriodEnd: view.currentPeriodEnd.toISOString(),
           detectedAt: now.toISOString(),
         }, subscription._id.toString());

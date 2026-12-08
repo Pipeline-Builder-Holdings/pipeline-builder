@@ -19,7 +19,9 @@ const router: Router = Router({ mergeParams: true });
 // YAML pins service-account tokens / namespace labels — sensitive enough
 // to warrant step-up. Operators run this rarely (one-time per-org
 // provisioning), so the prompt cost is acceptable.
-// `requireSystemAdmin` mirrors the controller's own gate at the route layer.
+// `requireSystemOrgPermission('platform:read')` is the gate: a system-org-only
+// permission (superadmins hold it implicitly) plus the aal2 session it demands.
+// The controller re-checks the same permission (`requirePlatformPermission`).
 router.get('/', requireAuth, ...requireSystemOrgPermission('platform:read'), requireStepUp, renderOrgNamespace);
 
 export default router;

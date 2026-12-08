@@ -117,10 +117,12 @@ describe('KmsKeyProvider', () => {
   // dynamic import inside `fetchAndDecrypt` resolves via node's module
   // cache; setting the cache entry here intercepts it.
   const mockSend = jest.fn<AnyFn>();
+  const mockDestroy = jest.fn<AnyFn>();
   beforeEach(() => {
     jest.resetModules();
+    mockDestroy.mockReset();
     jest.doMock('@aws-sdk/client-kms', () => ({
-      KMSClient: jest.fn(() => ({ send: mockSend })),
+      KMSClient: jest.fn(() => ({ send: mockSend, destroy: mockDestroy })),
       DecryptCommand: jest.fn((args) => ({ __cmd: 'Decrypt', args })),
     }));
     mockSend.mockReset();
@@ -164,6 +166,21 @@ describe('KmsKeyProvider', () => {
     // wired correctly into HKDF.
     const blob = await enc('hello-kms', 'acme', p);
     expect(await dec(blob, 'acme', p)).toBe('hello-kms');
+  });
+
+  // Each Decrypt builds its own KMSClient. Left open, every one keeps its
+  // keep-alive HTTPS agent and sockets — and the per-org provider re-decrypts
+  // each org every TTL (5 min), so a long-lived process piled up clients.
+  it('destroys the KMS client after the Decrypt, on success AND on failure', async () => {
+    process.env.SECRET_ENCRYPTION_KMS_KEY_ID = 'alias/test';
+    process.env.SECRET_ENCRYPTION_KMS_CIPHERTEXT = Buffer.from('opaque').toString('base64');
+    mockSend.mockRejectedValueOnce(new Error('AccessDenied')).mockResolvedValueOnce({ Plaintext: randomBytes(32) });
+    const { KmsKeyProvider: K } = await import('../src/utils/secret-encryption.js');
+    const p = new K();
+    await expect(p.warmup()).rejects.toThrow('AccessDenied');
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
+    await p.warmup();
+    expect(mockDestroy).toHaveBeenCalledTimes(2);
   });
 
   it('rejects KMS responses with the wrong key length', async () => {
@@ -261,10 +278,12 @@ describe('PerOrgKmsKeyProvider', () => {
   // provider does a dynamic `import('@aws-sdk/client-kms')` so jest's
   // module cache is what intercepts.
   const mockSend = jest.fn<AnyFn>();
+  const mockDestroy = jest.fn<AnyFn>();
   beforeEach(() => {
     jest.resetModules();
+    mockDestroy.mockReset();
     jest.doMock('@aws-sdk/client-kms', () => ({
-      KMSClient: jest.fn(() => ({ send: mockSend })),
+      KMSClient: jest.fn(() => ({ send: mockSend, destroy: mockDestroy })),
       DecryptCommand: jest.fn((args) => ({ __cmd: 'Decrypt', args })),
     }));
     mockSend.mockReset();

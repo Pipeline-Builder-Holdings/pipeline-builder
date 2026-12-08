@@ -83,7 +83,7 @@ async function bindStreamOwnerWithRetry(sseManager: SSEManager, requestId: strin
       return;
     } catch (err) {
       const delay = OWNER_BIND_RETRY_DELAYS_MS[attempt];
-      if (delay === undefined) throw new Error(`Stream-owner bind failed: ${errorMessage(err)}`);
+      if (delay === undefined) throw new Error(`Stream-owner bind failed: ${errorMessage(err)}`, { cause: err });
       logWarn('Stream-owner bind failed; retrying', { attempt: attempt + 1, error: errorMessage(err) });
       await new Promise((r) => setTimeout(r, delay));
     }

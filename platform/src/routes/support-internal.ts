@@ -23,10 +23,10 @@
  * contact allowance here, and the UI gets that through its own gated surfaces.
  */
 
-import { PLATFORM_INTERNAL, contractRoute, requireInternalService } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, contractRoute } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { getSupportEntitlement } from '../controllers/support-internal.js';
-import { requireServiceAuth } from '../middleware/index.js';
+import { internalServiceOnly } from '../middleware/index.js';
 
 /** Where `mount.ts` mounts this router — the contract's path is under it. */
 export const SUPPORT_INTERNAL_MOUNT = '/internal/support';
@@ -45,8 +45,7 @@ const router: Router = Router();
  */
 router.get(
   contractRoute(ENTITLEMENT, SUPPORT_INTERNAL_MOUNT),
-  requireServiceAuth,
-  requireInternalService({ callers: [...ENTITLEMENT.callers] }),
+  ...internalServiceOnly(ENTITLEMENT.callers),
   getSupportEntitlement,
 );
 

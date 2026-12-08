@@ -143,7 +143,6 @@ const devicePolls = createPendingStateStore<number>({
   maxEntries: config.auth.device.maxPending,
 });
 
-/** user_code → the `deviceCodes` key: the index the approval page looks up. */
 /**
  * The DECISION for a flow, keyed like the record and written exactly once
  * (`putIfAbsent` — SET NX): the first approve/deny wins atomically, so two
@@ -169,6 +168,7 @@ async function withDecision(key: string, record: DeviceAuthRecord): Promise<Devi
   return { ...record, status: decision.status, ...(decision.approval ? { approval: decision.approval } : {}) };
 }
 
+/** user_code → the `deviceCodes` key: the index the approval page looks up. */
 const userCodeIndex = createPendingStateStore<string>({
   prefix: 'devuser:',
   ttlMs: config.auth.device.ttlMs + EXPIRY_GRACE_MS,

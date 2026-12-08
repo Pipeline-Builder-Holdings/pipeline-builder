@@ -20,12 +20,17 @@
  *   - the ALREADY_REDEEMED / recurring-active checks match on `discountId`, which
  *     the carry row keeps.
  *
- * Idempotency is preserved because only rows OLDER than the most-recent
- * `keepRecent` per family are folded: a redelivered webhook / repeated cycle for a
- * recent period still finds its per-period `dedupeKey` row. `keepRecent` is sized
- * far above any provider redelivery window (Stripe retries for ~3 days; a
- * period is a month/year), so a real re-grant is never mis-detected as new.
+ * Idempotency is preserved because only PERIOD-keyed rows are folded, and only
+ * those OLDER than the most-recent `keepRecent` per family: a redelivered webhook
+ * / repeated cycle for a recent period still finds its per-period `dedupeKey`
+ * row. `keepRecent` is sized far above any provider redelivery window (Stripe
+ * retries for ~3 days; a period is a month/year), so a real re-grant is never
+ * mis-detected as new. A row with a PERMANENT dedupeKey (a one-time promotion,
+ * referral or won-dispute grant, and its clawback tombstone) is never folded:
+ * that key is the only record the grant was made.
  */
+
+import { isPeriodDedupeKey } from './billing-period.js';
 
 /** One usage-credit provenance row (mirrors the Subscription.creditLedger shape). */
 export interface CreditLedgerEntry {
@@ -72,11 +77,16 @@ export const DEFAULT_KEEP_RECENT = 12;
 /** Dedupe-key marker of a compaction carry row (never collides with a periodKey). */
 const COMPACTED_PREFIX = 'compacted:';
 
-/** Whether a row is a periodic re-grant eligible for folding — it carries a
- *  `dedupeKey` and is not itself an existing carry row. One-time grants (no
- *  dedupeKey) are never folded. */
+/** Whether a row is a compaction carry row (see {@link compactCreditLedger}). */
+export function isCarryRow(entry: Pick<CreditLedgerEntry, 'dedupeKey'>): boolean {
+  return entry.dedupeKey?.startsWith(COMPACTED_PREFIX) === true;
+}
+
+/** Whether a row is a periodic re-grant eligible for folding — its `dedupeKey`
+ *  is a billing-period key ({@link isPeriodDedupeKey}; a carry row's is not).
+ *  One-time grants (no dedupeKey, or a permanent one) are never folded. */
 function isPeriodic(entry: CreditLedgerEntry): boolean {
-  return typeof entry.dedupeKey === 'string' && !entry.dedupeKey.startsWith(COMPACTED_PREFIX)
+  return typeof entry.dedupeKey === 'string' && isPeriodDedupeKey(entry.dedupeKey)
     // A clawback tombstone tagged with its reversal is what a WON dispute
     // re-grants from (`regrantDisputeClawback` reads `clawbackRef` +
     // `clawedBackCents`). Folded into a carry it lost both, and winning the
@@ -161,7 +171,7 @@ export function compactCreditLedger(
       const list = periodicByFamily.get(familyOf(entry)) ?? [];
       list.push(entry);
       periodicByFamily.set(familyOf(entry), list);
-    } else if (entry.dedupeKey?.startsWith(COMPACTED_PREFIX)) {
+    } else if (isCarryRow(entry)) {
       const list = carryByFamily.get(familyOf(entry)) ?? [];
       list.push(entry);
       carryByFamily.set(familyOf(entry), list);
@@ -225,7 +235,7 @@ export function compactCreditLedger(
     }
     // Existing carry row: drop it if its family folded (rolled into the new carry),
     // otherwise pass through.
-    if (entry.dedupeKey?.startsWith(COMPACTED_PREFIX) && foldFamilies.has(family)) continue;
+    if (isCarryRow(entry) && foldFamilies.has(family)) continue;
     out.push(entry);
   }
   return out;

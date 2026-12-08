@@ -128,9 +128,6 @@ userOrganizationSchema.index({ userId: 1, organizationId: 1 }, { unique: true })
 // List active members of an org, optionally filtered by role
 userOrganizationSchema.index({ organizationId: 1, isActive: 1, role: 1 });
 
-// List all orgs for a user
-userOrganizationSchema.index({ userId: 1 });
-
 // Enforce at most one owner per organization at the database level. A
 // partial unique index keyed on (organizationId, role) but only over
 // `role: 'owner'` rows means MongoDB rejects a second owner insert with
@@ -142,9 +139,14 @@ userOrganizationSchema.index(
   { unique: true, partialFilterExpression: { role: 'owner' } },
 );
 
-// SCIM lookups: `externalId eq` correlation and the member list of one
-// directory group. Sparse — only SCIM-touched memberships carry the sub-document.
-userOrganizationSchema.index({ 'organizationId': 1, 'scim.externalId': 1 }, { sparse: true });
-userOrganizationSchema.index({ 'organizationId': 1, 'scim.groups': 1 }, { sparse: true });
+// (A user's orgs — `{ userId }` — are served by the unique index's prefix.)
+
+// SCIM lookups within one org: `externalId eq` correlation, `userName eq` (the
+// lookup an IdP runs before creating every user), and the member list of one
+// directory group. Not sparse: a compound sparse index still indexes every row
+// carrying `organizationId`, i.e. all of them.
+userOrganizationSchema.index({ 'organizationId': 1, 'scim.externalId': 1 });
+userOrganizationSchema.index({ 'organizationId': 1, 'scim.userName': 1 });
+userOrganizationSchema.index({ 'organizationId': 1, 'scim.groups': 1 });
 
 export default model<UserOrganizationData>('UserOrganization', userOrganizationSchema);

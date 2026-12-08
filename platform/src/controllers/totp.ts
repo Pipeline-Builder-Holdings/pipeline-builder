@@ -52,6 +52,11 @@ function meter(stage: 'activate' | 'stepup' | 'login', outcome: 'success' | 'rec
   incCounter('platform_totp_verifications_total', { stage, outcome });
 }
 
+/** The TOTP sentinel `err` carries, or `null` for an infrastructure fault. */
+function refusalCode(err: unknown): string | null {
+  return err instanceof Error && Object.hasOwn(TOTP_ERROR_MAP, err.message) ? err.message : null;
+}
+
 /** The outcome label a thrown sentinel maps to. */
 function outcomeOf(err: unknown): 'failure' | 'locked' {
   return err instanceof Error && err.message === TOTP_LOCKED_OUT ? 'locked' : 'failure';
@@ -279,9 +284,13 @@ export const verifyMfaLogin = withController('MFA login verify', async (req, res
       ? { method: 'recovery', recoveryCodesRemaining: await verifyRecoveryCode(pending.userId, body.code) }
       : await totp.verifyCode(pending.userId, body.code);
   } catch (err) {
-    // A wrong code (or a lockout) hands the handle back for another try.
+    // A wrong code (or a lockout) hands the handle back for another try — and
+    // so does a FAULT (Mongo / Redis down), which is no wrong credential: it is
+    // a 500, never audited as a failed sign-in with its raw message as reason.
     await restoreMfaChallenge(body.challengeId, pending);
-    return deny(err instanceof Error ? err.message : 'unknown', pending.userId);
+    const reason = refusalCode(err);
+    if (!reason) throw err;
+    return deny(reason, pending.userId);
   }
 
   // The handle was spent when claimed — it can never yield a second session.

@@ -567,6 +567,24 @@ describe('ai-core provider-registry', () => {
       expect(() => mod.resolveModelSelection({})).toThrow(/AI is not configured/);
     });
 
+    it('throws its configuration errors as AIConfigurationErrors (ours, so handleAIError keeps their env-var text)', async () => {
+      const caught = (fn: () => unknown): { name?: string; statusCode?: number; code?: string; message?: string } => {
+        try { fn(); } catch (err) { return err as never; }
+        throw new Error('expected a throw');
+      };
+      onlyKeys({});
+      let mod = await freshImport();
+      expect(caught(() => mod.resolveModelSelection({}))).toMatchObject({ name: 'AIConfigurationError', statusCode: 500, code: 'INTERNAL_ERROR' });
+      expect(caught(() => mod.resolveModel('anthropic', 'claude-sonnet-5-5'))).toMatchObject({ name: 'AIConfigurationError', statusCode: 500 });
+      expect(caught(() => mod.resolveModelSelection({ model: 'm' }))).toMatchObject({ name: 'AIConfigurationError', statusCode: 400, code: 'VALIDATION_ERROR' });
+      expect(caught(() => mod.createModelWithKey('nope', 'm', 'k'))).toMatchObject({ name: 'AIConfigurationError', statusCode: 400 });
+      expect(caught(() => mod.createModelWithKey('openai', 'no-such-model', 'k'))).toMatchObject({ name: 'AIConfigurationError', statusCode: 400 });
+
+      onlyKeys({ OPENAI_API_KEY: 'k' });
+      mod = await freshImport();
+      expect(caught(() => mod.resolveModel('openai', 'no-such-model'))).toMatchObject({ name: 'AIConfigurationError', statusCode: 400, code: 'VALIDATION_ERROR' });
+    });
+
     it('falls back to a platform provider when the requested one fails', async () => {
       onlyKeys({ OPENAI_API_KEY: 'k' });
       const { resolveModelSelection, getProviderModels } = await freshImport();

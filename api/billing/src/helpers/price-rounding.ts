@@ -84,12 +84,15 @@ export function snapUpPrice(cents: number): number {
  *
  * Clamped so a reduction can never exceed the line or go negative — a credit
  * larger than what it discounts is a different instrument (see the aggregate
- * floor in `discount-helpers`), and must not be smuggled in through rounding.
+ * floor in `credit-floor`), and must not be smuggled in through rounding. When
+ * the gross is itself off-grid and the reduction is smaller than its snap gap,
+ * the snapped net would land ABOVE the gross (a negative credit, i.e. a charge);
+ * the line is then left at gross with no credit instead.
  */
 export function snapNetCharge(grossCents: number, rawCreditCents: number): { netCents: number; creditCents: number } {
   const gross = Math.max(0, Math.trunc(grossCents));
   const raw = Math.min(Math.max(0, Math.trunc(rawCreditCents)), gross);
-  const netCents = snapUpPrice(gross - raw);
+  const netCents = Math.min(snapUpPrice(gross - raw), gross);
   return { netCents, creditCents: gross - netCents };
 }
 
@@ -106,6 +109,5 @@ export function snapNetCharge(grossCents: number, rawCreditCents: number): { net
  */
 export function volumeLineCreditCents(grossCents: number, pct: number): number {
   if (!(pct > 0)) return 0;
-  const { creditCents } = snapNetCharge(grossCents, Math.round((grossCents * pct) / 100));
-  return creditCents > 0 ? creditCents : 0;
+  return snapNetCharge(grossCents, Math.round((grossCents * pct) / 100)).creditCents;
 }

@@ -21,7 +21,8 @@ const mockDeleteOne = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/org-idp-config.js', () => ({
   __esModule: true,
   default: {
-    findOne: mockFindOne,
+    // The service projects the client secret back in (`.select(...)`).
+    findOne: (...a: unknown[]) => Object.assign(mockFindOne(...a), { select() { return this; } }),
     find: mockFind,
     create: mockCreate,
     deleteOne: mockDeleteOne,

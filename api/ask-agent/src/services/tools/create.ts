@@ -18,6 +18,7 @@
 
 import { aiCallSettings, asPromptDataBlock, Output, runWithFailover, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
+import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
 import { z } from 'zod';
 
@@ -28,24 +29,30 @@ import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
 import type { AgentToolDeps } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { AI_QUOTA_EXHAUSTED, asRecord, peerRefusal, unwrap } from '../tool-helpers.js';
+import { AI_QUOTA_EXHAUSTED, asRecord, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
 
-/** Shape the model drafts for a reusable pipeline template. */
-const TemplateSchema = z.object({
-  name: z.string().describe('Short template name'),
-  description: z.string().optional(),
-  category: z.string().optional(),
-  props: z.record(z.string(), z.any()).describe('Pipeline config; use {{ vars.NAME }} for parameterized values'),
-  inputs: z
-    .array(z.object({
-      name: z.string(),
-      description: z.string().optional(),
-      required: z.boolean().optional(),
-      default: z.string().optional(),
-    }))
-    .optional()
-    .describe('Declared variables referenced by {{ vars.NAME }} in props'),
-});
+/**
+ * Shape the model drafts for a reusable pipeline template: the template CREATE
+ * route's own schema (`POST /pipeline-templates`, api-core
+ * `PipelineTemplateCreateSchema`), narrowed to the fields a draft carries. The
+ * Ask panel commits `template` to that route as it stands, so a looser copy here
+ * (it once omitted each input's required `type`) let the model draft templates
+ * the create then refused.
+ */
+const TemplateSchema = PipelineTemplateCreateSchema
+  .pick({ name: true, description: true, keywords: true, category: true, props: true, inputs: true })
+  .extend({
+    props: PipelineTemplateCreateSchema.shape.props.describe('Pipeline config; use {{ vars.NAME }} for parameterized values'),
+    inputs: PipelineTemplateCreateSchema.shape.inputs.describe('Declared variables referenced by {{ vars.NAME }} in props; each needs a `type`'),
+  });
+
+/**
+ * Model-supplied inputs of the DELEGATED tools, taken from the target routes'
+ * own body schemas, so a value the route would 400 is refused at the tool call
+ * (where the model can correct it) instead of failing the turn downstream.
+ */
+const GeneratePrompt = AIGenerateBodySchema.shape.prompt;
+const RepositoryUrl = AIGenerateFromUrlBodySchema.shape.gitUrl.describe('The repository URL (HTTPS, SSH, or git@ form)');
 
 /** What the pipeline/plugin generators answer with. */
 interface Generated {
@@ -173,7 +180,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'when `validation.valid` is false, creating it as drafted will be refused — tell the user why (validation.errors) '
         + 'and never call it ready. '
         + 'Use it when the user asks to create or build a pipeline. Never claim the pipeline was created.',
-      inputSchema: z.object({ prompt: z.string().describe('What the pipeline should do') }),
+      inputSchema: z.object({ prompt: GeneratePrompt.describe('What the pipeline should do') }),
       execute: async ({ prompt }) => {
         if (!generations.claim('propose_pipeline')) return declined('pipeline', GENERATION_BUDGET_SPENT);
         const generated = await delegate('pipeline', 'propose_pipeline', pipeline, '/pipelines/generate', generationBody({ prompt }));
@@ -199,7 +206,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'repository URL. Draft only: nothing is created until the user reviews and confirms it. '
         + 'When `validation.valid` is false, creating it as drafted will be refused: say why (validation.errors; '
         + 'a draft from a URL usually still needs a source connection, chosen in Create pipeline → Git URL) and never call it ready.',
-      inputSchema: z.object({ gitUrl: z.string().describe('The repository URL (HTTPS, SSH, or git@ form)') }),
+      inputSchema: z.object({ gitUrl: RepositoryUrl }),
       execute: async ({ gitUrl }) => {
         if (!generations.claim('propose_pipeline_from_repo')) return declined('pipeline', GENERATION_BUDGET_SPENT);
         const body = generationBody({ gitUrl });
@@ -233,7 +240,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         'Generate a PROPOSED plugin (plugin-spec + Dockerfile) from a description. Draft only — the '
         + 'user reviews and confirms; creating a plugin then runs an ASYNC Docker build. Use it when the '
         + 'user asks to create/build a plugin. Never claim the plugin was created — creation is asynchronous.',
-      inputSchema: z.object({ prompt: z.string().describe('What the plugin/build should do') }),
+      inputSchema: z.object({ prompt: GeneratePrompt.describe('What the plugin/build should do') }),
       execute: async ({ prompt }) => {
         if (!generations.claim('propose_plugin')) return declined('plugin', GENERATION_BUDGET_SPENT);
         const generated = await delegate('plugin', 'propose_plugin', plugin, '/plugins/generate', generationBody({ prompt }));
@@ -256,7 +263,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + '(languages, frameworks, package manager, Dockerfile/CDK), so the draft matches how the repository '
         + 'actually builds. Prefer it over propose_plugin whenever the user gives a repository URL. Draft only '
         + '— nothing is created, and creating a plugin then runs an ASYNC Docker build.',
-      inputSchema: z.object({ gitUrl: z.string().describe('The repository URL (HTTPS, SSH, or git@ form)') }),
+      inputSchema: z.object({ gitUrl: RepositoryUrl }),
       execute: async ({ gitUrl }) => {
         // Claimed up front: the analysis is AI-free but only worth running when
         // the draft it feeds can still be generated.
@@ -312,7 +319,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'inputs) from a description. Draft only — the user reviews and creates it. Templates have no '
         + 'dedicated generator, so this drafts one directly and then validates it exactly as the create API '
         + 'will. Use it when the user asks for a reusable template.',
-      inputSchema: z.object({ prompt: z.string().describe('What the template should do') }),
+      inputSchema: z.object({ prompt: GeneratePrompt.describe('What the template should do') }),
       execute: async ({ prompt }) => {
         // In-process generation pays its own aiCalls slot, and DECLINES rather
         // than failing when the org is out of quota or the turn's generation
@@ -332,6 +339,11 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         }
         if (!object) {
           return declined('template', 'The model returned no template. Try rephrasing the request.');
+        }
+        // The create route's own verdict: a draft it would 400 is not offered.
+        const shape = PipelineTemplateCreateSchema.safeParse(object);
+        if (!shape.success) {
+          return declined('template', `The drafted template is not one the template create API accepts: ${schemaProblems(shape.error)}.`);
         }
         // pipeline-core's own drafted-template validator: parse errors anywhere
         // in the body, reserved/unknown scope roots, cycles, undeclared
@@ -368,15 +380,12 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         + 'user reviews and confirms. Find the template + its inputs first with list_templates.',
       inputSchema: z.object({
         templateId: ResourceId.describe('The template id (from list_templates)'),
-        project: z.string().describe('Project identifier for the new pipeline'),
+        project: InstantiateTemplateSchema.shape.project.describe('Project identifier for the new pipeline'),
         // NOTE: `organization` is deliberately NOT an input, model-supplied or
         // ours: it names the pipeline's CodePipeline and stack, so the pipeline
         // service sets the caller's org identity (its slug) on instantiate.
-        pipelineName: z.string().optional(),
-        inputs: z
-          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
-          .optional()
-          .describe("Values for the template's declared input variables, keyed by input name"),
+        pipelineName: InstantiateTemplateSchema.shape.pipelineName,
+        inputs: InstantiateTemplateSchema.shape.inputs.describe("Values for the template's declared input variables, keyed by input name"),
       }),
       execute: async ({ templateId, project, pipelineName, inputs }) => {
         // No organization: the instantiate sets the caller's org identity.

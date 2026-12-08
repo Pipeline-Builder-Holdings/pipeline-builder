@@ -33,13 +33,6 @@ import { IDP_MAPPING_ERROR_MAP } from '../services/idp-mapping-errors.js';
 import { idpGroupMappingCreateSchema, idpGroupMappingUpdateSchema } from '../utils/validation-idp.js';
 import { validateBody } from '../utils/validation.js';
 
-/**
- * The actor context for authoring a mapping — identical to the one a direct Role
- * assignment uses, because a mapping grants exactly the same thing: a superadmin
- * or an org admin/owner may map any of the org's Roles; a delegate holding only
- * `roles:manage` may map a Role only when its permissions are within their own.
- */
-
 /** GET /organization/:id/idp/group-mappings — list this org's mappings. */
 export const listOrgIdpGroupMappings = withController('List IdP group mappings', async (req, res) => {
   if (!ensureAuthenticated(req, res)) return;

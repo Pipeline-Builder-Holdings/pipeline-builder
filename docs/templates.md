@@ -33,7 +33,7 @@ Two uses drive the design: one plugin serving many environments, and one pipelin
 
 1. **You write `{{ ... }}` tokens** in a pipeline config or plugin spec.
 2. **The scope is assembled** from the pipeline: `pipeline.metadata` is `global`, then `defaults.metadata`, then `synth.metadata` (last wins), and `pipeline.vars` is `vars`. Step- and plugin-reference `metadata` are not part of the template scope.
-3. **At synth, every plugin-spec token (and the GitHub source token). The pipeline's own self-references (`project`, metadata, `vars`) are expanded first, by the same resolver as `?resolve=true` resolves once** against that fixed scope. Nothing is evaluated later, and nothing executes.
+3. **At synth, the pipeline's own self-references (`project`, metadata, `vars`) are expanded first**, by the same resolver as `?resolve=true`; then **every plugin-spec token (and the GitHub source token) resolves once** against that fixed scope. Nothing is evaluated later, and nothing executes.
 4. **A declared contract is enforced.** A plugin's `requiredMetadata` is checked when the pipeline is created and again at synth.
 5. **Unresolvable tokens fail with a named error** rather than rendering empty — see the [error catalog](#error-catalog).
 
@@ -50,10 +50,10 @@ Two uses drive the design: one plugin serving many environments, and one pipelin
 
 ```
 Template   := (Literal | Expr)*
-Expr       := "{{" ws Path (ws Filter)? ws "}}"
+Expr       := "{{" ws Path (ws Filter)* ws "}}"
 Path       := Identifier ("." Identifier)*
 Identifier := [a-zA-Z_][a-zA-Z0-9_]{0,63}
-Filter     := "|" ws "default" ws ":" ws Quoted
+Filter     := "|" ws ( "default" ws ":" ws Quoted | "number" | "bool" | "json" )
 Quoted     := "'...'"  |  "\"...\""
 ```
 
@@ -444,7 +444,7 @@ The template engine classifies each problem with one of these codes (all map to 
 
 Where you see them:
 
-- **Pipeline API** (create, update, bulk, template authoring, instantiate, `?resolve=true`): `400 TEMPLATE_VALIDATION_FAILED`, whose message lists each problem as `[field:line:col] message`; or `400 TEMPLATE_CONTRACT_VIOLATION` with `details.steps`.
+- **Pipeline API** (create, update, bulk, template authoring, `?resolve=true`): `400 TEMPLATE_VALIDATION_FAILED`, whose message lists each problem as `[field:line:col] message`; or `400 TEMPLATE_CONTRACT_VIOLATION` with `details.steps`. Instantiate reports a `synth.source` placeholder it can't fill as `400 VALIDATION_ERROR`.
 - **Plugin upload**: `400` with the problems grouped as *Template validation failed*, *Plugin spec uses template paths not declared in contract* and *…type mismatches…*.
 - **`pipeline-manager template validate`**: one line per problem, `[field] message (code)`.
 - **Synth**: the first resolution error fails the step, naming the plugin and field.
@@ -567,7 +567,7 @@ Only the templatable fields resolve: `project`, metadata and `vars` values (at s
 }
 ```
 
-**Use it** — *Templates → Use template* → enter **Project** (and optionally **Pipeline name** and **Pipeline visibility**) plus each declared input → **Create pipeline**. The dashboard makes two calls. Instantiate checks the inputs (required, `options`, type), merges them into `props.vars` and returns the props with every `{{ … }}` left intact, plus any `pluginWarnings`; it creates nothing. The dashboard then submits those props to `POST /api/pipelines`, so compliance, quota and template validation apply as for any create:
+**Use it** — *Templates → Use template* → enter **Project** (and optionally **Pipeline name** and **Pipeline visibility**) plus each declared input → **Create pipeline**. The dashboard makes two calls. Instantiate checks the inputs (required, `options`, type), merges them into `props.vars`, fills the `{{ vars.* }}` in the `synth.source` repository fields (a source left without a value, or one that would not deploy, is a `400`) and returns the props with every other `{{ … }}` left intact, plus any `pluginWarnings` (plugin references this org can't resolve, or vulnerable/unscanned versions — graded, never a refusal); it creates nothing. The dashboard then submits those props to `POST /api/pipelines`, so compliance, quota and template validation apply as for any create:
 
 ```json
 POST /api/pipeline-templates/<id>/instantiate
@@ -578,6 +578,16 @@ POST /api/pipeline-templates/<id>/instantiate
 }
 // -> props.vars == { "slackChannel": "#deploys", "branch": "main" }
 ```
+
+Input checks (an input failure is `400 VALIDATION_ERROR`):
+
+- An input that is absent or `""` takes its `default`; with no default, a `required` input is refused (`Missing required template input`) and an optional one is left out of `vars`.
+- A value must be one of the input's `options`, when it declares any.
+- A `number` input accepts only a JSON number or a numeric string. A blank (whitespace-only) string or a boolean is refused (`must be a finite number`), rather than read as `0` / `1`.
+- A `boolean` input accepts `true` / `false`, `"true"` / `"false"`, `"1"` / `"0"` (case-insensitive); anything else is refused.
+- `organization` is optional and never a choice: the props get your organization's identity, and a different value is refused with `400 PIPELINE_ORGANIZATION_MISMATCH`.
+
+From the CLI, `pipeline-manager template instantiate --name <template> --project <project> --input key=value [--inputs-file <file>] [--output <file>]` renders the same props (it creates nothing); submit them with `pipeline-manager pipeline create --file <file>`.
 
 **Visibility** — templates use the same three-rung ladder every catalog entity uses ([Permissions → the visibility ladder](permissions.md#the-visibility-ladder)); templates differ only in that they default to `private`:
 

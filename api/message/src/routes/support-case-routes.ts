@@ -546,7 +546,7 @@ export function createSupportCaseRoutes(): Router {
           res,
           409,
           'A case can only be rated once it is resolved or closed.',
-          ErrorCode.VALIDATION_ERROR,
+          ErrorCode.CONFLICT,
         );
       }
       // Labelled by the case's FROZEN level, which is the comparison worth

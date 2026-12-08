@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Server } from 'http';
-import { assertEnvValid, assertJwtIssuerAudienceConfigured, buildRouteTable, createLogger, envStr, errorMessage, flushQuotaIncrements, installCrashHandlers, nextBackoffMs, resolveRedisConnection, retryForever, summarizeRouteTable, sleep } from '@pipeline-builder/api-core';
-import { Config } from '@pipeline-builder/pipeline-core';
+import { assertEnvValid, assertJwtIssuerAudienceConfigured, buildRouteTable, createLogger, envStr, errorMessage, flushQuotaIncrements, installCrashHandlers, nextBackoffMs, readEveryApiCoreSetting, resolveRedisConnection, retryForever, summarizeRouteTable, sleep } from '@pipeline-builder/api-core';
+import { Config, readEveryPipelineCoreSetting } from '@pipeline-builder/pipeline-core';
 import { getConnection, closeConnection } from '@pipeline-builder/pipeline-data';
 import type { Express } from 'express';
 import { installGracefulShutdown } from './graceful-shutdown.js';
 import { setReady, isReady } from './readiness.js';
-import { apiServerConfig } from '../config.js';
+import { apiServerConfig, readEveryApiServerSetting } from '../config.js';
 import { SSEManager } from '../http/sse-connection-manager.js';
 
 const logger = createLogger('server');
@@ -188,7 +188,12 @@ export async function startServer(
   // Refuse to start on an environment variable a reader could not honour as
   // written (malformed, out of range, not an allowed value). The readers fall
   // back and record the problem; every config module has been evaluated by the
-  // time the service calls startServer, so this sees the whole set.
+  // time the service calls startServer, so this sees the whole set. The shared
+  // knobs read lazily (per call / on first use) are read here first, so a bad
+  // value of one is in that set too rather than a warning after the boot.
+  readEveryApiCoreSetting();
+  readEveryApiServerSetting();
+  readEveryPipelineCoreSetting();
   assertEnvValid();
   // Fail fast if this service has no internal signing key of its own, or no
   // public bundle to verify its peers with. Without them it would mint

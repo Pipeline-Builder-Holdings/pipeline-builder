@@ -300,7 +300,7 @@ describe('runner signing keys runbook', () => {
     // …and the master-key section itself sends the operator to pipeline too.
     const master = runbook.slice(runbook.indexOf('## `SECRET_ENCRYPTION_KEY`'), runbook.indexOf('\n## ', runbook.indexOf('## `SECRET_ENCRYPTION_KEY`') + 1));
     expect(master).toContain('pipeline_runner_signing_keys.private_key_enc');
-    expect(master).toContain('restart platform **and pipeline**');
+    expect(master).toContain('restart platform, pipeline **and plugin**');
   });
 
   it('names the emergency stops: per-org revoke, the system-org revoke, the pause toggle', () => {

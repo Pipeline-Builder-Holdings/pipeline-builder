@@ -139,6 +139,28 @@ describe('useTicketedSSE', () => {
     expect(onGiveUp).not.toHaveBeenCalled();
   });
 
+  // The ticket endpoints answer their caps with 429 RATE_LIMIT_EXCEEDED / 503
+  // SERVICE_UNAVAILABLE and a Retry-After of the ticket TTL; re-minting at the
+  // 2 s base delay would only be refused again.
+  it.each([
+    ['a 429', new ApiError('Too many tickets', 429, 'RATE_LIMIT_EXCEEDED')],
+    ['a 503', new ApiError('At capacity', 503, 'SERVICE_UNAVAILABLE')],
+  ])('waits out the Retry-After of %s ticket refusal before minting again', async (_label, err) => {
+    err.retryAfter = 30;
+    const getTicket = jest.fn<AnyFn>().mockRejectedValueOnce(err).mockResolvedValue('t2');
+    const onGiveUp = jest.fn<AnyFn>();
+    renderTicketed({ getTicket, onGiveUp });
+    await flush();
+    await act(async () => { jest.advanceTimersByTime(29_000); });
+    await flush();
+    expect(getTicket).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(1_000); });
+    await flush();
+    expect(getTicket).toHaveBeenCalledTimes(2);
+    expect(latest().url).toBe('/stream/k1?ticket=t2');
+    expect(onGiveUp).not.toHaveBeenCalled();
+  });
+
   it('counts stream errors against maxRetries too', async () => {
     const onGiveUp = jest.fn<AnyFn>();
     renderTicketed({ onGiveUp, maxRetries: 1 });

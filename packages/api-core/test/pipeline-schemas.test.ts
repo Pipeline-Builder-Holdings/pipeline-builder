@@ -327,3 +327,26 @@ describe('findBroadRolePermissions', () => {
     expect(findBroadRolePermissions({ policyStatements: [{ actions: ['logs:*'], resources: ['arn:aws:logs:*:*:log-group:/x:*'] }] })).toEqual([]);
   });
 });
+
+// A pipeline's description and keywords are returned on every list row; they
+// were unbounded here while a template (which instantiates into a pipeline)
+// caps them at 2000 characters and 50 keywords of 64.
+describe('pipeline description / keywords bounds', () => {
+  const create = (over: Record<string, unknown>) => PipelineCreateSchema.safeParse({ ...basePipeline({ plugin: { name: 'jest' } }), ...over });
+  const update = (over: Record<string, unknown>) => PipelineUpdateSchema.safeParse(over);
+
+  it.each([
+    ['a description over 2000 characters', { description: 'd'.repeat(2001) }],
+    ['more than 50 keywords', { keywords: Array.from({ length: 51 }, (_, i) => `k${i}`) }],
+    ['a keyword over 64 characters', { keywords: ['k'.repeat(65)] }],
+  ])('refuses %s on create and update', (_label, over) => {
+    expect(create(over).success).toBe(false);
+    expect(update(over).success).toBe(false);
+  });
+
+  it('accepts values at the bounds', () => {
+    const over = { description: 'd'.repeat(2000), keywords: Array.from({ length: 50 }, () => 'k'.repeat(64)) };
+    expect(create(over).success).toBe(true);
+    expect(update(over).success).toBe(true);
+  });
+});

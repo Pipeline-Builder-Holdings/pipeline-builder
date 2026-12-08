@@ -6,9 +6,15 @@ import { createApp, runServer, attachRequestContext, postgresHealthCheck } from 
 import { createSoftDeletePurgeScheduler, stakeholderReportStore } from '@pipeline-builder/pipeline-data';
 
 import { mountRoutes } from './app-routes.js';
+import { readEveryReportingSetting } from './read-every-setting.js';
 import { startDailyRollup, stopDailyRollup } from './services/daily-rollup-scheduler.js';
 import { startReportScheduler, stopReportScheduler } from './services/report-scheduler.js';
 import { startReportingRetention, stopReportingRetention } from './services/reporting-retention.js';
+
+// Every knob read now, before anything is built: a bad value of one only read
+// later (per call, per scheduler build) is recorded before runServer's env
+// check, so it refuses the boot instead of warning on first use.
+readEveryReportingSetting();
 
 const quotaService = createQuotaService();
 const { app, sseManager } = createApp({ checkDependencies: postgresHealthCheck, jsonLimit: '5mb' });

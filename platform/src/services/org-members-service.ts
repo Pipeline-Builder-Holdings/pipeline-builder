@@ -13,6 +13,7 @@ import { envLite } from '../config/env-lite.js';
 import { assertDirectAddConsented } from '../helpers/account-membership.js';
 import { expandOrgScope } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
+import { isSameId } from '../helpers/same-id.js';
 import { withSeatGuard } from '../helpers/seats.js';
 import { publishUserRevocation, publishUsersRevocation } from '../helpers/session-revocation.js';
 import { orgFeatureOverridesPath } from '../helpers/user-response.js';
@@ -598,7 +599,9 @@ class OrgMembersService {
       // Self-transfer: the two lookups would hydrate the SAME row twice, so the
       // demotion below saves and the promotion is a no-op write — the owner ends
       // up an 'admin' membership while `org.owner` still names them.
-      if (String(oldOwnerMembership.userId) === newOwnerId) throw new Error(OM_ALREADY_OWNER);
+      // Compared case-insensitively: ObjectId hex is, so a re-cased id names the
+      // same row.
+      if (isSameId(oldOwnerMembership.userId, newOwnerId)) throw new Error(OM_ALREADY_OWNER);
 
       // ACTIVE members only: a deactivated member can't sign in to the org they
       // would own.
@@ -668,10 +671,16 @@ class OrgMembersService {
       if (membership.role === 'owner') throw new Error(OM_CANNOT_REMOVE_OWNER);
       if (!membership.isActive) throw new Error(OM_ALREADY_INACTIVE);
 
-      await assertActorMayStripMemberRoles(orgId, userId, actor, session);
+      const { heldSuperadmin } = await assertActorMayStripMemberRoles(orgId, userId, actor, session);
 
       membership.isActive = false;
       await membership.save({ session });
+      // The assignments are KEPT for reactivation, so the platform flag a
+      // superadmin-granting one confers must be re-derived now that the
+      // membership is inactive (recompute ignores an inactive membership's
+      // superadmin grant) — otherwise a deactivated superadmin keeps platform
+      // admin through every other org they sign in to.
+      if (heldSuperadmin) await recomputeUserOrgRole(userId, toOrgId(orgId), session);
 
       await endOrgAccess(userId, orgId, session);
       revokedInvitations = await revokePendingInvitationsSentBy(userId, orgId, session);
@@ -693,7 +702,7 @@ class OrgMembersService {
       if (!membership) throw new Error(OM_MEMBERSHIP_NOT_FOUND);
       if (membership.isActive) throw new Error(OM_ALREADY_ACTIVE);
 
-      await assertActorMayWieldMemberRoles(orgId, userId, actor, session);
+      const kept = await assertActorMayWieldMemberRoles(orgId, userId, actor, session);
 
       // Reactivation re-occupies a seat, so it must honor the pooled cap the
       // invite/add paths enforce — otherwise deactivate→reactivate churn could
@@ -702,6 +711,9 @@ class OrgMembersService {
         membership.isActive = true;
         await membership.save({ session });
       });
+      // A kept superadmin-granting Role confers the platform flag again (the
+      // counterpart of the recompute in deactivateMember).
+      if (kept.some((r) => r.grantsRole === 'superadmin')) await recomputeUserOrgRole(userId, toOrgId(orgId), session);
     });
   }
 }

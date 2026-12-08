@@ -147,4 +147,10 @@ describe('billing config env parsing', () => {
     // Promotions ride the discount machinery — discounts off ⇒ promotions off.
     expect(config.promotions.enabled).toBe(false);
   });
+
+  it('refuses a PORT outside 1-65535', async () => {
+    const config = await loadConfig({ PORT: '70000' });
+    expect(config.port).toBe(65_535);
+    expect(() => assertEnvValid()).toThrow(/PORT="70000" is outside the allowed range 1\.\.65535/);
+  });
 });

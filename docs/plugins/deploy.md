@@ -91,7 +91,7 @@ The `DEPLOY_TYPE` env var selects the Azure deployment target:
 ```mermaid
 flowchart LR
     Init[terraform init] --> Lint[TFLint]
-    Lint --> Sec[tfsec]
+    Lint --> Sec[Trivy config scan]
     Sec --> Action{TF_ACTION}
     Action -->|plan| Plan[terraform plan]
     Action -->|apply| Apply[terraform apply]
@@ -111,4 +111,4 @@ The `TF_ACTION` env var controls which Terraform operation is executed:
 
 `TF_AUTO_APPROVE=true` gates the mutating actions as a safety guard. When `apply` runs without it, the step safely falls back to `terraform plan` instead of changing infrastructure; when `destroy` runs without it, the step fails fast with an error rather than tearing down resources.
 
-The Terraform plugin also runs TFLint for configuration linting and tfsec for static security analysis on every execution, writing JSON results to `tf-output/` alongside the saved plan. Plugin defaults are Terraform `1.10.3` (overridable via `TF_VERSION`, with `tfenv` selecting the version at runtime) and a `45`-minute step timeout.
+The Terraform plugin also runs TFLint for configuration linting and a Trivy config scan (`trivy config`, report-only) for static security analysis on every execution, writing JSON results (`tflint-results.json`, `trivy-config-results.json`) to `tf-output/` alongside the saved plan. Plugin defaults are Terraform `1.17.3` (overridable via `TF_VERSION`, with `tfenv` selecting the version at runtime) and a `45`-minute step timeout.

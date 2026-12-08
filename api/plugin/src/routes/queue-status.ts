@@ -615,6 +615,9 @@ export function createQueueStatusRoutes(quotaService: QuotaService): Router {
       maxAttempts: job.opts?.attempts ?? null,
       createdAt: isoOrNull(job.timestamp),
       failedAt: isoOrNull(job.finishedOn),
+      // False once the context is known gone (the DLQ found it missing): a
+      // replay is refused 409, so the UI offers re-upload instead.
+      contextAvailable: job.data?.contextCleaned !== true,
     }));
 
     return sendPaginatedNested(res, 'jobs', jobs, pageInfo);

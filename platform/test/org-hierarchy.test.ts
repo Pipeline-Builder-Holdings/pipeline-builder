@@ -13,8 +13,10 @@ jest.unstable_mockModule('../src/models/index.js', () => {
       orgs.clear();
       for (const o of list) orgs.set(o._id, o);
     },
+    // Case-insensitive, like Mongo casting a 24-hex id of either case to one ObjectId.
     findById(id: unknown) {
-      return { select: () => ({ lean: async () => orgs.get(String(id)) ?? null }) };
+      const want = String(id).toLowerCase();
+      return { select: () => ({ lean: async () => [...orgs.values()].find((o) => o._id.toLowerCase() === want) ?? null }) };
     },
     // Honors the `deletedAt: null` (live-only) filter the downward walk sends.
     find(query: { parentOrgId?: { $in?: unknown[] }; deletedAt?: null }) {
@@ -27,14 +29,11 @@ jest.unstable_mockModule('../src/models/index.js', () => {
         }),
       };
     },
-    async exists(query: { parentOrgId: string }) {
-      return [...orgs.values()].some(o => o.parentOrgId === query.parentOrgId) ? { _id: 'x' } : null;
-    },
   };
   return { Organization };
 });
 
-const { resolveOrgLineage, expandOrgScope, isAncestorOrg, hasAnyChildOrg, getOrgName } = await import('../src/helpers/org-hierarchy.js');
+const { resolveOrgLineage, expandOrgScope, isAncestorOrg, getOrgName } = await import('../src/helpers/org-hierarchy.js');
 
 const { Organization } = (await import('../src/models/index.js')) as unknown as {
   Organization: { __set(list: Array<{ _id: string; parentOrgId: string | null; deletedAt?: Date | null; name?: string }>): void };
@@ -128,6 +127,15 @@ describe('isAncestorOrg', () => {
     expect(await isAncestorOrg('subA', 'root')).toBe(false);
   });
 
+  it('matches ids case-insensitively — an id is not its spelling', async () => {
+    // ObjectId hex is case-insensitive. A re-cased ancestor id (from a URL or a
+    // body) names the same org, and must neither miss a real ancestor nor make
+    // an org its own ancestor.
+    expect(await isAncestorOrg('ROOT', 'subA')).toBe(true);
+    expect(await isAncestorOrg('root', 'SUBA')).toBe(true);
+    expect(await isAncestorOrg('ROOT', 'root')).toBe(false);
+  });
+
   it('is false for flat/unrelated orgs', async () => {
     Organization.__set([
       { _id: 'a', parentOrgId: null },
@@ -153,15 +161,6 @@ describe('LIVE vs. ALL — soft-deleted teams', () => {
   it('the upward walk still resolves a soft-deleted team through its parent (restore/export authz)', async () => {
     expect(await isAncestorOrg('root', 'gone')).toBe(true);
     expect(await resolveOrgLineage('gone')).toEqual({ parentOrgId: 'root', rootOrgId: 'root' });
-  });
-
-  it('hasAnyChildOrg sees soft-deleted children too', async () => {
-    Organization.__set([
-      { _id: 'root', parentOrgId: null },
-      { _id: 'gone', parentOrgId: 'root', deletedAt: new Date() },
-    ]);
-    expect(await hasAnyChildOrg('root')).toBe(true);
-    expect(await hasAnyChildOrg('gone')).toBe(false);
   });
 
   it('getOrgName resolves live and soft-deleted orgs; undefined for none', async () => {

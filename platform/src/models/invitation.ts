@@ -102,12 +102,10 @@ const invitationSchema = new Schema<InvitationData, InvitationModel, InvitationM
       type: String,
       enum: [...INVITATION_STATUSES],
       default: 'pending',
-      index: true,
     },
     expiresAt: {
       type: Date,
       required: true,
-      index: true,
     },
     acceptedAt: {
       type: Date,
@@ -195,8 +193,19 @@ invitationSchema.methods.canAcceptViaEmail = function (): boolean {
 };
 
 /**
- * Compound index for finding pending invitations
+ * At most ONE pending invitation per (org, email). `send` checks for one inside
+ * its transaction, but two concurrent sends each read "none" and insert — and a
+ * duplicate pending invite double-counts against the pending and seat ceilings
+ * and leaves two live bearer tokens for one person. Partial on `pending`, so the
+ * history of accepted / expired / revoked invitations is unconstrained. Also the
+ * index the "existing pending invite" lookup uses.
  */
-invitationSchema.index({ organizationId: 1, email: 1, status: 1 });
+invitationSchema.index(
+  { organizationId: 1, email: 1 },
+  { unique: true, partialFilterExpression: { status: 'pending' } },
+);
+
+/** The reaper's scan: `{ status: 'pending', expiresAt: { $lte: now } }`. */
+invitationSchema.index({ status: 1, expiresAt: 1 });
 
 export default model<InvitationData, InvitationModel>('Invitation', invitationSchema);

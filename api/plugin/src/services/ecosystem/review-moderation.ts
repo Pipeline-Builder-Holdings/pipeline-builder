@@ -190,9 +190,9 @@ export async function removeReview(moderator: Caller, id: string, body: Record<s
 
 /** POST /plugins/ecosystem/reviews/:id/remove-reply — replies are moderated like reviews. */
 export async function removeReply(moderator: Caller, id: string, body: Record<string, unknown>) {
-  reasonOf(body, 'reason', true);
+  const reason = reasonOf(body, 'reason', true)!;
   const { review, listing, publisher } = await loadReview(id);
   if (!(await replies.remove(review.id))) throw new EcosystemError(ErrorCode.NOT_FOUND, 'This review has no reply.');
-  ecosystemAudit({ action: 'plugin.review.reply.delete', actor: actorId({ userId: moderator.userId }), affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, by: 'moderator' } });
+  ecosystemAudit({ action: 'plugin.review.reply.delete', actor: actorId({ userId: moderator.userId }), affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, by: 'moderator', reason } });
   return viewOf(review.id);
 }

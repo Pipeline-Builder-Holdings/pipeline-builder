@@ -99,6 +99,22 @@ describe('snapNetCharge', () => {
     expect(snapNetCharge(4900, -500)).toEqual({ netCents: 4900, creditCents: 0 });
   });
 
+  // A gross that is itself off-grid (a scoped add-on subtotal, an annual 10x
+  // price) with a reduction smaller than its snap gap used to snap the NET above
+  // the gross — a NEGATIVE credit, which a redemption then `$inc`ed onto the
+  // balance as a debit. Rounding may shrink a reduction to nothing, never invert it.
+  it('never returns a negative credit (a net above gross) when the gross is off-grid', () => {
+    expect(snapNetCharge(2490, 25)).toEqual({ netCents: 2490, creditCents: 0 });
+    expect(snapNetCharge(24995, 0)).toEqual({ netCents: 24995, creditCents: 0 });
+    for (const gross of [40, 2490, 11990, 24995]) {
+      for (let raw = 0; raw <= 120; raw += 1) {
+        const { netCents, creditCents } = snapNetCharge(gross, raw);
+        expect(creditCents).toBeGreaterThanOrEqual(0);
+        expect(netCents + creditCents).toBe(gross);
+      }
+    }
+  });
+
   it('leaves a net that is already compliant untouched', () => {
     expect(snapNetCharge(4999, 2000)).toEqual({ netCents: 2999, creditCents: 2000 });
   });

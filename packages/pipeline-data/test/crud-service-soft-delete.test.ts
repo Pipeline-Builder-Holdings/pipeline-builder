@@ -105,9 +105,10 @@ function mockSelectOrderLimitOffset(rows: unknown[]) {
     }),
   });
 }
-// purgeExpired: select doomed ids, then delete().where().
+// purgeExpired: select doomed ids (locked: `.for('update', …)`), then delete().where().
 function mockPurge(ids: string[]) {
-  mockSelect.mockReturnValue({ from: jest.fn<AnyFn>().mockReturnValue({ where: jest.fn<AnyFn>().mockReturnValue({ limit: jest.fn<AnyFn>().mockResolvedValue(ids.map((id) => ({ id }))) }) }) });
+  const forUpdate = jest.fn<AnyFn>().mockResolvedValue(ids.map((id) => ({ id })));
+  mockSelect.mockReturnValue({ from: jest.fn<AnyFn>().mockReturnValue({ where: jest.fn<AnyFn>().mockReturnValue({ limit: jest.fn<AnyFn>().mockReturnValue({ for: forUpdate }) }) }) });
   mockDelete.mockReturnValue({ where: jest.fn<AnyFn>().mockResolvedValue(undefined) });
 }
 

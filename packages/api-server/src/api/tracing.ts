@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { trace, SpanStatusCode, type Span, type Attributes } from '@opentelemetry/api';
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { safeErrorForLog } from './safe-error.js';
 
 const logger = createLogger('tracing');
 
@@ -20,7 +21,8 @@ const tracer = trace.getTracer('pipeline-builder');
  * Safe when tracing is disabled: with no SDK registered, `startActiveSpan` runs
  * the callback with a no-op span, so this adds negligible overhead and never
  * changes behavior. On throw, the span is marked ERROR and the exception
- * recorded, then re-thrown unchanged. Always ends the span.
+ * recorded (a query error without its SQL or parameters), then re-thrown
+ * unchanged. Always ends the span.
  */
 export async function withSpan<T>(
   name: string,
@@ -35,8 +37,17 @@ export async function withSpan<T>(
       return result;
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err));
-      span.recordException(error);
-      span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+      // Spans are exported. A drizzle query error carries its SQL and bound
+      // parameters in its message — and so in its stack's first line — so it is
+      // recorded by name and a fixed text only (`safeErrorForLog`).
+      const safe = safeErrorForLog(err);
+      if (safe === errorMessage(err)) {
+        span.recordException(error);
+        span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+      } else {
+        span.recordException({ name: error.name, message: safe });
+        span.setStatus({ code: SpanStatusCode.ERROR, message: safe });
+      }
       throw err;
     } finally {
       span.end();

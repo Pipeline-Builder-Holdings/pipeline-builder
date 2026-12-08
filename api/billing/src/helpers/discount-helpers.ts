@@ -318,13 +318,6 @@ async function campaignCheck(discount: DiscountDocument, subscription: Subscript
   return { ok: true, campaign };
 }
 
-// The aggregate credit floor lives in `credit-floor.ts` — a module low enough
-// in the helper graph that the promotion engine can use it too. It used to be
-// here, which is exactly why it only ever counted what this file could see:
-// combo + volume, never the subscription's own recurring discount and never a
-// promotion. Re-exported for the routes that surface a refusal.
-export { discountFloorBreach, floorHeadroomCents, type FloorBreach } from './credit-floor.js';
-
 export type ApplyResult =
   | { ok: true; subscription: SubscriptionDocument; kind: DiscountKind; cents: number; breakdown: DiscountBreakdown }
   | { ok: false; status: number; error: string; code?: string };
@@ -496,12 +489,9 @@ export async function applyDiscountToOrg(
     // holds a credit the ledger does not.
     if (!redeemed) await releaseClaim();
     if (!redeemed && realizedRef && realizeSeed) await reverseUsageCredit(subscription, cents, realizeSeed);
-    // Bookkeeping for a redemption that DID commit, outside the rollback scope:
-    // the event write is a Mongo write of its own and used to sit inside the
-    // `try`, so a failure there rolled the reservation back while the ledger
-    // entry and the balance stayed — handing a `maxRedemptions: 1` code back out.
-    // The audit trail is the route's `recordAudit`; this row is reporting, so a
-    // failure is logged and swallowed rather than failing a banked redemption.
+    // Bookkeeping for a redemption that DID commit, outside the rollback scope,
+    // so nothing here can roll back a banked redemption — a failed event write
+    // is logged and swallowed (the audit trail is the route's `recordAudit`).
     if (redeemed && committed) {
       incCounter('billing_credit_applied_total', {});
       logger.info('Discount redeemed as usage credit', { orgId, discountId: discount._id, kind: discount.kind, cents });

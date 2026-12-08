@@ -10,6 +10,8 @@
 import { describe, it, expect, beforeEach, afterEach, jest } from '@jest/globals';
 
 const TUNABLE_VARS = [
+  'QUOTA_STORAGE_SWEEP_MAX_ORGS',
+  'QUOTA_STORAGE_SWEEP_ENABLED',
   'QUOTA_CACHE_MAX_ENTRIES',
   'QUOTA_AI_CONTROLS_CACHE_TTL_MS',
   'QUOTA_NOTICE_SETTINGS_CACHE_TTL_MS',
@@ -93,9 +95,42 @@ describe('DEFAULT_PLAN_TIER', () => {
     }
   });
 
+  it('is case-insensitive, like api-core\'s own read of it', async () => {
+    for (const spelled of ['Pro', 'PRO', ' Business ']) {
+      jest.resetModules();
+      process.env.DEFAULT_PLAN_TIER = spelled;
+      await expect(import('../src/config.js')).resolves.toBeDefined();
+    }
+  });
+
   it('is not checked with billing off, where it is ignored', async () => {
     process.env.BILLING_ENABLED = 'false';
     process.env.DEFAULT_PLAN_TIER = 'unlimited';
     await expect(import('../src/config.js')).resolves.toBeDefined();
+  });
+});
+
+describe('readEveryQuotaSetting', () => {
+  it('reads the storage-sweep getters (read only when the sweep is built), so a bad value refuses the boot', async () => {
+    process.env.QUOTA_STORAGE_SWEEP_MAX_ORGS = 'all';
+    process.env.QUOTA_STORAGE_SWEEP_ENABLED = 'maybe';
+    const { readEveryQuotaSetting } = await import('../src/config.js');
+    const { assertEnvValid, envProblems } = await import('@pipeline-builder/api-core');
+    expect(envProblems().has('QUOTA_STORAGE_SWEEP_MAX_ORGS')).toBe(false);
+    readEveryQuotaSetting();
+    expect([...envProblems().keys()]).toEqual(expect.arrayContaining(['QUOTA_STORAGE_SWEEP_MAX_ORGS', 'QUOTA_STORAGE_SWEEP_ENABLED']));
+    expect(() => assertEnvValid()).toThrow(/QUOTA_STORAGE_SWEEP_MAX_ORGS="all"/);
+  });
+
+  it('refuses a PORT outside 1-65535', async () => {
+    process.env.PORT = '70000';
+    try {
+      const { config } = await import('../src/config.js');
+      const { assertEnvValid } = await import('@pipeline-builder/api-core');
+      expect(config.port).toBe(65_535);
+      expect(() => assertEnvValid()).toThrow(/PORT="70000" is outside the allowed range 1\.\.65535/);
+    } finally {
+      delete process.env.PORT;
+    }
   });
 });

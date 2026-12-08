@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/postgres-scaling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 549e19ac0e6b5e6766a684c64f6c3c3a8ab4ca874d349da8d87a4644a922ab97
+// SOURCE-SHA256: 033de528d3a3c367538b6b17097cb31cec3bd00d58925fefdab89c70a41ad476
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -108,7 +108,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
               "Vertical (either workload)",
               "CPU, memory, and the server config derived from memory",
               "the ops-center rung controller, from the saturation / underutilisation alerts",
-              "the LimitRange: container cpu 4, memory 10Gi"
+              "the LimitRange: container cpu 4, and memory 10Gi on eks, 16Gi on ec2, BUILDKIT_MEMORY_LIMIT (default 3072Mi) on minikube"
             ],
             [
               "Horizontal (the standbys only)",
@@ -183,7 +183,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A rung change is always two edits, together: the pod's requests/limits and the -c server flags. postgres-replica-parity.test.ts asserts shared_buffers stays at 25% of the memory limit, so a half-applied rung fails the build rather than shipping. Raising the pod alone buys page cache and almost nothing else — without these flags Postgres runs on the image default of 128MB of shared buffers however much memory the pod is given."
+          "content": "A rung change is always two edits, together: the pod's requests/limits and the -c server flags. test/deploy-contracts/test/postgres-replica-contract.test.ts asserts shared_buffers stays at 25% of the memory limit, so a half-applied rung fails the build rather than shipping. Raising the pod alone buys page cache and almost nothing else — without these flags Postgres runs on the image default of 128MB of shared buffers however much memory the pod is given."
         },
         {
           "type": "text",
@@ -211,7 +211,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "is work_mem × concurrent operations, bounded by the pgbouncer budget (110 server connections on the primary across both pooler replicas), not by max_connections=200. At 4MB that is ~440MB, which with 512MB of shared buffers leaves real headroom under the 2Gi floor. This is the term that turns a generous work_mem into an OOM rather than a speed-up."
+          "content": "is work_mem × concurrent operations, bounded by the pgbouncer budget (110 server connections on the primary across both pooler replicas on eks and ec2; 55 with the single pooler on minikube and docker), not by max_connections=200. At 4MB that is ~440MB, which with 512MB of shared buffers leaves real headroom under the 2Gi floor. This is the term that turns a generous work_mem into an OOM rather than a speed-up."
         },
         {
           "type": "list",
@@ -229,11 +229,11 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "k8s/resource-limits.yaml is a LimitRange, which its own comment is emphatic about: \"a HARD admission gate, not a scheduling hint: a container whose limit (or request) exceeds it cannot be created at all — the ReplicaSet just emits pods \"...\" is forbidden and the Deployment sits at 0/1 with no pod to inspect.\""
+          "content": "k8s/resource-limits.yaml is a LimitRange, which its own comment is emphatic about: \"a HARD admission gate, not a scheduling hint: a container whose limit (or request) exceeds it cannot be created at all — the ReplicaSet just emits pods \"...\" is forbidden: maximum memory usage per Container is X, but limit is Y and the Deployment sits at 0/1 with no pod to inspect.\""
         },
         {
           "type": "text",
-          "content": "Container max is cpu \"4\", memory 10Gi. So the top rung is admissible with zero headroom: 4 == 4. The Pod-level cap (cpu 6, memory 10Gi) is not breached — the ceiling rung plus the postgres-exporter sidecar (100m/128Mi) totals 4.1 CPU and ~8.1Gi — but any future sidecar eats that margin."
+          "content": "Container max is cpu \"4\" on every k8s target; memory is 10Gi on eks, 16Gi on ec2, and ${BUILDKIT_MEMORY_LIMIT} on minikube. So the top rung is admissible with zero headroom on CPU: 4 == 4. The Pod-level cap (cpu 6; memory 10Gi on eks and minikube, 16Gi on ec2) is not breached — the ceiling rung plus the postgres-exporter sidecar (100m/128Mi) totals 4.1 CPU and ~8.1Gi — but any future sidecar eats that margin."
         }
       ]
     },
@@ -405,11 +405,11 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\ psql -U \"$POSTGRES_USER\" -d postgres -c \"SHOW shared_buffers; SHOW effective_cache_size\""
+          "content": "bash kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \\ 'psql -U \"$POSTGRES_USER\" -d postgres -c \"SHOW shared_buffers\" -c \"SHOW effective_cache_size\"'"
         },
         {
           "type": "text",
-          "content": "On minikube, check scheduling first. Its VM is operator-sized at minikube start --cpus=$MK_CPUS, and those flags are create-time only — an existing profile does not grow. The floor alone took Postgres from reserving 0.15 to 1.0 vCPU; the middle and top rungs are generally unreachable on a laptop and the ceiling should not be configured there at all."
+          "content": "On minikube, check scheduling first. Its VM is operator-sized at minikube start --cpus=$MK_CPUS, and those flags are create-time only — an existing profile does not grow. The floor alone took Postgres from reserving 0.15 to 1.0 vCPU; the middle and top rungs are generally unreachable on a laptop and the ceiling should not be configured there at all. Admission bites before scheduling does: minikube's LimitRange caps a container's memory at BUILDKIT_MEMORY_LIMIT (default 3072Mi), so even the middle rung's 4Gi is forbidden until that is raised."
         },
         {
           "type": "text",
@@ -479,7 +479,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "(postgres-replica-0, postgres-replica-1, each with a distinct path), and the DataVolume floor (MinValue 520 GiB) already counts both claims. Raising PG_READ_REPLICA_MAX past the declared PVs is refused at deploy by pb_read_replica_env; add a PV with a distinct hostPath and grow DataVolumeSize by 20 GiB first. eks needs none of this, because pb-ebs provisions dynamically."
+          "content": "(postgres-replica-pv-0, postgres-replica-pv-1, each with a distinct path under /opt/pipeline/pipeline-data/db-data/), and the DataVolume floor (MinValue 520 GiB) already counts both claims. Raising PG_READ_REPLICA_MAX past the declared PVs is refused at deploy by pb_read_replica_env; add a PV with a distinct hostPath and grow the data volume first — storage-size-contract.test.ts holds DataVolumeSize's MinValue at 2x committed storage, so each extra 20 GiB claim raises it by 40 GiB. eks needs no PVs, because pb-ebs provisions dynamically — but ops-center's ops-center-pvc-autoexpand Role names only the standby claims for ordinals 0 and 1, so pb_read_replica_env warns and PVC auto-expansion is refused for any further ordinal until you add postgres-replica-data-postgres-replica-<n> there."
         },
         {
           "type": "text",
@@ -487,7 +487,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT client_addr, state, sync_state FROM pg_stat_replication\"",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \\\n  'psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT client_addr, state, sync_state FROM pg_stat_replication\"'",
           "language": "bash"
         },
         {
@@ -653,7 +653,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
             [
               "PostgresReadPoolExhausted (± queuing)",
               "The read pool is at its max_db_connections",
-              "Raise it in pgbouncer.yaml and check the standby's own max_connections — the read pool draws on the standby's budget, not the primary's"
+              "Raise it in pgbouncer.yaml (config/pgbouncer/pgbouncer.ini on docker) and check the standby's own max_connections — the read pool draws on the standby's budget, not the primary's"
             ],
             [
               "PostgresReadPoolQueuing alone",
@@ -676,7 +676,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \\\n  \"SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained\n   FROM pg_replication_slots ORDER BY 3 DESC\"",
+          "content": "kubectl exec -n pipeline-builder deploy/postgres -c postgres -- sh -c \\\n  'psql -U \"$POSTGRES_USER\" -d postgres -c \\\n  \"SELECT slot_name, active, pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained\n   FROM pg_replication_slots ORDER BY 3 DESC\"'",
           "language": "bash"
         },
         {
@@ -717,12 +717,26 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl exec -n pipeline-builder postgres-replica-0 -c postgres-replica -- \\\n  psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT pg_is_in_recovery()\"",
+          "content": "kubectl exec -n pipeline-builder postgres-replica-0 -c postgres-replica -- sh -c \\\n  'psql -U \"$POSTGRES_USER\" -d postgres -c \"SELECT pg_is_in_recovery()\"'",
           "language": "bash"
         },
         {
           "type": "text",
-          "content": "false on a pod named postgres-replica-* means it is its own primary. Delete the PVC and the pod so it re-clones, then drop the orphaned slot."
+          "content": "false on a pod named postgres-replica-* means it is its own primary. Delete the PVC and the pod so it re-clones, then drop the orphaned slot:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl delete pvc -n pipeline-builder postgres-replica-data-postgres-replica-0 --wait=false\nkubectl delete pod -n pipeline-builder postgres-replica-0",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "That is enough on eks, where the recreated claim gets a fresh pb-ebs volume (the old one is Retained — delete it once you are sure). On ec2 and minikube it is not: the standby PVs are Retain hostPaths, so the old PV goes Released (the new claim stays Pending) and its directory still holds the unseeded cluster, which the init container would skip as already seeded. While the recreated pod is Pending, empty the PV's directory (/opt/pipeline/pipeline-data/db-data/postgres-replica-<n> on ec2, /data/db-data/postgres-replica-<n> in the minikube node) and clear its claim:"
+        },
+        {
+          "type": "code",
+          "content": "kubectl patch pv postgres-replica-pv-0 --type=json -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]'",
+          "language": "bash"
         },
         {
           "type": "text",
@@ -730,7 +744,7 @@ export const runbookPostgresScalingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A restore invalidates every standby. It rewrites the primary and starts a new timeline; a standby still streaming may keep serving its pre-restore copy with no error at all. deploy/bin/restore.sh prints the re-seed commands when it finishes — follow them, then drop the old slots."
+          "content": "A restore invalidates every standby. It rewrites the primary and starts a new timeline; a standby still streaming may keep serving its pre-restore copy with no error at all. deploy/bin/restore.sh prints the re-seed commands when it finishes — follow them, including the per-target volume step (on ec2 and minikube, empty the hostPath and clear the PV's claim, as in A standby that is healthy and empty), then drop the old slots."
         }
       ]
     },
@@ -812,6 +826,10 @@ export const runbookPostgresScalingTopic: HelpTopic = {
               "Standby drops a rung, never below the primary's"
             ]
           ]
+        },
+        {
+          "type": "text",
+          "content": "\"Primary\" and \"standby\" in these rules mean the role the server reports (pb_server_is_primary, from pg_is_in_recovery() in the exporter's custom queries, which every Postgres exporter mounts), not the workload hosting it — so after a failover the promoted postgres-replica pod is covered by the PostgresPrimary*, PostgresUnreachable and replication rules. The postgres / postgres-replica workload identity decides only for a server whose exporter has reported no role in the last hour."
         },
         {
           "type": "table",

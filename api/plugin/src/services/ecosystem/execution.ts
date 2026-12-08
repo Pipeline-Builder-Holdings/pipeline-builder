@@ -41,7 +41,7 @@ import { execute } from './execute.js';
 import { notifyDecision, titleOfRequest } from './notify.js';
 import { RegistryPublicationError } from './registry.js';
 import { onRemediationRequestPublished } from './remediation-fixes.js';
-import { publishers, requests } from './store.js';
+import { publishers, requests, versions } from './store.js';
 import { config } from '../../config.js';
 import { DAY_MS } from '../../helpers/time.js';
 import { getHealthRedisConnection } from '../../queue/connections.js';
@@ -51,10 +51,10 @@ const logger = createLogger('ecosystem-execution');
 type Req = PluginPublishRequest;
 
 /** How long the deciding HTTP request waits before answering "publishing". Under the services' 25s request timeout. */
-export const INLINE_BUDGET_MS = 20_000;
+const INLINE_BUDGET_MS = 20_000;
 
 /** A transient failure that persists this long is given up on and handed back. */
-export const GIVE_UP_AFTER_MS = DAY_MS;
+const GIVE_UP_AFTER_MS = DAY_MS;
 
 /** First retry delay; doubles per attempt up to {@link MAX_RETRY_DELAY_MS}. */
 const FIRST_RETRY_DELAY_MS = 30_000;
@@ -67,7 +67,7 @@ const SWEEP_MIN_AGE_MS = 60_000;
 const EXECUTION_LOCK_TTL_MS = 60_000;
 
 /** Counter: executions that did not complete, by `kind` and `outcome` (`retrying` | `refused` | `gave_up`). */
-export const EXECUTION_FAILED_COUNTER = 'ecosystem_execution_failed_total';
+const EXECUTION_FAILED_COUNTER = 'ecosystem_execution_failed_total';
 
 /** How a claim was decided, which decides the follow-up once it executes and the roll-back when it can't. */
 export type ExecutionFlavor = 'auto' | 'approve' | 'second-approve';
@@ -98,7 +98,7 @@ export type ExecutionOutcome =
 const payloadOf = (r: Req) => (r.payload ?? {}) as Record<string, unknown>;
 
 /** The claim's recorded state (an approved request always has one; a default guards a hand-written row). */
-export function executionStateOf(r: Req): ExecutionState {
+function executionStateOf(r: Req): ExecutionState {
   const s = payloadOf(r).execution as ExecutionState | undefined;
   return s ?? { flavor: 'approve', actor: r.decidedBy ? actorId({ userId: r.decidedBy }) : SYSTEM_ACTOR_ID, attempts: 0 };
 }
@@ -142,8 +142,9 @@ function retryDelayMs(attempt: number): number {
 
 /** What a completed execution owes: the executed mark, the audit entry, the notice. */
 async function finalize(r: Req, publisher: Publisher, state: ExecutionState): Promise<void> {
-  // A failed mark must not undo an execution that ran; without it the retry
-  // sweep would run it again, so the failure is logged loudly.
+  // A failed mark must not undo an execution that ran. The retry sweep then
+  // finds the request unexecuted; for a publish it sees the listed version and
+  // only writes the mark (alreadyExecuted), for the other kinds it runs it again.
   await requests.markExecuted(r.id).catch((err) =>
     logger.error('Recording a request as executed failed; the retry sweep may run it again', { requestId: r.id, error: errorMessage(err) }));
   const title = await titleOfRequest(r, publisher);
@@ -178,12 +179,32 @@ async function finalize(r: Req, publisher: Publisher, state: ExecutionState): Pr
   await notifyDecision({ kind: r.kind, title, publisherOrgId: publisher.ownerOrgId, approved: true, reason: state.note ?? null });
 }
 
+/**
+ * Whether `r`'s work is already done although `executedAt` was never written:
+ * a run published the version (its listing version row, made from this very
+ * plugin row at this digest, exists) and then failed to mark the request. A
+ * re-run would only be refused ("already published") and roll an executed
+ * request back to the queue. Only the publish kinds can tell: their listing
+ * version is written by nothing but this request's execution.
+ */
+async function alreadyExecuted(r: Req): Promise<boolean> {
+  if ((r.kind !== 'new_listing' && r.kind !== 'new_version') || !r.pluginId) return false;
+  return (await versions.bySourcePlugins([r.pluginId]))
+    .some((v) => v.version === r.version && (v.imageDigest ?? null) === (r.digest ?? null));
+}
+
 /** Run one claimed request's execution, without the lock. */
 async function runClaimed(id: string, now: () => Date): Promise<ExecutionOutcome> {
   const r = await requests.byId(id);
   // Executed meanwhile, or no longer approved (rolled back, decided again): nothing to run.
   if (r?.executedAt) return { status: 'executed' };
   if (!r || r.status !== 'approved') return { status: 'busy' };
+  if (await alreadyExecuted(r)) {
+    // The earlier run published (and announced) it; only the mark is missing.
+    await requests.markExecuted(r.id);
+    logger.info('An approved request had already executed; recorded it', { requestId: r.id, kind: r.kind });
+    return { status: 'executed' };
+  }
   const state = executionStateOf(r);
   const publisher = await publishers.byId(r.publisherId);
   try {
@@ -244,7 +265,7 @@ export function setExecutionClockForTests(fn?: () => Date): void {
 }
 
 /** Run a request's execution holding its lock; `busy` when another run holds it. */
-export async function runExecution(id: string): Promise<ExecutionOutcome> {
+async function runExecution(id: string): Promise<ExecutionOutcome> {
   if (!lockRedis) return runClaimed(id, clock);
   let outcome: ExecutionOutcome = { status: 'busy' };
   const ran = await withLeaderLock(lockRedis(), leaderLockKey('plugin', `ecosystem-execute:${id}`), EXECUTION_LOCK_TTL_MS, async () => {

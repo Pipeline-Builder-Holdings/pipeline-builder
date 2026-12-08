@@ -3,7 +3,7 @@
 
 import { FormBuilderState } from './form-types';
 import { CONNECTION_ARN_MESSAGE, isConnectionArn } from '@pipeline-builder/api-core/pipeline-source';
-import { pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
+import { descriptionFieldError, keywordsFieldError, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
 
 /**
  * Validate form state and return a map of field-path -> error message.
@@ -19,6 +19,11 @@ export function validateFormState(state: FormBuilderState): Record<string, strin
   if (projectError) errors.project = projectError;
   const nameError = pipelineNameFieldError(state.pipelineName);
   if (nameError) errors.pipelineName = nameError;
+  // Pipeline-record fields with the service's bounds (POST/PUT /pipelines).
+  const descriptionError = descriptionFieldError(state.description);
+  if (descriptionError) errors.description = descriptionError;
+  const keywordsError = keywordsFieldError(state.keywords);
+  if (keywordsError) errors.keywords = keywordsError;
 
   // Synth source
   switch (state.synth.sourceType) {

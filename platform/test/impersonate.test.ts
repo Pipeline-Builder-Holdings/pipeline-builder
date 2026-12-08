@@ -41,8 +41,10 @@ const mockOutsideAccount = jest.fn<AnyFn>();
 /** The redeemed record's window, which caps the session token's exp. */
 const RECORD_EXPIRES_AT = new Date('2030-01-01T00:00:00Z');
 
+const mockRecordAuthzDenial = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   isSystemAdmin: (...a: unknown[]) => mockIsSystemAdmin(...a),
+  recordAuthzDenial: (...a: unknown[]) => mockRecordAuthzDenial(...a),
   sendError: (res: any, status: number, msg: string) => res.status(status).json({ success: false, message: msg }),
   sendSuccess: (res: any, status: number, data: unknown) => res.status(status).json({ success: true, statusCode: status, data }),
 }));
@@ -162,6 +164,7 @@ function mockRes() {
 
 beforeEach(() => {
   mockIncCounter.mockClear();
+  mockRecordAuthzDenial.mockReset();
   mockUserFindById.mockReset();
   mockResolveAuthority.mockReset().mockResolvedValue({ kind: 'sysadmin' });
   mockNotifyTeam.mockReset().mockResolvedValue(undefined);
@@ -534,6 +537,8 @@ const SUBJECT_CONSENT_REQUEST = {
 };
 
 describe('decideImpersonationRequest — authorization', () => {
+  /** A second sysadmin signed in as a person with a second factor. */
+  const MFA_SYSADMIN_B = { sub: 'sysadmin-b', principalType: 'user', token_use: 'access', aal: 2 };
   const leanOf = (doc: unknown) => ({ lean: () => Promise.resolve(doc) });
   const decide = (user: any, approve = true) => {
     const res = mockRes();
@@ -638,12 +643,60 @@ describe('decideImpersonationRequest — authorization', () => {
     mockIsSystemAdmin.mockReturnValue(true);
     mockDecide.mockResolvedValue({ ok: true, request: { status: 'approved' } });
 
-    const res = await decide({ sub: 'sysadmin-b' });
+    const res = await decide(MFA_SYSADMIN_B);
 
     expect(res.status).toHaveBeenCalledWith(200);
     // Recorded as breakglass, not consent — nobody in the tenant said yes.
     expect(mockDecide).toHaveBeenCalledWith('req-1', 'sysadmin-b', true, true);
     metered('breakglass', 'approved');
+  });
+
+  it('FOUR-EYES: approving break-glass needs an MFA-grade session — the approval is what mints the token', async () => {
+    mockRequestFindById.mockReturnValue(leanOf({
+      requesterId: 'sysadmin-a', targetUserId: 't', organizationId: 'org-a', breakglass: true,
+    }));
+    mockIsSystemAdmin.mockReturnValue(true);
+
+    const res = await decide({ ...MFA_SYSADMIN_B, aal: 1 });
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(mockDecide).not.toHaveBeenCalled();
+  });
+
+  it('FOUR-EYES: a single-factor sysadmin may still DENY break-glass (denying only removes access)', async () => {
+    mockRequestFindById.mockReturnValue(leanOf({
+      requesterId: 'sysadmin-a', targetUserId: 't', organizationId: 'org-a', breakglass: true,
+    }));
+    mockIsSystemAdmin.mockReturnValue(true);
+    mockDecide.mockResolvedValue({ ok: true, request: { status: 'denied' } });
+
+    const res = await decide({ ...MFA_SYSADMIN_B, aal: 1 }, false);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockDecide).toHaveBeenCalledWith('req-1', 'sysadmin-b', false, true);
+  });
+
+  it('FOUR-EYES: a SERVICE ACCOUNT holding a superadmin Role is not a second sysadmin', async () => {
+    mockRequestFindById.mockReturnValue(leanOf({
+      requesterId: 'sysadmin-a', targetUserId: 't', organizationId: 'org-a', breakglass: true,
+    }));
+    // A superadmin-granting Role makes the account's token carry isSuperAdmin.
+    mockIsSystemAdmin.mockReturnValue(true);
+
+    const res = await decide({ sub: 'sa-1', principalType: 'service_account', isSuperAdmin: true, aal: 2 });
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockDecide).not.toHaveBeenCalled();
+  });
+
+  it('a SERVICE ACCOUNT with tenant-admin authority cannot consent on the org\'s behalf', async () => {
+    mockRequestFindById.mockReturnValue(leanOf({ requesterId: 'sysadmin', targetUserId: 't', organizationId: 'org-a' }));
+    mockIsTenantAdminOf.mockResolvedValue(true);
+
+    const res = await decide({ sub: 'sa-1', principalType: 'service_account', organizationId: 'org-a' });
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(mockDecide).not.toHaveBeenCalled();
   });
 
   it('FOUR-EYES: a tenant admin may NOT approve break-glass', async () => {
@@ -697,6 +750,14 @@ describe('breakglassImpersonation', () => {
       { user: { sub: 'aaaaaaaaaaaaaaaaaaaaaaaa' }, params: { userId: 'AAAAAAAAAAAAAAAAAAAAAAAA' }, body: { justification } }, res,
     );
     expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockCreateBreakglass).not.toHaveBeenCalled();
+  });
+
+  it('records an authorization denial when the target is a peer sysadmin', async () => {
+    mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue({ ...target, isSuperAdmin: true }) });
+    const res = await call({ sub: 'sysadmin' }, { justification });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockRecordAuthzDenial).toHaveBeenCalledWith(expect.anything(), 'impersonation:target-not-sysadmin');
     expect(mockCreateBreakglass).not.toHaveBeenCalled();
   });
 

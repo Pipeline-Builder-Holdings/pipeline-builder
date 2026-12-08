@@ -185,3 +185,24 @@ describe('getErrorRetryDecision', () => {
     expect(d.reason).toBe('Max retries exceeded');
   });
 });
+
+describe('computed back-off is capped like Retry-After', () => {
+  // With a raised retry budget the doubling outgrows any sane wait: attempt 12
+  // of a 429 with no Retry-After is 200 × 4 × 2¹² ≈ 55 minutes, and past 2³¹ ms
+  // Node's setTimeout fires after 1 ms instead. Every wait stays within the
+  // longest Retry-After the client honours (HTTP_CLIENT_MAX_RETRY_AFTER_MS, 60 s).
+  const generous: RetryConfig = { maxRetries: 40, retryDelayMs: 200, maxRateLimitRetries: 40 };
+
+  it('caps a 429 back-off with no Retry-After', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(1); // +25% jitter
+    const d = getRetryDecision(429, {}, 12, generous);
+    expect(d.shouldRetry).toBe(true);
+    expect(d.delayMs).toBeLessThanOrEqual(60_000);
+  });
+
+  it('caps a transient-5xx and a connection-error back-off', () => {
+    jest.spyOn(Math, 'random').mockReturnValue(1);
+    expect(getRetryDecision(503, {}, 30, generous).delayMs).toBeLessThanOrEqual(60_000);
+    expect(getErrorRetryDecision(30, generous).delayMs).toBeLessThanOrEqual(60_000);
+  });
+});

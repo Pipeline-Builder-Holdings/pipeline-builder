@@ -3,14 +3,14 @@
 
 import * as fs from 'fs';
 
-import { SYSTEM_ACTOR_ID, createLogger, getServiceAuthHeader, recordAudit } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, createLogger, errorMessage, getServiceAuthHeader, recordAudit } from '@pipeline-builder/api-core';
 import type { QuotaService } from '@pipeline-builder/api-core';
 import { Worker } from 'bullmq';
 import type { Job, ConnectionOptions } from 'bullmq';
 
 import { isFinalAttempt, recordTerminalFailedBuildEvent } from './build-failures.js';
 import { releasePluginQuota } from './build-quota.js';
-import { BuildContextMissingError, cleanupBuildArtifacts } from './build-workspace.js';
+import { BuildContextMissingError, cleanupBuildArtifacts, markBuildContextCleaned } from './build-workspace.js';
 import {
   DLQ_NAME,
   getBuildCfg,
@@ -24,6 +24,22 @@ import { config } from '../config.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
 const logger = createLogger('plugin-build-queue');
+
+/**
+ * Whether a DLQ record is ABANDONED: nothing will run it again, yet it still
+ * holds the build context (kept so an operator can replay it). That is every
+ * `failed` record — a DLQ job waiting for another attempt sits in
+ * `delayed`/`waiting`, never `failed`, whatever its `attemptsMade` — and a
+ * `completed` one that gave up without handing the build back
+ * (`slotHandedOff` unset). A completed record that DID hand off is pure
+ * bookkeeping: its re-queued job owns the slot and the context now.
+ *
+ * Eviction and purge use it; `replayDlqJob` (requeue.ts) applies the same
+ * rule to decide what may be replayed.
+ */
+export function isAbandonedDlqRecord(state: string, job: Pick<Job<PluginBuildJobData>, 'data'>): boolean {
+  return state === 'failed' || (state === 'completed' && !job.data?.slotHandedOff);
+}
 
 /**
  * Emit the SINGLE terminal build-failure audit event at TRUE DLQ exhaustion /
@@ -101,43 +117,46 @@ export async function enforceDlqMaxSize(quotaService: QuotaService): Promise<voi
   if (total < cfg.dlqMaxSize) return;
 
   // Fetch the two evictable states SEPARATELY, because they must be purged
-  // differently and the old single-list filter could evict neither.
+  // differently.
   //
   // A DLQ job's processor SUCCEEDS by re-queueing the build onto the main
   // queue, so a re-queued job sits in `completed` with
-  // `attemptsMade (1) < maxAttempts (3)`. The previous filter required
-  // `attemptsMade >= maxAttempts`, so it excluded exactly the jobs that
-  // actually accumulate — and once `dlqMaxSize` of them were retained,
-  // `total < dlqMaxSize` was false forever while every retryable failure ran a
-  // full 5-state `getJobs` scan and purged NOTHING.
+  // `attemptsMade (1) < maxAttempts (3)`. An attempt-count filter excluded
+  // exactly the jobs that actually accumulate — and once `dlqMaxSize` of them
+  // were retained, `total < dlqMaxSize` was false forever while every
+  // retryable failure ran a full 5-state `getJobs` scan and purged NOTHING.
   const [completed, failed, pending] = await Promise.all([
     q.getJobs(['completed']),
     q.getJobs(['failed']),
     q.getJobs(['waiting', 'delayed', 'active']),
   ]);
 
-  // Terminal failures: nothing more will happen to them, and they still hold
-  // the org's build slot + artifacts, so purging must hand both back.
-  const terminalFailures = failed.filter((job) => job.attemptsMade >= (job.opts.attempts ?? 1));
+  // Abandoned records (isAbandonedDlqRecord): nothing more will happen to
+  // them, and they still hold the build artifacts (and, unless their terminal
+  // handler already gave it back, the slot), so purging must hand both back.
+  // Every `failed` one counts — one failed by an UnrecoverableError (a vanished
+  // context, a stall past the limit) has attempts left on paper but will never
+  // run again, and filtering on the count left those unevictable forever.
+  const abandoned = [...failed, ...completed.filter((job) => isAbandonedDlqRecord('completed', job))];
 
-  // Re-queued (completed) jobs: the NEW main-queue job now owns the slot AND
-  // the build artifacts, so evicting the DLQ record must NOT release either —
-  // doing so would free a slot that is still in use and delete the inputs the
-  // live build is about to read.
-  const requeued = completed;
+  // Re-queued (completed, handed off) records: the NEW main-queue job owns the
+  // slot AND the build artifacts, so evicting the DLQ record must NOT release
+  // either — doing so would free a slot that is still in use and delete the
+  // inputs the live build is about to read.
+  const requeued = completed.filter((job) => !isAbandonedDlqRecord('completed', job));
 
   const oldestFirst = (a: { timestamp?: number }, b: { timestamp?: number }) => (a.timestamp ?? 0) - (b.timestamp ?? 0);
   requeued.sort(oldestFirst);
-  terminalFailures.sort(oldestFirst);
+  abandoned.sort(oldestFirst);
 
   const purgeCount = completed.length + failed.length + pending.length - cfg.dlqMaxSize + 1;
   if (purgeCount <= 0) return;
 
   // Drop the already-handed-off records first — they are pure bookkeeping —
-  // before touching terminal failures, which still carry recoverable context.
+  // before touching abandoned ones, which an operator could still replay.
   const toPurge = [
     ...requeued.map((job) => ({ job, releaseResources: false })),
-    ...terminalFailures.map((job) => ({ job, releaseResources: true })),
+    ...abandoned.map((job) => ({ job, releaseResources: true })),
   ].slice(0, purgeCount);
 
   for (const { job, releaseResources } of toPurge) {
@@ -148,11 +167,16 @@ export async function enforceDlqMaxSize(quotaService: QuotaService): Promise<voi
       releasePluginQuota(job, quotaService);
       cleanupBuildArtifacts(job.data.buildRequest);
     }
-    try { await job.remove(); } catch { /* best-effort */ }
+    try {
+      await job.remove();
+    } catch (err) {
+      logger.warn('Could not remove an evicted DLQ job', { jobId: job.id, error: errorMessage(err) });
+      continue;
+    }
     logger.info('Purged DLQ job', {
       jobId: job.id,
       pluginName: job.data.pluginRecord.name,
-      reason: releaseResources ? 'terminal-failure' : 'already-requeued',
+      reason: releaseResources ? 'abandoned' : 'already-requeued',
     });
   }
 }
@@ -167,15 +191,18 @@ export async function purgeDlq(quotaService: QuotaService): Promise<DlqPurgeResu
   const q = getDeadLetterQueue();
   // Split by state for the SAME reason `enforceDlqMaxSize` does. A DLQ job's
   // processor succeeds by re-queueing the build onto the MAIN queue, so a
-  // `completed` DLQ record means a retry is in flight and the new main-queue job
-  // now owns the org's build slot AND the build artifacts. Releasing those here
-  // freed a slot still in use and deleted the inputs a live build was about to
-  // read — an operator "clear the DLQ" quietly broke every in-flight retry.
-  // Only jobs that will never run again hand their resources back.
-  const [requeued, abandoned] = await Promise.all([
+  // handed-off `completed` record means a retry is in flight and the new
+  // main-queue job now owns the org's build slot AND the build artifacts.
+  // Releasing those here freed a slot still in use and deleted the inputs a
+  // live build was about to read — an operator "clear the DLQ" quietly broke
+  // every in-flight retry. Only records that will never run again hand their
+  // resources back: the queued ones and the abandoned ones (isAbandonedDlqRecord).
+  const [completed, rest] = await Promise.all([
     q.getJobs(['completed']),
     q.getJobs(['waiting', 'delayed', 'failed']),
   ]);
+  const requeued = completed.filter((job) => !isAbandonedDlqRecord('completed', job));
+  const abandoned = [...rest, ...completed.filter((job) => isAbandonedDlqRecord('completed', job))];
 
   for (const job of abandoned) {
     // Release each still-reserved slot before obliterating — jobs that never
@@ -208,7 +235,8 @@ export function startDlqWorker(quotaService: QuotaService): void {
       const budget = totalAttemptBudget();
 
       if ((totalAttempts ?? 0) >= budget) {
-        cleanupBuildArtifacts(buildRequest);
+        // The build context is KEPT: this completed, never-handed-off record is
+        // replayable (requeue.ts), and eviction / purge hand the context back.
         releasePluginQuota(job, quotaService);
         emitTerminalBuildFailure(job, job.data.lastError);
         logger.warn('DLQ: max total attempts reached, giving up', {
@@ -290,17 +318,28 @@ export function startDlqWorker(quotaService: QuotaService): void {
     });
 
     if (final) {
-      cleanupBuildArtifacts(job.data.buildRequest);
+      // The build context is KEPT for an operator's replay (requeue.ts): the
+      // DLQ retains this failed record (removeOnFail: false) for exactly that,
+      // and eviction / purge hand the context back. Unless it is already gone —
+      // then say so on the record, so a replay is refused up front rather than
+      // reserving a slot for a build that dies in ensureLocalBuildContext.
+      if (error instanceof BuildContextMissingError) void markBuildContextCleaned(job);
       releasePluginQuota(job, quotaService);
       // The build is genuinely abandoned — emit the single terminal audit
       // event. Prefer the original build failure (lastError) over this DLQ
       // processing error so the trail records why the BUILD died.
       emitTerminalBuildFailure(job, job.data.lastError ?? error.message);
-      logger.warn('DLQ exhausted all retries, cleaned up', {
+      logger.warn('DLQ exhausted all retries; build abandoned (context kept for a replay)', {
         jobId: job.id,
         pluginName: job.data.pluginRecord.name,
       });
     }
+  });
+
+  // An EventEmitter with no 'error' listener throws the error: without this a
+  // Redis blip on the DLQ worker's connection crashed the process.
+  dlqWorker.on('error', (err) => {
+    logger.error('DLQ worker error', { error: errorMessage(err) });
   });
 
   dlqWorker.on('completed', (job) => {

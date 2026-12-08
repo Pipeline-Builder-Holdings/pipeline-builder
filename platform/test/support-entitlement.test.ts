@@ -48,8 +48,20 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
 
 /** Counts keyed by the scope the caller passed, so the two reads are distinguishable. */
 const mockCount = jest.fn<(ids: readonly string[]) => Promise<number>>();
+/** The tenant context a count ran under — the RLS scope Postgres would apply. */
+type TenantCtx = { orgId?: string; isSuperAdmin?: boolean };
+let ambientCtx: TenantCtx | undefined;
+const countContexts: Array<{ ids: readonly string[]; ctx: TenantCtx | undefined }> = [];
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
-  countActiveSupportContacts: (ids: readonly string[]) => mockCount(ids),
+  countActiveSupportContacts: (ids: readonly string[]) => {
+    countContexts.push({ ids, ctx: ambientCtx });
+    return mockCount(ids);
+  },
+  runWithTenantContext: async <T>(ctx: TenantCtx, fn: () => Promise<T>): Promise<T> => {
+    const prev = ambientCtx;
+    ambientCtx = ctx;
+    try { return await fn(); } finally { ambientCtx = prev; }
+  },
 }));
 
 const { supportEntitlement } = await import('../src/helpers/support-entitlement.js');
@@ -66,6 +78,9 @@ const counts = (subtree: number, ownOrg: number) =>
 beforeEach(() => {
   mockOrgFindById.mockReset();
   mockCount.mockReset();
+  countContexts.length = 0;
+  // The request's own tenant: a team admin writing in `team-a`.
+  ambientCtx = { orgId: 'team-a', isSuperAdmin: false };
 });
 
 describe('both halves are required to grant anything', () => {
@@ -148,6 +163,20 @@ describe('the two scopes', () => {
     await expect(supportEntitlement('team-a')).resolves.toMatchObject({
       limit: -1, canDesignate: true, canOpenCase: true,
     });
+  });
+});
+
+describe('row-level security', () => {
+  it('counts the pooled SUBTREE across tenants, not under the caller\'s own-org RLS scope', async () => {
+    // `support_contacts` is RLS-scoped to `current_org_id()`. Counted under the
+    // request's tenant (a team), the subtree count would see only that team's
+    // rows — siblings' contacts vanish from `used`, and a team could designate
+    // past an account cap its siblings had already filled.
+    orgDoc({ quotas: { supportContacts: 3 }, featureEntitlements: ['support_standard'] });
+    counts(3, 0);
+    await supportEntitlement('team-a');
+    const subtree = countContexts.find((c) => c.ids.length > 1);
+    expect(subtree?.ctx).toEqual({ orgId: 'root', isSuperAdmin: true });
   });
 });
 

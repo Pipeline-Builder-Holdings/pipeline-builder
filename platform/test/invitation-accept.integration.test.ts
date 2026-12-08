@@ -162,6 +162,15 @@ suite('invitation accept (real Mongo replica set)', () => {
     expect(await m.UserOrganization.countDocuments({ userId: invitee._id })).toBe(1);
   });
 
+  it('two concurrent sends to one address leave exactly ONE pending invitation', async () => {
+    const results = await Promise.allSettled(Array.from({ length: 4 }, () => send()));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    for (const r of results) {
+      if (r.status === 'rejected') expect(String((r.reason as Error).message)).toMatch(/INV_ALREADY_SENT|E11000/);
+    }
+    expect(await m.Invitation.countDocuments({ organizationId: orgId, email: 'invitee@example.com', status: 'pending' })).toBe(1);
+  });
+
   it('refuses an accept by a signed-in user whose email is not the invited one', async () => {
     const { invitation, token } = await send();
     const other = await createUser('someone-else');

@@ -156,6 +156,9 @@ jest.unstable_mockModule('../src/helpers/entitlement-sync.js', () => ({
   // Compliance-set drift leg: the expected-set derivation + the surgical re-push.
   effectiveFeatureSet: (...args: unknown[]) => mockEffectiveFeatureSet(...args),
   pushComplianceSetsToCompliance: (...args: unknown[]) => mockPushComplianceSets(...args),
+  // Faithful to the real helper: the row's own change moment.
+  subscriptionOccurredAt: (sub: { updatedAt?: Date | null }) =>
+    (sub.updatedAt instanceof Date ? sub.updatedAt.toISOString() : new Date().toISOString()),
   // Faithful to the real derivation: plan tier + add-ons while manageable and not
   // grace-downgraded, else the developer baseline; null on a dangling plan.
   currentSubscriptionEntitlement: async (sub: { status: string; planId: string; addons?: unknown[]; metadata?: Record<string, unknown> }) => {
@@ -556,6 +559,43 @@ describe('Subscription Lifecycle Checker', () => {
       );
       expect(mockIncCounter).toHaveBeenCalledWith(
         'billing_stale_subscription_reconciled_total', { outcome: 'renewed' },
+      );
+    });
+
+    it('adopts PAST_DUE (and starts the grace clock) when the provider renewed the period but the renewal payment failed', async () => {
+      // Both the payment_failed and the .updated→past_due webhooks were missed:
+      // adopting only the period kept the row `active` — the paid tier with no
+      // grace clock — for a whole unpaid period.
+      const future = new Date(Date.now() + 20 * 86_400_000);
+      const providerStart = new Date(Date.now() - 86_400_000);
+      const previousEnd = providerStart;
+      const staleSub = {
+        _id: { toString: () => 'sub-dunning' },
+        orgId: 'org-dunning',
+        status: 'active',
+        externalId: 'sub_stripe_dunning',
+        currentPeriodStart: new Date(previousEnd.getTime() - 30 * 86_400_000),
+        currentPeriodEnd: previousEnd,
+        cancelAtPeriodEnd: false,
+        metadata: {} as Record<string, unknown>,
+      } as Record<string, any>;
+      mockFind.mockResolvedValueOnce([]).mockResolvedValueOnce([staleSub]).mockResolvedValue([]);
+      mockGetSubscription.mockResolvedValue({ status: 'past_due', currentPeriodStart: providerStart, currentPeriodEnd: future });
+
+      startSubscriptionLifecycleChecker();
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockSyncEntitlements).not.toHaveBeenCalled();
+      expect(mockUpdateOne).toHaveBeenCalledWith(
+        { _id: staleSub._id, currentPeriodEnd: previousEnd },
+        { $set: { currentPeriodStart: providerStart, currentPeriodEnd: future, status: 'past_due', firstFailedAt: expect.any(Date) } },
+      );
+      expect(staleSub.status).toBe('past_due');
+      expect(staleSub.firstFailedAt).toBeInstanceOf(Date);
+      expect(mockCreateBillingEvent).toHaveBeenCalledWith(
+        'org-dunning', 'subscription_updated',
+        expect.objectContaining({ reason: 'provider_verified_renewal_late_webhook', previousStatus: 'active', newStatus: 'past_due' }),
+        'sub-dunning',
       );
     });
 
@@ -1076,6 +1116,24 @@ describe('Subscription Lifecycle Checker', () => {
       expect(stamp.$set['metadata.terminalReconciledAt']).toEqual(expect.any(String));
     });
 
+    it('does NOT settle a CANCELED row whose re-sync FAILED — the next interval re-checks it', async () => {
+      onlyDriftReturns({ ...driftSub(), status: 'canceled' });
+      // Over-entitled (a missed downgrade) and the corrective sync does not land.
+      mockReadSeat.mockImplementation(() => Promise.resolve({ statusCode: 200, body: { data: { limit: 25 } } }));
+      mockSyncEntitlements.mockResolvedValueOnce(false);
+
+      startSubscriptionLifecycleChecker();
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockSyncEntitlements).toHaveBeenCalledWith('org-d', 'developer', 'Bearer test-service-token', 'sub-d', []);
+      // Checked (lastReconciledAt) but never settled: a terminal row settles only
+      // once its baseline is confirmed, or it drops out of the scan for good while
+      // the org stays over-entitled.
+      const stamp = stampedCalls()[0]?.[1] as any;
+      expect(stamp.$set['metadata.lastReconciledAt']).toEqual(expect.any(String));
+      expect(stamp.$set['metadata.terminalReconciledAt']).toBeUndefined();
+    });
+
     it('settles a SUPERSEDED terminal row (org has a live sub) without any reads', async () => {
       onlyDriftReturns({ ...driftSub(), status: 'canceled' });
       mockExists.mockResolvedValueOnce({ _id: 'live' });
@@ -1280,10 +1338,39 @@ describe('Subscription Lifecycle Checker', () => {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       // Surgical re-push of the entitled sets (NOT the full four-target sync).
-      expect(mockPushComplianceSets).toHaveBeenCalledWith('org-d', ['compliance_standard'], 'Bearer test-service-token', 'sub-d');
+      expect(mockPushComplianceSets).toHaveBeenCalledWith('org-d', ['compliance_standard'], 'Bearer test-service-token', 'sub-d', expect.any(String));
       expect(mockSyncEntitlements).not.toHaveBeenCalled();
       expect(mockIncCounter).toHaveBeenCalledWith('billing_entitlement_drift_total', { dimension: 'compliance' });
       expect(mockUpdateOne).toHaveBeenCalledWith({ _id: 'sub-d' }, STAMPED);
+    });
+
+    it('COMPLIANCE re-push carries the ROW\'s change moment, never "now" (a newer real sync must win)', async () => {
+      const updatedAt = new Date('2026-06-01T10:00:00Z');
+      onlyDriftReturns({ ...driftSub(), updatedAt });
+      mockEffectiveFeatureSet.mockReturnValue(['compliance_standard']);
+      mockReadCompliance.mockImplementation(() => Promise.resolve({ statusCode: 200, body: { data: { sets: [] } } }));
+
+      startSubscriptionLifecycleChecker();
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockPushComplianceSets).toHaveBeenCalledWith(
+        'org-d', ['compliance_standard'], 'Bearer test-service-token', 'sub-d', updatedAt.toISOString(),
+      );
+    });
+
+    it('COMPLIANCE drift alongside other drift: the full re-sync already carries the sets — no second push', async () => {
+      onlyDriftReturns(driftSub());
+      mockReadSeat.mockImplementation(() => Promise.resolve({ statusCode: 200, body: { data: { limit: 25 } } }));
+      mockEffectiveFeatureSet.mockReturnValue(['compliance_standard']);
+      mockReadCompliance.mockImplementation(() => Promise.resolve({ statusCode: 200, body: { data: { sets: [] } } }));
+
+      startSubscriptionLifecycleChecker();
+      await new Promise(resolve => setTimeout(resolve, 100));
+
+      expect(mockSyncEntitlements).toHaveBeenCalledTimes(1);
+      expect(mockPushComplianceSets).not.toHaveBeenCalled();
+      // Still metered on its own dimension.
+      expect(mockIncCounter).toHaveBeenCalledWith('billing_entitlement_drift_total', { dimension: 'compliance' });
     });
 
     it('CUTOVER: an entitled-but-inactive Enterprise org (no billing event) → the periodic pass activates BOTH sets', async () => {
@@ -1297,7 +1384,7 @@ describe('Subscription Lifecycle Checker', () => {
       startSubscriptionLifecycleChecker();
       await new Promise(resolve => setTimeout(resolve, 100));
 
-      expect(mockPushComplianceSets).toHaveBeenCalledWith('org-d', ['compliance_standard', 'compliance_advanced'], 'Bearer test-service-token', 'sub-d');
+      expect(mockPushComplianceSets).toHaveBeenCalledWith('org-d', ['compliance_standard', 'compliance_advanced'], 'Bearer test-service-token', 'sub-d', expect.any(String));
       expect(mockIncCounter).toHaveBeenCalledWith('billing_entitlement_drift_total', { dimension: 'compliance' });
     });
 

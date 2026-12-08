@@ -122,6 +122,38 @@ describe('crediting a purchase to an offer', () => {
     await expect(attributeConversion('acct-1', { kind: 'bundle', sku: 'x' }, NOW)).resolves.toBe(false);
   });
 
+  it('credits a HOLDOUT account\'s purchase to its decision row, so the control arm can convert at all', async () => {
+    // No open offer (a holdout account is never sent one), but a decision row
+    // inside the window: the purchase is recorded on it WITHOUT changing its
+    // status — otherwise the holdout arm's conversions are structurally zero
+    // and the lift is always overstated.
+    const decidedAt = new Date(NOW.getTime() - 5 * DAY);
+    mockFindOne
+      .mockReturnValueOnce({ sort: () => Promise.resolve(null) })
+      .mockReturnValueOnce({ sort: () => Promise.resolve({ _id: 'row-h', holdout: true, status: 'suppressed', createdAt: decidedAt }) });
+    await expect(attributeConversion('acct-1', { kind: 'tier', sku: 'team' }, NOW)).resolves.toBe(false);
+    const filter = mockFindOne.mock.calls[1]![0] as Record<string, any>;
+    expect(filter).toMatchObject({ orgId: 'acct-1', conversionMs: { $exists: false } });
+    expect(NOW.getTime() - filter.createdAt.$gte.getTime()).toBe(30 * DAY);
+    expect(mockUpdateOne).toHaveBeenCalledWith(
+      { _id: 'row-h', conversionMs: { $exists: false } },
+      { $set: { boughtSku: 'team', conversionMs: 5 * DAY } },
+    );
+    // Not an OFFER conversion: no offer counter.
+    expect(mockCounter).not.toHaveBeenCalled();
+  });
+
+  it('counts an account converted by its recorded purchase, not only by a redeemed offer', async () => {
+    let first: any;
+    mockAggregate.mockImplementation(async (stages: unknown) => {
+      const s = stages as Array<Record<string, any>>;
+      if (s[0]?.$group) first = s[0].$group.converted;
+      return [];
+    });
+    await measureLift();
+    expect(JSON.stringify(first)).toContain('conversionMs');
+  });
+
   it('is a no-op when there is no offer at all', async () => {
     queued(undefined);
     await expect(attributeConversion('acct-1', { kind: 'tier', sku: 'team' }, NOW)).resolves.toBe(false);
@@ -198,7 +230,7 @@ describe('offered against holdout', () => {
     const bucketPipeline = (mockAggregate.mock.calls as unknown as Array<[Array<Record<string, any>>]>)
       .map(([stages]) => stages)
       .find((stages) => stages[0]?.$match?.conversionMs);
-    expect(bucketPipeline?.[0]).toEqual({ $match: { conversionMs: { $type: 'number' } } });
+    expect(bucketPipeline?.[0]).toEqual({ $match: { status: 'redeemed', conversionMs: { $type: 'number' } } });
   });
 
   it('buckets server-side with exactly the timeBucket thresholds', async () => {

@@ -158,6 +158,12 @@ export interface PluginRecord {
   /** The by-name delete batch that soft-deleted this version (null otherwise). */
   deleteBatchId: string | null;
   /**
+   * The CVE remediation that stored this version as its fix (null for any
+   * other version). Unique when set: a remediation stores at most one fix, and a
+   * retry after a crash finds the one it already stored by this id.
+   */
+  remediationId: string | null;
+  /**
    * Automatic tidying (docs/plugin-publishing.md "Automatic tidying"): when
    * `/plugins/lookup` last resolved this version (at most hourly), the owner's
    * last Keep / restore, the digest warning and the deactivation date it

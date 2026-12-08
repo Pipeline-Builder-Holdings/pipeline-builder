@@ -25,9 +25,9 @@ import { listings, publishers } from './store.js';
 import { roundTo } from './util.js';
 
 /** Adoption counts below this are shown as "<5". */
-export const K_ANONYMITY = 5;
+const K_ANONYMITY = 5;
 /** Months in the rating trend. */
-export const RATING_TREND_MONTHS = 12;
+const RATING_TREND_MONTHS = 12;
 
 /** A k-anonymous org count: the number at or above the threshold, else null with a "<5" label. */
 export function kAnonymousCount(n: number, k = K_ANONYMITY): { count: number | null; label: string } {

@@ -6,12 +6,13 @@ import { createApp, runServer, attachRequestContext, postgresHealthCheck, redisH
 import { createSoftDeletePurgeScheduler } from '@pipeline-builder/pipeline-data';
 
 import { mountRoutes } from './app-routes.js';
-import { config, pluginServiceConfig } from './config.js';
+import { config } from './config.js';
 import { reportVulnWaivers } from './helpers/waiver-report.js';
 import { getHealthRedisConnection } from './queue/connections.js';
 import { startWorker, waitForWorkerReady, shutdownQueue } from './queue/plugin-build-queue.js';
 import { shutdownSubmissionQueue, startSubmissionWorker } from './queue/submission-build-queue.js';
 import { createRescanUpkeepSchedulers, createVulnRescanScheduler } from './queue/vuln-rescan.js';
+import { readEveryPluginServiceSetting } from './read-every-setting.js';
 import { createEcosystemExecutionScheduler } from './services/ecosystem/execution.js';
 import { createEcosystemMaintenanceScheduler } from './services/ecosystem/maintenance.js';
 import { createEcosystemMetricsScheduler } from './services/ecosystem/metrics.js';
@@ -26,9 +27,11 @@ import { createTidyScheduler } from './services/tidy/pass.js';
 
 const logger = createLogger('plugin');
 
-// Read (and validate) the cached remediation config now, before anything is
-// served: a bad PLUGIN_REMEDIATION_SEVERITIES throws here and stops the boot.
-pluginServiceConfig();
+// Read every setting now, before anything is served: most are read lazily, so a
+// malformed or out-of-range value would otherwise escape the start-up check.
+// Each one is recorded here, and runServer's `assertEnvValid` refuses the boot
+// naming it.
+readEveryPluginServiceSetting();
 
 const quotaService = createQuotaService();
 const { app, sseManager } = createApp({

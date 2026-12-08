@@ -88,6 +88,12 @@ describe('POST /plugins/storage/prune', () => {
     }));
   });
 
+  it('REGRESSION: prunes as the requesting user, so the retired version and the promoted default record the real actor', async () => {
+    mockPruneVersion.mockResolvedValue({ pruned: true, freedBytes: 1 });
+    await prune({ body }, res());
+    expect(mockPruneVersion).toHaveBeenCalledWith('org-1', 'org-org-1/trivy', '1.0.0', 'user-1');
+  });
+
   it('400s a body without repo and tag, and touches nothing', async () => {
     const r = res();
     await prune({ body: { repo: 'x' } }, r);

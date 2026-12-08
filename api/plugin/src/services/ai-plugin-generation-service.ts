@@ -15,7 +15,7 @@ import {
 } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
 import {
-  PLUGIN_BASE_IMAGES, PLUGIN_COMPUTE_TYPES, STEP_PLUGIN_TYPES, createLogger, lintPluginDockerfile,
+  PLUGIN_BASE_IMAGES, PLUGIN_COMPUTE_TYPES, PluginDeployGeneratedSchema, STEP_PLUGIN_TYPES, createLogger, lintPluginDockerfile,
 } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
@@ -42,7 +42,7 @@ export class AIEmptyOutputError extends Error {
  * Version of the generation prompt below. Bump it on ANY wording change: it is
  * recorded on every `plugin.ai.generate` audit row and returned with each result.
  */
-export const PLUGIN_PROMPT_VERSION = 'plugin-generate@2';
+export const PLUGIN_PROMPT_VERSION = 'plugin-generate@3';
 
 /** Low temperature for a structured draft; dropped for models that refuse one (`aiCallSettings`). */
 const PLUGIN_TEMPERATURE = 0.2;
@@ -127,16 +127,28 @@ export function dockerfileViolations(dockerfile: string): string[] {
 
 // Zod Schema — Plugin configuration structure for structured AI output
 
+/**
+ * The draft is deployed through `POST /plugins/deploy-generated`
+ * ({@link PluginDeployGeneratedSchema}), so the fields that validator constrains
+ * — the name and version grammar (a registry repository and tag), the catalog
+ * bounds on description and keywords, and at least one command — are ITS field
+ * schemas here. A looser shape let the model answer with a draft the deploy then
+ * refused; now the bounds ride in the JSON schema the model answers in, and an
+ * answer past them is an AIOutputInvalidError (`schema-mismatch`) the user can
+ * retry, never a draft that cannot be deployed.
+ */
+const deployField = PluginDeployGeneratedSchema.shape;
+
 const PluginGenerationSchema = z.object({
-  name: z.string().describe('Plugin name (lowercase, alphanumeric with hyphens, e.g. "nodejs-build")'),
-  description: z.string().optional().describe('Human-readable description of what this plugin does'),
-  version: z.string().describe('Semantic version (e.g. "1.0.0")'),
+  name: deployField.name.describe('Plugin name (lowercase, alphanumeric with hyphens, e.g. "nodejs-build")'),
+  description: deployField.description.describe('Human-readable description of what this plugin does'),
+  version: deployField.version.describe('Semantic version (e.g. "1.0.0")'),
   pluginType: z.enum(STEP_PLUGIN_TYPES).describe('Plugin execution type'),
   computeType: z.enum(PLUGIN_COMPUTE_TYPES).describe('AWS CodeBuild compute size'),
-  keywords: z.array(z.string()).describe('Keywords for categorizing this plugin'),
+  keywords: deployField.keywords.unwrap().unwrap().describe('Keywords for categorizing this plugin (at most 10, each at most 32 characters)'),
   primaryOutputDirectory: z.string().optional().describe('Primary output directory path (e.g. "dist", "build", "cdk.out")'),
   installCommands: z.array(z.string()).describe('Commands to install dependencies (run before build commands)'),
-  commands: z.array(z.string()).describe('Build/execution commands'),
+  commands: deployField.commands.describe('Build/execution commands (at least one)'),
   env: z.record(z.string(), z.string()).optional().describe('Environment variables for the plugin'),
   dockerfile: z.string().describe('Complete Dockerfile: FROM a plugin-<eco>-base image, downloads only via fetch-verified with pinned sha256 digests, final USER 1000:1000'),
 });

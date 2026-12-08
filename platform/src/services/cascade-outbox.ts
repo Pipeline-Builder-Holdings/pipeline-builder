@@ -5,7 +5,7 @@
  * The durable CASCADE OUTBOX — how an org purge or a GDPR user erasure reaches
  * every OTHER service that holds the subject's data.
  *
- * Two halves:
+ * Three parts:
  *
  *  - {@link enqueueCascade} writes one `cascade_outbox` row per downstream leg
  *    (services/cascade-legs.ts) INSIDE the caller's Mongo transaction — the

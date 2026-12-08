@@ -214,12 +214,3 @@ export async function completePasswordAttempt(attempt: PasswordAttempt): Promise
 export async function releasePasswordAttempt(attempt: PasswordAttempt): Promise<void> {
   await PasswordLoginLockout.updateOne({ userId: attempt.userId }, { $pull: { reservations: { id: attempt.reservationId } } });
 }
-
-/**
- * A correct password ends the run. Only a NOT-locked run is cleared — a live
- * lockout is never lifted by the password it was protecting (the caller checks
- * {@link assertPasswordNotLocked} first; this filter makes a race harmless).
- */
-export async function clearPasswordFailures(userId: string): Promise<void> {
-  await PasswordLoginLockout.deleteOne({ userId, ...notLocked(new Date()) });
-}

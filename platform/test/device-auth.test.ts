@@ -319,6 +319,17 @@ describe('POST /auth/device/token — issuing the session', () => {
     expect(body(res).step_up_token).toBeUndefined();
   });
 
+  it('answers MFA_REQUIRED (not a 500) when the org started requiring MFA after an aal-1 approval', async () => {
+    const started = await start();
+    await call(approveDeviceRequest, { user: APPROVER, body: { userCode: started.user_code } });
+    mockIssueTokens.mockRejectedValue(new Error('MFA_REQUIRED_FOR_ORG'));
+    clockOffset += 5_000;
+
+    const res = await call(deviceToken, { body: { device_code: started.device_code } });
+    expect(statusOf(res)).toBe(401);
+    expect(body(res)).toMatchObject({ code: 'MFA_REQUIRED' });
+  });
+
   it('refuses when the approving account no longer exists', async () => {
     const started = await start();
     await call(approveDeviceRequest, { user: APPROVER, body: { userCode: started.user_code } });

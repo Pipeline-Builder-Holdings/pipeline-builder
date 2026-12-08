@@ -229,7 +229,7 @@ export function createRemediationRoutes(): Router {
         : undefined,
     });
     if (inserted.status === 'capped') {
-      throw new EcosystemError(ErrorCode.QUOTA_EXCEEDED, `This organization has used its ${cfg.maxPerOrgPerDay} remediations for today`, { used: inserted.used, limit: cfg.maxPerOrgPerDay });
+      throw new EcosystemError(ErrorCode.QUOTA_EXCEEDED, `This organization has used its ${cfg.maxPerOrgPerDay} remediations for today`, { quotaType: 'remediations', used: inserted.used, limit: cfg.maxPerOrgPerDay });
     }
     // Copied from the org's own row, so this never fires unless a row was corrupted: answered like another org's.
     if (inserted.status === 'refused') throw new EcosystemError(ErrorCode.NOT_FOUND, 'The version this remediation fixes is not in your organization');

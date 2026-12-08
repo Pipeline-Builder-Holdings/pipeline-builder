@@ -49,9 +49,13 @@ describe('BooleanQuerySchema', () => {
     expect(BooleanQuerySchema.parse('false')).toBe(false);
   });
 
-  it('should transform other strings based on "true" equality', () => {
-    expect(BooleanQuerySchema.parse('yes')).toBe(false);
-    expect(BooleanQuerySchema.parse('1')).toBe(false);
+  // Any other string used to parse as `false`, so `?isActive=1` (or
+  // `isActive: "TRUE"` in a create body) silently selected / created the
+  // INACTIVE rows. It is refused instead.
+  it('should reject strings other than "true"/"false"', () => {
+    for (const v of ['yes', '1', 'TRUE', 'on', '']) {
+      expect(BooleanQuerySchema.safeParse(v).success).toBe(false);
+    }
   });
 });
 

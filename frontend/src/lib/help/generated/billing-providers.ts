@@ -1,6 +1,6 @@
 // GENERATED FROM docs/billing-providers.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 40a1388ece657c3fb1fe94a289ace9d55b6a4918508ce9d40902fd1d31a1fb4a
+// SOURCE-SHA256: dbea1325e344393931c1136eff5f0a2b35a197f69a42a827578f994972cfb98f
 // SPDX-License-Identifier: Apache-2.0
 import { CreditCard } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -871,7 +871,7 @@ export const billingProvidersTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The /marketplace/register page handles both: it resolves the token, then either shows a \"Link to my organization\" button (if already signed in) or sends the purchaser through sign-up/sign-in — carrying the registrationRef so it's claimed automatically when they reach the dashboard. Guards: a registrationRef binds once (single-use), an AWS customer can't bind to two orgs (409), and an org that already has a subscription is rejected (409). Every refusal is decided before the registrationRef is spent, so a refused claim leaves it claimable — the purchaser can retry from another org (or after resolving the conflict) within the 30-minute window instead of starting over from AWS. The ref is consumed only once the claim is going to succeed; a concurrent claim that loses the race puts it back."
+          "content": "The /marketplace/register page handles both: it resolves the token, then either shows a \"Link to &lt;your organization's name&gt;\" button (if already signed in with billing:manage there) or sends the purchaser through sign-up/sign-in — carrying the registrationRef so it's claimed automatically when they reach the dashboard. Guards: a registrationRef binds once (single-use), an AWS customer can't bind to two orgs (409), and an org that already has a subscription is rejected (409). Every refusal is decided before the registrationRef is spent, so a refused claim leaves it claimable — the purchaser can retry from another org (or after resolving the conflict) within the 30-minute window instead of starting over from AWS. The ref is consumed only once the claim is going to succeed; a concurrent claim that loses the race puts it back."
         },
         {
           "type": "text",

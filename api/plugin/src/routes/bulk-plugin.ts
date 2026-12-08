@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, audited, sendBadRequest, sendError, sendSuccess, ErrorCode, requireFeature, resolveVisibility, isManagedToolchainPlugin, isSystemAdmin, rejectForbiddenBulkRows, userHasPermission, VisibilitySchema, actorId, PLUGIN_CATALOG_FIELDS, PluginCatalogEditsSchema, type MetadataSources, type QuotaService, recordAudit } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, audited, errorMessage, sendBadRequest, sendError, sendSuccess, ErrorCode, requireFeature, resolveVisibility, isManagedToolchainPlugin, isSystemAdmin, rejectForbiddenBulkRows, userHasPermission, VisibilitySchema, actorId, PLUGIN_CATALOG_FIELDS, PluginCatalogEditsSchema, type MetadataSources, type QuotaService, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { cancelRemediationsOfDeleted } from './delete-plugin.js';
 import { isOwnRow } from './own-plugin.js';
 import { catalogEditColumns } from './update-plugin.js';
+import { firstIssueMessage } from './validation-message.js';
 import { refundPluginSlot } from '../helpers/quota-refund.js';
 import { checkUpdateCompliance, needsComplianceRecheck } from '../helpers/update-compliance.js';
 import { pluginService } from '../services/plugin-service.js';
@@ -112,10 +113,23 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
 
     // Same after-effects as a single delete: refund each slot (period-
     // conditional, then forget the snapshot), promote a new default for every
-    // deleted default, and send the withdrawal notice.
+    // deleted default, and send the withdrawal notice. Per row and best-effort:
+    // the rows are already deleted, so one failing after-effect must neither
+    // skip the later rows' nor turn the landed delete into a 500 with no audit.
+    const bestEffort = async (what: string, row: { id: string; name: string }, effect: () => Promise<unknown>): Promise<void> => {
+      try {
+        await effect();
+      } catch (err) {
+        ctx.log('WARN', `Bulk delete: ${what} failed for a deleted version`, { id: row.id, name: row.name, error: errorMessage(err) });
+      }
+    };
     for (const row of deleted) {
-      if (refundPluginSlot(quotaService, row, ctx.log.bind(null, 'WARN'))) await pluginService.clearQuotaSnapshot(row.id);
-      if (row.isDefault) await pluginService.promoteNextDefault(orgId, row, userId || SYSTEM_ACTOR_ID);
+      if (refundPluginSlot(quotaService, row, ctx.log.bind(null, 'WARN'))) {
+        await bestEffort('clearing the quota snapshot', row, () => pluginService.clearQuotaSnapshot(row.id));
+      }
+      if (row.isDefault) {
+        await bestEffort('promoting the next default', row, () => pluginService.promoteNextDefault(orgId, row, userId || SYSTEM_ACTOR_ID));
+      }
       // As a single delete: the orgs using the version (installers, pipelines)
       // hear it is gone. Fire-and-forget (it never throws).
       void onVersionWithdrawn(row, 'deleted');
@@ -160,7 +174,7 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     // (name, version) every plugin in the org with one call.
     const dataValidation = BulkPluginUpdateDataSchema.safeParse(data);
     if (!dataValidation.success) {
-      return sendBadRequest(res, `Invalid update data: ${dataValidation.error.message}`, ErrorCode.VALIDATION_ERROR);
+      return sendBadRequest(res, `Invalid update data: ${firstIssueMessage(dataValidation.error)}`, ErrorCode.VALIDATION_ERROR);
     }
 
     // Same escalation guard the single-update path applies: only holders of

@@ -105,7 +105,7 @@ Dashboard → Build → *Templates* → *Use template*:
 |--------|------|-------|
 | `GET` | `/pipeline-templates` | List the catalog you can see — your org's shared templates, your own private drafts, and the system-org catalog. Paginated/filterable (incl. `visibility`). |
 | `GET` | `/pipeline-templates/{id}` | Fetch a template. |
-| `POST` | `/pipeline-templates/{id}/instantiate` | Render → `{ props, description, keywords, pluginWarnings? }` (`templates:read`). Body: `{ project, organization, pipelineName?, inputs? }`. Creates nothing. 400 when a `synth.source` placeholder has no value. |
+| `POST` | `/pipeline-templates/{id}/instantiate` | Render → `{ props, description, keywords, pluginWarnings? }` (`templates:read`). Body: `{ project, organization?, pipelineName?, inputs? }` — `organization` may be omitted: the props get your org's identity, and a different one is refused (400 `PIPELINE_ORGANIZATION_MISMATCH`). Creates nothing. 400 when a `synth.source` placeholder has no value. |
 | `POST` | `/pipeline-templates` | Author a template (`templates:write`). Defaults to `visibility: private`; `org` shares it org-wide, `public` needs `templates:publish`. |
 | `PUT` / `DELETE` | `/pipeline-templates/{id}` | Update / soft-delete (`templates:write`, plus `templates:publish` for a `public` template and authorship for a `private` one). |
 | `GET` | `/pipeline-templates/deleted` | List soft-deleted templates still inside the retention window (`templates:read`). |
@@ -127,7 +127,7 @@ All four routes require the `advanced_reporting` feature:
 
 | Method | Path | Notes |
 |--------|------|-------|
-| `GET` | `/pipelines/{id}/scorecard` | One pipeline's card (`pipelines:read`). Optional `?from&to` (default the trailing 30 days), capped at the org's DORA retention. |
+| `GET` | `/pipelines/{id}/scorecard` | One pipeline's card (`pipelines:read`). Optional `?from&to` (default the trailing 30 days), capped at the org's DORA retention and never reaching back past it — the default window included, so a plan retaining fewer than 30 days scores only the days it keeps. |
 | `GET` | `/pipelines/{id}/scorecard/history` | Score and grade for each of the last `?periods` (1–12, default 12) `?interval=week\|month` windows, computed on the fly (`pipelines:read`). |
 | `GET` | `/pipelines/scorecard` | Org-wide leaderboard of the org's own pipelines plus aggregate stats (`reports:read`). Paged with `offset` / `limit` (at most `ORG_SCORECARD_MAX_PIPELINES`, default 50), filterable by `project` / `pipelineName`; a page is cached for five minutes. A pipeline whose card failed to compute is marked `unavailable`, not graded F. |
 | `GET` | `/pipelines/scorecard/history` | The org leaderboard's grade history, same `interval` / `periods` (`reports:read`). |

@@ -8,7 +8,9 @@ import { apiCoreConfig } from '../config.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
 import { AWS_REGION_PATTERN } from '../types/pipeline-runners.js';
 import { CONNECTION_ARN_MESSAGE, GIT_URL_CREDENTIALS_MESSAGE, gitBranchProblem, gitUrlCredentialProblem, isConnectionArn, subdirectoryProblem } from '../types/pipeline-source.js';
-import { PLUGIN_COMPUTE_TYPES, STEP_PLUGIN_TYPES } from '../types/plugin-catalog.js';
+import {
+  PLUGIN_COMPUTE_TYPES, PLUGIN_DESCRIPTION_MAX, PLUGIN_KEYWORD_MAX_LENGTH, PLUGIN_KEYWORDS_MAX, STEP_PLUGIN_TYPES,
+} from '../types/plugin-catalog.js';
 
 const MAX_PROMPT_LENGTH = apiCoreConfig.limits.maxPromptLength;
 
@@ -71,8 +73,10 @@ export const PluginDeployGeneratedSchema = z.object({
     .max(PLUGIN_NAME_MAX, `Plugin name must be ${PLUGIN_NAME_MAX} characters or fewer`)
     .regex(PLUGIN_NAME_PATTERN, 'Plugin name may contain only lowercase letters, digits and hyphens'),
 
-  /** Human-readable description. */
-  description: z.string().optional(),
+  /** Human-readable description — the catalog's bound (`PLUGIN_DESCRIPTION_MAX`), as an upload's. */
+  description: z.string()
+    .max(PLUGIN_DESCRIPTION_MAX, `Description must be ${PLUGIN_DESCRIPTION_MAX} characters or fewer`)
+    .optional(),
 
   /** Semantic version (e.g. "1.0.0"); becomes an image tag. */
   version: z.string()
@@ -86,8 +90,10 @@ export const PluginDeployGeneratedSchema = z.object({
   /** AWS CodeBuild compute size. */
   computeType: z.enum(PLUGIN_COMPUTE_TYPES).default('MEDIUM'),
 
-  /** Keywords for categorization. */
-  keywords: z.array(z.string()).optional().default([]),
+  /** Keywords for categorization — the catalog's bounds, as an upload's. */
+  keywords: z.array(
+    z.string().max(PLUGIN_KEYWORD_MAX_LENGTH, `Each keyword must be ${PLUGIN_KEYWORD_MAX_LENGTH} characters or fewer`),
+  ).max(PLUGIN_KEYWORDS_MAX, `At most ${PLUGIN_KEYWORDS_MAX} keywords`).optional().default([]),
 
   /** Primary output directory path. */
   primaryOutputDirectory: z.string().nullable().optional(),

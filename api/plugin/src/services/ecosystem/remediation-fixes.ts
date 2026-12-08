@@ -256,6 +256,12 @@ function safeRelative(path: string): string | null {
  * with `git apply` from the repo root. Handles `diff --git`, `---`/`+++`
  * (with or without `a/`/`b/`, and `/dev/null`) and rename/copy headers.
  * Throws on a path that escapes the build context.
+ *
+ * HUNK-AWARE: a hunk's lines are counted off its `@@ -a,b +c,d @@` header and
+ * passed through untouched, because a removed line that itself starts with
+ * `-- ` (a SQL or Lua comment) reads `--- x` and an added `++ x` reads
+ * `+++ x` — the same shape as a file header, which used to be re-rooted into a
+ * corrupt patch.
  */
 export function officialExportDiff(diff: string, pluginName: string, category?: string | null): string {
   const dir = officialPluginDir(pluginName, category);
@@ -266,7 +272,20 @@ export function officialExportDiff(diff: string, pluginName: string, category?: 
     if (!rel) throw new Error('patch path escapes the build context');
     return `${side}/${dir}${rel}`;
   };
+  // Lines still owed to the current hunk, old side and new side.
+  let oldLeft = 0;
+  let newLeft = 0;
   return diff.split('\n').map((line) => {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith('-')) {oldLeft--;} else if (line.startsWith('+')) {newLeft--;} else if (!line.startsWith('\\')) { oldLeft--; newLeft--; } // context (`\ No newline` counts for neither)
+      return line;
+    }
+    const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
+      newLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      return line;
+    }
     let m = /^diff --git (\S+) (\S+)$/.exec(line);
     if (m) return `diff --git ${reroot(m[1]!, 'a')} ${reroot(m[2]!, 'b')}`;
     m = /^(---|\+\+\+) (\S+)(\t.*)?$/.exec(line);

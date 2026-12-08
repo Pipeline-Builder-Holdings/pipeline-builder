@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-publishing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 60fdfa78d063ae11cf48df54cf59d11500dd4ae0f89594c6978049fb445eca1a
+// SOURCE-SHA256: 924f81ebf000868b04c0eef71ca225a5b4a3f88a6a038ca8cb55825aaa0d31d2
 // SPDX-License-Identifier: Apache-2.0
 import { Store } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -140,7 +140,7 @@ export const pluginPublishingTopic: HelpTopic = {
             ],
             [
               "Verified",
-              "A publisher on the Team or Enterprise plan, with a DNS-verified domain and two-factor authentication on every owner, whose application the system org approved",
+              "A publisher on the Team, Business or Enterprise plan (or a self-hosted instance with billing off), with a DNS-verified domain and two-factor authentication on every owner, whose application the system org approved",
               "Apply from the Publisher page. The badge is earned through review and can be withdrawn. It is never sold."
             ],
             [
@@ -194,6 +194,11 @@ export const pluginPublishingTopic: HelpTopic = {
             [
               "Team",
               "25",
+              "Yes"
+            ],
+            [
+              "Business",
+              "50",
               "Yes"
             ],
             [
@@ -743,6 +748,11 @@ export const pluginPublishingTopic: HelpTopic = {
               "Verified",
               "Apply for the Verified badge (Team, Business and Enterprise)",
               "publishers:manage"
+            ],
+            [
+              "Advisory",
+              "A security-advisory draft on one of your listings; only the system org publishes or withdraws it",
+              "publishers:manage"
             ]
           ]
         },
@@ -781,7 +791,7 @@ export const pluginPublishingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "POST /api/plugins/upload accepts publishRequest=true (together with visibility=public). Once the build completes, the plugin service submits a new-listing request (or a new-version request if the name is already listed) as the uploader. The Official catalog loader (deploy/bin/load-plugins.sh) uploads every plugin this way."
+          "content": "POST /api/plugins/upload accepts publishRequest=true (together with visibility=public; it needs plugins:publish, and without visibility=public it is refused with 400). Once the build completes, the plugin service submits a new-listing request (or a new-version request if the name is already listed) as the uploader. The Official catalog loader (deploy/bin/load-plugins.sh) uploads every plugin this way."
         },
         {
           "type": "text",
@@ -896,9 +906,10 @@ export const pluginPublishingTopic: HelpTopic = {
             "Review. Managers see each request against your previous approved version: metadata with provenance, contract changes (secrets, egress hosts, required inputs, environment keys, commands, running as root), the vulnerability delta, the Dockerfile, the SBOM package delta, the icon and your history as a publisher.",
             "Two people approve every Official request, Verified applications and moderation actions such as lifting a suspension. One person can't give both approvals.",
             "No self-dealing. A manager who belongs to your organization can't decide your request.",
-            "Auto-approval rules. The system org can auto-approve low-risk requests. Two rules are seeded:",
+            "Auto-approval rules. The system org can auto-approve low-risk requests. Three rules are seeded:",
             "Verified updates: a patch or minor version of an existing listing from a Verified publisher, or a text-only listing update;",
-            "Official catalog: the same for the Official catalog, only when submitted by the catalog loader, capped at one version per listing and 50 versions a day, and switchable off with OFFICIAL_AUTO_APPROVAL_ENABLED."
+            "Official catalog: the same for the Official catalog, only when submitted by the catalog loader, capped at one version per listing and 50 versions a day, and switchable off with OFFICIAL_AUTO_APPROVAL_ENABLED;",
+            "Remediation fixes: a patch or minor new version of an Official listing that carries a nightly remediation fix, submitted by the system org's plugin-remediation service account."
           ]
         },
         {
@@ -936,6 +947,10 @@ export const pluginPublishingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Unpausing is a request, decided by the system org."
+        },
+        {
+          "type": "text",
+          "content": "Deprecating a listed version works the same way: from the Listings tab (POST /api/plugins/publisher/listings/:listingId/deprecate, plugins:publish) it takes effect at once, without review, because it only narrows — lookup warns, AI selection skips the version, and installers get N14. There is no publisher-side un-deprecate."
         }
       ]
     },

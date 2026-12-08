@@ -17,6 +17,10 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const mockUpdateMany = jest.fn();
 const mockUpdateOne = jest.fn();
 const mockFind = jest.fn();
+/** `User.exists({ isSuperAdmin: true })` — null = no superadmin yet (the bootstrap window). */
+const mockExists = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+/** `User.findById(id).select(...).lean()` — the newly registered account. */
+const mockFindById = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockGrant = jest.fn<(userId: string) => Promise<{ changed: boolean }>>();
 const mockAuditCreate = jest.fn<(...a: unknown[]) => Promise<unknown>>().mockResolvedValue(undefined);
 
@@ -28,6 +32,8 @@ jest.unstable_mockModule('../src/models/index.js', () => ({
     updateMany: (...args: unknown[]) => mockUpdateMany(...args),
     updateOne: (...args: unknown[]) => mockUpdateOne(...args),
     find: (...args: unknown[]) => mockFind(...args),
+    exists: (...args: unknown[]) => mockExists(...args),
+    findById: (...args: unknown[]) => ({ select: () => ({ lean: () => mockFindById(...args) }) }),
   },
 }));
 
@@ -88,6 +94,11 @@ beforeEach(() => {
   findsUsers([]);
   // Default: every grant is a genuine flip.
   mockGrant.mockResolvedValue({ changed: true });
+  // Default: a fresh install — no superadmin yet, so the bootstrap window is open.
+  mockExists.mockReset();
+  mockExists.mockResolvedValue(null);
+  mockFindById.mockReset();
+  mockFindById.mockResolvedValue({ _id: 'u-alice', isEmailVerified: false });
 });
 
 afterAll(() => {
@@ -241,6 +252,41 @@ describe('bootstrapSuperAdmins', () => {
     expect(mockGrant).toHaveBeenCalledTimes(2);
   });
 
+  it('does NOT promote an UNVERIFIED listed account once a superadmin exists — a registration proves nothing about the address', async () => {
+    setEnv('alice@example.com,bob@example.com');
+    mockExists.mockResolvedValue({ _id: 'u-alice' });
+    findsUsers([
+      { _id: { toString: () => 'u-alice' }, email: 'alice@example.com', isSuperAdmin: true },
+      // Someone registered bob@ after the install was up and never verified it.
+      { _id: { toString: () => 'u-bob' }, email: 'bob@example.com', isSuperAdmin: false, isEmailVerified: false },
+    ]);
+    mockGrant.mockImplementation(async (userId: string) => ({ changed: userId === 'u-bob' }));
+
+    const count = await bootstrapSuperAdmins();
+
+    expect(count).toBe(0);
+    expect(mockGrant).toHaveBeenCalledWith('u-alice'); // re-asserted, as before
+    expect(mockGrant).not.toHaveBeenCalledWith('u-bob');
+    expect(mockExists).toHaveBeenCalledWith({ isSuperAdmin: true });
+  });
+
+  it('promotes a VERIFIED listed account once a superadmin exists', async () => {
+    setEnv('bob@example.com');
+    mockExists.mockResolvedValue({ _id: 'u-alice' });
+    findsUsers([{ _id: { toString: () => 'u-bob' }, email: 'bob@example.com', isSuperAdmin: false, isEmailVerified: true }]);
+
+    await expect(bootstrapSuperAdmins()).resolves.toBe(1);
+    expect(mockGrant).toHaveBeenCalledWith('u-bob');
+  });
+
+  it('promotes an unverified listed account while the install has no superadmin (the init-platform window)', async () => {
+    setEnv('alice@example.com');
+    findsUsers([{ _id: { toString: () => 'u-alice' }, email: 'alice@example.com', isSuperAdmin: false, isEmailVerified: false }]);
+
+    await expect(bootstrapSuperAdmins()).resolves.toBe(1);
+    expect(mockGrant).toHaveBeenCalledWith('u-alice');
+  });
+
   it('does not throw when the audit insert itself fails (fire-and-forget)', async () => {
     setEnv('alice@example.com');
     findsUsers([{ _id: { toString: () => 'u-alice' }, email: 'alice@example.com', isSuperAdmin: false }]);
@@ -283,6 +329,26 @@ describe('maybePromoteNewUser', () => {
       targetId: 'u-alice',
       details: expect.objectContaining({ trigger: 'registration' }),
     }));
+  });
+
+  it('does NOT promote an unverified registration of a listed email once a superadmin exists (address squatting)', async () => {
+    setEnv('bob@example.com');
+    mockExists.mockResolvedValue({ _id: 'u-alice' });
+    mockFindById.mockResolvedValue({ _id: 'u-bob', isEmailVerified: false });
+
+    const promoted = await maybePromoteNewUser('u-bob', 'bob@example.com');
+
+    expect(promoted).toBe(false);
+    expect(mockGrant).not.toHaveBeenCalled();
+  });
+
+  it('promotes a VERIFIED registration (e.g. a provider sign-up) of a listed email once a superadmin exists', async () => {
+    setEnv('bob@example.com');
+    mockExists.mockResolvedValue({ _id: 'u-alice' });
+    mockFindById.mockResolvedValue({ _id: 'u-bob', isEmailVerified: true });
+
+    await expect(maybePromoteNewUser('u-bob', 'bob@example.com')).resolves.toBe(true);
+    expect(mockGrant).toHaveBeenCalledWith('u-bob');
   });
 
   it('returns false (no audit) when the grant reports no change (already a sysadmin)', async () => {

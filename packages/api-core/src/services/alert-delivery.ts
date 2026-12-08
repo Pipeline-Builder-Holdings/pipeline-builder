@@ -33,7 +33,7 @@
  */
 
 import { pagerDutyConfig } from './pagerduty.js';
-import { envBool, envInt, envStr } from '../utils/env.js';
+import { MAX_TIMER_MS, envBool, envInt, envStr } from '../utils/env.js';
 import { createLogger } from '../utils/logger.js';
 import { emitCounter, emitGauge } from '../utils/metric-emitter.js';
 import { safeFetch } from '../utils/ssrf.js';
@@ -172,7 +172,7 @@ export interface DeadmanConfig {
 export function deadmanConfig(): DeadmanConfig {
   return {
     url: envStr('ONCALL_DEADMAN_URL', ''),
-    intervalMs: envInt('ONCALL_DEADMAN_INTERVAL_MS', 60_000, { min: 1000 }),
+    intervalMs: envInt('ONCALL_DEADMAN_INTERVAL_MS', 60_000, { min: 1000, max: MAX_TIMER_MS }),
   };
 }
 

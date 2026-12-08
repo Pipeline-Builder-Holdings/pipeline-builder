@@ -27,6 +27,7 @@ import { config } from '../config/index.js';
 import { audit } from '../helpers/audit.js';
 import { clientInfoOf } from '../helpers/client-info.js';
 import { ensureAuthenticated, withController } from '../helpers/controller-helper.js';
+import { MFA_POLICY_ERROR_MAP } from '../helpers/mfa-policy.js';
 import { incCounter } from '../observability/metrics.js';
 import { SESSION_EXPIRED, SESSION_EXPIRED_ERROR } from '../services/auth-errors.js';
 import {
@@ -190,6 +191,9 @@ export const deviceToken = withController('Device authorization token', async (r
   // than the org's session policy allows): the device session it would open
   // inherits that sign-in, so it is refused too.
   [SESSION_EXPIRED]: SESSION_EXPIRED_ERROR,
+  // The org now requires MFA and the approval carried only `aal: 1` (the policy
+  // turned on between approval and poll): refused at issuance, never a 500.
+  ...MFA_POLICY_ERROR_MAP,
 });
 
 /** The approval page's view of a pending request — never the device code. */

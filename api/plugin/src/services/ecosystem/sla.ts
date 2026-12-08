@@ -22,6 +22,7 @@ import { slaBreached, slaHoursFor } from './metrics.js';
 import { moderators, requestTitle } from './notify.js';
 import { requiredDecisionPermission, type DecisionPermission } from './policy.js';
 import { listings, OPEN_STATUSES, publishers, requests, settings } from './store.js';
+import { moderationClockStart } from './util.js';
 import { enqueueEcosystemNotification } from '../ecosystem-notifications.js';
 
 const logger = createLogger('ecosystem-sla');
@@ -31,9 +32,12 @@ export const SLA_NOTIFIED_KEY = 'sla-breach-notified';
 /** At most this many requests listed in one notice (the rest are counted). */
 const MAX_LISTED = 25;
 
+/** Whole hours the request has waited on the moderators (see `moderationClockStart`). */
 function hoursOld(r: PluginPublishRequest, now: Date): number {
-  return Math.floor((now.getTime() - new Date(r.createdAt).getTime()) / 3_600_000);
+  const start = moderationClockStart(r) ?? new Date(r.createdAt);
+  return Math.floor((now.getTime() - start.getTime()) / 3_600_000);
 }
+
 
 /** The listed requests' titles, their publishers and listings read in two queries. */
 async function titlesOf(rows: PluginPublishRequest[]): Promise<Map<string, string>> {
@@ -50,7 +54,8 @@ async function titlesOf(rows: PluginPublishRequest[]): Promise<Map<string, strin
  * that decides it, security-fix lane first. Returns how many were announced.
  */
 export async function notifySlaBreaches(now: Date = new Date()): Promise<number> {
-  // Only the BREACHED open requests are read (selected in SQL, per lane).
+  // Only the BREACHED open requests are read (selected in SQL, per lane, on
+  // `created_at` — a superset: a transfer's clock starts later, re-checked below).
   const breached = (await Promise.all((['standard', 'security'] as const).map((lane) => requests.list({
     statuses: OPEN_STATUSES, lane, createdBefore: new Date(now.getTime() - slaHoursFor(lane) * 3_600_000), order: 'asc', limit: 5_000,
   })))).flat();

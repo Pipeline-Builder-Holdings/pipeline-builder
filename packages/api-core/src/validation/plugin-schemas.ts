@@ -5,8 +5,13 @@ import { z } from 'zod';
 import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
 import { PluginCatalogEditsSchema } from './plugin-catalog-metadata.js';
 import { BUILD_CLASSES, BUILD_SIZES } from '../types/build-catalog.js';
+import { LIFECYCLE_STAGES } from '../types/catalog-metadata.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { PLUGIN_FAILURE_BEHAVIORS } from '../types/plugin-catalog.js';
+import type { PluginLifecycle } from '../types/plugin-wire.js';
+
+/** A plugin's lifecycle stages: the catalog's, plus `yanked` (plugins only). */
+const PLUGIN_LIFECYCLE_STAGES = [...LIFECYCLE_STAGES, 'yanked'] as const satisfies readonly PluginLifecycle[];
 
 /**
  * Plugin filter schema for query parameters
@@ -20,6 +25,8 @@ export const PluginFilterSchema = BaseFilterSchema.extend({
   pluginType: z.string().optional(),
   keyword: z.string().min(1).optional(),
   category: z.string().min(1).optional(),
+  /** Plugin rows also carry `yanked`, which the plugin query builder filters on. */
+  lifecycle: z.enum(PLUGIN_LIFECYCLE_STAGES).optional(),
 });
 
 /**

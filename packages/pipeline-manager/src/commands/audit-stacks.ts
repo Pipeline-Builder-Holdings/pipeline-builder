@@ -261,7 +261,7 @@ export function auditStacks(program: Command): void {
               pipelineName: entry.pipelineName,
               registryId: entry.id,
               detail: `Registry entry references stack ${entry.stackName} but no such stack exists in CloudFormation (${region})`,
-              fix: `pipeline-manager pipeline deregister --id ${entry.id}`,
+              fix: `pipeline-manager pipeline deregister --id ${entry.id} --yes`,
             });
           }
         }

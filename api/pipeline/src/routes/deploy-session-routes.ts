@@ -31,11 +31,11 @@ import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
 import { MAX_MANIFEST_STEPS, StepManifestEntrySchema } from './registry.js';
+import { sendRunnerError } from './runner-routes.js';
 import { config } from '../config.js';
 import { authenticateDeploySession, exchangeDeployGrant } from '../runners/deploy-grants.js';
 import { recordDeployProgress, recordDeployResult } from '../runners/deploys.js';
 import { runnerDeps } from '../runners/deps.js';
-import { RunnerRouteError } from '../runners/routing.js';
 import type { DeployRequestPair } from '../runners/store.js';
 import { PR_PIPELINE_NOT_OWNED, PR_REGISTRY_OWNED_BY_OTHER_ORG } from '../services/pipeline-registry-service.js';
 import { pipelineService } from '../services/pipeline-service.js';
@@ -55,12 +55,6 @@ const LookupBody = z.object({ filter: z.record(z.string(), z.unknown()), context
 
 /** The session-authenticated deploy, for the handler. */
 type SessionRequest = Request & { deploySession?: DeployRequestPair };
-
-function sendRunnerError(res: Response, err: unknown): boolean {
-  if (!(err instanceof RunnerRouteError)) return false;
-  sendError(res, err.status, err.message, err.code, err.details);
-  return true;
-}
 
 function badBody(res: Response, err: z.ZodError): void {
   sendError(res, 400, err.issues[0]?.message ?? 'Invalid body', ErrorCode.VALIDATION_ERROR);
@@ -89,16 +83,19 @@ async function requireDeploySession(req: SessionRequest, res: Response, next: Ne
     next();
   } catch (err) {
     if (sendRunnerError(res, err)) return;
+    // The cause (a store failure) is logged with the request id, never answered.
+    logger.error('Deploy session check failed', { requestId: getParam(req.params, 'requestId'), error: errorMessage(err) });
     sendError(res, 500, 'Deploy session check failed.', ErrorCode.INTERNAL_ERROR);
   }
 }
 
-/** One async facade handler: refusals in the envelope, anything else a bare 500. */
+/** One async facade handler: refusals in the envelope, anything else a bare 500 (its cause logged, never answered). */
 const handle = (fn: (req: SessionRequest, res: Response) => Promise<unknown>): RequestHandler => async (req, res) => {
   try {
     await fn(req as SessionRequest, res);
   } catch (err) {
     if (sendRunnerError(res, err)) return;
+    logger.error('Deploy job request failed', { requestId: getParam(req.params, 'requestId'), path: req.route?.path, error: errorMessage(err) });
     if (!res.headersSent) sendError(res, 500, 'Deploy job request failed.', ErrorCode.INTERNAL_ERROR);
   }
 };

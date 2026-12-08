@@ -130,6 +130,21 @@ describe('domain-join notifications — HTML escaping', () => {
   });
 });
 
+describe('domain-join notifications — branding', () => {
+  it('names the configured sender, not a hard-coded product name', async () => {
+    const cfg = sesConfig();
+    cfg.email.fromName = 'Acme Pipelines';
+    const svc = await loadEmailService(cfg);
+    await svc.sendJoinRequestReceived(['admin@bigcorp.com'], 'BigCorp', 'req@bigcorp.com');
+    await svc.sendJoinRequestDecision('user@x.com', 'BigCorp', false);
+    for (const [arg] of mockSendMail.mock.calls as Array<[{ text: string; html: string }]>) {
+      expect(arg.text).toContain('Acme Pipelines');
+      expect(arg.text).not.toContain('Pipeline Builder');
+      expect(arg.html).not.toContain('Pipeline Builder');
+    }
+  });
+});
+
 describe('sendEmailChanged — the notice to the PREVIOUS address', () => {
   it('goes to the old address, names the new one, and escapes both in the HTML', async () => {
     const svc = await loadEmailService(sesConfig());

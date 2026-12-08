@@ -25,7 +25,6 @@
  *      `findOrCreateOAuthUser`, `provisionJitMembership` or `issueTokens`; the
  *      checks it runs are the read-only halves (`assertSsoIdentityTrusted`,
  *      `assertJitSeatAvailable`, `resolveMappedRoles`).
- *
  */
 
 import crypto from 'crypto';
@@ -130,17 +129,14 @@ const MESSAGES: Record<string, string> = Object.fromEntries(
   Object.entries({ ...OIDC_ERROR_MAP, ...SAML_ERROR_MAP }).map(([code, v]) => [code, v.message]),
 );
 
-/** Stable report reason for an error code — from the shared catalog, so the
- *  test flow and the live ACS path label a refusal identically. */
-const reasonOf = ssoRefusalReason;
-
 function failure(protocol: IdpProtocol, err: unknown): SsoTestReport {
   const code = err instanceof Error ? err.message : 'error';
   return {
     ok: false,
     protocol,
     testedAt: new Date().toISOString(),
-    reason: reasonOf(code),
+    // The shared catalog, so the test flow and the live ACS label a refusal identically.
+    reason: ssoRefusalReason(code),
     message: (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? (code === 'IDP_ERROR'
       ? 'The identity provider returned an error instead of signing you in.'
       : 'The test could not be completed.'),

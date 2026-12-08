@@ -28,24 +28,24 @@ function endpoint<K extends string>(service: InternalService, key: K): Record<`$
 export function loadServerConfig(): ServerConfig {
   const platformUrl = envStr('PLATFORM_BASE_URL', CoreConstants.DEFAULT_PLATFORM_URL).trim();
   return {
-    port: envInt('PORT', 3_000),
+    port: envInt('PORT', 3_000, { min: 1, max: 65_535 }),
     cors: {
       credentials: envBool('CORS_CREDENTIALS', true),
       origin: parseCorsOrigins(envStr('CORS_ORIGIN', ''), platformUrl),
     },
-    trustProxy: envInt('TRUST_PROXY', 1),
+    trustProxy: envInt('TRUST_PROXY', 1, { min: 0 }),
     platformUrl,
 
     httpClient: {
-      timeout: envInt('HTTP_CLIENT_TIMEOUT_MS', 5_000),
-      maxRetries: envInt('HTTP_CLIENT_MAX_RETRIES', 2),
-      retryDelayMs: envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200),
+      timeout: envInt('HTTP_CLIENT_TIMEOUT_MS', 5_000, { min: 1 }),
+      maxRetries: envInt('HTTP_CLIENT_MAX_RETRIES', 2, { min: 0 }),
+      retryDelayMs: envInt('HTTP_CLIENT_RETRY_DELAY_MS', 200, { min: 0 }),
     },
 
     sse: {
-      maxClientsPerRequest: envInt('SSE_MAX_CLIENTS_PER_REQUEST', 10),
-      clientTimeoutMs: envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000),
-      cleanupIntervalMs: envInt('SSE_CLEANUP_INTERVAL_MS', 300_000),
+      maxClientsPerRequest: envInt('SSE_MAX_CLIENTS_PER_REQUEST', 10, { min: 1 }),
+      clientTimeoutMs: envInt('SSE_CLIENT_TIMEOUT_MS', 1_800_000, { min: 1 }),
+      cleanupIntervalMs: envInt('SSE_CLEANUP_INTERVAL_MS', 300_000, { min: 1 }),
     },
 
     services: {
@@ -94,8 +94,8 @@ function parseCorsOrigins(raw: string, platformUrl: string): string[] {
  */
 export function loadRateLimitConfig(): RateLimitConfig {
   return {
-    max: envInt('LIMITER_MAX', 100),
-    windowMs: envInt('LIMITER_WINDOW_MS', 900_000),
+    max: envInt('LIMITER_MAX', 100, { min: 1 }),
+    windowMs: envInt('LIMITER_WINDOW_MS', 900_000, { min: 1 }),
   };
 }
 

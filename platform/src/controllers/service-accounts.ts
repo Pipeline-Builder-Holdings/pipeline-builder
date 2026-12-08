@@ -101,7 +101,6 @@ const serviceAccountErrors = {
  * one `organization-roles.ts` builds for assigning a Role to a person, plus the
  * creator identity recorded on a new account for attribution.
  */
-/** The shared actor, plus the identity this controller records on the audit row. */
 function assignmentActor(req: Request): RoleAssignmentActor & { userId?: string; email?: string } {
   return {
     ...roleAssignmentActor(req),

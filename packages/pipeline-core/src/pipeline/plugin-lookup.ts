@@ -200,6 +200,7 @@ export class PluginLookup {
       yankReason: null,
       deprecatedAt: null,
       deprecationMessage: null,
+      remediationId: null,
     };
   }
 

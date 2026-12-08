@@ -86,6 +86,11 @@ export interface NoImageBuildStrategy extends BaseBuildStrategy {
 
 export type BuildStrategy = ImageBuildStrategy | NoImageBuildStrategy;
 
+/** Whether `p` is a regular file (a directory or a missing path is not). */
+async function isRegularFile(p: string): Promise<boolean> {
+  return (await fs.stat(p).catch(() => null))?.isFile() ?? false;
+}
+
 const buildImageStrategy: ImageBuildStrategy = {
   buildType: 'build_image',
   allowsDockerfile: true,
@@ -98,7 +103,9 @@ const buildImageStrategy: ImageBuildStrategy = {
     const dockerfile = validateSafePath('dockerfile', rawDockerfile);
 
     const dockerfilePath = path.join(ctx.extractDir, dockerfile);
-    const realDockerfilePath = existsSync(dockerfilePath)
+    // A directory at that path is no Dockerfile either: refused below as
+    // missing, not left to fail the read with a raw EISDIR (and its path).
+    const realDockerfilePath = await isRegularFile(dockerfilePath)
       ? await fs.realpath(dockerfilePath)
       : null;
 
@@ -132,7 +139,7 @@ const prebuiltStrategy: ImageBuildStrategy = {
   allowsDockerfile: false,
   producesImage: true,
   async validateAndResolve(ctx) {
-    if (!existsSync(path.join(ctx.extractDir, 'image.tar'))) {
+    if (!await isRegularFile(path.join(ctx.extractDir, 'image.tar'))) {
       throw new ValidationError('image.tar is required in ZIP when buildType is prebuilt');
     }
     return { dockerfile: '', dockerfileContent: null };

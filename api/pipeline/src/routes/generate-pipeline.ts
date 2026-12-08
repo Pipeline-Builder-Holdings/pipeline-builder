@@ -29,7 +29,7 @@ import type { QuotaService, RepositoryReadMode, SseStream } from '@pipeline-buil
 import { INSPECT_CONNECTION_DEADLINE_MS, INSPECT_REPO_PATTERN, inspectConnectionRepositoryProblem, SOURCE_OWNER_PATTERN } from '@pipeline-builder/api-core/pipeline-runners';
 import { createAuthenticatedWithOrgRoute, extendRequestTimeout, withRoute, rateLimitByOrg, withAiCallReservation } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response as ExpressResponse } from 'express';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
@@ -89,8 +89,6 @@ function summarizeAnalysis(analysis: RepoAnalysis) {
     description: analysis.description,
   };
 }
-
-type ExpressResponse = import('express').Response;
 
 /**
  * What a from-URL request analyzes: the body's branch / subdirectory (already
@@ -217,7 +215,7 @@ async function storedTokenChoice(asker: Asker): Promise<Record<string, unknown>>
 
 /**
  * The client-facing answer to a failed analysis: REPOSITORY_NOT_ACCESSIBLE for a
- * private / missing repository, RATE_LIMIT_EXCEEDED (429) when the provider's
+ * private / missing repository, REPOSITORY_RATE_LIMITED (429) when the provider's
  * request limit is used up — both, on github.com read without the stored token,
  * with whether the stored token could read it (`details.storedToken`) — and
  * REPOSITORY_STORED_TOKEN_UNAVAILABLE when the stored-token read couldn't run, and

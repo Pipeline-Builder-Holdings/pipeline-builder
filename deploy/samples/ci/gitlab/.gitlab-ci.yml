@@ -5,7 +5,7 @@
 # Copy this file to `.gitlab-ci.yml` at your repo root (or `include:` it) and
 # adjust the template name, region, and variables. The job renders a golden-path
 # template into concrete pipeline props, creates the pipeline record on the
-# platform, and then runs `cdk deploy` for it (registering the deployed ARN), so
+# platform, and then runs `cdk deploy` for it (registering it by pipeline name + region), so
 # a green job means the pipeline exists AND is deployed.
 #
 # ── Prerequisites ────────────────────────────────────────────────────────────
@@ -30,7 +30,7 @@ stages:
 
 deploy_pipeline:
   stage: deploy
-  # Node 24+ is required by pipeline-manager.
+  # Node >= 26.14 is required by pipeline-manager.
   image: node:26
   variables:
     # Any template in the catalog — see deploy/samples/templates/ for the ones
@@ -70,6 +70,7 @@ deploy_pipeline:
     - >
       pipeline-manager pipeline create
       --file pipeline-props.json
+      --upsert
       --deploy
       --region "$AWS_REGION"
       --require-approval never

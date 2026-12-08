@@ -20,6 +20,8 @@
  */
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { fakeTx, renderSql, type FakeTx } from './helpers/fake-tx.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
@@ -35,6 +37,9 @@ jest.unstable_mockModule('../src/database/tenancy.js', () => ({
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 
 const svc = await import('../src/api/support-cases.js');
+
+/** Caps that never refuse, for tests about the row a write produces. */
+const UNCAPPED = { scope: ['org-1'], lockKey: 'root-1', limit: -1, premiumLimit: -1 };
 
 beforeEach(() => { tx = fakeTx(); });
 
@@ -306,14 +311,14 @@ describe('contacts', () => {
   it('designateSupportContact is idempotent rather than erroring on a repeat', async () => {
     // The unique index is partial on is_active, so re-designating someone
     // previously revoked inserts a fresh row — the revoked row stays as the
-    // record that they once held it — while a repeat of a LIVE designation does
-    // nothing.
-    tx.queue([]);
-    await svc.designateSupportContact('org-1', 'u1', 'admin-1');
-    expect(tx.of('insert')).toHaveLength(1);
-    expect(values()).toMatchObject({ orgId: 'org-1', userId: 'u1', designatedBy: 'admin-1' });
-    expect(tx.queries[0]?.arg('onConflictDoNothing')).toBeUndefined();
-    expect(tx.queries[0]?.calls.map((c) => c.method)).toContain('onConflictDoNothing');
+    // record that they once held it — while a repeat of a LIVE designation
+    // writes nothing but a requested premium upgrade (pinned on Postgres in
+    // support-cases-paging-sql.test.ts).
+    await expect(svc.designateSupportContact('org-1', 'u1', 'admin-1', false, UNCAPPED)).resolves.toBe('designated');
+    const [insert] = tx.of('insert');
+    expect(insert).toBeDefined();
+    expect(insert!.arg('values')).toMatchObject({ orgId: 'org-1', userId: 'u1', designatedBy: 'admin-1' });
+    expect(insert!.calls.map((c) => c.method)).toContain('onConflictDoUpdate');
   });
 
   it('revokeSupportContact returns the open cases so the caller can reassign them', async () => {
@@ -694,25 +699,68 @@ describe('the premium contact subset', () => {
     // relevance. It deliberately does not touch cases: `support_case.level` is
     // frozen at open, so downgrading never weakens a promise already made on a
     // case raised while upgraded.
-    tx.queue([{ id: 'contact-1' }]);
-    await expect(svc.setSupportContactPremium('org-1', 'u1', true)).resolves.toBe(true);
-    expect(set()).toMatchObject({ isPremium: true });
-    expect(where()).toMatch(/is_active/i);
-    expect(tx.queries).toHaveLength(1);
+    tx.queue([{ id: 'contact-1' }]); // uncapped: no lock, just the update
+    await expect(svc.setSupportContactPremium('org-1', 'u1', true, UNCAPPED)).resolves.toBe('moved');
+    const [update] = tx.of('update');
+    expect(update!.arg('set')).toMatchObject({ isPremium: true });
+    expect(update!.whereSql()).toMatch(/is_active/i);
+    expect(tx.of('update')).toHaveLength(1);
   });
 
   it('reports false when no live contact matched', async () => {
     tx.queue([]);
-    await expect(svc.setSupportContactPremium('org-1', 'u1', false)).resolves.toBe(false);
+    await expect(svc.setSupportContactPremium('org-1', 'u1', false, UNCAPPED)).resolves.toBe('not_found');
   });
 
   it('designateSupportContact carries the initial premium flag', async () => {
-    tx.queue([]);
-    await svc.designateSupportContact('org-1', 'u1', 'admin-1', true);
-    expect(values()).toMatchObject({ isPremium: true });
+    await svc.designateSupportContact('org-1', 'u1', 'admin-1', true, UNCAPPED);
+    expect(tx.of('insert')[0]!.arg('values')).toMatchObject({ isPremium: true });
     tx.reset();
-    tx.queue([]);
-    await svc.designateSupportContact('org-1', 'u2', 'admin-1');
-    expect(values()).toMatchObject({ isPremium: false });
+    await svc.designateSupportContact('org-1', 'u2', 'admin-1', false, UNCAPPED);
+    expect(tx.of('insert')[0]!.arg('values')).toMatchObject({ isPremium: false });
+  });
+});
+
+/**
+ * The caps are checked INSIDE the write's own transaction, under a per-account
+ * advisory lock. A controller-side count before the write let two concurrent
+ * designations both see room and both insert, past the cap the account bought.
+ */
+describe('support contact caps are enforced at the write, under a lock', () => {
+  const CAPPED = { scope: ['org-1', 'team-1'], lockKey: 'root-1', limit: 2, premiumLimit: 1 };
+
+  it('takes the per-account lock BEFORE counting, then counts the whole scope', async () => {
+    tx.queue([], [{ n: 1 }]); // lock, contact count
+    await expect(svc.designateSupportContact('org-1', 'u1', 'admin-1', false, CAPPED)).resolves.toBe('designated');
+    expect(tx.queries[0]!.kind).toBe('execute');
+    expect(renderSql(tx.queries[0]!.calls[0]!.args[0])).toMatch(/pg_advisory_xact_lock/);
+    // The key is a bound parameter, scoped to the account's root.
+    expect(new PgDialect().sqlToQuery(tx.queries[0]!.calls[0]!.args[0] as SQL).params).toEqual(['support-contact-cap:root-1']);
+    expect(tx.of('insert')).toHaveLength(1);
+  });
+
+  it('refuses a designation at the contact cap and writes nothing', async () => {
+    tx.queue([], [{ n: 2 }]);
+    await expect(svc.designateSupportContact('org-1', 'u1', 'admin-1', false, CAPPED)).resolves.toBe('contact_cap');
+    expect(tx.of('insert')).toHaveLength(0);
+  });
+
+  it('refuses a premium designation at the premium cap and writes nothing', async () => {
+    tx.queue([], [{ n: 0 }], [{ n: 1 }]); // lock, contacts, premium
+    await expect(svc.designateSupportContact('org-1', 'u1', 'admin-1', true, CAPPED)).resolves.toBe('premium_cap');
+    expect(tx.of('insert')).toHaveLength(0);
+  });
+
+  it('refuses an upgrade at the premium cap, under the same lock, without updating', async () => {
+    tx.queue([], [{ n: 1 }]);
+    await expect(svc.setSupportContactPremium('org-1', 'u1', true, CAPPED)).resolves.toBe('premium_cap');
+    expect(tx.queries[0]!.kind).toBe('execute');
+    expect(tx.of('update')).toHaveLength(0);
+  });
+
+  it('never caps a downgrade (it frees a slot)', async () => {
+    tx.queue([{ id: 'contact-1' }]);
+    await expect(svc.setSupportContactPremium('org-1', 'u1', false, CAPPED)).resolves.toBe('moved');
+    expect(tx.of('execute')).toHaveLength(0);
   });
 });

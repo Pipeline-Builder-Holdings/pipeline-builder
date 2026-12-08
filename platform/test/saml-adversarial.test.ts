@@ -66,7 +66,7 @@ jest.unstable_mockModule('../src/utils/redis-client.js', () => ({
   getRedisClient: jest.fn(async () => undefined),
 }));
 
-const { buildSamlAuthorizeUrl, validateSamlResponse } = await import('../src/services/saml-service.js');
+const { buildSamlAuthorizeRequest, validateSamlResponse } = await import('../src/services/saml-service.js');
 const { _resetAllPendingStoresForTests } = await import('../src/helpers/pending-state-store.js');
 
 const ORG = 'org-saml-adv';
@@ -92,7 +92,7 @@ function cfg(overrides: Partial<Parameters<typeof validateSamlResponse>[0]> = {}
 
 /** Start a real SP-initiated flow; the id is what the ACS will demand. */
 async function mintRequestId(): Promise<string> {
-  return requestIdFromAuthorizeUrl(await buildSamlAuthorizeUrl(cfg(), 'state-1'));
+  return requestIdFromAuthorizeUrl((await buildSamlAuthorizeRequest(cfg(), 'state-1')).url);
 }
 
 const validate = (xml: string, requestId: string, over: Partial<Parameters<typeof validateSamlResponse>[0]> = {}) =>

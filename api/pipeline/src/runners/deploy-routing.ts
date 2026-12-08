@@ -157,8 +157,8 @@ async function judgeTargets(
       label: e.runner.label,
       awsAccountId: e.runner.awsAccountId ?? null,
       awsHomeRegion: e.runner.awsHomeRegion ?? null,
-      isOwn: e.depth === 0,
-      ownerOrgName: e.depth === 0 ? null : (names[e.runner.orgId.toLowerCase()] ?? e.runner.orgId),
+      isOwn: own,
+      ownerOrgName: own ? null : (names[e.runner.orgId.toLowerCase()] ?? e.runner.orgId),
       regions: offeredRegions(e.runner, conn),
       deployable: reason === null,
       reason,
@@ -296,11 +296,13 @@ export async function startDeploy(deps: RunnerDeps, facts: DeployPipelineFacts, 
     throw new RunnerRouteError('ALREADY_DEPLOYED', 'This pipeline is already deployed (it has a registration); deploys through a runner are for a pipeline that was never deployed.');
   }
   const inProgress = (active: RunRequestRow) => new RunnerRouteError('DEPLOY_IN_PROGRESS', 'This pipeline is already being deployed through another runner.', { requestId: active.id });
-  const active = await deps.store.findActiveDeploy(facts.orgId, facts.pipelineId);
-  if (active) {
+  // The pipeline's active deploy is reused when no runner was named or it runs on the named one.
+  const reuseOrRefuse = (active: RunRequestRow) => {
     if (!body.runnerId || active.runnerId?.toLowerCase() === body.runnerId.toLowerCase()) return reuseActive(deps, active);
     throw inProgress(active);
-  }
+  };
+  const active = await deps.store.findActiveDeploy(facts.orgId, facts.pipelineId);
+  if (active) return reuseOrRefuse(active);
   const { toolchain } = facts;
   if (toolchain.deployJobProtocol !== DEPLOY_JOB_PROTOCOL_VERSION || !toolchain.imageDigest) {
     throw new RunnerRouteError('TOOLCHAIN_TOO_OLD_FOR_DEPLOY',
@@ -337,12 +339,11 @@ export async function startDeploy(deps: RunnerDeps, facts: DeployPipelineFacts, 
       runnerId: runner.id,
     }, deployRow)).request;
   } catch (err) {
-    // The one-active-deploy index: a concurrent Deploy inserted first.
+    // The one-active-deploy index: a concurrent Deploy inserted first — answered as if it had been seen above.
     if (!isUniqueViolation(err)) throw err;
     const winner = await deps.store.findActiveDeploy(facts.orgId, facts.pipelineId);
     if (!winner) throw err;
-    if (winner.runnerId === runner.id) return reuseActive(deps, winner);
-    throw inProgress(winner);
+    return reuseOrRefuse(winner);
   }
   deps.metrics.inc('pipeline_runner_requests_total', { status: 'queued' });
   await deps.queue.enqueue(request.id).catch((err: unknown) => {

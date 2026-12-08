@@ -8,12 +8,7 @@ export { default as WebAuthnCredential, type WebAuthnCredentialDocument, type We
 export { default as UserTotp, type UserTotpDocument, type UserTotpData } from './user-totp.js';
 export { default as PasswordLoginLockout, type PasswordLoginLockoutDocument, type PasswordLoginLockoutData } from './password-login-lockout.js';
 export { default as MfaRecoveryCodes, type MfaRecoveryCodesDocument, type MfaRecoveryCodesData } from './mfa-recovery-codes.js';
-export {
-  default as MfaResetRequest,
-  type MfaResetRequestDocument, type MfaResetRequestData,
-  type MfaResetRequestStatus,
-  MFA_RESET_REQUEST_STATUSES,
-} from './mfa-reset-request.js';
+export { default as MfaResetRequest, type MfaResetRequestDocument, type MfaResetRequestData } from './mfa-reset-request.js';
 export { default as UserPreferences, type UserPreferencesDocument, type UserPreferencesData, type NotificationPreferences, type EcosystemEmailPreferences } from './user-preferences.js';
 export { default as Organization, type OrganizationDocument, type OrganizationData } from './organization.js';
 export { default as UserOrganization, type UserOrganizationDocument, type UserOrganizationData } from './user-organization.js';
@@ -21,11 +16,11 @@ export { default as Role } from './role.js';
 export type { RoleDocument, RoleData } from './role.js';
 export { default as ServiceAccount } from './service-account.js';
 export type { ServiceAccountDocument, ServiceAccountData } from './service-account.js';
-export { default as RoleAssignment, ROLE_ASSIGNMENT_SOURCES } from './role-assignment.js';
-export type { RoleAssignmentDocument, RoleAssignmentData, RoleAssignmentSource } from './role-assignment.js';
+export { default as RoleAssignment } from './role-assignment.js';
+export type { RoleAssignmentDocument, RoleAssignmentData } from './role-assignment.js';
 export { default as Invitation, type InvitationDocument, type InvitationData } from './invitation.js';
 export { default as OrgDomain, type OrgDomainDocument, type OrgDomainData } from './org-domain.js';
-export { default as JoinRequest, type JoinRequestDocument, type JoinRequestData, type JoinRequestStatus } from './join-request.js';
+export { default as JoinRequest, type JoinRequestDocument, type JoinRequestData } from './join-request.js';
 export {
   default as ImpersonationRequest,
   type ImpersonationRequestDocument, type ImpersonationRequestData,

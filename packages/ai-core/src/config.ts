@@ -12,7 +12,7 @@
  * between cases.
  */
 
-import { envBool, envInt, envList, envStr } from '@pipeline-builder/api-core';
+import { envBool, envInt, envList, envStr, readConfigTree } from '@pipeline-builder/api-core';
 
 export interface AiCoreConfig {
   /** Wall-clock bound on one AI call, retries included, ms (`AI_REQUEST_TIMEOUT_MS`). */
@@ -45,3 +45,13 @@ export const aiCoreConfig: AiCoreConfig = {
   get openAiCompatibleContextTokens() { return envInt('OPENAI_COMPATIBLE_CONTEXT_TOKENS', 0, { min: 0 }); },
   get bedrockEnabled() { return envBool('BEDROCK_ENABLED', false); },
 };
+
+/**
+ * Read every {@link aiCoreConfig} value once, so a bad value of a getter read
+ * per call (`OPENAI_COMPATIBLE_CONTEXT_TOKENS`, `BEDROCK_ENABLED`) is recorded
+ * before the service's start-up `assertEnvValid` and refuses the boot. Each
+ * service that uses ai-core calls this from its own read-all.
+ */
+export function readEveryAiCoreSetting(): void {
+  readConfigTree(aiCoreConfig);
+}

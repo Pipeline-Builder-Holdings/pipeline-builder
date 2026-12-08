@@ -26,6 +26,28 @@ export interface ProfileLike {
   addonsHeld: string[];
   subscriptionAgeDays: number;
   complete: boolean;
+  /** The VALUE signal (seats held vs. used), when the row carries one. */
+  value?: { seatsHeld: number; activeMembers: number; newMembers: number };
+}
+
+/**
+ * Share of held seats that, sitting idle, marks an account as DISENGAGING.
+ * Idle = held − active − just-joined (onboarding is not disengagement).
+ */
+export const DISENGAGED_SEAT_SHARE = 0.5;
+
+/**
+ * Is this account quietly disengaging — most of its held seats unused?
+ *
+ * The disqualifier the profile's VALUE signal exists for: pressure on a cap at
+ * an account that has stopped using what it pays for is a CHURN SAVE, not an
+ * expansion, and offering it more capacity is the worst available outcome. An
+ * absent signal (no seats read) is not evidence of disengagement.
+ */
+export function isDisengaging(value: ProfileLike['value']): boolean {
+  if (!value || !(value.seatsHeld > 0)) return false;
+  const idle = value.seatsHeld - value.activeMembers - value.newMembers;
+  return idle / value.seatsHeld >= DISENGAGED_SEAT_SHARE;
 }
 
 /** The pressure band a dimension must reach to count as "under pressure". */

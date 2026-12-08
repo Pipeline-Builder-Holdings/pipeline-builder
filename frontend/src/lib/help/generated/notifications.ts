@@ -1,6 +1,6 @@
 // GENERATED FROM docs/notifications.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 487c1072cf0c81f35f39ed6e12d6242b5d6e687af3cd40256ee4487d767cdf01
+// SOURCE-SHA256: 4b9dbbeca96b27141b253a3a93dd5c6d7555907f0f0d2c9b410f4361c0ef7764
 // SPDX-License-Identifier: Apache-2.0
 import { Bell } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -209,12 +209,12 @@ export const notificationsTopic: HelpTopic = {
             [
               "EMAIL_ENABLED",
               "false",
-              "The master switch. Anything but the literal string true is off."
+              "The master switch. true, 1, yes or on (any case) turns it on; false, 0, no, off or blank leave it off; any other value refuses the platform service's boot."
             ],
             [
               "EMAIL_PROVIDER",
               "smtp",
-              "smtp or ses. An unrecognized value logs a warning and falls back to SMTP."
+              "smtp or ses (any case). Any other value refuses the platform service's boot."
             ],
             [
               "EMAIL_FROM",
@@ -420,7 +420,7 @@ export const notificationsTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Platform-wide alerts (tenancy: platform, or no tenancy label) go to the ops-team Slack channels — #ops-pager for severity: critical, #ops-warnings for severity: warning. Per-org alerts (tenancy: org + an org_id label) are relayed to the ops-center service instead and never reach the ops channels; the route sets continue: false."
+          "content": "Platform-wide alerts (tenancy: platform, or no tenancy label) go to the ops-team Slack channels — #ops-pager for severity: critical, #ops-warnings for severity: warning. Per-org alerts (tenancy: org + an org_id label) are relayed to the ops-center service instead and never reach the ops channels; the route sets continue: false. Both Slack receivers send resolved notifications too, and mark them: the title starts [RESOLVED] once every alert in the group has resolved, and each resolved alert in the text is prefixed RESOLVED, so a recovery never reads as a fresh incident."
         },
         {
           "type": "text",
@@ -769,7 +769,7 @@ export const notificationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The external address is verify-on-add. Saving a new address emails a single-use link, valid 24 hours, to that address. It receives nothing until its owner opens /notifications/confirm and presses the button — an explicit click, so a mail scanner following the link cannot burn the token. Until then the badge reads Pending confirmation (or Confirmation link expired), and Resend confirmation issues a fresh link. The catalog permits a raw address recipient on N30–N33, the remediation notices N36–N39 and the tidying digest N41 only; the relay rejects it on every other event."
+          "content": "The external address is verify-on-add. Saving a new address emails a single-use link, valid 24 hours, to that address. It receives nothing until its owner opens /notifications/confirm and presses the button — an explicit click, so a mail scanner following the link cannot burn the token. Until then the badge reads Pending confirmation (or Confirmation link expired), and Resend confirmation issues a fresh link. Of the notices routed here, the catalog permits a raw address recipient on N30–N33, the remediation notices N36–N39 and the tidying digest N41; elsewhere only the anonymous-submission notices N1, N3 and N4 (to the submitter's own address) take one, and the relay rejects it on every other event."
         },
         {
           "type": "text",

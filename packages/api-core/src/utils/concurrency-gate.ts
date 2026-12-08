@@ -162,9 +162,13 @@ export function createKeyedConcurrencyGate<K>(opts: KeyedConcurrencyGateOptions<
   function release(key: K): void {
     bump(key, -1);
     // Scan in arrival order for the first waiter that may now start. Not the
-    // blind hand-off of the count gate — see the note above.
-    const index = waiting.findIndex((w) => admissible(w.key));
-    if (index !== -1) {
+    // blind hand-off of the count gate — see the note above. Repeated until
+    // none is admissible: a RAISED limit (or a release that relaxes the
+    // per-key policy for more than one waiter) has room for more than one, and
+    // admitting one per release left callers queued beside idle slots.
+    for (;;) {
+      const index = waiting.findIndex((w) => admissible(w.key));
+      if (index === -1) break;
       const [next] = waiting.splice(index, 1);
       bump(next.key, 1);
       next.admit();

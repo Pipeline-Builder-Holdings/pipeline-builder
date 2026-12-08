@@ -57,7 +57,11 @@ export function createRestorePluginRoutes(quotaService: QuotaService): Router {
         // so a stale id on a live row is harmless until it is deleted again.
         await withTenantTx((tx) => tx.update(schema.plugin).set({ deleteBatchId: null }).where(eq(schema.plugin.id, restoredResult.restored.id)))
           .catch((err: unknown) => ctx.log('WARN', 'Could not clear the restored version\'s delete batch id', { id: restoredResult.restored.id, error: String(err) }));
-        await pluginService.setQuotaSnapshot(restoredResult.restored.id, slot.reservation.quota.resetAt ?? null);
+        // Best-effort too: the restore has landed, so a failure here must not
+        // answer 500 (and skip the audit). Unrecorded, a later delete of the
+        // row refunds nothing — the slot is never refunded twice.
+        await pluginService.setQuotaSnapshot(restoredResult.restored.id, slot.reservation.quota.resetAt ?? null)
+          .catch((err: unknown) => ctx.log('WARN', 'Could not record the restored version\'s quota period', { id: restoredResult.restored.id, error: String(err) }));
         return restoredResult;
       },
     );

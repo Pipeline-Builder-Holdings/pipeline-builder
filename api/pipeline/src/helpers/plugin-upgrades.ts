@@ -165,9 +165,14 @@ async function ownCandidates(name: string, orgId: string, parentOrgId?: string):
   return (parentOrgId ? await runWithTenantContext({ isSuperAdmin: true }, read) : await read()) as Candidate[];
 }
 
+/** The step's declared `filter.version` (trimmed), or null when unversioned. */
+export function declaredVersionOf(step: PluginStepRef): string | null {
+  return typeof step.filter?.version === 'string' && step.filter.version.trim() !== '' ? step.filter.version.trim() : null;
+}
+
 /** What the declared pin means for "satisfying the pin" (an exact pin reads as its caret range). */
 function pinSpec(step: PluginStepRef): { pin: StepUpgrade['pin']; declared: string | null; spec: string | null } {
-  const declared = typeof step.filter?.version === 'string' && step.filter.version.trim() !== '' ? step.filter.version.trim() : null;
+  const declared = declaredVersionOf(step);
   if (declared === null) return { pin: 'none', declared, spec: null };
   if (isVersionRange(declared)) return { pin: 'range', declared, spec: declared };
   return { pin: 'exact', declared, spec: `^${declared}` };

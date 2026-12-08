@@ -6,8 +6,8 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/TypeScript-6%20%7C%207-blue?logo=typescript&logoColor=white" alt="TypeScript">
-  <img src="https://img.shields.io/badge/AWS%20CDK-2.263-orange?logo=amazonaws&logoColor=white" alt="AWS CDK">
-  <img src="https://img.shields.io/badge/Node.js-%E2%89%A524.21-brightgreen?logo=nodedotjs&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/AWS%20CDK-2.278-orange?logo=amazonaws&logoColor=white" alt="AWS CDK">
+  <img src="https://img.shields.io/badge/Node.js-%E2%89%A526.14-brightgreen?logo=nodedotjs&logoColor=white" alt="Node.js">
   <img src="https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs&logoColor=white" alt="Next.js">
 </p>
 
@@ -167,7 +167,7 @@ flowchart LR
 | Testing | 14 | Jest, Pytest, Cypress, Playwright, k6, Postman, Artillery |
 | Artifact & Registry | 16 | Docker, ECR, GHCR, npm, PyPI, Maven, NuGet, Cargo |
 | Deploy | 13 | Terraform, CloudFormation, Kubernetes, Helm, Pulumi, ECS, Lambda, CDK |
-| Infrastructure | 5 | CDK synth, manual approval, S3 cache, shell |
+| Infrastructure | 4 | Manual approval (built-in and custom), S3 cache, shell — plus the managed CDK synth step |
 | Monitoring | 3 | Datadog, New Relic, Sentry |
 | Notification | 5 | Slack, Teams, PagerDuty, email, GitHub status |
 | AI | 1 | Dockerfile generation (multi-provider) |
@@ -382,6 +382,7 @@ The full docs hub is **[docs/](docs/README.md)**, grouped by task. For a term, s
 | [Billing Providers](docs/billing-providers.md) | Stripe and AWS Marketplace setup |
 | [Billing Add-on Bundles](docs/billing-bundles.md) | Stackable add-ons that raise pooled caps and unlock features |
 | [Billing Discounts](docs/billing-discounts.md) | Coupon codes and usage credits |
+| [API Quotas](docs/quotas.md) | How calls are metered (apiCalls vs automationCalls), the exempt list, and what a 429 `QUOTA_EXCEEDED` looks like |
 
 ### Operate
 
@@ -396,6 +397,7 @@ The full docs hub is **[docs/](docs/README.md)**, grouped by task. For a term, s
 | [Incident Webhook](docs/incidents-webhook.md) | Connect PagerDuty, Datadog, or Alertmanager for change failure rate and MTTR |
 | [Support](docs/support.md) | Support cases with a stated response target: named contacts, three levels, severity, measured first response |
 | [On-call Paging](docs/oncall-paging.md) | Waking a human for support criticals through PagerDuty Events v2 — off by default |
+| [Release Notes](docs/release-notes.md) | What changed in each release, why, and what you will see |
 
 ### Runbooks
 

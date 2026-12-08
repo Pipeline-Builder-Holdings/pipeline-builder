@@ -171,6 +171,8 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-core', () => stubModule('@p
 }));
 
 // -- Service / helper stubs (routers must import; reads return empty) ---------
+// The boot's read-every-setting pass reads real env through the shared packages, stubbed here.
+jest.unstable_mockModule('../src/read-every-setting.js', () => ({ readEveryPipelineSetting: () => undefined }));
 jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({
   pipelineService: {
     findPaginated: jest.fn(async () => ({ data: [], total: 0, limit: 25, offset: 0, hasMore: false })),

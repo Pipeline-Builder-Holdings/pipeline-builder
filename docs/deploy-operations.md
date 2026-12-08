@@ -419,7 +419,7 @@ Tenant organizations' unused plugin versions are tidied by a separate daily job 
 
 ## Service mesh (Istio ambient)
 
-All targets run an Istio ambient mesh with STRICT mTLS and identity authz.
+The three Kubernetes targets (minikube, ec2, eks) run an Istio ambient mesh with STRICT mTLS and identity authz; docker compose runs no mesh.
 
 ```bash
 kubectl get pods -n istio-system            # istiod, ztunnel, istio-cni Ready
@@ -447,14 +447,14 @@ See [Service Mesh](service-mesh.md) for the full troubleshooting table.
 
 ### Lean deploy (`LEAN=1`)
 
-When the full stack **plus the Istio mesh** exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — `LEAN=1` brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, promtail, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses every workload to a single replica.
+When the full stack **plus the Istio mesh** exceeds ~8 vCPU — an ~8-core laptop, or a smaller EC2 instance — `LEAN=1` brings up the core stack and mesh only. It omits the optional observability and admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica.
 
 Supported on:
 
 - **minikube** — `LEAN=1 deploy/local/minikube/bin/setup.sh`
 - **ec2** — at launch via the CFN `Lean` param (`LEAN=1 deploy/aws/ec2/bin/setup.sh`, or `pipeline-manager infra provision --target ec2 --lean`), or on the box with `LEAN=1 sudo -E bash deploy/aws/ec2/bin/startup.sh` (`-E` preserves the env through `sudo`)
 
-It lets ec2 run on a **t3.xlarge** instead of a t3.2xlarge. Both targets drive the same `lean_filter`. Full stack is the default for larger machines; eks is unaffected. See [Service Mesh: LEAN mode](service-mesh.md#lean-mode-trimming-the-footprint).
+It lets ec2 run on a **t3.xlarge** instead of a t3.2xlarge. Both targets drive the same `pb_lean_filter` (`deploy/bin/k8s-resources.sh`). Full stack is the default for larger machines; eks is unaffected. See [Service Mesh: LEAN mode](service-mesh.md#lean-mode-trimming-the-footprint).
 
 ### Lifecycle scripts (minikube + ec2)
 
@@ -466,7 +466,7 @@ Both single-node targets share a `setup.sh` / `startup.sh` / `shutdown.sh` triad
 | `startup.sh` | The fast **resume** of a stopped cluster: reconnects port-forwards on minikube, re-mounts host data and iptables on ec2. No re-install, no re-apply |
 | `shutdown.sh` | A graceful `minikube stop` |
 
-**Sizing overrides.** `setup.sh` (minikube) and `startup.sh` (ec2) take env-var overrides: `DISK_SIZE=60g` (VM disk; default 30g minikube, 40g ec2), `ISTIO_VERSION=…`, `LEAN=1`.
+**Sizing overrides.** `setup.sh` (minikube) and `startup.sh` (ec2) take env-var overrides: `DISK_SIZE=60g` (VM disk; default 30g minikube, 80g ec2), `ISTIO_VERSION=…`, `LEAN=1`.
 
 **CPU, memory and disk size are applied only at cluster CREATE.** When an existing cluster is found, the scripts **resume** it with data preserved, unless you ask to recreate: on a TTY they **prompt** (default: keep), or set **`RECREATE=y`** to rebuild non-interactively. On minikube that WIPES `/data`; on ec2 it rebuilds the cluster but host `$DATA_DIR` data survives, so clear it to truly wipe. Back up first with `backup.sh` if needed.
 
@@ -760,7 +760,7 @@ In `alert-rules.yml` on **all four targets**, from the pipeline service's `/metr
 | Alert | Fires when | Severity |
 |-------|-----------|----------|
 | `RunnerDeployGrantReuse` | any deploy job grant was presented again after its exchange (`increase(pipeline_runner_deploy_grant_rejections_total{reason="reused"}[15m]) > 0`) | critical |
-| `RunnerDeployPlatformFailures` | deploys failing with failure class `platform` (`pipeline_runner_deploy_failures_total{class="platform"}`): the platform side of the path — grant exchange, the job's reads through its session, delivery — not the customer's account | warning |
+| `RunnerDeployPlatformFailures` | 3 or more deploys in 30 minutes failing with failure class `platform` (`pipeline_runner_deploy_failures_total{class="platform"}`): the platform side of the path — grant exchange, the job's reads through its session, delivery — not the customer's account | warning |
 | `RunnerDeployStuck` | a deploying request is past its `RUNNER_DEPLOY_DEADLINE_MINUTES` deadline (`max(pipeline_runner_deploys_overdue) > 0` for 10 min): the status poll or the deadline cancel is not running | warning |
 | `SourceOptionsRunnerUnreachable` | 5 or more Source connection listings in 30 minutes could not reach a runner or got an answer that does not parse (`pipeline_source_options_unavailable_total{reason="runner_unreachable"}`): people fall back to pasting a connection ARN | warning |
 | `RunnerReportingEventsFailing` | CodePipeline events have sat in an account connector's reporting dead-letter queue for 30 minutes (`pipeline_runner_reporting_failed_events`, from each connector's `events:1` health ping): runs are missing from reports and DORA | warning |
@@ -771,7 +771,7 @@ In `alert-rules.yml` on **all four targets**, from the pipeline service's `/metr
 - **Reading a private repository with the stored GitHub token** (Generate from Git, `inspect_repository`): an answer of `REPOSITORY_STORED_TOKEN_UNAVAILABLE` names why — no runner (the runner's role holds `secretsmanager:GetSecretValue` on the GitHub token secrets, `pipeline-builder/*/github-token[-??????]` and `pipeline-builder/*/github-token/*`), a runner that can't be reached, or no token stored in the runner's region (`pipeline-manager infra store-github-token --region <region> [--owner <owner>]`). The runner logs each inspection without the token; the pipeline service's `runner-repository-inspect` logs name the failing runner.
 - **Reading a repository through a CodeConnections connection** (Generate from Git, `inspect_connection_start` / `_status` / `_stop`): the runner starts its stack's inspect CodeBuild project (`pipeline-builder-inspect-<runnerId>`, small compute, 10-minute build timeout, no VPC, unprivileged) with the repository as a CodeConnections source override, and the platform polls it every 5 seconds for up to 6 minutes. When the platform gives up — the 6-minute deadline, the person cancelling or leaving, or any failure after the start — it sends `inspect_connection_stop` (best-effort; it never delays the answer), so an abandoned build doesn't run on to its 10-minute timeout. Each read is one short build — about a minute, billed by CodeBuild by the minute. An answer of `REPOSITORY_CONNECTION_READ_FAILED` names why in `details.reason`; `clone_failed` means the build's DOWNLOAD_SOURCE phase failed (the connection's app isn't installed on the repository's owner, or the branch isn't there — the build's log group `/aws/codebuild/pipeline-builder-inspect-<runnerId>` says which), `region_unsupported` that the connection isn't in the runner stack's own region, `busy` that the project is at its 2 concurrent builds. The snapshot lands in the stack's results bucket as `<build uuid>.json`, which only the runner can read; it stays re-readable, so a status reply lost in transit is simply polled again, and the bucket's lifecycle deletes it after a day.
 - **`SourceOptionsRunnerUnreachable`**: the Source connection picker lists an account's CodeConnections connections through the runner (a signed `list_sources`). Failing listings mean the runner can't be reached or answers with something that doesn't parse. Check its health on the Pipeline runners page, the pipeline service's `runner-source-options` logs and the runner Lambda's logs in its account. Deploys are unaffected: the deploy pre-check doesn't block when the runner can't be reached.
-- **`RunnerReportingEventsFailing`**: an account connector's events Lambda failed three times to deliver CodePipeline state changes, so they wait in its dead-letter queue. The Pipeline runners page shows which connector ("Reporting: … failed"). Check its events Lambda's logs in its account (the `reporting-ingest` key, the platform URL), then `pipeline-manager infra redrive-events --region <home region>`.
+- **`RunnerReportingEventsFailing`**: an account connector's events Lambda failed three times to deliver CodePipeline state changes, so they wait in its dead-letter queue. The Pipeline runners page shows which connector ("Reporting: … failed"). Check its events Lambda's logs in its account (the `reporting-ingest` key, the platform URL), then `pipeline-manager infra redrive-events --region <home region>` (add `--stack <connector stack>` when that region holds more than one connector with reporting).
 
 `pipeline_runner_deploys_total{outcome}` and `pipeline_runner_deploy_duration_seconds` are not alerted on.
 

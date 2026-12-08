@@ -64,7 +64,7 @@ import {
 import { deliverOffer, offerEmailText, type OfferEmailFacts, type PressurePoint } from './offers-notify.js';
 import { sweepExpiredOffers } from './offers-outcome.js';
 import { PRESSURE_RATIO, type ProfileLike } from './offers-rules.js';
-import { MANAGEABLE_SUBSCRIPTION_STATUSES } from './subscription-status.js';
+import { ENTITLED_SUBSCRIPTION_STATUSES } from './subscription-status.js';
 import { OfferExclusion } from '../models/offer-exclusion.js';
 import { Offer } from '../models/offer.js';
 import { Subscription } from '../models/subscription.js';
@@ -104,7 +104,7 @@ export interface OfferCycleResult {
 }
 
 /**
- * Run one cycle over every manageable subscription.
+ * Run one cycle over every subscription in good standing.
  *
  * Walks a cursor rather than loading accounts into memory, as the profile cycle
  * and `batchEvaluatePromotion` do. One account's failure is logged and skipped:
@@ -120,7 +120,13 @@ export async function runOfferCycle(now: Date = new Date()): Promise<OfferCycleR
   // as a live one and hold the account's slot for no reason.
   await sweepExpiredOffers(now);
 
-  const cursor = Subscription.find({ status: { $in: [...MANAGEABLE_SUBSCRIPTION_STATUSES] } }).cursor();
+  // Accounts in GOOD STANDING only. `past_due` is in dunning (and past its grace
+  // holds only the developer baseline), and an account cancelling at period end
+  // has already churned: an expansion offer to either is the wrong conversation.
+  const cursor = Subscription.find({
+    status: { $in: [...ENTITLED_SUBSCRIPTION_STATUSES] },
+    cancelAtPeriodEnd: { $ne: true },
+  }).cursor();
 
   for await (const sub of cursor) {
     const orgId = sub.orgId;
@@ -341,6 +347,13 @@ export async function loadProfiles(orgId: string): Promise<RunProfile[]> {
     addonsHeld: r.addonsHeld ?? [],
     subscriptionAgeDays: r.subscriptionAgeDays ?? 0,
     complete: r.complete === true,
+    ...(r.value ? {
+      value: {
+        seatsHeld: r.value.seatsHeld ?? 0,
+        activeMembers: r.value.activeMembers ?? 0,
+        newMembers: r.value.newMembers ?? 0,
+      },
+    } : {}),
   }));
 }
 

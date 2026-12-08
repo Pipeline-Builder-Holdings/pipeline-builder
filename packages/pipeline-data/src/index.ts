@@ -28,6 +28,7 @@
 
 // Typed configuration
 export { pipelineDataConfig } from './config.js';
+export { readEveryPipelineDataSetting } from './read-every-setting.js';
 export type { PipelineDataConfig } from './config.js';
 
 // Database
@@ -100,6 +101,8 @@ export {
   listActiveSupportContacts,
   isSupportContact,
   designateSupportContact,
+  type SupportContactCaps,
+  type DesignateOutcome,
   revokeSupportContact,
   // The premium UPGRADE subset. Separate from the baseline contact functions
   // because the two answer to separate caps: an account holds N contacts and

@@ -197,6 +197,27 @@ describe('internal-http error surface', () => {
     expect((err as InstanceType<typeof DownstreamError>).details).toBeUndefined();
   });
 
+  it('a transport failure names no internal address — the message reaches the model (and the user)', async () => {
+    // A port nothing listens on: the raw error is `connect ECONNREFUSED 127.0.0.1:<port>`.
+    const dead = await new Promise<number>((resolve) => {
+      const srv = http.createServer();
+      srv.listen(0, '127.0.0.1', () => {
+        const { port } = srv.address() as AddressInfo;
+        srv.close(() => resolve(port));
+      });
+    });
+    const { Config } = await import('@pipeline-builder/pipeline-core');
+    const services = Config.get('server').services;
+    const restore = Config.overrideScoped('server', { services: { ...services, pipelinePort: dead } });
+    try {
+      const err = await pipelineClient('Bearer USER').get('/pipelines').catch((e: unknown) => e) as Error;
+      expect(err.message).toBe('GET /pipelines -> unreachable');
+      expect(err.message).not.toMatch(/127\.0\.0\.1|ECONNREFUSED|\d{4,5}/);
+    } finally {
+      restore();
+    }
+  });
+
   it('ignores a 429 code that is not a plain ErrorCode identifier', async () => {
     handler = reply({ code: 'drop table; <script>' }, 429);
     const err = await pipelineClient('Bearer USER').get('/x').catch((e: unknown) => e);
@@ -220,6 +241,19 @@ describe('internal-http — timeouts and the turn\'s abort signal', () => {
     await expect(pending).rejects.toThrow('client went away');
   });
 
+  it('CANCELS the forwarded request on abort — the peer sees its connection close, so a delegated generation stops too', async () => {
+    let peerClosed!: () => void;
+    const closed = new Promise<void>((resolve) => { peerClosed = resolve; });
+    handler = (_req, res) => { res.on('close', () => peerClosed()); };
+    const ctrl = new AbortController();
+    const pending = pluginClient('Bearer USER', undefined, ctrl.signal).post('/plugins/generate', { prompt: 'x' }, { generation: true });
+    await new Promise((r) => setTimeout(r, 50));
+    ctrl.abort(new Error('client went away'));
+    await expect(pending).rejects.toThrow('client went away');
+    // Within a moment — not at the generation timeout (minutes).
+    await expect(Promise.race([closed.then(() => 'closed'), new Promise((r) => setTimeout(() => r('still open'), 300))])).resolves.toBe('closed');
+  });
+
   it('never sends a call whose turn has ALREADY aborted', async () => {
     const ctrl = new AbortController();
     ctrl.abort(new Error('gone'));
@@ -238,7 +272,7 @@ describe('internal-http — timeouts and the turn\'s abort signal', () => {
 
   it('refuses a response body over the cap rather than buffering it', async () => {
     handler = reply({ rows: 'x'.repeat(10_000) });
-    await expect(quotaClient('Bearer USER').get('/quotas')).rejects.toThrow(/exceeded 4096 bytes/);
+    await expect(quotaClient('Bearer USER').get('/quotas')).rejects.toThrow('GET /quotas -> response too large');
   });
 });
 

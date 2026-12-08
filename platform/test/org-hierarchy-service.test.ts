@@ -128,7 +128,8 @@ jest.unstable_mockModule('../src/helpers/org-hierarchy.js', () => ({
 }));
 jest.unstable_mockModule('../src/models/index.js', () => ({
   Organization: {
-    findById: (id: string) => queryChain(orgs.get(String(id)) ?? null),
+    // Mongo casts a 24-hex id case-insensitively, so a re-cased id finds the row.
+    findById: (id: string) => queryChain(orgs.get(String(id).toLowerCase()) ?? null),
     find: (q: any) => {
       // The session-bound downward walk: live direct children of a frontier.
       if (q?.parentOrgId?.$in) {
@@ -247,6 +248,19 @@ describe('move — refusals', () => {
     expect(mockOrgUpdateOne).not.toHaveBeenCalled();
   });
 
+  // ObjectId hex is case-insensitive: Mongo finds the row whichever way the id
+  // is cased, but `parentOrgId` is a STRING column compared exactly. A re-cased
+  // id must not slip past the self / has-teams checks, nor be stored.
+  it('refuses self-parenting spelled with a re-cased id', async () => {
+    await expect(orgHierarchyService.move(ROOT_B, ROOT_B.toUpperCase())).rejects.toThrow('ORG_MOVE_SELF');
+    expect(mockOrgUpdateOne).not.toHaveBeenCalled();
+  });
+
+  it('refuses a root with teams addressed by a re-cased id', async () => {
+    await expect(orgHierarchyService.move(ROOT_A.toUpperCase(), ROOT_B)).rejects.toThrow('ORG_MOVE_HAS_TEAMS');
+    expect(mockOrgUpdateOne).not.toHaveBeenCalled();
+  });
+
   it('refuses a root whose only teams are SOFT-deleted (a restore would nest two deep)', async () => {
     orgs.set(TEAM, { ...orgs.get(TEAM)!, deletedAt: new Date() });
     await expect(orgHierarchyService.move(ROOT_A, ROOT_B)).rejects.toThrow('ORG_MOVE_HAS_TEAMS');
@@ -310,6 +324,13 @@ describe('move — re-sync', () => {
   it('team → standalone is refused when its members exceed the default tier\'s seat preset', async () => {
     members.set(TEAM, ['t1', 't2']); // developer preset: 1 seat
     await expect(orgHierarchyService.move(TEAM, null)).rejects.toThrow('ORG_SEAT_LIMIT');
+  });
+
+  it('stores the destination in its canonical lowercase spelling, whatever the request cased it as', async () => {
+    const result = await orgHierarchyService.move(TEAM, ROOT_B.toUpperCase());
+    const [, update] = mockOrgUpdateOne.mock.calls[0] as [any, any];
+    expect(update.$set.parentOrgId).toBe(ROOT_B);
+    expect(result.toParentOrgId).toBe(ROOT_B);
   });
 
   it('root without teams → team under a root: seeded exactly like a created team', async () => {

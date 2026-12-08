@@ -43,7 +43,7 @@ import type { RoleWithMembers } from './roles-service.js';
 import { toOrgId } from '../helpers/org-id.js';
 import { isSameId } from '../helpers/same-id.js';
 import { publishUserRevocation, publishUsersRevocation } from '../helpers/session-revocation.js';
-import { Role, RoleAssignment, User, UserOrganization } from '../models/index.js';
+import { IdpGroupMapping, Role, RoleAssignment, User, UserOrganization } from '../models/index.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('role-crud');
@@ -275,8 +275,8 @@ export interface RoleSnapshot {
 }
 
 /**
- * Delete a custom Role and all its assignments, bumping `claimsVersion` for each
- * affected member. Seeded (`system`) Roles can't be deleted. Returns what the
+ * Delete a custom Role, all its assignments and every IdP group mapping's
+ * reference to it, bumping `claimsVersion` for each affected member. Seeded (`system`) Roles can't be deleted. Returns what the
  * Role granted and how many users lost it, for the audit row.
  * Throws `RL_ROLE_NOT_FOUND`, `RL_SYSTEM_IMMUTABLE`.
  */
@@ -306,6 +306,10 @@ export async function deleteRole(
       .map((m) => m.userId)
       .filter((id): id is mongoose.Types.ObjectId => !!id);
     await RoleAssignment.deleteMany({ roleId }, { session });
+    // IdP group mappings name Roles by id: a deleted Role left in `roleIds`
+    // keeps a mapping promising a grant that no longer exists. Pulled in the
+    // same transaction, so the Role and every reference to it go together.
+    await IdpGroupMapping.updateMany({ organizationId: oid, roleIds: roleId }, { $pull: { roleIds: roleId } }, { session });
     await Role.deleteOne({ _id: roleId }, { session });
     if (bumpedMemberIds.length > 0) {
       await User.updateMany({ _id: { $in: bumpedMemberIds } }, { $inc: { claimsVersion: 1 } }, { session });

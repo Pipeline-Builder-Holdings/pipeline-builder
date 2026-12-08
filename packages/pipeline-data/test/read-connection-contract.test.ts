@@ -55,9 +55,9 @@ describe('the read connection cannot become the primary', () => {
     // replica is ever reached from, since Lambda invocations are short-lived and
     // do not open a second pool.
     expect(readConnection).toContain("envInt('DB_READ_MAX_POOL_SIZE'");
-    const readDflt = Number(/envInt\('DB_READ_MAX_POOL_SIZE',\s*(\d+)\)/.exec(readConnection)?.[1]);
+    const readDflt = Number(/envInt\('DB_READ_MAX_POOL_SIZE',\s*(\d+)[,)]/.exec(readConnection)?.[1]);
     const primary = read('postgres-connection.ts');
-    expect(primary).toContain("envInt('DRIZZLE_MAX_POOL_SIZE', defaultPoolSize)");
+    expect(primary).toContain("envInt('DRIZZLE_MAX_POOL_SIZE', defaultPoolSize, { min: 1 })");
     const longRunning = Number(/defaultPoolSize = isLambda \? \d+ : (\d+)/.exec(primary)?.[1]);
     expect({ readDflt: Number.isFinite(readDflt), longRunning: Number.isFinite(longRunning) })
       .toEqual({ readDflt: true, longRunning: true });

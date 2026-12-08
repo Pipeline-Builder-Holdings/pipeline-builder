@@ -31,7 +31,7 @@ import {
 import { incCounter, setGauge } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { runWithTenantContext, schema, withTenantTx, type PluginKeptSetupImage } from '@pipeline-builder/pipeline-data';
-import { and, asc, count, eq, lte, ne } from 'drizzle-orm';
+import { and, asc, count, eq, gt, lte, ne } from 'drizzle-orm';
 
 import { isUuid } from './ecosystem/util.js';
 import { persistVersion } from './version-persist.js';
@@ -257,6 +257,9 @@ export async function sweepKeptSetupImages(now = new Date()): Promise<{ discarde
   }
 }
 
+/** How long a promotion holds its kept image back from the TTL sweep (re-verify, re-scan, store). */
+const PROMOTION_CLAIM_MS = 60 * 60_000;
+
 /** What a promotion stored. */
 export interface PromotionResult {
   plugin: { id: string; name: string; version: string; imageDigest: string | null };
@@ -281,8 +284,28 @@ export async function promoteKeptSetupImage(id: string, actor: { orgId: string; 
   // Past its expiry the image belongs to the TTL sweep, which may already be
   // deleting it from the registry: a version promoted now could pin an image
   // that is gone a moment later. Expired is gone, whether or not the sweep has
-  // reached the row yet.
-  if (row.expiresAt.getTime() <= Date.now()) throw new AppError(404, ErrorCode.NOT_FOUND, 'Kept setup image not found (it expired)');
+  // reached the row yet. A live row is CLAIMED for the promotion — its expiry
+  // pushed out, conditional on it not having passed — so an expiry falling
+  // while the image is re-verified and re-scanned can't hand it to the sweep.
+  const claimedUntil = new Date(Math.max(row.expiresAt.getTime(), Date.now() + PROMOTION_CLAIM_MS));
+  const [claimed] = await withTenantTx((tx) => tx.update(T)
+    .set({ expiresAt: claimedUntil })
+    .where(and(eq(T.id, row.id), gt(T.expiresAt, new Date())))
+    .returning({ id: T.id }));
+  if (!claimed) throw new AppError(404, ErrorCode.NOT_FOUND, 'Kept setup image not found (it expired)');
+  try {
+    return await promoteClaimed(row, actor);
+  } catch (err) {
+    // Not stored: the row keeps its own expiry (best-effort; the claim lapses on its own).
+    await withTenantTx((tx) => tx.update(T).set({ expiresAt: row.expiresAt }).where(eq(T.id, row.id)))
+      .catch((e: unknown) => logger.warn('Kept setup image expiry not restored after a failed promotion', { id: row.id, error: errorMessage(e) }));
+    throw err;
+  }
+}
+
+/** {@link promoteKeptSetupImage} once the row is claimed: the current gates, then the store. */
+async function promoteClaimed(row: PluginKeptSetupImage, actor: { orgId: string; userId: string }): Promise<PromotionResult> {
+  const T = schema.pluginKeptSetupImage;
   const build = row.build as unknown as KeptBuild;
   const subject = { pluginName: row.pluginName, pluginVersion: row.pluginVersion, imageDigest: row.imageDigest, keptSetupImageId: row.id };
 

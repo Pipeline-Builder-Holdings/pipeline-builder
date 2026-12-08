@@ -132,13 +132,13 @@ export function loadPluginBuildConfig(): PluginBuildConfig {
       standard: envInt('PLUGIN_ORG_BUILD_SLOTS_STANDARD', 5, { min: 1 }),
       flexible: envInt('PLUGIN_ORG_BUILD_SLOTS_FLEXIBLE', 8, { min: 1 }),
     },
-    maxAttempts: envInt('PLUGIN_BUILD_MAX_ATTEMPTS', 2),
-    backoffDelayMs: envInt('PLUGIN_BUILD_BACKOFF_DELAY_MS', 5_000),
-    workerTimeoutMs: envInt('PLUGIN_BUILD_WORKER_TIMEOUT_MS', 10_000),
-    tempDirMaxAgeMs: envInt('TEMP_DIR_MAX_AGE_MS', 14_400_000),
-    dlqMaxAttempts: envInt('PLUGIN_DLQ_MAX_ATTEMPTS', 3),
-    dlqBackoffBaseMs: envInt('PLUGIN_DLQ_BACKOFF_BASE_MS', 300_000),
-    dlqMaxSize: envInt('PLUGIN_DLQ_MAX_SIZE', 20),
+    maxAttempts: envInt('PLUGIN_BUILD_MAX_ATTEMPTS', 2, { min: 1 }),
+    backoffDelayMs: envInt('PLUGIN_BUILD_BACKOFF_DELAY_MS', 5_000, { min: 0 }),
+    workerTimeoutMs: envInt('PLUGIN_BUILD_WORKER_TIMEOUT_MS', 10_000, { min: 1 }),
+    tempDirMaxAgeMs: envInt('TEMP_DIR_MAX_AGE_MS', 14_400_000, { min: 1 }),
+    dlqMaxAttempts: envInt('PLUGIN_DLQ_MAX_ATTEMPTS', 3, { min: 1 }),
+    dlqBackoffBaseMs: envInt('PLUGIN_DLQ_BACKOFF_BASE_MS', 300_000, { min: 0 }),
+    dlqMaxSize: envInt('PLUGIN_DLQ_MAX_SIZE', 20, { min: 1 }),
   };
 }
 
@@ -146,15 +146,15 @@ export function loadDatabaseConfig(): DatabaseConfig {
   return {
     postgres: {
       host: envStr('DB_HOST', DEFAULT_DB_HOST),
-      port: envInt('DB_PORT', DEFAULT_DB_PORT),
+      port: envInt('DB_PORT', DEFAULT_DB_PORT, { min: 1, max: 65_535 }),
       database: envStr('DATABASE', 'pipeline_builder'),
       user: envStr('DB_USER', 'postgres'),
       password: envStr('DB_PASSWORD', ''),
     },
     drizzle: {
-      maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', 20),
-      idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000),
-      connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000),
+      maxPoolSize: envInt('DRIZZLE_MAX_POOL_SIZE', 20, { min: 1 }),
+      idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1 }),
+      connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
     },
   };
 }
@@ -187,8 +187,8 @@ export function loadObservabilityConfig(): ObservabilityConfig {
 export function loadDockerConfig(): BuildConfig {
   return {
     tempRoot: envStr('DOCKER_BUILD_TEMP_ROOT', path.join(process.cwd(), 'tmp')),
-    timeoutMs: envInt('DOCKER_BUILD_TIMEOUT_MS', 900_000),
-    pushTimeoutMs: envInt('DOCKER_PUSH_TIMEOUT_MS', 300_000),
+    timeoutMs: envInt('DOCKER_BUILD_TIMEOUT_MS', 900_000, { min: 1 }),
+    pushTimeoutMs: envInt('DOCKER_PUSH_TIMEOUT_MS', 300_000, { min: 1 }),
     buildkitAddr: envStr('BUILDKIT_HOST', 'unix:///run/buildkit/buildkitd.sock'),
     signingPublicKeyFile: envStr('PLUGIN_SIGNING_PUBLIC_KEY_FILE', '/etc/pipeline-builder/plugin-signing/plugin-signing.pub'),
   };

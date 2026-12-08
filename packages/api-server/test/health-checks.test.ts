@@ -103,11 +103,13 @@ describe('combineHealthChecks', () => {
     await expect(fn()).resolves.toEqual({ postgres: 'connected', redis: 'disconnected' });
   });
 
-  it('does not let one probe throwing take down the merge', async () => {
+  it('REGRESSION: a probe that throws reports disconnected — never vanishes into a false-healthy /ready', async () => {
+    // Merged as `{}`, the throwing probe's dependency was simply absent and
+    // /ready answered 200 for a service whose dependency check had failed.
     const fn = combineHealthChecks(
       async () => ({ postgres: 'connected' }),
       async () => { throw new Error('probe blew up'); },
     );
-    await expect(fn()).resolves.toEqual({ postgres: 'connected' });
+    await expect(fn()).resolves.toEqual({ postgres: 'connected', probe2: 'disconnected' });
   });
 });

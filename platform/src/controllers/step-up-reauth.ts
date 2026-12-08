@@ -64,7 +64,7 @@ const logger = createLogger('step-up-reauth');
 
 /** Prefix on every re-auth `state`, so the shared sign-in callback pages can
  *  tell a re-auth redirect from a sign-in without any client-side storage. */
-export const REAUTH_STATE_PREFIX = 'reauth.';
+const REAUTH_STATE_PREFIX = 'reauth.';
 
 /** A re-auth must finish promptly: at most 5 minutes (or the OAuth state TTL,
  *  if that's shorter). */

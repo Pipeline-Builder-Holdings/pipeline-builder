@@ -41,7 +41,8 @@ const mockStripGuard = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockWieldGuard = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => []);
 jest.unstable_mockModule('../src/services/role-crud.js', () => ({ assertActorMayStripMemberRoles: (...a: unknown[]) => mockStripGuard(...a), assertActorMayWieldMemberRoles: (...a: unknown[]) => mockWieldGuard(...a) }));
 jest.unstable_mockModule('../src/helpers/account-membership.js', () => ({ assertDirectAddConsented: jest.fn(async () => undefined) }));
-jest.unstable_mockModule('../src/services/roles-service.js', () => ({ assertActorMayAssignBuiltinAdmin: async () => undefined, ensureBaselineRole: jest.fn(async () => undefined), assignBuiltinAdminRole: jest.fn(async () => true), recomputeUserOrgRole: jest.fn(async () => undefined) }));
+const mockRecompute = jest.fn<(...a: unknown[]) => Promise<unknown>>(async () => undefined);
+jest.unstable_mockModule('../src/services/roles-service.js', () => ({ assertActorMayAssignBuiltinAdmin: async () => undefined, ensureBaselineRole: jest.fn(async () => undefined), assignBuiltinAdminRole: jest.fn(async () => true), recomputeUserOrgRole: (...a: unknown[]) => mockRecompute(...a) }));
 
 // Run the transaction body inline with a fake session (no live Mongo).
 jest.unstable_mockModule('../src/utils/mongo-tx.js', () => ({
@@ -76,6 +77,7 @@ beforeEach(() => {
   mockMembershipSave.mockResolvedValue(undefined);
   mockStripGuard.mockResolvedValue({ heldSuperadmin: false });
   mockWieldGuard.mockResolvedValue([]);
+  mockRecompute.mockImplementation(async () => undefined);
 });
 
 describe('OrgMembersService.deactivateMember', () => {
@@ -115,6 +117,25 @@ describe('OrgMembersService.deactivateMember', () => {
     expect(membership.isActive).toBe(true);
     expect(mockMembershipSave).not.toHaveBeenCalled();
     expect(mockUserUpdateOne).not.toHaveBeenCalled();
+  });
+
+  it('withdraws the platform flag when the member held a superadmin Role here (recomputed AFTER the deactivation)', async () => {
+    const membership = { role: 'admin', isActive: true, save: mockMembershipSave };
+    mockUoFindOne.mockReturnValue(findOneResolving(membership));
+    mockStripGuard.mockResolvedValue({ heldSuperadmin: true });
+    let activeAtRecompute: boolean | undefined;
+    mockRecompute.mockImplementation(async () => { activeAtRecompute = membership.isActive; });
+
+    await orgMembersService.deactivateMember('sys', 'sa-1', { isSuperAdmin: true, isOrgAdmin: false, permissions: [] });
+
+    expect(mockRecompute).toHaveBeenCalledWith('sa-1', 'sys', expect.anything());
+    expect(activeAtRecompute).toBe(false);
+  });
+
+  it('does not recompute for a member who held no superadmin Role', async () => {
+    mockUoFindOne.mockReturnValue(findOneResolving({ role: 'member', isActive: true, save: mockMembershipSave }));
+    await orgMembersService.deactivateMember('org-1', 'user-1', ADMIN);
+    expect(mockRecompute).not.toHaveBeenCalled();
   });
 
   it('clears lastActiveOrgId when it pointed at the deactivated org', async () => {
@@ -158,6 +179,19 @@ describe('OrgMembersService.activateMember', () => {
     expect(mockWieldGuard).toHaveBeenCalledWith('org-1', 'user-1', ADMIN, expect.anything());
     expect(membership.isActive).toBe(true);
     expect(mockMembershipSave).toHaveBeenCalled();
+  });
+
+  it('restores the platform flag when a kept Role grants superadmin (recomputed AFTER reactivating)', async () => {
+    const membership = { role: 'admin', isActive: false, save: mockMembershipSave };
+    mockUoFindOne.mockReturnValue(findOneResolving(membership));
+    mockWieldGuard.mockResolvedValue([{ _id: 'gS', grantsRole: 'superadmin' }]);
+    let activeAtRecompute: boolean | undefined;
+    mockRecompute.mockImplementation(async () => { activeAtRecompute = membership.isActive; });
+
+    await orgMembersService.activateMember('sys', 'sa-1', { isSuperAdmin: true, isOrgAdmin: false, permissions: [] });
+
+    expect(mockRecompute).toHaveBeenCalledWith('sa-1', 'sys', expect.anything());
+    expect(activeAtRecompute).toBe(true);
   });
 
   it('REFUSES a delegate restoring a member whose kept Roles exceed their ceiling — nothing is written', async () => {

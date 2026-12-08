@@ -92,6 +92,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 ## D
 
 - **Databases (Postgres, Mongo, Redis config)** — [Env vars: Databases](environment-variables.md#databases)
+- **Deploy from the dashboard (Create and deploy, Deploy with, runner deploys, "Deploying needs MFA")** — [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt), [AWS: Deploying a pipeline through a runner](aws-deployment.md#deploying-a-pipeline-through-a-runner), [Onboarding: Install a pipeline runner](onboarding.md#step-6b--install-a-pipeline-runner-before-your-first-run)
 - **Deploy plugins (cloud, k8s, serverless)** — [Deploy Plugins](plugins/deploy.md)
 - **Deployment modes (public vs private)** — [AWS Deployment: Deployment modes](aws-deployment.md#deployment-modes-public-vs-private)
 - **Deploy operations runbook** — [Deploy Operations](deploy-operations.md)
@@ -165,6 +166,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 
 ## M
 
+- **MFA / two-factor / assurance levels (passkeys, TOTP, step-up)** — [Authentication: Assurance levels and required MFA](authentication.md#assurance-levels-and-required-mfa), [Passkeys](authentication.md#passkeys-webauthn), [Passkey sign-in troubleshooting](authentication.md#passkey-sign-in-troubleshooting), [Authenticator app (TOTP)](authentication.md#authenticator-app-totp), [Step-up](authentication.md#step-up-re-authentication-every-account)
 - **Metadata keys (all scopes)** — [Metadata Keys](metadata-keys.md), [Scope Levels](metadata-keys.md#scope-levels)
 - **Monitoring plugins** — [Monitoring Plugins](plugins/monitoring.md)
 - **mTLS (mutual TLS between services)** — [Service Mesh: mTLS posture](service-mesh.md#mtls-posture)
@@ -191,10 +193,13 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 - **Permissions / RBAC / roles** — [Roles & Permissions](permissions.md), [Permission catalog](permissions.md#permission-catalog)
 - **Permission contract (route → permission table)** — [Permission Contract](permission-contract.md), [Review rule](permission-contract.md#review-rule), [Testing: The permission contract](testing.md#the-permission-contract)
 - **Pipeline creation (5 ways)** — [Developer Guide: Five Ways](developer-guide.md#five-ways-to-create-a-pipeline), [Docs: Creating Pipelines](README.md#creating-pipelines)
+- **Pipeline naming (`organization` identity, `project`, CodePipeline and stack names, frozen once deployed)** — [Developer Guide: Pipeline naming](developer-guide.md#pipeline-naming), [Pipeline stack names](pipeline-manager.md#pipeline-stack-names)
 - **Pipeline runner** — see *Account connector*; [AWS: Linking pipelines to runners](aws-deployment.md#linking-pipelines-to-runners), [Runner metrics and alerts](aws-deployment.md#runner-metrics-and-alerts)
 - **Plugins (catalog, categories, structure)** — [Plugin Catalog](plugins/README.md), [Categories](plugins/README.md#categories), by type: [AI](plugins/ai.md) · [Artifact](plugins/artifact.md) · [Deploy](plugins/deploy.md) · [Infrastructure](plugins/infrastructure.md) · [Language](plugins/language.md) · [Monitoring](plugins/monitoring.md) · [Notification](plugins/notification.md) · [Quality](plugins/quality.md) · [Security](plugins/security.md) · [Testing](plugins/testing.md)
 - **Plugin ecosystem — publishing (publishers, listings, publish requests, trust tiers, Verified)** — [Plugin Publishing](plugin-publishing.md), [Plugins: Publishing to the ecosystem](plugins/README.md#publishing-to-the-ecosystem), [Architecture: Publishing](architecture-flow.md#flow-1b-publishing-to-the-plugin-ecosystem), [Runbook: Ecosystem moderation](runbooks/ecosystem-moderation.md)
 - **Plugin installs / consumption policy / trust tiers / version policies** — [Installing Plugins](plugin-installing.md), [Installs](plugin-installing.md#installs), [Consumption policy](plugin-installing.md#consumption-policy), [Trust tiers](plugin-installing.md#trust-tiers), [Resolution order](plugin-installing.md#resolution-order)
+- **Plugin CVE remediation (nightly rebuilds and library upgrades, proposals, pipeline upgrade waves)** — [Publishing: Automatic remediation](plugin-publishing.md#automatic-remediation), [Installing: Remediation upgrades](plugin-installing.md#remediation-upgrades)
+- **Plugin version tidying (stale versions, Keep, auto-deactivate and delete)** — [Publishing: Automatic tidying](plugin-publishing.md#automatic-tidying)
 - **Plugin contract (requiredMetadata / requiredVars / metadataTypes)** — [Templates: Plugin contract](templates.md#plugin-contract-declare-your-requirements)
 - **Policies (compliance)** — [Compliance: Policies](compliance.md#policies)
 - **Private repositories (stored GitHub token, pasted token, CodeConnections, generate without inspecting)** — [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt), [`REPOSITORY_*` codes](error-handling.md#pipeline-source-and-repository-codes)
@@ -215,6 +220,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 
 - **Redis (config, sentinel, HA)** — [Env vars: Redis](environment-variables.md#redis)
 - **Registry (Docker image registry, tag copy/delete)** — [Env vars: Docker Registry](environment-variables.md#docker-registry), [Registry audit events](audit-events.md#registry-structured-log-events)
+- **Release notes (what changed, what you will see)** — [Release Notes](release-notes.md)
 - **Reporting (execution & plugin reports)** — [AWS Deployment: Report API](aws-deployment.md#report-api-endpoints), [API: Reporting Endpoints](api-reference.md#reporting-endpoints)
 - **Roles — RBAC (org permissions)** — [Roles & Permissions](permissions.md); **Roles — IAM (AWS)** — [CDK: IAM Roles](cdk-usage.md#iam-roles)
 - **Rule schema (operators, computed fields)** — [Compliance: Rule Schema](compliance.md#rule-schema)
@@ -286,7 +292,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 | [content-index](content-index.md) | *This page — keyword/topic index* |
 | [deploy-operations](deploy-operations.md) | Ops runbook: preflight, secrets rotation, backups, teardown |
 | [runbooks/secret-rotation](runbooks/secret-rotation.md) | Per-secret rotation runbooks + the `secret_rotation_previous_set` metric and alert |
-| [runbooks/access-key-cutover](runbooks/access-key-cutover.md) | Issuing personal access keys and provisioning the three machine credentials an AWS install needs |
+| [runbooks/access-key-cutover](runbooks/access-key-cutover.md) | Issuing personal access keys and provisioning the four machine credentials an AWS install needs |
 | [developer-guide](developer-guide.md) | Five ways to create a pipeline, plugin cut-and-paste patterns |
 | [developer-portal](developer-portal.md) | Catalog ownership, golden-path templates, scorecards |
 | [plugin-publishing](plugin-publishing.md) | Publisher profile, listings limits, publish requests, accept-or-edit metadata, review and auto-approval, pause |
@@ -297,7 +303,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 | [runbooks/postgres-scaling](runbooks/postgres-scaling.md) | The three resource rungs, KEDA read replicas, lag as a shed-reads signal, the replication slot that threatens writes |
 | [dora-metrics](dora-metrics.md) | Deploy freq, lead time, MTTR, change-fail rate, build health |
 | [stakeholder-reports](stakeholder-reports.md) | Scheduled manager-facing reports: frozen snapshots, review/publish, recipients, share links |
-| [release-notes](release-notes.md) | What changed in the reports and why your numbers moved |
+| [release-notes](release-notes.md) | What changed in each release, why your numbers moved, and what to check before deploying it |
 | [incidents-webhook](incidents-webhook.md) | Incident webhook → automated post-deploy CFR + real MTTR |
 | [environment-variables](environment-variables.md) | Every env var by subsystem |
 | [error-handling](error-handling.md) | Typed `AppError` convention |

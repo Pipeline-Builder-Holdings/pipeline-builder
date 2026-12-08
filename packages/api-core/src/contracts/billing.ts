@@ -66,8 +66,9 @@ export const BILLING_INTERNAL = {
   }),
   /**
    * Cancel every billable subscription of the org at the provider, then drop
-   * the org's subscriptions and billing events. 200
-   * `{ orgId, tables: { subscriptions, billingEvents }, remaining: { subscriptions } }`.
+   * the org's subscriptions, billing events, offers, usage profiles, do-not-offer
+   * entries and invoice mirror (kept while a subscription still bills). 200
+   * `{ orgId, tables: { subscriptions, billingEvents, offers, usageProfiles, offerExclusions, invoices }, remaining: { subscriptions } }`.
    *
    * A subscription whose provider cancel FAILED is kept (with its events), and
    * counted in `remaining`: dropping it would leave the provider charging with

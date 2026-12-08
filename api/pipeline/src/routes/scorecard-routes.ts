@@ -130,19 +130,19 @@ type ScoringWindow = { from: Date; to: Date; explicit: boolean };
 
 /**
  * `?from&to` (optional; default the trailing 30 days) capped
- * at the org's DORA retention width and floored at its horizon, plus a validated
- * `?tz` (the scorecard is one aggregate over the window, so tz only matters to
- * the grade history's window boundaries; it is validated here for parity).
+ * at the org's DORA retention width and floored at its horizon — the default
+ * window too, so a plan retaining fewer days never scores past them — plus a
+ * validated `?tz` (the scorecard is one aggregate over the window, so tz only
+ * matters to the grade history's window boundaries; it is validated here for parity).
  */
 function parseScoringWindow(query: Record<string, unknown>, settings: ScorecardSettings, now = Date.now()): ScoringWindow | { error: string } {
   const tz = parseReportTimezone(query);
   if (typeof tz !== 'string') return tz;
   const explicit = query.from !== undefined || query.to !== undefined;
-  if (!explicit) {
-    const to = new Date(now);
-    return { from: new Date(now - SCORECARD_DEFAULT_DAYS * DAY_MS), to, explicit };
-  }
   const win = doraRetentionWindow(settings, now);
+  if (!explicit) {
+    return { from: new Date(Math.max(now - SCORECARD_DEFAULT_DAYS * DAY_MS, win.minFromMs)), to: new Date(now), explicit };
+  }
   const parsed = parseDateRange(query, { maxRangeMs: win.maxRangeMs, defaultDaysBack: SCORECARD_DEFAULT_DAYS });
   if ('error' in parsed) return parsed;
   // Floor `from` at the retention horizon (never past `to`), as `/dora` does.
@@ -204,7 +204,7 @@ async function complianceFor(
       warnings: result.warnings?.length ?? 0,
     };
   } catch (err) {
-    warn('Scorecard compliance dry-run failed; scoring on DORA only', { id, error: (err as Error).message });
+    warn('Scorecard compliance dry-run failed; scoring on DORA only', { id, error: errorMessage(err) });
   }
   return compliance;
 }

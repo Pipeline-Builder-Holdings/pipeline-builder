@@ -32,6 +32,8 @@ jest.unstable_mockModule('../src/services/cascade-outbox.js', () => ({
 }));
 
 jest.unstable_mockModule('../src/models/index.js', () => ({
+  // A password change drops any outstanding forgot-password link (services/password-rotation.ts).
+  PasswordResetToken: { deleteMany: async () => ({ deletedCount: 0 }) },
   User: {},
   UserPreferences: {},
   UserOrganization: {

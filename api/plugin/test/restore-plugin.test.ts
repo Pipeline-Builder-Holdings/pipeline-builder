@@ -192,6 +192,20 @@ describe('POST /plugins/:id/restore (restore)', () => {
     Object.assign(quotaState, { denied: false, refunds: 0, reserved: 0 });
   });
 
+  // The row is live again before the period is recorded: a failed write there
+  // used to answer 500 for a restore that landed, with no audit row. The slot
+  // stays charged (a later delete then refunds nothing — never too much).
+  it('answers 200 and audits the restore when recording the charged period fails', async () => {
+    mockFindDeletedById.mockResolvedValue(existingPlugin);
+    mockRestore.mockResolvedValue(existingPlugin);
+    mockSetQuotaSnapshot.mockRejectedValueOnce(new Error('connection reset'));
+    const res = mockRes();
+    await handler(mockReq(), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(quotaState).toMatchObject({ reserved: 1, refunds: 0 });
+    expect(mockEmitPluginAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'plugin.restore' }));
+  });
+
   it('charges a plugins slot and records its period on the restored row (delete refunded it)', async () => {
     mockFindDeletedById.mockResolvedValue(existingPlugin);
     mockRestore.mockResolvedValue(existingPlugin);

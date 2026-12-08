@@ -1,6 +1,6 @@
 // GENERATED FROM docs/stakeholder-reports.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e882abaf1b917f1dd83bd588e9bf2f0097e83512fdd6c153bd6ebea15470fa30
+// SOURCE-SHA256: ad0fa1aa2366d1b88b1b7c6fc2d20c797667d28cc2f4cc729689a9185025b000
 // SPDX-License-Identifier: Apache-2.0
 import { FileText } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -227,12 +227,12 @@ export const stakeholderReportsTopic: HelpTopic = {
           ],
           "rows": [
             [
-              "Weekly delivery",
+              "Weekly delivery summary",
               "weekly",
               "What shipped and what broke, for a manager who wants one screen on Monday."
             ],
             [
-              "Monthly health",
+              "Monthly engineering health",
               "monthly",
               "Delivery plus reliability and plugin health, with the month-over-month move."
             ],
@@ -732,8 +732,8 @@ export const stakeholderReportsTopic: HelpTopic = {
               "Save a new scheduled report. The creator owns it."
             ],
             [
-              "report run --period 2026-W38",
-              "Compose one period. Omit --period for the last complete one."
+              "report run --id <id> --period 2026-W38",
+              "Compose one period. Omit --period for the last complete one; --regenerate produces version N+1."
             ],
             [
               "report publish --run <id>",
@@ -769,7 +769,7 @@ export const stakeholderReportsTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Included in Enterprise and Unlimited; sold as a $30/month add-on to Pro, Team and Business. Not offered on Developer — a single developer has nobody to report upward to. It also rides the Analytics Suite combo alongside Advanced Reporting and Team Usage Analytics, at ~30% off the three list prices. See Billing Bundles."
+          "content": "Included in Enterprise and Unlimited; sold as a $30/month add-on to Pro, Team and Business. Not offered on Developer — a single developer has nobody to report upward to. It also rides the Analytics Suite combo alongside Advanced Reporting and Team Usage Analytics, at ~30% off the three list prices, and the Insights Bundle with Team Usage Analytics alone (~30% off the pair; the combo Business can form, since Advanced Reporting is already included there). See Billing Bundles."
         },
         {
           "type": "text",

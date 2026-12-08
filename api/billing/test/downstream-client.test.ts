@@ -45,7 +45,7 @@ jest.unstable_mockModule('../src/config.js', () => ({
   },
 }));
 
-const { fetchOwnQuotaSnapshot, fetchQuotaSnapshot, fetchQuotaTypeUsage, fetchSeatUsage, fetchSupportUsage, getJson, putContractJson, putJson } = await import('../src/helpers/downstream-client.js');
+const { fetchOwnMemberCount, fetchOwnQuotaSnapshot, fetchQuotaSnapshot, fetchQuotaTypeUsage, fetchSeatUsage, fetchSupportUsage, getJson, putContractJson, putJson } = await import('../src/helpers/downstream-client.js');
 const { COMPLIANCE_INTERNAL } = await import('@pipeline-builder/api-core');
 
 beforeEach(() => { clientGet.mockReset(); clientPut.mockReset(); });
@@ -194,6 +194,23 @@ describe('fetchSeatUsage', () => {
   it('is fail-soft on a transport failure (the safe client resolves null)', async () => {
     clientGet.mockReturnValue(null);
     expect(await fetchSeatUsage('org-1', 'Bearer x')).toBeNull();
+  });
+});
+
+describe('fetchOwnMemberCount', () => {
+  it('reads the org\'s OWN active roster total, asking for one row', async () => {
+    clientGet.mockReturnValue({ statusCode: 200, body: { data: { members: [{}], pagination: { total: 7, offset: 0, limit: 1, hasMore: true } } } });
+    expect(await fetchOwnMemberCount('team-a', 'Bearer x')).toBe(7);
+    expect(clientGet).toHaveBeenCalledWith('/organization/team-a/members?status=active&limit=1', expect.anything());
+  });
+
+  it('returns null on a missing total, non-2xx, or transport failure', async () => {
+    clientGet.mockReturnValue({ statusCode: 200, body: { data: {} } });
+    expect(await fetchOwnMemberCount('team-a', 'Bearer x')).toBeNull();
+    clientGet.mockReturnValue({ statusCode: 403 });
+    expect(await fetchOwnMemberCount('team-a', 'Bearer x')).toBeNull();
+    clientGet.mockReturnValue(null);
+    expect(await fetchOwnMemberCount('team-a', 'Bearer x')).toBeNull();
   });
 });
 

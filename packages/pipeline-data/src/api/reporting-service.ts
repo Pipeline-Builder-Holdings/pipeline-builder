@@ -975,7 +975,9 @@ export class ReportingService {
           LIMIT 1
         ) corr ON true
         WHERE i.org_id = ${orgId}
-        ORDER BY i.opened_at DESC
+        -- id makes the order total: OFFSET paging over tied opened_at values
+        -- (an alert storm) otherwise repeats or skips incidents between pages.
+        ORDER BY i.opened_at DESC, i.id DESC
         LIMIT ${limit} OFFSET ${offset}
       `).then((r) => drizzleRows<IncidentListItem>(r.rows).map((row) => ({
       ...row,

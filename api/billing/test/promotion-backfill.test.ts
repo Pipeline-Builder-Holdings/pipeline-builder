@@ -72,7 +72,7 @@ describe('promotion backfill cron', () => {
   });
 
   it('a cycle heals then grants every ACTIVE promotion, as sysadmin, fail-soft per promotion', async () => {
-    find.mockResolvedValue([{ _id: 'p1' }, { _id: 'p2' }, { _id: 'p3' }]);
+    find.mockResolvedValue([{ _id: 'p1', trigger: { event: 'subscription_created' } }, { _id: 'p2', trigger: { event: 'plan_change' } }, { _id: 'p3', trigger: { event: 'subscription_created' } }]);
     batchEvaluatePromotion.mockImplementationOnce(async (p: { _id: string }) => { calls.push(`batch:${p._id}`); return { granted: 2 }; })
       .mockImplementationOnce(async () => { throw new Error('mongo blip'); });
     await schedulerOpts!.run();
@@ -81,5 +81,19 @@ describe('promotion backfill cron', () => {
     expect(calls).toEqual(['reconcile:p1', 'batch:p1', 'reconcile:p2', 'reconcile:p3', 'batch:p3']);
     expect(logger.info).toHaveBeenCalledWith('Promotion backfill granted', expect.objectContaining({ promotionId: 'p1', granted: 2 }));
     expect(logger.error).toHaveBeenCalledWith('Promotion backfill cycle errored (fail-soft)', { promotionId: 'p2', error: 'mongo blip' });
+  });
+
+  // The backfill catches LIFECYCLE grants a transient failure dropped. A
+  // `manual` promotion is admin-targeted (the grant endpoint, or an explicit
+  // activate) and a `referral` one is granted only on a qualified referral —
+  // backfilling either handed it to the whole eligible base every hour.
+  it('heals every promotion but backfills only lifecycle-triggered ones (never manual / referral)', async () => {
+    find.mockResolvedValue([
+      { _id: 'life', trigger: { event: 'subscription_created' } },
+      { _id: 'man', trigger: { event: 'manual' } },
+      { _id: 'ref', trigger: { event: 'referral' } },
+    ]);
+    await schedulerOpts!.run();
+    expect(calls).toEqual(['reconcile:life', 'batch:life', 'reconcile:man', 'reconcile:ref']);
   });
 });

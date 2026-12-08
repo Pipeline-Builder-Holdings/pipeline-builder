@@ -386,6 +386,16 @@ describe('syncTierToQuotaService', () => {
     const result = await syncTierToQuotaService('org-1', 'pro' as any, 'Bearer tok');
     expect(result).toBe(false);
   });
+
+  it('records a SANITIZED reason on the customer-visible event, never the raw error text', async () => {
+    // The event row is readable by the account; a raw transport error carries
+    // internal hosts/addresses that belong in the log, not there.
+    mockClientPut.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.3.7:3000 quota.internal'));
+    await syncTierToQuotaService('org-1', 'pro' as any, 'Bearer tok');
+    const row = mockBillingEventCreate.mock.calls.at(-1)?.[0] as { details: Record<string, unknown> };
+    expect(row.details).toMatchObject({ reason: 'quota_sync_failed', error: 'request_failed' });
+    expect(JSON.stringify(row.details)).not.toContain('10.0.3.7');
+  });
   // Quota's staff route (PUT /quotas/:orgId) requires the system org + MFA and
   // refuses billing's per-org service token, so the sync must use the internal
   // billing-only route.

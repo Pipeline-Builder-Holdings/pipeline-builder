@@ -18,7 +18,7 @@ import { envInt, RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from '@pipeline-builde
  *  - **DORA source** — `pipeline_events` with `environment IS NOT NULL` (deploy
  *    stages) plus all of `deployment_outcomes` and `incidents`. Low volume →
  *    longer default (180 days). DORA history is therefore bounded by this window;
- *    the report query still hard-caps at 365 days (a longer per-org override only
+ *    the report query still hard-caps at 730 days (RETENTION_MAX_DAYS) (a longer per-org override only
  *    retains raw source rows, never widens a report).
  * `ingest_health` and `dora_settings` are never purged. Env-overridable globals;
  * a per-org override in `dora_settings` wins (see {@link resolveEventRetentionDays}).

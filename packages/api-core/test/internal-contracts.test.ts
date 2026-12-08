@@ -16,6 +16,7 @@ import {
   pathParamNames,
 } from '../src/contracts/define.js';
 import { INTERNAL_CONTRACTS, internalContractsServedBy } from '../src/contracts/index.js';
+import { MESSAGE_INTERNAL, notifyBodyErrorCode } from '../src/contracts/message.js';
 import { PIPELINE_INTERNAL } from '../src/contracts/pipeline.js';
 import type { RouteTableEntry } from '../src/middleware/route-table.js';
 import { findContractMountViolations, roundTripContractSample } from '../src/testing/internal-contracts.js';
@@ -334,5 +335,19 @@ describe('PIPELINE_INTERNAL.registerFromFirstEvent body', () => {
   it('refuses an allowed org id that is not an organization id', () => {
     expect(accepts(body('us-east-1', 'not-an-org'))).toBe(false);
     expect(accepts(body('us-east-1', 'A'.repeat(24)))).toBe(true);
+  });
+});
+
+describe('MESSAGE_INTERNAL.notify body', () => {
+  const body = (over: Record<string, unknown>) => ({ recipientOrgId: 'a'.repeat(24), subject: 's', content: 'c', ...over });
+  const parse = (b: unknown) => parseContractBody(MESSAGE_INTERNAL.notify, { body: b });
+
+  // recipient_org_id / recipient_user_id are VARCHAR(255): a longer id passed
+  // the schema and failed the INSERT, answering 500 for the caller's 400.
+  it.each(['recipientOrgId', 'recipientUserId'])('refuses a %s longer than the 255-character column', (field) => {
+    const result = parse(body({ [field]: 'x'.repeat(256) }));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(notifyBodyErrorCode(result.zodError)).toBe('VALIDATION_ERROR');
+    expect(parse(body({ [field]: 'x'.repeat(255) })).ok).toBe(true);
   });
 });

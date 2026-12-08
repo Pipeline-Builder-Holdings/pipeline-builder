@@ -1,6 +1,6 @@
 // GENERATED FROM docs/billing-discounts.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4dc0bccc864b0ca81a8156153b4fbbd0050e8e96ffd75f5d429c8b93f1ba92e5
+// SOURCE-SHA256: 97c2adbd389c160b46ca0c5f902c77720ce955b40d8828ecf68ba95d6c6abba3
 // SPDX-License-Identifier: Apache-2.0
 import { BadgePercent } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -343,7 +343,7 @@ export const billingDiscountsTopic: HelpTopic = {
           "items": [
             "Re-grant — once per billing period (keyed on the date the subscription's period starts, e.g. 2026-11-16, the same key the Stripe path uses), the standing recurring discount plus any active combo credits are re-granted onto the local balance. Marketplace has no invoices to drive Stripe's reconciler, so the cycle drives it.",
             "Withhold — for each metered add-on dimension, the cycle reports units − withheld to BatchMeterUsage, where the withheld units' value (at the dimension's configured price, AWS_MARKETPLACE_DIMENSION_PRICE_MAP, cents per unit per cycle) is drawn from the balance. Whole units only; the remainder carries forward.",
-            "Consume — the balance is drawn down once per dedupe-hour, only when AWS accepted every record (unprocessed === 0), emitting credit_consumed and credit_exhausted at zero. Multi-pod safe via atomic conditional updates."
+            "Consume — the credit is reserved (drawn from the balance) once per dedupe-hour before the reduced quantities are reported, and only a won reservation earns a reduced report. If the report fails, the reservation is given back; if AWS accepts only some records, the unprocessed dimensions' share goes back on the balance. What AWS accepted emits credit_consumed (and credit_exhausted at zero). Multi-pod safe via atomic conditional updates."
           ]
         },
         {
@@ -580,11 +580,11 @@ export const billingDiscountsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "POST /admin/promotions/:id/activate grants across the existing eligible base now — idempotent per org, budget-bounded, with skips logged rather than silent."
+          "content": "POST /admin/promotions/:id/activate grants across the existing eligible base now — idempotent per org, budget-bounded, with skips logged rather than silent. A referral promotion cannot be activated (409): it is granted only when a referral qualifies."
         },
         {
           "type": "text",
-          "content": "A backfill cron (BILLING_PROMOTION_BACKFILL_INTERVAL_MS, leader-locked) periodically does the same for every active promo, so a grant dropped by a transient failure, or a campaign activated after an org's signup, still lands."
+          "content": "A backfill cron (BILLING_PROMOTION_BACKFILL_INTERVAL_MS, leader-locked) periodically does the same for every active subscription_created and plan_change promotion, so a grant dropped by a transient failure, or a campaign activated after an org's signup, still lands. manual and referral promotions are never backfilled; the cron only heals their spend counters from the ledger."
         },
         {
           "type": "text",
@@ -609,8 +609,8 @@ export const billingDiscountsTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "The referee is credited immediately (value), and a pending Referral is recorded.",
-            "The referrer is credited only once the referee qualifies, meaning its first paid invoice, with referrerValue (or the same as the referee if unset). Gating on first payment defeats fake-referral farming."
+            "At signup only a pending Referral is recorded; nobody is credited yet.",
+            "Both sides are credited once the referee qualifies, meaning its first paid invoice: the referee with value, the referrer with referrerValue (or the same as the referee if unset). Gating both grants on first payment defeats fake-referral farming."
           ]
         },
         {
@@ -718,7 +718,7 @@ export const billingDiscountsTopic: HelpTopic = {
               "POST · GET",
               "/admin/promotions · /:id",
               "billing:operate",
-              "Create / list / inspect promotions"
+              "Create (ceiling-checked: value and referrerValue, 400 DISCOUNT_CEILING_EXCEEDED) / list / inspect promotions"
             ],
             [
               "PUT · DELETE",
@@ -780,7 +780,7 @@ export const billingDiscountsTopic: HelpTopic = {
           "type": "list",
           "items": [
             "Unforgeable codes. GCM authentication means a discount is only redeemable if a live record exists; a guessed or forged token is rejected. Targeted discounts are additionally bound to one account.",
-            "Mint ceilings. BILLING_DISCOUNT_MAX_PERCENT / BILLING_DISCOUNT_MAX_CENTS cap the magnitude an operator can mint.",
+            "Mint ceilings. BILLING_DISCOUNT_MAX_PERCENT / BILLING_DISCOUNT_MAX_CENTS cap the magnitude an operator can mint — on a discount, and on a promotion's value and referrerValue alike. Over the ceiling is a 400 DISCOUNT_CEILING_EXCEEDED.",
             "Reserve-before-apply. A redemption atomically claims a slot under maxRedemptions before mutating the subscription, so concurrent redemptions can't exceed the cap; a failed apply compensates the reservation.",
             "One recurring rule, de-duplicated. A second standing recurring discount, or re-redeeming an already-redeemed discount, is rejected.",
             "Key loss makes previously issued Mode-B tokens undecodable, but discounts already applied to subscriptions are unaffected. Provision BILLING_DISCOUNT_KEYS as a sealed secret."

@@ -52,8 +52,11 @@ export interface KeySecrets {
   decrypt(stored: string, orgId: string): Promise<string>;
 }
 
-/** The stored value parsed into a blob, or a throw (never a plaintext fallback). */
-function parseStored(stored: string) {
+/**
+ * The stored value parsed into a blob, or a throw with a fixed message (never a
+ * plaintext fallback, and never JSON.parse's own message: it quotes the input).
+ */
+export function parseStored(stored: string) {
   let blob: unknown;
   try { blob = JSON.parse(stored); } catch { throw new Error('stored key is not an encrypted blob'); }
   if (!isEncryptedBlob(blob)) throw new Error('stored key is not an encrypted blob');

@@ -34,7 +34,7 @@ jest.unstable_mockModule('../src/models/audit-chain-head.js', () => ({
   },
 }));
 
-const { audit, drainLocalAuditSpool, setLocalAuditSpoolForTest, LOCAL_AUDIT_SPOOL_KEY } = await import('../src/helpers/audit.js');
+const { audit, drainLocalAuditSpool, recordAuditEventDurably, setLocalAuditSpoolForTest, LOCAL_AUDIT_SPOOL_KEY } = await import('../src/helpers/audit.js');
 
 /** In-memory AuditSpool honoring the take/ack/requeue contract. */
 function memorySpool() {
@@ -289,6 +289,22 @@ describe('audit helper', () => {
 
       expect(await drainLocalAuditSpool()).toEqual({ delivered: 0, failed: 1 });
       expect(spool.queue).toHaveLength(1);
+    });
+
+    it('recordAuditEventDurably resolves only once the event is written — or spooled when the write failed', async () => {
+      const spool = memorySpool();
+      setLocalAuditSpoolForTest(spool as never);
+      const event = { action: 'admin.secrets.reencrypt' as const, actorId: 'system', orgId: 'system', idempotencyKey: 'k-1' };
+
+      mockCreate.mockResolvedValueOnce({});
+      await recordAuditEventDurably(event);
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ action: 'admin.secrets.reencrypt', idempotencyKey: 'k-1' }));
+      expect(spool.enqueue).not.toHaveBeenCalled();
+
+      mockCreate.mockRejectedValueOnce(new Error('mongo down'));
+      await recordAuditEventDurably(event);
+      // No flush: the spool write is part of the awaited call.
+      expect(spool.queue).toEqual([{ serviceName: 'platform', event: expect.objectContaining({ action: 'admin.secrets.reencrypt', idempotencyKey: 'k-1', occurredAt: expect.any(String) }) }]);
     });
 
     it('uses its own spool key, separate from every remote service spool', () => {

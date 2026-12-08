@@ -159,7 +159,7 @@ export function createRegistryRoutes(): Router {
         ...(v.stackName !== undefined ? { stackName: v.stackName } : {}),
         region: v.region,
         steps: v.steps,
-        ...(req.user?.parentOrganizationId ? { parentOrgId: req.user.parentOrganizationId } : {}),
+        ...(parentOrgId ? { parentOrgId } : {}),
       });
       ctx.log('COMPLETED', 'Pipeline registered', { id: result.id, pipelineId: v.pipelineId, manifestSteps: result.manifestSteps });
       if (result.pipelineDeleted) {

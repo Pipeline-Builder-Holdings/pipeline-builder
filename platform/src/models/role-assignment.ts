@@ -31,8 +31,8 @@ import { Schema, model, Types, type HydratedDocument } from 'mongoose';
  * tell the two apart would either strip Roles an admin granted by hand or leave
  * IdP-derived Roles behind after the IdP revoked the group.
  */
-export const ROLE_ASSIGNMENT_SOURCES = ['manual', 'jit'] as const;
-export type RoleAssignmentSource = typeof ROLE_ASSIGNMENT_SOURCES[number];
+const ROLE_ASSIGNMENT_SOURCES = ['manual', 'jit'] as const;
+type RoleAssignmentSource = typeof ROLE_ASSIGNMENT_SOURCES[number];
 
 export interface RoleAssignmentData {
   userId?: Types.ObjectId | null;

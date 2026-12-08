@@ -37,6 +37,7 @@ import {
   complianceScanSchedule,
   complianceNotificationPreference,
   complianceNotificationLog,
+  complianceEntitlementWatermark,
 } from './schema/compliance.js';
 import { dashboard, dashboardPanel } from './schema/dashboard.js';
 import {
@@ -138,6 +139,7 @@ export const schema = {
   complianceScanSchedule,
   complianceNotificationPreference,
   complianceNotificationLog,
+  complianceEntitlementWatermark,
   // Stakeholder reports — scheduled manager-facing reports (org-scoped, RLS)
   reportDefinition,
   reportRun,

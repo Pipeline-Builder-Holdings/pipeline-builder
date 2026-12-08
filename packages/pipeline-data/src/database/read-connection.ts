@@ -43,6 +43,23 @@ let readDb: ReturnType<typeof drizzle> | null = null;
 let warned = false;
 
 /**
+ * The replica pool's port and sizing. Its own function so the boot can read it
+ * (`readEveryPipelineDataSetting`) before the pool exists: the pool is built on
+ * the first routed read, past the start-up env check.
+ */
+export function readPoolSettings(): { port: number; max: number; idleTimeoutMillis: number; connectionTimeoutMillis: number } {
+  return {
+    port: envInt('DB_READ_PORT', pipelineDataConfig.database.port, { min: 1, max: 65_535 }),
+    // Deliberately smaller than the primary's. Read traffic must not be able to
+    // exhaust connections the write path needs, and the replica has its own
+    // max_connections budget which is NOT the primary's.
+    max: envInt('DB_READ_MAX_POOL_SIZE', 10, { min: 1 }),
+    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000, { min: 1 }),
+    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000, { min: 1 }),
+  };
+}
+
+/**
  * The replica pool, or null when no replica is configured.
  *
  * Lazily created so importing this module costs nothing on a deploy that has no
@@ -53,9 +70,10 @@ export function getReadPool(): Pool | null {
   if (pool) return pool;
 
   const host = envStr('DB_READ_HOST', '');
+  const settings = readPoolSettings();
   const config: PoolConfig = {
     host,
-    port: envInt('DB_READ_PORT', pipelineDataConfig.database.port),
+    port: settings.port,
     // A DIFFERENT pgbouncer database than the write path, and that is the whole
     // point: reads go to `pipeline_builder_read`, whose `[databases]` entry
     // names `host=postgres-read` — the Service in front of the standbys. The
@@ -74,12 +92,10 @@ export function getReadPool(): Pool | null {
     // moment the standby was re-seeded from a base backup.
     user: envStr('DB_USER', 'postgres'),
     password: pipelineDataConfig.database.password,
-    // Deliberately smaller than the primary's. Read traffic must not be able to
-    // exhaust connections the write path needs, and the replica has its own
-    // max_connections budget which is NOT the primary's.
-    max: envInt('DB_READ_MAX_POOL_SIZE', 10),
-    idleTimeoutMillis: envInt('DRIZZLE_IDLE_TIMEOUT_MS', 30_000),
-    connectionTimeoutMillis: envInt('DRIZZLE_CONNECTION_TIMEOUT_MS', 10_000),
+    // Deliberately smaller than the primary's (see readPoolSettings).
+    max: settings.max,
+    idleTimeoutMillis: settings.idleTimeoutMillis,
+    connectionTimeoutMillis: settings.connectionTimeoutMillis,
     ssl: getSslConfig(),
     allowExitOnIdle: true,
   };

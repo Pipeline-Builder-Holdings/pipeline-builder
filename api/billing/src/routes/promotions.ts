@@ -24,6 +24,7 @@ import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { BILLING_CURRENCY } from '../config/currency.js';
 import { normalizeCampaignId } from '../helpers/campaign.js';
+import { withinCeiling } from '../helpers/discount-helpers.js';
 import { grantPromotionToOrg, previewPromotion, promotionsEnabled, batchEvaluatePromotion, loadManageableSubscription, aggregatePromotionLedgerSpend } from '../helpers/promotion-engine.js';
 import type { PromotionContext } from '../helpers/promotion-engine.js';
 import { Campaign } from '../models/campaign.js';
@@ -86,6 +87,13 @@ export function createPromotionRoutes(): Router {
     const validation = validateBody(req, PromotionMintSchema);
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const body = validation.value;
+    // The per-grant mint ceilings a discount code is held to: a promotion grants
+    // the same usage credit, automatically, so it must not be the way round them.
+    // Both sides of a referral are one grant each, so both are checked.
+    const overCeiling = [body.value, body.referrerValue].some(
+      (value) => value !== undefined && !withinCeiling({ value, unit: body.unit, kind: body.kind }),
+    );
+    if (overCeiling) return sendBadRequest(res, 'Promotion value exceeds the configured ceiling', ErrorCode.DISCOUNT_CEILING_EXCEEDED);
 
     // A campaign is a REFERENCE, so it has to resolve — and naming one puts this
     // promotion's grants under that campaign's budget and into its spend
@@ -274,6 +282,10 @@ export function createPromotionRoutes(): Router {
     const promo = await Promotion.findById(id);
     if (!promo) return sendError(res, 404, 'Promotion not found', ErrorCode.NOT_FOUND);
     if (!promo.isActive) return sendError(res, 409, 'Promotion is not active', ErrorCode.CONFLICT);
+    // Batch activation never grants a referral promotion (see batchEvaluatePromotion).
+    if (promo.trigger?.event === 'referral') {
+      return sendError(res, 409, 'Referral promotions are granted on qualification, not by activation', ErrorCode.CONFLICT);
+    }
 
     const result = await batchEvaluatePromotion(promo);
     recordAudit({

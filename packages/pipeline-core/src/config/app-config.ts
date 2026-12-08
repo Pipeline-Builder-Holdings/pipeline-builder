@@ -44,22 +44,21 @@ export class CoreConstants {
   // `loadPluginBuildConfig` (infrastructure-config.ts) is their single source of
   // truth, read via `Config.get('pluginBuild')`.
   static readonly PLUGIN_BUILD_QUEUE_NAME = envStr('PLUGIN_BUILD_QUEUE_NAME', 'plugin-build');
-  static readonly PLUGIN_BUILD_COMPLETED_RETENTION_SECS = envInt('PLUGIN_BUILD_COMPLETED_RETENTION_SECS', 3_600); // 1 hr
-  static readonly PLUGIN_BUILD_FAILED_RETENTION_SECS = envInt('PLUGIN_BUILD_FAILED_RETENTION_SECS', 86_400); // 24 hr
+  static readonly PLUGIN_BUILD_COMPLETED_RETENTION_SECS = envInt('PLUGIN_BUILD_COMPLETED_RETENTION_SECS', 3_600, { min: 1 }); // 1 hr
+  static readonly PLUGIN_BUILD_FAILED_RETENTION_SECS = envInt('PLUGIN_BUILD_FAILED_RETENTION_SECS', 86_400, { min: 1 }); // 24 hr
 
   // Pagination and limits — single source in api-core (validation/common-schemas)
   // so the validation layer, this config, and pipeline-data's CrudService never drift.
   static readonly MAX_PAGE_LIMIT = SHARED_MAX_PAGE_LIMIT;
   static readonly DEFAULT_PAGE_LIMIT = SHARED_DEFAULT_PAGE_LIMIT;
-  static readonly MAX_PROMPT_LENGTH = envInt('MAX_PROMPT_LENGTH', 5_000);
-  static readonly PLUGIN_MAX_UPLOAD_MB = envInt('PLUGIN_MAX_UPLOAD_MB', 4_096);
+  static readonly MAX_PROMPT_LENGTH = envInt('MAX_PROMPT_LENGTH', 5_000, { min: 1 });
   // CodePipeline's fixed name limit — api-core's pipeline-naming (not tunable:
   // AWS enforces it, and the create path validates against the same constant).
   static readonly PIPELINE_NAME_MAX_LENGTH = CODEPIPELINE_NAME_MAX_LENGTH;
   static readonly DEFAULT_PLUGIN_VERSION = envStr('DEFAULT_PLUGIN_VERSION', '1.0.0');
 
   // SSE stream timeout for AI generation endpoints
-  static readonly SSE_STREAM_TIMEOUT_MS = envInt('SSE_STREAM_TIMEOUT_MS', 300_000); // 5 min
+  static readonly SSE_STREAM_TIMEOUT_MS = envInt('SSE_STREAM_TIMEOUT_MS', 300_000, { min: 1 }); // 5 min
 
   // Git provider API base URLs (configurable for enterprise instances)
   static readonly GITHUB_API_BASE_URL = envStr('GITHUB_API_BASE_URL', 'https://api.github.com');
@@ -72,8 +71,8 @@ export class CoreConstants {
   static readonly GITLAB_API_BASE_URL = envStr('GITLAB_API_BASE_URL', 'https://gitlab.com/api/v4');
 
   // Bulk operations and event ingestion
-  static readonly MAX_BULK_ITEMS = envInt('MAX_BULK_ITEMS', 100);
-  static readonly MAX_EVENTS_PER_BATCH = envInt('MAX_EVENTS_PER_BATCH', 100);
+  static readonly MAX_BULK_ITEMS = envInt('MAX_BULK_ITEMS', 100, { min: 1 });
+  static readonly MAX_EVENTS_PER_BATCH = envInt('MAX_EVENTS_PER_BATCH', 100, { min: 1 });
 
   // Secrets Manager path prefix for org-scoped secrets
   static readonly SECRETS_PATH_PREFIX = envStr('SECRETS_PATH_PREFIX', 'pipeline-builder');
@@ -84,33 +83,33 @@ export class CoreConstants {
   }
 
   // Database connection
-  static readonly DB_MAX_RETRIES = envInt('DB_MAX_RETRIES', 3);
-  static readonly DB_RETRY_DELAY_MS = envInt('DB_RETRY_DELAY_MS', 1_000); // 1s
+  static readonly DB_MAX_RETRIES = envInt('DB_MAX_RETRIES', 3, { min: 0 });
+  static readonly DB_RETRY_DELAY_MS = envInt('DB_RETRY_DELAY_MS', 1_000, { min: 0 }); // 1s
 
   // Response compression
-  static readonly COMPRESSION_THRESHOLD_BYTES = envInt('COMPRESSION_THRESHOLD_BYTES', 1_024);
+  static readonly COMPRESSION_THRESHOLD_BYTES = envInt('COMPRESSION_THRESHOLD_BYTES', 1_024, { min: 0 });
 
   // Idempotency
-  static readonly IDEMPOTENCY_TTL_MS = envInt('IDEMPOTENCY_TTL_MS', 300_000); // 5 min
+  static readonly IDEMPOTENCY_TTL_MS = envInt('IDEMPOTENCY_TTL_MS', 300_000, { min: 1 }); // 5 min
   // Lifetime of an IN-FLIGHT reservation (no response yet). Bounds how long a
   // key stays locked (409) when the process dies mid-handler; must exceed the
   // longest legitimate handler run, since an expired reservation lets a
   // duplicate through.
-  static readonly IDEMPOTENCY_PENDING_TTL_MS = envInt('IDEMPOTENCY_PENDING_TTL_MS', 120_000); // 2 min
-  static readonly IDEMPOTENCY_MAX_STORE_SIZE = envInt('IDEMPOTENCY_MAX_STORE_SIZE', 10_000);
-  static readonly IDEMPOTENCY_CLEANUP_INTERVAL_MS = envInt('IDEMPOTENCY_CLEANUP_INTERVAL_MS', 60_000); // 1 min
+  static readonly IDEMPOTENCY_PENDING_TTL_MS = envInt('IDEMPOTENCY_PENDING_TTL_MS', 120_000, { min: 1 }); // 2 min
+  static readonly IDEMPOTENCY_MAX_STORE_SIZE = envInt('IDEMPOTENCY_MAX_STORE_SIZE', 10_000, { min: 1 });
+  static readonly IDEMPOTENCY_CLEANUP_INTERVAL_MS = envInt('IDEMPOTENCY_CLEANUP_INTERVAL_MS', 60_000, { min: 1 }); // 1 min
 
 
   // Server-side cache TTLs (seconds)
-  static readonly CACHE_TTL_ENTITY_SECONDS = envInt('CACHE_TTL_ENTITY_SECONDS', 60); // plugin/pipeline findById
-  static readonly CACHE_TTL_MESSAGE_SECONDS = envInt('CACHE_TTL_MESSAGE_SECONDS', 300); // announcements/conversations (5 min)
-  static readonly CACHE_TTL_REPORT_INVENTORY_SECONDS = envInt('CACHE_TTL_REPORT_INVENTORY_SECONDS', 300); // plugin summary/distribution (5 min)
-  static readonly CACHE_TTL_REPORT_TIMESERIES_SECONDS = envInt('CACHE_TTL_REPORT_TIMESERIES_SECONDS', 120); // execution/build metrics (2 min)
-  static readonly CACHE_TTL_COMPLIANCE_RULES_SECONDS = envInt('CACHE_TTL_COMPLIANCE_RULES_SECONDS', 60); // active compliance rules
-  static readonly CACHE_TTL_BILLING_PLANS_SECONDS = envInt('CACHE_TTL_BILLING_PLANS_SECONDS', 14_400); // billing plans (4 hours)
+  static readonly CACHE_TTL_ENTITY_SECONDS = envInt('CACHE_TTL_ENTITY_SECONDS', 60, { min: 1 }); // plugin/pipeline findById
+  static readonly CACHE_TTL_MESSAGE_SECONDS = envInt('CACHE_TTL_MESSAGE_SECONDS', 300, { min: 1 }); // announcements/conversations (5 min)
+  static readonly CACHE_TTL_REPORT_INVENTORY_SECONDS = envInt('CACHE_TTL_REPORT_INVENTORY_SECONDS', 300, { min: 1 }); // plugin summary/distribution (5 min)
+  static readonly CACHE_TTL_REPORT_TIMESERIES_SECONDS = envInt('CACHE_TTL_REPORT_TIMESERIES_SECONDS', 120, { min: 1 }); // execution/build metrics (2 min)
+  static readonly CACHE_TTL_COMPLIANCE_RULES_SECONDS = envInt('CACHE_TTL_COMPLIANCE_RULES_SECONDS', 60, { min: 1 }); // active compliance rules
+  static readonly CACHE_TTL_BILLING_PLANS_SECONDS = envInt('CACHE_TTL_BILLING_PLANS_SECONDS', 14_400, { min: 1 }); // billing plans (4 hours)
 
   // SSE backpressure
-  static readonly SSE_BACKPRESSURE_THRESHOLD = envInt('SSE_BACKPRESSURE_THRESHOLD', 10);
+  static readonly SSE_BACKPRESSURE_THRESHOLD = envInt('SSE_BACKPRESSURE_THRESHOLD', 10, { min: 1 });
 
   // HTTP Cache-Control headers
   static readonly CACHE_CONTROL_LIST = envStr('CACHE_CONTROL_LIST', 'private, max-age=30, stale-while-revalidate=60');
@@ -233,3 +232,16 @@ export class Config {
     return this.get(section as keyof AppConfig);
   }
 }
+
+/**
+ * Load every {@link Config} section now. Sections load lazily, on first
+ * `Config.get`, and several are first read after a service is listening (the
+ * plugin build, Docker and AWS sections, per build or synth), so a bad value in
+ * one would be recorded only after the start-up `assertEnvValid` (a warning and
+ * the fallback). api-server's `startServer` calls this right before that check,
+ * so every malformed or out-of-range pipeline-core knob refuses the boot.
+ */
+export function readEveryPipelineCoreSetting(): void {
+  for (const section of Object.keys(sectionLoaders) as (keyof AppConfig)[]) Config.get(section);
+}
+

@@ -255,10 +255,9 @@ function parseFeatures(name: string, fallback: string[]): string[] {
  */
 export function loadBillingConfig(): BillingConfig {
   // Keyed by PlanTier so the compiler forces a plan for EVERY tier — adding a
-  // 5th PlanTier without a plan here is now a compile error (was a hand-kept
-  // 4-element array that silently shipped no plan/price for a new tier). The
+  // PlanTier without a PLAN_SEED entry is a compile error. The
   // public `config.plans` shape stays an array, derived below in VALID_TIERS
-  // order (developer, pro, team, enterprise, unlimited) to preserve consumer ordering.
+  // order (developer, pro, team, business, enterprise, unlimited).
   // One derivation over VALID_TIERS, not a block per tier. The env var names
   // follow the documented `BILLING_PLAN_{TIER}_*` pattern (`tier.toUpperCase()`,
   // the same idiom as `REDIS_DB_{TIER}`), and `sortOrder` is the tier's index —
@@ -299,14 +298,11 @@ export function loadBillingConfig(): BillingConfig {
  * credit for the difference. Overlapping combos are resolved by max-weight packing
  * (a shared add-on is never discounted twice); `sortOrder` breaks equal-total ties.
  *
- * Defaults:
- *  - "Analytics Suite" — Advanced Reporting (DORA) + Team Usage Analytics, each
- *    $30/mo, together $42/mo ($420/yr) → a $18/mo credit (~30% off).
- *  - "Team Growth Bundle" — ≥5 Seats ($19.99 ea) + Team Usage Analytics ($30),
- *    basket $129.95/mo → together $90.99/mo ($909.90/yr) → a ~$38.96/mo credit (~30% off).
- *  - "Scale Bundle" — API Pack ($19.99) + Storage Pack ($19.99), basket $39.98/mo
- *    → together $27.99/mo ($279.90/yr) → a ~$11.99/mo credit (~30% off).
- * Prices env-overridable via `BILLING_COMBO_<ID>_MONTHLY` / `_ANNUAL`.
+ * The defaults, their arithmetic and the reasoning for each sit beside the
+ * entries below. The basket each credit is measured against is POST-VOLUME
+ * (`comboBasisCents`): a member with volume tiers counts at its discounted
+ * price for the combo's minimum quantity. Prices env-overridable via
+ * `BILLING_COMBO_<ID>_MONTHLY` / `_ANNUAL`.
  */
 function loadComboDiscounts(bundles: BundleConfig[]): ComboDiscountConfig[] {
   const c = (
@@ -337,8 +333,11 @@ function loadComboDiscounts(bundles: BundleConfig[]): ComboDiscountConfig[] {
     // reports add-on here is deliberate: a customer who wants delivery analytics AND a
     // way to show them to managers is buying one thing, and the combo is what says so.
     c('analytics_suite', 'Analytics Suite', ['advanced_reporting', 'team_usage_analytics', 'stakeholder_reports'], 6300, 63000, 0),
-    // Team Growth — ≥5 Seats ($49.99 ea) + Team Usage Analytics ($30). Basket
-    // 5×$49.99 + $30 = $279.95/mo → bundled $195.99/mo (30% off, $83.96 credit).
+    // Team Growth — ≥5 Seats ($49.99 ea) + Team Usage Analytics ($30). List
+    // basket 5×$49.99 + $30 = $279.95/mo, but the combo basis is POST-VOLUME:
+    // the 5 seats already earn the seat's own 10% break (net $224.99), so the
+    // basis is $254.99/mo → bundled $195.99/mo ($1,959.99/yr) is a $59.00/mo
+    // credit (~23% off) on top of the volume break — ~30% off list in total.
     //
     // REPRICED WITH THE SEAT, not left alone. The combo credit is
     // `Σ member price × minQty − combined price`, so holding the old $90.99
@@ -346,7 +345,8 @@ function loadComboDiscounts(bundles: BundleConfig[]): ComboDiscountConfig[] {
     // silently — the arithmetic lives in this comment precisely so the two
     // cannot drift apart unnoticed.
     c('team_growth', 'Team Growth Bundle', ['seat', 'team_usage_analytics'], 19599, 195999, 1, { seat: 5 }),
-    // Compliance Suite — Standard + Advanced at 30% off ($908.60/yr vs $1,298 list).
+    // Compliance Suite — Standard ($29.99) + Advanced ($99.99). Basket
+    // $129.98/mo -> bundled $90.99/mo ($909.99/yr), 30% off ($38.99 credit).
     c('compliance_suite', 'Compliance Suite', ['compliance_standard', 'compliance_advanced'], 9099, 90999, 2),
     // Insights Bundle — Team Usage Analytics ($30) + Stakeholder Reports ($30).
     // Basket $60/mo -> bundled $42/mo (30% off, $18 credit).
@@ -361,19 +361,20 @@ function loadComboDiscounts(bundles: BundleConfig[]): ComboDiscountConfig[] {
     // held, which is exactly the overlap resolution's job.
     c('insights_bundle', 'Insights Bundle', ['team_usage_analytics', 'stakeholder_reports'], 4200, 42000, 4),
     // Throughput Bundle — Plugin + API + AI Pack, $11.99 each. Basket $35.97/mo
-    // -> bundled $25.18/mo (30% off, $10.79 credit). The three per-period rate
+    // -> bundled $25.99/mo (~28% off, $9.98 credit; 30% would be $25.18, which
+    // the whole-dollar-or-.99 rule does not allow). The three per-period rate
     // packs had no combo at all, which made the one capacity combo (Scale) an
     // odd pairing of API with storage. Paid tiers only, following its members.
     c('throughput_bundle', 'Throughput Bundle', ['plugin_pack', 'api_pack', 'ai_pack'], 2599, 25999, 5),
     // Scale Bundle — API Pack ($11.99) + Storage Pack ($19.99). Basket $31.98/mo →
-    // bundled $22.39/mo (~30% off, ~$9.59 credit). Must be recomputed whenever
+    // bundled $22.99/mo (~28% off, $8.99 credit; 30% off snaps up to .99). Must be recomputed whenever
     // either member is repriced: a combo priced ABOVE its basket bills more than
     // buying the members separately, which `warnOnNonDiscountCombos` reports at
     // boot. `api_pack` is now paid-tier-only, so this combo is effectively Pro+
     // even though `storage_pack` is all-tier.
     c('scale_bundle', 'Scale Bundle', ['api_pack', 'storage_pack'], 2299, 22999, 3),
-    // Assured Delivery — Standard Compliance ($29.90) + 1 Standard Support contact
-    // ($19.99). Basket $49.89/mo -> bundled $34.92/mo (30% off, $14.97 credit).
+    // Assured Delivery — Standard Compliance ($29.99) + 1 Standard Support contact
+    // ($19.99). Basket $49.98/mo -> bundled $34.99/mo (30% off, $14.99 credit).
     // The story is "evidence, plus someone to ask about it".
     //
     // The anchor is ONE contact, not several: a contact is not a seat, so one is
@@ -629,9 +630,9 @@ const supportPremiumEnabled = supportEnabled && envBool('SUPPORT_PREMIUM_ENABLED
 /**
  * Purchasable add-on bundles (docs/billing-bundles.md, "The bundles"). Grants are per-unit
  * deltas on PlanTierLimits; prices (cents, `BILLING_BUNDLE_<ID>_MONTHLY` /
- * `_ANNUAL`), the single-dimension grant amount (`BILLING_BUNDLE_<ID>_GRANT`),
- * and the purchasable-tier list (`BILLING_BUNDLE_<ID>_TIERS`) are all
- * env-overridable. Annual ≈ 10× monthly.
+ * `_ANNUAL`), each grant dimension (`BILLING_BUNDLE_<ID>_GRANT_<DIMENSION>`),
+ * the purchasable-tier list (`BILLING_BUNDLE_<ID>_TIERS`) and the volume curve
+ * (`BILLING_BUNDLE_<ID>_VOLUME_TIERS`) are all env-overridable. Annual ≈ 10× monthly.
  */
 function loadBundles(): BundleConfig[] {
   const b = (
@@ -770,9 +771,8 @@ function loadBundles(): BundleConfig[] {
     // it sold could not be built for. At $29.99 it is the dearest pack, which is
     // the point: pipelines are the Team differentiator, so the pack that adds
     // them should never be the cheap way around an upgrade.
-    // NOTE: multi-dimension, so `BILLING_BUNDLE_PIPELINE_PACK_GRANT` no longer
-    // applies (applyGrantOverride ignores anything but a single-key grant) —
-    // override `_MONTHLY`/`_TIERS`, or change the ratio here.
+    // Each dimension is retuned on its own (`BILLING_BUNDLE_PIPELINE_PACK_GRANT_PIPELINES`,
+    // `_GRANT_PLUGINS`, `_GRANT_CPU_CREDITS`) — keep the 5:1 ratio when you do.
     b('pipeline_pack', 'Pipeline Pack (+5 pipelines, +25 plugins)', '5 additional pipeline creations / period, with the 25 plugin builds to equip them', { pipelines: 5, plugins: 25, cpuCredits: 11_250 }, 2999, ['team', 'business', 'enterprise'], 1),
     // Sized against PRO's rate — the cheapest tier that may buy them — at
     // roughly a third each, so one pack is a top-up and not a second
@@ -819,7 +819,7 @@ function loadBundles(): BundleConfig[] {
     // three seats.
     b('cpu_credits_pack', 'CPU Credits Pack (+500)', '500 additional CPU credits / month', { cpuCredits: 500 }, 249, PAID, 3,
       { volumeTiers: [{ minQuantity: 5, discountPercent: 10 }, { minQuantity: 15, discountPercent: 20 }, { minQuantity: 40, discountPercent: 30 }], maxQuantity: 22 }),
-    b('api_pack', 'API Pack (+25k)', '25,000 additional API calls / period', { apiCalls: 25_000 }, 1199, PAID, 3, { volumeTiers: CAPACITY_VOLUME }),
+    b('api_pack', 'API Pack (+25k)', '25,000 additional API calls / period', { apiCalls: 25_000 }, 1199, PAID, 4, { volumeTiers: CAPACITY_VOLUME }),
     // Flat $11.99 across the three throughput packs, so the AI grant is by far
     // the smallest: at $0.12/call it is the only one priced off an EXTERNAL
     // marginal cost rather than our own compute. The tier allowances were cut 5x
@@ -827,7 +827,7 @@ function loadBundles(): BundleConfig[] {
     // consumed AI allowance cost more per month than the $39 subscription.
     // +100 is also the ceiling the sizing guard allows: Pro holds 200/period and
     // no pack may exceed half a buyer's own cap.
-    b('ai_pack', 'AI Pack (+100)', '100 additional AI calls / period', { aiCalls: 100 }, 1199, PAID, 4, { volumeTiers: CAPACITY_VOLUME }),
+    b('ai_pack', 'AI Pack (+100)', '100 additional AI calls / period', { aiCalls: 100 }, 1199, PAID, 5, { volumeTiers: CAPACITY_VOLUME }),
     // CARRIES THE VOLUME CURVE its three siblings carry. It was the only
     // capacity pack without one, which read as an omission rather than a
     // decision: at a flat $19.99 it is also the dearest pack, so +100 GB cost
@@ -842,7 +842,7 @@ function loadBundles(): BundleConfig[] {
     // (no tenant-facing prune, scheduled GC off by default), so buying capacity
     // is its ONLY remedy; pricing the sole remedy without the relief every other
     // dimension gets penalises the dimension that can least afford it.
-    b('storage_pack', 'Storage Pack (+10 GB)', '10 GB additional registry storage', { storageBytes: 10 * BUNDLE_GB }, 1999, ALL, 5, { volumeTiers: CAPACITY_VOLUME }),
+    b('storage_pack', 'Storage Pack (+10 GB)', '10 GB additional registry storage', { storageBytes: 10 * BUNDLE_GB }, 1999, ALL, 6, { volumeTiers: CAPACITY_VOLUME }),
     // The automation budget's top-up, so an account whose pipelines outgrow
     // `automationCalls` mid-period has something to buy other than an upgrade
     // or a wait for the reset (the soft band — QUOTA_AUTOMATION_GRACE_PCT — only
@@ -852,7 +852,7 @@ function loadBundles(): BundleConfig[] {
     // packs — under half of Pro's 60,000 and short of the next tier's cap — and
     // PAID-only for the same conversion reason. Not granted by the `seat` pack:
     // automation scales with pipelines, not people.
-    b('automation_pack', 'Automation Pack (+25k)', '25,000 additional automation calls / period (pipelines, service accounts, access keys)', { automationCalls: 25_000 }, 1199, PAID, 7, { volumeTiers: CAPACITY_VOLUME }),
+    b('automation_pack', 'Automation Pack (+25k)', '25,000 additional automation calls / period (pipelines, service accounts, access keys)', { automationCalls: 25_000 }, 1199, PAID, 8, { volumeTiers: CAPACITY_VOLUME }),
     // Plugin-ecosystem publishing capacity (docs/plugin-publishing.md): +5
     // active public listings on top of the tier's `listings` count quota.
     //
@@ -873,7 +873,7 @@ function loadBundles(): BundleConfig[] {
     //
     // Still bounded in one direction: billing's over-cap guard refuses REMOVING
     // packs below the org's active listing count (helpers/entitlement-sync.ts).
-    b('listing_pack', 'Listing Pack (+5, free)', '5 additional public plugin-ecosystem listings, at no charge', { listings: 5 }, 0, PAID, 6),
+    b('listing_pack', 'Listing Pack (+5, free)', '5 additional public plugin-ecosystem listings, at no charge', { listings: 5 }, 0, PAID, 7),
     // NOTE: `sso` is NOT sold as an add-on. It is a TIER feature from Team up
     // (TIER_FEATURES.team) and nothing below Team can buy it. The bundle that
     // used to exist here was $40/mo on Pro only — Pro ($39) + the add-on came to
@@ -892,33 +892,33 @@ function loadBundles(): BundleConfig[] {
     // (TIER_FEATURES), so the add-on is offered to the tiers below (developer/pro/team). Priced
     // as an analytics surface, not an enterprise identity gate.
     // Lead time is MEASURED commit → deploy (reporting's deploy events), not a proxy.
-    b('advanced_reporting', 'Advanced Reporting (DORA)', 'DORA delivery metrics — deployment frequency, lead time (commit → deploy), change failure rate, MTTR, performance bands + trend', {}, 3000, ['developer', 'pro', 'team'], 8, { features: ['advanced_reporting'], stackable: false }),
+    b('advanced_reporting', 'Advanced Reporting (DORA)', 'DORA delivery metrics — deployment frequency, lead time (commit → deploy), change failure rate, MTTR, performance bands + trend', {}, 3000, ['developer', 'pro', 'team'], 9, { features: ['advanced_reporting'], stackable: false }),
     // Per-team usage breakdown across the org → team subtree. INCLUDED in
     // Enterprise (TIER_FEATURES); the add-on is offered to Team and Business — Developer
     // and Pro can't nest teams (TEAM_CAPABLE_TIERS), so there'd be nothing to
     // break down. Priced at $30/mo ($300/yr) — parity with DORA, its analytics
     // sibling. Overridable via BILLING_BUNDLE_TEAM_USAGE_ANALYTICS_MONTHLY/_ANNUAL.
-    b('team_usage_analytics', 'Team Usage Analytics', 'Per-team usage breakdown across the org → team subtree (all quota dimensions)', {}, 3000, ['team', 'business'], 9, { features: ['team_usage_analytics'], stackable: false }),
+    b('team_usage_analytics', 'Team Usage Analytics', 'Per-team usage breakdown across the org → team subtree (all quota dimensions)', {}, 3000, ['team', 'business'], 10, { features: ['team_usage_analytics'], stackable: false }),
     // Retention packs (docs/billing-bundles.md). Stackable capacity packs that
     // raise the reporting retention entitlement billing syncs to reporting's
     // `dora_settings`. NOT quota-metered flow — `eventRetentionDays`/`doraRetentionDays`
     // are absent from VALID_QUOTA_TYPES, so they never ride the quota-service leg.
     // Standard Retention Pack: +90d standard-event retention (base 30 → 120 → 210…).
     // Capped at 7 (30 + 7×90 = 660 ≤ the 730-day retention ceiling).
-    b('retention_pack', 'Standard Retention Pack (+90d)', '90 additional days of standard pipeline-event retention', { eventRetentionDays: 90 }, 1500, ALL, 10, { maxQuantity: 7 }),
+    b('retention_pack', 'Standard Retention Pack (+90d)', '90 additional days of standard pipeline-event retention', { eventRetentionDays: 90 }, 1500, ALL, 11, { maxQuantity: 7 }),
     // DORA History Pack: +365d DORA retention AND per-org report-query window (the
     // window cap tracks doraRetentionDays). Only meaningful with Advanced Reporting
     // — INCLUDED in Business/Enterprise, an add-on on developer/pro/team — so it
     // `requiresFeatures` it (the tier OR a held bundle satisfies it). Capped at 1
     // (180 + 365 = 545 ≤ the 730-day retention ceiling).
-    b('dora_history_pack', 'DORA History Pack (+365d)', '365 additional days of DORA history + report-query window (requires Advanced Reporting)', { doraRetentionDays: 365 }, 3000, ALL, 11, { maxQuantity: 1, requiresFeatures: ['advanced_reporting'] }),
+    b('dora_history_pack', 'DORA History Pack (+365d)', '365 additional days of DORA history + report-query window (requires Advanced Reporting)', { doraRetentionDays: 365 }, 3000, ALL, 12, { maxQuantity: 1, requiresFeatures: ['advanced_reporting'] }),
     // Compliance content add-ons (docs/compliance.md). Feature bundles
     // gating access to curated system-org published rule sets. INCLUDED in
     // Enterprise/Unlimited (via ALL_FEATURE_FLAGS); sold to Developer/Pro/Team/Business.
     // Standard = ~20 CI/CD best-practice rules. Advanced = SOC2/PCI/CIS framework
     // libraries; REQUIRES Standard (or buy the Suite combo for both at 30% off).
-    b('compliance_standard', 'Standard Compliance', 'Curated CI/CD best-practice compliance rules', {}, 2999, ['developer', 'pro', 'team', 'business'], 12, { features: ['compliance_standard'], stackable: false }),
-    b('compliance_advanced', 'Advanced Compliance', 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)', {}, 9999, ['developer', 'pro', 'team', 'business'], 13, { features: ['compliance_advanced'], stackable: false, requires: ['compliance_standard'] }),
+    b('compliance_standard', 'Standard Compliance', 'Curated CI/CD best-practice compliance rules', {}, 2999, ['developer', 'pro', 'team', 'business'], 13, { features: ['compliance_standard'], stackable: false }),
+    b('compliance_advanced', 'Advanced Compliance', 'Curated framework compliance libraries (SOC2 / PCI-DSS / CIS)', {}, 9999, ['developer', 'pro', 'team', 'business'], 14, { features: ['compliance_advanced'], stackable: false, requires: ['compliance_standard'] }),
     // Stakeholder Reports. INCLUDED in Enterprise/Unlimited (ALL_FEATURE_FLAGS);
     // sold to Pro, Team and Business, and deliberately NOT to Developer — a single developer
     // has nobody to report upward to, so the SKU would be an upsell for something
@@ -929,7 +929,7 @@ function loadBundles(): BundleConfig[] {
     // The free on-demand dashboards are untouched: what this sells is SAVING,
     // SCHEDULING and PUBLISHING a report — a frozen snapshot with the lead's own
     // words on it, delivered to people who mostly have no account here.
-    b('stakeholder_reports', 'Stakeholder Reports', 'Scheduled team reports for managers — frozen period snapshots, review and publish, email/Slack/Teams delivery and expiring share links', {}, 3000, ['pro', 'team', 'business'], 14, { features: ['stakeholder_reports'], stackable: false }),
+    b('stakeholder_reports', 'Stakeholder Reports', 'Scheduled team reports for managers — frozen period snapshots, review and publish, email/Slack/Teams delivery and expiring share links', {}, 3000, ['pro', 'team', 'business'], 15, { features: ['stakeholder_reports'], stackable: false }),
     // Support, priced PER CONTACT — the members authorised to open cases — not per
     // seat. Case volume does not scale with seats (most seats never open a case),
     // so per-seat pricing bills the people who will never contact support: at
@@ -950,10 +950,10 @@ function loadBundles(): BundleConfig[] {
     // the unit price IS the floor — one premium contact is $99.99, which is AWS
     // Business Support's own $100 minimum.
     // The two BASELINE levels, mutually exclusive, each granting one contact per
-    // unit and the shared `support_baseline` flag that premium requires.
-    b('support_standard', 'Standard Support', `Support cases with a first response within ${SUPPORT_RESPONSE_TARGETS.support_standard}, business hours — priced per support contact`, { supportContacts: 1 }, 1999, ALL, 15,
+    // unit and its own level flag; premium names both in `requiresAnyOf`.
+    b('support_standard', 'Standard Support', `Support cases with a first response within ${SUPPORT_RESPONSE_TARGETS.support_standard}, business hours — priced per support contact`, { supportContacts: 1 }, 1999, ALL, 16,
       { features: ['support_standard'], volumeTiers: SUPPORT_VOLUME_STANDARD, isActive: supportEnabled }),
-    b('support_priority', 'Priority Support', `Support cases with a first response by the ${SUPPORT_RESPONSE_TARGETS.support_priority}, business hours — priced per support contact`, { supportContacts: 1 }, 4999, ALL, 16,
+    b('support_priority', 'Priority Support', `Support cases with a first response by the ${SUPPORT_RESPONSE_TARGETS.support_priority}, business hours — priced per support contact`, { supportContacts: 1 }, 4999, ALL, 17,
       { features: ['support_priority'], volumeTiers: SUPPORT_VOLUME_PRIORITY, isActive: supportEnabled }),
     // Premium is an UPGRADE, not a third alternative. It grants an upgrade slot
     // rather than a contact, and `requiresAnyOf` is how "standard OR priority"
@@ -966,7 +966,7 @@ function loadBundles(): BundleConfig[] {
     // hours through the baseline and overnight through this; a delta price would
     // pretend the baseline were free, and a list price is far easier to concede
     // down from than to raise.
-    b('support_premium', 'Premium Support (upgrade)', `Upgrades a support contact to 24×7 — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium}, and the only contacts who may declare urgent severity. Requires a Standard or Priority Support contact to upgrade; priced per upgraded contact`, { supportPremiumContacts: 1 }, 9999, ALL, 17,
+    b('support_premium', 'Premium Support (upgrade)', `Upgrades a support contact to 24×7 — first response within ${SUPPORT_RESPONSE_TARGETS.support_premium}, and the only contacts who may declare urgent severity. Requires a Standard or Priority Support contact to upgrade; priced per upgraded contact`, { supportPremiumContacts: 1 }, 9999, ALL, 18,
       { features: ['support_premium'], requiresAnyOf: ['support_standard', 'support_priority'], volumeTiers: SUPPORT_VOLUME_PREMIUM, isActive: supportPremiumEnabled }),
   ];
   assertBundleRequiresValid(bundles);

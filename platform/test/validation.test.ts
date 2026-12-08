@@ -21,6 +21,8 @@ const {
   addMemberSchema,
   transferOwnershipSchema,
   orgKmsConfigSchema,
+  createOrganizationSchema,
+  completeOnboardingSchema,
 } = await import('../src/utils/validation.js');
 const { orgIdpCreateSchema, orgIdpPatchSchema } = await import('../src/utils/validation-idp.js');
 
@@ -258,7 +260,7 @@ describe('addMemberSchema', () => {
 
 describe('transferOwnershipSchema', () => {
   it('should accept valid newOwnerId', () => {
-    expect(transferOwnershipSchema.safeParse({ newOwnerId: 'user-456' }).success).toBe(true);
+    expect(transferOwnershipSchema.safeParse({ newOwnerId: '64b000000000000000000456' }).success).toBe(true);
   });
 
   it('should reject empty newOwnerId', () => {
@@ -377,3 +379,60 @@ describe('orgKmsConfigSchema', () => {
   });
 });
 
+
+describe('org names are trimmed before the length check (the model trims too)', () => {
+  it('refuses a whitespace-padded one-character name on every create path', () => {
+    expect(createOrganizationSchema.safeParse({ name: '  a  ' }).success).toBe(false);
+    expect(completeOnboardingSchema.safeParse({ organizationName: ' a ' }).success).toBe(false);
+    expect(registerSchema.safeParse({ username: 'u1', email: 'a@b.c', password: 'Passw0rdX', organizationName: '   ' }).success).toBe(false);
+  });
+
+  it('stores the trimmed name', () => {
+    const r = createOrganizationSchema.safeParse({ name: '  Acme  ' });
+    expect(r.success && r.data.name).toBe('Acme');
+  });
+});
+
+describe('orgKmsConfigSchema — alias shape', () => {
+  it('refuses an alias/ prefix that smuggles an ARN (colons are not alias characters)', () => {
+    expect(orgKmsConfigSchema.safeParse({ keyId: 'alias/arn:aws:kms:us-east-1:123456789012:alias/pb', ciphertextBase64: 'AQICAH==' }).success).toBe(false);
+    expect(orgKmsConfigSchema.safeParse({ keyId: 'alias/', ciphertextBase64: 'AQICAH==' }).success).toBe(false);
+  });
+
+  it('accepts real alias names', () => {
+    expect(orgKmsConfigSchema.safeParse({ keyId: 'alias/pb-org_acme/prod', ciphertextBase64: 'AQICAH==' }).success).toBe(true);
+  });
+});
+
+describe('ObjectId-valued ids are 24-hex and normalised to lowercase', () => {
+  const HEX = '64B000000000000000000ABC';
+  it('transferOwnershipSchema.newOwnerId', () => {
+    expect(transferOwnershipSchema.safeParse({ newOwnerId: 'not-an-id' }).success).toBe(false);
+    const r = transferOwnershipSchema.safeParse({ newOwnerId: HEX });
+    expect(r.success && r.data.newOwnerId).toBe(HEX.toLowerCase());
+  });
+
+  it('createOrganizationSchema.parentOrgId', () => {
+    expect(createOrganizationSchema.safeParse({ name: 'Acme', parentOrgId: 'system' }).success).toBe(false);
+    const r = createOrganizationSchema.safeParse({ name: 'Acme', parentOrgId: HEX });
+    expect(r.success && r.data.parentOrgId).toBe(HEX.toLowerCase());
+  });
+
+  it('sendInvitationSchema.targetOrgId', () => {
+    expect(sendInvitationSchema.safeParse({ emails: ['a@b.c'], targetOrgId: '{"$ne":1}' }).success).toBe(false);
+    const r = sendInvitationSchema.safeParse({ emails: ['a@b.c'], targetOrgId: HEX });
+    expect(r.success && r.data.targetOrgId).toBe(HEX.toLowerCase());
+  });
+});
+
+describe('orgIdpCreateSchema — Cognito regions', () => {
+  const base = { orgId: 'o', provider: 'cognito', clientId: 'c', clientSecret: 's', userPoolId: 'us-gov-west-1_Ab12' };
+  it('accepts multi-part (GovCloud) regions', () => {
+    expect(orgIdpCreateSchema.safeParse({ ...base, region: 'us-gov-west-1' }).success).toBe(true);
+    expect(orgIdpCreateSchema.safeParse({ ...base, region: 'us-east-1' }).success).toBe(true);
+  });
+  it('still refuses non-region strings', () => {
+    expect(orgIdpCreateSchema.safeParse({ ...base, region: 'US-EAST-1' }).success).toBe(false);
+    expect(orgIdpCreateSchema.safeParse({ ...base, region: 'us-east' }).success).toBe(false);
+  });
+});

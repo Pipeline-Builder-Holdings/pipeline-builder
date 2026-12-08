@@ -38,7 +38,7 @@ jest.unstable_mockModule('../src/queue/connections.js', () => ({
   getOrgTier: jest.fn(),
 }));
 jest.unstable_mockModule('../src/queue/build-quota.js', () => ({ releasePluginQuota }));
-jest.unstable_mockModule('../src/queue/build-workspace.js', () => ({ cleanupBuildArtifacts, BuildContextMissingError: class extends Error {} }));
+jest.unstable_mockModule('../src/queue/build-workspace.js', () => ({ cleanupBuildArtifacts, markBuildContextCleaned: jest.fn(), BuildContextMissingError: class extends Error {} }));
 jest.unstable_mockModule('../src/queue/build-failures.js', () => ({ recordTerminalFailedBuildEvent: jest.fn(), isFinalAttempt: jest.fn() }));
 
 const getJobs = dlqQueue.getJobs;
@@ -51,20 +51,22 @@ const { enforceDlqMaxSize, purgeDlq } = await import('../src/queue/plugin-build-
 const quotaService = {} as never;
 
 /** A DLQ job double. `remove` is spied so we can assert what was purged. */
-function job(id: string, opts: { attemptsMade: number; maxAttempts: number; timestamp: number }) {
+function job(id: string, opts: { attemptsMade: number; maxAttempts: number; timestamp: number; slotHandedOff?: boolean }) {
   return {
     id,
     timestamp: opts.timestamp,
     attemptsMade: opts.attemptsMade,
     opts: { attempts: opts.maxAttempts },
     finishedOn: Date.now(),
-    data: { pluginRecord: { name: `plugin-${id}` }, buildRequest: { contextDir: `/tmp/${id}` } },
+    data: { pluginRecord: { name: `plugin-${id}` }, buildRequest: { contextDir: `/tmp/${id}` }, slotHandedOff: opts.slotHandedOff },
     remove: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
   };
 }
 
-/** A job that re-queued successfully: completed, still under its attempt cap. */
-const requeued = (id: string, ts: number) => job(id, { attemptsMade: 1, maxAttempts: 3, timestamp: ts });
+/** A job that re-queued successfully: completed, still under its attempt cap, slot handed to the new job. */
+const requeued = (id: string, ts: number) => job(id, { attemptsMade: 1, maxAttempts: 3, timestamp: ts, slotHandedOff: true });
+/** A job the processor GAVE UP on (budget spent): completed, but it never handed the build back. */
+const gaveUp = (id: string, ts: number) => job(id, { attemptsMade: 1, maxAttempts: 3, timestamp: ts });
 /** A job that exhausted its DLQ retries. */
 const terminal = (id: string, ts: number) => job(id, { attemptsMade: 3, maxAttempts: 3, timestamp: ts });
 
@@ -142,6 +144,31 @@ describe('enforceDlqMaxSize', () => {
     expect(cleanupBuildArtifacts).toHaveBeenCalled();
   });
 
+  it('REGRESSION: evicts a failed record with attempts left on paper (unrecoverable / stalled): it will never run again', async () => {
+    // BullMQ fails an UnrecoverableError (a vanished context, a stall past the
+    // limit) with attempts left. Filtering `failed` on the attempt count made
+    // those records unevictable, so they piled up past the cap forever.
+    const dead = [job('u1', { attemptsMade: 1, maxAttempts: 3, timestamp: 1 }), job('u2', { attemptsMade: 1, maxAttempts: 3, timestamp: 2 }), job('u3', { attemptsMade: 1, maxAttempts: 3, timestamp: 3 })];
+    withJobs([], dead, []);
+
+    await enforceDlqMaxSize(quotaService);
+
+    expect(dead[0].remove).toHaveBeenCalled();
+    expect(releasePluginQuota).toHaveBeenCalledWith(dead[0], quotaService);
+    expect(cleanupBuildArtifacts).toHaveBeenCalledWith(dead[0].data.buildRequest);
+  });
+
+  it('a GAVE-UP completed record is abandoned, not bookkeeping: evicting it hands its context back', async () => {
+    // It never handed the build to a new job, so nothing else owns its context.
+    const g = gaveUp('g', 1);
+    withJobs([g], [], [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }]);
+
+    await enforceDlqMaxSize(quotaService);
+
+    expect(g.remove).toHaveBeenCalled();
+    expect(cleanupBuildArtifacts).toHaveBeenCalledWith(g.data.buildRequest);
+  });
+
   it('prefers evicting already-requeued bookkeeping over terminal failures', async () => {
     // Terminal failures still carry recoverable operator context; a re-queued
     // record is pure bookkeeping, so it should go first.
@@ -206,6 +233,15 @@ describe('purgeDlq', () => {
 
     expect(releasePluginQuota).toHaveBeenCalledTimes(1);
     expect(cleanupBuildArtifacts).toHaveBeenCalledTimes(1);
+  });
+
+  it('DOES hand back the context of a completed record that GAVE UP (never handed off)', async () => {
+    withJobs([gaveUp('g', 1), requeued('a', 2)], []);
+
+    await purgeDlq(quotaService);
+
+    expect(cleanupBuildArtifacts).toHaveBeenCalledTimes(1);
+    expect(releasePluginQuota).toHaveBeenCalledTimes(1);
   });
 
   it('counts every purged record, released or not', async () => {

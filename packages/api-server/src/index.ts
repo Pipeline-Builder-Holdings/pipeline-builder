@@ -30,7 +30,7 @@
  */
 
 // Typed configuration
-export { apiServerConfig } from './config.js';
+export { apiServerConfig, readEveryApiServerSetting } from './config.js';
 export type { ApiServerConfig } from './config.js';
 
 // API Infrastructure

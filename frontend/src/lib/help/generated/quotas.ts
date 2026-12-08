@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: acbbcd16844ed98c6bc3fe4071d6b0ad071169fb9887b60944565596b9052c67
+// SOURCE-SHA256: 899c87664e9ba233ef366527cc2dd5fdff76d4925a54b4cb72e5303321277100
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -70,7 +70,7 @@ export const quotasTopic: HelpTopic = {
             [
               "aiCalls",
               "Any AI generation or Ask request — in addition to the apiCalls/automationCalls the call itself costs",
-              "Tier, AI call packs"
+              "Tier, AI call packs, Member Seat"
             ],
             [
               "storageBytes",
@@ -194,7 +194,7 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "ops-center",
-              "/observability (except the Alertmanager / PagerDuty machine webhooks, which carry no user), /dashboards"
+              "/observability (except the Alertmanager / PagerDuty machine webhooks, which carry no user, and the browser's /observability/client-vitals telemetry, mounted ahead of the prefix), /dashboards"
             ],
             [
               "pipeline",
@@ -293,12 +293,12 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "HTTP/1.1 429 Too Many Requests\nRetry-After: 172800\nX-Quota-Limit: 25000\nX-Quota-Used: 25000\nX-Quota-Remaining: 0\nX-Quota-Reset: 2026-11-05T00:00:00.000Z\n\n{ \"success\": false, \"code\": \"QUOTA_EXCEEDED\", \"message\": \"…\",\n  \"details\": { \"quotaType\": \"apiCalls\", \"limit\": 25000, \"used\": 25000,\n               \"resetAt\": \"2026-11-05T00:00:00.000Z\", \"upgradeUrl\": \"/dashboard/usage?tab=billing\", \"quota\": { … } } }",
+          "content": "HTTP/1.1 429 Too Many Requests\nRetry-After: 172800\nX-Quota-Limit: 25000\nX-Quota-Used: 25000\nX-Quota-Remaining: 0\nX-Quota-Reset: 2026-11-05T00:00:00.000Z\n\n{ \"success\": false, \"statusCode\": 429, \"code\": \"QUOTA_EXCEEDED\", \"message\": \"…\",\n  \"details\": { \"quotaType\": \"apiCalls\", \"limit\": 25000, \"used\": 25000,\n               \"resetAt\": \"2026-11-05T00:00:00.000Z\", \"upgradeUrl\": \"/dashboard/usage?tab=billing\", \"quota\": { … } } }",
           "language": "http"
         },
         {
           "type": "text",
-          "content": "Retry-After is the time to the period reset, not a back-off hint. A 429 without code: QUOTA_EXCEEDED is an ordinary rate limit."
+          "content": "Retry-After is the time to the period reset, not a back-off hint. A 429 without code: QUOTA_EXCEEDED is an ordinary rate limit. Two reservation answers differ: a reservation the quota service could not confirm is 503 SERVICE_UNAVAILABLE with Retry-After: 5 (the org is not over its limit, so it is never reported as a quota refusal), and an optional AI control answers with its own 429 code."
         },
         {
           "type": "list",
@@ -313,7 +313,7 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Every other budget on this page counts THINGS — pipelines, plugins, API calls. cpuCredits counts build compute: one credit is one vCPU-minute, and a plugin image build costs its wall-clock minutes multiplied by the vCPU its builder occupies, rounded up to the whole credit. At the shipped 1.5 vCPU that is about 2 credits a minute, so a ten-minute build costs 15."
+          "content": "Every other budget on this page counts THINGS — pipelines, plugins, API calls. cpuCredits counts build compute: one credit is one vCPU-minute, and a plugin image build costs its wall-clock minutes multiplied by the vCPU its builder occupies, rounded up to the whole credit. At the shipped 1.5 vCPU that is 1.5 credits a minute, so a ten-minute build costs 15."
         },
         {
           "type": "text",
@@ -330,7 +330,7 @@ export const quotasTopic: HelpTopic = {
             [
               "Developer",
               "4,500",
-              "100 ten-minute builds"
+              "100 thirty-minute builds"
             ],
             [
               "Pro",
@@ -356,7 +356,7 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A CPU Credits Pack adds 500 credits a month on any tier and stacks (with a volume discount from five packs). The plugins and pipelines packs carry credits of their own, sized so a pack that lets you build more plugins also pays for building them."
+          "content": "A CPU Credits Pack adds 500 credits a month on any paid tier (not Developer) and stacks, up to 22 packs (with a volume discount from five packs). The plugins and pipelines packs carry credits of their own, sized so a pack that lets you build more plugins also pays for building them."
         },
         {
           "type": "text",
@@ -398,7 +398,7 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "not spend your first budget on its own seed data."
+          "content": "not spend your first budget on its own seed data. So are the platform's nightly CVE remediation builds."
         },
         {
           "type": "list",
@@ -408,7 +408,7 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "each direction. Five machines are available — Small, Standard, Medium, Large, X-Large — metered at 0.5x, 1x, 2x, 4x and 8x the vCPU. Above Standard a build that parallelises finishes sooner for roughly the same credits and one that does not costs the multiple, so a bigger machine can never cost less. Below Standard it mirrors: a CPU-bound build takes twice as long at half the vCPU and costs the same, while an I/O-bound one costs about half, so Small can never cost more**. That is why Small is offered on every tier as a budget option, and why a bigger machine is never suggested without measured speedup for that plugin."
+          "content": "each direction. Five machines are available — Small, Standard, Medium, Large, X-Large — metered at 0.5x, 1x, 2x, 4x and 8x the vCPU (Small and Standard on every tier, Medium from Team, Large from Business, X-Large from Enterprise). Above Standard a build that parallelises finishes sooner for roughly the same credits and one that does not costs the multiple, so a bigger machine can never cost less. Below Standard it mirrors: a CPU-bound build takes twice as long at half the vCPU and costs the same, while an I/O-bound one costs about half, so Small can never cost more**. That is why Small is offered on every tier as a budget option, and why a bigger machine is never suggested without measured speedup for that plugin."
         },
         {
           "type": "list",
@@ -666,7 +666,7 @@ export const quotasTopic: HelpTopic = {
             "Scope. By default the org's own usage. includeDescendants=true rolls up over the account (the org and its teams), with a per-team breakdown by team name, and is honoured only for a reports:rollup holder (the reporting rule). Anyone else silently gets their own org.",
             "Calendar. Buckets honour tz / weekStart with the same parsers the reporting dashboards use. The panel sends the org's report timezone and week start (or the browser's zone). The ledger is hourly in UTC, so in a zone whose offset is not a whole hour (e.g. Asia/Kolkata) a boundary hour falls wholly on one side.",
             "Call counts come from the ledger buckets' calls counter: one per after-the-call usage report, i.e. per call that reached the provider (BYOK and weight-0 calls included).",
-            "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, ai_generation and its per-user cap. It is counted on ai_draft_outcomes_total{feature,outcome} (lost forwards: ai_draft_outcome_forward_failures_total)."
+            "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, ai_generation, the org's AI switch and its per-user cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, default 20). It is counted on ai_draft_outcomes_total{feature,outcome} (lost forwards: ai_draft_outcome_forward_failures_total)."
           ]
         }
       ]
@@ -688,11 +688,19 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "QUOTA_RESET_DAYS",
-              "Period length"
+              "Period length (default 3)"
             ],
             [
               "QUOTA_AUTOMATION_GRACE_PCT",
               "Soft band above the automationCalls cap (default 10, 0 = hard)"
+            ],
+            [
+              "QUOTA_STORAGE_GRACE_PCT",
+              "Push grace band above the storageBytes cap (default 10, 0 = hard)"
+            ],
+            [
+              "QUOTA_CPU_CREDITS_PERIOD_DAYS",
+              "cpuCredits period length (default 30)"
             ],
             [
               "QUOTA_CHECK_CACHE_TTL_MS, QUOTA_CHECK_DENIED_CACHE_MS",

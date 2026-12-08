@@ -5,7 +5,7 @@
 # Copy this file to `.circleci/config.yml` in your repo and adjust the template
 # name, region, and context. The job renders a golden-path template into concrete
 # pipeline props, creates the pipeline record on the platform, and then runs
-# `cdk deploy` for it (registering the deployed ARN), so a green job means the
+# `cdk deploy` for it (registering it by pipeline name + region), so a green job means the
 # pipeline exists AND is deployed to AWS.
 #
 # ── Prerequisites ────────────────────────────────────────────────────────────
@@ -71,6 +71,7 @@ jobs:
           command: |
             pipeline-manager pipeline create \
               --file pipeline-props.json \
+              --upsert \
               --deploy \
               --region "$AWS_REGION" \
               --require-approval never

@@ -440,7 +440,7 @@ flowchart LR
 | **pipeline-data** | DB schemas (Drizzle ORM) | `packages/pipeline-data/src/database/` |
 | **pipeline-manager** | CLI for cdk synth/deploy; also the account connector's stack templates and its runner, events and key-renewal Lambdas | `packages/pipeline-manager/` |
 | **Account connector** | One stack per AWS account and org: the runner the platform deploys, runs and inspects through, EventBridge reporting, key renewal | `packages/pipeline-manager/src/templates/account-stack.json` |
-| **buildkitd sidecar** | Rootless BuildKit daemon for plugin builds | K8s native sidecar / ECS sidecar / compose service |
+| **buildkitd sidecar** | Rootless BuildKit daemon for plugin builds | K8s native sidecar / compose service |
 | **Registry** | Docker image storage | Docker Registry v2 |
 
 ---

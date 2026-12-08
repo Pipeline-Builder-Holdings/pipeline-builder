@@ -104,6 +104,10 @@ export function fakeStore(): FakeStore {
       const r = runners.get(id); if (!r || r.health !== 'healthy') return null;
       const next = { ...r, health: 'unreachable' as const }; runners.set(id, next); return next;
     },
+    async markRunnerHealthy(id) {
+      const r = runners.get(id); if (!r || r.health === 'healthy' || r.accountMismatchId) return null;
+      const next = { ...r, health: 'healthy' as const }; runners.set(id, next); return next;
+    },
     async countUnhealthyRunners() { return [...runners.values()].filter((r) => r.status === 'active' && r.health !== 'healthy').length; },
     async sumReportingFailedEvents() { return [...runners.values()].filter((r) => r.status === 'active').reduce((n, r) => n + (r.reportingFailedEvents ?? 0), 0); },
     async insertRequest(row) {

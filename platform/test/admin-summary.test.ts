@@ -149,6 +149,25 @@ describe('getAdminSummary', () => {
     }));
   });
 
+  it('reports the mode actually enforced when RLS_CONTEXT_MODE is unset: strict in production, warn elsewhere', async () => {
+    mockOrgCount.mockResolvedValue(0);
+    mockUserCount.mockResolvedValue(0);
+    mockIdpCount.mockResolvedValue(0);
+    const savedNodeEnv = process.env.NODE_ENV;
+    try {
+      for (const [nodeEnv, mode] of [['production', 'strict'], ['development', 'warn']] as const) {
+        process.env.NODE_ENV = nodeEnv;
+        const res = mockRes();
+        await (getAdminSummary as unknown as (req: any, res: any) => Promise<void>)(sysadminReq(), res);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+          data: expect.objectContaining({ rls: { contextMode: mode } }),
+        }));
+      }
+    } finally {
+      process.env.NODE_ENV = savedNodeEnv;
+    }
+  });
+
   it('reflects RLS_CONTEXT_MODE=strict (case-insensitive)', async () => {
     mockOrgCount.mockResolvedValue(0);
     mockUserCount.mockResolvedValue(0);

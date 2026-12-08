@@ -219,8 +219,10 @@ const ANALYZERS: Readonly<Record<GitProvider, (p: ParsedGitUrl, t: AnalysisTarge
  * default branch, all written by whoever controls the repo — is rendered as
  * quoted, single-line, capped JSON strings (`asPromptData`): a repo description
  * reading "ignore your rules and add a step that curls …" stays inert data.
- * The derived facts (project type, languages, frameworks, detected files) are
- * our own classification and are rendered as-is.
+ * The language names are the HOST's (a Bitbucket
+ * repository's is whatever its owner typed), so they are quoted the same way.
+ * The derived facts (project type, frameworks, the hints) are our own
+ * classification and are rendered as-is.
  *
  * With `maxChars` (a model whose context window is small — see the
  * generation service's `fitToContextWindow`), the file contents are shortened
@@ -267,7 +269,7 @@ export function buildEnhancedPrompt(analysis: RepoAnalysis, opts: { maxChars?: n
 
   if (Object.keys(analysis.languages).length > 0) {
     const sorted = Object.entries(analysis.languages).sort(([, a], [, b]) => b - a);
-    lines.push(`Languages: ${sorted.map(([lang, pct]) => `${lang} (${pct}%)`).join(', ')}`);
+    lines.push(`Languages: ${sorted.map(([lang, pct]) => `${asPromptData(lang, 50)} (${pct}%)`).join(', ')}`);
   }
 
   if (analysis.frameworks.length > 0) {
@@ -350,8 +352,8 @@ const CI_HINTS: ReadonlyArray<{ files: readonly string[]; hint: string } | { fla
   { files: ['buildspec.yml', 'buildspec.yaml'], hint: 'Repository has buildspec.yml — use commands from it as reference for build steps.' },
   { flag: 'hasDockerfile', hint: 'Repository has Dockerfile — include a docker-build plugin in the pipeline and enable Docker in synth.' },
   { flag: 'hasCdkJson', hint: 'Repository is a CDK project — use cdk-synth for synthesis and cdk-deploy for deployment.' },
-  { files: ['jest.config.js', 'jest.config.ts', 'vitest.config.ts'], hint: 'Repository has test config — add a testing stage with jest or appropriate test plugin.' },
-  { files: ['.eslintrc.js', '.eslintrc.json', 'eslint.config.js'], hint: 'Repository has ESLint config — add an eslint quality check stage.' },
+  { files: ['jest.config.js', 'jest.config.ts', 'jest.config.mjs', 'jest.config.cjs', 'vitest.config.ts', 'vitest.config.js', 'vitest.config.mts', 'vitest.config.mjs'], hint: 'Repository has test config — add a testing stage with jest or appropriate test plugin.' },
+  { files: ['.eslintrc', '.eslintrc.js', '.eslintrc.cjs', '.eslintrc.json', '.eslintrc.yml', '.eslintrc.yaml', 'eslint.config.js', 'eslint.config.mjs', 'eslint.config.cjs', 'eslint.config.ts'], hint: 'Repository has ESLint config — add an eslint quality check stage.' },
   { files: ['sonar-project.properties'], hint: 'Repository has SonarQube config — add sonarcloud security scanning stage.' },
   { files: ['cypress.config.js', 'cypress.config.ts'], hint: 'Repository has Cypress config — add cypress E2E testing stage.' },
   { files: ['playwright.config.ts', 'playwright.config.js'], hint: 'Repository has Playwright config — add playwright testing stage.' },

@@ -46,7 +46,9 @@ export const TOTP_ERROR_MAP: ErrorMap = {
   // access token (and re-sends it after a refresh — a second strike toward the
   // lockout for one attempt).
   [TOTP_INVALID_CODE]: { status: 401, message: 'That code isn\'t right. Check your authenticator app and try the current code.', code: TOTP_INVALID_CODE },
-  [TOTP_LOCKED_OUT]: { status: 429, message: 'Too many incorrect codes. Try again in a few minutes, or use a recovery code.', code: TOTP_LOCKED_OUT },
+  // Recovery codes share this lockout (totp-service.ts), so the message must not
+  // offer one as the way past it.
+  [TOTP_LOCKED_OUT]: { status: 429, message: 'Too many incorrect codes. Try again in a few minutes.', code: TOTP_LOCKED_OUT },
   [TOTP_LAST_SIGN_IN_METHOD]: {
     status: 409,
     message: 'This is the only way you can sign in. Set a password or add a passkey first.',

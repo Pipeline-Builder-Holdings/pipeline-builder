@@ -91,6 +91,21 @@ async function rolesById(orgId: string, roleIds: readonly string[]): Promise<Map
   }]));
 }
 
+/**
+ * The ids in a stored rule whose Role still exists in the org. A Role deleted
+ * after the rule was written grants nothing (the resolver drops it too), so it
+ * needs no authority to take away — and must not lock the rule: checked as-is,
+ * the stale id failed `assertMappableRoleSet` with `RL_ROLE_NOT_FOUND`, and the
+ * rule could then be neither edited nor deleted.
+ */
+async function liveRoleIds(orgId: string, roleIds: readonly string[]): Promise<string[]> {
+  const ids = [...new Set(roleIds)];
+  if (ids.length === 0) return [];
+  const found = await Role.find({ _id: { $in: ids }, organizationId: toOrgId(orgId) }).select('_id').lean();
+  const live = new Set(found.map((r) => String(r._id)));
+  return ids.filter((id) => live.has(id));
+}
+
 export class IdpGroupMappingService {
   /** Every mapping for an org, oldest group first (stable editor ordering). */
   async list(orgId: string): Promise<IdpGroupMappingDto[]> {
@@ -157,7 +172,7 @@ export class IdpGroupMappingService {
     if (input.roleIds !== undefined) {
       // What it grants today — checked before any mutation, so a refused edit
       // leaves the rule untouched.
-      await assertMappableRoleSet(orgId, (doc.roleIds ?? []).map(String), actor);
+      await assertMappableRoleSet(orgId, await liveRoleIds(orgId, (doc.roleIds ?? []).map(String)), actor);
       await assertMappableRoleSet(orgId, input.roleIds, actor);
     }
 
@@ -192,7 +207,7 @@ export class IdpGroupMappingService {
     if (!doc) throw new Error(IGM_NOT_FOUND);
     // The directory pushed this group and would push it straight back.
     if (doc.scimManaged === true) throw new Error(IGM_SCIM_MANAGED);
-    await assertMappableRoleSet(orgId, (doc.roleIds ?? []).map(String), actor);
+    await assertMappableRoleSet(orgId, await liveRoleIds(orgId, (doc.roleIds ?? []).map(String)), actor);
     await IdpGroupMapping.deleteOne({ _id: doc._id });
     logger.info('IdP group mapping deleted', { orgId, mappingId });
   }

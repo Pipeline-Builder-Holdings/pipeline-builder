@@ -286,29 +286,16 @@ let queueImpl: DispatchQueue | undefined;
 export function setDispatchQueue(queue: DispatchQueue): void { queueImpl = queue; }
 
 /**
- * The Drizzle store, loaded on first USE: importing the runner modules (as the
- * execution and registry routes do) must not touch pipeline-data's runner
- * tables before the first runner request.
+ * A store loaded on first USE: importing the runner modules (as the execution
+ * and registry routes do) must not touch pipeline-data's runner or key tables
+ * before the first runner request.
  */
-function lazyDrizzleStore(): RunnerStore {
-  let real: Promise<RunnerStore> | undefined;
-  const load = () => (real ??= import('./store.js').then((m) => m.createDrizzleRunnerStore()));
-  return new Proxy({} as RunnerStore, {
+function lazyStore<T extends object>(load: () => Promise<T>): T {
+  let real: Promise<T> | undefined;
+  return new Proxy({} as T, {
     get: (_t, prop: string) => async (...args: unknown[]) => {
-      const store = await load();
-      return (store[prop as keyof RunnerStore] as (...a: unknown[]) => unknown)(...args);
-    },
-  });
-}
-
-/** The key store, loaded on first use (like the runner store). */
-function lazyKeyStore(): RunnerKeyStore {
-  let real: Promise<RunnerKeyStore> | undefined;
-  const load = () => (real ??= import('./key-store.js').then((m) => m.createDrizzleKeyStore()));
-  return new Proxy({} as RunnerKeyStore, {
-    get: (_t, prop: string) => async (...args: unknown[]) => {
-      const store = await load();
-      return (store[prop as keyof RunnerKeyStore] as (...a: unknown[]) => unknown)(...args);
+      const store = await (real ??= load());
+      return (store[prop as keyof T] as (...a: unknown[]) => unknown)(...args);
     },
   });
 }
@@ -389,7 +376,7 @@ function defaultDeps(): RunnerDeps {
   const keyParts = createKeyDeps(() => runnerDeps());
   return {
     ...keyParts,
-    keyStore: lazyKeyStore(),
+    keyStore: lazyStore<RunnerKeyStore>(() => import('./key-store.js').then((m) => m.createDrizzleKeyStore())),
     secrets: keySecrets(),
     // Apply to this replica first: its own echo arrives later (over Redis), and
     // until then it would keep signing with, and publishing, the old keys.
@@ -399,7 +386,7 @@ function defaultDeps(): RunnerDeps {
         : { v: 1, kind: 'pause', origin: REPLICA_ID, paused: msg.paused });
       keyInvalidationBus().publish(msg);
     },
-    store: lazyDrizzleStore(),
+    store: lazyStore<RunnerStore>(() => import('./store.js').then((m) => m.createDrizzleRunnerStore())),
     fetch: safeFetch,
     now,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -439,9 +426,4 @@ export function setRunnerDepsForTesting(overrides: Partial<RunnerDeps> | null): 
   }
   current = { ...(current ?? defaultDeps()), ...overrides };
   return current;
-}
-
-/** Runners usable right now (encryption set up, not paused). */
-export async function runnersReady(deps?: RunnerDeps): Promise<boolean> {
-  return (await (deps ?? runnerDeps()).runnersAvailable()).available;
 }

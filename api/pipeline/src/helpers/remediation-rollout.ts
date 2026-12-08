@@ -98,7 +98,7 @@ import {
   type Scheduler,
 } from '@pipeline-builder/api-core';
 import { PENDING_RUN_REQUEST_STATUSES } from '@pipeline-builder/api-core/pipeline-runners';
-import { collectPluginSteps, pluginLookupFilter, type PluginStepRef } from '@pipeline-builder/pipeline-core';
+import { collectPluginSteps, pluginLookupFilter } from '@pipeline-builder/pipeline-core';
 import {
   acceptanceKey,
   activeAcceptances,
@@ -114,7 +114,7 @@ import {
 import { sql, type SQL } from 'drizzle-orm';
 import { recordPipelineResolution, resolveContractPlugin } from './plugin-contract-check.js';
 import { applyUpgradeToPipeline, redeployPipeline, type ApplyActor } from './plugin-upgrade-apply.js';
-import { applyPluginUpgrades, type StepUpgrade } from './plugin-upgrades.js';
+import { applyPluginUpgrades, declaredVersionOf, type StepUpgrade } from './plugin-upgrades.js';
 import { effectiveRollout, readOrgRolloutSettings, remediationEnabled, settingsReader, type OrgRolloutSettings } from './remediation-settings.js';
 import { config } from '../config.js';
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
@@ -500,11 +500,9 @@ export async function runStates(remediationId: string): Promise<Map<string, RunS
     LEFT JOIN pipeline_run_requests rr ON rr.id = u.run_request_id
     WHERE u.remediation_id = ${remediationId}::uuid AND u.state IN ('moved', 'moved_pending_redeploy')`));
   const out = new Map<string, RunState>();
-  const all = rowsOf<{ id: string; state: string }>(res);
-  // A redeploy still being retried has not started: pending.
-  const pendingRedeploy = new Set(all.filter((r) => r.state === 'moved_pending_redeploy').map((r) => r.id));
-  for (const r of rowsOf<{ id: string; run_status: string | null; finished: boolean }>(res)) {
-    if (pendingRedeploy.has(r.id)) out.set(r.id, 'pending');
+  for (const r of rowsOf<{ id: string; state: string; run_status: string | null; finished: boolean }>(res)) {
+    // A redeploy still being retried has not started: pending.
+    if (r.state === 'moved_pending_redeploy') out.set(r.id, 'pending');
     else if (r.run_status === null) out.set(r.id, 'finished');
     else if ((PENDING_RUN_REQUEST_STATUSES as readonly string[]).includes(r.run_status)) out.set(r.id, 'pending');
     else if (r.run_status !== 'started') out.set(r.id, 'finished');
@@ -745,7 +743,6 @@ export function createRolloutEngine(deps: RolloutDeps) {
   /** Create (or re-target) the rows of a rollout. Idempotent per remediation. */
   async function start(remediationId: string, input: StartRolloutInput): Promise<{ remediationId: string; created: boolean; orgDefault: PluginRemediationRollout | null; counts: StateCounts }> {
     const settingsOf = settingsReader((o, r) => deps.settings(o, r ?? null));
-    const orgDefault = input.orgId ? (await settingsOf(input.orgId, null)).orgDefault : null;
     const ref: RemediationRef = { remediationId, plugin: input.plugin, publisher: input.publisher, fromVersion: input.fromVersion, toVersion: input.toVersion };
     const existing = await loadRows(remediationId);
     const requested = new Set<string>();
@@ -763,6 +760,9 @@ export function createRolloutEngine(deps: RolloutDeps) {
     };
     const rootFor = (orgId: string, recorded: () => Promise<string | null>): Promise<string | null> =>
       input.orgId === null ? recorded() : liveRootOrg(orgId, ancestorsOf);
+    // The scope org's own default, under ITS live root: a team scope read as a
+    // root would answer its `inherit` as the root default (propose).
+    const orgDefault = input.orgId ? (await settingsOf(input.orgId, await liveRootOrg(input.orgId, ancestorsOf))).orgDefault : null;
 
     const placeFor = async (orgId: string, pipelineId: string, rootOrgId: string | null, loaded?: RolloutPipeline): Promise<Placement | null> => {
       const pipeline = loaded ?? await loadPipeline(pipelineId);
@@ -1103,10 +1103,6 @@ export type RolloutEngine = ReturnType<typeof createRolloutEngine>;
 
 // -- The real dependencies --------------------------------------------------------------
 
-function declaredVersion(step: PluginStepRef): string | null {
-  return typeof step.filter?.version === 'string' && step.filter.version.trim() !== '' ? step.filter.version.trim() : null;
-}
-
 /** The listing install that pins `ref.fromVersion` for `orgId` (own or inherited from its root), or null. */
 async function pinnedInstall(orgId: string, rootOrgId: string | null, ref: RemediationRef): Promise<PinnedInstall | null> {
   if (!ref.publisher) return null;
@@ -1150,7 +1146,7 @@ export async function planMove(pipeline: Pick<RolloutPipeline, 'orgId' | 'props'
     if (p.name !== ref.plugin || (p.publisher ?? null) !== ref.publisher) continue;
     if (p.version === ref.toVersion) { admitted = true; continue; }
     if (p.version !== ref.fromVersion) continue;
-    const declared = declaredVersion(step);
+    const declared = declaredVersionOf(step);
     const exact = declared !== null && !isVersionRange(declared);
     (exact ? exactSteps : rangeSteps).push({
       stepKey: step.label,

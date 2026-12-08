@@ -142,6 +142,9 @@ export async function publishCandidate(input: {
     facts: candidate.gated.facts,
     summary: candidate.gated.summary,
     skippedScan: false,
+    // Links the version to this remediation in the same INSERT: a retry after a
+    // crash before the row update below resumes from it (queue/plugin-remediation.ts).
+    remediationId: row.id,
     emit: () => undefined,
   });
 

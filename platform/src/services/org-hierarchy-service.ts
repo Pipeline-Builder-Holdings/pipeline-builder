@@ -26,6 +26,7 @@ import {
   expandOrgScopeWith,
   getServiceAuthHeader,
   isAncestorOrgWith,
+  normalizeOrgId,
   PLAN_TIERS,
   SYSTEM_ORG_ID,
   tierAllowsTeams,
@@ -59,7 +60,6 @@ import { Organization, User, UserOrganization } from '../models/index.js';
 import type { PlanTier } from '../models/organization.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
-/** Billing-owned retention dims that never live on the org doc (see organization-quota.ts). */
 /**
  * Refuse to nest a root that still holds a billable subscription: once it is a
  * team its plan pools at the new root, yet its own subscription would keep
@@ -85,6 +85,7 @@ async function assertNoBillableSubscription(orgId: string): Promise<void> {
   if (billable) throw new Error(ORG_MOVE_BILLED);
 }
 
+/** Billing-owned retention dims that never live on the org doc (see organization-quota.ts). */
 const RETENTION_DIMS = ['eventRetentionDays', 'doraRetentionDays'] as const;
 
 /** A soft-deleted team still inside its retention window. */
@@ -281,13 +282,19 @@ class OrgHierarchyService {
    * below is only there to shape the request (no-op detection, and the one
    * check that must stay outside a transaction: billing's HTTP call).
    */
-  async move(orgId: string, parentOrgId: string | null): Promise<{
+  async move(rawOrgId: string, rawParentOrgId: string | null): Promise<{
     orgId: string;
     fromParentOrgId: string | null;
     toParentOrgId: string | null;
     tier: PlanTier;
     membersInvalidated: number;
   }> {
+    // Canonical spelling FIRST. Mongo finds an org by a re-cased 24-hex id, but
+    // `parentOrgId` is a STRING column compared exactly — so a re-cased id
+    // slipped past the self-parent check, missed the org's own teams in the
+    // has-teams check, and was stored as a parent no hierarchy walk matches.
+    const orgId = normalizeOrgId(rawOrgId) ?? rawOrgId;
+    const parentOrgId = rawParentOrgId === null ? null : (normalizeOrgId(rawParentOrgId) ?? rawParentOrgId);
     if (isSystemOrgId(orgId) || isSystemOrgId(parentOrgId ?? undefined)) throw new Error(ORG_MOVE_SYSTEM);
     if (parentOrgId !== null && String(parentOrgId) === String(orgId)) throw new Error(ORG_MOVE_SELF);
 

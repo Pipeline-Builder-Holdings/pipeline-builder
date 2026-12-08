@@ -114,8 +114,11 @@ const auditEventSchema = new Schema<AuditEventData>( {
   actorId: { type: String, required: true, index: true },
   actorEmail: { type: String },
   actorRole: { type: String },
-  orgId: { type: String, index: true },
-  affectedOrgId: { type: String, index: true },
+  // No single-field indexes on the two org ids: the `(orgId, createdAt)`,
+  // `(affectedOrgId, createdAt)` and `(affectedOrgId, seq)` compounds below
+  // lead with them, and this is the platform's highest-write collection.
+  orgId: { type: String },
+  affectedOrgId: { type: String },
   targetType: { type: String },
   targetId: { type: String, index: true },
   // Sparse: only role/impersonation/correlation events set these, so the
@@ -150,8 +153,8 @@ const auditEventSchema = new Schema<AuditEventData>( {
 );
 
 // Compound indexes for org-scoped queries sorted by time. Both
-// `orgId` (actor's org) and `affectedOrgId` (the operated-on org) get one
-//  the "what did sysadmins do to my org" query filters on affectedOrgId.
+// `orgId` (actor's org) and `affectedOrgId` (the operated-on org) get one —
+// the "what did sysadmins do to my org" query filters on affectedOrgId.
 auditEventSchema.index({ orgId: 1, createdAt: -1 });
 auditEventSchema.index({ affectedOrgId: 1, createdAt: -1 });
 

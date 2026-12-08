@@ -3,8 +3,8 @@
 
 /**
  * Promotion backfill cron (v1.1). Periodically re-scans the eligible base for
- * every active promotion and grants any org that qualifies but hasn't been
- * granted yet — catching grants a transient failure dropped or a campaign that
+ * every active LIFECYCLE-triggered promotion and grants any org that qualifies
+ * but hasn't been granted yet — catching grants a transient failure dropped or a campaign that
  * was activated after the org's signup/upgrade event already fired.
  *
  * Idempotent by construction: `batchEvaluatePromotion` grants through the same
@@ -17,18 +17,28 @@ import { createLogger, createScheduler, errorMessage, type Scheduler, leaderLock
 import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
 import { config } from '../config.js';
 import { batchEvaluatePromotion, reconcilePromotionSpend } from './promotion-engine.js';
-import { Promotion } from '../models/promotion.js';
+import { Promotion, type PromotionEvent } from '../models/promotion.js';
 
 const logger = createLogger('promotion-backfill');
 const LOCK_TTL_MS = DEFAULT_LEADER_LOCK_TTL_MS;
+
+/**
+ * The triggers a backfill catches up: the LIFECYCLE events a grant can be
+ * dropped from. A `manual` promotion is admin-targeted (the grant endpoint, or
+ * an explicit activate) and a `referral` one is granted only on a qualified
+ * referral — backfilling either would hand it to the whole eligible base.
+ */
+const BACKFILLED_EVENTS: ReadonlySet<PromotionEvent> = new Set(['subscription_created', 'plan_change']);
 
 async function runBackfillCycle(): Promise<void> {
   const promos = await Promotion.find({ isActive: true });
   for (const promo of promos) {
     try {
-      // Heal the advisory spend cache from the ledger first (corrects any recurring
-      // re-grant save-failure drift), then catch up missed/late grants.
+      // Heal the advisory spend cache from the ledger first (a reservation whose
+      // grant never committed over-counts it until healed), then catch up
+      // missed/late grants.
       await reconcilePromotionSpend(promo);
+      if (!BACKFILLED_EVENTS.has(promo.trigger?.event)) continue;
       const res = await batchEvaluatePromotion(promo);
       if (res.granted > 0) logger.info('Promotion backfill granted', { promotionId: promo._id, ...res });
     } catch (err) {

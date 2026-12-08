@@ -25,13 +25,13 @@ function refusal(fileName: string, kind: SecretFileKindKey): string {
 }
 
 /** Refusal message for a credential entry decided by its name, or null when the name allows it. */
-export function secretFileProblem(fileName: string): string | null {
+function secretFileProblem(fileName: string): string | null {
   const kind = secretFileKind(fileName);
   return kind ? refusal(fileName, kind) : null;
 }
 
 /** Refusal message for a content-decided credential entry, or null when its content is harmless. */
-export function secretFileContentProblem(fileName: string, text: string): string | null {
+function secretFileContentProblem(fileName: string, text: string): string | null {
   const kind = secretFileKind(fileName, text);
   return kind ? refusal(fileName, kind) : null;
 }

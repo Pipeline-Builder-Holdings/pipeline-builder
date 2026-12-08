@@ -13,10 +13,16 @@
  * It does NOT decide what a failure means — that is each caller's policy (fail
  * open, fail closed, retry with the same idempotency key, treat a timeout as an
  * unknown outcome). So it never throws for a non-2xx or an unreadable reply; it
- * returns an {@link InternalCallResult} naming which of those happened. A
- * transport failure (timeout, abort, open breaker, {@link InvalidResponseBodyError})
- * propagates from the underlying client exactly as it does today, and a
- * `createSafeClient` that swallowed one yields `reason: 'unreachable'`.
+ * returns an {@link InternalCallResult} naming which of those happened.
+ *
+ * A peer that ANSWERED with a body the client cannot read (not JSON —
+ * {@link InvalidResponseBodyError} — or over the size cap —
+ * {@link ResponseTooLargeError}) received the request: a 2xx becomes
+ * `invalid-response` and any other status a `status` failure with body `{}`,
+ * from either kind of client. Reporting it as `unreachable` would make a
+ * retrying caller deliver the same request twice. A real transport failure
+ * (timeout, abort, open breaker, connection error) propagates from a throwing
+ * client and yields `reason: 'unreachable'` from a `createSafeClient` one.
  */
 
 import type { IncomingHttpHeaders } from 'node:http';
@@ -27,8 +33,18 @@ import {
   type InternalEndpointContract,
   type QueryValue,
 } from './define.js';
-import type { DeleteRequestOptions, HttpClientResponse, RequestOptions } from '../services/http-client.js';
+import type {
+  DeleteRequestOptions,
+  HttpClientResponse,
+  InvalidResponseBodyError,
+  RequestOptions,
+  ResponseTooLargeError,
+} from '../services/http-client.js';
+import { SAFE_CLIENT_INNER } from '../services/safe-client-inner.js';
+import { createLogger } from '../utils/logger.js';
 import { validate } from '../validation/middleware.js';
+
+const logger = createLogger('contract-call');
 
 /**
  * What `callInternal` needs from a client: the four verbs of
@@ -60,7 +76,11 @@ export type InternalCallResult<R> =
   | { ok: false; reason: 'unreachable' }
   /** A non-2xx status. `body` is the parsed error envelope (`{}` when unreadable). */
   | { ok: false; reason: 'status'; status: number; headers: IncomingHttpHeaders; body: unknown }
-  /** A 2xx whose `data` did not match the response schema. */
+  /**
+   * A 2xx — the request was DELIVERED — whose `data` did not match the response
+   * schema, or whose body could not be read at all (not JSON, over the size
+   * cap; `body` is then `undefined`). Never retry it as if it were lost.
+   */
   | { ok: false; reason: 'invalid-response'; status: number; headers: IncomingHttpHeaders; body: unknown; error: string };
 
 /** The caller tried to send a body (or params) its own contract rejects. */
@@ -112,12 +132,23 @@ export async function callInternal<C extends InternalEndpointContract>(
     body = parsed.value;
   }
 
+  // A safe client's `null` hides WHY the call failed; call its throwing client
+  // so an answered-but-unreadable reply is not mistaken for a lost request.
+  const inner = (client as Partial<Record<typeof SAFE_CLIENT_INNER, ContractHttpClient>>)[SAFE_CLIENT_INNER];
   let response: HttpClientResponse<unknown> | null;
-  switch (contract.method) {
-    case 'GET': response = await client.get<unknown>(path, input.options); break;
-    case 'POST': response = await client.post<unknown>(path, body, input.options); break;
-    case 'PUT': response = await client.put<unknown>(path, body, input.options); break;
-    case 'DELETE': response = await client.delete<unknown>(path, input.options as DeleteRequestOptions); break;
+  try {
+    response = await send(inner ?? client, contract, path, body, input.options);
+  } catch (err) {
+    if (isUnreadableReply(err)) {
+      const { statusCode: status, headers } = err;
+      if (status >= 200 && status < 300) {
+        return { ok: false, reason: 'invalid-response', status, headers, body: undefined, error: err.message };
+      }
+      return { ok: false, reason: 'status', status, headers, body: {} };
+    }
+    if (!inner) throw err;
+    logger.debug('Internal call failed, reporting unreachable', { contract: contract.id, path, error: (err as Error).message });
+    return { ok: false, reason: 'unreachable' };
   }
 
   if (!response) return { ok: false, reason: 'unreachable' };
@@ -126,4 +157,25 @@ export async function callInternal<C extends InternalEndpointContract>(
   const parsed = parseContractResponse(contract, response.body);
   if (!parsed.ok) return { ok: false, reason: 'invalid-response', status, headers, body: response.body, error: parsed.error };
   return { ok: true, status, headers, data: parsed.value, body: response.body };
+}
+
+function send(
+  client: ContractHttpClient, contract: InternalEndpointContract, path: string, body: unknown, options: RequestOptions | undefined,
+): Promise<HttpClientResponse<unknown> | null> {
+  switch (contract.method) {
+    case 'GET': return client.get<unknown>(path, options);
+    case 'POST': return client.post<unknown>(path, body, options);
+    case 'PUT': return client.put<unknown>(path, body, options);
+    case 'DELETE': return client.delete<unknown>(path, options as DeleteRequestOptions);
+  }
+}
+
+/**
+ * The peer ANSWERED, but its body could not be read: {@link InvalidResponseBodyError}
+ * or {@link ResponseTooLargeError}, matched on their `code` (a value import of the
+ * classes would tie every test that mocks the HTTP client module to them).
+ */
+function isUnreadableReply(err: unknown): err is InvalidResponseBodyError | ResponseTooLargeError {
+  const e = err as { code?: unknown; statusCode?: unknown } | null;
+  return (e?.code === 'INVALID_RESPONSE_BODY' || e?.code === 'RESPONSE_TOO_LARGE') && typeof e.statusCode === 'number';
 }

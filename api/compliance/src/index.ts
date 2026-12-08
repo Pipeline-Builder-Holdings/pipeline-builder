@@ -15,9 +15,15 @@ import { startAuditPruneCron } from './helpers/compliance-check-log.js';
 import { startDigestScheduler, stopDigestScheduler } from './helpers/digest-scheduler.js';
 import { startExemptionExpiryScheduler } from './helpers/exemption-expiry.js';
 import { startScanScheduler, stopScanScheduler } from './helpers/scan-scheduler.js';
+import { readEveryComplianceSetting } from './read-every-setting.js';
 import { complianceRuleService } from './services/compliance-rule-service.js';
 import { complianceScanScheduleService } from './services/compliance-scan-schedule-service.js';
 import { compliancePolicyService } from './services/policy-service.js';
+
+// Every knob read now, before anything is built: a bad value of one only read
+// later (per call, per scheduler build) is recorded before runServer's env
+// check, so it refuses the boot instead of warning on first use.
+readEveryComplianceSetting();
 
 const logger = createLogger('compliance');
 const quotaService = createQuotaService();

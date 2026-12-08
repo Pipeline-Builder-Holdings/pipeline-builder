@@ -35,6 +35,7 @@ const { verifyPlatformJwt } = await import('../src/utils/jwt-options.js');
 const { signUserJwt, _setTokenSigningKeysForTests } = await import('../src/services/token-signing/index.js');
 const { generateSigningKey } = await import('./helpers/signing.js');
 const { installTestServiceKeys } = await import('@pipeline-builder/api-core/testing');
+const { ServiceKeyError, _resetServiceKeysForTests } = await import('@pipeline-builder/api-core/lib/services/service-keys.js');
 
 const ENV = ['JWT_ISSUER', 'JWT_AUDIENCE'] as const;
 const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
@@ -160,6 +161,28 @@ describe('platform SERVICE tokens under api-core verification', () => {
     );
     expect(() => verifyPlatformJwt(forged)).toThrow();
     await expect(verifyServiceWithApiCore(forged)).rejects.toThrow();
+  });
+
+  it('BOTH answer "keys unavailable" (ServiceKeyError → 503) for a service token while the bundle cannot be read', async () => {
+    const token = serviceKeys.sign('billing');
+    const bundleFile = process.env.SERVICE_KEY_BUNDLE_FILE;
+    process.env.SERVICE_KEY_BUNDLE_FILE = `${bundleFile}.missing`;
+    _resetServiceKeysForTests();
+    try {
+      expect(() => verifyPlatformJwt(token)).toThrow(ServiceKeyError);
+      await expect(verifyServiceWithApiCore(token)).rejects.toThrow(ServiceKeyError);
+    } finally {
+      process.env.SERVICE_KEY_BUNDLE_FILE = bundleFile;
+      _resetServiceKeysForTests();
+    }
+  });
+
+  it('BOTH refuse a service token whose kid the readable bundle does not publish, before the user chain', async () => {
+    const token = serviceKeys.sign('billing');
+    serviceKeys.publish(['evil']);
+    _resetServiceKeysForTests();
+    expect(() => verifyPlatformJwt(token)).toThrow('No published service key for this token');
+    await expect(verifyServiceWithApiCore(token)).rejects.toThrow('No published service key for this token');
   });
 
   it('neither accepts an EXPIRED service token', async () => {

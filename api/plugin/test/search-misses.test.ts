@@ -24,6 +24,8 @@ describe('search misses', () => {
   it('stores the query normalized', () => {
     expect(normalizeSearchQuery('  Terraform   LINT \t')).toBe('terraform lint');
     expect(normalizeSearchQuery('x'.repeat(300))).toHaveLength(200);
+    // The cut lands on a collapsed space: the stored form is still trimmed.
+    expect(normalizeSearchQuery(`${'x'.repeat(199)} yz`)).toBe('x'.repeat(199));
   });
 
   it('prunes rows unseen for 30 days, then folds duplicates into their newest row with the summed hits', async () => {

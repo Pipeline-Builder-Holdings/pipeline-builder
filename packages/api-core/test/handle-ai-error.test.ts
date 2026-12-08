@@ -4,6 +4,9 @@
 /**
  * `handleAIError` — how an AI generation failure reaches the user.
  *
+ * (Raw-message redaction for errors that are not ours is covered in
+ * handle-ai-error-redaction.test.ts.)
+ *
  * The configuration branch used to replace the thrown message with a fixed
  * string: "AI generation is not configured for the requested provider". That was
  * both unhelpful and, in the commonest case, wrong — when the Ask panel sends no
@@ -16,6 +19,7 @@ import { describe, it, expect, jest } from '@jest/globals';
 import type { Response } from 'express';
 import { AIConfigurationError, AIDisabledError, AIOutputInvalidError } from '../src/errors/app-errors.js';
 import { handleAIError } from '../src/helpers/sse-helpers.js';
+import { ErrorCode } from '../src/types/error-codes.js';
 
 function mockRes(headersSent = false) {
   const r: Record<string, unknown> = { headersSent, statusCode: 0, body: undefined, written: [] as string[] };
@@ -29,24 +33,26 @@ function mockRes(headersSent = false) {
 }
 
 describe('handleAIError — configuration failures', () => {
-  it('surfaces WHICH configuration is missing, not a generic sentence', () => {
+  it('surfaces WHICH configuration is missing when the registry names it (an AIConfigurationError is ours)', () => {
     const res = mockRes();
     handleAIError(
       res,
-      'AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.',
+      new AIConfigurationError('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.', 500, ErrorCode.INTERNAL_ERROR),
       'The assistant failed to respond',
     );
 
     // The env var names are the actionable part — and they are KEYS, never values.
+    expect(res.statusCode).toBe(500);
     expect(res.body.message).toContain('OPENAI_COMPATIBLE_BASE_URL');
     expect(res.body.message).not.toContain('for the requested provider');
   });
 
-  it('keeps a named provider\'s own message intact', () => {
+  it('answers a configuration-shaped message that is NOT ours with a fixed sentence, not its text', () => {
     const res = mockRes();
     handleAIError(res, 'AI provider "anthropic" is not configured. Set the corresponding API key environment variable.', 'fallback');
-    expect(res.body.message).toContain('anthropic');
-    expect(res.body.message).toContain('API key environment variable');
+    expect(res.statusCode).toBe(500);
+    expect(res.body.message).toMatch(/^AI is not configured correctly/);
+    expect(res.body.message).not.toContain('anthropic');
   });
 
   it('still uses the caller fallback for an unrelated failure', () => {

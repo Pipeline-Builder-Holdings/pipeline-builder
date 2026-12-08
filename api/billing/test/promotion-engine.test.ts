@@ -296,7 +296,8 @@ describe('clawbackRecentPromotions', () => {
     // being tombstoned (so a retried cancel can't double-release) — and the
     // provider debit queued in the SAME write.
     expect(mockSubUpdateOne).toHaveBeenCalledWith(
-      { _id: 'sub_1', creditLedger: { $elemMatch: { dedupeKey: 'promo:promo_1:org_1', clawedBackAt: { $exists: false } } } },
+      // …and on the STORED balance still covering the reduction, so it never goes negative.
+      { _id: 'sub_1', creditLedger: { $elemMatch: { dedupeKey: 'promo:promo_1:org_1', clawedBackAt: { $exists: false } } }, creditBalanceCents: { $gte: 5000 } },
       {
         $set: { 'creditLedger.$.cents': 0, 'creditLedger.$.grantCount': 0, 'creditLedger.$.clawedBackAt': expect.any(Date) },
         $inc: { creditBalanceCents: -5000 },
@@ -430,6 +431,53 @@ describe('clawbackRecentPromotions', () => {
     };
     const count = await clawbackRecentPromotions(sub as any);
     expect(count).toBe(0);
+    expect(mockSubUpdateOne).not.toHaveBeenCalled();
+  });
+
+  // The balance the clawback reduced by was the IN-MEMORY one, and the write was
+  // a bare `$inc`. An invoice drawing the balance down between the read and the
+  // write (or a second clawback) took it NEGATIVE — and debited the provider for
+  // credit that was already spent. The write is now guarded on the stored
+  // balance covering the reduction, and re-sized from a fresh read when it moved.
+  it('re-sizes the reduction from the STORED balance when it dropped since the read — never below zero', async () => {
+    promo.spentCents = 5000; promo.grantsCount = 1;
+    const row = { discountId: 'promo:promo_1', cents: 5000, appliedAt: new Date(), dedupeKey: 'promo:promo_1:org_1' };
+    let stored = 1200; // an invoice consumed 3800c after the subscription was read
+    const tombstoned: unknown[] = [];
+    const defaultFindOne = mockSubFindOne.getMockImplementation()!;
+    mockSubUpdateOne.mockImplementation(async (filter: any, update: any) => {
+      if (update.$pull) return { acknowledged: true, modifiedCount: 1 };
+      const need = filter.creditBalanceCents?.$gte ?? -Infinity;
+      if (tombstoned.length || stored < need) return { acknowledged: true, modifiedCount: 0 };
+      stored += update.$inc.creditBalanceCents;
+      tombstoned.push(update.$set);
+      return { acknowledged: true, modifiedCount: 1 };
+    });
+    mockSubFindOne.mockImplementation((async () => ({ _id: 'sub_1', creditBalanceCents: stored, creditLedger: tombstoned.length ? [] : [row] })) as any);
+    const sub = { _id: 'sub_1', orgId: ORG, externalCustomerId: 'cus_1', creditBalanceCents: 5000, creditLedger: [row] };
+    try {
+      expect(await clawbackRecentPromotions(sub as any)).toBe(1);
+    } finally {
+      mockSubUpdateOne.mockImplementation(async () => ({ acknowledged: true, modifiedCount: 1 }));
+      mockSubFindOne.mockImplementation(defaultFindOne);
+    }
+    expect(stored).toBe(0);
+    expect(mockDebitUsageCredit).toHaveBeenCalledWith('cus_1', 1200, expect.stringMatching(/^promo-clawback-/));
+    expect(mockPromoUpdateOne).toHaveBeenCalledWith({ _id: 'promo_1' }, { $inc: { spentCents: -1200, grantsCount: -1 } });
+    expect(tombstoned).toEqual([expect.objectContaining({ 'creditLedger.$.cents': 3800 })]);
+  });
+
+  // A compaction CARRY row stands for many folded grants (`grantCount`), not one
+  // recent grant: clawing it back would release a whole history of spend under a
+  // single `grantsCount: -1`.
+  it('never claws back a compaction carry row', async () => {
+    const sub = {
+      _id: 'sub_1',
+      orgId: ORG,
+      creditBalanceCents: 5000,
+      creditLedger: [{ discountId: 'promo:promo_1', cents: 3000, grantCount: 3, appliedAt: new Date(), dedupeKey: 'compacted:promo:promo_1' }],
+    };
+    expect(await clawbackRecentPromotions(sub as any)).toBe(0);
     expect(mockSubUpdateOne).not.toHaveBeenCalled();
   });
 

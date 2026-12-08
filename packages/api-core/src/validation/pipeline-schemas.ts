@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
+import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
 import { isReservedTagKey, RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES } from '../types/reserved-tags.js';
 
@@ -328,6 +329,16 @@ const BuilderPropsSchema = z.object({
 });
 
 /**
+ * A pipeline's description and keywords ride on every list row, so they carry
+ * the same bounds as a pipeline template's (which instantiates into one).
+ */
+const PipelineDescriptionSchema = z.string()
+  .max(PIPELINE_DESCRIPTION_MAX, `Description must be at most ${PIPELINE_DESCRIPTION_MAX} characters`);
+const PipelineKeywordsSchema = z.array(
+  z.string().max(PIPELINE_KEYWORD_MAX_LENGTH, `Each keyword must be at most ${PIPELINE_KEYWORD_MAX_LENGTH} characters`),
+).max(PIPELINE_KEYWORDS_MAX, `At most ${PIPELINE_KEYWORDS_MAX} keywords`);
+
+/**
  * Pipeline creation schema
  */
 export const PipelineCreateSchema = z.object({
@@ -344,8 +355,8 @@ export const PipelineCreateSchema = z.object({
    */
   organization: z.string().min(1).optional(),
   pipelineName: z.string().min(1).optional(),
-  description: z.string().optional(),
-  keywords: z.array(z.string()).optional(),
+  description: PipelineDescriptionSchema.optional(),
+  keywords: PipelineKeywordsSchema.optional(),
   visibility: VisibilitySchema.optional(),
   /**
    * Create the pipeline paused. Declared here because it used to be stripped:
@@ -376,8 +387,8 @@ export const PipelineCreateSchema = z.object({
 export const PipelineUpdateSchema = z.object({
   ...CatalogMetadataShape,
   pipelineName: z.string().min(1).optional(),
-  description: z.string().optional(),
-  keywords: z.array(z.string()).optional(),
+  description: PipelineDescriptionSchema.optional(),
+  keywords: PipelineKeywordsSchema.optional(),
   props: BuilderPropsSchema.optional(),
   isActive: BooleanQuerySchema.optional(),
   isDefault: BooleanQuerySchema.optional(),

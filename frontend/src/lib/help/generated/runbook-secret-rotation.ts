@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/secret-rotation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7b5686170abf9dde3edc0f5b7ba1efa81fad3f78980e48f4d042e91ec8b69573
+// SOURCE-SHA256: 9a70dc0195bb33253c393ea2b0c5c57c127063e26e3b0d428984676ab2aef7a1
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -188,7 +188,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
             ],
             [
               "SECRET_ENCRYPTION_KEY (+ _PREVIOUS)",
-              "platform, and pipeline (per-org runner signing keys)",
+              "platform, pipeline (per-org runner signing keys) and plugin (security-notification secrets, submitter emails)",
               ".env; k8s app-secrets Secret"
             ],
             [
@@ -283,13 +283,13 @@ export const runbookSecretRotationTopic: HelpTopic = {
           ],
           "rows": [
             [
-              "local (docker, minikube, and the AWS default)",
+              "local (docker and minikube; opt-in on AWS)",
               "deploy/<target>/certs/token-signing/token-signing.key, mounted into platform at /etc/pipeline-builder/keys",
               "deploy/bin/token-signing-keys.sh <cert_dir> --rotate"
             ],
             [
-              "kms (recommended on AWS)",
-              "AWS KMS, asymmetric ECC_NIST_P256, SIGN_VERIFY; platform holds only kms:Sign + kms:GetPublicKey",
+              "kms (the default on ec2 and eks)",
+              "AWS KMS, asymmetric ECC_NIST_P256, SIGN_VERIFY, aliased alias/pipeline-builder-token-signing (eks setup.sh creates it; on ec2 it is a CloudFormation resource); platform holds only kms:Sign + kms:GetPublicKey",
               "create a second KMS key, swap the two env vars"
             ]
           ]
@@ -384,7 +384,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "bash KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\ --query KeyMetadata.KeyId --output text) aws kms create-alias --alias-name alias/pipeline-builder-token-signing-next \\ --target-key-id \"$KEY\"  Grant platform's role kms:Sign + kms:GetPublicKey on it. Always reference keys by alias, never by ARN — an ARN embeds the AWS account id, which must never reach config, logs, a token or the JWKS."
+          "content": "bash KEY=$(aws kms create-key --key-spec ECC_NIST_P256 --key-usage SIGN_VERIFY \\ --query KeyMetadata.KeyId --output text) aws kms create-alias --alias-name alias/pipeline-builder-token-signing-next \\ --target-key-id \"$KEY\"  Grant platform's role kms:Sign + kms:GetPublicKey on it, and keep kms:GetPublicKey on the current key — platform reads the retiring key's public half to keep publishing its kid. The deploy's own grant is scoped to the one key it created, so extend it by hand: on eks edit the <cluster>-eks-token-signing policy (setup.sh reuses an existing policy as-is), on ec2 attach a policy to the instance role (the stack's pipeline-builder-token-signing-kms policy names only the stack's key). Always reference keys by alias, never by ARN — an ARN embeds the AWS account id, which must never reach config, logs, a token or the JWKS."
         },
         {
           "type": "list",
@@ -592,7 +592,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "The AES-256-GCM master key behind every encrypted-at-rest secret. Platform and pipeline hold it (pipeline for the per-org runner signing keys). Five stores are wrapped under it, and they do not all migrate the same way:"
+          "content": "The AES-256-GCM master key behind every encrypted-at-rest secret. Platform, pipeline and plugin hold it (pipeline for the per-org runner signing keys, plugin for its own security-notification and ecosystem-submission secrets). Eight stores are migrated by the re-encryption tool, and they do not all migrate the same way:"
         },
         {
           "type": "table",
@@ -626,16 +626,39 @@ export const runbookSecretRotationTopic: HelpTopic = {
               "pipeline_runner_signing_keys.private_key_enc (Postgres)",
               "every org's runner signing keys",
               "the pipeline re-encrypt job, which scripts/reencrypt-secrets.js calls — see Runner signing keys"
+            ],
+            [
+              "plugin_security_notification_prefs.webhook_secret (Postgres)",
+              "an org's plugin-security webhook signing secret",
+              "the plugin re-encrypt job, which scripts/reencrypt-secrets.js calls"
+            ],
+            [
+              "plugin_security_notification_prefs.external_email_enc (Postgres)",
+              "an org's external security-notice address",
+              "the plugin re-encrypt job, which scripts/reencrypt-secrets.js calls"
+            ],
+            [
+              "plugin_submissions.email_enc (Postgres)",
+              "anonymous submitters' emails, for their transactional notices",
+              "the plugin re-encrypt job, which scripts/reencrypt-secrets.js calls"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "The tool covers all five; the fifth through the pipeline service. Two stores are not per-org — UserTotp is salted per USER (user:<userId>) and the SAML SP keys per DEPLOYMENT (saml-sp-keys) — so the tool walks them separately and reports a count for each store; verify those counts (steps 4 and 5) before clearing SECRET_ENCRYPTION_KEY_PREVIOUS."
+          "content": "The tool covers all eight: the first four itself, the runner keys through the pipeline service, and the three plugin columns through the plugin service (POST /internal/plugins/secrets/reencrypt, platform service token only). Two stores are not per-org — UserTotp is salted per USER (user:<userId>) and the SAML SP keys per DEPLOYMENT (saml-sp-keys) — so the tool walks them separately and reports a count for each store; verify those counts (steps 4 and 5) before clearing SECRET_ENCRYPTION_KEY_PREVIOUS."
+        },
+        {
+          "type": "text",
+          "content": "The plugin job re-wraps a value only where the column still holds what it read, so a concurrent edit is kept. A plugin value it cannot open is listed by table, row and column (never the value) and fails the run like any other row; if you still clear the previous key, the webhook is sent unsigned until an org admin re-enters the secret (PUT /plugins/security-notifications), the external address stops receiving notices until it is re-entered (and re-confirmed), and that submitter gets no further notices. The pipeline service's deploy grants also keep an encrypted copy, but only for the life of a queued deploy (under an hour), so an overlap window longer than that covers them."
         },
         {
           "type": "text",
           "content": "This one is different from every other secret here: the old key is needed to read existing rows, so the overlap window is not about tokens in flight — it is the time it takes to re-encrypt the stored data. SECRET_ENCRYPTION_KEY_PREVIOUS is decrypt-only; new writes always use the current key."
+        },
+        {
+          "type": "text",
+          "content": "A deployment on the KMS-wrapped master (SECRET_ENCRYPTION_KMS_KEY_ID + SECRET_ENCRYPTION_KMS_CIPHERTEXT, AWS targets) rotates the same way with different keys: the outgoing wrapped master goes in SECRET_ENCRYPTION_KMS_CIPHERTEXT_PREVIOUS, plus SECRET_ENCRYPTION_KMS_KEY_ID_PREVIOUS when the wrapping CMK changed too (it defaults to the current key id). pb_rotate_env_secret cannot generate a KMS-wrapped value, so set these by hand with pb_set_env_value; the steps below are otherwise unchanged, and the secret_rotation_previous_set{secret=\"SECRET_ENCRYPTION_KEY\"} probe counts either _PREVIOUS form."
         },
         {
           "type": "text",
@@ -654,12 +677,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Push app-secrets (k8s) and restart platform and pipeline. Reads now"
+            "Push app-secrets (k8s) and restart platform, pipeline and plugin."
           ]
         },
         {
           "type": "text",
-          "content": "fall back to the previous key; writes use the new one."
+          "content": "Reads now fall back to the previous key; writes use the new one. A service left running keeps writing under the old key."
         },
         {
           "type": "list",
@@ -669,7 +692,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "the same key material and per-org KMS setting: bash # k8s targets kubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js # docker docker compose exec platform node scripts/reencrypt-secrets.js  It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's runner-signing-key re-encrypt (a runner-key failure also makes it exit 1). It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
+          "content": "the same key material and per-org KMS setting: bash # k8s targets kubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js # docker docker compose exec platform node scripts/reencrypt-secrets.js  It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's runner-signing-key re-encrypt and the plugin service's secret re-encrypt (a failure of either also makes it exit 1). It takes no arguments and refuses any, and records the run as one admin.secrets.reencrypt audit event. It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
         },
         {
           "type": "list",
@@ -703,7 +726,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "restart platform and pipeline."
+          "content": "restart platform, pipeline and plugin."
         },
         {
           "type": "text",
@@ -876,6 +899,30 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "The standby volumes are Retain, so deleting the claim does not delete the data, and the init container skips the clone whenever PG_VERSION is already there. Finish the job per target before the new pod can clone:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "minikube / ec2 (static hostPath PVs postgres-replica-pv-<n>): the PV"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "is left Released and will not bind to the new claim. Empty its directory on the node (/data/db-data/postgres-replica-<n> inside the minikube node, /opt/pipeline/pipeline-data/db-data/postgres-replica-<n> on the ec2 instance), then release it for the new claim: bash kubectl patch pv postgres-replica-pv-0 --type json \\ -p '[{\"op\":\"remove\",\"path\":\"/spec/claimRef\"}]'"
+        },
+        {
+          "type": "list",
+          "items": [
+            "eks (pb-ebs, dynamically provisioned): the new claim gets a fresh"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "volume; the old PV stays Released with its EBS volume behind it — delete both once the new standby is streaming."
+        },
+        {
+          "type": "text",
           "content": "Repeat per ordinal. One at a time if more than one replica is configured — each clone loads the primary, which is the thing being protected."
         },
         {
@@ -1007,12 +1054,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Update the Secret with the new key + the bundle:"
+            "Update the Secret with the new key + the bundle. The Secret also carries"
           ]
         },
         {
           "type": "text",
-          "content": "bash kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=bundle.crt \\ --dry-run=client -o yaml | kubectl apply -f -"
+          "content": "http-secret (the registry replicas' shared upload-session secret, which the registry Deployment requires), so carry it over unchanged: bash HTTP_SECRET=$(kubectl -n pipeline-builder get secret registry-token-secret \\ -o jsonpath='{.data.http-secret}' | base64 -d) kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=bundle.crt \\ --from-literal=http-secret=\"$HTTP_SECRET\" \\ --dry-run=client -o yaml | kubectl apply -f -"
         },
         {
           "type": "list",
@@ -1042,7 +1089,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "bash kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=new.crt \\ --dry-run=client -o yaml | kubectl apply -f -"
+          "content": "bash kubectl -n pipeline-builder create secret generic registry-token-secret \\ --from-file=jwt-private.pem=new.key --from-file=jwt-public.pem=new.crt \\ --from-literal=http-secret=\"$HTTP_SECRET\" \\ --dry-run=client -o yaml | kubectl apply -f -"
         },
         {
           "type": "list",
@@ -1447,7 +1494,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "material and per-org KMS setting): bash # k8s targets kubectl -n pipeline-builder exec deploy/pipeline -- node scripts/reencrypt-runner-keys.js # docker docker compose exec pipeline node scripts/reencrypt-runner-keys.js # one org only docker compose exec pipeline node scripts/reencrypt-runner-keys.js --org <orgId>  (The image puts lib/ at /app, so the repo's lib/scripts/ is scripts/ in the container.) Without --org it re-wraps every non-retired row under the current master, decrypting through SECRET_ENCRYPTION_KEY_PREVIOUS where needed. --org reads with the org's current provider, then the shared one. It does not know the org's previous KMS config, so it can't read rows still wrapped under an old CMK; only the org KMS config PUT/DELETE passes that config to the job. It reports scanned, reencrypted and failures (org id and key id per failed row; a failed row is left untouched), rewrites each row in its own transaction, and audits pipeline.runner.key.reencrypt."
+          "content": "material and per-org KMS setting): bash # k8s targets kubectl -n pipeline-builder exec deploy/pipeline -- node scripts/reencrypt-runner-keys.js # docker docker compose exec pipeline node scripts/reencrypt-runner-keys.js # one org only docker compose exec pipeline node scripts/reencrypt-runner-keys.js --org <orgId>  (The image puts lib/ at /app, so the repo's lib/scripts/ is scripts/ in the container.) The only argument it accepts is --org <orgId> (or --org=<orgId>), once, with a 24-character hex organization id; any other argument — a typo included — is refused with exit 1 before anything runs, so a mistyped --org never silently widens the run to every org. Without --org it re-wraps every non-retired row under the current master, decrypting through SECRET_ENCRYPTION_KEY_PREVIOUS where needed. --org reads with the org's current provider, then the shared one. It does not know the org's previous KMS config, so it can't read rows still wrapped under an old CMK; only the org KMS config PUT/DELETE passes that config to the job. It reports scanned, reencrypted and failures (org id and key id per failed row; a failed row is left untouched), rewrites each row in its own transaction, and exits 0 only when no row failed. It audits pipeline.runner.key.reencrypt: the script is not the service, so it writes that event to the pipeline service's durable audit spool in Redis (awaited before it exits), and the running pipeline replicas deliver it to platform. With no Redis configured the event is only logged."
         },
         {
           "type": "text",
@@ -1968,7 +2015,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
               "Settings, not credentials. The HIBP range API is unauthenticated — there is no API key to hold — and only the first 5 hex characters of a password's SHA-1 ever leave the process."
             ],
             [
-              "FIDO_MDS_URL, FIDO_MDS_FETCH_TIMEOUT_MS, FIDO_MDS_REFRESH_MS",
+              "FIDO_MDS_URL, FIDO_MDS_FETCH_TIMEOUT_MS, FIDO_MDS_REFRESH_MS, FIDO_MDS_RETRY_AFTER_FAILURE_MS",
               "Settings. The MDS endpoint is public and unauthenticated; the blob's own signature chain is what makes it trustworthy, not a credential we hold."
             ],
             [
@@ -1991,7 +2038,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "This path is opt-in and unwired. FIDO_MDS_BLOB_PATH ships commented out in every .env.example and no deploy target mounts a blob, so choosing it means you also own getting the file into the container — a ConfigMap or Secret plus a volume mount on the k8s targets, a bind mount under compose. The examples below assume a fido-mds Secret you created; adapt them to whatever you mounted."
+          "content": "This path is opt-in and unwired. FIDO_MDS_BLOB_PATH ships empty in every .env.example (set it to the mounted file, and FIDO_MDS_URL=off to stop the outbound fetch) and no deploy target mounts a blob, so choosing it means you also own getting the file into the container — a ConfigMap or Secret plus a volume mount on the k8s targets, a bind mount under compose. The examples below assume a fido-mds Secret you created; adapt them to whatever you mounted."
         },
         {
           "type": "text",
@@ -2012,7 +2059,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "If it fails — a failed load keeps the previous snapshot: stale signed metadata is still signed metadata, and dropping it would refuse every allowlisted registration until the next success. So a bad file is not an immediate outage, and platform_fido_mds_loads_total{outcome=\"failure\"} is the only signal you get. A load is not retried for 5 minutes after a failure, so an unreachable or malformed source costs one timeout per window, not one per request. With no snapshot at all — a first boot with a bad file — allowlisted registrations are refused; orgs with no allowlist are unaffected either way."
+          "content": "If it fails — a failed load keeps the previous snapshot: stale signed metadata is still signed metadata, and dropping it would refuse every allowlisted registration until the next success. So a bad file is not an immediate outage, and platform_fido_mds_loads_total{outcome=\"failure\"} is the only signal you get. A load is not retried for 5 minutes after a failure (FIDO_MDS_RETRY_AFTER_FAILURE_MS), so an unreachable or malformed source costs one timeout per window, not one per request. With no snapshot at all — a first boot with a bad file — allowlisted registrations are refused; orgs with no allowlist are unaffected either way."
         }
       ]
     },
@@ -2074,7 +2121,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
             [
               "SECRET_ENCRYPTION_KEY",
               "SECRET_ENCRYPTION_KEY",
-              "pb_finish_env_rotation, re-push app-secrets, restart platform and pipeline — only after the re-encryption reports failures: 0 and steps 4–5 are done"
+              "pb_finish_env_rotation, re-push app-secrets, restart platform, pipeline and plugin — only after the re-encryption reports failures: 0 and steps 4–5 are done"
             ],
             [
               "ALERT_WEBHOOK_INSTANCE_TOKEN",
@@ -2113,7 +2160,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
             ],
             [
               "Alert",
-              "JwksFetchFailing — sum by (service) (rate(jwks_fetch_total{result!=\"success\"}[5m])) > 0 for: 10m, severity: critical, component: auth"
+              "JwksFetchFailing — sum by (service) (rate(jwks_fetch_total{result!=\"success\"}[5m])) > 0 for: 10m, severity: critical, component: auth, tenancy: platform"
             ],
             [
               "Why critical",

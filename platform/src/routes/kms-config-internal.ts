@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM_INTERNAL, contractRoute, requireInternalService } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, contractRoute } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { getOrgKmsConfigInternal } from '../controllers/kms-config-internal.js';
-import { requireServiceAuth } from '../middleware/index.js';
+import { internalServiceOnly } from '../middleware/index.js';
 
 /**
  * `/internal/kms-config/:orgId` — an org's per-org KMS config, for the pipeline
@@ -22,8 +22,7 @@ const router: Router = Router();
 
 router.get(
   contractRoute(KMS_CONFIG, KMS_CONFIG_INTERNAL_MOUNT),
-  requireServiceAuth,
-  requireInternalService({ callers: [...KMS_CONFIG.callers] }),
+  ...internalServiceOnly(KMS_CONFIG.callers),
   getOrgKmsConfigInternal,
 );
 

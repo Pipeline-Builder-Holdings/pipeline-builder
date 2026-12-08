@@ -5,19 +5,26 @@
  * Bootstrap path for granting the first `isSuperAdmin` flag in a fresh
  * deployment.
  *
- * Background: sysadmin authority is granted by setting `User.isSuperAdmin =
- * true`. Today there's no in-product flow to set the flag (granting it
- * would itself require sysadmin authority — chicken and egg). A brand-new
- * install would therefore have NO sysadmin until an operator shelled into
- * Mongo and updated the document by hand. This module closes that gap.
+ * Background: sysadmin authority is the system-org Super Admin Role (which
+ * sets `User.isSuperAdmin`). An existing sysadmin grants it to a peer through
+ * `POST /api/admin/users/:id/grants`, but a brand-new install has nobody to do
+ * that — it would have NO sysadmin until an operator shelled into Mongo. This
+ * module closes that gap.
  *
  * How it works: at platform startup the operator sets
  * `BOOTSTRAP_SUPERADMIN_EMAILS=alice@example.com,bob@example.com`. On boot
- * we look up each email in the User collection and idempotently set
- * `isSuperAdmin=true`. Already-promoted users are no-ops. Missing emails
- * log a WARNING and don't fail startup — the user might create the account
- * later via the OAuth/registration flow, and the next boot will promote
- * them automatically.
+ * we look up each email in the User collection and idempotently grant the
+ * role. Already-promoted users are no-ops. Missing emails log a WARNING and
+ * don't fail startup — the user might create the account later via the
+ * OAuth/registration flow, and is promoted then (or on the next boot).
+ *
+ * WHO A LISTED EMAIL PROMOTES. Registration does not prove control of the
+ * address, so an account carrying a listed email is promoted only while the
+ * install has NO superadmin yet (the bootstrap window `init-platform.sh`
+ * registers into, before any mail can be sent) or once its address is
+ * VERIFIED. Without that, anyone who registered a listed-but-not-yet-used
+ * address after the install was up — `bob@` while only `alice@` had signed up
+ * — became a platform superadmin on the spot.
  *
  * Security note: this env should be set ONLY in environments the operator
  * controls (their own k8s cluster / docker-compose, NOT a shared SaaS
@@ -37,6 +44,26 @@ import { User } from '../models/index.js';
 const logger = createLogger('superadmin-bootstrap');
 
 /**
+ * Whether the install is still in its bootstrap window: no account holds the
+ * superadmin flag yet. Only then may an UNVERIFIED listed address be promoted.
+ */
+async function bootstrapWindowOpen(): Promise<boolean> {
+  return !(await User.exists({ isSuperAdmin: true }));
+}
+
+/**
+ * Whether a listed account may be promoted: one already a superadmin (the grant
+ * is a re-assert of the Role), one whose address is verified, or any listed
+ * account while the bootstrap window is open.
+ */
+function mayPromote(
+  user: { isSuperAdmin?: boolean; isEmailVerified?: boolean },
+  windowOpen: boolean,
+): boolean {
+  return user.isSuperAdmin === true || user.isEmailVerified === true || windowOpen;
+}
+
+/**
  * Promote any user whose email is in `BOOTSTRAP_SUPERADMIN_EMAILS` to
  * super-admin. Idempotent; safe to call on every boot.
  *
@@ -51,8 +78,11 @@ export async function bootstrapSuperAdmins(): Promise<number> {
   // audit-log each one actually flipped. `grantPlatformAdmin` doesn't return the
   // matched emails, so this read is what maps user id → email for the audit rows.
   const targetedBefore = await User.find({ email: { $in: emails } })
-    .select('_id email isSuperAdmin')
+    .select('_id email isSuperAdmin isEmailVerified')
     .lean();
+  // Read ONCE, before any grant: the window is whether the install had a
+  // superadmin when this boot began, not whether this loop has made one yet.
+  const windowOpen = await bootstrapWindowOpen();
 
   // Route the promotion through `grantPlatformAdmin` (platform-admin-roles) rather than a
   // bare `isSuperAdmin=true` write. That path assigns the system-org Super Admin
@@ -71,6 +101,13 @@ export async function bootstrapSuperAdmins(): Promise<number> {
   // brand-new install happens AFTER the first bootstrap attempt (see the catch).
   const newlyPromoted: Array<{ _id: { toString(): string }; email: string }> = [];
   for (const u of targetedBefore) {
+    if (!mayPromote(u, windowOpen)) {
+      logger.warn('Bootstrap super-admin email is not verified — not promoting it while a superadmin already exists', {
+        email: u.email,
+        hint: 'Verify the address (or have an existing superadmin grant platform-admin); the next boot promotes it.',
+      });
+      continue;
+    }
     try {
       const { changed } = await grantPlatformAdmin(u._id.toString());
       if (changed) newlyPromoted.push(u);
@@ -133,7 +170,8 @@ export async function bootstrapSuperAdmins(): Promise<number> {
 
 /**
  * Check whether a just-registered user should be auto-promoted to
- * super-admin based on `BOOTSTRAP_SUPERADMIN_EMAILS`. Called from the
+ * super-admin based on `BOOTSTRAP_SUPERADMIN_EMAILS` (and the verification
+ * rule in the module header). Called from the
  * registration controller so the promotion happens on first login — not
  * on the next platform restart.
  *
@@ -141,6 +179,13 @@ export async function bootstrapSuperAdmins(): Promise<number> {
  */
 export async function maybePromoteNewUser(userId: string, email: string): Promise<boolean> {
   if (!isBootstrapSuperAdminEmail(email)) return false;
+  // A registration proves nothing about the address: outside the bootstrap
+  // window only a verified one is promoted (see the module header).
+  const user = await User.findById(userId).select('+isSuperAdmin isEmailVerified').lean();
+  if (!user || !mayPromote(user, await bootstrapWindowOpen())) {
+    logger.warn('Not auto-promoting a newly registered bootstrap email: unverified, and a superadmin already exists', { email, userId });
+    return false;
+  }
 
   // Route through `grantPlatformAdmin` (platform-admin-roles) instead of a bare
   // `isSuperAdmin=true` write: it assigns the system-org Super Admin Role AND

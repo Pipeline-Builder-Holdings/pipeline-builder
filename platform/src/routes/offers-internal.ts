@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { PLATFORM_INTERNAL, contractRoute, requireInternalService } from '@pipeline-builder/api-core';
+import { PLATFORM_INTERNAL, contractRoute } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { getOrgSeatActivity } from '../controllers/offers-internal.js';
-import { requireServiceAuth } from '../middleware/index.js';
+import { internalServiceOnly } from '../middleware/index.js';
 
 /**
  * `/internal/offers/*` — the membership reads the expansion-offers profile
@@ -29,8 +29,7 @@ const router: Router = Router();
 /** Seats held against members actually active in a window. */
 router.get(
   contractRoute(SEAT_ACTIVITY, OFFERS_INTERNAL_MOUNT),
-  requireServiceAuth,
-  requireInternalService({ callers: [...SEAT_ACTIVITY.callers] }),
+  ...internalServiceOnly(SEAT_ACTIVITY.callers),
   getOrgSeatActivity,
 );
 

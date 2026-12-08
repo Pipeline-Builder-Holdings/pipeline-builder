@@ -138,3 +138,42 @@ describe('PLUGIN_RESCAN_SCHEDULE / PLUGIN_RESCAN_TIMEZONE', () => {
     expect('startupDelayMs' in config.rescan).toBe(false);
   });
 });
+
+/**
+ * Most of `config` is read lazily (per request, per build, per pass), so a bad
+ * value of such a knob was never read before `startServer`'s `assertEnvValid`
+ * ran: the service booted on the default, and the value only surfaced as a
+ * console warning on first use. `readEveryPluginSetting` (index.ts, at boot)
+ * reads every knob once, so each malformed or out-of-range one is recorded and
+ * the boot is refused, as docs/environment-variables.md promises.
+ */
+const { buildConcurrencyEnvVar, VALID_TIERS } = await import('@pipeline-builder/api-core');
+const { readEveryPluginSetting } = await import('../src/config.js');
+
+describe('readEveryPluginSetting — every knob is read before the start-up check', () => {
+  const tierVar = buildConcurrencyEnvVar(VALID_TIERS[0]!);
+  const BAD: Array<[string, string]> = [
+    ['PLUGIN_ALLOW_UNSCANNED', 'maybe'],
+    ['PLUGIN_MAX_UPLOAD_MB', '0'],
+    ['PLUGIN_VULN_DB_MAX_AGE_HOURS', '36h'],
+    ['PUBLIC_DIRECTORY_ENABLED', 'sometimes'],
+    ['PLUGIN_KEPT_SETUP_IMAGE_TTL_DAYS', '0'],
+    [tierVar, 'four'],
+    // A tier's Redis DB outside 0-15 used to fall back to db 0 silently.
+    [`REDIS_DB_${VALID_TIERS[0]!.toUpperCase()}`, '16'],
+    [`REDIS_DB_${VALID_TIERS[VALID_TIERS.length - 1]!.toUpperCase()}`, '-1'],
+    [`REDIS_DB_${VALID_TIERS[0]!.toUpperCase()}`, '2x'],
+  ];
+  afterEach(() => { for (const [name] of BAD) delete process.env[name]; resetEnvProblems(); });
+
+  it('reads cleanly with nothing set', () => {
+    readEveryPluginSetting();
+    expect([...envProblems().keys()]).toEqual([]);
+  });
+
+  it.each(BAD)('records %s=%s', (name, value) => {
+    process.env[name] = value;
+    readEveryPluginSetting();
+    expect(envProblems().has(name)).toBe(true);
+  });
+});

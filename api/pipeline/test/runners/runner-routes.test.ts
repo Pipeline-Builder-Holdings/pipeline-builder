@@ -31,7 +31,8 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
     handler({ req, res: response, ctx: { log: () => undefined }, orgId: String(req.user?.organizationId ?? ''), userId: String(req.user?.sub ?? '') }),
 }));
 
-const { createInternalRunnerKeyRoutes, createRunnerJwksRoutes, createRunnerRoutes, requireRunnersAvailable, runnerJwksUrl } = await import('../../src/routes/runner-routes.js');
+const { createInternalRunnerKeyRoutes, createRunnerJwksRoutes, createRunnerRoutes, requireRunnersAvailable } = await import('../../src/routes/runner-routes.js');
+const { runnerJwksUrl } = await import('../../src/runners/admin.js');
 const { applyKeyInvalidation, setRunnerDepsForTesting } = await import('../../src/runners/deps.js');
 const { verifyEdDsaJws } = await import('../../src/runners/jws.js');
 const { resetRunRequestCachesForTesting } = await import('../../src/runners/run-request-status.js');

@@ -377,26 +377,6 @@ export const login = withController('Login', async (req, res) => {
     ...(shortfall ? { passwordChangeMinLength: shortfall.minLength } : {}),
   })) return;
 
-  if (shortfall) {
-    const { createPasswordChangeChallenge } = await import('../services/password-change-challenge.js');
-    const challenge = await createPasswordChangeChallenge({
-      userId,
-      ...(orgId ? { orgId } : {}),
-      amr: ['pwd'],
-      aal: 1,
-      minLength: shortfall.minLength,
-      tokenVersion: user.tokenVersion,
-    });
-    audit(req, 'user.password.change_required', {
-      targetType: 'user',
-      targetId: userId,
-      ...(shortfall.orgId ? { affectedOrgId: shortfall.orgId } : {}),
-      details: { minLength: shortfall.minLength },
-    });
-    incCounter('platform_password_change_required_total');
-    return sendSuccess(res, 200, { passwordChangeRequired: true, ...challenge });
-  }
-
   // BOOTSTRAP-ADMIN EXCEPTION. A fresh install has one admin and no factor, so
   // the org policy that would otherwise apply to the system org cannot apply to
   // them yet. They get a limited `aal: 1` session that reaches only enrolment,
@@ -405,20 +385,54 @@ export const login = withController('Login', async (req, res) => {
   // authenticator app has already closed it, and must take the normal
   // second-factor path.
   const bootstrapPending = await isBootstrapExceptionOpen(user);
-
   // Password sign-in opens an INTERACTIVE session (`amr: ['pwd']`).
+  const auth = signInAuth('pwd');
+
   try {
-    await completeInteractiveSignIn(req, res, user, { orgId, auth: signInAuth('pwd'), bootstrapPending });
+    if (shortfall) {
+      // The forced change REWRITES the password and ends every session, so it is
+      // offered only when the password alone would have opened a session. In an
+      // org that requires MFA it would not — and the change must not become a
+      // way for a password without the second factor to replace the password
+      // (and sign the person out everywhere). Checked before any handle exists.
+      const { assertSessionIssuable } = await import('../services/session/refresh-sessions.js');
+      await assertSessionIssuable(user, orgId, auth, { mfaEnrollmentPending: bootstrapPending });
+      const { createPasswordChangeChallenge } = await import('../services/password-change-challenge.js');
+      const challenge = await createPasswordChangeChallenge({
+        userId,
+        ...(orgId ? { orgId } : {}),
+        amr: ['pwd'],
+        aal: 1,
+        minLength: shortfall.minLength,
+        tokenVersion: user.tokenVersion,
+      });
+      audit(req, 'user.password.change_required', {
+        targetType: 'user',
+        targetId: userId,
+        ...(shortfall.orgId ? { affectedOrgId: shortfall.orgId } : {}),
+        details: { minLength: shortfall.minLength },
+      });
+      incCounter('platform_password_change_required_total');
+      return sendSuccess(res, 200, { passwordChangeRequired: true, ...challenge });
+    }
+
+    await completeInteractiveSignIn(req, res, user, { orgId, auth, bootstrapPending });
   } catch (err) {
     // RECOVERY CODES FOR A PASSKEY ACCOUNT. The org requires MFA, so the
     // password alone was refused — and this account has no authenticator app to
     // ask for. Its passkey is the normal way in; if that is lost, the account's
     // recovery codes are the fallback, so offer a challenge that only a recovery
-    // code can finish (`pwd` + recovery code = `aal: 2`, as with TOTP).
+    // code can finish (`pwd` + recovery code = `aal: 2`, as with TOTP). A
+    // password change the policy still owes rides on it, exactly as on the
+    // authenticator-app challenge.
     if (err instanceof Error && err.message === MFA_REQUIRED_FOR_ORG) {
       const { hasUnspentRecoveryCodes } = await import('../services/recovery-codes-service.js');
       if (await hasUnspentRecoveryCodes(userId)) {
-        return sendMfaChallenge(res, userId, orgId, { recoveryOnly: true, tokenVersion: user.tokenVersion });
+        return sendMfaChallenge(res, userId, orgId, {
+          recoveryOnly: true,
+          tokenVersion: user.tokenVersion,
+          ...(shortfall ? { passwordChangeMinLength: shortfall.minLength } : {}),
+        });
       }
     }
     throw err;
@@ -736,6 +750,18 @@ export const verifyEmail = withController('Verify email', async (req, res) => {
     ip: req.ip,
     details: { via: 'token' },
   }).catch((err) => logger.warn('Failed to write user.email.verified audit event', { error: errorMessage(err) }));
+
+  // A BOOTSTRAP_SUPERADMIN_EMAILS address registered after the install had a
+  // superadmin is promoted only once VERIFIED (superadmin-bootstrap.ts) — and
+  // this is the moment it becomes so. Awaited, non-fatal: boot retries it.
+  try {
+    const { maybePromoteNewUser } = await import('../services/superadmin-bootstrap.js');
+    await maybePromoteNewUser(user._id.toString(), user.email);
+  } catch (err) {
+    logger.warn('Super-admin promotion on email verification failed (non-fatal — startup bootstrap will retry)', {
+      userId: user._id.toString(), error: errorMessage(err),
+    });
+  }
 
   sendSuccess(res, 200, undefined, 'Email verified successfully');
 });

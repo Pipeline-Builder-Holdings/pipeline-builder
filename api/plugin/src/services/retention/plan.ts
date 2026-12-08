@@ -7,7 +7,7 @@
  * the JSON report the dry run and the on-demand run answer with.
  */
 
-import { SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { compareSemverLenient, parseSemver, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import {
   executeRows, OFFICIAL_PUBLISHER_HANDLE, runWithTenantContext, withTenantTx,
   type PluginListing, type Publisher,
@@ -138,11 +138,24 @@ export async function orgsToNotify(plan: PluginPlan, pluginId: string, version: 
   return [...orgs].sort();
 }
 
-/** The version a pipeline on `version` should move to: the newest kept, non-yanked version of the same major, else the newest kept one. */
+/**
+ * The version a pipeline on `version` should move to: the newest kept version
+ * of the SAME major that is stable, not yanked, and not deprecated (unless its
+ * deprecation is retention's own and this pass reverses it). Null when there is
+ * none — a move across a major is a breaking change, never suggested.
+ */
 export function moveTarget(plan: PluginPlan, version: string): string | null {
-  const kept = plan.decision.decisions.filter((d) => (d.state === 'keep' || d.state === 'reverse') && d.rule !== 'already_yanked');
-  const major = version.split('.')[0];
-  return kept.find((d) => d.version.split('.')[0] === major)?.version ?? kept[0]?.version ?? null;
+  const major = parseSemver(version)?.major ?? null;
+  if (major === null) return null;
+  const factOf = new Map(plan.facts.map((f) => [f.pluginId, f]));
+  const candidates = plan.decision.decisions.filter((d) => {
+    if (d.state !== 'keep' && d.state !== 'reverse') return false;
+    const f = factOf.get(d.pluginId);
+    const sv = parseSemver(d.version);
+    if (!f || !sv || sv.prerelease.length > 0 || sv.major !== major || f.yanked) return false;
+    return !f.deprecated || d.state === 'reverse';
+  });
+  return candidates.sort((a, b) => compareSemverLenient(b.version, a.version))[0]?.version ?? null;
 }
 
 // -----------------------------------------------------------------------------

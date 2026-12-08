@@ -25,6 +25,10 @@ const SAMPLES: Record<keyof typeof PLUGIN_INTERNAL, ContractSample> = {
   orgImageReferences: { query: { orgId: 'acme' }, response: { digests: [DIGEST] } },
   purgeOrg: { params: { orgId: 'acme' }, response: { orgId: 'acme', tables: { plugins: 3, plugin_installs: 1 } } },
   eraseUser: { params: { userId: 'u-1' }, response: { userId: 'u-1', reviews: 2 } },
+  reencryptSecrets: {
+    body: {},
+    response: { scanned: 3, reencrypted: 2, failures: [{ table: 'plugin_submissions', rowId: 'r-1', column: 'email_enc', error: 'decrypt failed' }] },
+  },
   deployLookup: {
     params: { orgId: 'acme' },
     body: { filter: { name: 'lint' } },

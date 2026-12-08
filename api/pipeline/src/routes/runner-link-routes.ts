@@ -32,29 +32,18 @@ import {
   sendPaginatedNested,
   sendSuccess,
 } from '@pipeline-builder/api-core';
-import { RUNNER_LINK_REFRESHES_PER_MINUTE, runnerErrorStatus, type RegisterRunnersDto, type RunnerLinkDto } from '@pipeline-builder/api-core/pipeline-runners';
+import { RUNNER_LINK_REFRESHES_PER_MINUTE, type RegisterRunnersDto, type RunnerLinkDto } from '@pipeline-builder/api-core/pipeline-runners';
 import { createAuthenticatedWithOrgRoute, rateLimitByOrg, withRoute } from '@pipeline-builder/api-server';
-import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
+import { Router, type RequestHandler } from 'express';
+import { requireRunnersAvailable } from './runner-routes.js';
 import { ownRunner } from '../runners/admin.js';
 import { runnerDeps, type RunnerDeps } from '../runners/deps.js';
-import { asRunnerRouteError, eligibleRunners, probeRunnerLink, RUNNERS_UNAVAILABLE_MESSAGES } from '../runners/routing.js';
+import { asRunnerRouteError, eligibleRunners, probeRunnerLink } from '../runners/routing.js';
 import type { RegistryLink } from '../runners/store.js';
 import { pipelineRegistryService } from '../services/pipeline-registry-service.js';
 import { pipelineService } from '../services/pipeline-service.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** 409 RUNNERS_UNAVAILABLE (paused, or no secret encryption) — checked before a step-up is spent. */
-async function requireRunnersAvailable(_req: Request, res: Response, next: NextFunction): Promise<void> {
-  const state = await runnerDeps().runnersAvailable();
-  if (!state.available) return sendUnavailable(res, state.reason ?? 'paused');
-  next();
-}
-
-/** The 409 RUNNERS_UNAVAILABLE envelope, with its reason. */
-function sendUnavailable(res: Response, reason: keyof typeof RUNNERS_UNAVAILABLE_MESSAGES): void {
-  sendError(res, runnerErrorStatus('RUNNERS_UNAVAILABLE'), RUNNERS_UNAVAILABLE_MESSAGES[reason], 'RUNNERS_UNAVAILABLE', { reason });
-}
 
 /** The registry link of a pipeline the caller can see, or null (unknown, not registered, not visible). */
 async function visibleLink(deps: RunnerDeps, pipelineId: string, orgId: string): Promise<RegistryLink | null> {
@@ -105,7 +94,7 @@ export function createRunnerLinkRoutes(): Router {
   const admin = [...createAuthenticatedWithOrgRoute(), requirePermission('org_settings:write')];
 
   router.get('/:pipelineId/runner-link', ...readGuards, withRoute(async ({ req, res, orgId }) => {
-    const pipelineId = getParam(req.params, 'pipelineId') ?? '';
+    const pipelineId = (getParam(req.params, 'pipelineId') ?? '').toLowerCase();
     const deps = runnerDeps();
     const link = await visibleLink(deps, pipelineId, orgId);
     if (!link) return sendError(res, 404, 'Pipeline is not registered.', ErrorCode.NOT_FOUND);
@@ -122,7 +111,9 @@ export function createRunnerLinkRoutes(): Router {
     const parentOrgId = req.user?.parentOrganizationId;
     // The probe runs after the answer; its outcome is the row's status (the
     // page polls GET …/runner-link) and the audit entry. Labels only.
-    void probeRunnerLink(deps, { pipelineId, orgId, requestedBy: userId, ...(parentOrgId ? { parentOrgId } : {}) }).then(async (status) => {
+    // `link` (read before the row was marked `checking`): a probe that learns
+    // nothing puts back its status, not one derived from the `checking` row.
+    void probeRunnerLink(deps, { pipelineId, orgId, requestedBy: userId, ...(parentOrgId ? { parentOrgId } : {}) }, link).then(async (status) => {
       const after = await deps.store.getRegistryLink(pipelineId, orgId).catch(() => null);
       recordAudit({
         action: 'pipeline.runner.link.refresh',

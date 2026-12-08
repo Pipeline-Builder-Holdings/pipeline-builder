@@ -162,15 +162,22 @@ export function interactiveSessionEnd(slot: InteractiveLifetime, limits: Session
   };
 }
 
-/** Which bound an interactive slot is past at `now` (`max-age` wins a tie), or `null` while it is inside both. */
+/**
+ * Which bound an interactive slot is past at `now` (`max-age` wins a tie), or
+ * `null` while it is inside both. Fails CLOSED: a timestamp that does not parse
+ * yields NaN, which no `<=` comparison is ever true for — so it counts as past
+ * its bound rather than inside it forever.
+ */
 export function interactiveSessionEndReason(
   slot: InteractiveLifetime,
   limits: SessionLimits,
   now: Date = new Date(),
 ): 'max-age' | 'idle' | null {
   const { absoluteEnd, idleEnd } = interactiveSessionEnd(slot, limits);
-  if (absoluteEnd.getTime() <= now.getTime()) return 'max-age';
-  if (idleEnd.getTime() <= now.getTime()) return 'idle';
+  const absolute = absoluteEnd.getTime();
+  const idle = idleEnd.getTime();
+  if (Number.isNaN(absolute) || absolute <= now.getTime()) return 'max-age';
+  if (Number.isNaN(idle) || idle <= now.getTime()) return 'idle';
   return null;
 }
 

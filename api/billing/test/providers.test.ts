@@ -241,6 +241,15 @@ describe('AWSMarketplaceProvider', () => {
       expect(result.externalId).toBe('aws_sub_cust-abc-123');
     });
 
+    it('throws when the only entitlement has already expired', async () => {
+      mockEntitlementSend.mockResolvedValue({
+        Entitlements: [{ Dimension: 'pro', Value: { BooleanValue: true }, ExpirationDate: new Date(Date.now() - 86_400_000) }],
+      });
+
+      await expect(provider.createSubscription('cust-abc-123', 'pro', 'monthly'))
+        .rejects.toThrow('No active AWS Marketplace entitlement found');
+    });
+
     it('throws when entitlement has no enabled value', async () => {
       mockEntitlementSend.mockResolvedValue({
         Entitlements: [{
@@ -396,6 +405,14 @@ describe('AWSMarketplaceProvider', () => {
       await expect(provider.resolveRegistrationToken('tok')).rejects.toThrow('missing LicenseArn');
       mockMeteringSend.mockResolvedValue({ LicenseArn: LICENSE });
       await expect(provider.resolveRegistrationToken('tok')).rejects.toThrow('missing ProductCode');
+    });
+
+    it('flags whether each entitled dimension is mapped to a plan', async () => {
+      mockEntitlementSend.mockResolvedValue({
+        Entitlements: [{ Dimension: 'Seats', Value: { IntegerValue: 5 } }, { Dimension: 'team', Value: { BooleanValue: true } }],
+      });
+      const out = await provider.getEntitlements(LICENSE);
+      expect(out.map((e) => [e.dimension, e.planId, e.mapped])).toEqual([['Seats', 'developer', false], ['team', 'team', true]]);
     });
 
     it('reads entitlements by LICENSE_ARN', async () => {
@@ -776,8 +793,8 @@ describe('StripeProvider', () => {
     });
 
     it('treats an incomplete_expired subscription Stripe refuses to cancel as already ended (else a purge retains it forever)', async () => {
-      // `mapStripeStatus` folds incomplete_expired into `incomplete`, so the
-      // purge's provider-view fallback cannot tell it is over — the provider must.
+      // Stripe refuses to cancel an ended subscription; the provider re-reads it
+      // and resolves rather than failing the purge.
       mockStripeSubscriptionsCancel.mockRejectedValue(Object.assign(new Error('cannot cancel'), { code: 'subscription_canceled' }));
       mockStripeSubscriptionsRetrieve.mockResolvedValue({ status: 'incomplete_expired' });
       await expect(provider.cancelSubscriptionNow('sub_exp')).resolves.toBeUndefined();

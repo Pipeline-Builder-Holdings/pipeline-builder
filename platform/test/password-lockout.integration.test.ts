@@ -95,11 +95,14 @@ suite('Durable password lockout (real Mongo)', () => {
 
   it('a correct password clears a run in progress, but never lifts a live lockout', async () => {
     await lockout.recordPasswordFailure(userId);
-    await lockout.clearPasswordFailures(userId);
+    await lockout.completePasswordAttempt(await lockout.reservePasswordAttempt(userId));
     expect(await m.PasswordLoginLockout.countDocuments({ userId })).toBe(0);
 
     for (let i = 0; i < 3; i++) await lockout.recordPasswordFailure(userId);
-    await lockout.clearPasswordFailures(userId);
+    // A right password that raced the lock (its reservation predates it) still
+    // does not lift it.
+    await expect(lockout.completePasswordAttempt({ userId, reservationId: 'raced' }))
+      .rejects.toBeInstanceOf(lockout.PasswordLockedOutError);
     await expect(lockout.assertPasswordNotLocked(userId)).rejects.toBeInstanceOf(lockout.PasswordLockedOutError);
   });
 
@@ -111,7 +114,7 @@ suite('Durable password lockout (real Mongo)', () => {
       expiresAt: new Date(Date.now() + 60_000),
     });
     await expect(lockout.assertPasswordNotLocked(userId)).resolves.toBeUndefined();
-    await lockout.clearPasswordFailures(userId);
+    await lockout.completePasswordAttempt(await lockout.reservePasswordAttempt(userId));
     expect(await m.PasswordLoginLockout.countDocuments({ userId })).toBe(0);
   });
 

@@ -42,6 +42,7 @@ jest.unstable_mockModule('../src/services/declared-resolution-refresh.js', () =>
 }));
 
 const { runRetentionPass, createRetentionScheduler, NoticeBook } = await import('../src/services/retention/retire.js');
+const { moveTarget } = await import('../src/services/retention/plan.js');
 const { setRegistryClientForTests } = await import('../src/services/ecosystem/registry.js');
 const { pluginService } = await import('../src/services/plugin-service.js');
 const { setEcosystemNotifyClientForTests } = await import('../src/services/ecosystem-notifications.js');
@@ -135,7 +136,7 @@ const entry = (report: any, name: string, version: string) =>
   report.plugins.find((p: any) => p.name === name).versions.find((v: any) => v.version === version);
 const rowOf = async (name: string, version: string) => (await raw.query<any>('SELECT * FROM plugins WHERE name = $1 AND version = $2', [name, version])).rows[0];
 const listedOf = async (version: string) => (await raw.query<any>('SELECT * FROM plugin_listing_versions WHERE listing_id = $1 AND version = $2', [lintListing, version])).rows[0];
-const retirements = async () => (await raw.query<any>('SELECT plugin_name, version, yanked_at, collected_at, deprecated_by_retention FROM plugin_retirements ORDER BY plugin_name, version')).rows;
+const retirements = async () => (await raw.query<any>('SELECT plugin_name, version, yanked_at, collected_at, deprecated_by_retention, listing_deprecated_by_retention FROM plugin_retirements ORDER BY plugin_name, version')).rows;
 const retireAudits = (stage: string) => mockRecordAudit.mock.calls.map((c) => c[0] as any).filter((e) => e.action === 'plugin.version.retire' && e.details.stage === stage);
 const counted = (name: string, stage: string) => mockIncCounter.mock.calls.filter((c) => c[0] === name && (c[1] as any)?.stage === stage).length;
 
@@ -379,6 +380,51 @@ describe('safety', () => {
     expect((await retirements()).find((r: any) => r.plugin_name === 'fmt')).toBeUndefined();
   });
 
+  it('a reversal whose retirement record is already gone (a concurrent pass reversed it) never lifts the owner\'s deprecation', async () => {
+    await raw.query("UPDATE plugins SET deprecated_at = now(), deprecation_message = 'old' WHERE name = 'fmt' AND version = '1.0.0'");
+    await runRetentionPass({ dryRun: false, now: T0 });
+    await raw.query("INSERT INTO pipeline_templates (org_id, name, props) VALUES ($1, 't', $2::jsonb)",
+      [A, JSON.stringify({ synth: { plugin: { name: 'fmt', filter: { version: '1.0.0' } } } })]);
+    // keep=1 gives fmt a fresh deprecation, so its plan asks who to notify — after
+    // it read 1.0.0's record. The other pass removes that record right then.
+    process.env.PLUGIN_RETENTION_KEEP = '1';
+    const spy = jest.spyOn(pluginService, 'findOrgsUsingVersion').mockImplementation((async (v: { name: string }) => {
+      if (v.name === 'fmt') await raw.query("DELETE FROM plugin_retirements WHERE plugin_name = 'fmt' AND version = '1.0.0'");
+      return [];
+    }) as never);
+    try {
+      const out = await runRetentionPass({ dryRun: false, now: new Date(T0.getTime() + DAY) });
+      expect(entry(out, 'fmt', '1.0.0')).toMatchObject({ state: 'reverse', action: 'reversed' });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await rowOf('fmt', '1.0.0')).toMatchObject({ deprecation_message: 'old' });
+    expect((await rowOf('fmt', '1.0.0')).deprecated_at).not.toBeNull();
+  });
+
+  it('a reversal lifts only the deprecations retention made: the listed copy\'s own, independently of the row\'s', async () => {
+    // lint@1.2.0's listed copy was deprecated by hand; lint@1.3.0's row was.
+    await raw.query('UPDATE plugin_listing_versions SET deprecated_at = now() WHERE listing_id = $1 AND version = $2', [lintListing, '1.2.0']);
+    await raw.query("UPDATE plugins SET deprecated_at = now(), deprecation_message = 'old' WHERE name = 'lint' AND version = '1.3.0'");
+    await runRetentionPass({ dryRun: false, now: T0 });
+    expect((await retirements()).filter((r: any) => r.plugin_name === 'lint').map((r: any) => `${r.version}:${r.deprecated_by_retention}:${r.listing_deprecated_by_retention}`))
+      .toEqual(expect.arrayContaining(['1.2.0:true:false', '1.3.0:false:true']));
+    expect((await listedOf('1.3.0')).deprecated_at).not.toBeNull();
+    for (const v of ['1.2.0', '1.3.0']) {
+      await raw.query('INSERT INTO pipeline_templates (org_id, name, props) VALUES ($1, $2, $3::jsonb)',
+        [A, `t-${v}`, JSON.stringify({ stages: [{ steps: [{ plugin: { name: 'lint', filter: { version: v } } }] }] })]);
+    }
+    const out = await runRetentionPass({ dryRun: false, now: new Date(T0.getTime() + DAY) });
+    expect(entry(out, 'lint', '1.2.0')).toMatchObject({ state: 'reverse', action: 'reversed' });
+    expect(entry(out, 'lint', '1.3.0')).toMatchObject({ state: 'reverse', action: 'reversed' });
+    // 1.2.0: retention's row deprecation lifted, the hand-made listed one kept.
+    expect((await rowOf('lint', '1.2.0')).deprecated_at).toBeNull();
+    expect((await listedOf('1.2.0')).deprecated_at).not.toBeNull();
+    // 1.3.0: the owner's row deprecation kept, retention's listed one lifted.
+    expect(await rowOf('lint', '1.3.0')).toMatchObject({ deprecation_message: 'old' });
+    expect((await listedOf('1.3.0')).deprecated_at).toBeNull();
+  });
+
   it('counts a stage that fails, reports it, and finishes the retirement on a later pass', async () => {
     await runRetentionPass({ dryRun: false, now: T0 });
     deleteVersion.mockRejectedValueOnce(new Error('delete refused') as never);
@@ -391,6 +437,30 @@ describe('safety', () => {
     const next = await runRetentionPass({ dryRun: false, now: new Date(T0.getTime() + 32 * DAY) });
     expect(entry(next, 'fmt', '1.0.0')).toMatchObject({ state: 'yank', rule: 'finish_retirement', action: 'yanked' });
     expect((await rowOf('fmt', '1.0.0')).deleted_at).not.toBeNull();
+  });
+});
+
+describe('the version a notice says to move to', () => {
+  const fact = (version: string, over: Record<string, unknown> = {}): any => ({ pluginId: version, version, digest: null, yanked: false, deprecated: false, retirement: null, held: null, listing: null, ...over });
+  const dec = (version: string, state: string, rule: string): any => ({ pluginId: version, version, digest: null, state, rule });
+  const plan = (facts: any[], decisions: any[]): any => ({ name: 'lint', listing: null, facts, decision: { decisions, liveCount: facts.length, retireCount: 1, deferredCount: 0 } });
+
+  it('is the newest kept, live, STABLE version of the same major — never a prerelease, a deprecated or a yanked one', () => {
+    const p = plan(
+      [fact('1.6.0-rc.1'), fact('1.5.0', { deprecated: true }), fact('1.4.0', { yanked: true }), fact('1.3.0'), fact('1.0.0')],
+      [dec('1.6.0-rc.1', 'keep', 'prerelease_ahead_of_stable'), dec('1.5.0', 'keep', 'install_pinned'), dec('1.4.0', 'keep', 'active'), dec('1.3.0', 'keep', 'within_keep'), dec('1.0.0', 'deprecate', 'superseded_in_major')],
+    );
+    expect(moveTarget(p, '1.0.0')).toBe('1.3.0');
+  });
+
+  it('may be a version whose own retention deprecation this pass reverses', () => {
+    const p = plan([fact('1.3.0', { deprecated: true, retirement: { deprecatedAt: T0 } }), fact('1.0.0')], [dec('1.3.0', 'reverse', 'template_pin'), dec('1.0.0', 'deprecate', 'superseded_in_major')]);
+    expect(moveTarget(p, '1.0.0')).toBe('1.3.0');
+  });
+
+  it('never crosses a major: no kept version of its own major, no suggestion', () => {
+    const p = plan([fact('2.0.0'), fact('1.0.0')], [dec('2.0.0', 'keep', 'newest_in_major'), dec('1.0.0', 'deprecate', 'superseded_in_major')]);
+    expect(moveTarget(p, '1.0.0')).toBeNull();
   });
 });
 

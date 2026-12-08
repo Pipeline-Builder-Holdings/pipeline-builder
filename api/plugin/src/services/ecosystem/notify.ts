@@ -80,7 +80,7 @@ export async function sendNotice(
  * logged). For the one notice a caller must retry itself: the submission
  * magic link, without which a stored submission can never be verified.
  */
-export async function trySendNotice(
+async function trySendNotice(
   event: EcosystemNotificationEventId,
   recipients: EcosystemRecipientSpec[],
   content: { subject: string; text: string },

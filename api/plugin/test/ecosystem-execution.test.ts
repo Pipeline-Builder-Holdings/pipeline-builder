@@ -156,6 +156,31 @@ describe('locking', () => {
   });
 });
 
+describe('an execution that ran but was never recorded as executed', () => {
+  it('is recorded as executed by the retry sweep, not handed back for a decision', async () => {
+    seedPublishers(db);
+    const request = await tenantNewListing();
+    const store = await import('../src/services/ecosystem/store.js');
+    const mark = jest.spyOn(store.requests, 'markExecuted').mockRejectedValueOnce(new Error('connection reset'));
+    expect(await decisions.approve(MOD_A, request.id, null)).toMatchObject({ executed: true });
+    mark.mockRestore();
+    expect(db.tables.plugin_listing_versions).toHaveLength(1);
+    expect(requestRow(request.id).status).toBe('approved');
+    expect(requestRow(request.id).executedAt ?? null).toBeNull();
+    h.notify.mockClear();
+    h.registryPost.mockClear();
+
+    expect(await sweepAfter(2 * MINUTE)).toEqual({ ran: 1, executed: 1 });
+    expect(requestRow(request.id)).toMatchObject({ status: 'approved', decidedBy: 'mod-a' });
+    expect(requestRow(request.id).executedAt).toBeInstanceOf(Date);
+    expect(requestRow(request.id).payload.executionError).toBeUndefined();
+    // Nothing published or announced twice.
+    expect(h.registryPost).not.toHaveBeenCalled();
+    expect(h.notify).not.toHaveBeenCalled();
+    expect(db.tables.plugin_listing_versions).toHaveLength(1);
+  });
+});
+
 describe('which failures are retried', () => {
   it.each([
     ['a transport failure', new RegistryPublicationError('unreachable', 0), true],

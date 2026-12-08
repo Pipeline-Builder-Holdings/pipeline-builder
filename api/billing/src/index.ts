@@ -18,6 +18,7 @@ import { seedPlans } from './helpers/seed-plans.js';
 import { startStripeWebhookReconcile, stopStripeWebhookReconcile } from './helpers/stripe-webhook-reconcile.js';
 import { startSubscriptionLifecycleChecker, stopSubscriptionLifecycleChecker } from './helpers/subscription-lifecycle.js';
 import { validateProviderConfig } from './helpers/validate-provider-config.js';
+import { readEveryBillingSetting } from './read-every-setting.js';
 import { STRIPE_WEBHOOK_EVENTS } from './routes/stripe-webhook.js';
 
 const logger = createLogger('billing');
@@ -53,6 +54,11 @@ app.use(attachRequestContext(sseManager));
 // disabled, the 503 catch-all) — see app-routes.ts, shared with the
 // route-coverage test so the checked table is the one production serves.
 mountRoutes(app);
+
+// Every knob read now: a bad value of one only read per call (or with the plan
+// catalog, in onBeforeStart) is recorded before runServer's env check, so it
+// refuses the boot instead of warning later.
+readEveryBillingSetting();
 
 if (config.enabled) {
 

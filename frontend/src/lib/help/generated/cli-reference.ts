@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: fb9b6f1bc3a16a9781251c0a4972d9e96ebbf3a3009a5b0d5867718dca9cf14f
+// SOURCE-SHA256: 500e21a1b4a0a9625084042dedafd9d268d42bc6119e2043e461960c90a141d1
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -707,7 +707,7 @@ export const cliReferenceTopic: HelpTopic = {
             ],
             [
               "infra redrive-events",
-              "Manual fallback for the events Lambda's self-healing redrive: move dead-lettered CodePipeline events from pipeline-builder-events-dlq back onto the ingestion queue via SQS StartMessageMoveTask. Skips the move when the DLQ is empty or a move task is already running; idempotent ingest prevents double-counting"
+              "Manual fallback for the events Lambda's self-healing redrive: move dead-lettered CodePipeline events from an account connector's reporting dead-letter queue back onto its event queue via SQS StartMessageMoveTask (--stack <name> names the connector stack; default: the region's only connector stack with reporting, read from its EventDeadLetterQueueUrl output). Skips the move when the DLQ is empty or a move task is already running; idempotent ingest prevents double-counting"
             ]
           ]
         },

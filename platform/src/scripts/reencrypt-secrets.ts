@@ -19,72 +19,23 @@
  *   kubectl exec -n pipeline-builder deploy/platform -- node scripts/reencrypt-secrets.js
  *
  * After the Mongo pass it asks the pipeline service to re-wrap the runner
- * signing keys it holds in Postgres (`PIPELINE_INTERNAL.reencryptRunnerSigningKeys`).
- * The pipeline containers must carry the same key pair.
+ * signing keys it holds in Postgres (`PIPELINE_INTERNAL.reencryptRunnerSigningKeys`),
+ * then the plugin service to re-wrap the secrets it holds there
+ * (`PLUGIN_INTERNAL.reencryptSecrets`: notification webhook secrets and
+ * emails, submission emails). Both services' containers must carry the same
+ * key pair.
  *
- * Exits 0 only when every row was rewritten; exits 1 (printing each failure) if
- * any row could not be decrypted, or the runner-key re-encrypt failed or left a
- * key unreadable, since that row needs its secret re-entered and the previous
- * key must NOT be dropped yet.
+ * It takes no arguments and refuses any (exit 1 before anything runs). The run
+ * is recorded as one `admin.secrets.reencrypt` audit event, written before the
+ * process exits (to the audit chain, or platform's local audit spool when Mongo
+ * is unreachable).
+ *
+ * Exits 0 only when every row was rewritten and the audit event written; exits
+ * 1 (printing each failure) if any row could not be decrypted, or the
+ * runner-key or plugin re-encrypt failed or left a value unreadable, since that
+ * row needs its secret re-entered and the previous key must NOT be dropped yet.
  */
 
-import { createLogger, errorMessage } from '@pipeline-builder/api-core';
-import mongoose from 'mongoose';
-import { config } from '../config/index.js';
-import { bootstrapPerOrgKmsProvider } from '../services/per-org-kms-bootstrap.js';
-import { reencryptRunnerSigningKeys } from '../services/runner-key-reencrypt.js';
-import { reencryptAllStoredSecrets } from '../services/secret-reencrypt.js';
+import { runReencryptSecretsCli } from './reencrypt-secrets-cli.js';
 
-const logger = createLogger('reencrypt-secrets');
-
-async function main(): Promise<number> {
-  await mongoose.connect(config.mongodb.uri, { serverSelectionTimeoutMS: config.mongodb.serverSelectionTimeoutMs });
-  // Same provider the service installs — per-org KMS orgs must be re-wrapped
-  // under their own CMK, not the shared master.
-  const { mode, perOrg } = await bootstrapPerOrgKmsProvider();
-  logger.info('Starting re-encryption', {
-    baseMode: mode,
-    perOrgKms: perOrg,
-    // Either rotation shape counts as "a previous key is configured": a
-    // KMS-wrapped outgoing master, or the plaintext one left behind by an
-    // env -> KMS migration.
-    previousKeyConfigured: !!(process.env.SECRET_ENCRYPTION_KMS_CIPHERTEXT_PREVIOUS || process.env.SECRET_ENCRYPTION_KEY_PREVIOUS),
-  });
-
-  const summary = await reencryptAllStoredSecrets();
-  logger.info('Re-encryption summary', {
-    orgsScanned: summary.orgsScanned,
-    aiKeysReencrypted: summary.aiKeysReencrypted,
-    idpSecretsReencrypted: summary.idpSecretsReencrypted,
-    totpSecretsReencrypted: summary.totpSecretsReencrypted,
-    samlSpKeysReencrypted: summary.samlSpKeysReencrypted,
-    failures: summary.failures.length,
-  });
-  for (const failure of summary.failures) {
-    logger.error('Unreadable secret — re-enter this value before dropping the previous key', failure);
-  }
-
-  const runnerKeys = await reencryptRunnerSigningKeys();
-  if (runnerKeys.ok) {
-    logger.info('Runner signing key re-encryption summary', { scanned: runnerKeys.counts.scanned, reencrypted: runnerKeys.counts.reencrypted });
-  } else {
-    logger.error('Runner signing key re-encryption failed — rerun before dropping the previous key', {
-      error: runnerKeys.error,
-      failures: runnerKeys.counts?.failures.length ?? null,
-    });
-    for (const failure of runnerKeys.counts?.failures ?? []) {
-      logger.error('Unreadable runner signing key', failure);
-    }
-  }
-  return summary.failures.length === 0 && runnerKeys.ok ? 0 : 1;
-}
-
-let exitCode = 1;
-try {
-  exitCode = await main();
-} catch (err) {
-  logger.error('Re-encryption aborted', { error: errorMessage(err) });
-} finally {
-  await mongoose.disconnect().catch(() => undefined);
-}
-process.exit(exitCode);
+process.exit(await runReencryptSecretsCli(process.argv.slice(2)));

@@ -66,6 +66,11 @@ jest.unstable_mockModule('../src/utils/validation.js', () => ({
   validateBody: (_schema: unknown, body: unknown) => body,
 }));
 
+const mockSendEmailChanged = jest.fn<(...a: unknown[]) => Promise<boolean>>(async () => true);
+jest.unstable_mockModule('../src/utils/email.js', () => ({
+  emailService: { sendEmailChanged: (...a: unknown[]) => mockSendEmailChanged(...a) },
+}));
+
 const { updateUserById } = await import('../src/controllers/user-admin.js');
 
 function mockRes() {
@@ -183,5 +188,37 @@ describe('updateUserById audit — admin.user.update', () => {
     await run(req, mockRes());
 
     expect(mockAudit).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateUserById — an operator moving the sign-in address tells the OLD one', () => {
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  it('mails the replaced address when the email changed', async () => {
+    mockRequireScope.mockReturnValue({ isSuperAdmin: true });
+    mockUpdateUserById.mockResolvedValue({
+      user: { _id: 'victim', email: 'new@example.com' },
+      changes: ['email'],
+      previousEmail: 'old@example.com',
+      organizationName: null,
+      activeOrgRole: 'member',
+    });
+    const res = mockRes();
+    await run({ user: { sub: 'admin-1', isSuperAdmin: true }, params: { id: 'victim' }, body: { email: 'new@example.com' } }, res);
+    await flush();
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockSendEmailChanged).toHaveBeenCalledWith('old@example.com', 'new@example.com');
+  });
+
+  it('mails nobody when the address did not change', async () => {
+    mockRequireScope.mockReturnValue({ isSuperAdmin: true });
+    mockUpdateUserById.mockResolvedValue({
+      user: { _id: 'victim', email: 'same@example.com' }, changes: [], organizationName: null, activeOrgRole: 'member',
+    });
+    await run({ user: { sub: 'admin-1', isSuperAdmin: true }, params: { id: 'victim' }, body: { email: 'same@example.com' } }, mockRes());
+    await flush();
+
+    expect(mockSendEmailChanged).not.toHaveBeenCalled();
   });
 });

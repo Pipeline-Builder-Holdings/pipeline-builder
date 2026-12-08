@@ -37,7 +37,7 @@ const logger = createLogger('plugin-name-lock');
  * How long a lock outlives a holder that stopped refreshing it: the longest the
  * by-name delete waits for running builds, plus room for the deletes after.
  */
-export const PLUGIN_NAME_LOCK_TTL_MS = PLUGIN_DELETE_INFLIGHT_WAIT_MS + 300_000;
+const PLUGIN_NAME_LOCK_TTL_MS = PLUGIN_DELETE_INFLIGHT_WAIT_MS + 300_000;
 
 /** Delete the lock only while it still holds OUR token. */
 const RELEASE_LUA = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";

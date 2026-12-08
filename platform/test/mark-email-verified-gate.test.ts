@@ -20,6 +20,11 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockAudit = jest.fn();
 const mockMarkVerified = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockVerifyWithToken = jest.fn<(...a: unknown[]) => Promise<unknown>>();
+const mockMaybePromote = jest.fn<(...a: unknown[]) => Promise<boolean>>();
+jest.unstable_mockModule('../src/services/superadmin-bootstrap.js', () => ({
+  maybePromoteNewUser: (...a: unknown[]) => mockMaybePromote(...a),
+}));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendError: (res: any, status: number, msg: string) => res.status(status).json({ success: false, message: msg }),
@@ -35,7 +40,10 @@ jest.unstable_mockModule('../src/helpers/controller-helper.js', () => controller
 jest.unstable_mockModule('../src/observability/metrics.js', () => ({ incCounter: jest.fn() }));
 jest.unstable_mockModule('../src/services/billing-provision.js', () => ({ provisionBillingSubscription: jest.fn() }));
 jest.unstable_mockModule('../src/services/index.js', () => ({
-  authService: { markEmailVerifiedById: (...a: unknown[]) => mockMarkVerified(...a) },
+  authService: {
+    markEmailVerifiedById: (...a: unknown[]) => mockMarkVerified(...a),
+    verifyEmailWithToken: (...a: unknown[]) => mockVerifyWithToken(...a),
+  },
   // controllers/auth.ts attributes the PUBLIC email-verify to the user the token
   // resolved to via createEvent (no req.user on that route); unused here.
   auditService: { createEvent: jest.fn(async () => undefined) },
@@ -57,7 +65,7 @@ jest.unstable_mockModule('../src/utils/validation.js', () => ({
   validateBody: jest.fn(), registerSchema: {}, loginSchema: {}, completeOnboardingSchema: {}, joinOrgSchema: {},
 }));
 
-const { markEmailVerified } = await import('../src/controllers/auth.js');
+const { markEmailVerified, verifyEmail } = await import('../src/controllers/auth.js');
 
 function makeRes() {
   const res: any = {};
@@ -96,5 +104,35 @@ describe('markEmailVerified — superadmin-only gate', () => {
     await (markEmailVerified as any)({}, res);
     expect(res.status).toHaveBeenCalledWith(401);
     expect(mockMarkVerified).not.toHaveBeenCalled();
+  });
+});
+
+describe('verifyEmail — a newly verified BOOTSTRAP_SUPERADMIN_EMAILS address is promoted then', () => {
+  const VERIFIED = { _id: { toString: () => 'u-bob' }, email: 'bob@example.com', lastActiveOrgId: null };
+
+  it('offers the verified account to the bootstrap promotion (no reboot needed)', async () => {
+    mockVerifyWithToken.mockResolvedValue(VERIFIED);
+    mockMaybePromote.mockResolvedValue(true);
+    const res = makeRes();
+    await (verifyEmail as any)({ body: { token: 't' } }, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockMaybePromote).toHaveBeenCalledWith('u-bob', 'bob@example.com');
+  });
+
+  it('still answers 200 when the promotion fails — it is retried at boot', async () => {
+    mockVerifyWithToken.mockResolvedValue(VERIFIED);
+    mockMaybePromote.mockRejectedValue(new Error('RL_SUPERADMIN_ROLE_MISSING'));
+    const res = makeRes();
+    await (verifyEmail as any)({ body: { token: 't' } }, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+  });
+
+  it('promotes nobody on an invalid token', async () => {
+    mockVerifyWithToken.mockResolvedValue(null);
+    const res = makeRes();
+    await (verifyEmail as any)({ body: { token: 't' } }, res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockMaybePromote).not.toHaveBeenCalled();
   });
 });

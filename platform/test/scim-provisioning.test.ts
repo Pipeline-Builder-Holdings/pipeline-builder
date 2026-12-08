@@ -777,6 +777,12 @@ describe('patchUser (PATCH)', () => {
     expect(cleared.resource.displayName).toBeUndefined();
   });
 
+  it('refuses an `active` value that is not a boolean spelling, rather than reading it as false', async () => {
+    // Anything but true/false used to read as `false` — a deactivation.
+    expect((await refusal(scim.patchUser(ctx(), ALICE, [{ op: 'replace', path: 'active', value: 'yes' }]))).scimType).toBe('invalidValue');
+    expect(db.memberships[0].isActive).toBe(true);
+  });
+
   it('a `remove` on `active` is a deactivation', async () => {
     const out = await scim.patchUser(ctx(), ALICE, [{ op: 'remove', path: 'active' }]);
     expect(out.action).toBe('deactivate');
@@ -1256,18 +1262,30 @@ describe('rendering edges and the defensive fallbacks a partial record leaves be
     seedMembership(ALICE, { scim: { userName: 'alice@acme.com', externalId: '00u1', givenName: 'Alice', familyName: 'Ng', groups: [] } });
 
     const out = await scim.patchUser(ctx(), ALICE, [
-      { op: 'remove', path: 'userName' },
       { op: 'remove', path: 'externalId' },
       { op: 'remove', path: 'name.givenName' },
       { op: 'remove', path: 'name.familyName' },
     ]);
 
-    expect(out.changed).toEqual(['externalId', 'userName', 'givenName', 'familyName']);
-    // With no directory-owned userName left, the resource falls back to the
-    // platform address rather than rendering an empty identity.
-    expect(out.resource.userName).toBe('alice@acme.com');
+    expect(out.changed).toEqual(['externalId', 'givenName', 'familyName']);
     expect(out.resource.externalId).toBeUndefined();
     expect(out.resource.name).toBeUndefined();
+  });
+
+  it('refuses to CLEAR an adopted userName, so write-once cannot be bypassed by remove-then-set', async () => {
+    seedMembership(ALICE, { scim: { userName: 'alice@acme.com', groups: [] } });
+    // Clearing first used to empty the stored value, and the next write was then
+    // accepted as a "first claim" on a membership SCIM had already adopted.
+    expect((await refusal(scim.patchUser(ctx(), ALICE, [{ op: 'remove', path: 'userName' }]))).scimType).toBe('mutability');
+    expect((await refusal(scim.patchUser(ctx(), ALICE, [{ op: 'replace', path: 'userName', value: 'eve@acme.com' }]))).scimType)
+      .toBe('mutability');
+  });
+
+  it('a PUT that omits userName keeps the adopted one rather than clearing it', async () => {
+    seedMembership(ALICE, { scim: { userName: 'alice@acme.com', groups: [] } });
+    const out = await scim.replaceUser(ctx(), ALICE, { displayName: 'Alice' });
+    expect(out.changed).toEqual(['displayName']);
+    expect((await refusal(scim.replaceUser(ctx(), ALICE, { userName: 'eve@acme.com' }))).scimType).toBe('mutability');
   });
 
   it('treats a valueless group PATCH as an empty string rather than the literal "undefined"', async () => {

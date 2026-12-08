@@ -122,8 +122,9 @@ export function createUpdatePipelineRoutes(): Router {
         if (!updated) return sendEntityNotFound(res, 'Pipeline');
       }
       // Promote-to-default takes the FOR UPDATE-locked transactional path so
-      // it can't race a concurrent setDefault on the same slot. Pass orgId (the
-      // tenant UUID); the slot itself is read from the promoted row.
+      // it can't race a concurrent setDefault on the same slot. The row's own
+      // org (setDefault pins a non-sysadmin to the caller's tenant anyway); the
+      // slot itself is read from the promoted row.
       updated = await pipelineService.setDefault(existing.orgId, id, userId);
     } else {
       // Allow explicit demotion (isDefault: false) as a normal column write.

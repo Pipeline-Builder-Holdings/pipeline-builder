@@ -225,14 +225,19 @@ export async function recomputeUserOrgRole(
     ? await Role.find({ _id: { $in: roleIds } }).session(session ?? null).select('grantsRole').lean()
     : [];
   const grants = new Set(roles.map((g) => g.grantsRole));
-  const isSuperadmin = grants.has('superadmin');
-  const roleGrant: GrantableOrgRole = (isSuperadmin || grants.has('admin')) ? 'admin' : 'member';
+  const roleGrant: GrantableOrgRole = (grants.has('superadmin') || grants.has('admin')) ? 'admin' : 'member';
 
   // Track whether this recompute actually flips an effective privilege, so we
   // only invalidate the user's tokens when something real changed.
   let privilegeChanged = false;
 
   const membership = await UserOrganization.findOne({ userId, organizationId }).session(session ?? null);
+  // A DEACTIVATED membership confers no platform flag. Deactivation keeps the
+  // person's assignments for reactivation, so deriving the flag from the
+  // assignment alone left a deactivated superadmin with platform admin through
+  // every other org they sign in to. (No membership row at all — the
+  // grant-by-assignment path — still counts the assignment.)
+  const isSuperadmin = grants.has('superadmin') && membership?.isActive !== false;
   if (membership && membership.role !== 'owner' && membership.role !== roleGrant) {
     membership.role = roleGrant;
     await membership.save({ session });

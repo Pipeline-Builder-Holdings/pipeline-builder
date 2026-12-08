@@ -8,6 +8,32 @@ import { sendSuccess, sendError } from '../utils/response.js';
 const startTime = Date.now();
 
 /**
+ * Longest a probe waits for `checkDependencies`. Below the shortest probe
+ * timeout the deploys configure (the 3 s startup probe), so a hung check —
+ * an exhausted pool, a half-open socket — answers instead of hanging: /health
+ * stays 200 (`check: 'unknown'`), /ready answers 503.
+ */
+const DEPENDENCY_CHECK_TIMEOUT_MS = 2_000;
+
+const TIMED_OUT = Symbol('dependency-check-timed-out');
+
+/** `checkDependencies()`, or {@link TIMED_OUT} once the budget is spent. */
+async function boundedCheck(
+  check: NonNullable<HealthCheckOptions['checkDependencies']>,
+): Promise<Record<string, 'connected' | 'disconnected' | 'unknown'> | typeof TIMED_OUT> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), DEPENDENCY_CHECK_TIMEOUT_MS);
+    timer.unref?.();
+  });
+  try {
+    return await Promise.race([check(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * Options for health check endpoint.
  */
 export interface HealthCheckOptions {
@@ -41,7 +67,14 @@ async function buildHealthResponse(options: HealthCheckOptions): Promise<{
   }
 
   try {
-    response.dependencies = await checkDependencies();
+    const result = await boundedCheck(checkDependencies);
+    if (result === TIMED_OUT) {
+      // Unknown, and therefore not ready: liveness still answers 200 (the
+      // process responded), readiness 503 (nothing proved the deps are up).
+      response.dependencies = { check: 'unknown' };
+      return { response, hasDisconnected: true };
+    }
+    response.dependencies = result;
     const hasDisconnected = Object.values(response.dependencies).some(
       (status) => status === 'disconnected',
     );

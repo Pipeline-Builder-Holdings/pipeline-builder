@@ -116,14 +116,6 @@ describe('password lockout', () => {
     await expect(lockout.assertPasswordNotLocked('u1')).resolves.toBeUndefined();
     expect(new lockout.PasswordLockedOutError(new Date(Date.now() - 1000)).retryAfterSeconds).toBe(1);
   });
-
-  it('clearing only removes a NOT-locked run', async () => {
-    await lockout.clearPasswordFailures('u1');
-    expect(mockDeleteOne).toHaveBeenCalledWith({
-      userId: 'u1',
-      $or: [{ lockedUntil: null }, { lockedUntil: { $lte: expect.any(Date) } }],
-    });
-  });
 });
 
 describe('password attempt reservations', () => {

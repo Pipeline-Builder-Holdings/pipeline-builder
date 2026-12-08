@@ -215,7 +215,9 @@ const orgIdpConfigSchema = new Schema<OrgIdpConfigData>( {
     enum: [...IDP_PROVIDERS],
   },
   clientId: { type: String },
-  clientSecretEncrypted: { type: String },
+  // Out of every default projection: only the reads that need it (login,
+  // writes, the hasClientSecret flag, re-encryption) ask for it by name.
+  clientSecretEncrypted: { type: String, select: false },
   samlEntityId: { type: String },
   samlSsoUrl: { type: String },
   samlCertificates: { type: [String], default: [] },

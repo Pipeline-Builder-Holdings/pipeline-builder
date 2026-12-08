@@ -220,6 +220,29 @@ suite('org soft-delete (real Mongo replica set)', () => {
       expect((await m.Organization.findById(teamId).lean()).deletedAt).toBeNull();
     });
 
+    it('a restore discards the org\'s recovery snapshots (header and chunks), and no other org\'s', async () => {
+      const { organizationService } = await import('../src/services/organization-service.js');
+      const { default: Chunk } = await import('../src/models/deleted-org-snapshot-chunk.js');
+      await Chunk.createCollection().catch(() => undefined);
+      await Chunk.deleteMany({});
+      await cascade.softDeleteOrg(teamId, rootId, 'admin-1');
+      const header = await snapshots.findOne({ organizationId: teamId }).lean();
+      expect(header).toBeTruthy();
+      expect(await Chunk.countDocuments({ snapshotId: header._id })).toBeGreaterThan(0);
+      // Another org's recovery copy stays.
+      const { storeDeletedOrgSnapshot } = await import('../src/services/deleted-org-snapshot-store.js');
+      const otherId = await storeDeletedOrgSnapshot({
+        organizationId: rootId, name: 'Root', snapshot: { x: 1 }, deletedAt: new Date(), deletedBy: 'admin-1', expiresAt: new Date(Date.now() + 86_400_000),
+      });
+
+      await organizationService.restore(teamId, 'admin-1', false);
+
+      expect(await snapshots.countDocuments({ organizationId: teamId })).toBe(0);
+      expect(await Chunk.countDocuments({ snapshotId: header._id })).toBe(0);
+      expect(await snapshots.countDocuments({ _id: otherId })).toBe(1);
+      expect(await Chunk.countDocuments({ snapshotId: otherId })).toBe(1);
+    });
+
     it('a racing repeat delete cannot reset purgeAfter: exactly one tombstone lands, the other is ORG_ALREADY_DELETED', async () => {
       const results = await Promise.allSettled([
         cascade.softDeleteOrg(teamId, rootId, 'admin-1'),

@@ -609,6 +609,45 @@ describe('validateBuildArgs', () => {
   it('should reject values longer than 4096 characters', () => {
     expect(() => validateBuildArgs({ key: 'v'.repeat(4097) })).toThrow('exceeds 4096 characters');
   });
+
+  it('refuses at upload a key the build would refuse (not a shell-style identifier)', () => {
+    for (const key of ['BAD-KEY', '1X', 'A=B', 'A B', 'X\nY', '']) {
+      expect(() => validateBuildArgs({ [key]: 'v' })).toThrow(ValidationError);
+    }
+    expect(() => validateBuildArgs({ _OK_1: 'v' })).not.toThrow();
+  });
+});
+
+// Paths the strategies read must be regular files.
+describe('parsePluginZip — files that must be regular files', () => {
+  const spec = 'name: dir-plugin\nversion: "1.0.0"\ncommands:\n  - echo hi\n';
+
+  it('refuses a dockerfile path naming a directory as a ValidationError (not a raw EISDIR)', async () => {
+    const err = await parsePluginZip(buildZip({
+      'plugin-spec.yaml': spec,
+      'config.yaml': 'dockerfile: build\n',
+      'build/Dockerfile': 'FROM node:20',
+    })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toMatch(/needs a Dockerfile/);
+  });
+
+  it('refuses a prebuilt image.tar that is a directory', async () => {
+    await expect(parsePluginZip(buildZip({
+      'plugin-spec.yaml': spec,
+      'config.yaml': 'buildType: prebuilt\n',
+      'image.tar/layer': 'x',
+    }))).rejects.toThrow('image.tar is required in ZIP when buildType is prebuilt');
+  });
+});
+
+describe('parsePluginZip — YAML size cap counts BYTES', () => {
+  it('refuses a plugin-spec.yaml under the cap in characters but over it in UTF-8 bytes', async () => {
+    // 400k three-byte characters: ~0.4 Mi chars, ~1.2 MiB — over the 1 MiB default.
+    const spec = `name: big\nversion: "1.0.0"\ndescription: "${'\u20ac'.repeat(400_000)}"\ncommands:\n  - echo hi\n`;
+    await expect(parsePluginZip(buildZip({ 'plugin-spec.yaml': spec, 'Dockerfile': 'FROM node:20' })))
+      .rejects.toThrow(/plugin-spec.yaml exceeds the maximum allowed size/);
+  });
 });
 
 // The managed build image.

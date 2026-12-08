@@ -252,15 +252,18 @@ export function createRedisAuditSpool(redis: RedisListClient, opts: RedisAuditSp
         for (const owner of stale) {
           if (owner === ownerId) continue;
           const source = inflightKeyOf(owner);
+          let drained = false;
           for (let i = 0; i < MAX_MOVE_ITERATIONS; i++) {
             // Move in-progress-tail → main-head: an older stranded entry (nearer
             // the in-progress head) ends up ahead of a newer one, preserving order.
             const raw = await redis.lmove(source, key, 'RIGHT', 'LEFT');
-            if (raw === null || raw === undefined) break;
+            if (raw === null || raw === undefined) { drained = true; break; }
             reclaimed++;
           }
-          // Only forget the owner once its list is empty.
-          await redis.zrem(ownersKey, owner);
+          // Only forget the owner once its list is empty: one that hit the
+          // per-pass cap stays registered (and stale), so the next recover()
+          // finishes the job instead of stranding the rest for good.
+          if (drained) await redis.zrem(ownersKey, owner);
         }
         if (reclaimed > 0) {
           emitCounter('audit_spool_recovered_total', {}, reclaimed);

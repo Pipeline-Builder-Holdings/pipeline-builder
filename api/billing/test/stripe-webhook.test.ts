@@ -223,8 +223,8 @@ describe('Stripe webhook helpers', () => {
       expect(mapStripeStatus('incomplete')).toBe('incomplete');
     });
 
-    it('maps incomplete_expired to incomplete', () => {
-      expect(mapStripeStatus('incomplete_expired')).toBe('incomplete');
+    it('maps incomplete_expired to canceled (terminal at Stripe)', () => {
+      expect(mapStripeStatus('incomplete_expired')).toBe('canceled');
     });
 
     it('maps unknown status to incomplete', () => {
@@ -1005,6 +1005,21 @@ describe('handleSubscriptionDeleted', () => {
     metadata: { provider: 'stripe' },
     save: jest.fn<() => Promise<void>>().mockResolvedValue(undefined),
     increment: jest.fn(),
+  });
+
+  it('throws (so Stripe redelivers) when a Checkout sub is deleted before its .created provisioned the row', async () => {
+    // Unordered delivery: acking this `.deleted` let the late `.created` then
+    // provision an ACTIVE, entitled row for a subscription Stripe had already ended.
+    mockFindByStripeId.mockResolvedValue(null);
+    const recent = { id: 'evt_del', created: Math.floor(Date.now() / 1000) };
+    await expect(handleSubscriptionDeleted({ id: 'sub_ext', metadata: { orgId: 'org-9', planId: 'team' } } as any, recent))
+      .rejects.toThrow('no local row yet');
+  });
+
+  it('acks a deletion for a sub that will never have a row', async () => {
+    mockFindByStripeId.mockResolvedValue(null);
+    await expect(handleSubscriptionDeleted({ id: 'sub_ext', metadata: {} } as any, EVT)).resolves.toBeUndefined();
+    expect(mockSyncTier).not.toHaveBeenCalled();
   });
 
   it.each(['active', 'trialing', 'past_due'])('cancels a %s row and downgrades the org', async (status) => {

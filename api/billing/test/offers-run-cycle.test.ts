@@ -85,9 +85,11 @@ jest.unstable_mockModule('../src/models/usage-profile.js', () => ({
 }));
 
 let subscriptions: unknown[] = [];
+const mockSubFind = jest.fn<AnyFn>();
 jest.unstable_mockModule('../src/models/subscription.js', () => ({
   Subscription: {
-    find: () => ({
+    find: (filter: unknown) => ({
+      _filter: mockSubFind(filter),
       cursor: () => ({
         async *[Symbol.asyncIterator]() { for (const s of subscriptions) yield s; },
       }),
@@ -432,5 +434,29 @@ describe('the whole cycle', () => {
     profileRows = [];
     const result = await runOfferCycle();
     expect(result).toMatchObject({ considered: 0, sent: 0 });
+  });
+
+  it('walks only accounts in GOOD STANDING — never one in dunning or already cancelling', async () => {
+    // A past_due account's card failed (and past its grace it holds only the
+    // developer baseline); one cancelling at period end has already churned.
+    // An expansion offer to either is the wrong conversation entirely.
+    await runOfferCycle();
+    expect(mockSubFind).toHaveBeenCalledWith({ status: { $in: ['active', 'trialing'] }, cancelAtPeriodEnd: { $ne: true } });
+  });
+
+  it('offers NO pack to an account whose seats mostly sit unused — that is a churn save, not an expansion', async () => {
+    const value = { seatsHeld: 10, activeMembers: 2, newMembers: 1 };
+    profileRows = history().map((r) => ({ ...r, value }));
+    const out = await runForAccount(SUB);
+    expect(out?.decision).toMatchObject({ status: 'suppressed', reason: 'account_disengaging' });
+    expect(mockCreate.mock.calls[0]![0]).toMatchObject({ suppressedReason: 'account_disengaging' });
+    expect(mockDeliver).not.toHaveBeenCalled();
+  });
+
+  it('still offers when the seats are in use (new joiners are onboarding, not idle)', async () => {
+    const value = { seatsHeld: 10, activeMembers: 4, newMembers: 3 };
+    profileRows = history().map((r) => ({ ...r, value }));
+    const out = await runForAccount(SUB);
+    expect(out?.decision.status).toBe('sent');
   });
 });

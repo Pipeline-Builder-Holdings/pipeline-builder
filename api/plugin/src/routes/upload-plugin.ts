@@ -7,7 +7,7 @@ import { SYSTEM_ACTOR_ID, ErrorCode, audited, createLogger, isSystemAdmin, requi
 import type { ManagedToolchainPlugin, QuotaService } from '@pipeline-builder/api-core';
 import { requireOrgId, withRoute, withTenantContext, rateLimitByOrg, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
 import type { PluginSpec } from '@pipeline-builder/pipeline-core';
-import { Config, CoreConstants } from '@pipeline-builder/pipeline-core';
+import { Config } from '@pipeline-builder/pipeline-core';
 import { Router, type Request, type Response, type RequestHandler } from 'express';
 import multer from 'multer';
 
@@ -41,7 +41,8 @@ function buildImageToolchainMetadata(spec: PluginSpec): Record<string, string> |
   return parsed.success ? toolchainMetadata(parsed.data) : null;
 }
 
-const MAX_UPLOAD_SIZE = CoreConstants.PLUGIN_MAX_UPLOAD_MB * 1024 * 1024;
+/** PLUGIN_MAX_UPLOAD_MB, read through the service config (at least 1; a bad value refuses the boot). */
+const MAX_UPLOAD_SIZE = config.upload.maxUploadMb * 1024 * 1024;
 
 const upload = multer({
   limits: { files: 1, fileSize: MAX_UPLOAD_SIZE },

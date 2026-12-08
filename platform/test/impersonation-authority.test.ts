@@ -41,7 +41,7 @@ jest.unstable_mockModule('../src/helpers/org-hierarchy.js', () => ({
   isAncestorOrg: (...a: unknown[]) => mockIsAncestorOrg(...a),
 }));
 
-const { resolveImpersonationAuthority } = await import('../src/helpers/impersonation-authority.js');
+const { isTenantAdminOf, resolveImpersonationAuthority } = await import('../src/helpers/impersonation-authority.js');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The default `SYSTEM_ORG_ID` — what `isSystemOrgId` accepts. */
@@ -180,5 +180,30 @@ describe('resolveImpersonationAuthority', () => {
 
   it('refuses a caller with no active org', async () => {
     await expect(resolveImpersonationAuthority(adminOf(undefined), 'org-team')).resolves.toEqual({ kind: 'none' });
+  });
+});
+
+describe('isTenantAdminOf', () => {
+  const approverOf = (organizationId?: string) => ({
+    user: { sub: 'caller', organizationId, role: 'admin', permissions: ['impersonation:approve'] },
+  }) as any;
+  const ORG = '64b7f0c2a1b2c3d4e5f60718';
+
+  it('admits an admin of the org itself without walking the hierarchy', async () => {
+    await expect(isTenantAdminOf(approverOf(ORG), ORG)).resolves.toBe(true);
+    expect(mockIsAncestorOrg).not.toHaveBeenCalled();
+  });
+
+  it('admits an admin of the org itself when the stored id is spelled in another case', async () => {
+    // ObjectId hex is case-insensitive: `ABCD…` and `abcd…` are one org. The
+    // ancestor walk is STRICT (an org is not its own ancestor), so a raw string
+    // compare here refused an admin of the very org being asked about.
+    mockIsAncestorOrg.mockResolvedValue(false);
+    await expect(isTenantAdminOf(approverOf(ORG), ORG.toUpperCase())).resolves.toBe(true);
+  });
+
+  it('refuses an admin who does not hold impersonation:approve', async () => {
+    const req = { user: { sub: 'caller', organizationId: ORG, role: 'admin', permissions: [] } } as any;
+    await expect(isTenantAdminOf(req, ORG)).resolves.toBe(false);
   });
 });

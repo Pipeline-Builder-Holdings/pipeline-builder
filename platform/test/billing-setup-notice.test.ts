@@ -29,8 +29,11 @@ jest.unstable_mockModule('../src/helpers/org-id.js', () => ({ toOrgId: (id: stri
 
 const mockSend = jest.fn<(...a: unknown[]) => Promise<boolean>>();
 jest.unstable_mockModule('../src/utils/email.js', () => ({ emailService: { send: (...a: unknown[]) => mockSend(...a) } }));
-const mockInApp = jest.fn<(...a: unknown[]) => Promise<void>>();
-jest.unstable_mockModule('../src/helpers/in-app-notify.js', () => ({ sendInAppNotification: (...a: unknown[]) => mockInApp(...a) }));
+const mockInApp = jest.fn<(...a: unknown[]) => Promise<boolean>>();
+jest.unstable_mockModule('../src/helpers/in-app-notify.js', () => ({
+  sendInAppNotification: async (...a: unknown[]) => { await mockInApp(...a); },
+  sendInAppNotificationConfirmed: (...a: unknown[]) => mockInApp(...a),
+}));
 
 const { notifyBillingSetupRefused } = await import('../src/helpers/billing-setup-notice.js');
 
@@ -40,7 +43,7 @@ beforeEach(() => {
   mockMembersFind.mockReturnValue(lean([{ userId: 'u1' }, { userId: 'u2' }]));
   mockUserFind.mockReturnValue(lean([{ email: 'a@acme.test' }, { email: 'b@acme.test' }]));
   mockSend.mockResolvedValue(true);
-  mockInApp.mockResolvedValue(undefined);
+  mockInApp.mockResolvedValue(true);
 });
 
 describe('notifyBillingSetupRefused', () => {
@@ -64,6 +67,21 @@ describe('notifyBillingSetupRefused', () => {
     await expect(notifyBillingSetupRefused('org-1', { planId: 'pro', reason: 'VALIDATION_ERROR' })).resolves.toBe(false);
     expect(mockInApp).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  it('reports false when neither channel delivered anything', async () => {
+    // "Returns whether a notice was sent": an email the transport refused and
+    // in-app messages the message service never persisted reached nobody.
+    mockSend.mockResolvedValue(false);
+    mockInApp.mockResolvedValue(false);
+    await expect(notifyBillingSetupRefused('org-1', { planId: 'pro', reason: 'NOT_FOUND' })).resolves.toBe(false);
+    expect(mockLogger.warn).toHaveBeenCalled();
+  });
+
+  it('reports true when at least one channel delivered', async () => {
+    mockSend.mockResolvedValue(false);
+    mockInApp.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(notifyBillingSetupRefused('org-1', { planId: 'pro', reason: 'NOT_FOUND' })).resolves.toBe(true);
   });
 
   it('never throws: a failure is logged and reported as false', async () => {

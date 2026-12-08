@@ -110,12 +110,28 @@ describe('compliance-client (fail-closed enforcement gate)', () => {
       expect(result.warnings[0].message).toMatch(/skipped/i);
     });
 
-    it('swallows a non-2xx into a pass-through verdict', async () => {
+    it('swallows a 5xx (service unavailable) into a pass-through verdict', async () => {
       const client = await loadClient(true);
       mockPost.mockResolvedValue({ statusCode: 500, body: { message: 'boom' } });
       const result = await client.validatePipeline('org1', { a: 1 }, 'Bearer t');
       expect(result.passed).toBe(true);
       expect(result.blocked).toBe(false);
+    });
+
+    // BYPASS is for an UNAVAILABLE service. A 4xx is the service answering
+    // that it will not evaluate this request (attributes it rejects, a token it
+    // refuses): passing that through would let anyone who can make compliance
+    // answer 400 — an oversized or malformed attribute — skip every rule.
+    it.each([400, 401, 403, 404, 422])('still THROWS on a %s (the service answered; it is not unavailable)', async (status) => {
+      const client = await loadClient(true);
+      mockPost.mockResolvedValue({ statusCode: status, body: { message: 'refused' } });
+      await expect(client.validatePlugin('org1', { a: 1 }, 'Bearer t')).rejects.toThrow(/refused/);
+    });
+
+    it('still THROWS on a 2xx with no verdict (a contract violation, not an outage)', async () => {
+      const client = await loadClient(true);
+      mockPost.mockResolvedValue({ statusCode: 200, body: { success: true } });
+      await expect(client.validatePipeline('org1', { a: 1 }, 'Bearer t')).rejects.toThrow(/no data/);
     });
   });
 });

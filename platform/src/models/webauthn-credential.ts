@@ -63,7 +63,7 @@ export type WebAuthnCredentialDocument = HydratedDocument<WebAuthnCredentialData
 const webAuthnCredentialSchema = new Schema<WebAuthnCredentialData>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    credentialId: { type: String, required: true, unique: true, index: true },
+    credentialId: { type: String, required: true, unique: true },
     publicKey: { type: Buffer, required: true },
     counter: { type: Number, required: true, default: 0 },
     transports: { type: [String], default: [] },

@@ -50,6 +50,13 @@ jest.unstable_mockModule('../src/helpers/promotion-engine.js', () => ({
   aggregatePromotionLedgerSpend: async () => ({ cents: 0, grants: 0 }),
 }));
 
+// The mint ceilings (helpers/discount-helpers.ts `withinCeiling`, exercised by
+// the discount mint in discounts.test.ts) at their documented defaults: 50% /
+// 2,000,000 cents. The real module pulls in the env-validated config.
+jest.unstable_mockModule('../src/helpers/discount-helpers.js', () => ({
+  withinCeiling: (spec: { value: number; unit: string }) => (spec.unit === 'percent' ? spec.value <= 50 : spec.value <= 2_000_000),
+}));
+
 // Models.
 const promoStore = new Map<string, Record<string, unknown>>();
 const mockPromoCreate = jest.fn(async (doc: Record<string, unknown>) => { promoStore.set(doc._id as string, { ...doc, createdAt: new Date(), updatedAt: new Date() }); return promoStore.get(doc._id as string); });
@@ -124,6 +131,24 @@ describe('POST /admin/promotions (mint)', () => {
       body: { name: 'x', value: 150, unit: 'percent', budgetCents: 50000, trigger: { event: 'subscription_created' } },
     }));
     expect(mockSendError).toHaveBeenCalledWith({}, 400, expect.any(String), 'VALIDATION_ERROR');
+  });
+});
+
+describe('POST /admin/promotions — mint ceilings', () => {
+  // The same per-grant ceilings a discount code is minted under
+  // (BILLING_DISCOUNT_MAX_PERCENT 50 / BILLING_DISCOUNT_MAX_CENTS $20,000): a
+  // promotion grants the same usage credit, automatically, so it must not be the
+  // way round them.
+  it.each([
+    ['a percent value over the ceiling', { value: 80, unit: 'percent' }],
+    ['a dollar value over the ceiling', { value: 2_000_001, unit: 'dollar' }],
+    ['a referrer value over the ceiling', { value: 10, referrerValue: 90, unit: 'percent' }],
+  ])('refuses %s (400 DISCOUNT_CEILING_EXCEEDED), minting nothing', async (_label, over) => {
+    await call(handler('post', '/admin/promotions'), adminReq({
+      body: { name: 'Too generous', budgetCents: 50_000_000, trigger: { event: 'subscription_created' }, ...over },
+    }));
+    expect(mockSendError).toHaveBeenCalledWith({}, 400, expect.stringContaining('ceiling'), 'DISCOUNT_CEILING_EXCEEDED');
+    expect(mockPromoCreate).not.toHaveBeenCalled();
   });
 });
 
@@ -277,6 +302,16 @@ describe('POST /admin/promotions/:id/activate', () => {
     expect(mockBatch).toHaveBeenCalledTimes(1);
     expect(mockSendSuccess).toHaveBeenCalledWith({}, 200, expect.objectContaining({ result: expect.objectContaining({ granted: 2 }) }));
     expect(mockAuditRecord).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.promotion.activate' }));
+  });
+
+  // A referral promotion is granted only on a QUALIFIED referral; batch
+  // activation never grants it, so answering 200 with an all-zero tally read as
+  // "activated, nobody eligible" rather than "not activatable".
+  it('409s for a referral promotion, which is granted on qualification', async () => {
+    promoStore.set('promo_1', { _id: 'promo_1', isActive: true, trigger: { event: 'referral' } });
+    await call(handler('post', '/admin/promotions/:id/activate'), adminReq({ params: { id: 'promo_1' } }));
+    expect(mockSendError).toHaveBeenCalledWith({}, 409, expect.stringContaining('granted on qualification'), 'CONFLICT');
+    expect(mockBatch).not.toHaveBeenCalled();
   });
 
   it('409s when the promotion is inactive', async () => {

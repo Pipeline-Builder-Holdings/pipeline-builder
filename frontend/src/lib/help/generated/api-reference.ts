@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d69a62c6b4bb6c7a4fd7a50dc13ca554a5f3fd4d352b23af6b10cebf6038b202
+// SOURCE-SHA256: 450e8abd9a8923e310010349e9605367be8a3bfe7968433d3d918dc5c2435dfa
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -140,7 +140,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/step-up",
-              "Re-verify the account password → { stepUpToken, expiresAt }. A wrong password is 401 INVALID_CREDENTIALS"
+              "Re-verify the account password, { password } → { stepUpToken, expiresAt, method: 'password' }. A wrong password is 401 INVALID_CREDENTIALS; an account under the sign-in password lockout is 429 RATE_LIMIT_EXCEEDED (details.retryAfterSeconds)"
             ],
             [
               "POST",
@@ -155,7 +155,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/step-up/reauth",
-              "Start a provider re-auth ({ type: 'oauth', provider } or { type: 'sso', orgId }) → { url, state }; the only step-up an account with no password has"
+              "Start a provider re-auth ({ type: 'oauth', provider } or { type: 'sso', orgId }) → { url, state, expiresAt }; the only step-up an account with no password has"
             ],
             [
               "POST",
@@ -171,7 +171,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "GET /user/profile reports which factors the account has (authFactors: hasPassword, passkeyCount, hasTotp, providers). All of them share ONE per-user budget of 5 attempts/minute; TOTP adds a per-account lockout on top, because a 6-digit code is small enough that a request limiter alone is not the real bound. See Authentication → step-up."
+          "content": "GET /user/profile reports which factors the account has (authFactors: hasPassword, passkeyCount, hasTotp, providers). The /auth/step-up endpoints share ONE per-user budget of 5 attempts/minute; the password path adds the sign-in password lockout on top, and TOTP its own per-account lockout, because a 6-digit code is small enough that a request limiter alone is not the real bound. See Authentication → step-up."
         },
         {
           "type": "text",
@@ -179,11 +179,11 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A handful of endpoints exist ONLY for service-to-service calls and are closed to every user token, including a superadmin's: every internal contract (/internal/* and /<service>/internal/* — e.g. the entity-event ingest POST /compliance/internal/events/entity, the org-onboarding hook POST /compliance/internal/subscriptions/auto-subscribe, and the entitlement sync legs /compliance/internal/entitlements/:orgId and /reports/internal/retention-sync/:orgId), plus the quota usage counters (POST /quotas/:orgId/{increment,decrement}) and the audit ingest (POST /audit/events). The gateway does not route an internal path segment at all — /api/<service>/internal/* answers 404 from outside."
+          "content": "A handful of endpoints exist ONLY for service-to-service calls and are closed to every user token, including a superadmin's: every internal contract (/internal/* and /<service>/internal/* — e.g. the entity-event ingest POST /compliance/internal/events/entity, the org-onboarding hook POST /compliance/internal/subscriptions/auto-subscribe, and the entitlement sync legs /compliance/internal/entitlements/:orgId and /reports/internal/retention-sync/:orgId), plus the quota usage counters (POST /quotas/:orgId/{increment,decrement}), billing's quota legs (PUT /quotas/entitlement-sync/:orgId, GET /quotas/:orgId/own-usage) and the audit ingest (POST /audit/events). The gateway does not route an internal path segment at all — /api/<service>/internal/* answers 404 from outside."
         },
         {
           "type": "text",
-          "content": "They require a token signed by one of a named set of internal services, so there is no credential a client can hold that reaches them — a request with any user token or access key gets 403 INSUFFICIENT_PERMISSIONS. They are listed below only so the surface is complete. See Authentication → internal routes."
+          "content": "They require a token signed by one of a named set of internal services, so there is no credential a client can hold that reaches them — a request with any user token or access key gets 403 INSUFFICIENT_PERMISSIONS. (POST /plugins/toolchain/initial-default is refused the same way, but is reachable through the gateway for the deploy scripts' own deploy-bootstrap service token.) They are listed below only so the surface is complete. See Authentication → internal routes."
         }
       ]
     },
@@ -193,7 +193,7 @@ export const apiReferenceTopic: HelpTopic = {
       "blocks": [
         {
           "type": "note",
-          "content": "Every endpoint below is permission-gated. Reads need the resource's :read permission and writes its :write/:manage (operator endpoints need the super-admin flag instead) — a Role that drops a :read is refused at the API, not just in the UI. Each service publishes its resolved route table (method, path, permissions, step-up, feature flag, audit action) and a test fails on any route that lacks its gate; see Permissions → route coverage."
+          "content": "Every endpoint below is permission-gated. Reads need the resource's :read permission and writes its :write/:manage (operator endpoints need a system-org-only permission such as orgs:read/orgs:manage, held in the system org; a few — the super-admin grants, direct MFA reset and break-glass impersonation — need the super-admin flag) — a Role that drops a :read is refused at the API, not just in the UI. Each service publishes its resolved route table (method, path, permissions, step-up, feature flag, audit action) and a test fails on any route that lacks its gate; see Permissions → route coverage."
         },
         {
           "type": "text",
@@ -249,7 +249,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines",
-              "Create pipeline. organization (top-level and in props) may be omitted: it is always the caller's org identity (GET /pipelines/identity), and a different one is refused with 400 PIPELINE_ORGANIZATION_MISMATCH. The project (its resolved value) must start with a letter or digit, hold only letters, digits, -, _ and ., and be short enough for the derived CodePipeline name (<organization>-<project>-pipeline, at most 100 characters; the stack name is truncated to 128): 400 PIPELINE_NAME_INVALID with details.field and details.maxLength; an explicit pipelineName must be a CodePipeline name. A project whose slot (non-alphanumerics → _, lowercased) holds a pipeline with a different project (spring-boot vs spring_boot) is 409 PIPELINE_PROJECT_COLLISION; a slot that already holds a pipeline is 409 PIPELINE_ALREADY_EXISTS (details.pipelineId) unless ?upsert=true; props.synth.source must be deployable — a codestar source needs a valid AWS CodeConnections connectionArn — else 400 PIPELINE_SOURCE_INVALID (details.field; also on update and bulk); ?upsert=true that would change a registered (or runner-deploying) pipeline's names is 409 PIPELINE_IDENTITY_FROZEN. A plugin reference with publisher that isn't installed, is blocked by the org's consumption policy or can't resolve → 400 with the per-step reasons; the plugin contract is checked for listed versions too"
+              "Create pipeline. organization (top-level and in props) may be omitted: it is always the caller's org identity (GET /pipelines/identity), and a different one is refused with 400 PIPELINE_ORGANIZATION_MISMATCH. The project (its resolved value) must start with a letter or digit, hold only letters, digits, -, _ and ., and be short enough for the derived CodePipeline name (<organization>-<project>-pipeline, at most 100 characters; the stack name is truncated to 128): 400 PIPELINE_NAME_INVALID with details.field and details.maxLength; an explicit pipelineName must be a CodePipeline name. A project whose slot (non-alphanumerics → _, lowercased) holds a pipeline with a different project (spring-boot vs spring_boot) is 409 PIPELINE_PROJECT_COLLISION; a slot that already holds a pipeline is 409 PIPELINE_ALREADY_EXISTS (details.pipelineId) unless ?upsert=true; props.synth.source must be deployable — a codestar source needs a valid AWS CodeConnections connectionArn — else 400 PIPELINE_SOURCE_INVALID (details.field; also on update and bulk); ?upsert=true that would change a registered (or runner-deploying) pipeline's names is 409 PIPELINE_IDENTITY_FROZEN. A plugin reference with publisher that isn't installed, is blocked by the org's consumption policy or can't resolve → 400 TEMPLATE_CONTRACT_VIOLATION with the per-step reasons (details.steps); the plugin contract is checked for listed versions too"
             ],
             [
               "PUT",
@@ -264,7 +264,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/validate",
-              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, quota? }; each problem/warning has a stage (schema, name, source, template, contract, plugin, compliance, quota). A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step) is a contract problem with create's per-step reasons (details.steps); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false"
+              "Run every create-time check and write nothing (the CLI's create --dry-run, the console's automatic Check). 200 { valid, problems, warnings, normalized, slot, preview, diff?, deploys, deploysTag?, quota? } (a body that fails the schema or a name check answers just { valid: false, problems, warnings }); each problem/warning has a stage (schema, name, source, template, contract, plugin, compliance, quota). A source that cannot deploy is a source problem (details.code: PIPELINE_SOURCE_INVALID, details.field) reported next to the contract and compliance problems; a token-less github source is a source warning (it reads the deploy account's github-token secret). A taken slot is slot.taken plus a name warning (details.code: PIPELINE_ALREADY_EXISTS, details.pipelineId, details.deleted). Every plugin reference create refuses (not installed, blocked by the consumption policy, an unmet contract, a BuildImage or self-pinned managed step) is a contract problem with create's per-step reasons (details.steps); a reference that resolves to nothing at all — which create allows, since a draft may name a plugin it is about to create — is a plugin problem (details.code: PLUGIN_RESOLUTION_FAILED, details.step, details.plugin, details.version), because the deploy would fail on it, so valid is false"
             ],
             [
               "POST",
@@ -279,7 +279,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/generate",
-              "AI-generate pipeline from prompt (consumes aiCalls quota). Every generate route's JSON response and done event also carry draftId, the single-use id the draft's outcome is reported under (POST /ask-agent/draft-outcome)"
+              "AI-generate pipeline from prompt (consumes aiCalls quota). Every generate route's JSON response and done event also carry draftId, the single-use id the draft's outcome is reported under (POST /ask-agent/draft-outcome); it is omitted when one could not be issued, and the draft is served either way"
             ],
             [
               "POST",
@@ -299,7 +299,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/generate/from-url/stream",
-              "Analyze Git URL + stream pipeline (consumes aiCalls quota); ends with a missing-plugins PROPOSAL — nothing is created by the stream. Body { gitUrl, provider, model, apiKey?, repoToken?, branch?, subdirectory?, runOnPush?, connectionArn? }: the branch is branch, else the URL's /tree/<branch> (GitLab /-/tree/, Bitbucket /src/), else the default branch; the directory is subdirectory ('' = root), else the URL's. The analysis reads that directory's listing and a bounded set of build files (package.json scripts, buildspec.yml, Dockerfile, .gitlab-ci.yml, bitbucket-pipelines.yml, up to 3 .github/workflows/*.yml; at most 8 files, each response capped at 128 KiB and summarized to 6,000 characters), fenced in the prompt as untrusted data and never logged. The analyzed event adds branch, subdirectory, inspected (false for a self-hosted host or repoRead: 'skip', answered from the URL alone), visibility (public / private / unknown, from the host's own flag) and filesRead (paths only). repoRead says how a repository that can't be read anonymously is read: stored_token — the org's stored GitHub token, read inside the target AWS account by a pipeline runner (inspect_repository; github.com only; runnerId / region pick it, else the usable runner and its first region) — connection — through the CodeConnections connection connectionArn (required), any provider: a pipeline runner (runnerId picks it, the connection's own region is where it's read) clones it in a short CodeBuild job, streamed as inspecting events (data.state: starting → queued → running → succeeded), and that connection is also the generated source's; or skip (from the URL alone); never together with repoToken. The final props' synth.source is always set by the service to { type: 'codestar', options: { repo, branch, trigger: runOnPush === false ? 'NONE' : 'AUTO', connectionArn? } }. A URL carrying credentials (https://user:token@…) is refused (400) — only SSH's git@ user is accepted. A private or missing repository is the error event with code REPOSITORY_NOT_ACCESSIBLE, and a used-up provider request limit (a 429, or GitHub's 403 with no requests remaining) is RATE_LIMIT_EXCEEDED (429 on the JSON routes), never mistaken for a private repository — for both, on github.com read without repoRead, details.storedToken says whether the stored token could read it: { available: true } or { available: false, reason }; a read through a connection that doesn't happen is REPOSITORY_CONNECTION_READ_FAILED (409 before the stream starts, else the error event) with details.reason (and refusal); a stored-token read that can't run is REPOSITORY_STORED_TOKEN_UNAVAILABLE (409 before the stream starts, else the error event) with details.reason"
+              "Analyze Git URL + stream pipeline (consumes aiCalls quota); ends with a missing-plugins PROPOSAL — nothing is created by the stream. Body { gitUrl, provider, model, apiKey?, repoToken?, branch?, subdirectory?, repoRead?, runnerId?, region?, runOnPush?, connectionArn? }: the branch is branch, else the URL's /tree/<branch> (GitLab /-/tree/, Bitbucket /src/), else the default branch; the directory is subdirectory ('' = root), else the URL's. The analysis reads that directory's listing (and the root's, for a subdirectory) and a bounded set of build files (package.json scripts, buildspec.yml/.yaml, Dockerfile, .gitlab-ci.yml, bitbucket-pipelines.yml, up to 3 .github/workflows/*.yml; at most 8 files, each response capped at 128 KiB and summarized to 6,000 characters), fenced in the prompt as untrusted data and never logged. The analyzed event adds branch, subdirectory, inspected (false for a self-hosted host or repoRead: 'skip', answered from the URL alone), visibility (public / private / unknown, from the host's own flag) and filesRead (paths only). repoRead says how a repository that can't be read anonymously is read: stored_token — the org's stored GitHub token, read inside the target AWS account by a pipeline runner (inspect_repository; github.com only; runnerId / region pick it, else the usable runner and its first region) — connection — through the CodeConnections connection connectionArn (required), any provider: a pipeline runner (runnerId picks it, the connection's own region is where it's read) clones it in a short CodeBuild job, streamed as inspecting events (data.state: starting → queued → running → succeeded), and that connection is also the generated source's; or skip (from the URL alone); never together with repoToken. The final props' synth.source is always set by the service to { type: 'codestar', options: { repo, branch, trigger: runOnPush === false ? 'NONE' : 'AUTO', connectionArn? } }. A URL carrying credentials (https://user:token@…) is refused (400) — only SSH's git@ user is accepted. A private or missing repository is the error event with code REPOSITORY_NOT_ACCESSIBLE, and a used-up provider request limit (a 429, or GitHub's 403 with no requests remaining) is REPOSITORY_RATE_LIMITED (429 on the JSON routes; details.resetAt when the host says), never mistaken for a private repository — for both, on github.com read without repoRead, details.storedToken says whether the stored token could read it: { available: true } or { available: false, reason }; a renamed or moved repository is REPOSITORY_MOVED (400); a read through a connection that doesn't happen is REPOSITORY_CONNECTION_READ_FAILED (409 before the stream starts, else the error event) with details.reason (and refusal); a stored-token read that can't run is REPOSITORY_STORED_TOKEN_UNAVAILABLE (409 before the stream starts, else the error event) with details.reason"
             ],
             [
               "POST",
@@ -309,7 +309,8 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/pipelines/registry",
-              "List deployed-stack registrations (pipelineId, stackName, region, lastDeployed) for the caller's org — no ARNs, no account id. ?limit= (default 10, max 1000) + ?offset= page it; the answer is { registry: [...], pagination: { total, limit, offset, hasMore } }, ordered lastDeployed desc then id, so page until hasMore is false. ?orgId= names the org: your own always works, another org only for a system admin (403 INSUFFICIENT_PERMISSIONS otherwise). This is what pipeline-manager audit stacks reads"
+              "List deployed-stack registrations (pipelineId, pipelineName, stackName, region, lastDeployed, identityMismatch, and `runner: { id, label } \\",
+              "null — null for another org's list) for the caller's org — no ARNs, no account id. ?limit= (default 10, max 1000) + ?offset= page it; the answer is { registry: [...], pagination: { total, limit, offset, hasMore } }, ordered lastDeployed desc then id, so page until hasMore is false. ?orgId= names the org: your own always works, another org only for a system admin (403 INSUFFICIENT_PERMISSIONS otherwise). This is what pipeline-manager audit stacks` reads"
             ],
             [
               "GET",
@@ -319,7 +320,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/pipelines/registry",
-              "Upsert registry entry (deploy hook; tenant-guarded). Body { pipelineId, region?, steps?, runnerId?, pipelineName?, stackName? }: the project and organization are the pipeline record's, and the EXPECTED names are derived from it (deployedPipelineNames); pipelineName / stackName are the names ACTUALLY deployed (the CLI's synth), defaulting to the expected ones (the dashboard's dialog sends none). The actual names are recorded; when they differ the row's identityMismatch: { expected, actual } says so, and the answer carries it too — pipeline runners address the expected names and can't operate such a deployment. Optional runnerId (the dashboard's Register deployment dialog) names the pipeline runner to link it through: the link probe asks only that runner, which still links only when it finds the pipeline's tag, and a miss never replaces a working link to another runner; a runner the org can't use is a 400. The answer is { registry, runnerLink }: runnerLink is checking while the probe runs (poll GET /pipelines/:pipelineId/runner-link), linked when it already was, null when no probe ran; the outcome is audited pipeline.runner.link.refresh with details.trigger: 'registration'. A deployed pipeline with no entry also registers itself on its first pipeline event, through the internal POST /pipelines/internal/registry/first-event (reporting only) — see DORA metrics → Registration"
+              "Upsert registry entry (deploy hook; tenant-guarded). Body { pipelineId, region?, steps?, runnerId?, pipelineName?, stackName? }: the project and organization are the pipeline record's, and the EXPECTED names are derived from it (deployedPipelineNames); pipelineName / stackName are the names ACTUALLY deployed (the CLI's synth), defaulting to the expected ones (the dashboard's dialog sends none). The actual names are recorded; when they differ the row's identityMismatch: { expected, actual } says so, and the answer carries it too — pipeline runners address the expected names and can't operate such a deployment. Optional runnerId (the dashboard's Register deployment dialog) names the pipeline runner to link it through: the link probe asks only that runner, which still links only when it finds the pipeline's tag, and a miss never replaces a working link to another runner; a runner the org can't use is a 400. The answer is { registry, identityMismatch, runnerLink }: runnerLink is checking while the probe runs (poll GET /pipelines/:pipelineId/runner-link), linked when it already was, null when no probe ran; the outcome is audited pipeline.runner.link.refresh with details.trigger: 'registration'. A deployed pipeline with no entry also registers itself on its first pipeline event, through the internal POST /pipelines/internal/registry/first-event (reporting only) — see DORA metrics → Registration"
             ],
             [
               "GET",
@@ -334,7 +335,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/pipelines/scorecard",
-              "Org maturity roll-up over a PAGE of the org's own pipelines (system samples and a parent's shared pipelines are not graded), most recently updated first. ?offset= (default 0), ?limit= (1..ORG_SCORECARD_MAX_PIPELINES, default that cap), ?project=, ?pipelineName=. rollup.pagination = { offset, limit, total, hasMore, nextOffset }; the aggregate stats cover the page. A computed page is reused for 5 minutes per viewer (computedAt says when)"
+              "reports:read + advanced_reporting. Org maturity roll-up over a PAGE of the org's own pipelines (system samples and a parent's shared pipelines are not graded), most recently updated first. ?offset= (default 0), ?limit= (1..ORG_SCORECARD_MAX_PIPELINES, default that cap), ?project=, ?pipelineName=, and the scoring window ?from=/?to=/?tz= (default the trailing 30 days). rollup.pagination = { offset, limit, total, hasMore, nextOffset }; the aggregate stats cover the page. A computed page is reused per viewer for ORG_SCORECARD_CACHE_SECONDS (default 300 s) (computedAt says when)"
             ]
           ]
         },
@@ -454,12 +455,12 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins/queue/status",
-              "Build queue counts (admin only)"
+              "Build queue counts (system org; plugin_queue:manage, aal2)"
             ],
             [
               "GET",
               "/plugins/queue/failed",
-              "Failed build jobs (every org's for a system-org plugin_queue:manage holder; otherwise the caller's own org's, needing plugins:write)"
+              "Failed build jobs (every org's for a system-org plugin_queue:manage holder on an MFA session (aal2); otherwise the caller's own org's, needing plugins:write)"
             ],
             [
               "GET",
@@ -474,7 +475,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "DELETE",
               "/plugins/queue/dlq",
-              "Purge all DLQ jobs (plugin_queue:manage)"
+              "Purge all DLQ jobs (system org; plugin_queue:manage, aal2, step-up)"
             ]
           ]
         },
@@ -502,7 +503,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/publisher",
-              "Claim a handle: { handle, displayName, description?, homepageUrl?, termsVersion } → 201. Reserved → 409 PUBLISHER_HANDLE_RESERVED; taken → 409 DUPLICATE_ENTRY; team org → 403 PUBLISHER_ROOT_ORG_REQUIRED (publishers:manage)"
+              "Claim a handle: { handle, displayName, description?, homepageUrl?, termsVersion } → 201 { publisher }. Reserved → 409 PUBLISHER_HANDLE_RESERVED; taken, or the org already has a publisher → 409 DUPLICATE_ENTRY; termsVersion not the terms in force → 403 PUBLISHER_TERMS_REQUIRED; team org → 403 PUBLISHER_ROOT_ORG_REQUIRED (publishers:manage)"
             ],
             [
               "PATCH",
@@ -520,23 +521,40 @@ export const apiReferenceTopic: HelpTopic = {
               "The publisher's listings with their versions and open-request counts (plugins:read)"
             ],
             [
+              "GET",
+              "/plugins/publisher/insights",
+              "{ publisher: { handle, displayName, tier, healthScore, successRate30d }, listings: [{ listingId, name, state, paused, latestVersion, installCount, activeOrgs, successRate30d, healthScore, healthBreakdown, rating, ratingTrend, openReviewReports, openAdvisories, statsUpdatedAt }] } — activeOrgs is k-anonymous ({ count: null, label: '<5' } below 5 orgs); ratingTrend is the monthly average of published reviews over the last 12 months (plugins:read)"
+            ],
+            [
               "POST",
               "/plugins/publisher/listings/:listingId/pause",
               "{ version? } — pause the listing (no new installs) or one version, at once; unpausing is a request (plugins:publish)"
             ],
             [
+              "POST",
+              "/plugins/publisher/listings/:listingId/deprecate",
+              "{ version, message } — deprecate one of the publisher's own listed versions at once, without review (it only narrows: lookup warns, AI selection skips it, installers are notified (N14)); a message is required; there is no tenant un-deprecate. Answers the listing (plugins:publish)"
+            ],
+            [
+              "GET",
+              "/plugins/publisher/advisories",
+              "{ advisories } on the publisher's own listings: published and withdrawn ones for any member; a publishers:manage holder also sees the embargoed drafts (plugins:read)"
+            ],
+            [
               "GET",
               "/plugins/publisher/incoming-transfers",
-              "Open transfers offered to the org's publisher (publishers:manage)"
+              "Open transfers offered to the org's publisher, paged (?limit= default 50, max 200; ?cursor=) → { requests, nextCursor } (publishers:manage)"
             ],
             [
               "GET",
               "/plugins/publish-requests",
-              "The publisher's requests; `?status=open\\",
+              "The publisher's requests, newest first; `?status=open\\",
+              "decided\\",
               "pending\\",
+              "pending_second_approval\\",
               "approved\\",
               "rejected\\",
-              "withdrawn (plugins:read`)"
+              "withdrawn, paged (?limit= default 50, max 200; ?cursor=) → { requests, nextCursor } (plugins:read`)"
             ],
             [
               "GET",
@@ -546,13 +564,14 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/publish-requests",
-              "Submit { kind, … }: new_listing / new_version { pluginId, metadata?, securityFixAdvisoryId?, breaking? }, listing_update { listingId, metadata, sources? }, yank { listingId, version, reason }, unpause { listingId, version? }, transfer { listingId, target: { targetPublisherHandle } }, claim `{ target: { handle } \\",
-              "{ listingId } }, profile_change { target: { handle?, displayName? } }, verify { application: { domain?, notes? } } (eligibility checked automatically: 403 VERIFIED_PLAN_REQUIRED, 409 VERIFIED_DOMAIN_REQUIRED / VERIFIED_OWNER_MFA_REQUIRED, 503 when it can't be checked; details.checks) → 201 { request, autoApproved } (request.executing while an automatic approval is still publishing or retrying). Version kinds pin the image digest and freeze the version. Failing gates → 409 PUBLISH_GATE_FAILED (details.gates); listings limit → 429 QUOTA_EXCEEDED (details.quotaType: listings); stale terms → 403 PUBLISHER_TERMS_REQUIRED. Version / update / yank / unpause need plugins:publish; the rest publishers:manage`"
+              "Submit { kind, … }: new_listing / new_version { pluginId, metadata?, securityFixAdvisoryId?, breaking? }, listing_update { listingId, metadata, sources? }, yank { listingId, version, reason, securityFixAdvisoryId? }, unpause { listingId, version? }, transfer { listingId, target: { targetPublisherHandle } }, claim `{ target: { handle } \\",
+              "{ listingId } \\",
+              "{ name } } (a community listing, by id or name), profile_change { target: { handle?, displayName? } }, advisory { listingId, advisory: { affectedRange, severity, summary, detailsMd?, cveIds?, fixedVersion? } } (a private security-advisory draft only the system org publishes; audited plugin.advisory.create), verify { application: { domain?, notes? } } (eligibility checked automatically: 403 VERIFIED_PLAN_REQUIRED, 409 VERIFIED_DOMAIN_REQUIRED / VERIFIED_OWNER_MFA_REQUIRED, 503 when it can't be checked; details.checks) → 201 { request, autoApproved } (request.executing while an automatic approval is still publishing or retrying). Version kinds pin the image digest and freeze the version. Failing gates → 409 PUBLISH_GATE_FAILED (details.gates); listings limit → 429 QUOTA_EXCEEDED (details.quotaType: listings); stale terms → 403 PUBLISHER_TERMS_REQUIRED; an open request of the same kind for the same target → 409 DUPLICATE_ENTRY (details.requestId); team org → 403 PUBLISHER_ROOT_ORG_REQUIRED; publishing off on the instance → 403 PLUGIN_PUBLISHING_DISABLED. unpause, transfer, claim and profile_change take an optional reason. new_listing / new_version / listing_update / yank / unpause need plugins:publish; the rest publishers:manage`"
             ],
             [
               "POST",
               "/plugins/publish-requests/:id/withdraw",
-              "Withdraw an open request (releases the version freeze)"
+              "Withdraw an open request (releases the version freeze; discards an advisory draft). Needs the permission that submits the request's kind; a request the platform opened → 403"
             ],
             [
               "POST",
@@ -580,7 +599,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins/catalog",
-              "The in-app catalog: every listing with the org's install state, resolved version, needsApproval, blocked, the pipeline reference and shadowedBy; ?q=&category=&installed= (plugins:read)"
+              "The in-app catalog: every listing with the org's install state, resolved version, installable, needsApproval, blocked, the pipeline reference, shadowedBy and its rating / install count / health score; ?q=&category=&installed=, sorted by name and paged (?limit= ≤ 200, default 200; ?offset=) with total and hasMore (plugins:read)"
             ],
             [
               "GET",
@@ -590,28 +609,48 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins/installs",
-              "The org's installs (a team's include the root's, marked inherited); `?status=active\\",
+              "{ installs, policy }: the org's installs (a team's include the root's, marked inherited); `?status=active\\",
               "pending_approval\\",
               "denied\\",
-              "all&implicit=true adds the implicit Official installs (id: null) (plugins:read`)"
+              "all; ?implicit=true adds the implicit Official installs (id: null) (plugins:read`)"
             ],
             [
               "POST",
               "/plugins/installs",
-              "{ publisher, name, versionPolicy?, version? } → 201 with status active, or pending_approval when the policy requires approval for the tier and the caller lacks plugin_installs:manage. versionPolicy: pinned \\",
+              "{ publisher, name, versionPolicy?, version? } → 201 { install } with status active, or pending_approval when the policy requires approval for the tier and the caller lacks plugin_installs:manage (the org's approvers are told, N11). versionPolicy: pinned \\",
               "patch \\",
               "minor (default) \\",
-              "latest. Paused listing → 409 PLUGIN_UNAVAILABLE; disallowed tier or blocked listing → 403 PLUGIN_BLOCKED_BY_POLICY (plugins:install)"
+              "latest; version (an exact version) defaults to the newest usable stable one. Paused listing → 409 PLUGIN_UNAVAILABLE; disallowed tier or blocked listing → 403 PLUGIN_BLOCKED_BY_POLICY; already installed or requested → 409 DUPLICATE_ENTRY (plugins:install)"
             ],
             [
               "PATCH",
               "/plugins/installs/:id",
-              "{ versionPolicy?, version? } — upgrade or change the policy. Crossing a major or breaking version on an approval-required tier needs plugin_installs:manage (plugins:install)"
+              "{ versionPolicy?, version? } — upgrade or change the policy of an active install. Crossing a major or breaking version, or widening to latest, on an approval-required tier needs plugin_installs:manage; without it → 403 INSUFFICIENT_PERMISSIONS with details.requestable: true (file a change request instead) (plugins:install)"
+            ],
+            [
+              "GET",
+              "/plugins/installs/change-requests",
+              "{ changeRequests: [{ installId, listing, from, to, requestedBy, requestedAt, note }] } — the org's install changes waiting for an approver, oldest first (plugin_installs:manage)"
+            ],
+            [
+              "POST",
+              "/plugins/installs/:id/change-requests",
+              "{ versionPolicy?, version?, note? } → 201 { changeRequest } — request a change the PATCH would refuse without an approver; stored as the install's one pending change and the org's approvers are told (N11). A change that needs no approval → 400 (PATCH it); one already pending → 409 DUPLICATE_ENTRY (plugins:install)"
+            ],
+            [
+              "POST",
+              "/plugins/installs/:id/change-requests/approve",
+              "Apply the pending change (re-validated now); the requester is told (N12); audited plugin.install.change-approve and plugin.install.upgrade (plugin_installs:manage)"
+            ],
+            [
+              "POST",
+              "/plugins/installs/:id/change-requests/reject",
+              "{ reason? } — drop the pending change; the requester is told (N12) (plugin_installs:manage)"
             ],
             [
               "DELETE",
               "/plugins/installs/:id",
-              "Uninstall, or withdraw a pending request. An explicit Official install falls back to the implicit one. An in-use version answers 200 with warnings: [{ code: 'PLUGIN_VERSION_IN_USE', severity: 'warning', pipelineCount, pipelines }] (never a refusal) and the org's approvers are notified (N14). (plugins:install)"
+              "Uninstall, or withdraw a pending request → { removed: true, implicitFallback }. An explicit Official install falls back to the implicit one (implicitFallback: true) unless the policy wants explicit Official installs or blocks it. An in-use version answers 200 with warnings: [{ code: 'PLUGIN_VERSION_IN_USE', severity: 'warning', pipelineCount, orgCount, pipelines }] (never a refusal) and the org's approvers are notified (N14). (plugins:install)"
             ],
             [
               "POST",
@@ -621,28 +660,31 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/installs/:id/deny",
-              "Deny a pending request; the requester is told (N12) (plugin_installs:manage)"
+              "{ reason? } — deny a pending request; the requester is told (N12) (plugin_installs:manage)"
             ],
             [
               "GET",
               "/plugins/install-policy",
-              "The org's saved policy, the effective one (a team's merged with its root's), inheritsFromRoot and canEdit (plugins:read)"
+              "The org's saved policy, the effective one (a team's merged with its root's), inheritsFromRoot, updatedBy, updatedAt and canEdit (plugins:read)"
             ],
             [
               "PUT",
               "/plugins/install-policy",
-              "{ allowedTiers, requireApprovalTiers, secretsAllowedTiers, blockOnAdvisory, officialInstalls, blockedListings } — a team's policy can only be stricter than its root's (plugin_installs:manage + step-up)"
+              "A partial update of `{ allowedTiers, requireApprovalTiers, secretsAllowedTiers, blockOnAdvisory (critical \\",
+              "high \\",
+              "never), officialInstalls (implicit \\",
+              "explicit), warnFixableHigh (integer ≥ 0 or null), blockedListings (≤ 500; { publisher, name } or \"publisher/name\") } — a team's effective policy is the stricter of its own and its root's, field by field, so it can only narrow (plugin_installs:manage` + step-up)"
             ],
             [
               "GET",
               "/plugins/shadowing",
-              "Own-org plugins whose name shadows an Official listing for unqualified references (plugins:read)"
+              "{ shadowing, parentOrg }: own-org plugins whose name shadows a listing the org resolves (another publisher's) for unqualified references, and, for a team, its plugins that shadow the parent org's public plugins of the same name (plugins:read)"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "Install errors: 403 PLUGIN_NOT_INSTALLED (details.reason: not_installed / pending_approval / denied / official_explicit / version_outside_install), 403 PLUGIN_BLOCKED_BY_POLICY (tier / blocked_listing / advisory), 409 PLUGIN_UNAVAILABLE (yanked / suspended / paused), 409 PLUGIN_NAME_LISTED (an auto-created placeholder can't take a listed name). See Error Handling."
+          "content": "Install errors: 403 PLUGIN_NOT_INSTALLED (details.reason: not_installed / pending_approval / denied / official_explicit / version_outside_install), 403 PLUGIN_BLOCKED_BY_POLICY (tier / blocked_listing / advisory), 409 PLUGIN_UNAVAILABLE (yanked / suspended / paused / no_version), 409 PLUGIN_NAME_LISTED (an auto-created placeholder can't take a listed name). See Error Handling."
         },
         {
           "type": "text",
@@ -650,7 +692,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Org-local settings for the plugin security notices: N30 (a build blocked by a scan gate — IMAGE_SCAN_UNAVAILABLE / PLUGIN_VULN_GATE; immediate) and N31 (the nightly rescan found new Critical/High findings in a stored or installed version; follows digestMode, deduplicated per version and CVE). See Plugin Publishing."
+          "content": "Org-local settings for the plugin security notices: N30 (a build blocked by a scan gate — IMAGE_SCAN_UNAVAILABLE / PLUGIN_VULN_GATE; immediate), N31 (the nightly rescan found new Critical/High findings in a stored or installed version, or a known one newly on CISA KEV; follows notifyRescan and digestMode, deduplicated per version, CVE and KEV status; the org's pipeline writers hear it too when its pipelines run the version and notifyPipelineOwners is on), N32 (a pipeline runs a plugin version graded error or louder; immediate, to pipelines:write holders, deduplicated per pipeline and version for 24 hours) and N33 (a pipeline's risk acceptance lapsed); N32 and N33 follow notifyPipelineOwners. See Plugin Publishing."
         },
         {
           "type": "table",
@@ -668,7 +710,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/kept-setup-images/:id/promote",
-              "System org (plugins:moderate, aal2): re-verify the image (signature, signed SBOM), refuse a stale vulnerability DB (503), re-run the floor with the CURRENT waivers / VEX / KEV rules and the post-build compliance rules, and store the version as a passing build would → 201 { plugin: { id, name, version, imageDigest }, messages }. Still refused → 409 with the gate's code and details.findings (the image stays kept); version already exists → 409 CONFLICT; unknown id → 404. Audited plugin.setup_image.promoted / plugin.setup_image.promote_refused"
+              "System org (plugins:moderate, aal2): re-verify the image (signature, signed SBOM), refuse a stale vulnerability DB (503), re-run the floor with the CURRENT waivers / VEX / KEV rules and the post-build compliance rules, and store the version as a passing build would → 201 { plugin: { id, name, version, imageDigest }, messages }. Still refused → 409 with the gate's code and details.findings (the image stays kept); version already exists → 409 CONFLICT; a failed signature check → 409 IMAGE_VERIFICATION_FAILED; an unscannable image → 503 IMAGE_SCAN_UNAVAILABLE; unknown or expired id → 404. Audited plugin.setup_image.promoted / plugin.setup_image.promote_refused"
             ],
             [
               "GET",
@@ -706,15 +748,15 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/plugins/security-notifications",
               "`{ preferences: { recipientMode: 'writers'\\",
-              "'users', targetUsers, notifyRescan, digestMode: 'immediate'\\",
+              "'users', targetUsers, notifyRescan, notifyPipelineOwners, digestMode: 'immediate'\\",
               "'daily'\\",
               "'weekly', webhookUrl, hasWebhookSecret, externalEmail: { masked, verified, pendingExpiresAt } \\",
-              "null, updatedBy, updatedAt, canEdit } } — defaults when the org never saved; the secret and the address are never returned (plugins:read`)"
+              "null, updatedBy, updatedAt, canEdit } } — defaults when the org never saved; the secret and the address are never returned, and webhookUrl is only its host (https://host/…) without org_settings:write (plugins:read`)"
             ],
             [
               "PUT",
               "/plugins/security-notifications",
-              "Partial { recipientMode?, targetUsers?, notifyRescan?, digestMode?, webhookUrl? (https, SSRF-checked; '' / null clears it and its secret), webhookSecret? ('' / null clears; omit keeps), externalEmail? ('' / null clears), resendConfirmation? }. writers = the uploader + members holding plugins:write; users needs ≥ 1 of targetUsers (max 100; only active members receive). A new or changed externalEmail starts unverified and gets a single-use 24-hour link at /notifications/confirm?token=…; it receives nothing until confirmed. Answers { preferences }; 400 VALIDATION_ERROR otherwise. Audited plugin.security_notifications.update (org_settings:write)"
+              "Partial { recipientMode?, targetUsers?, notifyRescan?, notifyPipelineOwners?, digestMode?, webhookUrl? (https, SSRF-checked; '' / null clears it and its secret), webhookSecret? ('' / null clears; omit keeps), externalEmail? ('' / null clears), resendConfirmation? }. writers = the uploader + members holding plugins:write; users needs ≥ 1 of targetUsers (max 100; only active members receive). A new or changed externalEmail starts unverified and gets a single-use 24-hour link at /notifications/confirm?token=…; it receives nothing until confirmed. Answers { preferences }; 400 VALIDATION_ERROR otherwise. Audited plugin.security_notifications.update (org_settings:write)"
             ],
             [
               "POST",
@@ -730,13 +772,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/public/plugin-security-notifications/confirm",
-              "Anonymous (nginx: POST-only, credentials stripped). { token } → { confirmed: true }; an unknown, used or expired token → 400 VALIDATION_ERROR. Rate limited per IP; audited plugin.security_notifications.external_email.verify"
+              "Anonymous (nginx: POST-only, credentials stripped). { token } → { confirmed: true }; an unknown, used or expired token → 400 VALIDATION_ERROR. Rate limited to 10 a minute per IP; audited plugin.security_notifications.external_email.verify"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "The webhook receives { event: 'N30'\\|'N31'\\|'test', type, orgId, plugin, version, subject, text, code?, gated?, failOn?, critical?, high?, findings?, occurredAt }, signed X-PB-Signature: sha256=<hmac> when a secret is set. N30 carries gated (the findings at or above the gate's threshold that broke the floor) and failOn (present only when that threshold is high); N31 carries critical / high (its new findings)."
+          "content": "The webhook receives { event: 'N30'\\|'N31'\\|'N32'\\|'N33'\\|'N36'\\|'N37'\\|'N38'\\|'N39'\\|'test', type, orgId, plugin, version, subject, text, code?, gated?, failOn?, critical?, high?, findings?, occurredAt, … }, signed X-PB-Signature: sha256=<hmac> when a secret is set. N30 carries gated (the findings at or above the gate's threshold that broke the floor) and failOn (present only when that threshold is high); N31 carries critical / high (its new findings), imageDigest?, affectedPipelines?, kevNew? and suggestedVersion?; N32 carries pipeline, stepKey, severity, warnings, trigger and suggestedVersion?; N33 carries acceptances; the remediation notices N36–N39 carry remediation (ids, versions, stage and counts only)."
         },
         {
           "type": "text",
@@ -760,14 +802,15 @@ export const apiReferenceTopic: HelpTopic = {
               "Anonymous: published reviews, `?sort=helpful\\",
               "recent\\",
               "highest\\",
-              "lowest&rating=1..5&cursor=&limit= (≤ 50) → { reviews, total, nextCursor }; each review carries author.displayName only (null once anonymized), verifiedUse, helpfulCount, edited and the publisher reply`. 404 when the listing isn't public"
+              "lowest&rating=1..5&cursor=&limit= (default 10, ≤ 50) → { reviews, total, nextCursor }; each review carries author: { displayName } only (author is null once anonymized), verifiedUse, helpfulCount, edited and the publisher reply`. 404 when the listing isn't public"
             ],
             [
               "GET",
               "/plugins/listings/:publisher/:name/review-state",
-              "The caller's myReview (with its status and a removal's moderationReason), helpfulReviewIds, reportedReviewIds, canReview / reviewBlockedReason (own_publisher \\",
+              "The caller's myReview (with its status and a removal's moderationReason), helpfulReviewIds, reportedReviewIds, canReview / reviewBlockedReason (read_only_session \\",
               "reviews_disabled \\",
-              "machine_credential), canReply, verifiedUse (plugins:read)"
+              "machine_credential \\",
+              "own_publisher), canReply, verifiedUse (plugins:read)"
             ],
             [
               "POST",
@@ -827,7 +870,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/plugins/ecosystem/overview",
-              "Approver standing (approvers.moderate / approvers.verify: Ecosystem Manager holders, eligible and superadmin counts, with belowMinimum < 3 and belowTwoPerson < 2; count: null when platform can't answer), pending counts by lane, bootstrap-exception state, OFFICIAL_AUTO_APPROVAL_ENABLED, terms version, queued re-sign jobs, and the review queue (reviews.held, reviews.reported)"
+              "Approver standing (approvers.moderate / approvers.verify: Ecosystem Manager holders, eligible and superadmin counts, with belowMinimum < 3 and belowTwoPerson < 2; count: null when platform can't answer), pending counts (pending: { standard, security, secondApproval, verify }), bootstrap-exception state, OFFICIAL_AUTO_APPROVAL_ENABLED, terms version, queued re-sign jobs, and the review queue (reviews.held, reviews.reported)"
             ],
             [
               "GET",
@@ -839,12 +882,22 @@ export const apiReferenceTopic: HelpTopic = {
               "approved\\",
               "rejected\\",
               "withdrawn\\",
-              "decided&kind=&lane=&limit=; each item carries its SLA, requiresTwoPerson, requiresStepUp, requiredPermission and the caller's conflictOfInterest`"
+              "decided&kind=&lane=&cursor=&limit= (default 200, ≤ 500) → { requests, total, nextCursor }, open statuses oldest first, history newest first; each item carries its SLA, requiresTwoPerson, requiresStepUp, requiredPermission and the caller's conflictOfInterest`"
             ],
             [
               "GET",
               "/plugins/ecosystem/requests/:id",
               "The request plus its review diff: metadata with provenance (user-edited links highlighted), contract / vulnerability / Dockerfile / SBOM deltas against the previous approved version, gates, publisher history, auto-approval verdict. An open request adds approvers (who could still decide it, minus the requester's conflicts); an open Verified application adds eligibility, a live re-check of plan, verified domain and owner MFA"
+            ],
+            [
+              "GET",
+              "/plugins/ecosystem/requests/:id/submission-sbom",
+              "An anonymous submission's quarantined build: its signed SPDX SBOM as a file download (submission-<id>.spdx.json); 404 when the request isn't a submission or has no quarantined build (plugins:moderate)"
+            ],
+            [
+              "GET",
+              "/plugins/ecosystem/requests/:id/submission-scan",
+              "A grype scan run now over that SBOM, as a file download (submission-<id>-scan.json) (plugins:moderate)"
             ],
             [
               "POST",
@@ -874,13 +927,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/ecosystem/publishers/:id/unsuspend",
-              "Opens a two-person moderation request"
+              "{ reason? } — opens a two-person moderation request (publishers:verify + step-up)"
             ],
             [
               "POST",
               "/plugins/ecosystem/publishers/:id/tier",
               "`{ tier: verified \\",
-              "community, reason }` — to Verified: two-person request; to Community: at once, with a re-sign"
+              "community, reason } — to Verified: two-person request; to Community: at once, with a re-sign (publishers:verify` + step-up)"
             ],
             [
               "GET",
@@ -906,8 +959,53 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "POST",
+              "/plugins/ecosystem/listings/:id/versions/:version/deprecate",
+              "{ deprecated?, message? (≤ 500) } — deprecate a listed version at once (it keeps resolving with a warning; installers get N14), or clear it with deprecated: false → { listing }. Audited plugin.version.deprecate (step-up)"
+            ],
+            [
+              "GET",
+              "/plugins/ecosystem/advisories",
+              "Every security advisory, `?state=draft\\",
+              "published\\",
+              "withdrawn&listingId= → { advisories }`"
+            ],
+            [
+              "POST",
+              "/plugins/ecosystem/advisories",
+              "`{ listingId, affectedRange, severity: critical \\",
+              "high \\",
+              "medium \\",
+              "low, summary (≤ 300), detailsMd?, cveIds?, fixedVersion? } — open a draft as a security-lane advisory request (another manager publishes it by approving the request) → 201 { advisory, request }` (step-up)"
+            ],
+            [
+              "PATCH",
+              "/plugins/ecosystem/advisories/:id",
+              "Edit a draft's fields → { advisory }; 409 CONFLICT once it is published or withdrawn (step-up)"
+            ],
+            [
+              "POST",
+              "/plugins/ecosystem/advisories/:id/withdraw",
+              "{ reason } — withdraw a published advisory: lookup stops warning and blocking, and every org told of it hears (N21) → { advisory }; 409 CONFLICT for a draft or an already withdrawn one (step-up)"
+            ],
+            [
+              "GET",
+              "/plugins/ecosystem/vuln-rescan",
+              "The scheduled vulnerability rescan: { enabled, schedule, timeZone, nextRunAt, expectedBy, running, pending, nextRequestAllowedAt, runs } (the last 10 runs)"
+            ],
+            [
+              "POST",
+              "/plugins/ecosystem/vuln-rescan/run",
+              "Run now: the next tick starts a manual pass (queued behind a running one) → 202 { queued: true, runningNow }. One per 15 minutes fleet-wide (429 RATE_LIMIT_EXCEEDED with details.nextAllowedAt); 409 CONFLICT while PLUGIN_RESCAN_ENABLED=false. Audited plugin.vuln.rescan.requested (step-up)"
+            ],
+            [
+              "GET",
+              "/plugins/ecosystem/flagged-versions",
+              "Listed versions needing a moderator → { flagged, staleOrUnscanned }: those a rescan flagged since publishing (oldest flag first) and those whose scan is stale or missing"
+            ],
+            [
+              "POST",
               "/plugins/ecosystem/resign",
-              "{ reason } — queue a re-sign of every published image (after a plugin-signing key rotation) (step-up)"
+              "{ reason } — queue a re-sign of every published image (after a plugin-signing key rotation) → { queued } (the publishers queued) (step-up)"
             ],
             [
               "GET",
@@ -937,7 +1035,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET / PUT / DELETE",
               "/plugins/ecosystem/reserved-names[/:name]",
-              "Reserved handles / listing names; PUT body { reason?, publisherId? }"
+              "Reserved handles / listing names; PUT body { reason?, publisherId? }; PUT and DELETE need step-up"
             ],
             [
               "GET",
@@ -961,12 +1059,12 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/ecosystem/reviews/:id/remove",
-              "{ reason } — remove for good; the author is told why (N18)"
+              "{ reason } — remove for good; the author is told why (N18) (step-up)"
             ],
             [
               "POST",
               "/plugins/ecosystem/reviews/:id/remove-reply",
-              "{ reason } — delete the publisher's reply"
+              "{ reason } — delete the publisher's reply (step-up)"
             ]
           ]
         },
@@ -1000,7 +1098,8 @@ export const apiReferenceTopic: HelpTopic = {
               "/ask-agent/availability",
               "{ available: true }, or `{ available: false, reason: 'disabled' \\",
               "'not-configured' \\",
-              "'scheduled-off', message, resumesAt?, window? }` — asked when the panel opens; reads no key"
+              "'scheduled-off' \\",
+              "'unreachable', message, resumesAt?, window? } — asked when the panel opens; reads no key. ?provider= asks about a configured provider instead of the predicted default; ?probe=true also makes one live request to the self-hosted model (unreachable when it does not answer). Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",
@@ -1015,7 +1114,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/ask-agent/agent/stream",
-              "One agent turn as SSE: token, tool-call ({ toolName }), sources, proposal (a draft pipeline, plugin or template for the user to review — the agent writes nothing; the client applies a draft through the owning service), then done and [DONE]. Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Audited ask.agent.turn"
+              "One agent turn as SSE: token, tool-call ({ toolName }), sources, proposal (a draft pipeline, plugin or template for the user to review, with its draftId — the agent writes nothing; the client applies a draft through the owning service), then done and [DONE]. Tools run as the caller, with the caller's own token and permissions. Each generating tool reserves its own aiCalls slot on top of the turn's. Audited ask.agent.turn"
             ],
             [
               "POST",
@@ -1081,13 +1180,13 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "`/compliance/validate/{plugin\\",
               "pipeline}`",
-              "Live compliance check (5s timeout, fail-closed)"
+              "Internal (service principals only — plugin and pipeline call it while creating or updating the entity): live compliance check. Callers fail closed, with a per-attempt timeout of COMPLIANCE_VALIDATE_TIMEOUT_MS (default 4s) and retries"
             ],
             [
               "POST",
               "`/compliance/validate/{plugin\\",
               "pipeline}/dry-run`",
-              "Same evaluation, no audit/notify side-effects"
+              "Same evaluation, no audit/notify side-effects (compliance:read; service principals pass)"
             ],
             [
               "GET",
@@ -1097,7 +1196,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "PUT",
               "/compliance/notification-preferences",
-              "Update notification preference (org admin; webhook secret never returned)"
+              "Update notification preference (compliance:write; webhook secret never returned)"
             ]
           ]
         },
@@ -1116,17 +1215,22 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/quotas",
-              "Caller's org quotas (every type, incl. automationCalls) plus periodDays (QUOTA_RESET_DAYS)"
+              "Caller's org quotas (every type, incl. automationCalls) plus periodDays (QUOTA_RESET_DAYS); each type's summary carries its own periodDays (cpuCredits rolls monthly) (quotas:read)"
             ],
             [
               "GET",
               "/quotas/all",
-              "All orgs' quotas (platform:read). ?limit= 1–1000 (default 100) and ?offset= 1-based, capped at 100 000 — deep paging past that is refused-by-clamp rather than turned into an unbounded collection scan"
+              "All orgs' quotas (orgs:read, system org + MFA). ?limit= 1–1000 (default 100) and ?offset= 0-based, clamped to MAX_PAGE_OFFSET (default 100 000) — deep paging past that is refused-by-clamp rather than turned into an unbounded collection scan; ?includeDeleted=true adds soft-deleted orgs"
             ],
             [
               "GET",
               "/quotas/at-risk?threshold=80",
-              "Orgs ≥ threshold% on any quota dimension (platform:read)"
+              "Orgs ≥ threshold% (1–100, default 80) on any pooled quota dimension — the complete set, cached per threshold (orgs:read, system org + MFA)"
+            ],
+            [
+              "GET",
+              "/quotas/:orgId/at-risk?threshold=80",
+              "The same for one org's own dimensions (pooled for a team) (quotas:read)"
             ],
             [
               "GET",
@@ -1145,18 +1249,24 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "/quotas/:orgId/ai-usage",
+              "The AI assistant usage report: AI calls, units and tokens per `interval=day\\",
+              "week bucket (tz, weekStart), caller type, feature and team, plus the acceptance rate of AI drafts; from/to (default the last 30 days, max 400), format=csv; includeDescendants=true rolls up the account's teams for a reports:rollup holder only. Never per person (quotas:read`)"
+            ],
+            [
+              "GET",
               "/quotas/:orgId/own-usage",
               "Internal (callers: billing): the org's OWN, unpooled counters — the per-team usage breakdown"
             ],
             [
               "GET",
               "/quotas/:orgId/notice-settings",
-              "The account's 80% / 100% quota-notice settings and its optional AI controls (aiCallsPerMemberPct, aiTokenBudget; null = off) (quotas:read; a team reads its root's)"
+              "The account's 80% / 100% quota-notice settings, its offers consent (offersEnabled) and its optional AI controls (aiCallsPerMemberPct, aiTokenBudget; null = off) (quotas:read; a team reads its root's). The webhook URL is shown in full only to a caller who could change it, otherwise as its host"
             ],
             [
               "PUT",
               "/quotas/:orgId/notice-settings",
-              "{ enabled?, webhookUrl?, aiCallsPerMemberPct?, aiTokenBudget? } — opt out of notices / set the quota.threshold webhook / set or clear (null) the optional AI controls: per-member share of aiCalls (1–100 %) and per-period platform-key token budget (billing:manage, root org only). See API Quotas → AI calls"
+              "{ enabled?, offersEnabled?, webhookUrl?, aiCallsPerMemberPct?, aiTokenBudget? } — opt out of notices / opt out of expansion offers / set the quota.threshold webhook (https://, public address) / set or clear (null) the optional AI controls: per-member share of aiCalls (1–100 %) and per-period platform-key token budget (billing:manage, root org only). See API Quotas → AI calls"
             ],
             [
               "GET",
@@ -1176,23 +1286,33 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/quotas/:orgId/reset",
-              "Reset usage counters (quotas:manage; + step-up, service principals exempt)"
+              "Reset usage counters, all or { quotaType } (quotas:manage, system org + MFA; + step-up, service principals exempt)"
             ],
             [
               "POST",
               "/quotas/:orgId/increment",
-              "Internal (service-to-service only, no user token): increment usage (amount capped at 1000/call)"
+              "Internal (service-to-service only, no user token): reserve usage (amount capped at 1000/call; 429 when it does not fit), or a metered batch (meter: true, amount ≤ 1 000 000, admitted partially — never a 429). Also carries AI token reports (report: true) and draft outcomes (draftOutcome), which move no counter"
             ],
             [
               "POST",
               "/quotas/:orgId/decrement",
               "Internal (service-to-service only, no user token): roll back a reserve"
+            ],
+            [
+              "GET",
+              "/quotas/internal/:orgId/profile",
+              "Internal (callers: billing): the pooled per-dimension usage profile (used, limit, ratio, projected, resetAt, periodDays) plus noticesEnabled / offersEnabled and rootOrgId, for expansion offers"
+            ],
+            [
+              "POST",
+              "/quotas/internal/orgs/:orgId/purge",
+              "Internal (callers: platform): the org-purge cascade leg. Audited org.data.purge"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "Pooled (account) limits and the 503 refusal. For an org → team hierarchy the binding cap is the ROOT's, counted against the whole subtree; a team's own limits are seeded -1 precisely because only the root's pooled cap is meant to apply. So when the pooled cap cannot be resolved (a hierarchy read fails), the quota service does NOT fall back to the team's own row — that would be unlimited, not degraded. It serves the last-known root cap for up to QUOTA_POOL_FALLBACK_TTL_MS (default 60s) and otherwise answers 503 SERVICE_UNAVAILABLE (\"Quota is temporarily unenforceable for organization …\"), which reads and increments alike surface. A root or flat org is unaffected: its own row carries real limits, so enforcement continues there. Every such event increments quota_pool_resolution_failed_total{quotaType,outcome} with outcome = cached | denied | own_limits — alert on denied."
+          "content": "Pooled (account) limits and the 503 refusal. For an org → team hierarchy the binding cap is the ROOT's, counted against the whole subtree; a team's own limits are seeded -1 precisely because only the root's pooled cap is meant to apply. So when the pooled cap cannot be resolved (a hierarchy read fails), the quota service does NOT fall back to the team's own row — that would be unlimited, not degraded. It serves the last-known root cap for up to QUOTA_POOL_FALLBACK_TTL_MS (default 60s) and otherwise answers 503 SERVICE_UNAVAILABLE (\"Quota is temporarily unenforceable for organization …\"), which reads and increments alike surface. A root or flat org is unaffected: its own row carries real limits, so enforcement continues there. Every such event increments quota_pool_resolution_failed_total{quota_type,outcome} with outcome = cached | denied | own_limits — alert on denied."
         },
         {
           "type": "text",
@@ -1234,6 +1354,18 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "/messages/deleted",
+              "Recently deleted messages (paginated), for the restore UI",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/recipients/orgs",
+              "{ orgs: [{ orgId, name, isTeam }] } — every org in the caller's account the compose picker may offer",
+              "messages:write"
+            ],
+            [
+              "GET",
               "/messages/:id \\",
               "/:id/thread",
               "A message / its full thread (viewer-scoped)",
@@ -1248,7 +1380,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/messages/support",
-              "Contact support: a conversation to the support desk. Body is subject, content, optional priority / attachmentIds — no recipient: the server forces recipientOrgId to the system support org and channel to support, and ignores any recipientOrgId / recipientUserId / messageType / channel in the body",
+              "Contact support: a conversation to the support desk. Body is subject, content, optional priority / attachmentIds — no recipient: the server forces recipientOrgId to the system support org and channel to support, and ignores any recipientOrgId / recipientUserId / messageType / channel in the body. Opens a support case when the sender is a designated support contact or the account has a one-time incident to spend; the message lands either way. See Support",
               "messages:read"
             ],
             [
@@ -1258,10 +1390,22 @@ export const apiReferenceTopic: HelpTopic = {
               "messages:write"
             ],
             [
+              "PATCH",
+              "/messages/:id",
+              "Edit a sent message's content (author only; 404 otherwise). Audited message.update",
+              "messages:write"
+            ],
+            [
               "POST",
               "/messages/attachments",
               "Upload one attachment (multipart file) → returns its id",
               "messages:write"
+            ],
+            [
+              "POST",
+              "/messages/support/attachments",
+              "The same upload for a support request or case reply",
+              "messages:read"
             ],
             [
               "GET",
@@ -1280,6 +1424,12 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "/messages/:id[/restore]",
               "Soft-delete / restore (restore + step-up)",
+              "messages:write"
+            ],
+            [
+              "POST",
+              "/messages/:id/purge",
+              "Permanently delete an already soft-deleted message (+ step-up); 404 for a live one. Audited message.purge",
               "messages:write"
             ],
             [
@@ -1305,12 +1455,134 @@ export const apiReferenceTopic: HelpTopic = {
               "/messages/read",
               "Set this org's read state on { ids, isRead }. true also marks each thread's replies read; false clears the root only",
               "messages:read"
+            ],
+            [
+              "PUT",
+              "/messages/:id/read \\",
+              "/:id/thread/read",
+              "Mark one message / a whole thread read for this org",
+              "messages:read"
+            ],
+            [
+              "POST",
+              "/messages/notifications/ticket",
+              "{ ticket } — a single-use, org-bound ticket for the notification stream (429 RATE_LIMIT_EXCEEDED past the per-org cap, 503 SERVICE_UNAVAILABLE past the total cap; both with Retry-After)",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/notifications?ticket=",
+              "The org's notification SSE stream; the ticket is the credential (401 when missing, used or expired)",
+              "ticket"
+            ],
+            [
+              "GET",
+              "/messages/support/cases",
+              "The org's own support cases (?limit= default 100, max 1000; ?cursor= → hasMore, nextCursor); never shows the assigned engineer",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/support/cases/export",
+              "The same cases as CSV, metadata only (no message bodies), up to MESSAGE_SUPPORT_EXPORT_MAX_CASES (default 5000; X-Export-Truncated: true past it)",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/support/contacts",
+              "The org's designated support contacts (user ids), for the transfer picker",
+              "messages:read"
+            ],
+            [
+              "POST",
+              "/messages/support/:id/reply",
+              "Reply on a support case — the case's author or current contact (staff reply as staff)",
+              "messages:read"
+            ],
+            [
+              "PATCH",
+              "/messages/support/:id/status",
+              "{ status } — a tenant participant may set open / awaiting_customer / closed (reopening a closed case is staff only); staff (support_cases:write, system org + MFA) may set any status. Audited support.case.status",
+              "messages:read"
+            ],
+            [
+              "PATCH",
+              "/messages/support/:id/transfer",
+              "{ tenantContact } — hand the case to another designated support contact of its org (author or current contact only). Audited support.case.transfer",
+              "messages:read"
+            ],
+            [
+              "PATCH",
+              "/messages/support/:id/satisfaction",
+              "{ satisfaction: 1–5, comment? } — rate a resolved or closed case (409 before that); tenant participants only, not audited",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/support/queue",
+              "Staff queue: every open case across all tenants, longest-waiting first (?limit=, ?cursor=)",
+              "support_cases:write (system org + MFA)"
+            ],
+            [
+              "PATCH",
+              "/messages/support/:id/severity \\",
+              "/:id/assign",
+              "Staff: { severity } / { assignedTo } (a user id, or null to release). Audited support.case.severity / support.case.assign",
+              "support_cases:write (system org + MFA)"
+            ],
+            [
+              "PATCH",
+              "/messages/support/bulk",
+              "Staff: `{ threadIds (≤ 100), action: 'assign' \\",
+              "'close', assignedTo? } → { moved, requested }`; one audit row per moved case",
+              "support_cases:write (system org + MFA)"
+            ],
+            [
+              "GET \\",
+              "POST \\",
+              "DELETE",
+              "/messages/support/:id/notes[/:noteId]",
+              "Staff-only internal notes on a case ({ content } ≤ 5000), never shown to the tenant. Audited support.case.note",
+              "support_cases:write (system org + MFA)"
+            ],
+            [
+              "GET \\",
+              "POST \\",
+              "PATCH \\",
+              "DELETE",
+              "/messages/support/canned[/:id]",
+              "The system-wide canned-reply library ({ title ≤ 200, body ≤ 5000 }). Audited support.canned.write",
+              "support_content:write (system org + MFA)"
+            ],
+            [
+              "POST",
+              "/messages/internal/notify",
+              "Internal (callers: billing, compliance, pipeline, platform, quota, reporting): drop a system-authored message into an org's inbox (optionally one user) → { id }. Audited message.notify.internal",
+              "service"
+            ],
+            [
+              "GET",
+              "/messages/internal/offers/frustration/:orgId",
+              "Internal (callers: billing): { signal } — whether the org's recent support text reads as frustrated; degrades to no signal, never a failure",
+              "service"
+            ],
+            [
+              "DELETE",
+              "/messages/internal/org/:orgId/attachments",
+              "Internal (callers: platform): reclaim a purged org's attachment blobs. Audited message.org.purge",
+              "service"
+            ],
+            [
+              "POST",
+              "/messages/internal/orgs/:orgId/purge",
+              "Internal (callers: platform): the org-purge cascade leg. Audited org.data.purge",
+              "service"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "Contacting support: reaching support is self-service, so POST /messages/support is gated on messages:read — the same authority the inbox needs — rather than messages:write. A read-only member can therefore file a request although they cannot send ordinary messages. The route is safe at that floor because the recipient is not a caller input: it is always the system support org, on the reserved support channel. Everything else (validation, attachment linking, the SSE ping, the send rate limit) matches POST /messages; announcements, broadcasts and per-user targeting do not apply. Attachments must still be uploaded through POST /messages/attachments, which remains messages:write."
+          "content": "Contacting support: reaching support is self-service, so POST /messages/support is gated on messages:read — the same authority the inbox needs — rather than messages:write. A read-only member can therefore file a request although they cannot send ordinary messages. The route is safe at that floor because the recipient is not a caller input: it is always the system support org, on the reserved support channel. Everything else (validation, attachment linking, the SSE ping, the send rate limit) matches POST /messages; announcements, broadcasts and per-user targeting do not apply. Attachments for it are uploaded through POST /messages/support/attachments, also messages:read; the general POST /messages/attachments remains messages:write."
         },
         {
           "type": "text",
@@ -1422,9 +1694,10 @@ export const apiReferenceTopic: HelpTopic = {
               "POST \\",
               "DELETE \\",
               "PATCH",
-              "`/organization/:id/members[/:userId[/activate\\",
+              "`/organization/:id/members[/bulk-add\\",
+              "/:userId[/activate\\",
               "deactivate]]`",
-              "Add / remove / change-role / (de)activate a member",
+              "Add a member (bulk-add: one user to several teams of the org's subtree at once) / remove / (de)activate a member",
               "members:manage"
             ],
             [
@@ -1620,6 +1893,25 @@ export const apiReferenceTopic: HelpTopic = {
               "/admin/orgs/:orgId/kms-config/test",
               "Dry-run a proposed config (the CMK exists, the platform can decrypt it, the wrapped master is well-formed). Saves nothing",
               "org_kms:write + system admin"
+            ],
+            [
+              "POST",
+              "/invitation/send",
+              "Invite one or many addresses (emails[], max 100); reports each",
+              "invitations:manage"
+            ],
+            [
+              "GET",
+              "/invitation",
+              "List invitations",
+              "invitations:manage"
+            ],
+            [
+              "DELETE \\",
+              "POST",
+              "/invitation/:invitationId[/resend]",
+              "Revoke / resend an invitation",
+              "invitations:manage"
             ]
           ]
         },
@@ -1668,8 +1960,8 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
-              "/scim/v2/Groups",
-              "List directory groups (the group → Role mapping rows). filter: displayName eq, externalId eq"
+              "/scim/v2/Groups[/:id]",
+              "List directory groups (the group → Role mapping rows), or read one. filter: displayName eq, externalId eq"
             ],
             [
               "POST \\",
@@ -1682,25 +1974,6 @@ export const apiReferenceTopic: HelpTopic = {
               "DELETE",
               "/scim/v2/Groups/:id",
               "Remove the group; its members lose the roles it mapped to (hand-granted roles stay). 204"
-            ],
-            [
-              "POST",
-              "/invitation/send",
-              "Invite one or many addresses (emails[], max 100); reports each",
-              "invitations:manage"
-            ],
-            [
-              "GET",
-              "/invitation",
-              "List invitations",
-              "invitations:manage"
-            ],
-            [
-              "DELETE \\",
-              "POST",
-              "/invitation/:id[/resend]",
-              "Revoke / resend an invitation",
-              "invitations:manage"
             ]
           ]
         },
@@ -1765,7 +2038,7 @@ export const apiReferenceTopic: HelpTopic = {
               "GET \\",
               "POST",
               "/auth/sso/:orgId/saml/slo",
-              "SAML single logout endpoint (HTTP-Redirect / HTTP-POST). A signed IdP LogoutRequest revokes that NameID's sessions in the org (in bounded batches, at most 1000 per request — the rest lapse with their refresh window and the cap is recorded on the audit event) and is answered with a signed LogoutResponse; a signed LogoutResponse to ours lands the browser on sign-in. Unsigned, forged, replayed or foreign-issuer messages are refused",
+              "SAML single logout endpoint (HTTP-Redirect / HTTP-POST). A signed IdP LogoutRequest revokes that NameID's sessions in the org (in bounded batches, at most SAML_SLO_MAX_SESSIONS, 1000, per request — the rest lapse with their refresh window and the cap is recorded on the audit event) and is answered with a signed LogoutResponse; a signed LogoutResponse to ours lands the browser on sign-in. Unsigned, forged, replayed or foreign-issuer messages are refused",
               "the IdP's signature"
             ],
             [
@@ -1807,13 +2080,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/switch-org",
-              "Re-scope the current session to { organizationId } (same slot, same assurance). Returns { accessToken, expiresIn } only — no refresh token, no cookie change: the slot records the org and its next refresh renews there. Allowed with a membership there or admin authority inherited from a parent org — a parent admin can open its teams as admin with no roster entry (see Authentication → parent-admin access). 403 otherwise",
+              "Re-scope the current session to { organizationId } (same slot, same assurance). Returns { accessToken, expiresIn } only — no refresh token, no cookie change: the slot records the org and its next refresh renews there. Allowed with a membership there or admin authority inherited from a parent org — a parent admin holding team_access:open in that parent can open its teams as admin with no roster entry (see Authentication → parent-admin access). 403 otherwise; a token with no session slot (an exchanged access key, an impersonation session) answers 403 SESSION_SLOT_REQUIRED",
               "— (auth)"
             ],
             [
               "GET",
               "/user/organizations",
-              "Orgs the caller can switch into: membership rows (organizationId, organizationName, slug, role, isActive, joinedAt, parentOrgId, parentOrgName, tier, childOrgCount), then one viaAncestor: true row (role: 'admin') per live team of an org they administer but aren't a member of",
+              "Orgs the caller can switch into: membership rows (organizationId, organizationName, slug, role, isActive, joinedAt, parentOrgId, parentOrgName, tier, childOrgCount, roleNames, requiresMfa), then one viaAncestor: true row (role: 'admin') per live team of an org they administer but aren't a member of",
               "— (auth)"
             ],
             [
@@ -1825,8 +2098,8 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/user/generate-token",
-              "Mint a stored machine credential ({ expiresIn?, scope? }, max 365 d). From a person: opens a new machine session with that scope. From a machine token: renews that session in place under its stored scope. Returns { accessToken, expiresIn } — no refresh token",
-              "— (auth)"
+              "Mint a stored machine credential ({ expiresIn?, scope?, permissions? }, max 365 d). From a person: opens a new machine session with that scope (or permission subset). From a machine token: renews that session in place under its stored scope, never past its fixed end. Returns { accessToken, refreshToken, expiresIn } — the refresh token is the stored credential (always in the body); the access token stays short-lived and renews through /auth/refresh. An exchanged access key or impersonation token is refused (403 SESSION_SLOT_REQUIRED)",
+              "— (auth); + step-up when opening a new credential (renewal is ungated)"
             ],
             [
               "GET",
@@ -1881,7 +2154,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/user/tokens/revoke-all",
-              "Sign out everywhere: bump tokenVersion, clear every slot of both kinds, revoke the user's access keys",
+              "Sign out everywhere: bump tokenVersion, clear every slot of both kinds, revoke the user's access keys. A person's own session gets a fresh session in the response (an access-key or impersonation caller gets none)",
               "+ step-up"
             ],
             [
@@ -1890,7 +2163,7 @@ export const apiReferenceTopic: HelpTopic = {
               "DELETE",
               "/user/keys[/:id]",
               "Create / list / revoke an access key. Create returns the raw pb_pat_… key once ({ key, accessKey }); the listing only ever shows pb_pat_…last4, plus scope, expiry, last use, where it was created, and the never-used / expiring-soon flags",
-              "create: + step-up"
+              "create: + step-up (and, under the org's \"administrative actions require MFA\" policy, an aal: 2 person — no machine credential)"
             ],
             [
               "POST",
@@ -1901,7 +2174,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/key/revoke",
-              "Retire a sibling key ({ key, keyId }) with the live key that replaced it. Revoking the presented key is refused (400 SELF_REVOKE_REFUSED) so a rotator cannot destroy its own credential; revoking an already-revoked key is idempotent success",
+              "Retire a sibling key ({ key, keyId }) with the live key that replaced it → { revoked: true, alreadyRevoked }. Revoking the presented key is refused (400 SELF_REVOKE_REFUSED) so a rotator cannot destroy its own credential, and so is a sibling issued after it (403 NEWER_SIBLING_REFUSED); revoking an already-revoked key is idempotent success",
               "the key itself"
             ],
             [
@@ -1919,7 +2192,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/device/token",
-              "The waiting device's poll, { device_code }. Answers { access_token, refresh_token, token_type, expires_in } (plus step_up_token when the flow asked for one) once approved, else HTTP 400 with the RFC's { error }: authorization_pending, slow_down (with a widened interval), access_denied, expired_token. Single-use",
+              "The waiting device's poll, { device_code }. Answers { access_token, refresh_token, token_type, expires_in } (plus step_up_token / step_up_expires_at when the flow asked for one) once approved, else HTTP 400 with the RFC's { error }: authorization_pending, slow_down (with a widened interval), access_denied, expired_token. Single-use",
               "the device code itself"
             ],
             [
@@ -1931,7 +2204,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/device/approve",
-              "Grant the waiting device a session, { userCode }. The CLI session inherits this session's org, amr, aal, auth_time and the passkey it was earned with. Only your own interactive session can approve: an access-key, scoped or impersonation token answers 403 INTERACTIVE_SESSION_REQUIRED",
+              "Grant the waiting device a session, { userCode }. The CLI session inherits this session's org, amr, aal, auth_time and the passkey it was earned with. Only your own interactive session can approve: an access-key, scoped, permission-restricted, impersonation or machine-credential token answers 403 INTERACTIVE_SESSION_REQUIRED",
               "+ step-up"
             ],
             [
@@ -1967,14 +2240,14 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "DELETE",
               "/auth/webauthn/credentials/:id",
-              "Revoke one. 409 LAST_SIGN_IN_METHOD when it is the account's only way in (no password, no linked provider, no other passkey)",
+              "Revoke one. 409 when it is the account's only way in (no password, no linked provider, no other passkey)",
               "+ step-up, interactive session"
             ],
             [
               "POST",
               "/auth/webauthn/login/options",
               "A sign-in challenge for a discoverable credential → { ceremonyId, options }. Body `{ mode: 'autofill' \\",
-              "'button' } (strict): a button challenge lives WEBAUTHN_LOGIN_BUTTON_TTL_MS (5 min), an autofill one WEBAUTHN_CHALLENGE_TTL_MS; options.timeout says which. 503 WEBAUTHN_BUSY` when the pending-ceremony store is full. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load)",
+              "'button' } (strict): a button challenge lives WEBAUTHN_LOGIN_BUTTON_TTL_MS (5 min), an autofill one WEBAUTHN_CHALLENGE_TTL_MS (2 min); options.timeout says which. 503 WEBAUTHN_BUSY` when the pending-ceremony store is full. Public, names no user, and has its own per-IP limiter (browser autofill asks on every page load)",
               "— (pre-auth)"
             ],
             [
@@ -1986,7 +2259,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/auth/totp/status",
-              "Whether the caller has an authenticator app: { enabled, pending, activatedAt, lastUsedAt, recoveryCodesRemaining, recoveryCodesTotal, recoveryGeneratedAt, lockedUntil }. Never the secret",
+              "Whether the caller has an authenticator app: { totp: { enabled, pending, activatedAt, lastUsedAt, recoveryCodesRemaining, recoveryCodesTotal, recoveryGeneratedAt, lockedUntil } }. Never the secret",
               "— (auth)"
             ],
             [
@@ -2017,7 +2290,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/auth/mfa/verify",
-              "Second leg of a password sign-in, { challengeId, code } → the same { accessToken } + refresh cookie password login returns, with mfa added to amr. A recovery code works here too. A WRONG code does not burn the challenge (a typo must not cost a password entry); a correct one spends it, so one handle yields at most one session. Every failure answers one opaque 401 INVALID_CREDENTIALS, except an unknown or spent challenge (401 TOTP_INVALID_CHALLENGE, so the sign-in page can send the person back to the password field)",
+              "Second leg of a password sign-in, { challengeId, code } → the same { accessToken } + refresh cookie password login returns, with mfa added to amr. A recovery code works here too. A WRONG code does not burn the challenge (a typo must not cost a password entry); a correct one spends it, so one handle yields at most one session. Every failure answers one opaque 401 INVALID_CREDENTIALS, except an unknown or spent challenge (401 TOTP_INVALID_CHALLENGE, so the sign-in page can send the person back to the password field) and an SSO-enforced account (403 SSO_REQUIRED, as password login gives)",
               "the challenge + the code"
             ]
           ]
@@ -2028,7 +2301,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "X-Pb-Client names the calling client on every request: web (the browser app) receives its refresh token as an HttpOnly cookie and never in the body, any other value keeps the JSON body flow. /auth/refresh and /auth/logout reject a request that omits the header with 403 CLIENT_TYPE_REQUIRED — it is the CSRF proof that makes the ambient cookie safe. Every session-issuing endpoint (login, OAuth/SSO callback, tokens/revoke-all) applies the same split; switch-org issues no refresh token at all (access token only). See Authentication → Where the refresh token lives."
+          "content": "X-Pb-Client names the calling client on every request: web (the browser app) receives its refresh token as an HttpOnly cookie and never in the body, any other value keeps the JSON body flow. /auth/refresh and /auth/logout reject a request that omits the header with 403 CLIENT_TYPE_REQUIRED — it is the CSRF proof that makes the ambient cookie safe. Every session-issuing endpoint (login, OAuth/SSO callback, tokens/revoke-all) applies the same split; switch-org issues no refresh token at all (access token only), and /user/generate-token and the device-flow poll always return theirs in the body (they serve machines and CLIs, never the browser). See Authentication → Where the refresh token lives."
         },
         {
           "type": "text",
@@ -2095,7 +2368,7 @@ export const apiReferenceTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "Every route of the Pipeline, Plugin and Ask Agent services, generated from the route-table snapshots each service's route-coverage test writes — so no route can be missing here, even when the tables above don't describe it yet. Requires is everything the route demands of the caller (or = any one of; + = all of). Probes (/health, /ready, /metrics, /warmup) and the internal-only routes are left out. Regenerate with npm run generate:api-reference in frontend/; a test fails when it is stale."
+          "content": "Every route of every service listed below (Pipeline, Plugin, Ask Agent, Compliance, Quota, Message, Platform, Billing, Image Registry, Ops Center and Reporting), generated from the route-table snapshots each service's route-coverage test writes — so no route can be missing here, even when the tables above don't describe it yet. Requires is everything the route demands of the caller (or = any one of; + = all of). Probes (/health, /ready, /metrics, /warmup) and the internal-only routes are left out. Regenerate with npm run generate:api-reference in frontend/; a test fails when it is stale."
         },
         {
           "type": "text",
@@ -8166,7 +8439,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/reports/execution/errors",
-              "Error categorization (top N) across every org — the platform operator's view. Cross-org error TEXT, so the system-org-only orgs:read (plus aal2) rather than reports:read; no includeDescendants, and the retention floor does not apply"
+              "Error categorization (top N) across every org — the platform operator's view. Cross-org error TEXT, so the system-org-only orgs:read (plus aal2) on top of reports:read; no includeDescendants, and the retention floor does not apply"
             ],
             [
               "GET",
@@ -8206,7 +8479,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/reports/retention",
-              "The org's effective retention, read-only — {eventRetentionDays, doraRetentionDays, eventMaxRangeDays, doraMaxRangeDays} (-1 = unlimited; *MaxRangeDays is the horizon clamped to the 730-day report ceiling). Drives the Reports date-range cap. reports:read only (not advanced_reporting — the Retention Pack is sold to every tier)"
+              "The org's effective retention, read-only — { retention: { eventRetentionDays, doraRetentionDays, eventMaxRangeDays, doraMaxRangeDays } } (-1 = unlimited; *MaxRangeDays is the horizon clamped to the 730-day report ceiling). Drives the Reports date-range cap. reports:read only (not advanced_reporting — the Retention Pack is sold to every tier)"
             ],
             [
               "GET",
@@ -8226,7 +8499,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/reports/plugins/build-failures",
-              "Build failure reasons (top N) across every org — the platform operator's view. Cross-org failure TEXT, so the system-org-only orgs:read (plus aal2) rather than reports:read; no includeDescendants"
+              "Build failure reasons (top N) across every org — the platform operator's view. Cross-org failure TEXT, so the system-org-only orgs:read (plus aal2) on top of reports:read; no includeDescendants"
             ],
             [
               "GET",

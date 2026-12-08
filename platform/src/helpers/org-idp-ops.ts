@@ -83,7 +83,6 @@ function certsOf(config: OrgIdpConfigDto | null): string[] {
  *  admin acting for themselves. */
 export type IdpSurface = 'admin' | 'self-service';
 
-
 /**
  * Refuse an `allowedEmailDomains` entry the org hasn't DNS-verified. The list is
  * a picker over verified domains: a free-text entry proved nothing (the sign-in
@@ -152,9 +151,6 @@ function retargetsIdp(existing: OrgIdpConfigDto, incoming: Record<string, unknow
   });
 }
 
-/** Read one org's config. A missing config is a NORMAL state (most orgs never
- *  set one up), so this is 200 with `config: null` rather than 404 — a 404
- *  spammed the console on every org-detail load and forced callers to swallow it. */
 /**
  * An org id from a route parameter, in canonical form. It keys the config
  * lookup and the audit trail, and the IdP client secret is encrypted for it,
@@ -164,6 +160,9 @@ function canonicalOrg(orgId: string): string {
   return normalizeOrgId(orgId) ?? '';
 }
 
+/** Read one org's config. A missing config is a NORMAL state (most orgs never
+ *  set one up), so this is 200 with `config: null` rather than 404 — a 404
+ *  spammed the console on every org-detail load and forced callers to swallow it. */
 export async function readOrgIdp(res: Response, orgId: string): Promise<void> {
   orgId = canonicalOrg(orgId);
   const config = await orgIdpService.findByOrg(orgId);

@@ -65,7 +65,7 @@ import { DAY_MS } from '../../helpers/time.js';
 
 const logger = createLogger('ecosystem-reviews');
 
-/** Burst detection: this many unverified reviews on one listing within the window hold the next ones. */
+/** Burst detection: the unverified review that makes this many on one listing within the window is held (and every one after it). */
 export const REVIEW_BURST_THRESHOLD = 5;
 export const REVIEW_BURST_WINDOW_MS = 3_600_000;
 /** Spam filter: more links than this in a title + body holds the review. */
@@ -290,7 +290,9 @@ export async function createReview(caller: Caller, handle: string, name: string,
     throw new EcosystemError(ErrorCode.DUPLICATE_ENTRY, 'You already reviewed this plugin — edit your review instead.');
   }
   const limit = reviewOrgDailyLimit();
-  if (await reviews.countByOrgSince(caller.orgId, new Date(Date.now() - DAY_MS)) >= limit) {
+  // Per ROOT org: a team shares its parent's cap, or each new team would bring a fresh one.
+  const rootOrgId = caller.parentOrgId ?? caller.orgId;
+  if (await reviews.countByRootOrgSince(rootOrgId, new Date(Date.now() - DAY_MS)) >= limit) {
     throw new EcosystemError(ErrorCode.RATE_LIMIT_EXCEEDED, `Your organization reached its limit of ${limit} new reviews a day.`, { reason: 'org_daily_limit', limit });
   }
   const version = await versionOf(listing, input.version);
@@ -309,6 +311,7 @@ export async function createReview(caller: Caller, handle: string, name: string,
       bodyHtml: bodyMd ? renderUntrustedMarkdown(bodyMd) : null,
       authorUserId: caller.userId,
       authorOrgId: caller.orgId,
+      authorRootOrgId: rootOrgId,
       authorDisplayName: authorDisplayName(caller),
       verifiedUse: verified,
       status: hold ? 'held' : 'published',
@@ -389,13 +392,29 @@ export async function updateReview(caller: Caller, id: string, body: unknown) {
   return { review: ownReviewView(updated, reply, publisher) };
 }
 
+/**
+ * Holds the author may not delete their way out of: a person (reports, a
+ * security report) or a moderator put the review there, and deleting it would
+ * take the reports — and a security report's evidence — with it, then let the
+ * same text be posted again unheld. An automatic hold (`burst`, `filter`) is
+ * the author's to withdraw: re-posting re-runs the same check.
+ */
+const MODERATED_HOLDS: ReadonlySet<ReviewHoldReason> = new Set(['reports', 'security', 'moderator']);
+
 /** DELETE /plugins/reviews/:id — the author deletes (reply, votes, reports and history go with it). */
 export async function deleteReview(caller: Caller, id: string) {
   assertReviewsEnabled();
   assertPerson(caller);
   const { review, listing, publisher } = await loadReview(id);
   if (review.authorUserId !== caller.userId) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Review not found.');
-  await reviews.remove(review.id);
+  // A removal is final: deleting it would free the one-review slot for a clean re-post.
+  if (review.status === 'removed') throw new EcosystemError(ErrorCode.CONFLICT, 'A removed review can\'t be deleted.');
+  if (review.status === 'held' && review.holdReason && MODERATED_HOLDS.has(review.holdReason)) {
+    throw new EcosystemError(ErrorCode.CONFLICT, 'This review is waiting for a moderator; it can be deleted once they decide.');
+  }
+  if (!await reviews.remove(review.id, review.status)) {
+    throw new EcosystemError(ErrorCode.CONFLICT, 'The review was moderated meanwhile; reload it.');
+  }
   ecosystemAudit({ action: 'plugin.review.delete', actor: actorId({ userId: caller.userId }), orgId: caller.orgId, affectedOrgId: publisher.ownerOrgId ?? SYSTEM_ORG_ID, targetType: 'plugin_review', targetId: review.id, details: { listing: `${publisher.handle}/${listing.name}`, rating: review.rating } });
   await refreshListingRating(listing.id);
   return { deleted: true };

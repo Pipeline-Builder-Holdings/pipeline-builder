@@ -22,7 +22,8 @@ const mockSendInternalErrorForRoute = jest.fn((res: any, msg: string) => {
   res.status(500).json({ success: false, statusCode: 500, message: msg });
 });
 
-const mockRequireStepUp = jest.fn((_req: any, _res: any, next: () => void) => { next(); });
+// The real direct form returns a promise (see the rejection case below).
+const mockRequireStepUp = jest.fn(async (_req: any, _res: any, next: () => void) => { next(); });
 const mockDecrementQuota = jest.fn<AnyFn>();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -309,6 +310,18 @@ describe('DELETE /plugins/:id — step-up only for force', () => {
     const req = mockReq({ query: { force: 'TRUE' } });
     stepUpLayer(req, mockRes(), next);
     expect(mockRequireStepUp).toHaveBeenCalledWith(req, expect.anything(), next);
+  });
+
+  // The direct `requireStepUp(req, res, next)` form returns its promise; voiding
+  // it left a rejection unhandled, which the crash handler turns into a process
+  // exit (and the request hung). It must reach Express's error handling.
+  it('hands a failing step-up check to next(err) instead of leaving it unhandled', async () => {
+    const boom = new Error('step-up store down');
+    mockRequireStepUp.mockImplementationOnce((() => Promise.reject(boom)) as never);
+    const next = jest.fn<AnyFn>();
+    await stepUpLayer(mockReq({ query: { force: 'true' } }), mockRes(), next);
+    await new Promise((r) => setImmediate(r));
+    expect(next).toHaveBeenCalledWith(boom);
   });
 
   it('returns 500 on service error', async () => {

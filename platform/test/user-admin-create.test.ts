@@ -38,9 +38,12 @@ class MockUser {
     lastUser = this;
   }
   static exists = (...a: unknown[]) => mockUserExists(...a);
+  /** The post-grant read of what the database holds: `findById().select().session().lean()`. */
+  static findById = () => ({ select: () => ({ session: () => ({ lean: () => mockUserStored() }) }) });
 }
+const mockUserStored = jest.fn<() => Promise<unknown>>();
 
-jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
+jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({ SYSTEM_ORG_ID: 'system-org-id' }));
 jest.unstable_mockModule('../src/services/cascade-outbox.js', () => ({
   // The GDPR erasure leg the user cascade enqueues IN its transaction. Mocked
   // here because the real module VALUE-imports the config and the metrics
@@ -129,7 +132,7 @@ beforeEach(() => {
   lastUser = undefined;
   mockUserSave.mockResolvedValue(undefined);
   mockUserOrgCreate.mockResolvedValue(undefined);
-  mockGroupMembershipUpdateOne.mockResolvedValue(undefined);
+  mockGroupMembershipUpdateOne.mockResolvedValue({ upsertedCount: 1 });
   mockRecomputeUserOrgRole.mockResolvedValue(undefined);
   mockEnsureBaselineRole.mockResolvedValue(undefined);
   mockAssignBuiltinAdminRole.mockResolvedValue(true);
@@ -138,6 +141,7 @@ beforeEach(() => {
   mockGroupFindOne.mockReturnValue(findByIdResolving({ _id: 'grp', grantsRole: 'member' }));
   // Default: neither username nor email exists.
   mockUserExists.mockReturnValue(existsResolving(null));
+  mockUserStored.mockResolvedValue({ isSuperAdmin: false });
 });
 
 describe('UserAdminService.createUser', () => {
@@ -150,7 +154,8 @@ describe('UserAdminService.createUser', () => {
     expect(lastUser.username).toBe('newuser');
     expect(lastUser.email).toBe('new@example.com');
     expect(lastUser.isEmailVerified).toBe(true);
-    expect(lastUser.isSuperAdmin).toBe(false);
+    // Never a bare flag write — platform-admin is a Role.
+    expect(lastUser.isSuperAdmin).toBeUndefined();
     // No org → no membership write, no lastActiveOrgId.
     expect(mockUserOrgCreate).not.toHaveBeenCalled();
     expect(lastUser.lastActiveOrgId).toBeUndefined();
@@ -220,10 +225,33 @@ describe('UserAdminService.createUser', () => {
     expect((mockUserOrgCreate.mock.calls[0] as any)[0][0].role).toBe('owner');
   });
 
-  it('honors the isSuperAdmin flag', async () => {
+  it('grants isSuperAdmin through the system-org Super Admin ROLE (never a bare flag a recompute would clear)', async () => {
+    mockGroupFindOne.mockReturnValueOnce({ session: () => ({ select: () => ({ lean: async () => ({ _id: 'sa-role' }) }) }) });
+    mockUserStored.mockResolvedValue({ isSuperAdmin: true });
+
     const result = await userAdminService.createUser({ ...base, isSuperAdmin: true });
-    expect(lastUser.isSuperAdmin).toBe(true);
+
+    expect(lastUser.isSuperAdmin).toBeUndefined();
+    expect(mockGroupFindOne).toHaveBeenCalledWith({ organizationId: 'system-org-id', grantsRole: 'superadmin', system: true });
+    expect(mockGroupMembershipUpdateOne).toHaveBeenCalledWith(
+      { userId: lastUser._id, roleId: 'sa-role' },
+      { $setOnInsert: { userId: lastUser._id, roleId: 'sa-role', organizationId: 'system-org-id' } },
+      { upsert: true, session: fakeSession },
+    );
+    expect(mockRecomputeUserOrgRole).toHaveBeenCalledWith(lastUser._id, 'system-org-id', fakeSession);
     expect(result.isSuperAdmin).toBe(true);
+  });
+
+  it('reports the isSuperAdmin the DATABASE holds, not the one requested', async () => {
+    mockGroupFindOne.mockReturnValueOnce({ session: () => ({ select: () => ({ lean: async () => ({ _id: 'sa-role' }) }) }) });
+    mockUserStored.mockResolvedValue({ isSuperAdmin: false });
+    const result = await userAdminService.createUser({ ...base, isSuperAdmin: true });
+    expect(result.isSuperAdmin).toBe(false);
+  });
+
+  it('refuses (creates nothing) when the system org has no Super Admin Role to grant', async () => {
+    mockGroupFindOne.mockReturnValueOnce({ session: () => ({ select: () => ({ lean: async () => null }) }) });
+    await expect(userAdminService.createUser({ ...base, isSuperAdmin: true })).rejects.toThrow('RL_SUPERADMIN_ROLE_MISSING');
   });
 
   it('throws UA_USERNAME_TAKEN when the username exists (no user built)', async () => {

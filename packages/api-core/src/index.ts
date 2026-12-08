@@ -86,6 +86,8 @@
 // Import-time configuration (typed; read once from the environment)
 export { apiCoreConfig } from './config.js';
 export type { ApiCoreConfig } from './config.js';
+// Every lazily read api-core knob, read at boot before the env check
+export { readEveryApiCoreSetting } from './read-every-setting.js';
 
 // Types
 export * from './types/index.js';

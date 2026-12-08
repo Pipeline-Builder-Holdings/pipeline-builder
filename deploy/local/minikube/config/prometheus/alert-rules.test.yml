@@ -294,7 +294,7 @@ tests:
           - exp_labels: { severity: critical, component: postgres, tenancy: platform, service: postgres, pod: postgres-1 }
             exp_annotations:
               summary: "Postgres is not answering its exporter"
-              description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres — or, after a failover, the promoted pod named in the `pod` label (-c postgres-replica)."
 
   - interval: 1m
     input_series:
@@ -1524,7 +1524,7 @@ tests:
               pod: postgres-abc12-xyz
             exp_annotations:
               summary: "Postgres is not answering its exporter"
-              description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres — or, after a failover, the promoted pod named in the `pod` label (-c postgres-replica)."
       - eval_time: 5m
         alertname: PostgresReplicaUnreachable
         exp_alerts: []
@@ -1566,6 +1566,156 @@ tests:
       - eval_time: 8m
         alertname: PostgresReplicaUnreachable
         exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # AFTER A FAILOVER. docs/runbooks/postgres-failover.md promotes
+  # postgres-replica-0 IN PLACE, so the primary is then a pod whose `service`
+  # label is postgres-replica and whose container is `postgres-replica`. Keyed
+  # on those identities, every primary alert went silent at exactly the moment
+  # the deployment was down to one copy, and the promoted pod's outage paged as
+  # a standby warning. The rules now key on the ROLE the server reports —
+  # pb_server_is_primary, from pg_is_in_recovery() in the exporter's custom
+  # queries, which every Postgres exporter mounts — and fall back to the
+  # workload identity only where no role was reported in the last hour.
+  # ---------------------------------------------------------------------------
+
+  # The promoted pod stops answering: CRITICAL, and the standby warning stays
+  # quiet. The custom queries return nothing once Postgres is down, so the role
+  # comes from last_over_time — the last thing the server said it was.
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{service="postgres-replica",pod="postgres-replica-0",instance="10.0.0.7:9187"}'
+        values: '1 1 1 1 1 0+0x10'
+      - series: 'pb_server_is_primary{service="postgres-replica",pod="postgres-replica-0",instance="10.0.0.7:9187"}'
+        values: '1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PostgresUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: postgres
+              tenancy: platform
+              service: postgres-replica
+              pod: postgres-replica-0
+              instance: "10.0.0.7:9187"
+            exp_annotations:
+              summary: "Postgres is not answering its exporter"
+              description: "postgres-exporter has been unable to query Postgres for 3m while its own pod is healthy. Every service loses writes. A streaming standby runs on every target and promotion is MANUAL — do NOT reach for the nightly dump, whose RPO is up to 24h against the standby's seconds: docs/runbooks/postgres-failover.md. Rule out the cheap causes first (a restart, a draining node); promotion is one-way. Check: kubectl logs -n pipeline-builder deploy/postgres — or, after a failover, the promoted pod named in the `pod` label (-c postgres-replica)."
+      - eval_time: 12m
+        alertname: PostgresReplicaUnreachable
+        exp_alerts: []
+
+  # The mirror image: the old primary re-seeded as a standby (Step 5) reports
+  # is_primary=0, so its outage is the standby WARNING even though it is still
+  # the `postgres` Deployment.
+  - interval: 1m
+    input_series:
+      - series: 'pg_up{service="postgres",pod="postgres-abc12-xyz",instance="10.0.0.9:9187"}'
+        values: '1 1 1 1 1 0+0x10'
+      - series: 'pb_server_is_primary{service="postgres",pod="postgres-abc12-xyz",instance="10.0.0.9:9187"}'
+        values: '0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PostgresUnreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: PostgresReplicaUnreachable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: postgres
+              tenancy: platform
+              service: postgres
+              pod: postgres-abc12-xyz
+              instance: "10.0.0.9:9187"
+            exp_annotations:
+              summary: "A Postgres read replica is not answering its exporter"
+              description: "postgres-exporter has been unable to query a standby for 5m while its own pod is healthy. Reads shed back to the primary on their own, so this is throughput, not correctness. The urgent part is the replication SLOT it still holds: that retains WAL on the PRIMARY until consumed, so check PostgresReplicationSlotRetainedBytes and drop the slot if the standby is not coming back. Check: kubectl logs -n pipeline-builder postgres-replica-0 -c postgres-replica"
+
+  # The promoted pod saturating its CPU is the PRIMARY alert (the ladder's
+  # scale-up trigger and the write path's warning), not the standby one.
+  - interval: 1m
+    input_series:
+      - series: 'container_cpu_usage_seconds_total{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica"}'
+        values: '0+54x30'
+      - series: 'container_spec_cpu_quota{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica"}'
+        values: '100000+0x30'
+      - series: 'container_spec_cpu_period{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica"}'
+        values: '100000+0x30'
+      - series: 'pb_server_is_primary{service="postgres-replica",pod="postgres-replica-0",instance="10.0.0.7:9187"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PostgresPrimaryCpuSaturated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: postgres
+              tenancy: platform
+              namespace: pipeline-builder
+              pod: postgres-replica-0
+              container: postgres-replica
+            exp_annotations:
+              summary: "Postgres primary is CPU-saturated against its limit"
+              description: "The primary has been above 85% of its CPU limit for 15m. Writes do not scale horizontally here — streaming replication gives exactly one primary — so the levers are a rung up the resource ladder, or less work. Move it up one rung (1->2->4 CPU, with shared_buffers and effective_cache_size together), per docs/runbooks/postgres-scaling.md. At the 4-CPU ceiling this alert no longer means 'add CPU': it means a query, an index, or moving reads to a replica."
+      - eval_time: 20m
+        alertname: PostgresReadReplicaSaturated
+        exp_alerts: []
+
+  # ...and its memory, the OOM-kill warning, the same way.
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica"}'
+        values: '1932735283+0x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica"}'
+        values: '2147483648+0x30'
+      - series: 'pb_server_is_primary{service="postgres-replica",pod="postgres-replica-0",instance="10.0.0.7:9187"}'
+        values: '1+0x30'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: PostgresPrimaryMemoryPressure
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: postgres
+              tenancy: platform
+              namespace: pipeline-builder
+              pod: postgres-replica-0
+              container: postgres-replica
+            exp_annotations:
+              summary: "Postgres primary is approaching its memory limit"
+              description: "The primary's working set has been above 80% of its memory limit for 10m. Exceeding it is an OOM kill, not throttling: write downtime plus crash recovery on a single-primary Recreate workload. Move it up one rung (2->4->8Gi, with shared_buffers and effective_cache_size together) per docs/runbooks/postgres-scaling.md. Check work_mem x concurrent operations first — work_mem is allocated per sort/hash PER CONNECTION and is the term that turns a generous setting into an OOM."
+
+  # A demoted `postgres` pod (a standby now) saturating is the STANDBY alert:
+  # the role wins over the container name.
+  - interval: 1m
+    input_series:
+      - series: 'container_cpu_usage_seconds_total{namespace="pipeline-builder",pod="postgres-abc12-xyz",container="postgres"}'
+        values: '0+54x30'
+      - series: 'container_spec_cpu_quota{namespace="pipeline-builder",pod="postgres-abc12-xyz",container="postgres"}'
+        values: '100000+0x30'
+      - series: 'container_spec_cpu_period{namespace="pipeline-builder",pod="postgres-abc12-xyz",container="postgres"}'
+        values: '100000+0x30'
+      - series: 'pb_server_is_primary{service="postgres",pod="postgres-abc12-xyz",instance="10.0.0.9:9187"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: PostgresPrimaryCpuSaturated
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: PostgresReadReplicaSaturated
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: postgres
+              tenancy: platform
+              namespace: pipeline-builder
+              pod: postgres-abc12-xyz
+              container: postgres
+            exp_annotations:
+              summary: "A Postgres read replica is CPU-saturated against its limit"
+              description: "A standby has been above 85% of its CPU limit for 15m, so the read pods are the bottleneck rather than the queries. On the AWS targets add one replica (ceiling 2) per docs/runbooks/postgres-scaling.md; the local targets are fixed at 1 and this is informational there. Do NOT act on this if PostgresReplicationLagHigh is also firing: lag means the standby cannot keep up with replay, and another replica adds another WAL sender and makes the primary's job harder."
 
   # ---------------------------------------------------------------------------
   # The read POOL. Metric names and label sets here were taken from a REAL
@@ -2798,6 +2948,10 @@ tests:
         values: '0+0x40'
       - series: 'alert_delivery_configured{channel="pager",service="ops-center"}'
         values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="pager",service="ops-center"}'
+        values: '0+0x40'
     alert_rule_test:
       - eval_time: 10m
         alertname: AlertDeliveryDisabled
@@ -2812,7 +2966,7 @@ tests:
               delivery_meta: "true"
             exp_annotations:
               summary: "No platform alert destination is enabled — alerts are firing into a void"
-              description: "Both SLACK_ALERTS_ENABLED and ONCALL_ENABLED are false, so every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all."
+              description: "No destination can deliver: Slack has no webhook URLs (SLACK_ALERTS_CONFIGURED=false, derived at deploy time from Alertmanager's Secret whatever SLACK_ALERTS_ENABLED says), and the pager is not BOTH enabled and keyed — it needs ONCALL_ENABLED=true AND a PAGERDUTY_ROUTING_KEY, and a key with ONCALL_ENABLED=false is skipped, not paged. So every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all. See docs/oncall-paging.md."
 
   # 20. The negative control for 19, and the case that matters most: ONE
   # destination enabled is a supported configuration, not a degraded one. A
@@ -2827,6 +2981,55 @@ tests:
         values: '1+0x40'
       - series: 'alert_delivery_configured{channel="pager",service="ops-center"}'
         values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="pager",service="ops-center"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AlertDeliveryDisabled
+        exp_alerts: []
+
+  # 20b. THE PAGER IS ONLY A DESTINATION WHEN IT IS ALSO ENABLED. A routing key
+  # with ONCALL_ENABLED=false is a skip, not a page — sendPagerDutyEvent returns
+  # `skipped` before it reads the key — so with no Slack URL nothing is told,
+  # and the alert must say so. Keyed on `configured` alone it summed the key
+  # to 1 and stayed silent through exactly this void.
+  - interval: 1m
+    input_series:
+      - series: 'alert_delivery_configured{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_configured{channel="pager",service="ops-center"}'
+        values: '1+0x40'
+      - series: 'alert_delivery_enabled{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="pager",service="ops-center"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AlertDeliveryDisabled
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: observability
+              tenancy: platform
+              delivery_meta: "true"
+            exp_annotations:
+              summary: "No platform alert destination is enabled — alerts are firing into a void"
+              description: "No destination can deliver: Slack has no webhook URLs (SLACK_ALERTS_CONFIGURED=false, derived at deploy time from Alertmanager's Secret whatever SLACK_ALERTS_ENABLED says), and the pager is not BOTH enabled and keyed — it needs ONCALL_ENABLED=true AND a PAGERDUTY_ROUTING_KEY, and a key with ONCALL_ENABLED=false is skipped, not paged. So every platform-wide critical and warning reaches Alertmanager and goes no further: no page, no channel, no mail. Per-org destinations are unaffected (those go through the ops-center relay) and everything is still visible at Alertmanager's own UI, but no human is being told. This alert reaches you through the `meta-alerts` receiver, which is ops-center's webhook rather than a notification destination — that is the only reason you can read it at all. See docs/oncall-paging.md."
+
+  # 20c. ...and the negative control: the same key WITH ONCALL_ENABLED=true is a
+  # working pager, so no Slack is a supported configuration and must stay quiet.
+  - interval: 1m
+    input_series:
+      - series: 'alert_delivery_configured{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_configured{channel="pager",service="ops-center"}'
+        values: '1+0x40'
+      - series: 'alert_delivery_enabled{channel="slack",service="ops-center"}'
+        values: '0+0x40'
+      - series: 'alert_delivery_enabled{channel="pager",service="ops-center"}'
+        values: '1+0x40'
     alert_rule_test:
       - eval_time: 30m
         alertname: AlertDeliveryDisabled

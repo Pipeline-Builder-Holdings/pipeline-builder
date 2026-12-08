@@ -1394,6 +1394,9 @@ describe('ReportingService', () => {
       expect(sql).toContain('make_interval(secs =>');
       expect(sql).not.toContain('::int)');
       expect(sql).toContain("e.status = 'SUCCEEDED'");
+      // LIMIT/OFFSET paging needs a TOTAL order: incidents opened in the same
+      // instant (an alert storm) otherwise repeat or vanish between pages.
+      expect(sql).toMatch(/ORDER BY i\.opened_at DESC, i\.id DESC\s+LIMIT/);
     });
 
     it('testIncidentCorrelation reports a hit when a recent deploy is in-window', async () => {

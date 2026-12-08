@@ -23,6 +23,6 @@ export function serviceEndpoint(service: InternalService): { host: string; port:
   const prefix = service.toUpperCase().replace(/-/g, '_');
   return {
     host: envStr(`${prefix}_SERVICE_HOST`, service),
-    port: envInt(`${prefix}_SERVICE_PORT`, 3000, { min: 1 }),
+    port: envInt(`${prefix}_SERVICE_PORT`, 3000, { min: 1, max: 65_535 }),
   };
 }

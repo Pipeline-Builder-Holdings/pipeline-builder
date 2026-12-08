@@ -98,9 +98,9 @@ describe('SSEManager.closeRequest', () => {
 });
 
 describe('org-keyed SSE channel', () => {
-  async function startChannel(manager: InstanceType<typeof SSEManager>) {
+  async function startChannel(manager: InstanceType<typeof SSEManager>, caps: { maxTotal: number; maxPerOrg: number } = { maxTotal: 100, maxPerOrg: 100 }) {
     const app = express();
-    const ticketStore = actualApiCore.createMemorySseTicketStore({ ttlMs: 30_000, maxTotal: 100, maxPerOrg: 100 });
+    const ticketStore = actualApiCore.createMemorySseTicketStore({ ttlMs: 30_000, ...caps });
     registerSseTicketChannel(app, { ticketPath: '/n/ticket', streamPath: '/n', ticketStore, sseManager: manager, label: 'notification' });
     const server = app.listen(0);
     servers.push(server);
@@ -147,7 +147,8 @@ describe('org-keyed SSE channel', () => {
       for (const c of opened) c.abort();
       readers.length = 0; opened.length = 0;
     };
-    return { open, closeAll, ticketStore };
+    const mint = (org: string) => fetch(`${base}/n/ticket`, { method: 'POST', headers: { authorization: `Bearer ${token(org)}` } });
+    return { open, mint, closeAll, ticketStore };
   }
 
   it('caps streams per ORG (not by the per-request cap) and counts them against the org', async () => {
@@ -160,6 +161,52 @@ describe('org-keyed SSE channel', () => {
       expect(m.getOrgClientCount('org-a')).toBe(3);
       expect(await open('org-a')).toBe(429); // the per-org cap
       expect(await open('org-b')).toBe(200); // other orgs unaffected
+    } finally {
+      closeAll();
+      ticketStore.stop();
+    }
+  });
+
+  // The caps are a rate limit / capacity limit, never a plan quota: answering
+  // QUOTA_EXCEEDED made the dashboard show an "upgrade your plan" notice.
+  it('refuses a mint over the per-org cap with 429 RATE_LIMIT_EXCEEDED and Retry-After', async () => {
+    const m = make();
+    const { mint, ticketStore } = await startChannel(m, { maxTotal: 100, maxPerOrg: 1 });
+    try {
+      expect((await mint('org-a')).status).toBe(200);
+      const res = await mint('org-a');
+      expect(res.status).toBe(429);
+      expect(res.headers.get('retry-after')).toBe('30');
+      expect(((await res.json()) as { code?: string }).code).toBe('RATE_LIMIT_EXCEEDED');
+    } finally {
+      ticketStore.stop();
+    }
+  });
+
+  it('refuses a mint over the total cap with 503 SERVICE_UNAVAILABLE and Retry-After', async () => {
+    const m = make();
+    const { mint, ticketStore } = await startChannel(m, { maxTotal: 1, maxPerOrg: 100 });
+    try {
+      expect((await mint('org-a')).status).toBe(200);
+      const res = await mint('org-b');
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('30');
+      expect(((await res.json()) as { code?: string }).code).toBe('SERVICE_UNAVAILABLE');
+    } finally {
+      ticketStore.stop();
+    }
+  });
+
+  it('refuses a stream over the per-org connection cap with 429 RATE_LIMIT_EXCEEDED', async () => {
+    const m = make({ maxClientsPerOrg: 1 });
+    const { open, mint, closeAll, ticketStore } = await startChannel(m);
+    try {
+      expect(await open('org-a')).toBe(200);
+      const { data } = (await (await mint('org-a')).json()) as { data: { ticket: string } };
+      const addr = (servers.at(-1)!.address() as AddressInfo).port;
+      const res = await fetch(`http://127.0.0.1:${addr}/n?ticket=${encodeURIComponent(data.ticket)}`);
+      expect(res.status).toBe(429);
+      expect(((await res.json()) as { code?: string }).code).toBe('RATE_LIMIT_EXCEEDED');
     } finally {
       closeAll();
       ticketStore.stop();

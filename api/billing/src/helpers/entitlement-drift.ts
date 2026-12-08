@@ -39,6 +39,7 @@ import {
   currentSubscriptionEntitlement,
   effectiveFeatureSet,
   pushComplianceSetsToCompliance,
+  subscriptionOccurredAt,
   syncEntitlements,
 } from './entitlement-sync.js';
 import { MANAGEABLE_SUBSCRIPTION_STATUSES } from './subscription-status.js';
@@ -395,23 +396,34 @@ export async function reconcileEntitlementDrift(): Promise<void> {
         actualRetention,
       );
 
+      const complianceDrift = setsDiffer(expectedSets, actualSets);
+      // Whether the enforced state is now believed to match: a clean check, or a
+      // corrective push that landed. A terminal row settles for good only on this
+      // (below) — settling it after a failed push would drop it from the scan
+      // while the org stays over-entitled.
+      let confirmed = true;
+
       if (drift.status === 'drift' || retentionDrift) {
         logger.warn('Entitlement drift detected — re-syncing enforced state', {
-          orgId: subscription.orgId, subscriptionId, tier, drifted: drift.drifted, retentionDrift,
+          orgId: subscription.orgId, subscriptionId, tier, drifted: drift.drifted, retentionDrift, complianceDrift,
         });
-        // Re-drive the SAME idempotent fan-out. syncEntitlements runs it inline and,
-        // if a leg fails, publishes a durable-bus retry that redelivers until it lands.
-        await syncEntitlements(subscription.orgId, tier, serviceAuth, subscriptionId, addons);
+        // Re-drive the SAME idempotent fan-out — compliance sets included, so a
+        // compliance divergence found alongside is corrected by this push too.
+        // syncEntitlements runs it inline and, if a leg fails, publishes a
+        // durable-bus retry that redelivers until it lands.
+        confirmed = await syncEntitlements(subscription.orgId, tier, serviceAuth, subscriptionId, addons);
         for (const dimension of drift.dimensions) {
           incCounter('billing_entitlement_drift_total', { dimension });
         }
         if (retentionDrift) incCounter('billing_entitlement_drift_total', { dimension: 'retention' });
-      }
-
-      // Compliance-set drift is re-driven SURGICALLY: re-push ONLY the entitled
-      // sets (not the full five-leg sync) so a compliance-only divergence — or a
-      // never-pushed Enterprise cutover — is corrected without touching quota/seats.
-      if (setsDiffer(expectedSets, actualSets)) {
+      } else if (complianceDrift) {
+        // Compliance-only drift is re-driven SURGICALLY: re-push ONLY the entitled
+        // sets (not the full five-leg sync) so a compliance-only divergence — or a
+        // never-pushed Enterprise cutover — is corrected without touching
+        // quota/seats. Stamped with the ROW's change moment, like every sync of
+        // this state: compliance ignores a push older than its watermark, so a
+        // newer real change synced meanwhile wins instead of being rolled back
+        // by this one's "now".
         logger.warn('Compliance-set drift detected — re-syncing entitled sets', {
           orgId: subscription.orgId,
           subscriptionId,
@@ -419,13 +431,15 @@ export async function reconcileEntitlementDrift(): Promise<void> {
           expected: expectedSets,
           actual: actualSets,
         });
-        await pushComplianceSetsToCompliance(subscription.orgId, effectiveFeatures, serviceAuth, subscriptionId);
-        incCounter('billing_entitlement_drift_total', { dimension: 'compliance' });
+        confirmed = await pushComplianceSetsToCompliance(
+          subscription.orgId, effectiveFeatures, serviceAuth, subscriptionId, subscriptionOccurredAt(subscription),
+        );
       }
+      if (complianceDrift) incCounter('billing_entitlement_drift_total', { dimension: 'compliance' });
 
       // Stamp on a completed check (match OR post-resync) so this sub drops out
       // of the query for the next interval, and clear any read-failure backoff.
-      await stampDriftChecked(subscriptionId, terminal);
+      await stampDriftChecked(subscriptionId, terminal && confirmed);
     } catch (err) {
       // Never let one sub's failure abort the pass.
       logger.error('Error reconciling entitlement drift', {
@@ -462,8 +476,12 @@ async function backOffDriftCheck(
   incCounter('billing_entitlement_drift_skipped_total', { reason });
 }
 
-/** Stamp a completed drift check and clear any backoff state. */
-async function stampDriftChecked(subscriptionId: string, terminal: boolean): Promise<void> {
+/**
+ * Stamp a completed drift check and clear any backoff state. `settleTerminal`
+ * also stamps `terminalReconciledAt`, which drops a terminal row from the scan
+ * for good — so only pass it once the developer baseline is confirmed.
+ */
+async function stampDriftChecked(subscriptionId: string, settleTerminal: boolean): Promise<void> {
   const at = new Date().toISOString();
   await Subscription.updateOne(
     { _id: subscriptionId },
@@ -471,7 +489,7 @@ async function stampDriftChecked(subscriptionId: string, terminal: boolean): Pro
       $set: {
         'metadata.lastReconciledAt': at,
         'metadata.lastDriftAttemptAt': at,
-        ...(terminal ? { 'metadata.terminalReconciledAt': at } : {}),
+        ...(settleTerminal ? { 'metadata.terminalReconciledAt': at } : {}),
       },
       $unset: { 'metadata.driftRetryAfter': '', 'metadata.driftFailures': '' },
     },

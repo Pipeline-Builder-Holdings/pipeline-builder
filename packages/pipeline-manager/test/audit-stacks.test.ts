@@ -173,7 +173,7 @@ describe('audit stacks', () => {
     expect(code).toBe(1);
     expect(report.findings).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: 'orphaned-stack', stackName: 'stray', pipelineId: 'pl-9', fix: expect.stringContaining('pipeline register --id pl-9') }),
-      expect.objectContaining({ type: 'missing-stack', stackName: 'stack-2', registryId: row(2).id, fix: `pipeline-manager pipeline deregister --id ${row(2).id}` }),
+      expect.objectContaining({ type: 'missing-stack', stackName: 'stack-2', registryId: row(2).id, fix: `pipeline-manager pipeline deregister --id ${row(2).id} --yes` }),
     ]));
     expect(report.findings).toHaveLength(2);
   });

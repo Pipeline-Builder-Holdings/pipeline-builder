@@ -69,8 +69,28 @@ describe('pipelineDataConfig', () => {
     expect(cfg.database.statementTimeoutMs).toBe(30_000);
     process.env.DB_STATEMENT_TIMEOUT_MS = '0';
     expect(cfg.database.statementTimeoutMs).toBe(0);
+    // A negative timeout is a typo, not "disable" (that is `0`): refused, naming the variable.
     process.env.DB_STATEMENT_TIMEOUT_MS = '-1';
-    expect(cfg.database.statementTimeoutMs).toBe(30_000);
+    expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="-1" is outside the allowed range 0..∞');
+    process.env.DB_STATEMENT_TIMEOUT_MS = '30s';
+    expect(() => cfg.database.statementTimeoutMs).toThrow('Invalid environment variable DB_STATEMENT_TIMEOUT_MS="30s" is not an integer');
+  });
+
+  it('readEveryPipelineDataSetting reads every knob, so a bad value of one read per call refuses the boot', async () => {
+    jest.resetModules();
+    const { readEveryPipelineDataSetting } = await import('../src/read-every-setting.js');
+    const { assertEnvValid } = await import('@pipeline-builder/api-core');
+    process.env.SOFT_DELETE_PURGE_INTERVAL_HOURS = 'six';
+    process.env.MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS = '0';
+    process.env.DRIZZLE_MAX_POOL_SIZE = 'lots';
+    try {
+      readEveryPipelineDataSetting();
+      expect(() => assertEnvValid()).toThrow(/SOFT_DELETE_PURGE_INTERVAL_HOURS="six"[\s\S]*MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS="0"[\s\S]*DRIZZLE_MAX_POOL_SIZE="lots"/);
+    } finally {
+      delete process.env.SOFT_DELETE_PURGE_INTERVAL_HOURS;
+      delete process.env.MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS;
+      delete process.env.DRIZZLE_MAX_POOL_SIZE;
+    }
   });
 
   it('database host/port: every client connects through pgbouncer, defaulting to pgbouncer:6432 like every shipped target', async () => {
@@ -85,5 +105,30 @@ describe('pipelineDataConfig', () => {
     process.env.DB_PORT = '7000';
     expect(cfg.database.host).toBe('db.internal');
     expect(cfg.database.port).toBe(7000);
+  });
+});
+
+describe('pool, replica and lag bounds', () => {
+  const BAD = {
+    DRIZZLE_MAX_POOL_SIZE: '0',
+    DRIZZLE_IDLE_TIMEOUT_MS: '0',
+    DRIZZLE_CONNECTION_TIMEOUT_MS: '0',
+    DB_READ_PORT: '70000',
+    DB_PORT: '70000',
+    DB_READ_MAX_POOL_SIZE: '0',
+    DB_READ_MAX_LAG_SECONDS: '0',
+    DB_READ_LAG_SAMPLE_MS: '0',
+    DB_READ_LAG_SAMPLE_TIMEOUT_MS: '-1',
+  } as const;
+  afterEach(() => { for (const k of Object.keys(BAD)) delete process.env[k]; });
+
+  it('records a zero / negative pool size, timeout or lag setting, and an out-of-range replica port, at boot', async () => {
+    jest.resetModules();
+    const { readEveryPipelineDataSetting } = await import('../src/read-every-setting.js');
+    const { envProblems, resetEnvProblems } = await import('@pipeline-builder/api-core');
+    resetEnvProblems();
+    Object.assign(process.env, BAD);
+    readEveryPipelineDataSetting();
+    expect(Object.keys(BAD).filter((k) => !envProblems().has(k))).toEqual([]);
   });
 });

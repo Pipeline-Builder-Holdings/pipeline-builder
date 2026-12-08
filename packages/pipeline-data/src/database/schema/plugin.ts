@@ -281,6 +281,10 @@ export const plugin = pgTable('plugins', {
   // Set on every version a by-name delete (DELETE /plugins/by-name/:name)
   // soft-deleted; by-name restore and purge act on that batch only.
   deleteBatchId: uuid('delete_batch_id'),
+  // The plugin_remediations row whose fix this version is (services/remediation/
+  // publish.ts). A retried remediation job finds the version it already stored
+  // here instead of publishing a second one. NULL for every other version.
+  remediationId: uuid('remediation_id'),
 
   // Automatic tidying (api/plugin services/tidy/, docs/plugin-publishing.md
   // "Automatic tidying"). `lastUsedAt`: when POST /plugins/lookup (synth, the
@@ -298,6 +302,7 @@ export const plugin = pgTable('plugins', {
   tidyDeactivatedAt: timestamp('tidy_deactivated_at', { withTimezone: true }),
 }, (table) => ({
   deleteBatchIdx: index('plugin_delete_batch_idx').on(table.orgId, table.deleteBatchId).where(sql`delete_batch_id IS NOT NULL`),
+  remediationIdUnique: uniqueIndex('plugin_remediation_id_unique').on(table.remediationId).where(sql`remediation_id IS NOT NULL`),
   // Partial index over just the tombstones — drives the retention purge sweep.
   purgeIdx: index('plugin_purge_idx').on(table.purgeAfter).where(sql`deleted_at IS NOT NULL`),
   // Mirrors the indexes postgres-init.sql creates, name for name (the SQL file is

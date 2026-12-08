@@ -40,8 +40,8 @@ import { STANDARD_TIERS } from '@pipeline-builder/api-core';
 import type { BillingInterval, PlanTier, PlanTierLimits } from '@pipeline-builder/api-core';
 
 import { pruneTierIncludedFeatureAddons } from './addon-prune.js';
-import { priceForInterval, volumeCredits } from './combo-pricing.js';
-import type { BundleConfig, BillingPlanConfig } from '../config/billing-types.js';
+import { activeComboCredits, getComboDiscounts, priceForInterval, volumeCredits } from './combo-pricing.js';
+import type { BundleConfig, BillingPlanConfig, ComboDiscountConfig } from '../config/billing-types.js';
 import { effectiveEntitlements } from '../config/entitlements.js';
 
 /** An add-on holding, as the subscription records it. */
@@ -62,7 +62,7 @@ export interface CrossoverVerdict {
   crossover: boolean;
   tier: PlanTier;
   interval: BillingInterval;
-  /** What the account pays now, per interval: plan + packs, volume discounts applied. */
+  /** What the account pays now, per interval: plan + packs, volume and combo credits applied. */
   currentCents: number;
   /** The tier the account would move to, or null when none dominates for less. */
   candidateTier: PlanTier | null;
@@ -135,17 +135,43 @@ export function addonCostCents(
   return gross - credit;
 }
 
-/** Total per-interval spend: plan price plus every held pack. */
+/**
+ * What a set of add-on holdings nets on the invoice per interval: list, minus
+ * the combo credits the composition earns and the volume credits granted beside
+ * them — the SAME two derivations the invoice reconciler grants from
+ * (`grantPeriodicCredits`). Summing {@link addonCostCents} per holding left the
+ * combo credit out, overstating what an account holding a combo pays and so
+ * manufacturing a crossover against it.
+ */
+export function addonsNetCents(
+  addons: readonly AddonHolding[],
+  bundles: readonly BundleConfig[],
+  interval: BillingInterval,
+  combos: readonly ComboDiscountConfig[] = getComboDiscounts(),
+): number {
+  const held: AddonHolding[] = [];
+  let gross = 0;
+  for (const h of addons) {
+    const bundle = bundles.find((b) => b.id === h.bundleId);
+    if (!bundle || h.quantity <= 0) continue;
+    const quantity = bundle.stackable ? h.quantity : 1;
+    held.push({ bundleId: h.bundleId, quantity });
+    gross += priceForInterval(bundle.prices, interval) * quantity;
+  }
+  const credits = activeComboCredits(held, bundles, combos, interval).reduce((n, c) => n + c.creditCents, 0)
+    + volumeCredits(held, bundles, interval, combos).reduce((n, c) => n + c.creditCents, 0);
+  return gross - credits;
+}
+
+/** Total per-interval spend: plan price plus every held pack, net of volume and combo credits. */
 export function currentSpendCents(
   plan: BillingPlanConfig,
   addons: readonly AddonHolding[],
   bundles: readonly BundleConfig[],
   interval: BillingInterval,
+  combos: readonly ComboDiscountConfig[] = getComboDiscounts(),
 ): number {
-  return addons.reduce(
-    (sum, h) => sum + addonCostCents(h, bundles, interval),
-    priceForInterval(plan.prices, interval),
-  );
+  return priceForInterval(plan.prices, interval) + addonsNetCents(addons, bundles, interval, combos);
 }
 
 /**
@@ -218,15 +244,18 @@ export function evaluateCrossover(input: {
   addons: readonly AddonHolding[];
   plans: readonly BillingPlanConfig[];
   bundles: readonly BundleConfig[];
+  /** The active combo catalog; defaults to the configured one. */
+  combos?: readonly ComboDiscountConfig[];
 }): CrossoverVerdict {
   const { tier, interval, addons, plans, bundles } = input;
+  const combos = input.combos ?? getComboDiscounts();
   const planByTier = new Map(plans.map((p) => [p.tier, p]));
   const plan = planByTier.get(tier);
 
   const base: Pick<CrossoverVerdict, 'tier' | 'interval' | 'currentCents'> = {
     tier,
     interval,
-    currentCents: plan ? currentSpendCents(plan, addons, bundles, interval) : 0,
+    currentCents: plan ? currentSpendCents(plan, addons, bundles, interval, combos) : 0,
   };
   const none = (reason: CrossoverVerdict['reason']): CrossoverVerdict => ({
     ...base,
@@ -266,10 +295,7 @@ export function evaluateCrossover(input: {
     const keepsFeatures = current.features.every((f) => after.features.includes(f));
     if (regressions.length > 0 || !keepsFeatures) { sawRegression = true; continue; }
 
-    const candidateCents = kept.reduce(
-      (sum, h) => sum + addonCostCents(h, bundles, interval),
-      priceForInterval(candidatePlan.prices, interval),
-    );
+    const candidateCents = priceForInterval(candidatePlan.prices, interval) + addonsNetCents(kept, bundles, interval, combos);
     if (candidateCents >= base.currentCents) continue;
 
     // What the tier change retires BY ITSELF, asked of the same function the

@@ -98,3 +98,19 @@ describe('CreatePluginModal — upload drop zone', () => {
     expect(screen.getByText('Please select a .zip or .tar.gz file')).toBeInTheDocument();
   });
 });
+
+// POST /plugins/deploy-generated refuses more than PLUGIN_KEYWORDS_MAX keywords
+// (or one over PLUGIN_KEYWORD_MAX_LENGTH) and a description over
+// PLUGIN_DESCRIPTION_MAX: the wizard says so instead of sending them.
+describe('WizardPluginTab — catalog bounds', () => {
+  it('refuses over-cap keywords before deploying, and caps the description field', async () => {
+    render(<WizardPluginTab canPublish={false} onCreated={jest.fn<AnyFn>()} onClose={jest.fn<AnyFn>()} />);
+    expect(screen.getByLabelText('Description')).toHaveAttribute('maxLength', '2000');
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'my-lint' } });
+    fireEvent.change(screen.getByLabelText('Run commands'), { target: { value: 'npm run lint' } });
+    fireEvent.change(screen.getByLabelText('Keywords'), { target: { value: Array.from({ length: 11 }, (_, i) => `k${i}`).join(', ') } });
+    fireEvent.click(screen.getByRole('button', { name: /Create plugin/ }));
+    expect(await screen.findByText(/at most 10 keywords/i)).toBeInTheDocument();
+    expect(deployGeneratedPlugin).not.toHaveBeenCalled();
+  });
+});

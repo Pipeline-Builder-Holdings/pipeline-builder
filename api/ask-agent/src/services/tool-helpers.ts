@@ -127,6 +127,21 @@ export function peerRefusal(err: unknown, opts: { repository?: boolean } = {}): 
   return null;
 }
 
+/** How many validation issues a decline names — enough to fix the draft, not a dump. */
+const MAX_SCHEMA_ISSUES = 5;
+
+/**
+ * A target route's validator verdict on a draft, in one line: `path: message`
+ * per issue (`inputs.0.type: Invalid option …`). The messages are the shared
+ * api-core schemas' own — the exact 400 the route would answer — never a peer's
+ * response body.
+ */
+export function schemaProblems(error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }): string {
+  const shown = error.issues.slice(0, MAX_SCHEMA_ISSUES).map((i) => `${i.path.map(String).join('.') || '(root)'}: ${i.message}`);
+  const more = error.issues.length - shown.length;
+  return shown.join('; ') + (more > 0 ? `; and ${more} more` : '');
+}
+
 /** A plain object, or `{}` — never an array. */
 export function asRecord(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};

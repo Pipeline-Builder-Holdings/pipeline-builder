@@ -182,6 +182,14 @@ export const versions = {
     elevated(async (tx) => (await tx.insert(V()).values(values).returning())[0] as PluginListingVersion),
   update: (id: string, patch: Partial<PluginListingVersionInsert>): Promise<PluginListingVersion | null> =>
     elevated(async (tx) => first(await tx.update(V()).set(patch).where(eq(V().id, id)).returning())),
+  /**
+   * Deprecate a version that is NOT deprecated yet — the lock that makes one
+   * caller the first deprecation (its audit and its N14). Null when it already
+   * was, e.g. a concurrent deprecation won.
+   */
+  deprecateIfLive: (id: string, message: string | null, at: Date): Promise<PluginListingVersion | null> =>
+    elevated(async (tx) => first(await tx.update(V()).set({ deprecatedAt: at, deprecationMessage: message })
+      .where(and(eq(V().id, id), isNull(V().deprecatedAt))).returning())),
 };
 
 /**
@@ -432,14 +440,10 @@ export const reservedNames = {
     elevated(async (tx) => tx.select().from(RN()).orderBy(desc(RN().createdAt))),
   get: (name: string): Promise<EcosystemReservedName | null> =>
     elevated(async (tx) => first(await tx.select().from(RN()).where(eq(RN().name, name)))),
+  /** Reserve (or re-reserve) a name — one upsert, so two concurrent first writes don't collide on the key. */
   put: (name: string, reason: string | null, publisherId: string | null): Promise<EcosystemReservedName> =>
-    elevated(async (tx) => {
-      const existing = first(await tx.select().from(RN()).where(eq(RN().name, name)));
-      if (existing) {
-        return (await tx.update(RN()).set({ reason, publisherId }).where(eq(RN().name, name)).returning())[0] as EcosystemReservedName;
-      }
-      return (await tx.insert(RN()).values({ name, reason, publisherId }).returning())[0] as EcosystemReservedName;
-    }),
+    elevated(async (tx) => (await tx.insert(RN()).values({ name, reason, publisherId })
+      .onConflictDoUpdate({ target: [RN().name], set: { reason, publisherId } }).returning())[0] as EcosystemReservedName),
   remove: (name: string): Promise<boolean> =>
     elevated(async (tx) => (await tx.delete(RN()).where(eq(RN().name, name)).returning()).length > 0),
 };
@@ -449,11 +453,16 @@ const S = () => schema.ecosystemSetting;
 export const settings = {
   get: <T>(key: string): Promise<T | null> =>
     elevated(async (tx) => (first(await tx.select().from(S()).where(eq(S().key, key)))?.value as T | undefined) ?? null),
+  /**
+   * Write a setting — one upsert. A read-then-insert let two concurrent FIRST
+   * writes of a key (two replicas queueing a re-sign of one publisher, or
+   * marking one notice owed) both insert, and the loser's primary-key violation
+   * failed — and rolled back — the action around it.
+   */
   put: (key: string, value: unknown, by: string): Promise<void> =>
     elevated(async (tx) => {
-      const existing = first(await tx.select().from(S()).where(eq(S().key, key)));
-      if (existing) await tx.update(S()).set({ value, updatedBy: by, updatedAt: new Date() }).where(eq(S().key, key));
-      else await tx.insert(S()).values({ key, value, updatedBy: by });
+      await tx.insert(S()).values({ key, value, updatedBy: by })
+        .onConflictDoUpdate({ target: [S().key], set: { value, updatedBy: by, updatedAt: new Date() } });
     }),
   remove: (key: string): Promise<void> =>
     elevated(async (tx) => { await tx.delete(S()).where(eq(S().key, key)); }),

@@ -43,7 +43,7 @@ import { pipelineService, type Pipeline } from '../services/pipeline-service.js'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What the fix a row proposes clears (from the plugin service's remediation record). */
-export interface RemediationAdvisories {
+interface RemediationAdvisories {
   advisoryIds: string[];
   criticalCleared: number;
   highCleared: number;
@@ -102,6 +102,11 @@ async function remediationAdvisories(ids: readonly string[]): Promise<Map<string
     });
   }
   return out;
+}
+
+/** The advisories one row's fix clears — what GET carries for it, so an apply / dismiss answer agrees. */
+async function advisoriesOf(row: UpgradeRow): Promise<RemediationAdvisories | undefined> {
+  return (await remediationAdvisories([row.remediationId])).get(row.remediationId);
 }
 
 export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rolloutEngine): Router {
@@ -181,7 +186,7 @@ export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rol
       }
       const updated = (await loadPipelineRows(pipeline.id)).find((r) => r.id === row.id) ?? row;
       ctx.log('COMPLETED', 'Applied remediation proposal', { id: pipeline.id, upgradeId: row.id });
-      return sendSuccess(res, 200, { upgrade: upgradeDto(updated) });
+      return sendSuccess(res, 200, { upgrade: upgradeDto(updated, await advisoriesOf(updated)) });
     }));
 
   router.post('/:id/remediation-upgrades/:upgradeId/dismiss',
@@ -199,7 +204,7 @@ export function createRemediationUpgradeRoutes(engine: () => RolloutEngine = rol
         return sendError(res, 409, `This upgrade is ${row.state.replace(/_/g, ' ')}, not proposed.`, ErrorCode.REMEDIATION_STAGE_CONFLICT, { stage: row.state });
       }
       ctx.log('COMPLETED', 'Dismissed remediation proposal', { id: pipeline.id, upgradeId: row.id });
-      return sendSuccess(res, 200, { upgrade: upgradeDto({ ...row, state: 'dismissed' }) });
+      return sendSuccess(res, 200, { upgrade: upgradeDto({ ...row, state: 'dismissed' }, await advisoriesOf(row)) });
     }));
 
   return router;
