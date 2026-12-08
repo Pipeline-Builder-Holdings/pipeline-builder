@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b11004980e8c839ad75ba91c3a7ab7a2c8b2280ec8438e4b7a1f94c63b480797
+// SOURCE-SHA256: 399af923fee516675f01ab3792b5faf01a7668dc8044ac885bfcd5d5cf71ee29
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2061,7 +2061,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES",
               "unset (0, no limit published)",
-              "The grype-db volume's size limit, in bytes. Published as plugin_vuln_db_cache_limit_bytes next to the measured plugin_vuln_db_cache_bytes, so the PluginVulnDbCacheNearLimit alert can fire before the kubelet evicts the pod. Keep equal to the emptyDir sizeLimit (eks and ec2 set 20 Gi, minikube 12 Gi). Unset = no limit gauge, so the alert stays silent"
+              "The grype-db volume's size limit, in bytes. Published as plugin_vuln_db_cache_limit_bytes next to the measured plugin_vuln_db_cache_bytes, so the PluginVulnDbCacheNearLimit alert can fire before the kubelet evicts the pod. Keep equal to the emptyDir sizeLimit (every Kubernetes target sets 20 Gi). Unset = no limit gauge, so the alert stays silent"
             ],
             [
               "PLUGIN_RESCAN_ENABLED",
