@@ -73,3 +73,7 @@ fd48427855381242289395a52da6ab217fc1387e:deploy/local/certs/registry.key:private
 12ec89bca651f5d3b8bb09fa96030a333bc9009a:api/plugin/test/plugin-spec.test.ts:private-key:211
 12ec89bca651f5d3b8bb09fa96030a333bc9009a:packages/pipeline-manager/test/plugin-publish.test.ts:private-key:149
 12ec89bca651f5d3b8bb09fa96030a333bc9009a:packages/api-core/test/plugin-secret-files.test.ts:private-key:195
+# Synthetic: METRICS_SCRAPE_TOKEN fixture 'scrape-secret-0123456789' in the
+# scrape-gate middleware test — never a real token, set only in-process.
+6ae6d8d057f99fe7a766a6bbae1d2a5b60ab09be:packages/api-server/test/metrics-scrape-gate.test.ts:generic-api-key:38
+6ae6d8d057f99fe7a766a6bbae1d2a5b60ab09be:packages/api-server/test/metrics-scrape-gate.test.ts:generic-api-key:47
