@@ -135,7 +135,7 @@ const KNOWN_TECH_TERMS = [
 /** The known technology terms a prompt names as whole words ("pipeline" does not name "pip", nor "google" "go"). */
 function promptTechTerms(prompt: string): string[] {
   const text = prompt.toLowerCase();
-  return KNOWN_TECH_TERMS.filter((t) => new RegExp(`(?<![a-z0-9])${t.replace(/[.]/g, '\\.')}(?![a-z0-9])`).test(text));
+  return KNOWN_TECH_TERMS.filter((t) => new RegExp(`(?<![a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`).test(text));
 }
 
 /**

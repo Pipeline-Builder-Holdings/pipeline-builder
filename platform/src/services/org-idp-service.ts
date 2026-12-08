@@ -343,7 +343,7 @@ export class OrgIdpService {
    * re-injecting the stored plaintext before validation).
    */
   async upsert(actor: string, input: OrgIdpConfigCreate): Promise<OrgIdpConfigDto> {
-    const existing = await OrgIdpConfig.findOne({ organizationId: input.orgId }).select(WITH_SECRET);
+    const existing = await OrgIdpConfig.findOne({ organizationId: { $eq: input.orgId } }).select(WITH_SECRET);
     if (existing) {
       const before = { fingerprint: connectionFingerprint(existing), ssoRequired: !!existing.ssoRequired };
       if (input.protocol !== undefined) existing.protocol = input.protocol;

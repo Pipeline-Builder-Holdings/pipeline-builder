@@ -4,6 +4,16 @@
 import { createLogger, sendError, ErrorCode } from '@pipeline-builder/api-core';
 import type { Request, Response, NextFunction } from 'express';
 
+/**
+ * A request value made safe for a log line: CR/LF and other control characters
+ * are replaced, so a crafted URL (`%0d%0a` decoded by a proxy, or a raw byte)
+ * can't forge a second log entry.
+ */
+function logSafe(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f]/g, '?');
+}
+
 const logger = createLogger('platform-api');
 
 /**
@@ -67,7 +77,7 @@ export function errorHandler(
   // contain internal-state info (file paths, query fragments, secrets in
   // bad-config messages). Log the real details (stack included); respond generically.
   if (status >= 500) {
-    logger.error(`${req.method} ${req.originalUrl} - ${status}`, {
+    logger.error(`${req.method} ${logSafe(req.originalUrl)} - ${status}`, {
       message: err.message,
       stack: err.stack,
     });
@@ -77,7 +87,7 @@ export function errorHandler(
   // 4xx: the caller's mistake (malformed JSON, an oversized body), not ours — a
   // warning without a stack trace, so a client's bad requests don't read as
   // server faults in the error log.
-  logger.warn(`${req.method} ${req.originalUrl} - ${status}`, { message: err.message });
+  logger.warn(`${req.method} ${logSafe(req.originalUrl)} - ${status}`, { message: err.message });
   // Client-visible. Pick a code keyed on the status so clients can branch on it
   // instead of parsing the human message.
   sendError(res, status, err.message, pickClientErrorCode(status));

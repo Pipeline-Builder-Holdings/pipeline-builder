@@ -390,10 +390,16 @@ function patchDockerfile(contextDir: string, dockerfile: string) {
   // retry, so it is a typed client error (classified permanent), not the bare
   // ENOENT a retry would hit again. A MISSING context is a different failure —
   // the context's own recovery owns it — so that ENOENT still propagates.
-  if (!fs.existsSync(file) && fs.existsSync(contextDir)) {
-    throw new ValidationError(`Dockerfile "${dockerfile}" not found in the build context`);
+  // Read first and classify a failure after (no exists-then-read race).
+  let src: string;
+  try {
+    src = fs.readFileSync(file, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' && fs.existsSync(contextDir)) {
+      throw new ValidationError(`Dockerfile "${dockerfile}" not found in the build context`);
+    }
+    throw err;
   }
-  const src = fs.readFileSync(file, 'utf-8');
   // Instructions are case-insensitive, and a `FROM` may continue over several
   // `\`-terminated lines: the ENV goes after the LAST of them, or it would be
   // spliced into the middle of the FROM instruction.

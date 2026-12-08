@@ -318,7 +318,11 @@ describe('buildAndPush', () => {
   });
 
   it('refuses a present context with no Dockerfile as a typed (non-retryable) error, before buildctl runs', async () => {
-    mockExistsSync.mockImplementation((p: string) => !String(p).endsWith('Dockerfile'));
+    // The context is present; reading its Dockerfile fails with ENOENT (read first, no exists-then-read race).
+    mockReadFileSync.mockImplementation((file: string) => {
+      if (String(file).endsWith('Dockerfile')) throw Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' });
+      return readFileDefault(file);
+    });
     try {
       await expect(buildAndPush(makeRequest())).rejects.toThrow(ValidationError);
       await expect(buildAndPush(makeRequest())).rejects.toThrow('Dockerfile "Dockerfile" not found in the build context');
@@ -326,7 +330,7 @@ describe('buildAndPush', () => {
       // The registry credential written before the build is still removed.
       expect(mockRmSync).toHaveBeenCalled();
     } finally {
-      mockExistsSync.mockReturnValue(true);
+      mockReadFileSync.mockImplementation(readFileDefault);
     }
   });
 
