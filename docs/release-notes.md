@@ -57,6 +57,7 @@ Upgrading an account connector used to mean finding someone with AWS credentials
 - While a connector is upgrading, deploys through it answer `409 RUNNER_UPGRADING`; runs and stops keep working.
 - Audit events `pipeline.runner.upgrade.request` and `pipeline.runner.upgrade.complete`.
 - Releases up to 6.5.25 were published without provenance, so the first release a connector can upgrade itself to is the first one published by the updated release workflow.
+- **A failed run says why.** The **Failure** column on a pipeline's **Runs** tab used to show `—` for every failed run. It now shows the reason: a refused plugin's code and message, or for an ordinary build failure, the failed action's error message labelled with its failure category (for example `build`). Runs recorded before this release show their reason too.
 - **`docker-build` pushes to the platform image registry by default.** `REGISTRY_TYPE` now defaults to `platform` (it was `ecr`). The image goes to your org's namespace in the platform registry as `apps/<IMAGE_NAME>`, using the org's `registry-push` key, so it needs no registry or credentials of your own. A mistyped type such as `DOCKER_HUB` is read as `dockerhub`. An unknown type or missing credentials now fail the step before the build, instead of at `docker push`.
 
 ## December 2026: create and deploy from the dashboard
