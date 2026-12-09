@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bf1ae52c5c27a8d63403513ae61913e28ef8eef8b5c0c58a1c1215c22a56d260
+// SOURCE-SHA256: 32b24ccfd5d8abedf4415474b086958dc25aab28ead0bff54092626de57bd17d
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -97,7 +97,8 @@ export const releaseNotesTopic: HelpTopic = {
             "A notification when an upgrade finishes, with the failure's title and, when someone must act in AWS, the command to run.",
             "While a connector is upgrading, deploys through it answer 409 RUNNER_UPGRADING; runs and stops keep working.",
             "Audit events pipeline.runner.upgrade.request and pipeline.runner.upgrade.complete.",
-            "Releases up to 6.5.25 were published without provenance, so the first release a connector can upgrade itself to is the first one published by the updated release workflow."
+            "Releases up to 6.5.25 were published without provenance, so the first release a connector can upgrade itself to is the first one published by the updated release workflow.",
+            "A failed run says why. The Failure column on a pipeline's Runs tab used to show — for every failed run. It now shows the reason: a refused plugin's code and message, or for an ordinary build failure, the failed action's error message labelled with its failure category (for example build). Runs recorded before this release show their reason too."
           ]
         }
       ]
