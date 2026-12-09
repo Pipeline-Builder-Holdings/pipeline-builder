@@ -303,6 +303,35 @@ describe('PipelineBuilder', () => {
       });
     });
 
+    it('names the platform image registry, the org namespace and its push secret in the build env', () => {
+      // docker-build's default REGISTRY_TYPE=platform pushes the app image to
+      // the platform registry (there is no ECR to push to). It needs the
+      // EXTERNAL host CodeBuild pulls plugin images from, the org's namespace,
+      // and the registry-push secret every project can already read (the
+      // default build image pulls with it).
+      const { template } = build(baseProps({ orgId: 'org-42', pipelineId: 'pl-99' }));
+      template.hasResourceProperties('AWS::CodeBuild::Project', {
+        Environment: Match.objectLike({
+          EnvironmentVariables: Match.arrayWith([
+            { Name: 'PB_IMAGE_REGISTRY', Type: 'PLAINTEXT', Value: 'registry.example.com' },
+            { Name: 'PB_IMAGE_NAMESPACE', Type: 'PLAINTEXT', Value: 'org-org-42' },
+            { Name: 'PB_REGISTRY_SECRET_NAME', Type: 'PLAINTEXT', Value: 'pipeline-builder/org-42/registry-push' },
+          ]),
+        }),
+      });
+    });
+
+    it('puts the system org\'s app images under system/', () => {
+      const { template } = build(baseProps({ orgId: '000000000000000000000001', pipelineId: 'pl-99' }));
+      template.hasResourceProperties('AWS::CodeBuild::Project', {
+        Environment: Match.objectLike({
+          EnvironmentVariables: Match.arrayWith([
+            { Name: 'PB_IMAGE_NAMESPACE', Type: 'PLAINTEXT', Value: 'system' },
+          ]),
+        }),
+      });
+    });
+
     it('refuses to synth without an orgId (the bootstrap pull credential is per org)', () => {
       // Without an orgId there is no per-org registry secret to pull the
       // toolchain image with — and no platform-secret grant could be scoped
