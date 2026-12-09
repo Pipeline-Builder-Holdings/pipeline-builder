@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, isReservedSecretName, MANAGED_TOOLCHAIN } from '@pipeline-builder/api-core';
+import { createLogger, isReservedSecretName, MANAGED_TOOLCHAIN, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { Duration, SecretValue, Stack } from 'aws-cdk-lib';
 import { BuildEnvironmentVariableType, BuildSpec, Cache, ComputeType as CDKComputeType, LinuxBuildImage, LocalCacheMode, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
@@ -354,6 +354,36 @@ export function resolveDefaultBuildImage(scope: Construct, orgId: string | undef
   const image = resolvePluginImage(scope, { ...bootstrap, buildType: 'prebuilt' }, orgId);
   if (!image) fail('the registry config is not loaded (IMAGE_REGISTRY_HOST / the platform URL)');
   return image as IBuildImage;
+}
+
+/** Build-env names for the platform image registry an app image is pushed to (docker-build `REGISTRY_TYPE=platform`). */
+export const PLATFORM_IMAGE_REGISTRY_ENV = 'PB_IMAGE_REGISTRY';
+export const PLATFORM_IMAGE_NAMESPACE_ENV = 'PB_IMAGE_NAMESPACE';
+export const PLATFORM_REGISTRY_SECRET_ENV = 'PB_REGISTRY_SECRET_NAME';
+
+/**
+ * Where a step pushes the org's own app images: the platform image registry's
+ * EXTERNAL host (the one CodeBuild already pulls plugin images from), the org's
+ * namespace (`system` for the system org, `org-<orgId>` otherwise; the only one
+ * its `registry:push` credential may write), and that credential's secret name.
+ * Every CodeBuild project can read the secret: the default build image pulls
+ * with it. Null when the registry config is not loaded or names no host, the
+ * same state in which no plugin image can be pinned either.
+ */
+export function platformImageRegistryEnv(orgId: string): Record<string, string> | null {
+  let registry;
+  try {
+    registry = Config.get('registry');
+  } catch {
+    return null;
+  }
+  if (!registry?.host && !registry?.pullHost) return null;
+  const { host, portPart } = resolveExternalPullTarget(registry);
+  return {
+    [PLATFORM_IMAGE_REGISTRY_ENV]: `${host}${portPart}`,
+    [PLATFORM_IMAGE_NAMESPACE_ENV]: orgId === SYSTEM_ORG_ID ? 'system' : `org-${orgId}`,
+    [PLATFORM_REGISTRY_SECRET_ENV]: CoreConstants.secretPath(orgId, REGISTRY_CREDENTIAL_SECRET),
+  };
 }
 
 /**

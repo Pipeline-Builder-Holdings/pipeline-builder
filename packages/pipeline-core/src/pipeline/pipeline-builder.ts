@@ -37,7 +37,7 @@ import {
 } from '../core/metadata-builder.js';
 import type { CodeBuildDefaults } from '../core/network-types.js';
 import { resolveNetwork } from '../core/network.js';
-import { createCodeBuildStep, curatedSelfMutationImage, getComputeType, resolveDefaultBuildImage } from '../core/pipeline-helpers.js';
+import { createCodeBuildStep, curatedSelfMutationImage, getComputeType, platformImageRegistryEnv, resolveDefaultBuildImage } from '../core/pipeline-helpers.js';
 import { PIPELINE_REGISTRATION_SECRET_ENV, PIPELINE_REGISTRATION_SECRET_LEAF } from '../core/pipeline-registration.js';
 import { MetadataKeys, TriggerType } from '../core/pipeline-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
@@ -400,7 +400,7 @@ export class PipelineBuilder extends Construct {
         ? CoreConstants.secretPath(props.orgId, PIPELINE_REGISTRATION_SECRET_LEAF)
         : undefined;
 
-      const codeBuildDefaults = this.resolveDefaults(this.config.defaults, uniqueId, props.pipelineId, platformSecretName, registrationSecretName, serverConfig.platformUrl, defaultBuildImage);
+      const codeBuildDefaults = this.resolveDefaults(this.config.defaults, uniqueId, props.pipelineId, platformSecretName, registrationSecretName, serverConfig.platformUrl, defaultBuildImage, props.orgId);
 
       // Resolve IAM role: explicit prop wins, else `iam:role` metadata, else let
       // CDK auto-create the pipeline role (codepipeline.amazonaws.com principal).
@@ -679,6 +679,7 @@ export class PipelineBuilder extends Construct {
     registrationSecretName: string | undefined,
     platformUrl: string,
     defaultBuildImage: IBuildImage,
+    orgId: string | undefined,
   ): CodeBuildOptions | undefined {
     // Per-pipeline network config wins; otherwise fall back to an env-driven
     // global VPC (internal / inside-AWS-only mode) so every pipeline's
@@ -707,6 +708,10 @@ export class PipelineBuilder extends Construct {
       PLATFORM_BASE_URL: { value: platformUrl },
       ...(pipelineId && { PIPELINE_ID: { value: pipelineId } }),
       ...(platformSecretName && { PLATFORM_SECRET_NAME: { value: platformSecretName } }),
+      // Where docker-build's default REGISTRY_TYPE=platform pushes the org's app
+      // image: the platform registry's external host, the org namespace, and the
+      // registry-push secret (see platformImageRegistryEnv).
+      ...Object.fromEntries(Object.entries((orgId && platformImageRegistryEnv(orgId)) ?? {}).map(([k, v]) => [k, { value: v }])),
       // The registration key's secret NAME (only the synth role may read it).
       ...(registrationSecretName && { [PIPELINE_REGISTRATION_SECRET_ENV]: { value: registrationSecretName } }),
       // PLATFORM_TLS_VERIFY=false (dev self-signed platform): every CodeBuild

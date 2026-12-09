@@ -2309,6 +2309,39 @@ tests:
               summary: "plugin has restarted 6 times in an hour"
               description: "plugin in pod plugin-abc-123 is restarting repeatedly. An OOMKill looks the same from here, because the kubelet just restarts the container - check the last state before assuming a crash: kubectl -n pipeline-builder describe pod plugin-abc-123 | grep -A5 'Last State'. A rung change on Postgres restarts its container ONCE by design and will not reach this threshold."
 
+  # REGRESSION (2026-12-09): a StatefulSet pod restarted under the same name has
+  # two cAdvisor series per container for a few minutes (old and new cgroup).
+  # The rule must still evaluate (one alert, not a "multiple matches" error),
+  # and a container with no limit (0) must not divide by it.
+  - interval: 1m
+    input_series:
+      - series: 'container_memory_working_set_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica",id="/old"}'
+        values: '500000000+0x30'
+      - series: 'container_memory_working_set_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica",id="/new"}'
+        values: '980000000+0x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica",id="/old"}'
+        values: '1073741824+0x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="pipeline-builder",pod="postgres-replica-0",container="postgres-replica",id="/new"}'
+        values: '1073741824+0x30'
+      - series: 'container_memory_working_set_bytes{namespace="pipeline-builder",pod="unlimited-0",container="unlimited"}'
+        values: '900000000+0x30'
+      - series: 'container_spec_memory_limit_bytes{namespace="pipeline-builder",pod="unlimited-0",container="unlimited"}'
+        values: '0+0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: compute
+              tenancy: platform
+              namespace: pipeline-builder
+              pod: postgres-replica-0
+              container: postgres-replica
+            exp_annotations:
+              summary: "postgres-replica is at 91.27% of its memory limit"
+              description: "postgres-replica (pod postgres-replica-0) has been within 10% of its memory limit for 15 minutes, so the next allocation spike gets it OOMKilled - a SIGKILL, which drops in-flight requests and leaves any leader lock it held to expire on its TTL. Check nodejs_external_memory_bytes first to tell an off-heap growth (Buffers, uploads, a PDF render) from a heap one; the remedy differs."
+
   # ---- Memory: container, node, OOMKills, and the Redis noeviction cliff --
   # 95% of the limit fires; 80% must not. Working-set legitimately runs high
   # because it counts page cache the kernel would reclaim rather than kill for,

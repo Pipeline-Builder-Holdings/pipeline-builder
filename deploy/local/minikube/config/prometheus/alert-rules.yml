@@ -4212,9 +4212,18 @@ groups:
       # 90%, because working-set legitimately sits high — it includes page cache
       # the kernel would reclaim under pressure rather than kill for.
       - alert: ContainerMemoryNearLimit
+        # `max by` on both sides: a StatefulSet pod restarted under the SAME name
+        # (postgres-replica-0, redis-0, …) briefly has two cAdvisor series per
+        # container — the old cgroup's and the new one's — and a bare one-to-one
+        # division then fails to EVALUATE ("multiple matches for labels") until
+        # the stale one ages out, firing PrometheusRuleEvaluationFailing
+        # (2026-12-09, a postgres-replica restart). `> 0` on the limit leaves out
+        # containers with no memory limit (reported as 0) instead of dividing by it.
         expr: |
-          container_memory_working_set_bytes
-          / on (namespace, pod, container) container_spec_memory_limit_bytes > 0.90
+          max by (namespace, pod, container) (container_memory_working_set_bytes{container!=""})
+          / on (namespace, pod, container)
+          max by (namespace, pod, container) (container_spec_memory_limit_bytes{container!=""} > 0)
+          > 0.90
         for: 15m
         labels:
           severity: warning
