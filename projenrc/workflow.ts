@@ -740,7 +740,7 @@ export class Workflow extends Component {
                     name: 'Verify npm provenance attestations',
                     if: '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}',
                     env: { AFFECTED_LIBS: '${{ steps.check.outputs.AFFECTED_LIBS }}' },
-                    run: 'set -euo pipefail && for lib in $(jq -r \'.[]\' <<< "$AFFECTED_LIBS"); do v=$(jq -r .version "packages/$lib/package.json"); url=""; for i in 1 2 3 4 5 6; do url=$(npm view "@pipeline-builder/$lib@$v" dist.attestations.url 2>/dev/null || true); [ -n "$url" ] && break; sleep 10; done; if [ -z "$url" ]; then echo "::error::@pipeline-builder/$lib@$v was published without a provenance attestation"; exit 1; fi; echo "@pipeline-builder/$lib@$v provenance: $url"; done',
+                    run: 'set -euo pipefail && for lib in $(jq -r \'.[]\' <<< "$AFFECTED_LIBS"); do v=$(jq -r .version "packages/$lib/package.json"); url=""; for i in $(seq 1 40); do url=$(npm view "@pipeline-builder/$lib@$v" dist.attestations.url 2>/dev/null || true); [ -n "$url" ] && break; sleep 15; done; if [ -z "$url" ]; then echo "::error::@pipeline-builder/$lib@$v was published without a provenance attestation"; exit 1; fi; echo "@pipeline-builder/$lib@$v provenance: $url"; done',
                 },
                 {
                     // Source / npm dependency SBOM (CycloneDX) for the whole
