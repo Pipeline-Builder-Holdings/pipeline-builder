@@ -163,6 +163,24 @@ export function isSessionUsable(session: StoredSession | undefined): session is 
 }
 
 /**
+ * How long a stored session may go without a renewal before the next command
+ * renews it anyway. The platform's idle clock only moves when the CLI renews
+ * (the refresh carries `activity: 'user'`), and the access token lives far
+ * longer (2 h) than the idle timeout (15 min by default, an org may shorten it
+ * to 5): renewing only at token expiry let every CLI session idle out at 2 h
+ * however many commands ran. Under the 5-minute minimum, so a person running
+ * commands keeps their session under any org's timeout.
+ */
+export const ACTIVITY_RENEW_AFTER_MS = 4 * 60_000;
+
+/** True when the session was stored (signed in or renewed) recently enough that
+ *  a command need not renew it to report activity. */
+export function isActivityFresh(session: StoredSession | undefined): boolean {
+  const saved = session?.savedAt ? Date.parse(session.savedAt) : NaN;
+  return Number.isFinite(saved) && Date.now() - saved < ACTIVITY_RENEW_AFTER_MS;
+}
+
+/**
  * Run `fn` holding the machine-wide REFRESH LOCK (`~/.pipeline-manager/refresh.lock`,
  * created exclusively).
  *
