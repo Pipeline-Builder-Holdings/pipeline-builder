@@ -122,6 +122,10 @@ export const pnpmWorkspaceYamlOptions: PnpmWorkspaceYamlOptions = {
   // - @esbuild-kit/core-utils>esbuild → 0.28.2: GHSA-67mh-4wv8-2f99 (Moderate,
   //   dev server), only under drizzle-kit's loader; scoped to that parent so the
   //   repo's own esbuild is untouched.
+  // - mongodb-memory-server-core>mongodb → 7.9.1: GHSA-qmhq-mh7j-xr7c
+  //   (Critical, SRV validation, fixed >=7.8.0). mongodb-memory-server 11.4.0
+  //   (test-only) pins mongodb 7.5.0; the services already resolve 7.9.1.
+  //   Scoped to that parent; drop it when mongodb-memory-server moves to 12.
   overrides: {
     'cross-spawn@7': '7.1.2',
     'ws@8': '8.23.1',
@@ -133,6 +137,7 @@ export const pnpmWorkspaceYamlOptions: PnpmWorkspaceYamlOptions = {
     'minimatch@10': '11.0.10',
     'minimatch@11': '11.0.10',
     '@esbuild-kit/core-utils>esbuild': '0.28.2',
+    'mongodb-memory-server-core>mongodb': '7.9.1',
   },
   // There is NO release-age quarantine and no per-scope exclusion list (see
   // minimumReleaseAge above). What is left of supply-chain screening for the
