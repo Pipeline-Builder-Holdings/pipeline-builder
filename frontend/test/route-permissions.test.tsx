@@ -880,6 +880,44 @@ const CONTROLS: Control[] = [
     },
   },
   {
+    control: 'Upgrade an account connector (Account connectors)',
+    file: 'pages/dashboard/runners.tsx',
+    // The page's read gate IS `org_settings:write` (nav → page-access); the
+    // dashboard only lists, and every own connector's Upgrade lives on that
+    // page behind its one step-up dialog. The progress poll (GET …/upgrade)
+    // rides the same gate.
+    gateFiles: ['src/components/runners/RunnersDashboard.tsx', 'src/components/runners/RunnerUpgradeAction.tsx'],
+    permissions: [],
+    pagePermissions: ['org_settings:write'],
+    page: '/dashboard/runners',
+    stepUp: true,
+    minAssurance: 2,
+    routes: [
+      'pipeline POST /pipelines/runners/:id/upgrade',
+      'pipeline GET /pipelines/runners/:id/upgrade',
+    ],
+    behaviour: {
+      mount: page('../pages/dashboard/runners'),
+      api: {
+        getPipelineRunners: {
+          available: true, unavailableReason: null, platformEgressIps: null,
+          own: [{
+            id: 'r1', orgId: 'org-1', label: 'prod', functionUrl: null, shareWithTeams: false, version: '6.5.24', regions: ['us-east-1'],
+            health: 'healthy', status: 'active', lastDeliveryAt: null, createdAt: '2026-11-19T00:00:00Z', jwksUrl: 'https://pb.test/jwks.json',
+            pipelineCount: 0, capabilities: ['upgrade:1'], shareDeploysWithTeams: false, pipelinePrefixes: [], enableDeploy: null,
+            awsAccountId: '111111111111', awsHomeRegion: 'us-east-1', accountMismatchId: null, homeRegionMismatch: null, reporting: null, isDefault: false,
+            latestVersion: '6.5.25', updateAvailable: true, upgradeAvailableAt: '2026-12-01T00:00:00Z', upgrade: null,
+            upgradeInstructions: { command: 'npx @pipeline-builder/pipeline-manager@6.5.25 infra setup-account --self-upgrade', selfUpgradeAvailable: true },
+          }],
+          inherited: [],
+          signingKey: null,
+          defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: '6.5.25',
+        },
+      },
+      find: button(/^upgrade prod to 6\.5\.25$/i),
+    },
+  },
+  {
     control: 'Deploy a never-deployed pipeline through a pipeline runner (pipeline page banner, and the create flow\'s next step)',
     file: 'pages/dashboard/pipelines/[id].tsx',
     // The panel mounts only for a viewer who may write the pipeline
@@ -3613,6 +3651,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   'platform POST /users': { category: 'sysadmin-console', why: '"Add user" on pages/dashboard/users.tsx (systemAdminOnly). The route table lists members:manage, but createUserByAdmin (platform/src/controllers/user-admin.ts) refuses anyone who is not a system admin — the same gate as the page. With isSuperAdmin the route also demands aal2 + a second-factor step-up (conditionalGates on the table), so the page confirms that create in a requireStrongFactor StepUpModal (pinned in CONDITIONAL_STEP_UP_CONTROLS).' },
   'pipeline POST /pipelines/admin/orgs/:orgId/runner-signing-key/revoke': { category: 'sysadmin-console', why: '"Revoke key" per row on pages/dashboard/admin/runner-signing-keys.tsx (nav: systemOrgOnly + orgs:read), shown enabled only with `can(\'orgs:manage\')` — the route\'s requireSystemOrgPermission — and confirmed in a StepUpModal whose token it forwards.' },
   'pipeline GET /pipelines/admin/runner-signing-keys': { category: 'sysadmin-console', why: 'The operator status table on pages/dashboard/admin/runner-signing-keys.tsx (nav: systemOrgOnly + orgs:read). The route also requires an MFA-grade session (aal2), which every system-org console session already holds. Read-only: key ids, states and dates, never key material.' },
+  'pipeline GET /pipelines/admin/runners': { category: 'sysadmin-console', why: 'The Runner fleet table on pages/dashboard/admin/runners.tsx (nav: systemOrgOnly + orgs:read); the route also requires an MFA-grade session (aal2), which every system-org console session already holds. Read-only: each connector\'s version against its org\'s own target, health and latest upgrade, never a function URL or AWS account id.' },
   'pipeline GET /pipelines/admin/runner-deliveries': { category: 'sysadmin-console', why: 'Reads the Pause all pipeline runs toggle state for pages/dashboard/admin/runner-signing-keys.tsx (nav: systemOrgOnly + orgs:read); the route also requires an MFA-grade session (aal2).' },
   'pipeline PUT /pipelines/admin/runner-deliveries': { category: 'sysadmin-console', why: '"Pause all pipeline runs" / "Resume pipeline runs" on pages/dashboard/admin/runner-signing-keys.tsx, enabled only with `can(\'orgs:manage\')` (the route\'s requireSystemOrgPermission) and confirmed in a StepUpModal whose token it forwards.' },
   'pipeline POST /pipelines/internal/runner-signing-keys/reencrypt': { category: 'machine-only', why: 'Service-principal route (callers: platform): re-wraps the runner signing-key rows after a SECRET_ENCRYPTION_KEY or per-org KMS rotation, called by platform\'s rotation flow after its own Mongo re-encrypt (and run in-process by the pipeline service\'s reencrypt-runner-keys script). No user token is admitted.' },

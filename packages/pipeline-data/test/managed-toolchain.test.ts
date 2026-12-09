@@ -24,6 +24,10 @@ import {
   resolveManagedToolchain,
   resolveManagedToolchainHalf,
   resolveManagedToolchainWith,
+  platformRunnerTargetVersion,
+  platformRunnerTargetVersionWith,
+  runnerTargetVersion,
+  runnerTargetVersionWith,
   setManagedToolchainDepsForTests,
   toolchainOrgChain,
   type ManagedToolchainDeps,
@@ -489,6 +493,52 @@ describe('listEligibleReleases — eligibility as a list', () => {
     try {
       expect((await listEligibleReleases(ROOT)).releases.map((r) => r.releaseVersion)).toEqual(['1.0.0']);
       expect((await readOrgToolchainOverview(ROOT)).effective).toMatchObject({ releaseVersion: '1.0.0', resolvedVia: 'default' });
+    } finally {
+      setManagedToolchainDepsForTests(null);
+    }
+  });
+});
+
+describe('runnerTargetVersion — what an account connector upgrades to', () => {
+  const setManager = (version: string, value: string) => pg.query(
+    'UPDATE plugins SET metadata = jsonb_set(metadata, \'{toolchain.pipelineManager}\', to_jsonb($2::text)) WHERE name = \'pipeline-bootstrap\' AND version = $1', [version, value]);
+
+  it('is the pipelineManager of the org\'s EFFECTIVE release, with that release\'s publish time', async () => {
+    await release('1.0.0');
+    await release('1.1.0');
+    await setManager('1.1.0', '3.5.0');
+    await setPlatformDefault('1.0.0');
+    await orgDefault(MID, '1.1.0');
+    const created = (await pg.query<{ created_at: Date }>("SELECT created_at FROM toolchain_release WHERE release_version = '1.1.0'")).rows[0]!.created_at;
+    // A team under MID follows MID's org default; an unrelated org the platform default.
+    expect(await runnerTargetVersionWith(deps(), TEAM)).toEqual({ version: '3.5.0', releasedAt: created });
+    expect(await runnerTargetVersionWith(deps(), OTHER)).toMatchObject({ version: '3.4.0' });
+    // The platform's own target ignores every org's settings.
+    expect(await platformRunnerTargetVersionWith(deps())).toMatchObject({ version: '3.4.0' });
+  });
+
+  it('is null when nothing resolves, or the release names no STABLE pipeline-manager version', async () => {
+    expect(await runnerTargetVersionWith(deps(), TEAM)).toBeNull();
+    expect(await platformRunnerTargetVersionWith(deps())).toBeNull();
+    await release('1.0.0');
+    await setPlatformDefault('1.0.0');
+    await setManager('1.0.0', '3.5.0-rc.1');
+    expect(await runnerTargetVersionWith(deps(), TEAM)).toBeNull();
+    expect(await platformRunnerTargetVersionWith(deps())).toBeNull();
+    await pg.exec("UPDATE plugins SET metadata = '{}'::jsonb WHERE name = 'pipeline-bootstrap'");
+    expect(await runnerTargetVersionWith(deps(), TEAM)).toBeNull();
+  });
+
+  it('a hierarchy failure propagates (never another org\'s target), and the production entry points use the injected deps', async () => {
+    await release('1.0.0');
+    await setPlatformDefault('1.0.0');
+    await orgDefault(ROOT, '1.0.0');
+    const broken = { ...deps(), getParent: jest.fn(async () => { throw new Error('platform down'); }) } as unknown as ManagedToolchainDeps;
+    await expect(runnerTargetVersionWith(broken, TEAM)).rejects.toThrow(/platform down/);
+    setManagedToolchainDepsForTests(deps());
+    try {
+      expect(await runnerTargetVersion(TEAM)).toMatchObject({ version: '3.4.0' });
+      expect(await platformRunnerTargetVersion()).toMatchObject({ version: '3.4.0' });
     } finally {
       setManagedToolchainDepsForTests(null);
     }

@@ -235,8 +235,8 @@ const baseDefaults = {
 
 /** esbuild command that bundles a Lambda entry into one self-contained ESM file
  *  (the Lambda Node runtime provides `@aws-sdk/*`). */
-const LAMBDA_BUNDLE = (entry: string, outfile: string): string =>
-  `esbuild ${entry} --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=${outfile}`;
+const LAMBDA_BUNDLE = (entry: string, outfile: string, target = 'node26'): string =>
+  `esbuild ${entry} --bundle --platform=node --format=esm --target=${target} --external:@aws-sdk/* --log-level=warning --outfile=${outfile}`;
 
 const pkgDefaults = {
 ...baseDefaults,
@@ -1011,9 +1011,31 @@ manager.addPackageIgnore('/dist/js/');
 // platform-credential code), the runner, and the EventBridge events handler —
 // bundled from pipeline-events' source into this release, so setup never
 // downloads anything.
-manager.postCompileTask.exec(LAMBDA_BUNDLE('src/lambda/token-renew-handler.ts', 'dist/lambda/token-renew-handler.js'));
-manager.postCompileTask.exec(LAMBDA_BUNDLE('src/lambda/runner-handler.ts', 'dist/lambda/runner-handler.js'));
-manager.postCompileTask.exec(LAMBDA_BUNDLE('../pipeline-events/src/index.ts', 'dist/lambda/events-handler.js'));
+//
+// Every bundle inlines the package version as PB_COMPILED_VERSION
+// (src/lambda/compiled-version.ts): what the runner reports and an upgrade is
+// checked against — never an env value. Read from package.json WHEN BUNDLING,
+// not when synthesizing: `nx release` bumps the version after this file is
+// synthesized, and the release workflow re-runs `bundle` after that bump.
+//
+// The self-upgrade pair runs in the stack's upgrade CodeBuild project (Node 20):
+// runner-upgrade-job.js (src/upgrade/job.ts; setup-account pins it in the
+// template bucket by sha256) and account-template-render.js (the renderer a
+// connector runs from the NEW release, sandboxed, base template embedded).
+const COMPILED_VERSION_DEFINE = '--define:PB_COMPILED_VERSION=$(node -p "JSON.stringify(require(\'./package.json\').version)")';
+const MANAGER_BUNDLE = (entry: string, outfile: string, opts: { target?: string; minify?: boolean } = {}): string =>
+  `${LAMBDA_BUNDLE(entry, outfile, opts.target)} ${COMPILED_VERSION_DEFINE}${opts.minify ? ' --minify' : ''}`;
+const managerBundle = manager.addTask('bundle', { description: 'Bundle the account connector Lambdas and the self-upgrade job / renderer into dist/lambda (with the package version compiled in)' });
+managerBundle.exec(MANAGER_BUNDLE('src/lambda/token-renew-handler.ts', 'dist/lambda/token-renew-handler.js'));
+managerBundle.exec(MANAGER_BUNDLE('src/lambda/runner-handler.ts', 'dist/lambda/runner-handler.js'));
+managerBundle.exec(MANAGER_BUNDLE('../pipeline-events/src/index.ts', 'dist/lambda/events-handler.js'));
+managerBundle.exec(MANAGER_BUNDLE('src/upgrade/job.ts', 'dist/lambda/runner-upgrade-job.js', { target: 'node20', minify: true }));
+managerBundle.exec(MANAGER_BUNDLE('src/upgrade/render-entry.ts', 'dist/lambda/account-template-render.js', { target: 'node20' }));
+manager.postCompileTask.spawn(managerBundle);
+// The self-upgrade protocol this release speaks (api-core SELF_UPGRADE_PROTOCOL,
+// pinned equal by test/upgrade-packaging.test.ts): a connector's upgrade job
+// installs only a release that declares the protocol it was set up with.
+manager.package.addField('pipelineBuilder', { selfUpgradeProtocol: 1 });
 manager.postCompileTask.exec('copyfiles -f ./cdk.json dist/ --verbose --error');
 manager.postCompileTask.exec('copyfiles -f ./config.yml dist/ --verbose --error');
 manager.postCompileTask.exec('copyfiles -f ./src/templates/*.json dist/templates/ --verbose --error');

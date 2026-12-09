@@ -25,9 +25,9 @@ import {
   AWS_REGION_PATTERN, DEPLOY_GRANT_PATTERN, DEPLOY_IMAGE_DIGEST_PATTERN, DEPLOY_JOB_IMAGE_REPOSITORY, DEPLOY_JOB_MODES,
   RUN_REQUEST_ALG, RUN_REQUEST_CLOCK_SKEW_SECONDS, RUN_REQUEST_ISS, RUN_REQUEST_MAX_LIFETIME_SECONDS, RUN_REQUEST_TYP, RUNNER_ACTIONS,
   INSPECT_BUILD_ID_PATTERN, INSPECT_CONNECTION_ACTIONS, INSPECT_MAX_READS, INSPECT_REPO_PATTERN, inspectConnectionRepositoryProblem,
-  SOURCE_ACTIONS, SOURCE_HOST_PATTERN, SOURCE_ORG_ID_PATTERN, SOURCE_OWNER_PATTERN,
+  SOURCE_ACTIONS, SOURCE_HOST_PATTERN, SOURCE_ORG_ID_PATTERN, SOURCE_OWNER_PATTERN, isStableSemver, UPGRADE_BUILD_ID_PATTERN,
   type DeployJobMode, type RepositoryRead, type RunClaims, type RunDeployClaim, type RunInspectClaim, type RunInspectConnectionClaim, type RunnerAction,
-  type RunSourcesClaim,
+  type RunSourcesClaim, type RunUpgradeClaim, type RunUpgradeStatusClaim,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { CONNECTION_ARN_PATTERN, gitBranchProblem, githubOwnerProblem, repositoryReadProblem, subdirectoryProblem } from '@pipeline-builder/api-core/pipeline-source';
 
@@ -225,8 +225,11 @@ export async function verifyRunRequest(
   const isSourceAction = (SOURCE_ACTIONS as readonly string[]).includes(action);
   const isInspect = action === 'inspect_repository';
   const isInspectConnection = (INSPECT_CONNECTION_ACTIONS as readonly string[]).includes(action);
-  // A ping, the source actions and the inspections are about the runner's account, not one pipeline.
-  if (action !== 'ping' && !isSourceAction && !isInspect && !isInspectConnection && !isNonEmptyString(c.pipelineId)) throw new SignatureError('missing pipelineId');
+  const isUpgrade = action === 'upgrade';
+  const isUpgradeStatus = action === 'upgrade_status';
+  // A ping, the source actions, the inspections and the upgrade actions are about the runner's account (or stack), not one pipeline.
+  const accountWide = action === 'ping' || isSourceAction || isInspect || isInspectConnection || isUpgrade || isUpgradeStatus;
+  if (!accountWide && !isNonEmptyString(c.pipelineId)) throw new SignatureError('missing pipelineId');
   if ((action === 'stop' || action === 'status') && !isNonEmptyString(c.executionId)) throw new SignatureError('missing executionId');
   let hint: RunClaims['hint'];
   if (c.hint !== undefined && c.hint !== null) {
@@ -251,6 +254,10 @@ export async function verifyRunRequest(
   const inspect = isInspect ? parseInspectClaim(c.inspect) : undefined;
   if (!isInspectConnection && c.inspectConnection !== undefined) throw new SignatureError('unexpected inspectConnection claim');
   const inspectConnection = isInspectConnection ? parseInspectConnectionClaim(c.inspectConnection, INSPECT_CONNECTION_CLAIM_KIND[action as keyof typeof INSPECT_CONNECTION_CLAIM_KIND]) : undefined;
+  if (!isUpgrade && c.upgrade !== undefined) throw new SignatureError('unexpected upgrade claim');
+  const upgrade = isUpgrade ? parseUpgradeClaim(c.upgrade) : undefined;
+  if (!isUpgradeStatus && c.upgradeStatus !== undefined) throw new SignatureError('unexpected upgradeStatus claim');
+  const upgradeStatus = isUpgradeStatus ? parseUpgradeStatusClaim(c.upgradeStatus) : undefined;
   if (takesBuild) {
     if (!isNonEmptyString(c.deployRequestId) || c.deployRequestId.length > 128) throw new SignatureError('missing deployRequestId');
     if (typeof c.buildId !== 'string' || !BUILD_ID_PATTERN.test(c.buildId)) throw new SignatureError('malformed buildId');
@@ -271,6 +278,8 @@ export async function verifyRunRequest(
     ...(sources ? { sources } : {}),
     ...(inspect ? { inspect } : {}),
     ...(inspectConnection ? { inspectConnection } : {}),
+    ...(upgrade ? { upgrade } : {}),
+    ...(upgradeStatus ? { upgradeStatus } : {}),
     // Informational only (logged, echoed after cleaning): never checked, never a reason to refuse.
     ...(typeof c.name === 'string' ? { name: c.name } : {}),
     requestedBy: c.requestedBy,
@@ -285,6 +294,23 @@ export const STACK_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9-]{0,127}$/;
 export const TOOLCHAIN_RELEASE_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
 /** A CodeBuild build id: `<project>:<uuid>` (no account id, no ARN). */
 export const BUILD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{1,254}:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The `upgrade` claim block: exactly a stable x.y.z target (it rides into a CodeBuild env override). */
+function parseUpgradeClaim(raw: unknown): RunUpgradeClaim {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SignatureError('missing upgrade claim');
+  const u = raw as Record<string, unknown>;
+  if (!isStableSemver(u.targetVersion)) throw new SignatureError('malformed upgrade targetVersion');
+  return { targetVersion: u.targetVersion };
+}
+
+/** The `upgradeStatus` claim block: the upgrade's request id and one of this stack's upgrade builds. */
+function parseUpgradeStatusClaim(raw: unknown): RunUpgradeStatusClaim {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new SignatureError('missing upgradeStatus claim');
+  const u = raw as Record<string, unknown>;
+  if (!isNonEmptyString(u.requestId) || u.requestId.length > 128) throw new SignatureError('missing upgradeStatus requestId');
+  if (typeof u.buildId !== 'string' || !UPGRADE_BUILD_ID_PATTERN.test(u.buildId)) throw new SignatureError('malformed upgradeStatus buildId');
+  return { requestId: u.requestId, buildId: u.buildId };
+}
 
 /** The `deploy` claim block of a deploy / undeploy, every field checked; the mode must be the action. */
 function parseDeployClaim(raw: unknown, action: 'deploy' | 'undeploy'): RunDeployClaim {

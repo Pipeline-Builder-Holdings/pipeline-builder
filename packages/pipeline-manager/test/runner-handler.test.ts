@@ -8,12 +8,19 @@
  * every AWS / HTTP / clock dependency faked.
  */
 
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, it, expect } from '@jest/globals';
+import { buildSync } from 'esbuild';
 import { awsError, claims, clock, fakeFetch, fakeSender, makeKey, signJws, type SentCommand, INSPECT_CONFIG } from './helpers/runner-fixtures.js';
 
 const {
   createRunner, configFromEnv, isAllowed, parsePipelineArn, accountFromFunctionArn, handler, _resetRunnerForTests,
 } = await import('../src/lambda/runner-handler.js');
+const { COMPILED_VERSION } = await import('../src/lambda/compiled-version.js');
 type RunnerConfig = import('../src/lambda/runner-handler.js').RunnerConfig;
 
 const ACCOUNT = '123456789012';
@@ -87,7 +94,7 @@ describe('helpers', () => {
 
   it('configFromEnv validates required settings', () => {
     const env = { PLATFORM_BASE_URL: 'https://p/', ALLOWED_REGIONS: 'us-east-1, eu-west-2', ALLOWED_PIPELINE_PREFIXES: 'acme-', RUNNER_ID: 'r1', INSPECT_PROJECT_NAME: 'pipeline-builder-inspect-r1', INSPECT_RESULTS_BUCKET: 'results', AWS_REGION: 'us-east-1' };
-    expect(configFromEnv(env)).toMatchObject({ platformBaseUrl: 'https://p', allowedRegions: ['us-east-1', 'eu-west-2'], runnerId: 'r1', version: '0.0.0' });
+    expect(configFromEnv(env)).toMatchObject({ platformBaseUrl: 'https://p', allowedRegions: ['us-east-1', 'eu-west-2'], runnerId: 'r1', version: COMPILED_VERSION, upgrade: { enabled: false } });
     expect(() => configFromEnv({ ...env, ALLOWED_REGIONS: '' })).toThrow(/ALLOWED_REGIONS/);
     expect(() => configFromEnv({ ...env, ALLOWED_PIPELINE_PREFIXES: '' })).toThrow(/PREFIXES/);
     // Push-only: no mode switch, no key — a leftover MODE / KEY_SECRET_NAME changes nothing.
@@ -270,8 +277,10 @@ describe('response vocabulary', () => {
     expect(t.aws).toEqual([]);
   });
 
-  it('every response carries runnerVersion (RUNNER_VERSION, semver default 0.0.0)', async () => {
-    expect(configFromEnv({ PLATFORM_BASE_URL: 'https://p', ALLOWED_REGIONS: 'us-east-1', ALLOWED_PIPELINE_PREFIXES: 'a-', INSPECT_PROJECT_NAME: 'pipeline-builder-inspect-r1', INSPECT_RESULTS_BUCKET: 'results', AWS_REGION: 'us-east-1' }).version).toBe('0.0.0');
+  it('every response carries runnerVersion (the version compiled into the bundle; RUNNER_VERSION is not read)', async () => {
+    const env = { PLATFORM_BASE_URL: 'https://p', ALLOWED_REGIONS: 'us-east-1', ALLOWED_PIPELINE_PREFIXES: 'a-', INSPECT_PROJECT_NAME: 'pipeline-builder-inspect-r1', INSPECT_RESULTS_BUCKET: 'results', AWS_REGION: 'us-east-1' };
+    expect(configFromEnv(env).version).toBe(COMPILED_VERSION);
+    expect(configFromEnv({ ...env, RUNNER_VERSION: '99.0.0' }).version).toBe(COMPILED_VERSION);
     const t = setup({ tagging: tagged({ 'us-east-1': [arn('us-east-1', 'acme-app')] }) });
     const bodies = [
       (await t.send()).body,
@@ -472,5 +481,42 @@ describe('push handler', () => {
       process.env = saved;
       _resetRunnerForTests();
     }
+  });
+});
+
+describe('the compiled version (what every reply reports as runnerVersion)', () => {
+  const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version as string;
+
+  /** Bundle compiled-version.ts the way the post-compile step does (optionally with the version define) and read its export in a fresh node. */
+  function bundledVersion(define?: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'pb-compiled-version-'));
+    try {
+      const out = join(dir, 'index.mjs');
+      buildSync({
+        entryPoints: [fileURLToPath(new URL('../src/lambda/compiled-version.ts', import.meta.url))],
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        target: 'node20',
+        outfile: out,
+        logLevel: 'silent',
+        ...(define ? { define: { PB_COMPILED_VERSION: JSON.stringify(define) } } : {}),
+      });
+      return execFileSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(out).href)}); process.stdout.write(m.COMPILED_VERSION);`], { encoding: 'utf8' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('from source (tsc build, tests): the package version', () => {
+    expect(COMPILED_VERSION).toBe(pkgVersion);
+  });
+
+  it('in a bundle: the PB_COMPILED_VERSION define, inlined (no package.json at run time)', () => {
+    expect(bundledVersion('9.8.7')).toBe('9.8.7');
+  });
+
+  it('a bundle built without the define and no package.json beside it reports 0.0.0 (never a borrowed value)', () => {
+    expect(bundledVersion()).toBe('0.0.0');
   });
 });

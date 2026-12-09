@@ -165,6 +165,19 @@ export async function inspectThroughConnection(
   const deadline = Date.now() + (opts.deadlineMs ?? INSPECT_CONNECTION_DEADLINE_MS);
 
   opts.onProgress?.('starting');
+  // Marked busy for the whole read (an upgrade of this runner waits for it); the mark expires on its own.
+  const busyToken = await deps.activity.begin(runner.id, (opts.deadlineMs ?? INSPECT_CONNECTION_DEADLINE_MS) + 60_000);
+  try {
+    return await inspectWhileMarked(deps, runner, region, req, opts, pollMs, deadline);
+  } finally {
+    await deps.activity.end(runner.id, busyToken).catch(() => undefined);
+  }
+}
+
+/** {@link inspectThroughConnection} once the runner is marked busy: start, poll, the snapshot. */
+async function inspectWhileMarked(
+  deps: RunnerDeps, runner: RunnerRow, region: string, req: ConnectionReadRequest, opts: ConnectionReadOptions, pollMs: number, deadline: number,
+): Promise<RepositorySnapshot> {
   const started = await deliverPush(deps, runner, {
     runnerId: runner.id,
     requestId: deps.newId(),

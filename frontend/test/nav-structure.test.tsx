@@ -97,7 +97,7 @@ describe('sidebar sections', () => {
     expect(sidebarTitles('Build')).toEqual(['Pipelines', 'Templates', 'Plugins', 'Publisher']);
     expect(sidebarTitles('Run')).toEqual(['Deployments', 'Executions', 'Builds', 'Logs', 'Observability']);
     expect(sidebarTitles('Insights')).toEqual(['Reports', 'Compliance', 'Audit log']);
-    expect(sidebarTitles('Organization')).toEqual(['Members', 'Usage & billing', 'Org settings']);
+    expect(sidebarTitles('Organization')).toEqual(['Members', 'Usage & billing', 'Org settings', 'Account connectors']);
   });
 
   it('splits Platform into four sub-groups, in order', () => {
@@ -105,7 +105,7 @@ describe('sidebar sections', () => {
     const groups = groupNavItems(platform.items.filter((i) => !i.paletteOnly));
     expect(groups.map((g) => [g.group, g.items.map((i) => i.title)])).toEqual([
       ['Tenants', ['All organizations', 'All users']],
-      ['Catalog', ['Registry', 'Toolchain', 'Ecosystem', 'Plugin retention', 'Runner signing keys']],
+      ['Catalog', ['Registry', 'Toolchain', 'Ecosystem', 'Plugin retention', 'Runner signing keys', 'Runner fleet']],
       ['Commerce', ['Billing admin', 'Campaigns', 'Discounts', 'Promotions', 'Offers']],
       ['Operations', ['Support queue', 'Cascade outbox', 'Platform settings']],
     ]);

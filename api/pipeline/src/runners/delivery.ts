@@ -13,8 +13,9 @@
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import {
   DEPLOY_BUILD_STATES, DEPLOY_STAGES, INSPECT_MAX_REPLY_BYTES, RUNNER_DEPLOY_METRICS, EXPECTED_OUTCOMES, isDeployJobResultCode, isRunnerKeyServiceUnavailable, parsePipelinePrefixes, parseRunnerCapabilities,
-  RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_ERROR_CODES,
+  RUNNER_DELIVERY_FAILURE_CLASSES, RUNNER_ERROR_CODES, RUNNER_UPGRADE_STAGES, UPGRADE_BUILD_ID_PATTERN, isRunnerUpgradeResultCode,
   type DeployBuildState, type DeployJobResultCode, type DeployStage, type RunnerCapability, type RunnersUnavailableReason,
+  type RunnerUpgradeResultCode, type RunnerUpgradeStage,
   claimRegion, parseRunnerReplyIdentity, parseRunnerReporting, type RunnerReplyIdentity, type RunnerReportingHealth,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import {
@@ -53,6 +54,9 @@ export type ReplyVerdict =
     reporting?: RunnerReportingHealth;
     stage?: DeployStage | null;
     resultCode?: DeployJobResultCode | null;
+    /** `upgrade_status`: the upgrade job's stage and result code (null when unreported or unknown). */
+    upgradeStage?: RunnerUpgradeStage | null;
+    upgradeResultCode?: RunnerUpgradeResultCode | null;
     /** `sources` (list_sources): the listing, parsed and kept to what can be trusted. */
     sources?: RunnerSourcesReply;
     /** `repository_reads` (inspect_repository): one status (and body) per read, bodies checked by the reader. */
@@ -165,10 +169,11 @@ export function interpretReply(status: number, body: unknown): ReplyVerdict {
 const BUILD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,254}:[0-9a-f-]{36}$/;
 
 /**
- * The deploy details an outcome must carry, validated against the fixed lists:
+ * The build details an outcome must carry, validated against the fixed lists:
  * `deploying` / `undeploying` a build id; `deploy_status` a build state (stage
  * and result code optional, dropped when unknown); `deploy_cancelled` a build
- * state. Null when a required one is missing or malformed (the answer is
+ * state; `upgrading` an upgrade build id; `upgrade_status` a build state (the
+ * upgrade job's stage and result code optional, dropped when unknown). Null when a required one is missing or malformed (the answer is
  * RUNNER_ERROR); {} for every other outcome.
  */
 function deployDetailsOf(outcome: RunnerOutcome, b: Record<string, unknown>): Partial<Extract<ReplyVerdict, { kind: 'success' }>> | null {
@@ -185,6 +190,14 @@ function deployDetailsOf(outcome: RunnerOutcome, b: Record<string, unknown>): Pa
     }
     case 'deploy_cancelled':
       return state ? { buildState: state } : null;
+    case 'upgrading':
+      return typeof b.buildId === 'string' && UPGRADE_BUILD_ID_PATTERN.test(b.buildId) ? { buildId: b.buildId } : null;
+    case 'upgrade_status': {
+      if (!state) return null;
+      const upgradeStage = typeof b.stage === 'string' && (RUNNER_UPGRADE_STAGES as readonly string[]).includes(b.stage) ? b.stage as RunnerUpgradeStage : null;
+      const upgradeResultCode = isRunnerUpgradeResultCode(b.resultCode) ? b.resultCode : null;
+      return { buildState: state, upgradeStage, upgradeResultCode };
+    }
     default:
       return {};
   }

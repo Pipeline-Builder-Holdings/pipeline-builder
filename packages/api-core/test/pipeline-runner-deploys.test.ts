@@ -21,8 +21,8 @@ import {
   DEPLOY_JOB_OVERRIDE_ENV, DEPLOY_JOB_PROTOCOL_VERSION, DEPLOY_JOB_RESULT_CODES, DEPLOY_REQUEST_STATUSES, DEPLOY_RESULT_OK,
   DEPLOY_SESSION_LEAVES, DEPLOY_SESSION_PATTERN, DEPLOY_SESSION_PREFIX, DEPLOY_SETUP_COMMAND, DEPLOY_STAGES, DEPLOY_TARGET_REASONS,
   EXPECTED_OUTCOMES, IN_PROGRESS_RUN_REQUEST_STATUSES, PENDING_RUN_REQUEST_STATUSES, RUN_REQUEST_ACTIONS, RUN_REQUEST_STATUSES,
-  RUN_REQUEST_TTL_MS, RUNNER_ACTIONS, RUNNER_CAPABILITIES, RUNNER_DEPLOY_ERROR_CODES, RUNNER_DEPLOY_ERRORS, RUNNER_DEPLOY_METRICS,
-  RUNNER_ERROR_CODES, RUNNER_ERRORS, RUNNER_OUTCOMES, RUNNER_TUNABLE_DEFAULTS, RUNNER_TUNABLE_MINIMUMS, TERMINAL_RUN_REQUEST_STATUSES,
+  RUN_REQUEST_TTL_MS, RUNNER_ACTIONS, UPGRADE_ACTION_CAPABILITY, RUNNER_CAPABILITIES, RUNNER_DEPLOY_ERROR_CODES, RUNNER_DEPLOY_ERRORS, RUNNER_DEPLOY_METRICS,
+  RUNNER_ERROR_CODES, RUNNER_ERRORS, RUNNER_OUTCOMES, STACK_RETAINED_REASONS, RUNNER_TUNABLE_DEFAULTS, RUNNER_TUNABLE_MINIMUMS, TERMINAL_RUN_REQUEST_STATUSES,
   UNDEPLOY_REQUEST_STATUSES, deployBuildState, deployFailureOf, deployGrantEncryptionContext, deployGrantTtlMs, deployLogGroupName,
   deployLogHint, deployProjectName, isDeployJobResultCode, isRunnerDeployErrorCode, isTerminalRunRequestStatus, parsePipelinePrefixes,
   parseRunnerCapabilities, pipelineNameMatchesPrefixes, runnerDeployPath, runnerSupportsAction, runnerTunable,
@@ -43,13 +43,15 @@ describe('deploy actions and outcomes', () => {
     expect([...RUN_REQUEST_ACTIONS]).toEqual(['start', 'stop', 'probe', 'deploy', 'undeploy']);
   });
 
-  it('has only per-stack capabilities, and gates only the deploy actions (on deploy:1)', () => {
-    expect([...RUNNER_CAPABILITIES]).toEqual(['deploy:1', 'events:1']);
+  it('has only per-stack capabilities, and gates the deploy actions on deploy:1 (the upgrade actions on upgrade:1)', () => {
+    expect([...RUNNER_CAPABILITIES]).toEqual(['deploy:1', 'events:1', 'upgrade:1']);
     expect(DEPLOY_CAPABILITY).toBe('deploy:1');
     expect(Object.keys(DEPLOY_ACTION_CAPABILITY).sort()).toEqual(['deploy', 'deploy_cancel', 'deploy_status', 'undeploy']);
+    const gated = (a: string): boolean => a in DEPLOY_ACTION_CAPABILITY || a in UPGRADE_ACTION_CAPABILITY;
     for (const a of RUNNER_ACTIONS) {
-      expect([a, runnerSupportsAction([], a)]).toEqual([a, !(a in DEPLOY_ACTION_CAPABILITY)]);
-      expect([a, runnerSupportsAction(['deploy:1'], a)]).toEqual([a, true]);
+      expect([a, runnerSupportsAction([], a)]).toEqual([a, !gated(a)]);
+      expect([a, runnerSupportsAction(['deploy:1'], a)]).toEqual([a, !(a in UPGRADE_ACTION_CAPABILITY)]);
+      expect([a, runnerSupportsAction(['deploy:1', 'upgrade:1'], a)]).toEqual([a, true]);
     }
     // An unknown capability enables nothing.
     expect(runnerSupportsAction(['deploy:2'], 'deploy')).toBe(false);
@@ -304,7 +306,11 @@ describe('the session facade', () => {
 
 describe('deploy targets', () => {
   it('names why a runner is not deployable', () => {
-    expect([...DEPLOY_TARGET_REASONS]).toEqual(['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection']);
+    expect([...DEPLOY_TARGET_REASONS]).toEqual(['deploy_not_enabled', 'unhealthy', 'prefix_mismatch', 'team_deploys_not_shared', 'region', 'source_connection', 'runner_upgrading']);
+  });
+
+  it('names why a purge keeps a stack, including a runner that is being upgraded', () => {
+    expect([...STACK_RETAINED_REASONS]).toEqual(['no_runner', 'runner_not_deploy_capable', 'toolchain_too_old', 'no_stack', 'undeploy_not_queued', 'runner_upgrading']);
   });
 });
 

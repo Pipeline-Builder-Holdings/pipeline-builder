@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Command } from 'commander';
 import {
-  changesUrl, NPM_KEYS_URL, npmBinFor, PACKAGE_NAME, registerUpgradeOption, selfUpgrade, signatureValid, SKIP_VERIFY_ENV, systemDeps, UPGRADE_SINCE,
+  changesUrl, NPM_KEYS_URL, npmBinFor, PACKAGE_NAME, registerUpgradeOption, selfUpgrade, SKIP_VERIFY_ENV, systemDeps, UPGRADE_SINCE,
   type RunResult, type UpgradeDeps,
 } from '../src/commands/upgrade.js';
 import { ERROR_CODES } from '../src/utils/error-handler.js';
@@ -286,22 +286,6 @@ describe('selfUpgrade --upgrade-check', () => {
     const d = deps({ self: '/work/app/node_modules/@pipeline-builder/pipeline-manager' });
     expect(selfUpgrade(true, d, { check: true })).toBe(1);
     expect(out()).toContain('update it with whatever installed it');
-  });
-});
-
-describe('signatureValid', () => {
-  const release = (sig: string, keyid = KEYID) => ({ version: LATEST, integrity: integrityFor(LATEST), signatures: [{ keyid, sig }] });
-  const keys = new Map((JSON.parse(KEYS_JSON) as { keys: Array<{ keyid: string; key: string }> }).keys.map((k) => [k.keyid, k.key]));
-
-  it('accepts the registry signature over name@version:integrity', () => {
-    expect(signatureValid(release(sigFor(LATEST)), keys)).toBe(true);
-  });
-
-  it('rejects a signature over a different version, an unknown keyid, garbage, or a missing integrity', () => {
-    expect(signatureValid(release(sigFor('4.4.1')), keys)).toBe(false);
-    expect(signatureValid(release(sigFor(LATEST), 'SHA256:other'), keys)).toBe(false);
-    expect(signatureValid(release('not-base64-der'), keys)).toBe(false);
-    expect(signatureValid({ ...release(sigFor(LATEST)), integrity: undefined }, keys)).toBe(false);
   });
 });
 

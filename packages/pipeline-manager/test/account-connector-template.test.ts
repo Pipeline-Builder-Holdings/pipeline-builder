@@ -74,14 +74,18 @@ describe('the connector Lambdas run on Graviton', () => {
 });
 
 describe('every role takes the permissions boundary', () => {
-  it('in the account stack and the forwarder', () => {
-    for (const tpl of [buildAccountTemplate({ regions: ['us-east-1'], prefixes: ['acme-'] }), buildForwarderTemplate(['acme-'])] as Json[]) {
-      const roles = Object.entries(tpl.Resources).filter(([, v]: [string, Json]) => v.Type === 'AWS::IAM::Role');
-      expect(roles.length).toBeGreaterThan(0);
-      for (const [, v] of roles as Array<[string, Json]>) {
-        expect(v.Properties.PermissionsBoundary).toEqual({ 'Fn::If': ['HasPermissionsBoundary', { Ref: 'PermissionsBoundaryArn' }, { Ref: 'AWS::NoValue' }] });
-      }
+  const OPERATOR = { 'Fn::If': ['HasPermissionsBoundary', { Ref: 'PermissionsBoundaryArn' }, { Ref: 'AWS::NoValue' }] };
+  it('in the account stack (the effective one: the operator\'s, else the connector boundary with self-upgrade) and the forwarder (the operator\'s)', () => {
+    const roles = (tpl: Json) => Object.entries(tpl.Resources).filter(([, v]: [string, Json]) => v.Type === 'AWS::IAM::Role') as Array<[string, Json]>;
+    const account = roles(buildAccountTemplate({ regions: ['us-east-1'], prefixes: ['acme-'] }));
+    expect(account.length).toBeGreaterThan(0);
+    for (const [id, v] of account) {
+      expect([id, v.Properties.PermissionsBoundary]).toEqual([id, id === 'UpgradeRole' ? OPERATOR
+        : { 'Fn::If': ['HasPermissionsBoundary', { Ref: 'PermissionsBoundaryArn' }, { 'Fn::If': ['UseSelfUpgrade', { Ref: 'ConnectorBoundaryPolicy' }, { Ref: 'AWS::NoValue' }] }] }]);
     }
+    const forwarder = roles(buildForwarderTemplate(['acme-']));
+    expect(forwarder.length).toBeGreaterThan(0);
+    for (const [, v] of forwarder) expect(v.Properties.PermissionsBoundary).toEqual(OPERATOR);
   });
 });
 

@@ -90,7 +90,7 @@ describe('unavailable (paused / no secret encryption / no tables)', () => {
     deps.availability.available = false;
     deps.availability.reason = reason;
     const list = await call('get', '/runners');
-    expect(list.body.data).toEqual({ available: false, unavailableReason: reason, platformEgressIps: null, own: [], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false });
+    expect(list.body.data).toEqual({ available: false, unavailableReason: reason, platformEgressIps: null, own: [], inherited: [], signingKey: null, defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null });
     const gate = res();
     const next = jest.fn();
     await requireRunnersAvailable({} as never, gate as never, next);
@@ -511,6 +511,123 @@ describe('runner admin', () => {
     await expect(call('patch', '/runners/:id', { params: { id: '00000000-0000-4000-8000-000000000001' }, body: {} })).rejects.toThrow('db down');
     await expect(call('post', '/runners/:id/test', { params: { id: '00000000-0000-4000-8000-000000000001' } })).rejects.toThrow('db down');
     await expect(call('delete', '/runners/:id', { params: { id: '00000000-0000-4000-8000-000000000001' } })).rejects.toThrow('db down');
+  });
+});
+
+describe('connector self-upgrade', () => {
+  const HOUR = 3_600_000;
+  /** An own, healthy upgrade:1 connector on 1.0.0; the org's target 1.1.0 was released 25 h ago; the org key exists. */
+  async function upgradable() {
+    await (await import('../../src/runners/keys.js')).generateOrgKey(deps, ORG, { userId: 'u' });
+    const r0 = runnerRow({ capabilities: ['upgrade:1'], version: '1.0.0', awsHomeRegion: 'us-east-1' });
+    deps.store.runners.set(r0.id, r0);
+    deps.targets.set(ORG, { version: '1.1.0', releasedAt: new Date(deps.now() - 25 * HOUR) });
+    return r0;
+  }
+
+  it('GET /runners carries latestRunnerVersion and each runner\'s upgrade fields; unavailable answers null', async () => {
+    const r0 = await upgradable();
+    const list = await call('get', '/runners');
+    expect(list.body.data.latestRunnerVersion).toBe('1.1.0');
+    expect(list.body.data.own[0]).toMatchObject({ id: r0.id, latestVersion: '1.1.0', updateAvailable: true, upgrade: null, upgradeInstructions: { selfUpgradeAvailable: true } });
+    deps.availability.available = false;
+    expect((await call('get', '/runners')).body.data.latestRunnerVersion).toBeNull();
+  });
+
+  it('POST /runners/:id/upgrade → 202 the queued upgrade (reused on a repeat), audited { fromVersion, targetVersion, requestId, reused }', async () => {
+    const r0 = await upgradable();
+    const { upgradeProjectName } = await import('@pipeline-builder/api-core/pipeline-runners');
+    deps.fetchMock.mockResolvedValueOnce(reply(200, { outcome: 'upgrading', buildId: `${upgradeProjectName(r0.id)}:0f8fad5b-d9cb-469f-a165-70867728950e` }));
+    const first = await call('post', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect(first.statusCode).toBe(202);
+    expect(first.body.data).toEqual({
+      requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      status: 'running',
+      fromVersion: '1.0.0',
+      targetVersion: '1.1.0',
+      stage: 'starting',
+      errorCode: null,
+      requestedAt: expect.any(String),
+      finishedAt: null,
+      reused: false,
+    });
+    const requestId = first.body.data.requestId;
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'pipeline.runner.upgrade.request',
+      actorId: 'user-1',
+      orgId: ORG,
+      targetType: 'pipeline_runner',
+      targetId: r0.id,
+      details: { fromVersion: '1.0.0', targetVersion: '1.1.0', requestId, reused: false },
+    }));
+    const again = await call('post', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect([again.statusCode, again.body.data.requestId, again.body.data.reused]).toEqual([202, requestId, true]);
+    expect(mockAudit).toHaveBeenLastCalledWith(expect.objectContaining({ details: expect.objectContaining({ requestId, reused: true }) }));
+    // GET answers the latest upgrade.
+    const read = await call('get', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect([read.statusCode, read.body.data.requestId, read.body.data.status]).toEqual([200, requestId, 'running']);
+    expect(read.body.data).not.toHaveProperty('reused');
+    expect(JSON.stringify([bodies, mockAudit.mock.calls])).not.toContain(URL_A);
+  });
+
+  it('a refusal answers its code and is audited outcome failure with { reason } only', async () => {
+    const r0 = await upgradable();
+    deps.targets.set(ORG, { version: '1.0.0', releasedAt: null });
+    const r = await call('post', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect([r.statusCode, r.body.code]).toEqual([409, 'RUNNER_UP_TO_DATE']);
+    expect(mockAudit).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'pipeline.runner.upgrade.request', targetId: r0.id, outcome: 'failure', details: { reason: 'RUNNER_UP_TO_DATE' },
+    }));
+    // Too new: the time it becomes available rides along.
+    const released = new Date(deps.now() - HOUR);
+    deps.targets.set(ORG, { version: '1.1.0', releasedAt: released });
+    const tooNew = await call('post', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect(tooNew.body).toMatchObject({ code: 'RUNNER_UPGRADE_TOO_NEW', details: { upgradeAvailableAt: new Date(released.getTime() + 24 * HOUR).toISOString() } });
+    expect(deps.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('the org\'s 4th upgrade within the hour answers 429 RUNNER_UPGRADE_RATE_LIMITED', async () => {
+    const r0 = await upgradable();
+    deps.limiter.hit = async () => false;
+    const r = await call('post', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect([r.statusCode, r.body.code]).toEqual([429, 'RUNNER_UPGRADE_RATE_LIMITED']);
+  });
+
+  it('no upgrade yet: GET answers 200 null; another org\'s runner or an unknown id: 404 on GET and POST', async () => {
+    const r0 = await upgradable();
+    const foreign = runnerRow({ orgId: PARENT, capabilities: ['upgrade:1'] }); deps.store.runners.set(foreign.id, foreign);
+    const none = await call('get', '/runners/:id/upgrade', { params: { id: r0.id } });
+    expect([none.statusCode, none.body.data]).toEqual([200, null]);
+    expect((await call('get', '/runners/:id/upgrade', { params: { id: foreign.id } })).statusCode).toBe(404);
+    expect((await call('get', '/runners/:id/upgrade', { params: { id: 'nope' } })).statusCode).toBe(404);
+    expect((await call('post', '/runners/:id/upgrade', { params: { id: foreign.id } })).body.code).toBe('NOT_FOUND');
+  });
+
+  it('PATCH / confirm-account answer the runner with its upgrade fields', async () => {
+    const r0 = await upgradable();
+    const r = await call('patch', '/runners/:id', { params: { id: r0.id }, body: { label: 'renamed' } });
+    expect(r.body.data.runner).toMatchObject({ label: 'renamed', latestVersion: '1.1.0', updateAvailable: true });
+  });
+});
+
+describe('GET /pipelines/admin/runners (operators)', () => {
+  it('pages the fleet with the summary; validates the query; rows carry no URL or account id', async () => {
+    deps.targets.set(ORG, { version: '1.1.0', releasedAt: null });
+    const a = runnerRow({ label: 'a', version: '1.0.0', awsAccountId: '1'.repeat(12) }); deps.store.runners.set(a.id, a);
+    const b = runnerRow({ label: 'b', version: '1.1.0', health: 'unreachable' }); deps.store.runners.set(b.id, b);
+    const r = await call('get', '/admin/runners', { user: operator, query: { limit: '1' } });
+    expect(r.statusCode).toBe(200);
+    expect(r.body.data).toMatchObject({ total: 2, limit: 1, offset: 0, summary: { total: 2, outdated: 1, upgrading: 0, failedUpgrades: 0, unreachable: 1 } });
+    expect(r.body.data.runners).toEqual([expect.objectContaining({ id: a.id, orgName: expect.any(String), latestVersion: '1.1.0', outdated: true })]);
+    expect(JSON.stringify(r.body)).not.toMatch(new RegExp(`${'1'.repeat(12)}|functionUrl|lambda-url`));
+    const filtered = await call('get', '/admin/runners', { user: operator, query: { outdated: 'false', health: 'unreachable' } });
+    expect(filtered.body.data.runners.map((x: { id: string }) => x.id)).toEqual([b.id]);
+    expect(filtered.body.data).toMatchObject({ total: 1, limit: 50, offset: 0 });
+    expect((await call('get', '/admin/runners', { user: operator, query: { upgrade: 'running' } })).body.data.runners).toEqual([]);
+    for (const query of [{ limit: '0' }, { limit: '201' }, { offset: '-1' }, { outdated: 'yes' }, { upgrade: 'requested' }, { health: 'offline' }]) {
+      const bad = await call('get', '/admin/runners', { user: operator, query });
+      expect([bad.statusCode, bad.body.code]).toEqual([400, 'VALIDATION_ERROR']);
+    }
   });
 });
 

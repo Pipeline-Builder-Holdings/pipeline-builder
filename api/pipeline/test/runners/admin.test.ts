@@ -3,8 +3,8 @@
 
 /** Register (URL check + signed ping), update, test, revoke and list. */
 
-import { describe, expect, it } from '@jest/globals';
-import { listRunners, registerRunner, revokeRunner, runnerDto, runnerEnableDeploy, testRunner, updateRunner } from '../../src/runners/admin.js';
+import { describe, expect, it, jest } from '@jest/globals';
+import { listRunners, registerRunner, revokeRunner, runnerDto, runnerDtoFor, runnerEnableDeploy, testRunner, updateRunner } from '../../src/runners/admin.js';
 import { claimsOf, ORG, PARENT, PIPE, reply, runnerRow, testDeps, URL_A } from '../helpers/runner-fakes.js';
 
 async function refusal(p: Promise<unknown>) {
@@ -230,7 +230,94 @@ describe('listRunners / runnerDto', () => {
     expect(inherited).toEqual([expect.objectContaining({ id: inh.id, functionUrl: null, fromOrgId: PARENT, fromOrgName: expect.any(String) })]);
     expect(Object.keys(runnerDto(own, ORG)).sort()).toEqual(['capabilities', 'createdAt', 'enableDeploy', 'functionUrl', 'health', 'id', 'jwksUrl', 'label', 'lastDeliveryAt', 'orgId', 'pipelineCount', 'pipelinePrefixes', 'regions', 'shareDeploysWithTeams', 'shareWithTeams', 'status', 'version',
       // The account connector: pinned account and home region, a pending change, reporting health.
-      'awsAccountId', 'awsHomeRegion', 'accountMismatchId', 'homeRegionMismatch', 'reporting', 'isDefault'].sort());
+      'awsAccountId', 'awsHomeRegion', 'accountMismatchId', 'homeRegionMismatch', 'reporting', 'isDefault',
+      // Self-upgrade: the owning org's target, whether it is newer, when a one-click upgrade is allowed, the latest upgrade, the manual command.
+      'latestVersion', 'updateAvailable', 'upgradeAvailableAt', 'upgrade', 'upgradeInstructions'].sort());
+  });
+
+  it('upgrade fields: each runner against its OWNING org\'s target; the latest upgrade and the command for the owner only', async () => {
+    const deps = testDeps();
+    deps.ancestors.push(PARENT);
+    const released = new Date('2026-11-18T00:00:00Z');
+    deps.targets.set(ORG, { version: '1.3.0', releasedAt: released });
+    deps.targets.set(PARENT, { version: '1.0.0', releasedAt: released });
+    const own = runnerRow({ label: 'own', version: '1.2.0', capabilities: ['upgrade:1', 'events:1'], awsHomeRegion: 'us-east-1', regions: ['us-east-1', 'eu-west-1'], pipelinePrefixes: ['acme-'] });
+    const plain = runnerRow({ label: 'plain', version: '1.3.0' });
+    const inh = runnerRow({ orgId: PARENT, label: 'parent', version: '0.9.0', capabilities: ['upgrade:1'] });
+    for (const r of [own, plain, inh]) deps.store.runners.set(r.id, r);
+    const { upgrade } = await deps.store.insertUpgrade({
+      runnerId: own.id,
+      orgId: ORG,
+      status: 'failed',
+      fromVersion: '1.2.0',
+      targetVersion: '1.3.0',
+      errorCode: 'UPGRADE_TIMED_OUT',
+      requestedBy: 'u',
+      requestedAt: new Date('2026-11-19T00:00:00Z'),
+      deadlineAt: new Date('2026-11-19T00:45:00Z'),
+      finishedAt: new Date('2026-11-19T00:45:00Z'),
+    });
+    await deps.store.insertUpgrade({ runnerId: inh.id, orgId: PARENT, status: 'succeeded', targetVersion: '0.9.0', requestedBy: 'u', deadlineAt: new Date() });
+    const list = await listRunners(deps, ORG);
+    expect(list.latestRunnerVersion).toBe('1.3.0');
+    expect(list.own.find((r) => r.id === own.id)).toMatchObject({
+      latestVersion: '1.3.0',
+      updateAvailable: true,
+      upgradeAvailableAt: '2026-11-19T00:00:00.000Z',
+      upgrade: { requestId: upgrade.id, status: 'failed', fromVersion: '1.2.0', targetVersion: '1.3.0', stage: null, errorCode: 'UPGRADE_TIMED_OUT', requestedAt: '2026-11-19T00:00:00.000Z', finishedAt: '2026-11-19T00:45:00.000Z' },
+      upgradeInstructions: {
+        command: `npx @pipeline-builder/pipeline-manager@1.3.0 infra setup-account --region us-east-1 --regions us-east-1,eu-west-1 --account ${own.id} --allowed-prefixes acme- --self-upgrade`,
+        selfUpgradeAvailable: true,
+      },
+    });
+    expect(list.own.find((r) => r.id === plain.id)).toMatchObject({ latestVersion: '1.3.0', updateAvailable: false, upgradeAvailableAt: null, upgrade: null, upgradeInstructions: null });
+    // An inherited runner: its owner's target, never its upgrade history or a command.
+    expect(list.inherited[0]).toMatchObject({ id: inh.id, latestVersion: '1.0.0', updateAvailable: true, upgrade: null, upgradeInstructions: null });
+  });
+
+  it('upgrade fields per runner: never another org\'s upgrade or command, none for a revoked runner, no update past the target, the command keeps --self-upgrade only with upgrade:1', async () => {
+    const released = new Date('2026-11-18T00:00:00Z');
+    const target = { version: '1.3.0', releasedAt: released };
+    const deps = testDeps();
+    const inh = runnerRow({ orgId: PARENT, version: '1.0.0', capabilities: ['upgrade:1'], awsHomeRegion: 'us-east-1' });
+    const { upgrade } = await deps.store.insertUpgrade({ runnerId: inh.id, orgId: PARENT, status: 'failed', targetVersion: '1.3.0', requestedBy: 'u', deadlineAt: new Date() });
+    // Even handed the owner's latest upgrade, another org sees neither it nor the command.
+    expect(runnerDto(inh, ORG, 0, false, { target, latest: upgrade })).toMatchObject({ updateAvailable: true, upgrade: null, upgradeInstructions: null });
+    expect(runnerDto(inh, PARENT, 0, false, { target, latest: upgrade })).toMatchObject({ upgrade: { requestId: upgrade.id }, upgradeInstructions: { selfUpgradeAvailable: true } });
+    const revoked = runnerRow({ version: '1.0.0', status: 'revoked', awsHomeRegion: 'us-east-1' });
+    expect(runnerDto(revoked, ORG, 0, false, { target, latest: null })).toMatchObject({ updateAvailable: true, upgradeInstructions: null });
+    for (const version of ['1.10.0', '1.3.0', 'dev-build']) {
+      expect([version, runnerDto(runnerRow({ version, awsHomeRegion: 'us-east-1' }), ORG, 0, false, { target, latest: null })])
+        .toEqual([version, expect.objectContaining({ updateAvailable: false, upgradeAvailableAt: null, upgradeInstructions: null })]);
+    }
+    const manual = runnerDto(runnerRow({ version: '1.0.0', capabilities: ['events:1'], awsHomeRegion: 'us-east-1' }), ORG, 0, false, { target, latest: null });
+    expect(manual.upgradeInstructions).toMatchObject({ selfUpgradeAvailable: false });
+    expect(manual.upgradeInstructions!.command).not.toContain('--self-upgrade');
+  });
+
+  it('runnerDtoFor: the OWNING org\'s target; the latest upgrade read for an own runner only', async () => {
+    const deps = testDeps();
+    deps.targets.set(ORG, { version: '1.3.0', releasedAt: null });
+    deps.targets.set(PARENT, { version: '2.0.0', releasedAt: null });
+    const own = runnerRow({ version: '1.0.0', awsHomeRegion: 'us-east-1' });
+    const inh = runnerRow({ orgId: PARENT, version: '1.0.0', awsHomeRegion: 'us-east-1' });
+    for (const r of [own, inh]) deps.store.runners.set(r.id, r);
+    const mine = await deps.store.insertUpgrade({ runnerId: own.id, orgId: ORG, status: 'failed', targetVersion: '1.3.0', requestedBy: 'u', deadlineAt: new Date() });
+    await deps.store.insertUpgrade({ runnerId: inh.id, orgId: PARENT, status: 'failed', targetVersion: '2.0.0', requestedBy: 'u', deadlineAt: new Date() });
+    expect(await runnerDtoFor(deps, own, ORG)).toMatchObject({ latestVersion: '1.3.0', upgrade: { requestId: mine.upgrade.id } });
+    const read = jest.spyOn(deps.store, 'latestUpgrades');
+    expect(await runnerDtoFor(deps, inh, ORG)).toMatchObject({ latestVersion: '2.0.0', updateAvailable: true, upgrade: null, upgradeInstructions: null });
+    expect(read).not.toHaveBeenCalled(); // another org's upgrade history is never even read
+  });
+
+  it('no target known: nothing is offered, and latestRunnerVersion is null', async () => {
+    const deps = testDeps();
+    const own = runnerRow({ version: '1.0.0', capabilities: ['upgrade:1'] });
+    deps.store.runners.set(own.id, own);
+    const list = await listRunners(deps, ORG);
+    expect(list.latestRunnerVersion).toBeNull();
+    expect(list.own[0]).toMatchObject({ latestVersion: null, updateAvailable: false, upgradeAvailableAt: null, upgradeInstructions: null });
+    expect(runnerDto(own, ORG)).toMatchObject({ latestVersion: null, updateAvailable: false, upgrade: null, upgradeInstructions: null });
   });
 
   it('enableDeploy: only the owning org, only an active runner without deploy:1, with the stack region read from its endpoint', () => {
@@ -269,6 +356,6 @@ describe('listRunners / runnerDto', () => {
 
   it('no ancestors → no names lookup', async () => {
     const deps = testDeps();
-    expect(await listRunners(deps, ORG)).toEqual({ own: [], inherited: [], defaultRunnerId: null, defaultExplicit: false });
+    expect(await listRunners(deps, ORG)).toEqual({ own: [], inherited: [], defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null });
   });
 });

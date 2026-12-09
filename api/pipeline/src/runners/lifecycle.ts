@@ -19,7 +19,8 @@
  *
  * The sweep (leader-locked by the scheduler) also expires requests, keeps
  * retention, re-kicks queued requests, advances the signing-key lifecycle
- * (promote, retire, transitions, age reminders) and publishes the unhealthy gauge.
+ * (promote, retire, transitions, age reminders), follows running deploys and
+ * connector upgrades, and publishes the unhealthy gauge.
  */
 
 import { createLogger, errorMessage, SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
@@ -446,6 +447,9 @@ export interface SweepCounts {
   /** Running deploys / undeploys read with a signed deploy_status, and those that finished. */
   deploysPolled: number;
   deploysFinished: number;
+  /** In-flight connector upgrades read (or re-delivered), and those that finished. */
+  upgradesPolled: number;
+  upgradesFinished: number;
 }
 
 /** A probe takes seconds (one delivery timeout); a row `checking` longer than this lost its probe. */
@@ -462,7 +466,7 @@ const KEY_SWEEPS = [
 /** The periodic sweep (leader-locked by the scheduler). */
 export async function runSweep(deps: RunnerDeps): Promise<SweepCounts> {
   const now = deps.now();
-  const counts: SweepCounts = { expired: 0, pinged: 0, recovered: 0, markedUnhealthy: 0, rekicked: 0, pendingDeleted: 0, retained: 0, staleLinkChecks: 0, deploysPolled: 0, deploysFinished: 0 };
+  const counts: SweepCounts = { expired: 0, pinged: 0, recovered: 0, markedUnhealthy: 0, rekicked: 0, pendingDeleted: 0, retained: 0, staleLinkChecks: 0, deploysPolled: 0, deploysFinished: 0, upgradesPolled: 0, upgradesFinished: 0 };
   const settings = runnerSettings();
   const day = 24 * 60 * 60_000;
 
@@ -516,6 +520,16 @@ export async function runSweep(deps: RunnerDeps): Promise<SweepCounts> {
     counts.deploysFinished = polled.finished;
   } catch (err) {
     logger.warn('Runner deploy poll failed', { error: errorMessage(err) });
+  }
+
+  // 6. In-flight connector upgrades: a signed upgrade_status for each one due
+  // (or the `upgrade` again while not yet accepted), and the deadline.
+  try {
+    const polled = await (await import('./upgrades.js')).pollRunnerUpgrades(deps, now);
+    counts.upgradesPolled = polled.polled;
+    counts.upgradesFinished = polled.finished;
+  } catch (err) {
+    logger.warn('Runner upgrade poll failed', { error: errorMessage(err) });
   }
 
   deps.metrics.gauge(UNHEALTHY_GAUGE, {}, await deps.store.countUnhealthyRunners());

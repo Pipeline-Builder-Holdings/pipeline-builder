@@ -292,6 +292,10 @@ describe('Re-run through a pipeline runner', () => {
       'SOURCE_CONNECTION_WRONG_PROVIDER', 'SOURCE_CONNECTION_WRONG_REGION', 'SOURCE_REGION_NOT_ALLOWED',
       // The connection inspection's (Generate from Git reading through a CodeConnections connection).
       'INSPECT_BUILD_NOT_FOUND', 'INSPECT_BUSY', 'INSPECT_REGION_UNSUPPORTED',
+      // Self-upgrade: the upgrade request's refusals, the deploy refusal while upgrading, the runner's answers and the platform's records.
+      'RUNNER_BUSY', 'RUNNER_UPGRADE_RATE_LIMITED', 'RUNNER_UPGRADE_TARGET_UNKNOWN', 'RUNNER_UPGRADE_TOO_NEW', 'RUNNER_UPGRADE_UNSUPPORTED',
+      'RUNNER_UPGRADING', 'RUNNER_UP_TO_DATE', 'UPGRADE_BUILD_NOT_FOUND', 'UPGRADE_IN_PROGRESS', 'UPGRADE_NOT_ENABLED', 'UPGRADE_TIMED_OUT',
+      'UPGRADE_VERSION_NOT_REPORTED', 'UPGRADE_VERSION_REFUSED', 'UPGRADE_JOB_ERROR',
     ].sort());
   });
 

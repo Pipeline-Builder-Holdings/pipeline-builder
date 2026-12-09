@@ -21,7 +21,7 @@ import {
 import {
   DEPLOY_ERROR_COPY, DEPLOY_FAILURE_CLASS_COPY, DEPLOY_STAGE_LABEL, DEPLOY_STATUS_LABEL, DEPLOY_TARGET_REASON_COPY,
   STACK_RETAINED_REASON_COPY, deployFailureCopy, deployStageSteps, deployTargetLabel, isActiveDeployStatus, logHintGuidance,
-  purgeDeployInProgressCopy, purgeResultCopy,
+  purgeDeployInProgressCopy, purgeRefusedCopy, purgeResultCopy,
 } from '../src/lib/pipeline-deploys';
 import { RUNNER_ERROR_COPY } from '../src/lib/pipeline-runners';
 import { key } from './helpers/at';
@@ -51,6 +51,7 @@ describe('deploy copy is exhaustive', () => {
     for (const s of DEPLOY_REQUEST_STATUSES) expect(DEPLOY_STATUS_LABEL[s].length).toBeGreaterThan(3);
     for (const r of DEPLOY_TARGET_REASONS) expect(DEPLOY_TARGET_REASON_COPY[r].length).toBeGreaterThan(10);
     expect(DEPLOY_TARGET_REASON_COPY.deploy_not_enabled).toContain(DEPLOY_SETUP_COMMAND);
+    expect(DEPLOY_TARGET_REASON_COPY.runner_upgrading).toMatch(/being upgraded/i);
   });
 });
 
@@ -125,6 +126,16 @@ describe('the runner catalog\'s deploy codes', () => {
 describe('purge copy', () => {
   it('every stack-retained reason has copy', () => {
     for (const r of STACK_RETAINED_REASONS) expect(STACK_RETAINED_REASON_COPY[r].length).toBeGreaterThan(10);
+  });
+
+  it('runner_upgrading: the stack stays because its runner is being upgraded', () => {
+    expect(STACK_RETAINED_REASON_COPY.runner_upgrading).toMatch(/being upgraded/i);
+    const c = purgeResultCopy({ undeploy: null, stackRetained: { stackName: 'web-stack', region: 'us-east-1', reason: 'runner_upgrading' } });
+    expect(c?.text).toMatch(/being upgraded/);
+    expect(c?.text).toMatch(/web-stack \(us-east-1\) stays in your AWS account/);
+    const refused = purgeRefusedCopy({ stackName: 'web-stack', region: 'us-east-1', stackRetainedReason: 'runner_upgrading' });
+    expect(refused).toMatch(/^Not purged: web-stack \(us-east-1\) is still deployed\. Its runner is being upgraded/);
+    expect(refused).toMatch(/purge again once it finishes/);
   });
 
   it('undeploy_not_queued: the stack is still deployed — delete it through the runner or by hand', () => {

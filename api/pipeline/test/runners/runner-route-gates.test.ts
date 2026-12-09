@@ -46,6 +46,30 @@ describe('runner route gates', () => {
     expect(r.audit).toEqual([action]);
   });
 
+  it('POST /pipelines/runners/:id/upgrade: org_settings:write + step-up + MFA-grade, audited pipeline.runner.upgrade.request', () => {
+    const r = route('POST', '/pipelines/runners/:id/upgrade');
+    expect(r.auth).toBe(true);
+    expect(perms(r)).toEqual(['org_settings:write']);
+    expect(r.features).toEqual([]);
+    expect(r.stepUp).toBe(true);
+    expect(r.minAssurance).toBe(2);
+    expect(r.audit).toEqual(['pipeline.runner.upgrade.request']);
+  });
+
+  it('GET /pipelines/runners/:id/upgrade: org_settings:write, no step-up', () => {
+    const r = route('GET', '/pipelines/runners/:id/upgrade');
+    expect(perms(r)).toEqual(['org_settings:write']);
+    expect(r.stepUp).toBe(false);
+    expect(r.audit).toEqual([]);
+  });
+
+  it('GET /pipelines/admin/runners: system org + orgs:read, no step-up', () => {
+    const r = route('GET', '/pipelines/admin/runners');
+    expect(r.systemOrg).toBe(true);
+    expect(perms(r)).toEqual(['orgs:read']);
+    expect(r.stepUp).toBe(false);
+  });
+
   it('GET /pipelines/runners: org_settings:write, no step-up', () => {
     const r = route('GET', '/pipelines/runners');
     expect(perms(r)).toEqual(['org_settings:write']);

@@ -26,6 +26,12 @@
  * then pre-checks the pipeline's source (a SOURCE_* /
  * GITHUB_TOKEN_MISSING refusal fails the request before anything is queued).
  *
+ * A runner whose self-upgrade is requested or running is not deployable
+ * (`runner_upgrading`, its last-ranked reason): the targets list it so, an
+ * automatic pick passes over it, and a deploy that names it (or finds no other
+ * deployable runner) is refused RUNNER_UPGRADING (409, retryable) until it
+ * finishes.
+ *
  * Picking a runner happens ONLY here, for a pipeline with no registry row. The
  * runner link is written only once the runner's own job deployed it (the
  * proof); from then on the tag rules apply unchanged — nobody re-points a
@@ -34,7 +40,7 @@
 
 import { createLogger, errorMessage } from '@pipeline-builder/api-core';
 import {
-  DEPLOY_JOB_PROTOCOL_VERSION, DEPLOY_SETUP_COMMAND, pipelineNameMatchesPrefixes, prefixAllowlistFix, runnerStackRegion, runnerSupportsAction,
+  DEPLOY_JOB_PROTOCOL_VERSION, DEPLOY_SETUP_COMMAND, IN_FLIGHT_RUNNER_UPGRADE_STATES, pipelineNameMatchesPrefixes, prefixAllowlistFix, runnerStackRegion, runnerSupportsAction,
   type DeployStartBody, type DeployTargetReason, type DeployTargetRunnerDto, type DeployTargetsBaseDto, type DeployTargetsDto,
   type NewPipelineDeployTargetsDto, type PrefixAllowlistFixDto, type QueuedDeployDto,
 } from '@pipeline-builder/api-core/pipeline-runners';
@@ -82,13 +88,23 @@ function outsideConnection(runner: RunnerRow, conn: SourceConnection): boolean {
   return regions.length > 0 && !regions.includes(conn.region);
 }
 
+const IN_FLIGHT_UPGRADE: ReadonlySet<string> = new Set(IN_FLIGHT_RUNNER_UPGRADE_STATES);
+
+/** The ids of the eligible runners with a self-upgrade requested or running (one read for all). */
+async function upgradingRunnerIds(deps: RunnerDeps, eligible: readonly EligibleRunner[]): Promise<ReadonlySet<string>> {
+  if (eligible.length === 0) return new Set();
+  const latest = await deps.store.latestUpgrades(eligible.map((e) => e.runner.id));
+  return new Set([...latest].filter(([, u]) => IN_FLIGHT_UPGRADE.has(u.status)).map(([id]) => id));
+}
+
 /**
  * Why `runner` cannot deploy a pipeline named `pipelineName` reading through
  * source connection `conn` (null: it can). The order is the reason shown: the
  * runner's own state first, then the pipeline's connection (a runner that
- * can't read it is not worth widening), then its allowlist and regions.
+ * can't read it is not worth widening), then its allowlist and regions, and
+ * last an upgrade in flight (it passes on its own).
  */
-function deployBlocker(entry: EligibleRunner, pipelineName: string, conn: SourceConnection): DeployTargetReason | null {
+function deployBlocker(entry: EligibleRunner, pipelineName: string, conn: SourceConnection, upgrading: ReadonlySet<string>): DeployTargetReason | null {
   const { runner } = entry;
   if (!runnerSupportsAction(runner.capabilities ?? [], 'deploy')) return 'deploy_not_enabled';
   if (runner.health !== 'healthy') return 'unhealthy';
@@ -96,6 +112,7 @@ function deployBlocker(entry: EligibleRunner, pipelineName: string, conn: Source
   if (outsideConnection(runner, conn)) return 'source_connection';
   if (!pipelineNameMatchesPrefixes(pipelineName, runner.pipelinePrefixes ?? [])) return 'prefix_mismatch';
   if ((runner.regions ?? []).length === 0) return 'region';
+  if (upgrading.has(runner.id)) return 'runner_upgrading';
   return null;
 }
 
@@ -149,7 +166,8 @@ async function judgeTargets(
   const foreign = [...new Set(eligible.filter((e) => e.depth > 0).map((e) => e.runner.orgId))];
   const names = foreign.length > 0 ? await deps.hierarchy.names(foreign) : {};
   const conn = sourceConnectionOf(facts.source);
-  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn) }));
+  const upgrading = await upgradingRunnerIds(deps, eligible);
+  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn, upgrading) }));
   const runners: DeployTargetRunnerDto[] = judged.map(({ entry: e, reason }) => {
     const own = e.depth === 0;
     return {
@@ -228,7 +246,11 @@ const REASON_TEXT: Record<DeployTargetReason, string> = {
   team_deploys_not_shared: 'its owner has not shared deploys with teams',
   region: 'it has no allowed region',
   source_connection: 'it is in another AWS account or region than the pipeline\'s source connection (connections are regional and read only in their own account)',
+  runner_upgrading: 'it is being upgraded right now; deploy again once the upgrade finishes',
 };
+
+const upgradingRefusal = (label: string) => new RunnerRouteError('RUNNER_UPGRADING',
+  `Pipeline runner "${label}" is being upgraded right now; deploy again once the upgrade finishes.`, { runnerLabel: label });
 
 /** Pick the runner (and region) for a deploy, or refuse. */
 async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: DeployStartBody, userId: string): Promise<{ runner: RunnerRow; region: string }> {
@@ -242,7 +264,8 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
       `The pipeline's source connection is in ${conn.region}, so it deploys only to ${conn.region} (connections are regional). Deploy to ${conn.region}, or choose a connection in ${body.region}.`,
       { regions: [conn.region] });
   }
-  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn) }));
+  const upgrading = await upgradingRunnerIds(deps, eligible);
+  const judged = eligible.map((e) => ({ entry: e, reason: deployBlocker(e, facts.pipelineName, conn, upgrading) }));
   let chosen: RunnerRow;
   /** The order's preselected region for an automatic pick. */
   let regionHint: string | null = null;
@@ -250,6 +273,7 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
     const hit = judged.find((j) => j.entry.runner.id.toLowerCase() === body.runnerId!.toLowerCase());
     if (!hit) throw new RunnerRouteError('RUNNER_NOT_DEPLOYABLE', 'That runner is not one this pipeline can be deployed through.');
     if (hit.reason === 'deploy_not_enabled') throw unsupported(hit.entry.runner.label);
+    if (hit.reason === 'runner_upgrading') throw upgradingRefusal(hit.entry.runner.label);
     if (hit.reason) {
       throw new RunnerRouteError('RUNNER_NOT_DEPLOYABLE', `Pipeline runner "${hit.entry.runner.label}" can't deploy this pipeline: ${REASON_TEXT[hit.reason]}.`, { runnerLabel: hit.entry.runner.label, reason: hit.reason });
     }
@@ -266,6 +290,9 @@ async function chooseRunner(deps: RunnerDeps, facts: DeployPipelineFacts, body: 
       });
     } else {
       if (judged.every((j) => j.reason === 'deploy_not_enabled')) throw unsupported(judged[0]!.entry.runner.label);
+      // A runner that would deploy it once its upgrade finishes: say so (retryable), not "cannot deploy".
+      const waiting = judged.find((j) => j.reason === 'runner_upgrading');
+      if (waiting) throw upgradingRefusal(waiting.entry.runner.label);
       const first = judged.find((j) => j.reason !== 'deploy_not_enabled') ?? judged[0]!;
       throw new RunnerRouteError('RUNNER_NOT_DEPLOYABLE', `No pipeline runner can deploy this pipeline: "${first.entry.runner.label}" — ${REASON_TEXT[first.reason!]}.`, {
         runnerLabel: first.entry.runner.label, reason: first.reason!,
@@ -310,6 +337,7 @@ export async function startDeploy(deps: RunnerDeps, facts: DeployPipelineFacts, 
       + 'Pin a newer toolchain release in the pipeline\'s toolchain.release (or follow your organization\'s default), then deploy again.',
       { toolchainRelease: toolchain.releaseVersion, deployJobProtocol: toolchain.deployJobProtocol });
   }
+  // A runner whose stack and code are being upgraded is refused RUNNER_UPGRADING here (nothing spent).
   const { runner, region } = await chooseRunner(deps, facts, body, userId);
 
   const { deployRequestsPerHour, maxActiveDeploysPerRunner } = runnerSettings();

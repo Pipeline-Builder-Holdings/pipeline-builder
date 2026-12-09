@@ -39,6 +39,7 @@ import { storeToken } from './commands/store-token.js';
 import { synth } from './commands/synth.js';
 import { testPlugin } from './commands/test-plugin.js';
 import { toolchain } from './commands/toolchain.js';
+import { upgradeCheck } from './commands/upgrade-check.js';
 import { registerUpgradeOption } from './commands/upgrade.js';
 import { uploadPlugin } from './commands/upload-plugin.js';
 import { validatePlugin } from './commands/validate-plugin.js';
@@ -312,6 +313,7 @@ function registerTaskNamespaces(): void {
   redriveEvents(infra); // infra redrive-events — manual DLQ → queue redrive fallback
   setupAccount(infra); // infra setup-account — the account connector: runner, EventBridge reporting, key renewal
   removeAccount(infra); // infra remove-account — revoke the connector, delete its stacks
+  upgradeCheck(infra); // infra upgrade-check — dry-run the connector's self-upgrade (AWS credentials only)
   storeToken(infra); // infra store-token — service-account key in Secrets Manager for CDK
   storeGithubToken(infra); // infra store-github-token — the org's GitHub token as pipeline-builder/<orgId>/github-token
   provision(infra); // infra provision — AI-assisted deploy/teardown of the platform

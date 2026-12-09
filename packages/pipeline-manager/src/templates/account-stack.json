@@ -162,6 +162,40 @@
       "Type": "String",
       "Default": "",
       "Description": "An IAM permissions boundary every role in the stack takes ('' = none)."
+    },
+    "EnableSelfUpgrade": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Description": "Platform-triggered self-upgrade (setup-account --self-upgrade): the upgrade CodeBuild project, its role and log group, and the connector permissions boundary. An org admin's Upgrade click starts the project, which installs a newer signed, provenance-attested pipeline-manager release with this stack's own parameters. Needs the runner, TemplateBucket, UpgradeJobKey and UpgradeJobSha256."
+    },
+    "TemplateBucket": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
+      "Description": "EnableSelfUpgrade only: the home region's CDK bootstrap bucket holding the pinned upgrade job script and the templates an upgrade renders (setup-account passes it)."
+    },
+    "SelfUpgradeMinReleaseAgeHours": {
+      "Type": "Number",
+      "Default": 24,
+      "MinValue": 0,
+      "MaxValue": 720,
+      "Description": "EnableSelfUpgrade only: the youngest release an upgrade installs, in hours since it was published (setup-account --self-upgrade-min-release-age)."
+    },
+    "UpgradeJobKey": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^pipeline-builder-account/upgrade-job/[A-Za-z0-9_-]{1,64}/[0-9a-f]{64}\\.js$",
+      "Description": "EnableSelfUpgrade only: the S3 key (in TemplateBucket) of the upgrade job script setup-account uploaded."
+    },
+    "UpgradeJobSha256": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^$|^[0-9a-f]{64}$",
+      "Description": "EnableSelfUpgrade only: the sha256 of that script. The upgrade build runs it only while it still matches (else UPGRADE_JOB_TAMPERED)."
     }
   },
   "Conditions": {
@@ -286,6 +320,33 @@
               "Ref": "PermissionsBoundaryArn"
             },
             ""
+          ]
+        }
+      ]
+    },
+    "UseSelfUpgrade": {
+      "Fn::And": [
+        {
+          "Condition": "RunnerOn"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "EnableSelfUpgrade"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Fn::Equals": [
+                {
+                  "Ref": "TemplateBucket"
+                },
+                ""
+              ]
+            }
           ]
         }
       ]
@@ -514,6 +575,169 @@
                       "Ref": "AWS::NoValue"
                     }
                   ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Sid": "UpgradeBuild",
+                      "Effect": "Allow",
+                      "Action": [
+                        "codebuild:StartBuild",
+                        "codebuild:BatchGetBuilds",
+                        "codebuild:ListBuildsForProject"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:source.buildspec": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:source.location": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:source.type": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:environment.image": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:environment.privilegedMode": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "Null": {
+                          "codebuild:serviceRole": "false"
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseSelfUpgrade",
+                    {
+                      "Effect": "Deny",
+                      "Action": "codebuild:StartBuild",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                      },
+                      "Condition": {
+                        "ForAnyValue:StringNotEquals": {
+                          "codebuild:environment.environmentVariables.name": [
+                            "PB_REQUEST_ID",
+                            "PB_TARGET_VERSION"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
                 }
               ]
             }
@@ -526,7 +750,15 @@
               "Ref": "PermissionsBoundaryArn"
             },
             {
-              "Ref": "AWS::NoValue"
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Ref": "ConnectorBoundaryPolicy"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           ]
         }
@@ -569,9 +801,6 @@
             },
             "ALLOWED_PIPELINE_PREFIXES": {
               "Ref": "AllowedPipelinePrefixes"
-            },
-            "RUNNER_VERSION": {
-              "Ref": "PipelineManagerVersion"
             },
             "DEPLOY_ENABLED": {
               "Ref": "EnableDeploy"
@@ -630,6 +859,22 @@
                 {
                   "Ref": "AWS::NoValue"
                 }
+              ]
+            },
+            "UPGRADE_ENABLED": {
+              "Fn::If": [
+                "UseSelfUpgrade",
+                "true",
+                "false"
+              ]
+            },
+            "UPGRADE_PROJECT_NAME": {
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Fn::Sub": "pipeline-builder-runner-upgrade-${RunnerId}"
+                },
+                ""
               ]
             }
           }
@@ -696,7 +941,15 @@
               "Ref": "PermissionsBoundaryArn"
             },
             {
-              "Ref": "AWS::NoValue"
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Ref": "ConnectorBoundaryPolicy"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           ]
         },
@@ -1188,7 +1441,15 @@
               "Ref": "PermissionsBoundaryArn"
             },
             {
-              "Ref": "AWS::NoValue"
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Ref": "ConnectorBoundaryPolicy"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           ]
         }
@@ -1765,7 +2026,15 @@
               "Ref": "PermissionsBoundaryArn"
             },
             {
-              "Ref": "AWS::NoValue"
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Ref": "ConnectorBoundaryPolicy"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           ]
         }
@@ -1901,7 +2170,15 @@
               "Ref": "PermissionsBoundaryArn"
             },
             {
-              "Ref": "AWS::NoValue"
+              "Fn::If": [
+                "UseSelfUpgrade",
+                {
+                  "Ref": "ConnectorBoundaryPolicy"
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
             }
           ]
         }
@@ -1937,9 +2214,6 @@
             },
             "KEY_TTL_DAYS": {
               "Ref": "KeyLifetimeDays"
-            },
-            "PIPELINE_MANAGER_VERSION": {
-              "Ref": "PipelineManagerVersion"
             },
             "NODE_ENV": "production"
           }
@@ -1998,6 +2272,981 @@
         },
         "RetentionInDays": 30
       }
+    },
+    "ConnectorBoundaryPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Condition": "UseSelfUpgrade",
+      "Properties": {
+        "ManagedPolicyName": {
+          "Fn::Sub": "pipeline-builder-boundary${NameSuffix}"
+        },
+        "Description": "Pipeline Builder connector permissions boundary: the ceiling of every connector role (rendered by setup-account; an upgrade keeps it as installed).",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "Unscoped",
+              "Effect": "Allow",
+              "Action": [
+                "tag:GetResources",
+                "cloudwatch:GetMetricStatistics",
+                "codeconnections:ListConnections",
+                "codeconnections:ListHosts",
+                "codestar-connections:ListConnections",
+                "codestar-connections:ListHosts"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Sid": "Logs",
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:*:logs:*:${AWS::AccountId}:log-group:/aws/lambda/pipeline-builder-*"
+                },
+                {
+                  "Fn::Sub": "arn:*:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/pipeline-builder-*"
+                }
+              ]
+            },
+            {
+              "Sid": "ReadBuildLogs",
+              "Effect": "Allow",
+              "Action": "logs:FilterLogEvents",
+              "Resource": {
+                "Fn::Sub": "arn:*:logs:*:${AWS::AccountId}:log-group:/aws/codebuild/*"
+              }
+            },
+            {
+              "Sid": "Pipelines",
+              "Effect": "Allow",
+              "Action": [
+                "codepipeline:StartPipelineExecution",
+                "codepipeline:StopPipelineExecution",
+                "codepipeline:GetPipelineExecution",
+                "codepipeline:ListTagsForResource"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:*:codepipeline:*:${AWS::AccountId}:${PipelinePrefix}*"
+                }
+              ]
+            },
+            {
+              "Sid": "Connections",
+              "Effect": "Allow",
+              "Action": [
+                "codeconnections:GetConnection",
+                "codeconnections:GetHost",
+                "codestar-connections:GetConnection",
+                "codestar-connections:GetHost",
+                "codeconnections:GetConnectionToken",
+                "codeconnections:UseConnection",
+                "codeconnections:PassConnection",
+                "codestar-connections:GetConnectionToken",
+                "codestar-connections:UseConnection",
+                "codestar-connections:PassConnection"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:*:codeconnections:*:${AWS::AccountId}:*"
+                },
+                {
+                  "Fn::Sub": "arn:*:codestar-connections:*:${AWS::AccountId}:*"
+                }
+              ]
+            },
+            {
+              "Sid": "ReadSecrets",
+              "Effect": "Allow",
+              "Action": [
+                "secretsmanager:DescribeSecret",
+                "secretsmanager:GetSecretValue"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:*:secretsmanager:*:${AWS::AccountId}:secret:pipeline-builder/*"
+              }
+            },
+            {
+              "Sid": "PutOrgSecrets",
+              "Effect": "Allow",
+              "Action": "secretsmanager:PutSecretValue",
+              "Resource": {
+                "Fn::Sub": "arn:*:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:pipeline-builder/${OrgId}/*"
+              }
+            },
+            {
+              "Sid": "ReadBuilds",
+              "Effect": "Allow",
+              "Action": "codebuild:BatchGetBuilds",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:${AWS::AccountId}:project/*"
+              }
+            },
+            {
+              "Sid": "ConnectorBuilds",
+              "Effect": "Allow",
+              "Action": [
+                "codebuild:StartBuild",
+                "codebuild:StopBuild",
+                "codebuild:ListBuildsForProject"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:*:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-inspect-${RunnerId}"
+                },
+                {
+                  "Fn::Sub": "arn:*:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-deploy-${RunnerId}"
+                },
+                {
+                  "Fn::Sub": "arn:*:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                }
+              ]
+            },
+            {
+              "Sid": "InspectResults",
+              "Effect": "Allow",
+              "Action": [
+                "s3:GetObject",
+                "s3:PutObject"
+              ],
+              "Resource": {
+                "Fn::Sub": "${InspectResultsBucket.Arn}/*"
+              }
+            },
+            {
+              "Sid": "EventQueues",
+              "Effect": "Allow",
+              "Action": [
+                "sqs:ReceiveMessage",
+                "sqs:DeleteMessage",
+                "sqs:GetQueueAttributes",
+                "sqs:SendMessage",
+                "sqs:StartMessageMoveTask",
+                "sqs:ListMessageMoveTasks"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:*:sqs:${AWS::Region}:${AWS::AccountId}:pipeline-builder-events${NameSuffix}*"
+              }
+            },
+            {
+              "Sid": "Parameters",
+              "Effect": "Allow",
+              "Action": [
+                "ssm:GetParameter",
+                "ssm:PutParameter"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:*:ssm:${AWS::Region}:${AWS::AccountId}:parameter/pipeline-builder/events${NameSuffix}/*"
+                },
+                {
+                  "Fn::Sub": "arn:*:ssm:*:${AWS::AccountId}:parameter/cdk-bootstrap/*"
+                }
+              ]
+            },
+            {
+              "Sid": "GrantKey",
+              "Effect": "Allow",
+              "Action": [
+                "kms:Encrypt",
+                "kms:Decrypt"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:*:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+              }
+            },
+            {
+              "Sid": "CommitMeta",
+              "Effect": "Allow",
+              "Action": "codecommit:GetCommit",
+              "Resource": {
+                "Fn::Sub": "arn:*:codecommit:*:${AWS::AccountId}:*"
+              }
+            },
+            {
+              "Fn::If": [
+                "UseDeploy",
+                {
+                  "Sid": "AssumeCdkBootstrapRoles",
+                  "Effect": "Allow",
+                  "Action": "sts:AssumeRole",
+                  "Resource": {
+                    "Fn::Sub": "arn:*:iam::${AWS::AccountId}:role/cdk-${CdkQualifier}-*-role-${AWS::AccountId}-*"
+                  }
+                },
+                {
+                  "Ref": "AWS::NoValue"
+                }
+              ]
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:source.buildspec": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:source.location": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:source.type": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:environment.image": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:environment.privilegedMode": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "Null": {
+                  "codebuild:serviceRole": "false"
+                }
+              }
+            },
+            {
+              "Effect": "Deny",
+              "Action": "codebuild:StartBuild",
+              "Resource": {
+                "Fn::Sub": "arn:*:codebuild:*:*:project/pipeline-builder-runner-upgrade-${RunnerId}"
+              },
+              "Condition": {
+                "ForAnyValue:StringNotEquals": {
+                  "codebuild:environment.environmentVariables.name": [
+                    "PB_REQUEST_ID",
+                    "PB_TARGET_VERSION"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "UpgradeLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "UseSelfUpgrade",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/codebuild/pipeline-builder-runner-upgrade-${RunnerId}"
+        },
+        "RetentionInDays": 90
+      }
+    },
+    "UpgradeRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "UseSelfUpgrade",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "pb-runner-upgrade${NameSuffix}"
+        },
+        "Description": "Pipeline Builder connector self-upgrade job: executes pb-upgrade-* change sets on this stack with its own name-scoped permissions; never UpdateStack, SetStackPolicy or IAM on itself or the connector boundary.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "codebuild.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "PermissionsBoundary": {
+          "Fn::If": [
+            "HasPermissionsBoundary",
+            {
+              "Ref": "PermissionsBoundaryArn"
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "pipeline-runner-upgrade",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Sid": "ReadOwnStack",
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:DescribeStacks",
+                    "cloudformation:GetTemplate",
+                    "cloudformation:GetStackPolicy",
+                    "cloudformation:DescribeStackEvents",
+                    "cloudformation:DescribeStackResources",
+                    "cloudformation:ListStackResources"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+                  }
+                },
+                {
+                  "Sid": "ValidateTemplates",
+                  "Effect": "Allow",
+                  "Action": "cloudformation:ValidateTemplate",
+                  "Resource": "*"
+                },
+                {
+                  "Sid": "UpgradeChangeSets",
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:CreateChangeSet",
+                    "cloudformation:DescribeChangeSet",
+                    "cloudformation:ExecuteChangeSet",
+                    "cloudformation:DeleteChangeSet"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/pb-upgrade-*/*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringLike": {
+                      "cloudformation:ChangeSetName": "pb-upgrade-*"
+                    },
+                    "Null": {
+                      "cloudformation:RoleArn": "true"
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadUpgradeArtifacts",
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${TemplateBucket}/pipeline-builder-account/upgrade-job/${RunnerId}/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${TemplateBucket}/pipeline-builder-account/upgrade/${RunnerId}/*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "WriteRenderedTemplates",
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::${TemplateBucket}/pipeline-builder-account/upgrade/${RunnerId}/*"
+                  }
+                },
+                {
+                  "Sid": "WriteUpgradeLogs",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/pipeline-builder-runner-upgrade-${RunnerId}:*"
+                  }
+                },
+                {
+                  "Sid": "ConnectorRoleWrites",
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:CreateRole",
+                    "iam:PutRolePolicy",
+                    "iam:DeleteRolePolicy",
+                    "iam:DetachRolePolicy",
+                    "iam:PutRolePermissionsBoundary"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pipeline-builder-*${NameSuffix}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pb-runner-deploy${NameSuffix}"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PermissionsBoundary": {
+                        "Fn::If": [
+                          "HasPermissionsBoundary",
+                          {
+                            "Ref": "PermissionsBoundaryArn"
+                          },
+                          {
+                            "Ref": "ConnectorBoundaryPolicy"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ConnectorRoleAttach",
+                  "Effect": "Allow",
+                  "Action": "iam:AttachRolePolicy",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pipeline-builder-*${NameSuffix}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pb-runner-deploy${NameSuffix}"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PermissionsBoundary": {
+                        "Fn::If": [
+                          "HasPermissionsBoundary",
+                          {
+                            "Ref": "PermissionsBoundaryArn"
+                          },
+                          {
+                            "Ref": "ConnectorBoundaryPolicy"
+                          }
+                        ]
+                      }
+                    },
+                    "ArnEquals": {
+                      "iam:PolicyARN": {
+                        "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ConnectorRoleUpkeep",
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:GetRole",
+                    "iam:GetRolePolicy",
+                    "iam:ListRolePolicies",
+                    "iam:ListAttachedRolePolicies",
+                    "iam:ListRoleTags",
+                    "iam:UpdateAssumeRolePolicy",
+                    "iam:UpdateRole",
+                    "iam:UpdateRoleDescription",
+                    "iam:TagRole",
+                    "iam:UntagRole",
+                    "iam:DeleteRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pipeline-builder-*${NameSuffix}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pb-runner-deploy${NameSuffix}"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "PassConnectorRoles",
+                  "Effect": "Allow",
+                  "Action": "iam:PassRole",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pipeline-builder-*${NameSuffix}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pb-runner-deploy${NameSuffix}"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PassedToService": [
+                        "lambda.amazonaws.com",
+                        "codebuild.amazonaws.com",
+                        "events.amazonaws.com"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "Sid": "ConnectorFunctions",
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:GetFunction",
+                    "lambda:GetFunctionConfiguration",
+                    "lambda:CreateFunction",
+                    "lambda:DeleteFunction",
+                    "lambda:UpdateFunctionCode",
+                    "lambda:UpdateFunctionConfiguration",
+                    "lambda:PutFunctionConcurrency",
+                    "lambda:DeleteFunctionConcurrency",
+                    "lambda:GetFunctionConcurrency",
+                    "lambda:AddPermission",
+                    "lambda:RemovePermission",
+                    "lambda:GetPolicy",
+                    "lambda:CreateFunctionUrlConfig",
+                    "lambda:UpdateFunctionUrlConfig",
+                    "lambda:GetFunctionUrlConfig",
+                    "lambda:DeleteFunctionUrlConfig",
+                    "lambda:TagResource",
+                    "lambda:UntagResource",
+                    "lambda:ListTags",
+                    "lambda:GetRuntimeManagementConfig",
+                    "lambda:PutRuntimeManagementConfig",
+                    "lambda:GetFunctionCodeSigningConfig",
+                    "lambda:GetFunctionRecursionConfig"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:pipeline-builder-*${NameSuffix}"
+                  }
+                },
+                {
+                  "Sid": "ConnectorEventSourceMappings",
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:CreateEventSourceMapping",
+                    "lambda:UpdateEventSourceMapping",
+                    "lambda:DeleteEventSourceMapping"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:event-source-mapping:*"
+                  },
+                  "Condition": {
+                    "ArnLike": {
+                      "lambda:FunctionArn": {
+                        "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:pipeline-builder-events${NameSuffix}"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Sid": "ReadEventSourceMappings",
+                  "Effect": "Allow",
+                  "Action": "lambda:GetEventSourceMapping",
+                  "Resource": "*"
+                },
+                {
+                  "Sid": "DescribeLogGroups",
+                  "Effect": "Allow",
+                  "Action": "logs:DescribeLogGroups",
+                  "Resource": "*"
+                },
+                {
+                  "Sid": "ConnectorLogGroups",
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogGroup",
+                    "logs:DeleteLogGroup",
+                    "logs:PutRetentionPolicy",
+                    "logs:DeleteRetentionPolicy",
+                    "logs:TagResource",
+                    "logs:UntagResource",
+                    "logs:ListTagsForResource"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/pipeline-builder-*${NameSuffix}*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/pipeline-builder-inspect-${RunnerId}*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/pipeline-builder-runner-deploy-${RunnerId}*"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "ConnectorProjects",
+                  "Effect": "Allow",
+                  "Action": [
+                    "codebuild:BatchGetProjects",
+                    "codebuild:CreateProject",
+                    "codebuild:UpdateProject",
+                    "codebuild:DeleteProject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-inspect-${RunnerId}"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-deploy-${RunnerId}"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "ConnectorQueues",
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:CreateQueue",
+                    "sqs:DeleteQueue",
+                    "sqs:GetQueueAttributes",
+                    "sqs:SetQueueAttributes",
+                    "sqs:GetQueueUrl",
+                    "sqs:TagQueue",
+                    "sqs:UntagQueue",
+                    "sqs:ListQueueTags"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:pipeline-builder-events${NameSuffix}*"
+                  }
+                },
+                {
+                  "Sid": "ConnectorRules",
+                  "Effect": "Allow",
+                  "Action": [
+                    "events:PutRule",
+                    "events:DeleteRule",
+                    "events:DescribeRule",
+                    "events:EnableRule",
+                    "events:DisableRule",
+                    "events:PutTargets",
+                    "events:RemoveTargets",
+                    "events:ListTargetsByRule",
+                    "events:TagResource",
+                    "events:UntagResource",
+                    "events:ListTagsForResource"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:rule/pipeline-builder-*${NameSuffix}"
+                  }
+                },
+                {
+                  "Sid": "ConnectorParameters",
+                  "Effect": "Allow",
+                  "Action": [
+                    "ssm:PutParameter",
+                    "ssm:GetParameter",
+                    "ssm:GetParameters",
+                    "ssm:DeleteParameter",
+                    "ssm:AddTagsToResource",
+                    "ssm:RemoveTagsFromResource",
+                    "ssm:ListTagsForResource"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/pipeline-builder/events${NameSuffix}/*"
+                  }
+                },
+                {
+                  "Sid": "InspectResultsBucket",
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetBucketPolicy",
+                    "s3:PutBucketPolicy",
+                    "s3:DeleteBucketPolicy",
+                    "s3:GetBucketTagging",
+                    "s3:PutBucketTagging",
+                    "s3:GetEncryptionConfiguration",
+                    "s3:PutEncryptionConfiguration",
+                    "s3:GetLifecycleConfiguration",
+                    "s3:PutLifecycleConfiguration",
+                    "s3:GetBucketPublicAccessBlock",
+                    "s3:PutBucketPublicAccessBlock",
+                    "s3:GetBucketOwnershipControls",
+                    "s3:PutBucketOwnershipControls"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "InspectResultsBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Fn::If": [
+                    "UseDeploy",
+                    {
+                      "Sid": "GrantKey",
+                      "Effect": "Allow",
+                      "Action": [
+                        "kms:DescribeKey",
+                        "kms:GetKeyPolicy",
+                        "kms:PutKeyPolicy",
+                        "kms:GetKeyRotationStatus",
+                        "kms:EnableKeyRotation",
+                        "kms:ListResourceTags",
+                        "kms:TagResource",
+                        "kms:UntagResource",
+                        "kms:UpdateKeyDescription",
+                        "kms:ScheduleKeyDeletion"
+                      ],
+                      "Resource": {
+                        "Fn::GetAtt": [
+                          "DeployGrantKey",
+                          "Arn"
+                        ]
+                      }
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseApiGateway",
+                    {
+                      "Sid": "RunnerApi",
+                      "Effect": "Allow",
+                      "Action": [
+                        "apigateway:GET",
+                        "apigateway:POST",
+                        "apigateway:PUT",
+                        "apigateway:PATCH",
+                        "apigateway:DELETE",
+                        "apigateway:UpdateRestApiPolicy",
+                        "apigateway:SetWebACL"
+                      ],
+                      "Resource": [
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${RunnerApi}"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${RunnerApi}/*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/tags/*${RunnerApi}*"
+                        }
+                      ]
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Fn::If": [
+                    "UseWaf",
+                    {
+                      "Sid": "RunnerWebAcl",
+                      "Effect": "Allow",
+                      "Action": [
+                        "wafv2:GetWebACL",
+                        "wafv2:UpdateWebACL",
+                        "wafv2:CreateWebACL",
+                        "wafv2:DeleteWebACL",
+                        "wafv2:AssociateWebACL",
+                        "wafv2:DisassociateWebACL",
+                        "wafv2:GetWebACLForResource",
+                        "wafv2:ListTagsForResource",
+                        "wafv2:TagResource",
+                        "wafv2:UntagResource"
+                      ],
+                      "Resource": [
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:wafv2:${AWS::Region}:${AWS::AccountId}:regional/webacl/pipeline-builder-runner${NameSuffix}/*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:apigateway:${AWS::Region}::/restapis/${RunnerApi}/stages/*"
+                        }
+                      ]
+                    },
+                    {
+                      "Ref": "AWS::NoValue"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "NoIamOnUpgradeMachinery",
+                  "Effect": "Deny",
+                  "Action": "iam:*",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/pb-runner-upgrade${NameSuffix}"
+                    },
+                    {
+                      "Ref": "ConnectorBoundaryPolicy"
+                    }
+                  ]
+                },
+                {
+                  "Sid": "NoBoundaryRemoval",
+                  "Effect": "Deny",
+                  "Action": "iam:DeleteRolePermissionsBoundary",
+                  "Resource": "*"
+                },
+                {
+                  "Sid": "NoUpgradeProjectChanges",
+                  "Effect": "Deny",
+                  "Action": [
+                    "codebuild:CreateProject",
+                    "codebuild:UpdateProject",
+                    "codebuild:DeleteProject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:codebuild:${AWS::Region}:${AWS::AccountId}:project/pipeline-builder-runner-upgrade-${RunnerId}"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "UpgradeProject": {
+      "Type": "AWS::CodeBuild::Project",
+      "Condition": "UseSelfUpgrade",
+      "DependsOn": "UpgradeLogGroup",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "pipeline-builder-runner-upgrade-${RunnerId}"
+        },
+        "Description": "Pipeline Builder connector self-upgrade: verifies the pinned job script, which installs a newer signed, provenance-attested pipeline-manager release (StartBuild overrides only PB_REQUEST_ID / PB_TARGET_VERSION).",
+        "ServiceRole": {
+          "Fn::GetAtt": [
+            "UpgradeRole",
+            "Arn"
+          ]
+        },
+        "Source": {
+          "Type": "NO_SOURCE",
+          "BuildSpec": "version: 0.2\nenv:\n  shell: bash\n  exported-variables:\n    - PB_UPGRADE_STAGE\n    - PB_UPGRADE_RESULT\nphases:\n  install:\n    runtime-versions:\n      nodejs: 20\n  build:\n    commands:\n      - 'job=\"$(mktemp -d)/runner-upgrade-job.js\"'\n      - 'aws s3 cp --only-show-errors \"s3://${TEMPLATE_BUCKET}/${UPGRADE_JOB_KEY}\" \"$job\" || rm -f \"$job\"'\n      - 'if [ ! -s \"$job\" ] || [ \"$(sha256sum \"$job\" | cut -d'' '' -f1)\" != \"$UPGRADE_JOB_SHA256\" ]; then printf ''PB_UPGRADE_STAGE=starting\\nPB_UPGRADE_RESULT=UPGRADE_JOB_TAMPERED\\n'' > /tmp/pb-upgrade-result.env; echo \"The upgrade job script is missing or does not match UpgradeJobSha256: not run (UPGRADE_JOB_TAMPERED)\" >&2; exit 1; fi'\n      - 'node \"$job\"'\n  post_build:\n    commands:\n      - 'export PB_UPGRADE_STAGE=\"$(grep -E ''^PB_UPGRADE_STAGE=[a-z_]{1,32}$'' /tmp/pb-upgrade-result.env 2>/dev/null | cut -d= -f2)\"'\n      - 'export PB_UPGRADE_RESULT=\"$(grep -E ''^PB_UPGRADE_RESULT=[A-Z_]{1,64}$'' /tmp/pb-upgrade-result.env 2>/dev/null | cut -d= -f2)\"'\n"
+        },
+        "Artifacts": {
+          "Type": "NO_ARTIFACTS"
+        },
+        "Environment": {
+          "Type": "LINUX_CONTAINER",
+          "ComputeType": "BUILD_GENERAL1_SMALL",
+          "Image": "aws/codebuild/amazonlinux-x86_64-standard:5.0",
+          "PrivilegedMode": false,
+          "EnvironmentVariables": [
+            {
+              "Name": "STACK_NAME",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "AWS::StackName"
+              }
+            },
+            {
+              "Name": "TEMPLATE_BUCKET",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "TemplateBucket"
+              }
+            },
+            {
+              "Name": "MIN_RELEASE_AGE_HOURS",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "SelfUpgradeMinReleaseAgeHours"
+              }
+            },
+            {
+              "Name": "UPGRADE_JOB_KEY",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "UpgradeJobKey"
+              }
+            },
+            {
+              "Name": "UPGRADE_JOB_SHA256",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "UpgradeJobSha256"
+              }
+            },
+            {
+              "Name": "RUNNER_FUNCTION_NAME",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::Sub": "pipeline-builder-runner${NameSuffix}"
+              }
+            },
+            {
+              "Name": "EVENTS_FUNCTION_NAME",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::Sub": "pipeline-builder-events${NameSuffix}"
+              }
+            },
+            {
+              "Name": "RENEW_FUNCTION_NAME",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::Sub": "pipeline-builder-renew${NameSuffix}"
+              }
+            },
+            {
+              "Name": "PB_RUNNER_ID",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "RunnerId"
+              }
+            }
+          ]
+        },
+        "TimeoutInMinutes": 40,
+        "QueuedTimeoutInMinutes": 10,
+        "ConcurrentBuildLimit": 1,
+        "LogsConfig": {
+          "CloudWatchLogs": {
+            "Status": "ENABLED",
+            "GroupName": {
+              "Fn::Sub": "/aws/codebuild/pipeline-builder-runner-upgrade-${RunnerId}"
+            }
+          }
+        }
+      }
     }
   },
   "Outputs": {
@@ -2054,6 +3303,12 @@
       "Value": {
         "Ref": "RenewFunction"
       }
+    },
+    "UpgradeProjectName": {
+      "Condition": "UseSelfUpgrade",
+      "Value": {
+        "Ref": "UpgradeProject"
+      }
     }
   },
   "Rules": {
@@ -2081,6 +3336,74 @@
             ]
           },
           "AssertDescription": "A stack with the runner (EnableRunner=true) is always bound to the connector it was registered as: RunnerId is required."
+        }
+      ]
+    },
+    "SelfUpgradeNeedsItsJob": {
+      "RuleCondition": {
+        "Fn::Equals": [
+          {
+            "Ref": "EnableSelfUpgrade"
+          },
+          "true"
+        ]
+      },
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Equals": [
+              {
+                "Ref": "EnableRunner"
+              },
+              "true"
+            ]
+          },
+          "AssertDescription": "Self-upgrade (EnableSelfUpgrade=true) upgrades the runner: EnableRunner must be true."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "TemplateBucket"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "EnableSelfUpgrade=true needs TemplateBucket (the home region's CDK bootstrap bucket)."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "UpgradeJobKey"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "EnableSelfUpgrade=true needs UpgradeJobKey (setup-account uploads the job script)."
+        },
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Equals": [
+                  {
+                    "Ref": "UpgradeJobSha256"
+                  },
+                  ""
+                ]
+              }
+            ]
+          },
+          "AssertDescription": "EnableSelfUpgrade=true needs UpgradeJobSha256 (the job script's sha256, 64 lowercase hex)."
         }
       ]
     }

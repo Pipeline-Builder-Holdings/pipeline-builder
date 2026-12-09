@@ -12,15 +12,17 @@
  */
 
 import {
-  DEPLOY_CAPABILITY, enableDeployLink, IN_PROGRESS_RUN_REQUEST_STATUSES, runnerJwksPath, type EnableDeployLinkDto, type RunnerCapability,
+  DEPLOY_CAPABILITY, enableDeployLink, IN_PROGRESS_RUN_REQUEST_STATUSES, isNewerStableVersion, runnerJwksPath, runnerStackRegion, runnerUpgradeAvailableAt,
+  runnerUpgradeCommand, UPGRADE_CAPABILITY,
+  type EnableDeployLinkDto, type RunnerCapability, type RunnerUpgradeDto, type RunnerUpgradeInstructionsDto,
 } from '@pipeline-builder/api-core/pipeline-runners';
-import { isUniqueViolation } from '@pipeline-builder/pipeline-data';
+import { isUniqueViolation, type RunnerTargetVersion } from '@pipeline-builder/pipeline-data';
 import { deliverPush, verdictCode } from './delivery.js';
 import type { RunnerDeps } from './deps.js';
 import { auditRunnerScopeChange, finishRequest, recordRunnerFailure, recordRunnerSuccess, type RunnerScope } from './lifecycle.js';
 import { eligibleRunners, RunnerRouteError } from './routing.js';
 import { orgDefaultRunner } from './runner-choice.js';
-import type { RunnerRow } from './store.js';
+import type { RunnerRow, RunnerUpgradeRow } from './store.js';
 import { checkFunctionUrl } from './url-policy.js';
 import { MAX_RUNNERS_PER_ORG, PENDING_STATUSES } from './vocabulary.js';
 
@@ -60,7 +62,25 @@ export interface RunnerDto {
   reporting: { failedEvents: number; lastEventAt: string | null } | null;
   /** The viewing org's default connector (explicitly, or as its only eligible one). */
   isDefault: boolean;
+  /** The version an upgrade would install: the OWNING org's effective toolchain's stable pipeline-manager; null when unknown. */
+  latestVersion: string | null;
+  /** `latestVersion` is newer than `version`. */
+  updateAvailable: boolean;
+  /** When a one-click upgrade to `latestVersion` is allowed (its release time + 24 h, ISO); null without an update or a release time. */
+  upgradeAvailableAt: string | null;
+  /** Its latest upgrade (any state); own runners only. */
+  upgrade: RunnerUpgradeDto | null;
+  /** The guided setup-account command; own runners with an update available only. */
+  upgradeInstructions: RunnerUpgradeInstructionsDto | null;
 }
+
+/** What the upgrade fields of a runner DTO are computed from: the OWNING org's target, and the runner's latest upgrade. */
+export interface RunnerUpgradeView {
+  target: RunnerTargetVersion | null;
+  latest: RunnerUpgradeRow | null;
+}
+
+const NO_UPGRADE_VIEW: RunnerUpgradeView = { target: null, latest: null };
 
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
@@ -82,7 +102,58 @@ export function runnerEnableDeploy(row: RunnerRow, viewerOrgId: string, env: Nod
   return enableDeployLink({ runnerId: row.id, orgId: row.orgId, functionUrl: row.functionUrl, regions: row.regions ?? [], platformBaseUrl: env.PLATFORM_BASE_URL });
 }
 
-export function runnerDto(row: RunnerRow, viewerOrgId: string, pipelineCount = 0, isDefault = false): RunnerDto {
+/** One upgrade as the API returns it (on the runner DTO and `GET …/runners/:id/upgrade`). */
+export function upgradeDto(row: RunnerUpgradeRow): RunnerUpgradeDto {
+  return {
+    requestId: row.id,
+    status: row.status,
+    fromVersion: row.fromVersion ?? null,
+    targetVersion: row.targetVersion,
+    stage: row.stage ?? null,
+    errorCode: row.errorCode ?? null,
+    requestedAt: row.requestedAt.toISOString(),
+    finishedAt: iso(row.finishedAt),
+  };
+}
+
+/**
+ * The guided setup-account command that upgrades `row` by hand to
+ * `targetVersion` (re-stating its regions, prefixes and capabilities, and
+ * keeping --self-upgrade on a runner that reports `upgrade:1`); null when its
+ * home region can't be told or a value is not a plain token.
+ */
+export function runnerUpgradeCommandFor(row: RunnerRow, targetVersion: string): string | null {
+  const region = row.awsHomeRegion ?? runnerStackRegion(row.functionUrl);
+  if (!region) return null;
+  const capabilities = row.capabilities ?? [];
+  return runnerUpgradeCommand({
+    runnerId: row.id,
+    accountId: row.awsAccountId ?? null,
+    region,
+    targetVersion,
+    selfUpgrade: capabilities.includes(UPGRADE_CAPABILITY),
+    regions: row.regions ?? [],
+    prefixes: row.pipelinePrefixes ?? [],
+    capabilities,
+  });
+}
+
+/** The runner DTO's upgrade fields (the latest upgrade and the instructions for the OWNING org only). */
+function upgradeFields(row: RunnerRow, viewerOrgId: string, view: RunnerUpgradeView): Pick<RunnerDto, 'latestVersion' | 'updateAvailable' | 'upgradeAvailableAt' | 'upgrade' | 'upgradeInstructions'> {
+  const own = row.orgId === viewerOrgId;
+  const latestVersion = view.target?.version ?? null;
+  const updateAvailable = isNewerStableVersion(latestVersion, row.version);
+  const command = own && updateAvailable && row.status !== 'revoked' ? runnerUpgradeCommandFor(row, latestVersion!) : null;
+  return {
+    latestVersion,
+    updateAvailable,
+    upgradeAvailableAt: updateAvailable ? runnerUpgradeAvailableAt(view.target?.releasedAt) : null,
+    upgrade: own && view.latest ? upgradeDto(view.latest) : null,
+    upgradeInstructions: command ? { command, selfUpgradeAvailable: (row.capabilities ?? []).includes(UPGRADE_CAPABILITY) } : null,
+  };
+}
+
+export function runnerDto(row: RunnerRow, viewerOrgId: string, pipelineCount = 0, isDefault = false, view: RunnerUpgradeView = NO_UPGRADE_VIEW): RunnerDto {
   return {
     id: row.id,
     orgId: row.orgId,
@@ -108,7 +179,17 @@ export function runnerDto(row: RunnerRow, viewerOrgId: string, pipelineCount = 0
     homeRegionMismatch: row.homeRegionMismatch ?? null,
     reporting: row.reportingFailedEvents == null ? null : { failedEvents: row.reportingFailedEvents, lastEventAt: iso(row.reportingLastEventAt) },
     isDefault,
+    ...upgradeFields(row, viewerOrgId, view),
   };
+}
+
+/** {@link runnerDto} with its upgrade fields read: the owning org's target and (own runners) the latest upgrade. */
+export async function runnerDtoFor(deps: RunnerDeps, row: RunnerRow, viewerOrgId: string, pipelineCount = 0, isDefault = false): Promise<RunnerDto> {
+  const [target, latest] = await Promise.all([
+    deps.runnerTargetVersion(row.orgId),
+    row.orgId === viewerOrgId ? deps.store.latestUpgrades([row.id]).then((m) => m.get(row.id) ?? null) : Promise.resolve(null),
+  ]);
+  return runnerDto(row, viewerOrgId, pipelineCount, isDefault, { target, latest });
 }
 
 export async function listRunners(deps: RunnerDeps, orgId: string, parentOrgId?: string) {
@@ -118,11 +199,17 @@ export async function listRunners(deps: RunnerDeps, orgId: string, parentOrgId?:
   const names = inheritedRows.length > 0 ? await deps.hierarchy.names([...new Set(inheritedRows.map((e) => e.runner.orgId))]) : {};
   const counts = await deps.store.pipelineCounts([...own.map((r) => r.id), ...inheritedRows.map((e) => e.runner.id)]);
   const dflt = await orgDefaultRunner(deps, orgId, eligible);
+  // Each runner upgrades to its OWNING org's target (an inherited one: its owner's).
+  const owners = [...new Set([orgId, ...inheritedRows.map((e) => e.runner.orgId)])];
+  const targets = new Map(await Promise.all(owners.map(async (o) => [o, await deps.runnerTargetVersion(o)] as const)));
+  const latest = await deps.store.latestUpgrades(own.map((r) => r.id));
+  const viewOf = (r: RunnerRow): RunnerUpgradeView => ({ target: targets.get(r.orgId) ?? null, latest: latest.get(r.id) ?? null });
   return {
     ...dflt,
-    own: own.map((r) => runnerDto(r, orgId, counts.get(r.id) ?? 0, r.id === dflt.defaultRunnerId)),
+    latestRunnerVersion: targets.get(orgId)?.version ?? null,
+    own: own.map((r) => runnerDto(r, orgId, counts.get(r.id) ?? 0, r.id === dflt.defaultRunnerId, viewOf(r))),
     inherited: inheritedRows.map((e) => ({
-      ...runnerDto(e.runner, orgId, counts.get(e.runner.id) ?? 0, e.runner.id === dflt.defaultRunnerId),
+      ...runnerDto(e.runner, orgId, counts.get(e.runner.id) ?? 0, e.runner.id === dflt.defaultRunnerId, viewOf(e.runner)),
       fromOrgId: e.runner.orgId,
       fromOrgName: names[e.runner.orgId.toLowerCase()] ?? e.runner.orgId,
     })),
@@ -225,7 +312,7 @@ export async function ownRunner(deps: RunnerDeps, orgId: string, id: string): Pr
 }
 
 /** The caller's own runner, refused 409 RUNNER_REVOKED once revoked (only listing and revoke accept one). */
-async function ownLiveRunner(deps: RunnerDeps, orgId: string, id: string): Promise<RunnerRow> {
+export async function ownLiveRunner(deps: RunnerDeps, orgId: string, id: string): Promise<RunnerRow> {
   const runner = await ownRunner(deps, orgId, id);
   if (runner.status === 'revoked') throw new RunnerRouteError('RUNNER_REVOKED', 'This pipeline runner was revoked.', { runnerLabel: runner.label });
   return runner;

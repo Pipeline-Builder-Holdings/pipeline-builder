@@ -209,12 +209,22 @@ jobs:
         env:
           LIBRARY_PROJECTS: '["api-core","pipeline-data","pipeline-core","api-server","ai-core","pipeline-events","pipeline-manager"]'
         run: AFFECTED=$(pnpm nx show projects --affected --json --base ${{ env.NX_BASE }} --head ${{ env.NX_HEAD }}) && echo AFFECTED_LIBS=$(jq -nc --argjson a "$AFFECTED" --argjson l "$LIBRARY_PROJECTS" '[$a[] | sub("^@pipeline-builder/"; "") | select(IN($l[]))]') >> $GITHUB_OUTPUT
+      - name: Re-bundle the pipeline-manager Lambdas with the released version
+        id: re-bundle_the_pipeline-manager_lambdas_with_the_released_version
+        if: ${{ contains(steps.check.outputs.AFFECTED_LIBS, '"pipeline-manager"') }}
+        run: set -euo pipefail && pnpm --filter @pipeline-builder/pipeline-manager run bundle && V=$(jq -r .version packages/pipeline-manager/package.json) && if ! grep -qF "\"$V\"" packages/pipeline-manager/dist/lambda/runner-handler.js; then echo "::error::dist/lambda/runner-handler.js does not carry the released version $V"; exit 1; fi
       - name: Publish npm packages
         id: publish_npm_packages
         if: ${{ steps.check.outputs.AFFECTED_LIBS != '[]' && steps.check.outputs.AFFECTED_LIBS != '' }}
         env:
           NPM_CONFIG_PROVENANCE: "true"
-        run: npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo '${{ steps.check.outputs.AFFECTED_LIBS }}' | jq -r '[.[] | "--filter @pipeline-builder/" + .] | join(" ")') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --access public $FILTERS --no-git-checks; fi
+        run: npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo '${{ steps.check.outputs.AFFECTED_LIBS }}' | jq -r '[.[] | "--filter @pipeline-builder/" + .] | join(" ")') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --provenance --access public $FILTERS --no-git-checks; fi
+      - name: Verify npm provenance attestations
+        id: verify_npm_provenance_attestations
+        if: ${{ steps.check.outputs.AFFECTED_LIBS != '[]' && steps.check.outputs.AFFECTED_LIBS != '' }}
+        env:
+          AFFECTED_LIBS: ${{ steps.check.outputs.AFFECTED_LIBS }}
+        run: "set -euo pipefail && for lib in $(jq -r '.[]' <<< \"$AFFECTED_LIBS\"); do v=$(jq -r .version \"packages/$lib/package.json\"); url=\"\"; for i in 1 2 3 4 5 6; do url=$(npm view \"@pipeline-builder/$lib@$v\" dist.attestations.url 2>/dev/null || true); [ -n \"$url\" ] && break; sleep 10; done; if [ -z \"$url\" ]; then echo \"::error::@pipeline-builder/$lib@$v was published without a provenance attestation\"; exit 1; fi; echo \"@pipeline-builder/$lib@$v provenance: $url\"; done"
       - name: Generate source dependency SBOM (CycloneDX)
         id: generate_source_dependency_sbom_cyclonedx
         env:

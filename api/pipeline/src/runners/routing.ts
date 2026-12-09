@@ -62,6 +62,10 @@ export class RunnerRouteError extends Error {
       /** TOOLCHAIN_TOO_OLD_FOR_DEPLOY: the pinned release, and the protocol it ships (null: none). */
       toolchainRelease?: string;
       deployJobProtocol?: number | null;
+      /** RUNNER_UPGRADE_TOO_NEW: when the one-click upgrade becomes possible (ISO). */
+      upgradeAvailableAt?: string;
+      /** RUNNER_UP_TO_DATE / RUNNER_UPGRADE_TOO_NEW: the version an upgrade would install. */
+      targetVersion?: string;
     },
   ) {
     super(message);

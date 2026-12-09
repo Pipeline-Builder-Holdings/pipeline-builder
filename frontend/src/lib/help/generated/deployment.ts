@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4bb0f8663e450146005b9d8b56223f116a48d951626a90c4bf43d8a33c4163ad
+// SOURCE-SHA256: 368d3ced46e3794a6e155dfdba732d4af2db32842d777aa370fcdc9bfa46f44c
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2355,7 +2355,7 @@ export const deploymentTopic: HelpTopic = {
           "items": [
             "The rule. Each org has at most one connector (runner) in a given AWS account. One covers every region in its --regions, so an org never needs a second: re-run setup-account with the same --region to update it (it is found whatever its name; --account <id or name> names it explicitly). There are no runner groups and no failover.",
             "Identity. The connector id is the runner's platform id: every signed request's aud, the suffix of every resource name; it never changes. Its name is free text (1-64 characters, unique per org ignoring case): --name sets it, admins rename it on the Pipeline runners page (audited old → new), and requests carry it as an informational claim. Every reply echoes the connector id, the request id, the AWS account, the home region and (for an action naming a region) that region; the platform refuses a reply whose id or request id or region does not match, and pins the connector to the AWS account and home region of its first reply. A reply from another account or home region marks it unhealthy and nothing is delivered until an admin confirms the change (Confirm account on the Pipeline runners page, POST /api/pipelines/runners/:id/confirm-account, audited); a later pong does not clear it. The signed ping that checks an endpoint not stored yet (a new runner, or a changed URL) is refused RUNNER_ACCOUNT_CHANGED when it answers from another account or home region, without flagging the stored connector, whose own endpoint keeps working.",
-            "The template exceeds CloudFormation's 51,200-byte inline limit, so setup-account uploads it to the home region's CDK bootstrap bucket (--bootstrap creates one). A stack policy, set before every update, refuses replacing the runner endpoint, the deploy grant key or the reporting queues, and deleting a part that stays enabled. --permissions-boundary <arn> applies one IAM permissions boundary to every role in the connector's stacks.",
+            "The template exceeds CloudFormation's 51,200-byte inline limit, so setup-account uploads it to the home region's CDK bootstrap bucket (--bootstrap creates one). A stack policy, set before every update, refuses replacing the runner endpoint, the deploy grant key or the reporting queues, and deleting a part that stays enabled; with --self-upgrade it is locked again after the update (Self-upgrade). --permissions-boundary <arn> applies one IAM permissions boundary to every role in the connector's stacks.",
             "How it is enforced. setup-account runs with your AWS credentials, lists the runner stacks in the account and reads each one's RUNNER_ID. A runner of your own org there makes it refuse and point you at updating it. The platform learns the AWS account id and home region only from the connector's own replies, and pins to them (see Identity).",
             "Different orgs may share an account. Each installs its own runner (stacks are named pipeline-builder-runner-<runnerId>, so they never collide), and setup-account warns that the account is shared. Runners are never shared across unrelated orgs, and each runner trusts only its owning org's keys.",
             "A shared account is a shared trust boundary. Anyone with AWS access there can reach both orgs' pipelines directly, and each runner's IAM role can act on any pipeline matching its prefixes. Give each org distinct pipeline-name prefixes (--allowed-prefixes, the runner's ALLOWED_PIPELINE_PREFIXES). The pb.pipeline-id tag check still applies to every request, and discovery only probes the requesting org's runners, so one org never sees another's AMBIGUOUS_RUNNER.",
@@ -2413,7 +2413,7 @@ export const deploymentTopic: HelpTopic = {
             ],
             [
               "What a request can make the runner do",
-              "Start, stop, read an execution's status, or look up a pipeline inside the allowlist you set at install; list the account's source connections and check one; read a GitHub repository with the stored token (GitHub API only); start, poll and stop a short inspect CodeBuild build that clones a repository through a connection. With deploys enabled (--deploy), also start, poll and stop a deploy build, and delete a purged pipeline's own stack (see Deploying a pipeline through a runner). The platform cannot widen it."
+              "Start, stop, read an execution's status, or look up a pipeline inside the allowlist you set at install; list the account's source connections and check one; read a GitHub repository with the stored token (GitHub API only); start, poll and stop a short inspect CodeBuild build that clones a repository through a connection. With deploys enabled (--deploy), also start, poll and stop a deploy build, and delete a purged pipeline's own stack (see Deploying a pipeline through a runner). With self-upgrade enabled (--self-upgrade), also start and read a build of the stack's upgrade project for a version number, which installs only a signed, provenance-attested release (see Self-upgrade). The platform cannot widen it."
             ],
             [
               "What the runner sends back",
@@ -2548,7 +2548,7 @@ export const deploymentTopic: HelpTopic = {
           "rows": [
             [
               "Lambda",
-              "Node.js 26, 30 s timeout, reserved concurrency 2, which caps the cost of anyone hammering the endpoint. It runs the bundle shipped with your pipeline-manager version and reports that version in every response (shown on the runners page); re-running setup-account with a newer CLI installs that CLI's bundle. setup-account prints the bundle's SHA-256 (in --json too), so you can check it against the release notes"
+              "Node.js 26, 30 s timeout, reserved concurrency 2, which caps the cost of anyone hammering the endpoint. It runs the bundle shipped with your pipeline-manager version and reports that version in every response (shown on the runners page); re-running setup-account with a newer CLI installs that CLI's bundle, and a connector set up with --self-upgrade can also be upgraded from the dashboard (Self-upgrade). setup-account prints the bundle's SHA-256 (in --json too), so you can check it against the release notes"
             ],
             [
               "Execution role",
@@ -2745,7 +2745,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A pipeline created in the dashboard (Generate from Git, the wizard, a template) is only a config until it is deployed. With deploys enabled on a runner, the dashboard deploys it into that runner's AWS account without anyone handing the platform AWS credentials: the create flow's Next step: deploy it and a never-deployed pipeline's page show Deploy through a pipeline runner. Exactly one runner able to deploy it is pre-selected (Deploy to label (region), then step-up); several give a dropdown (runners that cannot deploy it are listed, disabled, with the reason: deploys not enabled, update required, not answering, prefix or region allowlist, a parent's runner whose owner has not let teams deploy through it, or — for a pipeline reading its source through a CodeConnections connection — a runner in another AWS account or region than that connection, see The default connector); none explains why and shows the setup command. Deploying needs a two-factor session (the deploys route requires assurance 2 and a step-up): on a single-factor session the panel says Deploying needs MFA, with a link to set it up, instead of offering Deploy or Retry, and a deploy Create and deploy hands the panel to start waits until the session's assurance is known, then is not started on a single-factor session. pipeline-manager pipeline deploy --id <id> with your own credentials stays the alternative."
+          "content": "A pipeline created in the dashboard (Generate from Git, the wizard, a template) is only a config until it is deployed. With deploys enabled on a runner, the dashboard deploys it into that runner's AWS account without anyone handing the platform AWS credentials: the create flow's Next step: deploy it and a never-deployed pipeline's page show Deploy through a pipeline runner. Exactly one runner able to deploy it is pre-selected (Deploy to label (region), then step-up); several give a dropdown (runners that cannot deploy it are listed, disabled, with the reason: deploys not enabled, update required, not answering, prefix or region allowlist, a parent's runner whose owner has not let teams deploy through it, a runner being upgraded (runner_upgrading, see Self-upgrade), or — for a pipeline reading its source through a CodeConnections connection — a runner in another AWS account or region than that connection, see The default connector); none explains why and shows the setup command. Deploying needs a two-factor session (the deploys route requires assurance 2 and a step-up): on a single-factor session the panel says Deploying needs MFA, with a link to set it up, instead of offering Deploy or Retry, and a deploy Create and deploy hands the panel to start waits until the session's assurance is known, then is not started on a single-factor session. pipeline-manager pipeline deploy --id <id> with your own credentials stays the alternative."
         },
         {
           "type": "text",
@@ -2926,11 +2926,414 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Deleting a pipeline never touches its stack. Purging it (hard delete, from Recently deleted) asks its linked runner, when that runner has deploys enabled, to run the same project in undeploy mode, which deletes the stack only if it is tagged pb.pipeline-id for this pipeline; the outcome is audited pipeline.undeploy.complete. The delete dialog and the Recently deleted purge dialog state which of the two will happen (each deleted row carries its deployment: the stack, the linked runner and stackRemovedOnPurge), and after a purge the panel shows the result: the undeploy requested through the runner, or the stack retained and why (no runner linked, deploys not enabled on it, a toolchain too old for the undeploy job, or no stack recorded). A pipeline whose stack no runner can remove keeps it: the purge is refused (409, details.stackRetainedReason) until you remove the stack with cdk destroy or in the CloudFormation console and deregister it (or purge with ?force=true once it is gone). The retention sweep (SOFT_DELETE_RETENTION_DAYS) never purges such a pipeline on its own: a deleted pipeline that is still registered as deployed, or has a deploy through a runner in flight, is kept past its purge date until you purge it by hand."
+          "content": "Deleting a pipeline never touches its stack. Purging it (hard delete, from Recently deleted) asks its linked runner, when that runner has deploys enabled, to run the same project in undeploy mode, which deletes the stack only if it is tagged pb.pipeline-id for this pipeline; the outcome is audited pipeline.undeploy.complete. The delete dialog and the Recently deleted purge dialog state which of the two will happen (each deleted row carries its deployment: the stack, the linked runner and stackRemovedOnPurge), and after a purge the panel shows the result: the undeploy requested through the runner, or the stack retained and why (no runner linked, deploys not enabled on it, the runner being upgraded (runner_upgrading), a toolchain too old for the undeploy job, or no stack recorded). A pipeline whose stack no runner can remove keeps it: the purge is refused (409, details.stackRetainedReason) until you remove the stack with cdk destroy or in the CloudFormation console and deregister it (or purge with ?force=true once it is gone). The retention sweep (SOFT_DELETE_RETENTION_DAYS) never purges such a pipeline on its own: a deleted pipeline that is still registered as deployed, or has a deploy through a runner in flight, is kept past its purge date until you purge it by hand."
         },
         {
           "type": "text",
           "content": "The deploy alerts (RunnerDeployGrantReuse, RunnerDeployPlatformFailures, RunnerDeployStuck) are in Deploy Operations."
+        },
+        {
+          "type": "text",
+          "content": "Self-upgrade (opt-in)"
+        },
+        {
+          "type": "text",
+          "content": "By default a connector is upgraded the way it was installed: someone with AWS credentials for its account re-runs setup-account with a newer pipeline-manager. With self-upgrade turned on, an org admin can instead click Upgrade on the dashboard and the connector installs the newer release itself, in its own account, with its own role. The platform still holds no AWS access: it only asks the connector to upgrade to a version number. Everything that decides whether that version is installed, and what it may change, runs inside your account and was put there by a person."
+        },
+        {
+          "type": "text",
+          "content": "Turning it on"
+        },
+        {
+          "type": "code",
+          "content": "pipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade --dry-run\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade\npipeline-manager infra setup-account --region us-east-1 --self-upgrade --self-upgrade-min-release-age 72   # only releases at least 3 days old",
+          "language": "bash"
+        },
+        {
+          "type": "list",
+          "items": [
+            "--self-upgrade needs the runner (it is refused with --no-runner). Re-running setup-account without it turns self-upgrade off and deletes everything below.",
+            "--self-upgrade-min-release-age <hours> (0-720, default 24) is the youngest release an upgrade installs, counted from its npm publish time. It applies only with --self-upgrade.",
+            "The connector's next pong reports the capability upgrade:1; from then on Account connectors offers the one-click upgrade for it.",
+            "With --deploy and no --permissions-boundary, setup-account warns. The connector boundary (below) must then let the deploy job assume the account's CDK bootstrap roles, which are admin-equivalent, so a malicious release installed by an upgrade could reach account admin. Pass an operator boundary (--permissions-boundary <arn>) for a connector that has both.",
+            "Fewer pipeline-name prefixes. The connector boundary is one IAM managed policy (6,144 characters at most) and grows with each --allowed-prefixes entry, so a self-upgrade connector always fits 6 prefixes even at the 100-character maximum (about 16 of 20 characters, 19 of 10). setup-account measures the boundary for the prefixes you pass and refuses --self-upgrade up front, before any AWS call, when it would not fit."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What it adds to the stack, all under the EnableSelfUpgrade parameter (default false; condition UseSelfUpgrade, which also needs the runner and TemplateBucket):"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Part",
+            ""
+          ],
+          "rows": [
+            [
+              "UpgradeProject",
+              "AWS::CodeBuild::Project pipeline-builder-runner-upgrade-<runnerId> (output UpgradeProjectName): the managed image aws/codebuild/amazonlinux-x86_64-standard:5.0 with Node.js 20, never privileged, TimeoutInMinutes 40, QueuedTimeoutInMinutes 10, ConcurrentBuildLimit 1, no source or artifacts. Its small buildspec, defined in the template, downloads the pinned job script, checks its sha256 against UpgradeJobSha256 and runs it; a missing or changed script is not run (UPGRADE_JOB_TAMPERED)."
+            ],
+            [
+              "UpgradeRole",
+              "pb-runner-upgrade-<runnerId>, trusted by CodeBuild for this project only. It executes the upgrade's change set with its own credentials, so it carries name-scoped permissions on the connector's own resources (its functions, roles, projects, queues, rules, parameters and log groups). IAM writes on connector roles are allowed only when they keep the connector boundary attached; every iam:* action on UpgradeRole itself and on ConnectorBoundaryPolicy is denied, as is iam:DeleteRolePermissionsBoundary. CloudFormation: create, describe, execute and delete change sets named pb-upgrade-* on its own stack only, and no cloudformation:UpdateStack or SetStackPolicy. S3: read the job script under pipeline-builder-account/upgrade-job/<runnerId>/ (no write there) and write rendered templates under pipeline-builder-account/upgrade/<runnerId>/. lambda:UpdateFunctionCode on the runner, events and renew functions. Your --permissions-boundary, when set."
+            ],
+            [
+              "UpgradeLogGroup",
+              "/aws/codebuild/pipeline-builder-runner-upgrade-<runnerId>, 90-day retention."
+            ],
+            [
+              "ConnectorBoundaryPolicy",
+              "An IAM managed policy set as the permissions boundary of every connector role (the runner, events, renew, inspect and deploy roles), the union of what those roles need. Your own --permissions-boundary, when given, is used instead. An upgrade can create or change a connector role only with this boundary on it."
+            ],
+            [
+              "RunnerRole additions",
+              "codebuild:StartBuild, BatchGetBuilds and ListBuildsForProject on the upgrade project only (no StopBuild), with explicit denies on any StartBuild that overrides the buildspec, source, image, privileged mode or service role, or sets an environment variable other than PB_REQUEST_ID and PB_TARGET_VERSION. The runner function gets UPGRADE_ENABLED and UPGRADE_PROJECT_NAME."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Parameters: EnableSelfUpgrade, TemplateBucket (the home region's CDK bootstrap bucket, which setup-account already uses for the template), SelfUpgradeMinReleaseAgeHours, UpgradeJobKey and UpgradeJobSha256 (setup-account uploads its own dist/lambda/runner-upgrade-job.js to s3://<TemplateBucket>/pipeline-builder-account/upgrade-job/<runnerId>/<sha256>.js before deploying and passes both). A stack rule refuses EnableSelfUpgrade=true without the runner, the bucket or the job script. None of these resources is retained: they are deleted with the stack, and remove-account needs no extra step."
+        },
+        {
+          "type": "text",
+          "content": "The stack policy is locked. After the update, setup-account sets a stack policy that also denies any update of UpgradeRole, UpgradeProject, UpgradeLogGroup and ConnectorBoundaryPolicy. Before its own next update it sets the unlocked policy (a person running setup-account may change that machinery), and locks it again afterwards. An upgrade refuses to start when the lock is missing (UPGRADE_STACK_POLICY_MISSING)."
+        },
+        {
+          "type": "text",
+          "content": "Only the home-region stack is upgraded. The reporting forwarder stacks in the connector's other --regions are not touched by a self-upgrade; they change only when setup-account runs."
+        },
+        {
+          "type": "text",
+          "content": "The functions report the version compiled into them. Every connector function reports the pipeline-manager version built into its bundle (there is no RUNNER_VERSION environment variable), so an upgrade whose stack updated but whose code did not is detected (UPGRADE_VERSION_NOT_REPORTED)."
+        },
+        {
+          "type": "text",
+          "content": "Upgrading from the dashboard"
+        },
+        {
+          "type": "text",
+          "content": "Account connectors (/dashboard/runners, org_settings:write) lists your organization's connectors with their version, the latest version and their health. The latest version is the pipelineManager version of your organization's effective managed toolchain release, when it is a stable x.y.z: an organization pinned to an older release is offered that release's version, not npm's newest. There are no new environment variables."
+        },
+        {
+          "type": "text",
+          "content": "For a connector that reports upgrade:1, is healthy and is behind, Upgrade asks for a step-up and starts the upgrade (POST /api/pipelines/runners/:id/upgrade). A release younger than 24 hours shows One-click upgrade available from <time> instead (the platform cannot see a per-stack --self-upgrade-min-release-age, so it always waits 24 hours; the job in your account enforces the stack's own value). The page then follows the upgrade's stages every 5 seconds until it finishes. A connector set up without --self-upgrade shows the guided command instead (see Upgrading by hand). A connector a parent org shares with a team is shown read-only, \"Managed by <org>\"; only its owner upgrades it. Settings → Organization → Pipelines → Pipeline runners badges a connector that is behind with Update available, linking to Account connectors."
+        },
+        {
+          "type": "text",
+          "content": "What happens:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "The platform checks, then asks. The connector must be your own, active, healthy, on its pinned account, report upgrade:1, and be behind the target; the target release must be at least 24 hours old; nothing may be in flight on it (a deploy, an undeploy or a connection inspection: RUNNER_BUSY); and your organization may request at most 3 upgrades per hour (RUNNER_UPGRADE_RATE_LIMITED; the limiter fails closed, and a refused or reused request spends no slot). An upgrade already in flight is returned again (reused: true): the database holds at most one per connector. The platform then sends ONE signed upgrade { targetVersion } request whose request id is the upgrade id. Refusals are audited (pipeline.runner.upgrade.request, outcome failure).",
+            "The runner starts the build. It refuses when self-upgrade is not enabled (UPGRADE_NOT_ENABLED, and the platform drops the connector's stored upgrade:1), when the target is not a stable version newer than its own compiled version (UPGRADE_VERSION_REFUSED), or when another upgrade build is running (UPGRADE_IN_PROGRESS). Otherwise it calls StartBuild on the upgrade project with the upgrade id as the idempotency token and only PB_REQUEST_ID and PB_TARGET_VERSION set, and answers upgrading with the build id.",
+            "The platform follows it. Every 20 seconds it sends a signed upgrade_status; the runner answers the build's state, stage and result code only (never a log line, message or ARN). A succeeded build is confirmed with a signed test ping, which must report the target version. An upgrade still unfinished 45 minutes after it was requested fails UPGRADE_TIMED_OUT. Transport errors only reschedule the next read.",
+            "It finishes once. The result is audited (pipeline.runner.upgrade.complete, by the system actor) and your organization's admins are notified (inbox, email and webhooks): Upgraded account connector \"<name>\" to pipeline-manager <version>, or Upgrading … failed with the failure's one-line title and, when a person must act, the setup-account command to run. Never a URL or an AWS account id."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "While an upgrade is requested or running, new deploys routed to that connector are refused with 409 RUNNER_UPGRADING (deploy again once it finishes; the deploy panel lists the connector with the reason runner_upgrading and never preselects it). A purge sends it no undeploy either: the stack is retained with the reason runner_upgrading, so the purge is refused (409, details.stackRetainedReason) until the upgrade finishes and you purge again (or you remove the stack by hand and purge with ?force=true). Runs, stops, status reads, source listings and repository reads keep working."
+        },
+        {
+          "type": "text",
+          "content": "What the upgrade job does"
+        },
+        {
+          "type": "text",
+          "content": "The job runs in the upgrade project with UpgradeRole's credentials, talks to AWS only through the aws CLI and to nothing on the internet but https://registry.npmjs.org. Each stage is reported as it starts (PB_UPGRADE_STAGE), and the end reports one result code (PB_UPGRADE_RESULT) from a fixed list:"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Stage",
+            "What it checks or does"
+          ],
+          "rows": [
+            [
+              "starting",
+              "Every input from the project's environment is well formed, and the running job script is the pinned one."
+            ],
+            [
+              "resolving",
+              "Its own stack is in a *_COMPLETE state; the stack policy carries the lock; the target exists in the registry's packument for @pipeline-builder/pipeline-manager, is a stable x.y.z, is newer than the stack's PipelineManagerVersion, and was published at least SelfUpgradeMinReleaseAgeHours ago."
+            ],
+            [
+              "verifying",
+              "Downloads the tarball (served by registry.npmjs.org only), checks its sha512 against dist.integrity, the registry's ECDSA signature over it (npm's keys from registry.npmjs.org/-/npm/v1/keys), and its npm provenance attestation: the registry must list one for that exact version, and its in-toto SLSA v1 statement must name the tarball's sha512 and say it was built by GitHub Actions from https://github.com/Pipeline-Builder-Holdings/pipeline-builder, workflow .github/workflows/release.yml. Then it reads only package.json (which must declare pipelineBuilder.selfUpgradeProtocol 1), the new release's template renderer and its three function bundles; nothing else in the tarball is used."
+            ],
+            [
+              "rendering",
+              "Runs the NEW release's template renderer sandboxed: Node's permission model (it may read only its own file; no child processes, workers or native addons), an empty environment (no AWS credentials), 60 seconds and 2 MB of output at most. It gets the stack's current parameters and returns the new template."
+            ],
+            [
+              "validating",
+              "Replaces the locked resources with their live definitions, then checks the template statically: no IAM users, groups, access keys, instance profiles, inline or new managed policies, custom resources, nested stacks, macros or layers; every role keeps the live boundary; trust and resource policies admit only allowlisted AWS services, the account itself or the connector's own roles; functions run inline zip code. Uploads it under pipeline-builder-account/upgrade/<runnerId>/, creates change set pb-upgrade-<id> keeping every parameter except PipelineManagerVersion, and refuses a change set that touches a locked resource or replaces or removes the endpoint, the deploy grant key or the reporting queues."
+            ],
+            [
+              "updating_stack",
+              "Executes the change set and waits for UPDATE_COMPLETE."
+            ],
+            [
+              "updating_code",
+              "Replaces the code of each connector function that exists (runner, events, renew) with the new release's bundle, three tries each."
+            ],
+            [
+              "done",
+              "Result OK (or DRY_RUN_OK for a dry run)."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Result codes"
+        },
+        {
+          "type": "text",
+          "content": "The dashboard shows each failure's title, whether trying again can help and, when a person must act in the account, the setup-account command. The build's own log is in the upgrade project's log group, in your account (the platform never reads it)."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Code",
+            "Meaning",
+            "What to do"
+          ],
+          "rows": [
+            [
+              "OK",
+              "The stack and code were upgraded and the connector reports the new version.",
+              "Nothing."
+            ],
+            [
+              "DRY_RUN_OK",
+              "A dry run passed every check (infra upgrade-check).",
+              "Upgrade from the dashboard when ready."
+            ],
+            [
+              "UPGRADE_VERSION_NOT_FOUND",
+              "The target is not on the npm registry (or has no publish time).",
+              "Check the organization's toolchain release; nothing changed."
+            ],
+            [
+              "UPGRADE_NOT_NEWER",
+              "The stack already runs the target or a newer one.",
+              "Nothing; the dashboard catches up on the next ping."
+            ],
+            [
+              "UPGRADE_PRERELEASE_REFUSED",
+              "The target is not a stable x.y.z.",
+              "Pre-releases are never installed by an upgrade; use setup-account."
+            ],
+            [
+              "UPGRADE_RELEASE_TOO_NEW",
+              "The release is younger than the stack's SelfUpgradeMinReleaseAgeHours.",
+              "Try again later."
+            ],
+            [
+              "UPGRADE_REGISTRY_UNREACHABLE",
+              "registry.npmjs.org could not be reached from the build, or the build could not start.",
+              "Check the project's network egress; try again."
+            ],
+            [
+              "UPGRADE_INTEGRITY_FAILED",
+              "The tarball does not match its dist.integrity, is not served by registry.npmjs.org, or cannot be read.",
+              "Do not install it. Report it as a security problem."
+            ],
+            [
+              "UPGRADE_SIGNATURE_FAILED",
+              "npm's registry signature over the release did not verify.",
+              "As above."
+            ],
+            [
+              "UPGRADE_PROVENANCE_FAILED",
+              "The release has no provenance attestation, or it does not name the tarball, the repository or the release workflow.",
+              "As above, unless it is a release from before provenance (see below)."
+            ],
+            [
+              "UPGRADE_PROTOCOL_MISMATCH",
+              "The release speaks another self-upgrade protocol, or lacks a file the job needs.",
+              "Run the guided setup-account command."
+            ],
+            [
+              "UPGRADE_JOB_TAMPERED",
+              "The installed job script, or an input of the upgrade project, is not what setup-account pinned.",
+              "Someone changed the account: find out who, then re-run setup-account --self-upgrade."
+            ],
+            [
+              "UPGRADE_RENDER_FAILED",
+              "The new release's renderer failed, timed out, wrote too much or answered malformed output.",
+              "Run the guided setup-account command."
+            ],
+            [
+              "UPGRADE_TEMPLATE_REFUSED",
+              "The new template, or its change set, changes what an upgrade may not (locked resources, IAM shape, replacements), or CloudFormation refused the change set.",
+              "Run the guided setup-account command (a person reviews and applies the change)."
+            ],
+            [
+              "UPGRADE_NEEDS_OPERATOR",
+              "The release adds a parameter without a default, or a resource type the stack does not have yet.",
+              "Run the guided setup-account command."
+            ],
+            [
+              "UPGRADE_STACK_BUSY",
+              "The stack is being updated by something else (not *_COMPLETE).",
+              "Wait for that update, then try again."
+            ],
+            [
+              "UPGRADE_STACK_POLICY_MISSING",
+              "The stack policy lock is missing.",
+              "Re-run setup-account --self-upgrade, which sets it."
+            ],
+            [
+              "UPGRADE_STACK_FAILED",
+              "The change set failed to execute and the stack rolled back.",
+              "Read the stack events, then run the guided setup-account command."
+            ],
+            [
+              "UPGRADE_CODE_FAILED",
+              "The stack updated but a function's code did not (clicking again would answer UPGRADE_NOT_NEWER).",
+              "Run the guided setup-account command."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Recorded by the platform itself, or answered by the runner:"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Code",
+            "Meaning",
+            "What to do"
+          ],
+          "rows": [
+            [
+              "UPGRADE_TIMED_OUT",
+              "The upgrade did not finish within 45 minutes of the request.",
+              "Check the build in the account; try again."
+            ],
+            [
+              "UPGRADE_JOB_ERROR",
+              "The upgrade build ended (failed, faulted or stopped) without a result code: the job crashed or was stopped before it could report one; stage says how far it got.",
+              "Read the build log in the account, then try again (or run infra upgrade-check)."
+            ],
+            [
+              "UPGRADE_VERSION_NOT_REPORTED",
+              "The build succeeded, but the connector's test ping does not report the target version (its stack updated, its code did not).",
+              "Run the guided setup-account command."
+            ],
+            [
+              "UPGRADE_NOT_ENABLED",
+              "The stack was set up without --self-upgrade (the platform drops the stored upgrade:1).",
+              "Re-run setup-account --self-upgrade."
+            ],
+            [
+              "UPGRADE_IN_PROGRESS",
+              "Another upgrade build is running in the account's upgrade project.",
+              "Wait, then try again."
+            ],
+            [
+              "UPGRADE_VERSION_REFUSED",
+              "The runner refused the target (not stable, or not newer than its compiled version).",
+              "Nothing to do from the dashboard."
+            ],
+            [
+              "UPGRADE_BUILD_NOT_FOUND",
+              "The runner has no record of this upgrade's build.",
+              "Try again."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Any other runner or delivery code (for example SIGNATURE_INVALID, RUNNER_REVOKED) means the request did not get through; the dashboard says so and offers to try again."
+        },
+        {
+          "type": "text",
+          "content": "Upgrading by hand"
+        },
+        {
+          "type": "text",
+          "content": "Without upgrade:1, or when an upgrade needs a person, the dashboard shows the command that upgrades the connector by hand, with every value filled in, to run with credentials for its AWS account:"
+        },
+        {
+          "type": "code",
+          "content": "npx @pipeline-builder/pipeline-manager@<latest> infra setup-account --region <home region> [--regions <its regions>] --account <connector id> [--allowed-prefixes <its prefixes>] [--no-reporting] [--deploy] [--self-upgrade]",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "It re-states the connector's regions, prefixes (never *), reporting and deploys, and carries --self-upgrade for a connector that already has it, so the run keeps it on; add --self-upgrade to turn it on. As with every re-run, setup-account lists any other setting it would change and asks first."
+        },
+        {
+          "type": "text",
+          "content": "Checking an upgrade first: infra upgrade-check"
+        },
+        {
+          "type": "code",
+          "content": "pipeline-manager infra upgrade-check --account <connector id or name> [--version 6.6.0] [--region us-east-1] [--json] [--profile customer-account]",
+          "language": "bash"
+        },
+        {
+          "type": "text",
+          "content": "A dry run with your own AWS credentials: it finds the connector's stack (the given or default region first, then every enabled region), requires EnableSelfUpgrade, and starts the upgrade project with PB_DRY_RUN=true and the version (--version, default npm's latest stable). The job runs every check a real upgrade runs, creates and describes the change set, prints its change summary, deletes it and reports DRY_RUN_OK. The command prints the stage, the result code with its title, the last 100 lines of the build log and the console link; it exits non-zero unless the result is DRY_RUN_OK. Nothing is changed and no platform write is made, so no step-up is needed (a connector name is looked up on the platform; an id needs no platform call). Only upgrade-check, with a person's credentials, can start a dry run: the runner's role can set no variable but PB_REQUEST_ID and PB_TARGET_VERSION. Not to be confused with the global pipeline-manager --upgrade-check, which checks whether the CLI on your machine is current (see Upgrading)."
+        },
+        {
+          "type": "text",
+          "content": "Trust model"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "",
+            ""
+          ],
+          "rows": [
+            [
+              "What the platform can ask for",
+              "A version number. It cannot choose where the code comes from, what is checked or what the stack may become. The runner refuses anything but a stable version newer than its own."
+            ],
+            [
+              "Where the code comes from",
+              "@pipeline-builder/pipeline-manager on registry.npmjs.org only (packument, tarball, signing keys and attestations; redirects refused)."
+            ],
+            [
+              "What a release must prove",
+              "The tarball's sha512 equals dist.integrity; npm's registry signature verifies; its provenance attestation names that sha512, the repository Pipeline-Builder-Holdings/pipeline-builder and the workflow .github/workflows/release.yml; it is at least 24 hours old (your --self-upgrade-min-release-age)."
+            ],
+            [
+              "What the new release's code runs with",
+              "Its template renderer runs sandboxed, with no credentials and read access to its own file only. Its function bundles are installed only after the template passes the guard."
+            ],
+            [
+              "What decides",
+              "The job script you installed with setup-account, pinned by sha256 in the stack; never code from the new release. It changes only when a person re-runs setup-account."
+            ],
+            [
+              "What an upgrade can change",
+              "Not the upgrade machinery: the stack policy locks UpgradeRole, UpgradeProject, UpgradeLogGroup and ConnectorBoundaryPolicy, the guard copies their live definitions, and UpgradeRole has no cloudformation:UpdateStack or SetStackPolicy and cannot change its own permissions or the boundary. Every connector role it creates or changes keeps the boundary."
+            ],
+            [
+              "What the runner can start",
+              "One build of the fixed upgrade project, overriding only PB_REQUEST_ID and PB_TARGET_VERSION (IAM denies every other override); no StopBuild."
+            ],
+            [
+              "What the platform learns",
+              "The build id, its state, stage and a result code from a fixed list. Never a log line, a message or an ARN."
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Releases up to 6.5.25 carry no provenance. They were published before the release workflow attested its packages, so an upgrade to any of them fails UPGRADE_PROVENANCE_FAILED. The first release a connector can self-upgrade to is the first one the fixed release workflow publishes; until then, upgrade by hand."
+        },
+        {
+          "type": "text",
+          "content": "The risks that remain are listed in the security policy."
         },
         {
           "type": "text",

@@ -86,6 +86,8 @@ export const ORG_DATA_OWNERSHIP: Readonly<Record<OrgDataOwner, OrgDataSlice>> = 
       t(schema.pipelineStepLookup, 'pipeline_step_lookups'),
       t(schema.pipelineSecurityReport, 'pipeline_security_reports'),
       t(schema.pipelinePluginResolution, 'pipeline_plugin_resolution'),
+      // A connector's self-upgrades (before its runner row: FK).
+      t(schema.pipelineRunnerUpgrade, 'pipeline_runner_upgrades'),
       // Cross-account runners (their reach-me URLs are org secrets, so the
       // export never carries function_url) and the run requests delivered to them.
       t(schema.pipelineRunner, 'pipeline_runners', ['function_url']),

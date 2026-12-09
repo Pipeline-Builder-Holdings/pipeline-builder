@@ -8,7 +8,8 @@
  * is linked to an active runner listing `deploy:1` sends that runner a signed
  * `undeploy`: its CodeBuild project deletes the pipeline's stack, and only
  * when the stack is tagged `pb.pipeline-id` = this pipeline. The outcome is
- * audited `pipeline.undeploy.complete`. Otherwise the stack stays in the
+ * audited `pipeline.undeploy.complete`. A runner with a self-upgrade requested
+ * or running is not sent one (`runner_upgrading`). Otherwise the stack stays in the
  * account (the purge still needs `?force=true`, and says why): remove it with
  * `cdk destroy` or CloudFormation.
  */
@@ -53,6 +54,8 @@ export async function planUndeploy(
   if (!deployment.stackName || !deployment.region || !deployment.pipelineName) return { kind: 'retained', reason: 'no_stack' };
   const runner = await undeployRunnerFor(deps, deployment.runnerId);
   if (!runner) return { kind: 'retained', reason: 'runner_not_deploy_capable' };
+  // Its stack and code are being replaced: no undeploy now (purge again once it finishes, or remove the stack by hand).
+  if (await deps.store.inFlightUpgrade(runner.id)) return { kind: 'retained', reason: 'runner_upgrading' };
   let toolchain: Awaited<ReturnType<ToolchainResolver>>;
   try {
     toolchain = await resolve(orgId, releasePin);

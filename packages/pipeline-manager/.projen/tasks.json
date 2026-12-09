@@ -34,6 +34,27 @@
         }
       ]
     },
+    "bundle": {
+      "name": "bundle",
+      "description": "Bundle the account connector Lambdas and the self-upgrade job / renderer into dist/lambda (with the package version compiled in)",
+      "steps": [
+        {
+          "exec": "esbuild src/lambda/token-renew-handler.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/token-renew-handler.js --define:PB_COMPILED_VERSION=$(node -p \"JSON.stringify(require('./package.json').version)\")"
+        },
+        {
+          "exec": "esbuild src/lambda/runner-handler.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/runner-handler.js --define:PB_COMPILED_VERSION=$(node -p \"JSON.stringify(require('./package.json').version)\")"
+        },
+        {
+          "exec": "esbuild ../pipeline-events/src/index.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/events-handler.js --define:PB_COMPILED_VERSION=$(node -p \"JSON.stringify(require('./package.json').version)\")"
+        },
+        {
+          "exec": "esbuild src/upgrade/job.ts --bundle --platform=node --format=esm --target=node20 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/runner-upgrade-job.js --define:PB_COMPILED_VERSION=$(node -p \"JSON.stringify(require('./package.json').version)\") --minify"
+        },
+        {
+          "exec": "esbuild src/upgrade/render-entry.ts --bundle --platform=node --format=esm --target=node20 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/account-template-render.js --define:PB_COMPILED_VERSION=$(node -p \"JSON.stringify(require('./package.json').version)\")"
+        }
+      ]
+    },
     "compile": {
       "name": "compile",
       "description": "Only compile",
@@ -132,13 +153,7 @@
       "description": "Runs after successful compilation",
       "steps": [
         {
-          "exec": "esbuild src/lambda/token-renew-handler.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/token-renew-handler.js"
-        },
-        {
-          "exec": "esbuild src/lambda/runner-handler.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/runner-handler.js"
-        },
-        {
-          "exec": "esbuild ../pipeline-events/src/index.ts --bundle --platform=node --format=esm --target=node26 --external:@aws-sdk/* --log-level=warning --outfile=dist/lambda/events-handler.js"
+          "spawn": "bundle"
         },
         {
           "exec": "copyfiles -f ./cdk.json dist/ --verbose --error"

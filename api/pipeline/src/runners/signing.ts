@@ -15,7 +15,7 @@
 
 import type { KeyObject } from 'node:crypto';
 import {
-  RUN_REQUEST_ISS, RUN_REQUEST_TTL_MS, RUN_REQUEST_TYP, RUNNER_KEY_CACHE_MS, type RunClaims, type RunDeployClaim, type RunnerAction, type RunInspectClaim, type RunInspectConnectionClaim, type RunSourcesClaim,
+  RUN_REQUEST_ISS, RUN_REQUEST_TTL_MS, RUN_REQUEST_TYP, RUNNER_KEY_CACHE_MS, type RunClaims, type RunDeployClaim, type RunnerAction, type RunInspectClaim, type RunInspectConnectionClaim, type RunSourcesClaim, type RunUpgradeClaim, type RunUpgradeStatusClaim,
 } from '@pipeline-builder/api-core/pipeline-runners';
 import { ed25519Jwk, signEdDsaJws, type Ed25519Jwk } from './jws.js';
 
@@ -38,6 +38,10 @@ export interface RunRequestClaimsInput {
   inspect?: RunInspectClaim;
   /** inspect_connection_start / _status: the clone to start, or the build asked about. */
   inspectConnection?: RunInspectConnectionClaim;
+  /** upgrade: the pipeline-manager release to upgrade to (the request id is the upgrade id). */
+  upgrade?: RunUpgradeClaim;
+  /** upgrade_status: the upgrade asked about, and its build. */
+  upgradeStatus?: RunUpgradeStatusClaim;
   /** The connector's current name — informational (the runner logs it), never checked. */
   name?: string;
   requestedBy: string;
@@ -81,6 +85,8 @@ export function createRunRequestSigner(current: KeyObject, previous: KeyObject |
         ...(input.sources ? { sources: input.sources } : {}),
         ...(input.inspect ? { inspect: input.inspect } : {}),
         ...(input.inspectConnection ? { inspectConnection: input.inspectConnection } : {}),
+        ...(input.upgrade ? { upgrade: input.upgrade } : {}),
+        ...(input.upgradeStatus ? { upgradeStatus: input.upgradeStatus } : {}),
         ...(input.name ? { name: input.name } : {}),
         requestedBy: input.requestedBy,
       };

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b4f4115e29bbb6c7dff70267153057924c34efdd7da304b75e2768b6be07350b
+// SOURCE-SHA256: 916ce04437d024f745a700a6d176197f909a86cfeeff7db3a79b9ee539737053
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -273,7 +273,7 @@ export const permissionsTopic: HelpTopic = {
             [
               "Platform operations (system org only)",
               "platform:read, orgs:read, billing:operate",
-              "System-org only, and in no tenant-grantable Role. platform:read reads the deploy's own configuration (the Platform settings page: RLS context mode, per-org KMS, the rendered alert rules). orgs:read is the customer roster — the all-organizations list and drilling into one org's rows. Those were one permission until the split: three of the four job Roles carried it for the roster alone and got the deploy's internals with it, which is the same mistake consoles:datastore made before it was split by blast radius. billing:operate runs the cross-tenant finance surfaces — discount tokens and promotion campaigns."
+              "System-org only, and in no tenant-grantable Role. platform:read reads the deploy's own configuration (the Platform settings page: RLS context mode, per-org KMS, the rendered alert rules). orgs:read is the customer roster — the all-organizations list and drilling into one org's rows. It also reads the Runner fleet (/dashboard/admin/runners, GET /pipelines/admin/runners): every org's account connectors with their version against that org's own target, health and latest upgrade — never a Function URL or an AWS account id. Those were one permission until the split: three of the four job Roles carried it for the roster alone and got the deploy's internals with it, which is the same mistake consoles:datastore made before it was split by blast radius. billing:operate runs the cross-tenant finance surfaces — discount tokens and promotion campaigns."
             ],
             [
               "Pipeline toolchain console (system org only)",
@@ -338,7 +338,7 @@ export const permissionsTopic: HelpTopic = {
             [
               "Org settings",
               "org_settings:write",
-              "General org settings + AI provider config; team lifecycle for a parent admin (delete a team, list and restore recently-deleted teams, export); the org's plugin security notifications (PUT /plugins/security-notifications — recipients, rescan digest, webhook URL/secret, external address; POST /plugins/security-notifications/test; audited plugin.security_notifications.update / .test). Reading those settings needs only plugins:read (secret and address never returned). Also the org's pipeline runners and runner signing key (/pipelines/runners…: register, update, test, revoke; generate, rotate, cancel, finish, revoke, key mode), whose writes add an MFA-grade session and step-up; see secret rotation"
+              "General org settings + AI provider config; team lifecycle for a parent admin (delete a team, list and restore recently-deleted teams, export); the org's plugin security notifications (PUT /plugins/security-notifications — recipients, rescan digest, webhook URL/secret, external address; POST /plugins/security-notifications/test; audited plugin.security_notifications.update / .test). Reading those settings needs only plugins:read (secret and address never returned). Also the org's pipeline runners and runner signing key (/pipelines/runners…: register, update, test, revoke, self-upgrade (POST /pipelines/runners/:id/upgrade, also limited to 3 per org per hour); generate, rotate, cancel, finish, revoke, key mode), whose writes add an MFA-grade session and step-up; reading a connector's latest upgrade (GET /pipelines/runners/:id/upgrade) and the Account connectors page (/dashboard/runners) need org_settings:write alone; see secret rotation"
             ],
             [
               "SSO / IdP",
@@ -964,7 +964,7 @@ export const permissionsTopic: HelpTopic = {
               "Access-key creation and opening a machine credential (person only)"
             ],
             [
-              "Pipeline runner and runner-signing-key writes (org_settings:write, + step-up); deploying a pipeline through a runner and refreshing its runner link (pipelines:write, + step-up)",
+              "Pipeline runner and runner-signing-key writes, including a connector self-upgrade (org_settings:write, + step-up); deploying a pipeline through a runner and refreshing its runner link (pipelines:write, + step-up)",
               ""
             ],
             [

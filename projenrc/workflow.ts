@@ -682,6 +682,20 @@ export class Workflow extends Component {
                     run: 'AFFECTED=$(pnpm nx show projects --affected --json --base ${{ env.NX_BASE }} --head ${{ env.NX_HEAD }}) && echo AFFECTED_LIBS=$(jq -nc --argjson a "$AFFECTED" --argjson l "$LIBRARY_PROJECTS" \'[$a[] | sub("^@pipeline-builder/"; "") | select(IN($l[]))]\') >> $GITHUB_OUTPUT',
                 },
                 {
+                    // The build above bundled pipeline-manager's Lambda handlers
+                    // BEFORE `nx release` bumped its version, and each bundle
+                    // inlines the version it was built at (esbuild
+                    // --define:PB_COMPILED_VERSION, read from package.json at
+                    // bundle time) — the version a deployed runner reports and a
+                    // one-click upgrade is checked against. Re-bundle now, then
+                    // prove the runner bundle carries the version being
+                    // published: a stale one would make every upgrade to this
+                    // release end UPGRADE_VERSION_NOT_REPORTED.
+                    name: 'Re-bundle the pipeline-manager Lambdas with the released version',
+                    if: '${{ contains(steps.check.outputs.AFFECTED_LIBS, \'"pipeline-manager"\') }}',
+                    run: 'set -euo pipefail && pnpm --filter @pipeline-builder/pipeline-manager run bundle && V=$(jq -r .version packages/pipeline-manager/package.json) && if ! grep -qF "\\"$V\\"" packages/pipeline-manager/dist/lambda/runner-handler.js; then echo "::error::dist/lambda/runner-handler.js does not carry the released version $V"; exit 1; fi',
+                },
+                {
                     name: 'Publish npm packages',
                     // Skip on both the empty-array `[]` and the empty-string case:
                     // if `nx show projects --json` emits nothing (or a warning that
@@ -697,19 +711,36 @@ export class Workflow extends Component {
                     // debug logging enabled rather than shipping it always-on.
                     // (Do NOT use `--verbose`: pnpm 12 dropped it and exits 2.)
                     //
-                    // PROVENANCE: every package carries publishConfig.provenance
-                    // (.projenrc.ts publishToNpm), and NPM_CONFIG_PROVENANCE says
-                    // the same thing to the CLI, so each tarball is published with
-                    // a Sigstore-signed SLSA provenance statement tying it to this
-                    // workflow run. That needs the job's `id-token: write`, which
+                    // PROVENANCE: `--provenance` on the command line. pnpm 12's
+                    // own publish ignored publishConfig.provenance and
+                    // NPM_CONFIG_PROVENANCE (every release up to 6.5.25 went out
+                    // without `dist.attestations`), so the flag is explicit; the
+                    // other two stay for any npm-CLI publish. Each tarball is
+                    // published with a Sigstore-signed SLSA provenance statement
+                    // tying it to this workflow run — what an account
+                    // connector's self-upgrade job requires (repo + release.yml
+                    // pinned) before it installs a release, and what the
+                    // "Verify npm provenance attestations" step below checks
+                    // the registry now lists. That needs the job's `id-token: write`, which
                     // is also what npm TRUSTED PUBLISHING (OIDC) exchanges for a
                     // short-lived publish token — once a trusted publisher is
                     // configured for each package on npmjs.com (repo
                     // Pipeline-Builder-Holdings/pipeline-builder, workflow release.yml) the
                     // long-lived NPM_TOKEN set in "Configure npm registry" is only
                     // a fallback and can be deleted.
-                    run: 'npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo \'${{ steps.check.outputs.AFFECTED_LIBS }}\' | jq -r \'[.[] | "--filter @pipeline-builder/" + .] | join(" ")\') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --access public $FILTERS --no-git-checks; fi',
+                    run: 'npm config set @pipeline-builder:registry=https://registry.npmjs.org/ && FILTERS=$(echo \'${{ steps.check.outputs.AFFECTED_LIBS }}\' | jq -r \'[.[] | "--filter @pipeline-builder/" + .] | join(" ")\') && if [ -z "$FILTERS" ]; then echo "No affected @pipeline-builder libraries to publish."; else pnpm publish --provenance --access public $FILTERS --no-git-checks; fi',
                     env: { NPM_CONFIG_PROVENANCE: 'true' },
+                },
+                {
+                    // A publish that silently drops provenance must fail the
+                    // release, not surface later as every connector's upgrade
+                    // ending UPGRADE_PROVENANCE_FAILED. The registry can lag a
+                    // fresh publish by a few seconds, so each package gets a
+                    // minute to show its attestation.
+                    name: 'Verify npm provenance attestations',
+                    if: '${{ steps.check.outputs.AFFECTED_LIBS != \'[]\' && steps.check.outputs.AFFECTED_LIBS != \'\' }}',
+                    env: { AFFECTED_LIBS: '${{ steps.check.outputs.AFFECTED_LIBS }}' },
+                    run: 'set -euo pipefail && for lib in $(jq -r \'.[]\' <<< "$AFFECTED_LIBS"); do v=$(jq -r .version "packages/$lib/package.json"); url=""; for i in 1 2 3 4 5 6; do url=$(npm view "@pipeline-builder/$lib@$v" dist.attestations.url 2>/dev/null || true); [ -n "$url" ] && break; sleep 10; done; if [ -z "$url" ]; then echo "::error::@pipeline-builder/$lib@$v was published without a provenance attestation"; exit 1; fi; echo "@pipeline-builder/$lib@$v provenance: $url"; done',
                 },
                 {
                     // Source / npm dependency SBOM (CycloneDX) for the whole

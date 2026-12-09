@@ -9,11 +9,12 @@
 
 import { generateKeyPairSync } from 'node:crypto';
 import { jest } from '@jest/globals';
-import { claimRegion, type RunnersUnavailableReason } from '@pipeline-builder/api-core/pipeline-runners';
+import { claimRegion, isNewerStableVersion, type RunnersUnavailableReason } from '@pipeline-builder/api-core/pipeline-runners';
+import type { RunnerTargetVersion } from '@pipeline-builder/pipeline-data';
 import { fakeKeyStore, fakeSecrets } from './key-fakes.js';
 import type { RunnerDeps, SafeFetchFn } from '../../src/runners/deps.js';
 import { createOrgSignerCache, createRunRequestSigner, type RunRequestSigner } from '../../src/runners/signing.js';
-import type { RegistryLink, RunnerDeployRow, RunRequestRow, RunnerRow, RunnerStore } from '../../src/runners/store.js';
+import type { FleetTargets, RegistryLink, RunnerDeployRow, RunnerUpgradeRow, RunRequestRow, RunnerRow, RunnerStore } from '../../src/runners/store.js';
 import type { DeploymentRegistration, DeploymentRegistrationResult } from '../../src/services/pipeline-registry-service.js';
 
 export const ORG = '0123456789abcdef01234567';
@@ -64,6 +65,7 @@ export interface FakeStore extends RunnerStore {
   requests: Map<string, RunRequestRow>;
   registry: Map<string, RegistryLink & { orgId: string }>;
   deploys: Map<string, RunnerDeployRow>;
+  upgrades: Map<string, RunnerUpgradeRow>;
   /** Pipelines' codestar connections, oldest first (lastUsedConnectionOf reads the newest listed one). */
   connectionUses: Array<{ orgId: string; arn: string }>;
 }
@@ -75,6 +77,15 @@ export function fakeStore(): FakeStore {
   const requests = new Map<string, RunRequestRow>();
   const registry = new Map<string, RegistryLink & { orgId: string }>();
   const deploys = new Map<string, RunnerDeployRow>();
+  const upgrades = new Map<string, RunnerUpgradeRow>();
+  const IN_FLIGHT_UPGRADE = ['requested', 'running'];
+  const latestUpgradeOf = (runnerId: string) => [...upgrades.values()].filter((u) => u.runnerId === runnerId)
+    .sort((a, b) => b.requestedAt.getTime() - a.requestedAt.getTime() || b.id.localeCompare(a.id))[0] ?? null;
+  const fleet = (targets: FleetTargets) => [...runners.values()].filter((r) => r.status !== 'revoked').map((runner) => ({
+    runner,
+    upgrade: latestUpgradeOf(runner.id),
+    outdated: isNewerStableVersion(targets.get(runner.orgId) ?? null, runner.version),
+  }));
   const ACTIVE = ['queued', 'delivering', 'deploying'];
   const IN_PROGRESS = ['deploying', 'undeploying'];
   const connectionUses: FakeStore['connectionUses'] = [];
@@ -84,6 +95,7 @@ export function fakeStore(): FakeStore {
     requests,
     registry,
     deploys,
+    upgrades,
     connectionUses,
     async insertRunner(row) { const r = runnerRow(row as Partial<RunnerRow>); runners.set(r.id, r); return r; },
     async getRunner(id) { return runners.get(id) ?? null; },
@@ -297,6 +309,67 @@ export function fakeStore(): FakeStore {
         return due ? [{ request, deploy }] : [];
       }).slice(0, limit);
     },
+    async insertUpgrade(row) {
+      const live = [...upgrades.values()].find((u) => u.runnerId === row.runnerId && IN_FLIGHT_UPGRADE.includes(u.status));
+      if (live && IN_FLIGHT_UPGRADE.includes(row.status)) return { upgrade: live, reused: true };
+      const u: RunnerUpgradeRow = {
+        id: row.id ?? uuid(),
+        runnerId: row.runnerId,
+        orgId: row.orgId,
+        status: row.status,
+        fromVersion: row.fromVersion ?? null,
+        targetVersion: row.targetVersion,
+        buildId: row.buildId ?? null,
+        stage: row.stage ?? null,
+        errorCode: row.errorCode ?? null,
+        requestedBy: row.requestedBy,
+        requestedAt: row.requestedAt ?? new Date(),
+        nextPollAt: row.nextPollAt ?? null,
+        deadlineAt: row.deadlineAt,
+        finishedAt: row.finishedAt ?? null,
+      };
+      upgrades.set(u.id, u);
+      return { upgrade: u, reused: false };
+    },
+    async getUpgrade(id) { return upgrades.get(id) ?? null; },
+    async inFlightUpgrade(runnerId) { return [...upgrades.values()].find((u) => u.runnerId === runnerId && IN_FLIGHT_UPGRADE.includes(u.status)) ?? null; },
+    async updateUpgrade(id, patch, opts) {
+      const u = upgrades.get(id); if (!u) return null;
+      if (opts?.onlyIfInFlight && !IN_FLIGHT_UPGRADE.includes(u.status)) return null;
+      const next = { ...u, ...patch } as RunnerUpgradeRow; upgrades.set(id, next); return next;
+    },
+    async deleteUpgrade(id) { upgrades.delete(id); },
+    async latestUpgrades(runnerIds) {
+      const out = new Map<string, RunnerUpgradeRow>();
+      for (const id of runnerIds) { const u = latestUpgradeOf(id); if (u) out.set(id, u); }
+      return out;
+    },
+    async listUpgradesDue(now, limit) {
+      return [...upgrades.values()].filter((u) => IN_FLIGHT_UPGRADE.includes(u.status)
+        && (!u.nextPollAt || u.nextPollAt <= now || u.deadlineAt <= now)).slice(0, limit);
+    },
+    async countInFlightDeploys(runnerId) {
+      return [...requests.values()].filter((r) => r.runnerId === runnerId && (r.action === 'deploy' || r.action === 'undeploy')
+        && ['queued', 'delivering', 'deploying', 'undeploying'].includes(r.status)).length;
+    },
+    async fleetOrgIds() { return [...new Set([...runners.values()].filter((r) => r.status !== 'revoked').map((r) => r.orgId))]; },
+    async listFleetRunners(q, targets) {
+      const all = fleet(targets).filter((f) => (q.outdated === undefined || f.outdated === q.outdated)
+        && (!q.upgrade || (q.upgrade === 'running' ? IN_FLIGHT_UPGRADE.includes(f.upgrade?.status ?? '') : f.upgrade?.status === 'failed'))
+        && (!q.health || f.runner.health === q.health))
+        .sort((a, b) => a.runner.orgId.localeCompare(b.runner.orgId) || a.runner.label.localeCompare(b.runner.label) || a.runner.id.localeCompare(b.runner.id));
+      return { rows: all.slice(q.offset, q.offset + q.limit).map(({ runner, upgrade }) => ({ runner, upgrade })), total: all.length };
+    },
+    async fleetSummary(targets) {
+      const all = fleet(targets);
+      return {
+        total: all.length,
+        outdated: all.filter((f) => f.outdated).length,
+        upgrading: all.filter((f) => IN_FLIGHT_UPGRADE.includes(f.upgrade?.status ?? '')).length,
+        failedUpgrades: all.filter((f) => f.upgrade?.status === 'failed').length,
+        unreachable: all.filter((f) => f.runner.health === 'unreachable').length,
+      };
+    },
     async countOverdueDeploys(now) {
       return [...requests.values()].filter((r) => IN_PROGRESS.includes(r.status) && (deploys.get(r.id)?.deadlineAt ?? null) !== null && deploys.get(r.id)!.deadlineAt! < now).length;
     },
@@ -372,6 +445,10 @@ export interface TestDeps extends RunnerDeps {
   testSigner: RunRequestSigner;
   /** The org ids `signerFor()` was asked for, in order. */
   signerOrgs: string[];
+  /** What `runnerTargetVersion(orgId)` answers per org (absent: null). */
+  targets: Map<string, RunnerTargetVersion | null>;
+  /** Runners with work marked busy by `activity` (runnerId → tokens). */
+  busy: Map<string, Set<string>>;
 }
 
 /** A full deps bundle over fakes. `fetch` answers 200 pong unless scripted. */
@@ -394,6 +471,8 @@ export function testDeps(over: Partial<RunnerDeps> = {}): TestDeps {
   const availability: TestDeps['availability'] = { available: true };
   const signerOrgs: string[] = [];
   const hits = new Map<string, number>();
+  const targets = new Map<string, RunnerTargetVersion | null>();
+  const busy = new Map<string, Set<string>>();
   const store = fakeStore();
   const deps: TestDeps = {
     signerFor: async (orgId: string) => { signerOrgs.push(orgId); return signer; },
@@ -440,6 +519,14 @@ export function testDeps(over: Partial<RunnerDeps> = {}): TestDeps {
     counterAdds,
     gauges,
     newId: uuid,
+    runnerTargetVersion: async (orgId: string) => targets.get(orgId) ?? null,
+    targets,
+    activity: {
+      begin: async (runnerId) => { const token = uuid(); busy.set(runnerId, new Set([...(busy.get(runnerId) ?? []), token])); return token; },
+      end: async (runnerId, token) => { busy.get(runnerId)?.delete(token); },
+      busy: async (runnerId) => (busy.get(runnerId)?.size ?? 0) > 0,
+    },
+    busy,
     ...over,
   } as TestDeps;
   return deps;

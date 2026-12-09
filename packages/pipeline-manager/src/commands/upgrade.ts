@@ -24,7 +24,6 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { createHash, createPublicKey, verify } from 'node:crypto';
 import { accessSync, constants as fsConstants, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -33,9 +32,10 @@ import { compareSemver, satisfiesRange } from '@pipeline-builder/api-core';
 import type { Command } from 'commander';
 import { APP_NAME, APP_VERSION } from '../config/cli.constants.js';
 import { ERROR_CODES } from '../utils/error-handler.js';
+import { integrityOf, NPM_KEYS_URL, PACKAGE_NAME, parseRegistryKeys, signatureValid } from '../utils/npm-verify.js';
 import { printError, printInfo, printSuccess, printWarning } from '../utils/output-utils.js';
 
-export const PACKAGE_NAME = '@pipeline-builder/pipeline-manager';
+export { NPM_KEYS_URL, PACKAGE_NAME, signatureValid };
 /** The first release that has `--upgrade`: moving below it would leave no way back but a manual install. */
 export const UPGRADE_SINCE = '4.4.21';
 const REPO_URL = 'https://github.com/Pipeline-Builder-Holdings/pipeline-builder';
@@ -116,7 +116,7 @@ export const systemDeps = (): UpgradeDeps => {
       const r = spawnSync(process.execPath, ['--input-type=module', '-e', script, url], { encoding: 'utf8', timeout: 30_000 });
       return r.status === 0 ? r.stdout : null;
     },
-    integrityOf: (file) => `sha512-${createHash('sha512').update(readFileSync(file)).digest('base64')}`,
+    integrityOf,
     makeTempDir: () => mkdtempSync(join(tmpdir(), 'pipeline-manager-upgrade-')),
     removeDir: (dir) => rmSync(dir, { recursive: true, force: true }),
   };
@@ -172,39 +172,10 @@ function resolveRelease(spec: string, deps: UpgradeDeps): Resolution {
   };
 }
 
-/**
- * npm's signing keys, ALWAYS from the public registry that issued them — never
- * from the configured registry. `dist.signatures` are npm's own, so a mirror
- * passes them through unchanged; fetching keys from the mirror would let a
- * malicious or compromised mirror sign its own tarball with its own key.
- */
-export const NPM_KEYS_URL = 'https://registry.npmjs.org/-/npm/v1/keys';
-
-/** npm's signing keys, by keyid. */
+/** npm's signing keys, by keyid ({@link NPM_KEYS_URL}: the public registry, never a mirror). */
 function registryKeys(deps: UpgradeDeps): Map<string, string> | null {
   const text = deps.fetchText(NPM_KEYS_URL);
-  if (!text) return null;
-  try {
-    const keys = (JSON.parse(text) as { keys?: Array<{ keyid?: unknown; key?: unknown }> }).keys ?? [];
-    return new Map(keys.filter((k) => typeof k.keyid === 'string' && typeof k.key === 'string').map((k) => [k.keyid as string, k.key as string]));
-  } catch {
-    return null;
-  }
-}
-
-/** Does any registry signature verify `<name>@<version>:<integrity>`? */
-export function signatureValid(release: Release, keys: Map<string, string>): boolean {
-  if (!release.integrity) return false;
-  const message = Buffer.from(`${PACKAGE_NAME}@${release.version}:${release.integrity}`);
-  return release.signatures.some(({ keyid, sig }) => {
-    const key = keys.get(keyid);
-    if (!key) return false;
-    try {
-      return verify('sha256', message, createPublicKey({ key: Buffer.from(key, 'base64'), format: 'der', type: 'spki' }), Buffer.from(sig, 'base64'));
-    } catch {
-      return false;
-    }
-  });
+  return text ? parseRegistryKeys(text) : null;
 }
 
 /**

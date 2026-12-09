@@ -52,6 +52,7 @@ test('sidebar sections and Platform sub-groups, in order', async ({ page }) => {
       - link "Members"
       - link "Usage & billing"
       - link "Org settings"
+      - link "Account connectors"
       - button "Platform" [expanded]
       - button "Tenants" [expanded]
       - link "All organizations"
@@ -62,6 +63,7 @@ test('sidebar sections and Platform sub-groups, in order', async ({ page }) => {
       - link "Ecosystem"
       - link "Plugin retention"
       - link "Runner signing keys"
+      - link "Runner fleet"
       - button "Commerce" [expanded]
       - link "Billing admin"
       - link "Campaigns"
@@ -100,9 +102,9 @@ test('Platform sub-groups collapse, persist across a reload and re-open for the 
   await page.goto('/dashboard');
   const nav = rail(page);
 
-  // Collapse Catalog: its five rows go, the toggle shows how many it hides.
+  // Collapse Catalog: its six rows go, the toggle shows how many it hides.
   await nav.getByRole('button', { name: 'Catalog' }).click();
-  await expect(nav.getByRole('button', { name: 'Catalog 5' })).toHaveAttribute('aria-expanded', 'false');
+  await expect(nav.getByRole('button', { name: 'Catalog 6' })).toHaveAttribute('aria-expanded', 'false');
   await expect(nav.getByRole('link', { name: 'Registry' })).toHaveCount(0);
   await expect(nav.getByRole('link', { name: 'Billing admin' })).toBeVisible();
 
