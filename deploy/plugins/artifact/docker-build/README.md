@@ -62,7 +62,7 @@ Ensure the CodeBuild service role has `secretsmanager:GetSecretValue` permission
 | `DOCKER_BUILD_ARGS` | _none_ | Space-separated build arguments (e.g., `KEY=VALUE`) |
 | `DOCKER_TARGET` | _none_ | Target build stage for multi-stage builds |
 | `DOCKER_CACHE_FROM` | _none_ | External cache source for the build |
-| `REGISTRY_TYPE` | `ecr` | Registry type (`ecr`, `dockerhub`, `custom`, or `none`) |
+| `REGISTRY_TYPE` | `ecr` | Registry type (`ecr`, `dockerhub`, `custom`, or `none`). Case, `_` and `-` are ignored, so `DOCKER_HUB` means `dockerhub`. Any other value fails the step before the build, and so does a pushing type without its credentials (see [Secrets](#secrets)). |
 | `IMAGE_NAME` | _none_ | Name for the container image |
 | `IMAGE_TAG` | `latest` | Tag for the container image |
 | `IMAGE_SCAN` | `true` | Scan the built image with trivy before pushing (`false` skips). |

@@ -6,7 +6,7 @@ keywords:
   - build
   - multi-stage
 category: artifact
-version: 1.1.4
+version: 1.1.5
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 15
@@ -31,37 +31,47 @@ installCommands:
   - docker --version
   - docker buildx version
   - aws --version
-  # Registry login
+  # Registry login. The type is read loosely (case, `_`, `-` and spaces
+  # ignored: DOCKER_HUB means dockerhub). A login that cannot happen fails the
+  # step HERE, before the build, rather than as a WARNING followed by a
+  # `docker push` that can only be refused minutes later.
   - |
     set -e
-    case "${REGISTRY_TYPE}" in
+    RT=$(printf '%s' "${REGISTRY_TYPE}" | tr '[:upper:]' '[:lower:]' | tr -d '_ -')
+    case "${RT}" in
       ecr)
-        echo "Logging into Amazon ECR..."
-        if [ -n "${ECR_REGISTRY}" ]; then
-          aws ecr get-login-password --region ${AWS_REGION:-us-east-1} \
-            | docker login --username AWS --password-stdin "${ECR_REGISTRY}"
-        else
-          echo "WARNING: ECR_REGISTRY not set. Set ECR_REGISTRY=123456789012.dkr.ecr.us-east-1.amazonaws.com"
+        # A full ECR image name already names its registry.
+        ECR_HOST="${ECR_REGISTRY:-$(printf '%s' "${IMAGE_NAME}" | grep -oE '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com' || true)}"
+        if [ -z "${ECR_HOST}" ]; then
+          echo "ERROR: REGISTRY_TYPE=ecr needs ECR_REGISTRY (e.g. 123456789012.dkr.ecr.us-east-1.amazonaws.com) or a full ECR IMAGE_NAME"
+          exit 1
         fi
+        echo "Logging into Amazon ECR (${ECR_HOST})..."
+        aws ecr get-login-password --region "${AWS_REGION:-us-east-1}" \
+          | docker login --username AWS --password-stdin "${ECR_HOST}"
         ;;
       dockerhub)
-        echo "Logging into DockerHub..."
-        if [ -n "${DOCKER_USERNAME}" ] && [ -n "${DOCKER_PASSWORD}" ]; then
-          echo "${DOCKER_PASSWORD}" | docker login --username "${DOCKER_USERNAME}" --password-stdin
-        else
-          echo "WARNING: DOCKER_USERNAME/DOCKER_PASSWORD not set"
+        if [ -z "${DOCKER_USERNAME}" ] || [ -z "${DOCKER_PASSWORD}" ]; then
+          echo "ERROR: REGISTRY_TYPE=dockerhub needs the DOCKER_USERNAME and DOCKER_PASSWORD secrets (or REGISTRY_TYPE=none to build without pushing)"
+          exit 1
         fi
+        echo "Logging into DockerHub..."
+        echo "${DOCKER_PASSWORD}" | docker login --username "${DOCKER_USERNAME}" --password-stdin
         ;;
       custom)
-        echo "Logging into custom registry..."
-        if [ -n "${REGISTRY_URL}" ] && [ -n "${REGISTRY_USERNAME}" ] && [ -n "${REGISTRY_PASSWORD}" ]; then
-          echo "${REGISTRY_PASSWORD}" | docker login --username "${REGISTRY_USERNAME}" --password-stdin "${REGISTRY_URL}"
-        else
-          echo "WARNING: REGISTRY_URL/REGISTRY_USERNAME/REGISTRY_PASSWORD not set"
+        if [ -z "${REGISTRY_URL}" ] || [ -z "${REGISTRY_USERNAME}" ] || [ -z "${REGISTRY_PASSWORD}" ]; then
+          echo "ERROR: REGISTRY_TYPE=custom needs REGISTRY_URL and the REGISTRY_USERNAME and REGISTRY_PASSWORD secrets (or REGISTRY_TYPE=none to build without pushing)"
+          exit 1
         fi
+        echo "Logging into custom registry..."
+        echo "${REGISTRY_PASSWORD}" | docker login --username "${REGISTRY_USERNAME}" --password-stdin "${REGISTRY_URL}"
         ;;
       none)
         echo "Skipping registry login (build-only mode)"
+        ;;
+      *)
+        echo "ERROR: unknown REGISTRY_TYPE \"${REGISTRY_TYPE}\" (use one of: ecr, dockerhub, custom, none)"
+        exit 1
         ;;
     esac
 commands:
@@ -129,7 +139,8 @@ commands:
   - |
     set -e
     FULL_IMAGE=$(cat docker-output/image-name.txt)
-    if [ "${REGISTRY_TYPE}" != "none" ]; then
+    RT=$(printf '%s' "${REGISTRY_TYPE}" | tr '[:upper:]' '[:lower:]' | tr -d '_ -')
+    if [ "${RT}" != "none" ]; then
       echo "Pushing image: ${FULL_IMAGE}"
       docker push "${FULL_IMAGE}"
       echo "Image pushed successfully"
@@ -196,6 +207,7 @@ network:
     - "ghcr.io"
     - "pkg-containers.githubusercontent.com"
 changelog: |
+  1.1.5: REGISTRY_TYPE is read loosely (DOCKER_HUB means dockerhub, NONE means none). An unknown type, or a pushing type without its credentials, now fails the step before the build instead of warning and failing at docker push. ECR takes its registry from a full ECR IMAGE_NAME when ECR_REGISTRY is unset.
   1.1.4: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (AWS CLI 2.43.1; trivy 0.77.0 built from source).
   1.1.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates, AWS CLI 2.42.4).
   1.1.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh; AWS CLI 2.41.1).
