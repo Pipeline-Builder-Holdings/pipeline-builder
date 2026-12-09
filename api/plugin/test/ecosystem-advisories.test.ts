@@ -324,6 +324,41 @@ describe('the CVE rescan opens private drafts', () => {
     expect(b).toMatchObject({ cveIds: ['CVE-2026-3'], severity: 'high' });
   });
 
+  it('REGRESSION: the same CVEs in another listed version widen the open draft instead of opening a second one (one N20)', async () => {
+    const { versions } = seedLint();
+    const a = await advisories.openRescanDraft({ listingVersion: versions[0] as any, findings: [finding('CVE-2026-1'), finding('CVE-2026-2')] });
+    expect(a).toMatchObject({ affectedRange: '1.0.0', cveIds: ['CVE-2026-1', 'CVE-2026-2'] });
+    const notices = h.notify.mock.calls.filter((c) => c[0] === 'N20').length;
+
+    // 1.1.0 ships the same package: no new draft, the open one now covers both versions.
+    expect(await advisories.openRescanDraft({ listingVersion: versions[1] as any, findings: [finding('CVE-2026-2'), finding('cve-2026-1')] })).toBeNull();
+    expect(db.tables.plugin_advisories).toHaveLength(1);
+    const widened = db.tables.plugin_advisories![0]!;
+    expect(widened).toMatchObject({ state: 'draft', affectedRange: '1.0.0 || 1.1.0', cveIds: ['CVE-2026-1', 'CVE-2026-2'] });
+    expect(widened.detailsMd).toContain('in 1.1.0 too');
+    expect(h.notify.mock.calls.filter((c) => c[0] === 'N20')).toHaveLength(notices);
+
+    // Covered now: the same findings for 1.1.0 again change nothing.
+    expect(await advisories.openRescanDraft({ listingVersion: versions[1] as any, findings: [finding('CVE-2026-1')] })).toBeNull();
+    expect(db.tables.plugin_advisories![0]!.affectedRange).toBe('1.0.0 || 1.1.0');
+  });
+
+  it('opens a draft for only the ids no open rescan draft names, and never widens a published or discarded one', async () => {
+    const { versions } = seedLint();
+    await advisories.openRescanDraft({ listingVersion: versions[0] as any, findings: [finding('CVE-2026-1')] });
+    const b = await advisories.openRescanDraft({ listingVersion: versions[1] as any, findings: [finding('CVE-2026-1'), finding('CVE-2026-5')] });
+    expect(b).toMatchObject({ affectedRange: '1.1.0', cveIds: ['CVE-2026-5'] });
+    expect(db.tables.plugin_advisories!.find((x) => x.cveIds.includes('CVE-2026-1'))!.affectedRange).toBe('1.0.0 || 1.1.0');
+
+    // A discarded draft is final: the same CVE in a third version opens a new draft.
+    const { versions: v2 } = seedLint({ versions: ['2.0.0', '2.1.0'] });
+    await advisories.openRescanDraft({ listingVersion: v2[0] as any, findings: [finding('CVE-2026-8')] });
+    const req = db.tables.plugin_publish_requests!.filter((r) => r.kind === 'advisory').at(-1)!;
+    await decisions.reject(moderator() as any, req.id, 'not reachable');
+    const c = await advisories.openRescanDraft({ listingVersion: v2[1] as any, findings: [finding('CVE-2026-8')] });
+    expect(c).toMatchObject({ affectedRange: '2.1.0', cveIds: ['CVE-2026-8'] });
+  });
+
   it('REGRESSION: opens a draft for a YANKED version too — installs pinned to it still run it', async () => {
     const { versions } = seedLint();
     const a = await advisories.openRescanDraft({ listingVersion: { ...versions[0], yankedAt: new Date() } as any, findings: [finding('CVE-2026-9')] });
