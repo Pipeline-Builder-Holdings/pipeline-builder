@@ -89,3 +89,35 @@ describe('createApp jsonBodyExclude — Stripe raw-body contract', () => {
     expect(body.parsed).toEqual({ a: 1, b: [2, 3] });
   });
 });
+
+/**
+ * The body parsers run AFTER request-id, metrics, the readiness guard and the
+ * global limiter. Mounted first, a malformed or oversized body was read and
+ * answered (400/413) before any of them: never rate limited, never counted,
+ * and with no X-Request-Id to trace it by.
+ */
+describe('createApp body parsing order', () => {
+  let server: Server;
+  let base: string;
+
+  beforeAll(async () => {
+    const { app } = createApp({ enableRateLimit: false, enableOpenApi: false, enableHelmet: false });
+    app.post('/json', (req, res) => { res.json({ parsed: req.body }); });
+    await new Promise<void>((resolve) => { server = app.listen(0, () => resolve()); });
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('answers a malformed JSON body with the request id it was given', async () => {
+    const res = await fetch(`${base}/json`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-request-id': 'req-malformed-1' },
+      body: '{"broken":',
+    });
+    expect(res.status).toBe(400);
+    expect(res.headers.get('x-request-id')).toBe('req-malformed-1');
+  });
+});

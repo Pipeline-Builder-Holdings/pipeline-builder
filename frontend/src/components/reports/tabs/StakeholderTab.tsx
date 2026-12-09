@@ -212,6 +212,8 @@ export function StakeholderTab({
       {
         onSuccess: () => {
           if (selectedId === definition.id) { setSelectedId(null); setSelectedRunId(null); }
+          // Its edit form, if open, would now save onto a report that no longer exists.
+          setEditing((cur) => (cur?.id === definition.id ? null : cur));
           void definitions.refetch();
         },
       },
@@ -261,10 +263,15 @@ export function StakeholderTab({
               <Button size="sm" onClick={() => setDraftingNew(true)} readOnly={readOnly}>New report</Button>
             )}
 
+            {/* Keyed by the definition: the form seeds its fields once, so Edit on
+                another report (the row buttons stay live while it is open) must
+                remount it — a reused form would save this report's values onto that one. */}
             {(draftingNew || editing) && (
               <ReportDefinitionForm
+                key={editing?.id ?? 'new'}
                 {...(editing ? { definition: editing } : {})}
                 recipients={recipients.data ?? []}
+                orgDefaults={{ timezone: policy.data?.defaultTimezone, weekStart: policy.data?.defaultWeekStart }}
                 canRollup={canRollup}
                 emailAvailable={delivery.data ?? true}
                 readOnly={readOnly}

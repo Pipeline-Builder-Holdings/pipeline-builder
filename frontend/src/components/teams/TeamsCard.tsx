@@ -1,11 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Building2, Download, MoreHorizontal, Network, RotateCcw, Settings, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { IconButton } from '@/components/ui/IconButton';
+import { MenuButton, MenuDivider, MenuItem } from '@/components/ui/MenuButton';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
@@ -73,6 +73,10 @@ export function TeamsCard({
 }) {
   const toast = useToast();
   const [managing, setManaging] = useState<OrgTeamRef | null>(null);
+  // The drawer reads the team from the LIST, so a rename (whose `onChanged`
+  // re-reads it) retitles the open drawer; the snapshot covers a list that no
+  // longer has it.
+  const managedTeam = managing ? (teams.find((t) => t.orgId === managing.orgId) ?? managing) : null;
   // Deleting a team is destructive AND step-up gated, so it is ONE dialog that
   // states what is lost and takes the factor (the rule settings.tsx documents
   // for "Delete your account" and StepUpModal's own doc comment spells out).
@@ -272,9 +276,9 @@ export function TeamsCard({
         </section>
       )}
 
-      {managing && (
+      {managedTeam && (
         <TeamSettingsDrawer
-          team={managing}
+          team={managedTeam}
           onClose={() => setManaging(null)}
           onRenamed={onChanged}
         />
@@ -320,47 +324,35 @@ export function TeamsCard({
   );
 }
 
-/** Overflow menu for a team's lifecycle actions (export, delete). */
+/**
+ * Overflow menu for a team's lifecycle actions (export, delete). The shared
+ * {@link MenuButton}, so it keeps the menu keyboard contract: focus on the first
+ * item when it opens, arrow keys / Home / End, Escape back to the trigger.
+ */
 function TeamRowMenu({ team, exporting, onExport, onDelete }: {
   team: OrgTeamRef;
   exporting: boolean;
   onExport: () => void;
   onDelete: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  const run = (fn: () => void) => () => { setOpen(false); fn(); };
-  const item = 'w-full flex items-center gap-2 px-3 py-2 text-sm hover:bg-surface-muted/60 transition-colors';
-
   return (
-    <div ref={ref} className="relative">
-      <IconButton onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} aria-label={`More actions for ${team.orgName}`}>
-        <MoreHorizontal className="w-4 h-4" />
-      </IconButton>
-      {open && (
-        <div role="menu" className="absolute right-0 top-full mt-1 z-50 w-48 py-1 bg-surface border border-default rounded-xl shadow-xl text-left">
-          <button type="button" role="menuitem" onClick={run(onExport)} disabled={exporting} className={`${item} text-fg disabled:opacity-60`}>
-            <Download className="w-3.5 h-3.5 text-fg-subtle" /> {exporting ? 'Exporting…' : 'Export data'}
-          </button>
-          <div className="my-1 border-t border-default" />
-          <button type="button" role="menuitem" onClick={run(onDelete)} className={`${item} text-danger`}>
-            <Trash2 className="w-3.5 h-3.5" /> Delete team
-          </button>
-        </div>
+    <MenuButton
+      label={`More actions for ${team.orgName}`}
+      trigger={<MoreHorizontal className="w-4 h-4" aria-hidden="true" />}
+      triggerClassName="p-1.5 rounded-lg transition-colors text-fg-subtle hover:text-fg hover:bg-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+      widthClassName="w-48"
+    >
+      {(close) => (
+        <>
+          <MenuItem icon={Download} disabled={exporting} onSelect={() => { close(); onExport(); }}>
+            {exporting ? 'Exporting…' : 'Export data'}
+          </MenuItem>
+          <MenuDivider />
+          <MenuItem icon={Trash2} danger onSelect={() => { close(); onDelete(); }}>
+            Delete team
+          </MenuItem>
+        </>
       )}
-    </div>
+    </MenuButton>
   );
 }

@@ -4,6 +4,7 @@
 import type { ApiCore } from '../core';
 import { buildQuery, type ProposedByOptions } from '../util';
 import type { ApiResponse, BuilderProps } from '@/types';
+import type { ComplianceScanTrigger } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { CompliancePolicy, ComplianceRule, ComplianceRuleHistoryEntry, ComplianceCheckResult, ComplianceRuleCreate, ComplianceRuleUpdate, ComplianceAuditEntry, ComplianceRuleSubscription, PublishedRuleCatalogEntry, ComplianceExemption, ComplianceScan, RuleTemplate, ExemptionCreate, ScanSchedule } from '@/types/compliance';
 
 export function complianceApi(core: ApiCore) {
@@ -307,8 +308,11 @@ export function complianceApi(core: ApiCore) {
     // ============================================
 
     /** List exemptions */
-    getExemptions: async (params?: { ruleId?: string; entityType?: string; entityId?: string; status?: string; limit?: number; offset?: number }) => {
-      return core.request<ApiResponse<{ exemptions: ComplianceExemption[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/exemptions${buildQuery(params)}`);
+    getExemptions: async (
+      params?: { ruleId?: string; entityType?: string; entityId?: string; status?: string; limit?: number; offset?: number },
+      opts?: { signal?: AbortSignal },
+    ) => {
+      return core.request<ApiResponse<{ exemptions: ComplianceExemption[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/exemptions${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /**
@@ -362,13 +366,16 @@ export function complianceApi(core: ApiCore) {
     // ============================================
 
     /** List compliance scans */
-    getScans: async (params?: { target?: string; status?: string; limit?: number; offset?: number }) => {
-      return core.request<ApiResponse<{ scans: ComplianceScan[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/scans${buildQuery(params)}`);
+    getScans: async (
+      params?: { target?: string; status?: string; triggeredBy?: ComplianceScanTrigger; limit?: number; offset?: number },
+      opts?: { signal?: AbortSignal },
+    ) => {
+      return core.request<ApiResponse<{ scans: ComplianceScan[]; pagination?: { total: number; limit: number; offset: number; hasMore: boolean } }>>(`/api/compliance/scans${buildQuery(params)}`, { signal: opts?.signal });
     },
 
     /** Get scan by ID */
-    getScan: async (id: string) => {
-      return core.request<ApiResponse<{ scan: ComplianceScan }>>(`/api/compliance/scans/${encodeURIComponent(id)}`);
+    getScan: async (id: string, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ scan: ComplianceScan }>>(`/api/compliance/scans/${encodeURIComponent(id)}`, { signal: opts?.signal });
     },
 
     /** Trigger a compliance scan */

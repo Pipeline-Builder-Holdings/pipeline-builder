@@ -3,6 +3,8 @@
 
 import { actorId, createLogger, ErrorCode, recordAudit, recordAuthzDenial, sendError, SYSTEM_ORG_ID, type Logger, type RemoteAuditEvent } from '@pipeline-builder/api-core';
 import type { Response, Request } from 'express';
+import { repoOwnerOrgId, repoTenant } from '../../services/namespaces.js';
+import { invalidateOrgStorageCache, invalidateStorageCache } from '../../services/storage-usage.js';
 
 export const logger: Logger = createLogger('image-routes');
 
@@ -71,4 +73,17 @@ export function recordRegistryAudit(req: Request, userId: string, entry: {
 export function denyRepoNotOwned(req: Request, res: Response, repo: string, access: 'read' | 'write', label = 'repo'): void {
   recordAuthzDenial(req, `registry:${access} on ${repo} (repo-not-owned)`);
   sendError(res, 403, `Forbidden: ${label} "${repo}" is outside your organization.`, ErrorCode.ORG_MISMATCH, { reason: 'repo-not-owned', repo, access });
+}
+
+/**
+ * Evict the storage figures a write to `repo` (a delete, a copy) made stale:
+ * its namespace rollup and the owner's rollup + breakdown. An org namespace's
+ * invalidation already covers its org, so the owner is invalidated separately
+ * only outside one (`system/…`) — twice would re-measure the org twice.
+ */
+export function invalidateRepoStorage(repo: string): void {
+  const slash = repo.indexOf('/');
+  if (slash > 0) invalidateStorageCache(repo.slice(0, slash + 1));
+  const owner = repoOwnerOrgId(repo);
+  if (owner && repoTenant(repo) === null) invalidateOrgStorageCache(owner);
 }

@@ -18,6 +18,7 @@ import { IncidentReportingSettings } from '../src/components/settings/IncidentRe
 // active. `next/router` drives the deep-link; stub it (empty query) so the tab
 // stays wherever we click.
 jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => ({ query: {}, replace: jest.fn<AnyFn>() })));
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 
 /** Click a tab by its label so its section renders, then run the assertions. */
 const goTab = (name: RegExp) => fireEvent.click(screen.getByRole('tab', { name }));

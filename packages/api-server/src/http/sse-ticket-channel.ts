@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { requireAuth, sendSuccess, sendError, ErrorCode, createLogger, writeSseHeaders, type SseTicketStore } from '@pipeline-builder/api-core';
+import { requireAuth, sendSuccess, sendError, ErrorCode, createLogger, errorMessage, writeSseHeaders, type SseTicketStore } from '@pipeline-builder/api-core';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import type { SSEManager } from './sse-connection-manager.js';
 import { SSE_TICKET_RETRY_AFTER_SEC } from './sse-ticket-broker.js';
@@ -45,7 +45,15 @@ export function registerSseTicketChannel(app: Express, opts: SseTicketChannelOpt
   app.post(ticketPath, requireAuth, ...ticketGuards, async (req: Request, res: Response) => {
     const orgId = req.user?.organizationId?.toLowerCase();
     if (!orgId) return sendError(res, 400, 'Token missing organization', ErrorCode.VALIDATION_ERROR);
-    const result = await ticketStore.issue(orgId);
+    let result: Awaited<ReturnType<typeof ticketStore.issue>>;
+    try {
+      result = await ticketStore.issue(orgId);
+    } catch (err) {
+      // The store is unreachable: retryable, like a full one — not a generic 500.
+      logger.warn('SSE ticket refused: ticket store unavailable', { channel: label, error: errorMessage(err) });
+      res.setHeader('Retry-After', String(SSE_TICKET_RETRY_AFTER_SEC));
+      return sendError(res, 503, `The ${label} subsystem is temporarily unavailable`, ErrorCode.SERVICE_UNAVAILABLE);
+    }
     if (!result.ok) {
       // A live ticket frees its slot by its TTL at the latest. These caps are a
       // rate / capacity limit, never a plan quota (QUOTA_EXCEEDED would make
@@ -69,7 +77,12 @@ export function registerSseTicketChannel(app: Express, opts: SseTicketChannelOpt
     // runs the response is committed at 200 and a later 429 is silently dropped.
     // The org is the subject, so the per-ORG cap applies (not the per-request one).
     const added = sseManager.addOrgClient(ticket.orgId, res);
-    if (!added) return void sendError(res, 429, `Too many ${label} connections`, ErrorCode.RATE_LIMIT_EXCEEDED);
+    if (!added) {
+      // A client that left while its ticket was consumed is refused too; there
+      // is nobody to answer, and it was not "too many connections".
+      if (res.writableEnded || res.destroyed) return;
+      return void sendError(res, 429, `Too many ${label} connections`, ErrorCode.RATE_LIMIT_EXCEEDED);
+    }
     writeSseHeaders(res);
     res.flushHeaders();
     logger.info('SSE client connected', { channel: label, orgId: ticket.orgId });

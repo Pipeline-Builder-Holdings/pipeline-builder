@@ -5175,6 +5175,13 @@
       {
         "mode": "any",
         "permissions": [
+          "toolchain:operate"
+        ],
+        "allowService": false
+      },
+      {
+        "mode": "any",
+        "permissions": [
           "plugins:write"
         ],
         "allowService": false
@@ -5186,7 +5193,7 @@
     "internalCallers": [],
     "stepUp": true,
     "stepUpMethods": [],
-    "minAssurance": 0,
+    "minAssurance": 2,
     "conditionalGates": [],
     "features": [],
     "scopes": [],
@@ -5245,6 +5252,13 @@
       {
         "mode": "any",
         "permissions": [
+          "toolchain:operate"
+        ],
+        "allowService": false
+      },
+      {
+        "mode": "any",
+        "permissions": [
           "plugins:write"
         ],
         "allowService": false
@@ -5256,7 +5270,7 @@
     "internalCallers": [],
     "stepUp": true,
     "stepUpMethods": [],
-    "minAssurance": 0,
+    "minAssurance": 2,
     "conditionalGates": [],
     "features": [],
     "scopes": [],

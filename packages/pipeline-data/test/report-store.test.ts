@@ -238,12 +238,51 @@ describe('StakeholderReportStore', () => {
      * access — otherwise handing the report to someone who does have access would
      * leave it stopped, and the lead would have to know to also flip it back on.
      */
-    it('transferring ownership clears a pause and sets the new owner', async () => {
-      tx.queue([definition({ ownerId: 'user-new', isActive: true, pausedReason: null })]);
+    it('transferring ownership clears an owner pause and sets the new owner', async () => {
+      tx.queue(
+        [definition({ isActive: false, pausedReason: 'owner_inactive', nextRunAt: new Date('2026-09-28T07:00:00Z') })],
+        [definition({ ownerId: 'user-new', isActive: true, pausedReason: null })],
+      );
       const moved = await store.transferOwner(ORG, 'def-1', 'user-new', 'admin-1');
       expect(moved.ownerId).toBe('user-new');
       const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
       expect(set).toMatchObject({ ownerId: 'user-new', isActive: true, pausedReason: null, updatedBy: 'admin-1' });
+      // A schedule the pause left in place is kept.
+      expect(set.nextRunAt).toBeUndefined();
+    });
+
+    /**
+     * The SCHEDULER's pause clears `nextRunAt`, and the due scan matches only
+     * `next_run_at <= now` — revived with a NULL schedule, the definition would
+     * show as active and never run again.
+     */
+    it('a revived definition with no schedule is made due again', async () => {
+      tx.queue(
+        [definition({ isActive: false, pausedReason: 'permission_lost', nextRunAt: null })],
+        [definition({ ownerId: 'user-new' })],
+      );
+      await store.transferOwner(ORG, 'def-1', 'user-new', 'admin-1');
+      const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
+      expect(set).toMatchObject({ isActive: true, pausedReason: null });
+      expect(set.nextRunAt).toBeInstanceOf(Date);
+    });
+
+    /**
+     * Only an OWNER pause is the previous owner's problem. An entitlement pause is
+     * resumed by billing (which looks for `pausedReason = 'entitlement'`), and a
+     * definition a lead switched off stays off — a transfer must touch neither.
+     */
+    it.each([
+      ['an entitlement pause', { isActive: false, pausedReason: 'entitlement' }],
+      ['a definition switched off by hand', { isActive: false, pausedReason: null }],
+    ])('transferring leaves %s alone', async (_label, state) => {
+      tx.queue([definition(state)], [definition({ ownerId: 'user-new', ...state })]);
+      await store.transferOwner(ORG, 'def-1', 'user-new', 'admin-1');
+      const set = tx.of('update')[0].arg('set') as Record<string, unknown>;
+      expect(set).toMatchObject({ ownerId: 'user-new', updatedBy: 'admin-1' });
+      expect(set).not.toHaveProperty('isActive');
+      expect(set).not.toHaveProperty('pausedReason');
+      expect(set).not.toHaveProperty('nextRunAt');
     });
 
     it('refuses to transfer a definition that is gone', async () => {
@@ -469,6 +508,33 @@ describe('StakeholderReportStore', () => {
       expect(second.alreadyPublished).toBe(true);
     });
 
+    /**
+     * The route's superseded check is a read before this write: a regenerate that
+     * lands in between must still stop the publish, so the UPDATE itself refuses a
+     * superseded row, and an unpublished superseded run is a conflict, not a
+     * silent "already published".
+     */
+    it('refuses, in the conditional update itself, to publish a run a regenerate superseded', async () => {
+      tx.queue(
+        [run()], // requireRun: not yet superseded when read
+        [], // the update matched nothing — superseded in between
+        [run({ supersededBy: 'run-2' })], // re-read
+      );
+      await expect(store.publishRun(ORG, 'run-1', 'lead')).rejects.toThrow('newer version');
+      expect(tx.of('update')[0].whereSql()).toContain('"superseded_by" is null');
+    });
+
+    it('still answers a retried publish of a run already out as already published, superseded or not', async () => {
+      tx.queue([run()], [], [run({ status: 'published', publishedAt: NOW, supersededBy: 'run-2' })]);
+      await expect(store.publishRun(ORG, 'run-1', 'lead')).resolves.toMatchObject({ alreadyPublished: true });
+    });
+
+    it('refuses to publish a run already superseded when read', async () => {
+      tx.queue([run({ supersededBy: 'run-2' })]);
+      await expect(store.publishRun(ORG, 'run-1', 'lead')).rejects.toThrow('newer version');
+      expect(tx.of('update')).toHaveLength(0);
+    });
+
     it('refuses to publish a run with no snapshot', async () => {
       tx.queue([run({ snapshot: null, status: 'drafting' })]);
       await expect(store.publishRun(ORG, 'run-1', 'lead')).rejects.toThrow('no computed snapshot');
@@ -514,6 +580,14 @@ describe('StakeholderReportStore', () => {
       tx.queue([run({ status: 'ready_for_review' })]);
       await expect(store.createShareLink({ orgId: ORG, runId: 'run-1', createdBy: 'lead' }))
         .rejects.toThrow('Only a published report can be shared');
+    });
+
+    /** A corrected report's earlier version carries numbers the lead has since fixed. */
+    it('refuses to share a published run a newer version superseded', async () => {
+      tx.queue([run({ status: 'published', publishedAt: NOW, supersededBy: 'run-2' })]);
+      await expect(store.createShareLink({ orgId: ORG, runId: 'run-1', createdBy: 'lead' }))
+        .rejects.toThrow('newer version');
+      expect(tx.of('insert')).toHaveLength(0);
     });
 
     it('lists a run’s links newest first', async () => {

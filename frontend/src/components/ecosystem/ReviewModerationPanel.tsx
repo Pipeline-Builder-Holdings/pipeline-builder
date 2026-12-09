@@ -73,15 +73,15 @@ const ACTION_COPY: Record<ActionKind, {
   },
 };
 
+/** Mirrors REVIEW_QUEUE_LIMIT in api/plugin's review-moderation service. */
+const REVIEW_QUEUE_CAP = 200;
+
 /**
  * Ecosystem console → Review moderation (`plugins:moderate`): held and
  * reported reviews, and the removed ones. Moderators may hold, release or
  * remove a review, and remove a publisher reply. Reviewer org is never shown;
  * the user id is, for moderators only.
  */
-/** Mirrors REVIEW_QUEUE_LIMIT in api/plugin's review-moderation service. */
-const REVIEW_QUEUE_CAP = 200;
-
 export function ReviewModerationPanel({ can }: Props) {
   const toast = useToast();
   const mayModerate = can('plugins:moderate');

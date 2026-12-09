@@ -25,7 +25,7 @@
  * Every unanswerable check keeps the version.
  */
 
-import { compareSemverLenient, isManagedToolchainPlugin, parseSemver, TERMINAL_REMEDIATION_STAGES, versionScanFacts } from '@pipeline-builder/api-core';
+import { compareSemverLenient, isManagedToolchainPlugin, parseSemver, runConcurrent, TERMINAL_REMEDIATION_STAGES, versionScanFacts } from '@pipeline-builder/api-core';
 import { executeRows, schema, versionReferencedPredicate, type Plugin } from '@pipeline-builder/pipeline-data';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
@@ -53,6 +53,9 @@ interface FlagRow {
   remediation_pending: boolean;
   accepted: boolean;
 }
+
+/** Versions whose delete-path reference check runs at once. */
+const TIDY_REFERENCE_CONCURRENCY = 8;
 
 const asDate = (v: Date | string | null | undefined): Date | null => (v === null || v === undefined ? null : v instanceof Date ? v : new Date(v));
 
@@ -131,8 +134,9 @@ export async function orgVersionFacts(orgId: string, settings: TidySettings, now
   const liveByName = new Map<string, number>();
   for (const r of rows) liveByName.set(r.name, (liveByName.get(r.name) ?? 0) + 1);
 
-  const out: TidyVersionFacts[] = [];
-  for (const row of rows) {
+  // The reference checks run a few at a time: one after another, an org with
+  // many versions near stale kept the preview past the request deadline.
+  return runConcurrent(rows, TIDY_REFERENCE_CONCURRENCY, async (row): Promise<TidyVersionFacts> => {
     const clock = clockOf(row);
     const f = flags.get(row.id);
     let protection: TidySkipReason | null =
@@ -160,7 +164,6 @@ export async function orgVersionFacts(orgId: string, settings: TidySettings, now
         protection = 'in_use'; // unanswerable: keep
       }
     }
-    out.push({ row, clock, listed: f?.listed ?? false, protection });
-  }
-  return out;
+    return { row, clock, listed: f?.listed ?? false, protection };
+  });
 }

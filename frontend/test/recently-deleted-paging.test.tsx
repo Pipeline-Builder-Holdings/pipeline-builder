@@ -203,7 +203,15 @@ describe('RecentlyDeletedPanel — paging', () => {
     listDeletedPipelines.mockRejectedValueOnce(new Error('boom'));
     render(<RecentlyDeletedPanel resource="pipeline" />);
     fireEvent.click(await screen.findByRole('button', { name: /retry/i }));
+    // Reported once, in place — not also as a toast for the same failure.
+    expect(pageToast.error).not.toHaveBeenCalled();
     expect(await screen.findByText('pipe-0')).toBeInTheDocument();
+  });
+
+  it('names each row\'s Restore and Purge buttons after the row, so a screen reader can tell them apart', async () => {
+    render(<RecentlyDeletedPanel resource="pipeline" />);
+    expect(await screen.findByRole('button', { name: 'Restore pipeline "pipe-3"' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Purge pipeline "pipe-3"' })).toBeInTheDocument();
   });
 
   it('keeps loaded rows and the Load more button when a later page fails', async () => {

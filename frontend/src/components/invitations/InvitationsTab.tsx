@@ -59,9 +59,9 @@ export default function InvitationsTab() {
   // this is null and the form stays enabled — the server still refuses per
   // address. Re-read after each send (pending invites reserve seats).
   const seatQ = useFetch(async (signal) => {
-    if (!user?.organizationId || !canViewInvitations || !(isAdmin || isSuperAdmin)) return null;
+    if (!user?.organizationId || !canViewInvitations || !isAdmin) return null;
     return (await api.getOrganizationSeatUsage(user.organizationId, { signal })).data ?? null;
-  }, [user?.organizationId, canViewInvitations, isAdmin, isSuperAdmin]);
+  }, [user?.organizationId, canViewInvitations, isAdmin]);
   const seatUsage: AccountSeatUsage | null = seatQ.data ?? null;
 
   // The org's teams (its whole subtree), so a team's invitations can be listed
@@ -116,16 +116,21 @@ export default function InvitationsTab() {
   // Fires on the `?email=` value only; the router (new identity per navigation)
   // is read as it is now, via an Effect Event.
   const openPrefilled = useEffectEvent((email: string) => {
-    setSendEmail(email);
-    setSendModalOpen(true);
-    setSendError(null);
+    // Only for someone whose send would go through: a read-only session (or a
+    // viewer without the permission) gets no composer whose Send only 403s.
+    if (canManageInvitations) {
+      setSendEmail(email);
+      setSendModalOpen(true);
+      setSendError(null);
+    }
     // Drop the param so a reload (or a later visit via Back) doesn't reopen it.
     const { email: _dropped, ...rest } = router.query;
     void router.replace({ pathname: router.pathname, query: rest }, undefined, { shallow: true });
   });
+  // Waits for the session too: the permission check above needs it resolved.
   useEffect(() => {
-    if (router.isReady && prefillEmail) openPrefilled(prefillEmail);
-  }, [router.isReady, prefillEmail]);
+    if (router.isReady && isReady && prefillEmail) openPrefilled(prefillEmail);
+  }, [router.isReady, isReady, prefillEmail]);
   const [sendRole, setSendRole] = useState<'admin' | 'member'>('member');
   /** Roles the invitation grants on acceptance (optional, org-scoped). */
   const [sendRoleIds, setSendRoleIds] = useState<string[]>([]);
@@ -579,11 +584,14 @@ export default function InvitationsTab() {
                 className="min-h-[6rem] font-mono text-sm"
                 disabled={sendLoading || atCapacity}
               />
-              {sendEmail.trim() && (
-                <p className="mt-1 text-xs text-fg-muted">
-                  Will send to <strong>{parseEmailList(sendEmail).length}</strong> address{parseEmailList(sendEmail).length === 1 ? '' : 'es'}.
-                </p>
-              )}
+              {sendEmail.trim() && (() => {
+                const count = parseEmailList(sendEmail).length;
+                return (
+                  <p className="mt-1 text-xs text-fg-muted">
+                    Will send to <strong>{count}</strong> address{count === 1 ? '' : 'es'}.
+                  </p>
+                );
+              })()}
             </div>
             <div>
               <label className="label" htmlFor={`${uid}-role`}>Role</label>
@@ -591,9 +599,6 @@ export default function InvitationsTab() {
                 <option value="member">Member — build pipelines, no administration</option>
                 <option value="admin">Admin — full administration of this organization</option>
               </Select>
-              {/* The coarse role is only the first of three layers (role → Roles →
-                  teams), and an org-wide MFA requirement can stop the invitee at
-                  first sign-in. Say so here rather than letting them find out. */}
               {/* Roles ON the invitation, so a job no longer means "invite as
                   admin, then demote". Bounded server-side by the inviter's own
                   ceiling and re-checked at acceptance. */}
@@ -603,6 +608,9 @@ export default function InvitationsTab() {
                 onChange={setSendRoleIds}
                 disabled={sendLoading || atCapacity}
               />
+              {/* The coarse role is only the first of three layers (role → Roles →
+                  teams), and an org-wide MFA requirement can stop the invitee at
+                  first sign-in. Say so here rather than letting them find out. */}
               <div className="mt-2">
                 <InviteFollowUpNotice orgId={user?.organizationId} role={sendRole} hasTeams={hasChildOrgs} rolesChosen={sendRoleIds.length} />
               </div>

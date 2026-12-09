@@ -43,7 +43,7 @@ export function exemptionRefusalOf(err: unknown): ExemptionRefusal | null {
 /** Entity ids per batched exemption lookup — far under Postgres's bind-parameter cap. */
 export const EXEMPTION_LOOKUP_CHUNK = 5000;
 
-export interface ComplianceExemptionFilter {
+interface ComplianceExemptionFilter {
   ruleId?: string;
   entityType?: RuleTarget;
   entityId?: string;

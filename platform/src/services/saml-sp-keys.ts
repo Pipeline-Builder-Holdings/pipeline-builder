@@ -35,6 +35,7 @@ import crypto from 'crypto';
 import { createLogger } from '@pipeline-builder/api-core';
 import { createSelfSignedCertificate } from '../helpers/x509-self-signed.js';
 import SamlSpKey, { type SamlSpKeyPurpose } from '../models/saml-sp-key.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 
 const logger = createLogger('saml-sp-keys');
@@ -60,11 +61,6 @@ const CERT_COMMON_NAME: Record<'signing' | 'encryption', string> = {
   encryption: 'Pipeline Builder SAML SP encryption',
 };
 
-/** Mongo duplicate-key: another replica generated the same purpose first. */
-function isDuplicateKey(err: unknown): boolean {
-  return (err as { code?: number } | null)?.code === 11000;
-}
-
 async function readPair(purpose: 'signing' | 'encryption'): Promise<SpKeyPair | null> {
   const doc = await SamlSpKey.findById(purpose).lean();
   if (!doc?.certificate) return null;
@@ -86,7 +82,7 @@ async function loadOrCreatePair(purpose: 'signing' | 'encryption'): Promise<SpKe
     logger.info('Generated SAML service-provider key', { purpose });
     return { privateKey: pem, certificate };
   } catch (err) {
-    if (!isDuplicateKey(err)) throw err;
+    if (!isDuplicateKeyError(err)) throw err;
     const winner = await readPair(purpose);
     if (!winner) throw err;
     return winner;
@@ -105,7 +101,7 @@ async function loadOrCreateSecret(purpose: Extract<SamlSpKeyPurpose, 'test-marke
     await SamlSpKey.create({ _id: purpose, privateKeyEncrypted: await wrapEncrypted(secret.toString('hex'), SECRET_CONTEXT) });
     return secret;
   } catch (err) {
-    if (!isDuplicateKey(err)) throw err;
+    if (!isDuplicateKeyError(err)) throw err;
     const winner = await read();
     if (!winner) throw err;
     return winner;

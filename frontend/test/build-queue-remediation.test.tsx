@@ -46,4 +46,22 @@ describe('remediation builds in the failed-builds table', () => {
     expect(screen.queryByRole('button', { name: 'Remediation builds' })).toBeNull();
     expect(screen.queryByText('No build credits')).toBeNull();
   });
+
+  it('shows the whole job id, not a 12-character cut that leaves every remediation build reading "remediation-"', () => {
+    render(<FailedJobsTable jobs={JOBS} pagination={PAGE} onPageChange={() => {}} title="failed jobs" />);
+    expect(screen.getByText('remediation-rem-1')).toBeInTheDocument();
+  });
+});
+
+describe('failure-category filter across pages', () => {
+  it('drops a category filter the current page has no chip for, instead of hiding every row with no way to clear it', () => {
+    const page1 = [{ id: '1', pluginName: 'alpha', failureCategory: 'permanent' }, { id: '2', pluginName: 'beta', failureCategory: 'transient' }];
+    const page2 = [{ id: '3', pluginName: 'gamma' }];
+    const { rerender } = render(<FailedJobsTable jobs={page1} pagination={{ total: 3, limit: 2, offset: 0 }} onPageChange={() => {}} title="DLQ" showCategory />);
+    fireEvent.click(screen.getByRole('button', { name: 'permanent' }));
+    expect(screen.queryByText('beta')).not.toBeInTheDocument();
+
+    rerender(<FailedJobsTable jobs={page2} pagination={{ total: 3, limit: 2, offset: 2 }} onPageChange={() => {}} title="DLQ" showCategory />);
+    expect(screen.getByText('gamma')).toBeInTheDocument();
+  });
 });

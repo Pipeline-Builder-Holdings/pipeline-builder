@@ -37,7 +37,7 @@ import { atomically, inTransaction, listings, publishers, settings, versions } f
 
 const logger = createLogger('ecosystem-resign');
 
-export const RESIGN_JOB_PREFIX = 'resign-job:';
+const RESIGN_JOB_PREFIX = 'resign-job:';
 
 /** Signature annotations an image may carry: the trust tier and the publisher handle. */
 export interface SignedAs {

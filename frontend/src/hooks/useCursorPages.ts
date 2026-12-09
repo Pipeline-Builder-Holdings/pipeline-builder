@@ -30,8 +30,11 @@ interface Appended<T> {
 export function useCursorPages<T>(
   fetchPage: (cursor: string | undefined, signal?: AbortSignal) => Promise<CursorPage<T>>,
   deps: ReadonlyArray<unknown>,
+  /** `enabled: false` reads nothing (and shows no rows) — until the viewer is
+   *  authorized and entitled, say. Default true. */
+  options: { enabled?: boolean } = {},
 ) {
-  const first = useFetch((signal) => fetchPage(undefined, signal), deps);
+  const first = useFetch((signal) => fetchPage(undefined, signal), deps, { enabled: options.enabled ?? true });
   const [appended, setAppended] = useState<Appended<T> | null>(null);
   const [moreError, setMoreError] = useState<{ base: CursorPage<T>; message: string } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);

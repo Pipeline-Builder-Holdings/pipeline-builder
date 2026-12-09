@@ -219,6 +219,16 @@ describe('new listing requests', () => {
     await rejects(requestsSvc.draft(tenant() as any, undefined), 'MISSING_REQUIRED_FIELD');
   });
 
+  it('REGRESSION: another member\'s PRIVATE version is not found for the draft or a submit (the read rule: private is author-only)', async () => {
+    seedPublishers(db);
+    const plugin = db.seed('plugins', pluginRow({ visibility: 'private', createdBy: 'u-author' }));
+    await rejects(requestsSvc.draft(tenant() as any, plugin.id), 'NOT_FOUND');
+    await rejects(requestsSvc.submit(tenant() as any, { kind: 'new_listing', pluginId: plugin.id }), 'NOT_FOUND');
+    // Its author still sees the form (the visibility gate then explains why it can't be listed yet).
+    const own = await requestsSvc.draft(tenant({ userId: 'u-author' }) as any, plugin.id);
+    expect(own.gates.find((g) => g.id === 'visibility')).toMatchObject({ ok: false });
+  });
+
   it('REGRESSION: an unreadable listings quota fails the quota gate (its -1 is not "unlimited")', async () => {
     seedPublishers(db);
     const plugin = db.seed('plugins', pluginRow());
@@ -486,6 +496,16 @@ describe('withdraw + own lists', () => {
     await rejects(requestsSvc.withdraw(tenant() as any, out.request.id), 'CONFLICT');
     await rejects(requestsSvc.withdraw(tenant() as any, 'nope'), 'NOT_FOUND');
     expect((await requestsSvc.ownRequests(tenant() as any, { status: 'withdrawn' })).requests).toHaveLength(1);
+  });
+
+  it('REGRESSION: advisory requests (the embargoed drafts\' summaries) are listed only to the publisher\'s managers', async () => {
+    const { acme } = seedPublishers(db);
+    db.seed('plugin_publish_requests', { publisherId: acme.id, kind: 'yank', submittedBy: 'u-acme', version: '1.0.0' });
+    const payload = { name: 'lint', advisoryId: 'a-1', severity: 'critical', summary: 'RCE in the default config', affectedRange: '<2.0.0', source: 'rescan' };
+    db.seed('plugin_publish_requests', { publisherId: acme.id, kind: 'advisory', lane: 'security', submittedBy: 'system', submittedOrgId: SYSTEM_ORG, payload });
+    expect((await requestsSvc.ownRequests(tenant() as any, {})).requests.map((r) => r.kind).sort()).toEqual(['advisory', 'yank']);
+    const member = tenant({ permissions: ['plugins:read'] });
+    expect((await requestsSvc.ownRequests(member as any, {})).requests.map((r) => r.kind)).toEqual(['yank']);
   });
 
   it('pages the org\'s requests newest first with an opaque keyset cursor', async () => {

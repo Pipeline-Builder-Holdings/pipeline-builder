@@ -22,6 +22,9 @@ export function AddPanelModal(props: {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<CatalogEntry | null>(null);
   const [title, setTitle] = useState('');
+  // Until the operator types a title, it follows the picked query — so picking
+  // a second query never leaves the first one's name on the panel.
+  const [titleEdited, setTitleEdited] = useState(false);
   const [vizKind, setVizKind] = useState('line');
   const [span, setSpan] = useState<number>(6);
 
@@ -45,7 +48,9 @@ export function AddPanelModal(props: {
             {filtered.map(entry => (
               <button
                 key={entry.key}
-                onClick={() => { setSelected(entry); if (!title) setTitle(entry.key.replace(/_/g, ' ')); }}
+                type="button"
+                aria-pressed={selected?.key === entry.key}
+                onClick={() => { setSelected(entry); if (!titleEdited) setTitle(entry.key.replace(/_/g, ' ')); }}
                 className={`block w-full text-left px-3 py-1.5 text-xs font-mono border-b border-default last:border-b-0 ${selected?.key === entry.key ? 'bg-info-bg text-info-strong' : 'hover:bg-surface-muted'}`}
               >
                 <div>{entry.key}</div>
@@ -64,7 +69,7 @@ export function AddPanelModal(props: {
               <Input id={`${uid}-title`}
                 type="text"
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => { setTitle(e.target.value); setTitleEdited(e.target.value.trim() !== ''); }}
               />
             </div>
             <div className="grid grid-cols-2 gap-3">

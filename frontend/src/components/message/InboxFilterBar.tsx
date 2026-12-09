@@ -67,7 +67,9 @@ export function InboxFilterBar({
 
       {deepLinkError && (
         <div className="px-3 py-2 border-b border-default">
-          <RetryError message={deepLinkError} onRetry={onDismissDeepLinkError} />
+          {/* Nothing to retry — the link names a message this viewer cannot
+              open — so the button says what it does. */}
+          <RetryError message={deepLinkError} onRetry={onDismissDeepLinkError} retryLabel="Dismiss" />
         </div>
       )}
 
@@ -76,6 +78,8 @@ export function InboxFilterBar({
         {FILTER_TABS.map(({ key, label }) => (
           <button
             key={key}
+            type="button"
+            aria-pressed={messageFilter === key}
             onClick={() => setQuery({ tab: key })}
             className={`px-2.5 py-1 max-sm:py-2.5 text-xs font-medium rounded-full whitespace-nowrap transition-colors ${
               messageFilter === key

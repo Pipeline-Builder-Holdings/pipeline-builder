@@ -18,13 +18,8 @@ import { readMarketplaceRef } from '@/hooks/usePendingMarketplaceClaim';
 import { DEFAULT_SITE_URL } from '@/lib/config';
 import { siteUrlServerSideProps, type WithSiteUrl } from '@/lib/site-url';
 import { startOAuthLogin } from '@/lib/oauth-intent';
+import { peekReturnPath } from '@/lib/return-to';
 import { formatError, providerLabel } from '@/lib/constants';
-
-// sessionStorage key carrying the OAuth "intent" across the provider redirect.
-// Must match the login card (LandingPage) + the callback page
-// (pages/auth/callback/[provider].tsx). Social sign-up reuses the 'login' intent:
-// the OAuth callback auto-provisions the account on first authorization.
-
 
 /** Value/solution panel shown next to the form when there are no plans to pick —
  *  i.e. billing is off (the org gets the `unlimited` default: every feature, no
@@ -65,6 +60,8 @@ function SolutionPanel({ billingOff }: { billingOff: boolean }) {
   );
 }
 
+/** Mirrors the platform's `registerSchema.username` minimum. */
+const USERNAME_MIN = 2;
 /** Mirrors the platform's `registerSchema.organizationName` (min 2, max 100). */
 const ORG_NAME_MIN = 2;
 const ORG_NAME_MAX = 100;
@@ -103,7 +100,7 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
 
   const validateField = (field: string, value: string) => {
     let err = '';
-    if (field === 'username' && value && value.length < 3) err = 'Min 3 characters';
+    if (field === 'username' && value && value.length < USERNAME_MIN) err = `Min ${USERNAME_MIN} characters`;
     if (field === 'email' && value && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) err = 'Invalid email';
     if (field === 'password' && value && value.length < 8) err = 'Min 8 characters';
     if (field === 'confirmPassword' && value && password && value !== password) err = 'Passwords do not match';
@@ -125,12 +122,15 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
   // Start the OAuth dance: fetch the provider authorize URL (backend mints the
   // CSRF state), stash a "login" intent under that state so the callback page
   // can complete it (first login auto-provisions the account), then hand the
-  // browser to the provider.
+  // browser to the provider. The intent carries the remembered return path, as
+  // the sign-in card's does: the callback prefers the intent's path, so the
+  // default `/dashboard` would override (and consume) a guarded deep link the
+  // visitor signed up from.
   const startOAuth = async (provider: string) => {
     setError(null);
     setOauthBusy(provider);
     try {
-      await startOAuthLogin(provider);
+      await startOAuthLogin(provider, peekReturnPath() ?? undefined);
     } catch (err) {
       setError(formatError(err, `Could not sign up with ${providerLabel(provider)}`));
       setOauthBusy(null);
@@ -141,7 +141,7 @@ export default function RegisterPage({ siteUrl = DEFAULT_SITE_URL }: Partial<Wit
     e.preventDefault();
     setError(null);
     if (!username || !email || !password) { setError('Fill in all required fields'); return; }
-    if (username.length < 3) { setError('Username must be at least 3 characters'); return; }
+    if (username.length < USERNAME_MIN) { setError(`Username must be at least ${USERNAME_MIN} characters`); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { setError('Enter a valid email'); return; }
     if (password.length < 8) { setError('Password must be at least 8 characters'); return; }
     if (password !== confirmPassword) { setError('Passwords do not match'); return; }

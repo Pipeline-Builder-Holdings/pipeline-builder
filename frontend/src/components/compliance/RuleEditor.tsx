@@ -13,6 +13,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { ConcurrencyConflictAlert } from '@/components/ui/ConcurrencyConflictAlert';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { useRowIds } from '@/hooks/useRowIds';
 import { useMutation } from '@/hooks/useMutation';
 import { RuleImpactPanel, type RuleImpact } from './RuleImpactPanel';
@@ -135,7 +136,10 @@ function parseValue(str: string): unknown {
 
 export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) {
   const uid = useId();
-  const { isSuperAdmin } = useAuthGuard();
+  const { isSuperAdmin, user } = useAuthGuard();
+  // Published (catalog) rules are created only by a Super Admin acting IN the
+  // system org — the create route refuses one from any other org.
+  const canPublish = isSuperAdmin && isSystemOrgActive(user);
   const [form, setForm] = useState<FormState>(() => ruleToForm(rule));
   const [error, setError] = useState<string | null>(null);
   /** The version of the rule this form edits — the prop, or the reloaded copy
@@ -213,7 +217,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
           name: form.name,
           description: form.description || undefined,
           target: form.target,
-          scope: isSuperAdmin ? form.scope : undefined,
+          scope: canPublish ? form.scope : undefined,
           severity: form.severity,
           priority: form.priority,
           tags,
@@ -370,7 +374,7 @@ export default function RuleEditor({ rule, onSave, onCancel }: RuleEditorProps) 
             </Select>
           </div>
         </div>
-        {isSuperAdmin && (
+        {canPublish && (
           <div>
             <label htmlFor="rule-scope" className="block text-xs font-medium text-fg-muted mb-1">Scope</label>
             <Select id="rule-scope" value={form.scope} onChange={e => set('scope', e.target.value as RuleScope)} disabled={isEdit}>

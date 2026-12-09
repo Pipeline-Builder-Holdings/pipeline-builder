@@ -15,6 +15,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { RetryError } from '@/components/ui/RetryError';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import api from '@/lib/api';
@@ -90,6 +91,18 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState<PendingWrite | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The toolchain is the ACTIVE org's (the token's), and the settings page
+  // stays mounted across an org switch: re-read it then, and drop the previous
+  // org's held write and messages at once.
+  const orgId = useAuth().user?.organizationId;
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setDraft(FOLLOW);
+    setReason('');
+    setPending(null);
+    setError(null);
+  }
 
   const read = useFetch(async (signal): Promise<Loaded | null> => {
     const [viewRes, eligibleRes, historyRes] = await Promise.all([
@@ -100,7 +113,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     ]);
     if (!viewRes.data || !eligibleRes.data) return null;
     return { view: viewRes.data, eligible: eligibleRes.data, history: historyRes?.data?.history ?? [] };
-  }, [], {
+  }, [orgId], {
     // Seed the selection in the same render as the data (re-seeded after each write's refetch).
     onSuccess: (v) => { if (v) setDraft(v.view.orgDefault?.releaseVersion ?? FOLLOW); },
   });

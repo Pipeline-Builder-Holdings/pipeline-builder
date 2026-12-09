@@ -24,10 +24,10 @@ import { Router } from 'express';
  * name is bound to the signing key, so no other service can drive an org's
  * retention. The token carries NO `reporting:ingest` scope and NO org-user
  * permission, so the guard must not require either. There is no system-admin
- * escape hatch: an internal route refuses every user token, however privileged. The `:orgId` path param carries the target ROOT org
- * (billing resolves the org to its root before calling) — NOT the token's org.
- */
-/**
+ * escape hatch: an internal route refuses every user token, however privileged.
+ * The `:orgId` path param carries the target ROOT org (billing resolves the org
+ * to its root before calling) — NOT the token's org.
+ *
  * The api-core contracts. The push body validates each retention (`-1` or an
  * integer ≥ 1, clamped to the ceiling — anything else is a 400 naming the
  * field) and keeps billing's `occurredAt` only when it is a real instant (it is

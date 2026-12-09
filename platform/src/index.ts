@@ -3,7 +3,7 @@
 
 import crypto from 'crypto';
 import { ANONYMOUS_ACTOR_ID, assertEnvValid, assertJwtIssuerAudienceConfigured, JWKS_PATH, clientVersionGate, auditContextFromRequest, runWithAuditContext, sanitizeCorrelationId, createHealthRouter, createLogger, installCrashHandlers, setCounterEmitter, setGaugeEmitter, mongoSanitize, resolveRedisConnection, errorMessage, retryForever, type Scheduler, sleep } from '@pipeline-builder/api-core';
-import { withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, withReadinessState, requireMetricsScrapeToken } from '@pipeline-builder/api-server';
+import { withTenantContext, readinessGuard, setReady, isReady, mongoHealthCheck, registerSecretRotationGauge, installGracefulShutdown, shutdownDrainDelayMs, withReadinessState, requireMetricsScrapeToken } from '@pipeline-builder/api-server';
 import { Registry, collectDefaultMetrics, Counter, Histogram } from '@prometheus-io/client';
 import cors from 'cors';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -495,6 +495,9 @@ async function startServer(): Promise<void> {
     server,
     name: 'platform',
     timeoutMs: config.server.shutdownTimeoutMs,
+    // Keep serving briefly after NotReady so the load balancer pulls this
+    // instance before its listener closes.
+    drainDelayMs: shutdownDrainDelayMs(config.server.shutdownTimeoutMs),
     onStop: [
       // Every background sweep stops BEFORE Mongo closes.
       stopPlatformMetricsScraper,

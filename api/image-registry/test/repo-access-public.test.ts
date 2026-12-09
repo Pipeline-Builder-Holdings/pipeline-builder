@@ -53,6 +53,13 @@ describe('registry-meta/*', () => {
 });
 
 describe('unchanged namespaces', () => {
+  it('opens system/* and library/* to any AUTHENTICATED caller only — never to an anonymous one', () => {
+    for (const repo of ['system/base', 'library/plugin-base']) {
+      expect(canReadRepo(users.member, repo)).toBe(true);
+      expect(canReadRepo(undefined, repo)).toBe(false);
+    }
+  });
+
   it('keeps org-<id>/* private to its org, and superadmin-writable', () => {
     expect(canReadRepo(users.member, 'org-acme/x')).toBe(true);
     expect(canReadRepo(users.member, 'org-other/x')).toBe(false);

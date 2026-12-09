@@ -34,6 +34,7 @@ import { incCounter, observe, setGauge } from '@pipeline-builder/api-server';
 
 import { deleteCosignCompanions, isCosignCompanionTag } from './cosign-tags.js';
 import { copyManifestTree } from './manifest-copy.js';
+import { deleteManifestIfPresent } from './manifest-delete.js';
 import { childDigests } from './manifest.js';
 import {
   CosignRejectedError,
@@ -502,7 +503,9 @@ async function collectDigest(
         for (const c of children) liveDigests.add(c);
         continue;
       }
-      if (opts.ownTag !== null && tag === opts.ownTag && !protectedTags!.has(tag.toLowerCase())) {
+      // Only the version tag ON the digest is its own: one on an index listing
+      // the digest as a child is that index's, and the index survives.
+      if (opts.ownTag !== null && tag === opts.ownTag && m.digest === digest && !protectedTags!.has(tag.toLowerCase())) {
         ownTagResolves = true;
         continue;
       }
@@ -532,11 +535,7 @@ async function collectDigest(
     await deleteCosignCompanions(imageRepository, digest);
     for (const child of new Set(ownChildren)) {
       if (child === digest || liveDigests.has(child)) continue;
-      try {
-        await deleteManifest(imageRepository, child);
-      } catch (err) {
-        if (!isNotFound(err)) throw err;
-      }
+      await deleteManifestIfPresent(imageRepository, child);
       await deleteCosignCompanions(imageRepository, child);
     }
     await onDeleted();

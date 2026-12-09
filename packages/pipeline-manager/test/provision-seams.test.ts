@@ -157,6 +157,12 @@ describe('runDeployWithRetry — retry + auto-fix', () => {
     expect(runScript).toHaveBeenCalledTimes(2);
   });
 
+  /** `parseInt('abc') || 0` turned a typo into "no retries" without a word. */
+  it.each(['abc', '2x', '-1'])('refuses --retries %p before deploying anything', async (retries) => {
+    await expect(runDeployWithRetry(spec, 'url', '/cwd', {}, {}, { retries, yes: true })).rejects.toThrow(/--retries/);
+    expect(runScript).not.toHaveBeenCalled();
+  });
+
   it('gives up (one run) when the failure has no retryable issue', async () => {
     runScript.mockResolvedValue({ code: 1, tail: 'unrecoverable' });
     matchIssues.mockReturnValue([]);

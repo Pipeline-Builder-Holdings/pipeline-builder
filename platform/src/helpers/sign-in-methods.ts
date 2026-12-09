@@ -38,13 +38,16 @@ export interface SignInMethods {
  *  `hasPassword` and never leaves this function. */
 export async function loadSignInMethods(userId: string, session?: ClientSession): Promise<SignInMethods> {
   // Inside a guarded removal the reads join its transaction (so they see — and
-  // conflict with — what a concurrent removal wrote).
+  // conflict with — what a concurrent removal wrote), and run ONE AT A TIME:
+  // Mongoose leaves operations run in parallel on one transaction session
+  // undefined (the rule `helpers/seats.ts` follows). Outside one they run together.
   const inTx = <Q extends { session(s: ClientSession): Q }>(q: Q): Q => (session ? q.session(session) : q);
-  const [user, passkeyCount, totp] = await Promise.all([
-    inTx(User.findById(userId).select('+password oauth')).lean(),
-    inTx(WebAuthnCredential.countDocuments({ userId })),
-    inTx(UserTotp.exists({ userId, ...ACTIVE_TOTP })),
-  ]);
+  const readUser = () => inTx(User.findById(userId).select('+password oauth')).lean();
+  const countPasskeys = () => inTx(WebAuthnCredential.countDocuments({ userId }));
+  const findTotp = () => inTx(UserTotp.exists({ userId, ...ACTIVE_TOTP }));
+  const [user, passkeyCount, totp] = session
+    ? [await readUser(), await countPasskeys(), await findTotp()]
+    : await Promise.all([readUser(), countPasskeys(), findTotp()]);
   return {
     hasPassword: typeof user?.password === 'string' && user.password.length > 0,
     hasProvider: Object.values(user?.oauth ?? {}).some((link) => !!link?.id),

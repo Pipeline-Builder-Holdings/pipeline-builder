@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/Input';
 import api from '@/lib/api';
 import { CampaignSelect } from './CampaignSelect';
 import { localDayEndIso } from '@/lib/local-day';
+import { isValidMaxRedemptions } from './formatDiscount';
 
 interface MintDiscountModalProps {
   onClose: () => void;
@@ -31,10 +32,10 @@ export function MintDiscountModal({ onClose, onCreated }: MintDiscountModalProps
     const trimmedCode = code.trim();
     if (!trimmedCode) return;
     const maxR = maxRedemptions.trim() ? Number(maxRedemptions.trim()) : undefined;
-    // Schema floor is 1 (blank = unlimited) — match the edit path so a `0` fails
-    // up front instead of as a generic server 400.
-    if (maxR !== undefined && (!Number.isFinite(maxR) || maxR < 1)) {
-      createForm.setError('Max redemptions must be 1 or more (leave blank for unlimited).');
+    // Blank = unlimited. Anything the schema refuses (0, a fraction, past the
+    // ceiling) fails up front instead of as a generic server 400.
+    if (maxR !== undefined && !isValidMaxRedemptions(maxR)) {
+      createForm.setError('Max redemptions must be a whole number from 1 to 1,000,000 (leave blank for unlimited).');
       return;
     }
     await createForm.run(() => api.createDiscount({

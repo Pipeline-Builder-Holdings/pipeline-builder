@@ -52,7 +52,7 @@ export const createOrgIdpGroupMapping = withController('Create IdP group mapping
   const body = validateBody(idpGroupMappingCreateSchema, req.body, res);
   if (!body) return;
 
-  const mapping = await idpGroupMappingService.create(orgId, req.user!.sub as string, body, roleAssignmentActor(req));
+  const mapping = await idpGroupMappingService.create(orgId, req.user.sub, body, roleAssignmentActor(req));
   audit(req, 'org.idp.mapping.upsert', {
     targetType: 'idp-group-mapping',
     targetId: mapping.id,
@@ -72,7 +72,7 @@ export const updateOrgIdpGroupMapping = withController('Update IdP group mapping
   if (!body) return;
 
   const mappingId = getParam(req.params, 'mappingId')!;
-  const mapping = await idpGroupMappingService.update(orgId, mappingId, req.user!.sub as string, body, roleAssignmentActor(req));
+  const mapping = await idpGroupMappingService.update(orgId, mappingId, req.user.sub, body, roleAssignmentActor(req));
   audit(req, 'org.idp.mapping.upsert', {
     targetType: 'idp-group-mapping',
     targetId: mapping.id,

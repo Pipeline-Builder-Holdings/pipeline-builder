@@ -16,8 +16,11 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from '@jest/globals';
-import { wrapCommandsForFailureBehavior } from '../src/core/metadata-helpers.js';
+import { STEP_BOOTSTRAP_CMD, wrapCommandsForFailureBehavior } from '../src/core/metadata-helpers.js';
 
 /** Run the commands as CodeBuild would — one shell, in order, `set -e`. */
 function run(commands: string[]): { status: number | null; stdout: string } {
@@ -48,5 +51,30 @@ describe('failureBehavior wrapping (executed)', () => {
 
   it('fail: leaves commands untouched, so a failure still fails the step', () => {
     expect(run(wrapCommandsForFailureBehavior(['false', 'echo after'], 'fail')).status).not.toBe(0);
+  });
+});
+
+describe('STEP_BOOTSTRAP_CMD (executed)', () => {
+  /** An unquoted `cd ${WORKDIR}` split a path with a space and globbed it. */
+  it('enters a WORKDIR whose path contains a space', () => {
+    const base = mkdtempSync(join(tmpdir(), 'pb-workdir-'));
+    try {
+      mkdirSync(join(base, 'my app'));
+      const r = spawnSync('sh', ['-c', `set -e\n${STEP_BOOTSTRAP_CMD}\nbasename "$PWD"`], {
+        encoding: 'utf-8', cwd: base, env: { ...process.env, WORKDIR: './my app' },
+      });
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe('my app');
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('defaults to the checked-out source', () => {
+    const env = { ...process.env };
+    delete env.WORKDIR;
+    const r = spawnSync('sh', ['-c', `set -e\n${STEP_BOOTSTRAP_CMD}\necho "$WORKDIR"`], { encoding: 'utf-8', env });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe('./');
   });
 });

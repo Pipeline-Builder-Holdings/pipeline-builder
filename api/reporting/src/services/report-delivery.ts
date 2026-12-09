@@ -324,14 +324,6 @@ export async function deliverPublishedRun(
 }
 
 /**
- * Step 1: one targeted in-app notice per `reports:read` member of the definition's org.
- *
- * FAIL CLOSED. When platform cannot say who the readers are, nothing is sent — the
- * fallback of an org-wide notice is exactly the over-sharing this exists to stop — and
- * the run says so (`inApp` stays 0, so the delivery reads as incomplete and a
- * redelivery tries again). `inApp` stays 0/1 on the wire: 1 once any notice landed.
- */
-/**
  * Is this (otherwise deliverable) address still admissible under the org's CURRENT
  * policy? `true` when an allowed domain covers it, or platform says it belongs to a
  * member; `false` when neither; `null` when the domain does not cover it and platform
@@ -347,6 +339,14 @@ async function stillAdmitted(
   return check ? check.member : null;
 }
 
+/**
+ * Step 1: one targeted in-app notice per `reports:read` member of the definition's org.
+ *
+ * FAIL CLOSED. When platform cannot say who the readers are, nothing is sent — the
+ * fallback of an org-wide notice is exactly the over-sharing this exists to stop — and
+ * the run says so (`inApp` stays 0, so the delivery reads as incomplete and a
+ * redelivery tries again). `inApp` stays 0/1 on the wire: 1 once any notice landed.
+ */
 async function sendInAppNotices(
   definition: ReportDefinition,
   run: ReportRun,
@@ -741,7 +741,6 @@ const PAUSE_REASON_TEXT: Record<ReportPauseReason, string> = {
  * The reason matters more than the pause: an entitlement lapse is a billing
  * conversation, a deactivated owner is a handover, and a lost permission is an admin
  * question. A single "paused" notice would send all three to the wrong person.
-
  */
 export async function notifyPaused(definition: ReportDefinition, reason: ReportPauseReason): Promise<void> {
   const why = PAUSE_REASON_TEXT[reason];

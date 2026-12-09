@@ -250,6 +250,40 @@ function OnboardingPage() {
 
   if (!isReady || !user) return <LoadingPage />;
 
+  // Checked BEFORE join mode: completeOnboarding has already cleared the flag
+  // server-side, so any profile refresh while this step is open (the tab
+  // becoming visible again after the person ran the install in a terminal)
+  // turns `joinOnly` true — and must not swap the step for the join view.
+  if (phase === 'install') {
+    const planTier = plans.find((p) => p.id === selectedPlan)?.tier;
+    return (
+      <>
+        <Head><title>Welcome — Install the CLI</title></Head>
+        <div className="min-h-screen flex items-center justify-center px-4 py-10 bg-canvas">
+          <Card className="w-full max-w-lg p-6">
+            <div className="flex items-center gap-2 mb-1">
+              <Sparkles className="w-5 h-5 text-brand" />
+              <h1 className="text-xl font-bold">You&apos;re all set</h1>
+            </div>
+            <p className="text-sm text-fg-muted mb-5">
+              Your organization is ready. Install the CLI to start building pipelines.
+            </p>
+            {/* Leaving here holds the dashboard popup off for a day: they have just
+                read this guide, and it comes back tomorrow with live progress so
+                they can confirm the steps worked (or say they're done). */}
+            <OrgSetupStep
+              planTier={planTier}
+              onDone={() => {
+                if (user?.organizationId) snoozeSetupGuide(user.organizationId);
+                void goToDashboard();
+              }}
+            />
+          </Card>
+        </div>
+      </>
+    );
+  }
+
   // -- JOIN mode: the durable surface for an already-onboarded user -----------
   if (joinOnly) {
     return (
@@ -292,36 +326,6 @@ function OnboardingPage() {
                 Back to dashboard
               </Button>
             </div>
-          </Card>
-        </div>
-      </>
-    );
-  }
-
-  if (phase === 'install') {
-    const planTier = plans.find((p) => p.id === selectedPlan)?.tier;
-    return (
-      <>
-        <Head><title>Welcome — Install the CLI</title></Head>
-        <div className="min-h-screen flex items-center justify-center px-4 py-10 bg-canvas">
-          <Card className="w-full max-w-lg p-6">
-            <div className="flex items-center gap-2 mb-1">
-              <Sparkles className="w-5 h-5 text-brand" />
-              <h1 className="text-xl font-bold">You&apos;re all set</h1>
-            </div>
-            <p className="text-sm text-fg-muted mb-5">
-              Your organization is ready. Install the CLI to start building pipelines.
-            </p>
-            {/* Leaving here holds the dashboard popup off for a day: they have just
-                read this guide, and it comes back tomorrow with live progress so
-                they can confirm the steps worked (or say they're done). */}
-            <OrgSetupStep
-              planTier={planTier}
-              onDone={() => {
-                if (user?.organizationId) snoozeSetupGuide(user.organizationId);
-                void goToDashboard();
-              }}
-            />
           </Card>
         </div>
       </>

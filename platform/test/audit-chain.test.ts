@@ -227,6 +227,20 @@ describe('appendAuditEvent — chaining', () => {
     expect(own.prevHash).toBeNull();
   });
 
+  it('stores org ids in their canonical spelling, so a mixed-case id cannot split a chain', async () => {
+    // Controllers pass the raw `:id` route param; an upper-cased one used to be
+    // stored as written — a second chain for the same org, and rows the org's
+    // own (canonical-id) audit list never matched.
+    const e1 = await appendAuditEvent({ action: 'user.login', actorId: 'u1', orgId: 'ABCDEF0123456789ABCDEF01', affectedOrgId: 'ABCDEF0123456789ABCDEF01' });
+    const e2 = await appendAuditEvent({ action: 'user.logout', actorId: 'u1', orgId: ' abcdef0123456789abcdef01 ', affectedOrgId: 'abcdef0123456789abcdef01' });
+    expect(e1.orgId).toBe('abcdef0123456789abcdef01');
+    expect(e1.affectedOrgId).toBe('abcdef0123456789abcdef01');
+    expect(e2.orgId).toBe('abcdef0123456789abcdef01');
+    expect(e2.prevHash).toBe(e1.hash);
+    expect(await verifyAuditChain('abcdef0123456789abcdef01')).toEqual(intact(2));
+    expect(await verifyAuditChain('ABCDEF0123456789ABCDEF01')).toEqual(intact(2));
+  });
+
   it('serializes concurrent appends on the same chain without forking it', async () => {
     // Fire several appends at once; the per-chain lock must still produce a
     // single linear chain (each prevHash equals exactly one predecessor's hash).

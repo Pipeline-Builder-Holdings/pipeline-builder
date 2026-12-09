@@ -328,14 +328,40 @@ export const alertRuleService = new AlertRuleService();
 // ---------------------------------------------------------------------------
 
 /**
- * Slugify a rule name into a valid Prom alert name. Prom alert names must
- * match `[a-zA-Z_:][a-zA-Z0-9_:]*` and we further prefix with the org id
- * so two orgs can both have a rule named "BuildFailure" without colliding.
+ * Escape a string into Prom alert-name characters INJECTIVELY. Letters and
+ * digits pass through; every other character becomes `_` plus a code letter
+ * (`_U` underscore, `_S` space, `_D` hyphen — the rule-name charset — and
+ * `_X<4 hex>` for anything else). Every `_` in the output starts an escape, so
+ * no two inputs share an output: a lossy "non-alnum → `_`" slug made "a b",
+ * "a-b" and "a_b" one alert, so Prometheus saw duplicates and the org's rules
+ * silently shadowed each other.
+ */
+function escapeAlertNamePart(value: string): string {
+  let out = '';
+  for (const ch of value) {
+    if (/[a-zA-Z0-9]/.test(ch)) {
+      out += ch;
+    } else if (ch === '_') {
+      out += '_U';
+    } else if (ch === ' ') {
+      out += '_S';
+    } else if (ch === '-') {
+      out += '_D';
+    } else {
+      for (let i = 0; i < ch.length; i++) out += `_X${ch.charCodeAt(i).toString(16).padStart(4, '0')}`;
+    }
+  }
+  return out;
+}
+
+/**
+ * A rule's Prom alert name (`[a-zA-Z_:][a-zA-Z0-9_:]*`), prefixed with the org
+ * id so two orgs can both have a rule named "BuildFailure". Injective: the
+ * escaped parts never contain `__` nor end in `_`, so the `__` separator marks
+ * the org/name boundary unambiguously.
  */
 function toPromAlertName(orgId: string, ruleName: string): string {
-  const cleanOrg = orgId.replace(/[^a-zA-Z0-9]/g, '_');
-  const cleanName = ruleName.replace(/[^a-zA-Z0-9]/g, '_');
-  return `OrgRule_${cleanOrg}_${cleanName}`;
+  return `OrgRule_${escapeAlertNamePart(orgId)}__${escapeAlertNamePart(ruleName)}`;
 }
 
 /** Render the full Prometheus rule_files YAML document. Empty when no

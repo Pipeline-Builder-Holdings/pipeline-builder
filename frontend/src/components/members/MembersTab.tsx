@@ -7,6 +7,7 @@ import { UserPlus, Users, Building2, Mail } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
 import { hasPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
@@ -38,6 +39,7 @@ import { ManageRolesModal } from '@/components/members/ManageRolesModal';
 import { buildMemberColumns } from '@/components/members/memberColumns';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { MfaResetPanel } from '@/components/members/MfaResetPanel';
+import { TEAM_PLAN_NAMES } from '@/components/teams/EligibleParentPicker';
 import { POOLING_TITLE, poolingExplanation } from '@/components/quotas/constants';
 import api from '@/lib/api';
 import { invalidate, queryTags } from '@/lib/api-cache';
@@ -200,9 +202,9 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // this is account-wide even when viewing a team. Best-effort; admins only.
   // Re-checked on any membership change (total shifts on add/remove/reactivate).
   const seatQ = useFetch(async (signal) => {
-    if (!user?.organizationId || !canManageMembers || !(isAdmin || isSuperAdmin)) return null;
+    if (!user?.organizationId || !canManageMembers || !isAdmin) return null;
     return (await api.getOrganizationSeatUsage(user.organizationId, { signal })).data ?? null;
-  }, [user?.organizationId, canManageMembers, isAdmin, isSuperAdmin, list.pagination.total], { keepPreviousData: true, tags: [queryTags.orgMembers()] });
+  }, [user?.organizationId, canManageMembers, isAdmin, list.pagination.total], { keepPreviousData: true, tags: [queryTags.orgMembers()] });
   const seatUsage = seatQ.data;
   const seatLoadWarning = !!seatQ.error;
 
@@ -263,11 +265,11 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // reactivation is harmless and applies immediately. Both paths toast.
   // Two-person MFA reset: only an owner/admin (or a sysadmin) may file or decide
   // one — the server checks `canAdministerOrg` on top of `members:manage`.
-  const canResetMfa = can('members:manage') && (isAdmin || isSuperAdmin);
+  const canResetMfa = can('members:manage') && isAdmin;
   // The pending-resets LIST is a read (`GET …/mfa-resets`), so it rides the raw
   // permission and stays visible under read-only impersonation; the panel's
   // `readOnly` disables its decisions. Same split as `canViewMembers`.
-  const canSeeMfaResets = hasPermission(user, 'members:manage') && (isAdmin || isSuperAdmin);
+  const canSeeMfaResets = hasPermission(user, 'members:manage') && isAdmin;
   const [resetMfaTarget, setResetMfaTarget] = useState<OrganizationMember | null>(null);
   const [mfaResetsVersion, setMfaResetsVersion] = useState(0);
 
@@ -310,13 +312,15 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // when the root's tier can't parent teams.
   const canCreateTeamHere = activeOrgIsRoot && canOrgSettings;
   const openCreateTeam = () => setCreateOrgOpen(true);
-  const createTeamBlockedReason = activeOrgCanHaveTeams ? undefined : 'Teams need a Team or Enterprise plan.';
+  const createTeamBlockedReason = activeOrgCanHaveTeams ? undefined : `Teams need a ${TEAM_PLAN_NAMES} plan.`;
 
   const columns = useMemo(() => buildMemberColumns({
     currentUserId: user?.id,
     // Under read-only impersonation `user.role` is the TARGET's, so the owner
     // check alone would offer the transfer to an operator viewing an owner.
-    canTransferOwnership: canOrgSettings && (user?.role === 'owner' || isSuperAdmin),
+    // The system org is administered by Super Admins only, so its owner role
+    // alone never offers the transfer there.
+    canTransferOwnership: canOrgSettings && ((user?.role === 'owner' && !isSystemOrgActive(user)) || isSuperAdmin),
     canManageMembers,
     canManageTeams,
     canManageRoles,

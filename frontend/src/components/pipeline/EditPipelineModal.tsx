@@ -22,7 +22,6 @@ import { useBuilderWizard } from '@/hooks/useBuilderWizard';
 import CollapsibleSection from './editors/CollapsibleSection';
 import { SOURCE_WIZARD_STEP, WIZARD_STEPS } from '@/lib/wizard-validation';
 import { formatError } from '@/lib/constants';
-import { useIsDirty } from '@/hooks/useIsDirty';
 import { VisibilitySelect, visibilityHint } from '@/components/ui/VisibilitySelect';
 import { CatalogOwnerFields, type CatalogOwner } from '@/components/ui/CatalogOwnerFields';
 import { useAuth } from '@/hooks/useAuth';
@@ -30,6 +29,11 @@ import { isOrgAdmin, isSystemAdmin } from '@/lib/auth-helpers';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import { VulnWarningList } from '@/components/plugin/VulnSeverity';
 import type { PipelinePluginWarning } from '@/lib/api/pipeline-security-types';
+
+/** The access/status fields this modal owns, as one comparable value. */
+function ownFieldsKey(f: { isActive: boolean; isDefault: boolean; visibility: Visibility } & CatalogOwner): string {
+  return JSON.stringify([f.isActive, f.isDefault, f.visibility, f.ownerId ?? null, f.ownerType ?? null]);
+}
 
 /** Props for {@link EditPipelineModal}. */
 interface EditPipelineModalProps {
@@ -94,8 +98,12 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
   const { currentStep, setCurrentStep, next: handleNext, prev: handlePrevious, reset: resetWizard, scrollRef, preview } = useBuilderWizard(formRef, initialSection === 'source' ? SOURCE_WIZARD_STEP : 0);
   // The builder owns the bulk of the form, so it reports its own edits; the
   // fields this modal owns are compared here. Together they gate the discard prompt.
+  // The baseline is the fetched record, not the list row this opened with: the
+  // row omits the owner columns, so seeding them is not an edit.
   const [formDirty, setFormDirty] = useState(false);
-  const ownFieldsDirty = useIsDirty({ isActive, isDefault, visibility, ownerId: owner.ownerId, ownerType: owner.ownerType });
+  const [ownBaseline, setOwnBaseline] = useState<string | null>(null);
+  const ownFieldsDirty = ownBaseline !== null
+    && ownFieldsKey({ isActive, isDefault, visibility, ...owner }) !== ownBaseline;
 
   const autoClose = useAutoCloseTimer();
 
@@ -137,6 +145,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
     setIsDefault(fullPipeline.isDefault);
     setVisibility(fullPipeline.visibility);
     setOwner({ ownerId: fullPipeline.ownerId, ownerType: fullPipeline.ownerType });
+    setOwnBaseline(ownFieldsKey(fullPipeline));
   }, [fullPipeline]);
 
   // The full record (fetched by id); null until it lands.
@@ -183,6 +192,10 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
     });
 
     if (response?.success) {
+      // What was just saved is the new baseline: the modal can stay open (plugin
+      // warnings) and closing it then must not ask to discard saved edits.
+      formRef.current?.markPristine();
+      setOwnBaseline(ownFieldsKey({ isActive, isDefault, visibility, ...owner }));
       setSuccess('Pipeline updated successfully!');
       setSavedUpdatedAt(expectedUpdatedAtOf(response.data?.pipeline));
       const warnings = response.data?.pluginWarnings ?? [];
@@ -247,7 +260,9 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
 
   const jsonPreview = <JsonPreviewPanel preview={preview} edit={{ subject: 'pipeline', disabled: loading }} />;
 
-  const footer = (
+  // A function footer: Modal hands it the guarded close, so Cancel asks before
+  // discarding unsaved edits exactly as Escape / the backdrop / the X do.
+  const footer = (requestClose: () => void) => (
     <div className="flex items-center justify-between">
       <Button
         variant="secondary"
@@ -258,7 +273,7 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
       </Button>
 
       <div className="flex items-center space-x-3">
-        <Button variant="secondary" onClick={handleClose} disabled={loading}>
+        <Button variant="secondary" onClick={requestClose} disabled={loading}>
           Cancel
         </Button>
 

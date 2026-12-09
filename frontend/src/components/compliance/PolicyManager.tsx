@@ -13,12 +13,14 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { ConcurrencyConflictAlert } from '@/components/ui/ConcurrencyConflictAlert';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { LoadingSpinner } from '@/components/ui/Loading';
+import { Pagination } from '@/components/ui/Pagination';
 import { RecentlyDeletedPanel } from '@/components/RecentlyDeletedPanel';
 import api from '@/lib/api';
 import { invalidate } from '@/lib/api-cache';
 import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrency';
 import { useCrudResource } from '@/hooks/useCrudResource';
 import { useDelete } from '@/hooks/useDelete';
+import { usePagination } from '@/hooks/usePagination';
 import { useMutation } from '@/hooks/useMutation';
 import type { CompliancePolicy } from '@/types/compliance';
 import { formatDate } from '@/lib/format';
@@ -32,9 +34,12 @@ type PolicyUpdate = { name?: string; description?: string; version?: string; isA
 type PolicyParams = { name?: string; limit?: number; offset?: number };
 
 export default function PolicyManager({ readOnly = false }: PolicyManagerProps) {
+  // Server-paged: the list route caps each read, so without a pager the
+  // policies past the first page were unreachable.
+  const page = usePagination();
   const crudApi = useMemo(() => ({
     list: async (params?: PolicyParams) => {
-      const res = await api.getCompliancePolicies(params);
+      const res = await api.getCompliancePolicies({ ...params, limit: page.limit, offset: page.offset });
       return { success: res.success, data: res.data ? { items: res.data.policies, pagination: res.data.pagination } : undefined };
     },
     create: async (data: PolicyCreate) => {
@@ -49,7 +54,7 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
       return { success: res.success, data: res.data ? { item: res.data.policy } : undefined };
     },
     delete: (id: string) => api.deleteCompliancePolicy(id),
-  }), []);
+  }), [page.limit, page.offset]);
   const { items: policies, loading, loadError, mutationError, clearError, total, fetch: fetchPolicies, create: createPolicy, update: updatePolicy, remove: deletePolicy } = useCrudResource<CompliancePolicy, PolicyCreate, PolicyUpdate, PolicyParams>(crudApi, 'compliance policies');
 
   // useCrudResource doesn't auto-fetch; trigger the initial load.
@@ -234,19 +239,28 @@ export default function PolicyManager({ readOnly = false }: PolicyManagerProps) 
         <div className="flex items-center justify-center py-12">
           <LoadingSpinner label="Loading policies" />
         </div>
-      ) : policies.length === 0 ? (
+      ) : policies.length === 0 ? (loadError ? null : (
         <TextEmptyState>
           No compliance policies found. Create one to group and manage rules.
         </TextEmptyState>
-      ) : (
-        <div className="overflow-x-auto">
-          <DataTable
-            data={policies}
-            columns={columns}
-            isLoading={false}
-            getRowKey={(policy) => policy.id}
-            emptyState={{ icon: FileText, title: 'No compliance policies', description: 'Create one to group and manage rules.' }}
-          />
+      )) : (
+        <div>
+          <div className="overflow-x-auto">
+            <DataTable
+              data={policies}
+              columns={columns}
+              isLoading={false}
+              getRowKey={(policy) => policy.id}
+              emptyState={{ icon: FileText, title: 'No compliance policies', description: 'Create one to group and manage rules.' }}
+            />
+          </div>
+          {total > page.limit && (
+            <Pagination
+              pagination={page.withTotal(total)}
+              onPageChange={page.setOffset}
+              onPageSizeChange={page.setLimit}
+            />
+          )}
         </div>
       )}
 

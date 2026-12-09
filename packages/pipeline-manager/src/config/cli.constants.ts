@@ -247,6 +247,16 @@ export function shellQuote(value: string): string {
 }
 
 /**
+ * {@link shellQuote} only when the value would otherwise be word-split or
+ * mis-parsed by the shell (whitespace or embedded quotes). `assertShellSafe`
+ * already rejects the dangerous metacharacters, so simple tokens stay unquoted
+ * for readability.
+ */
+export function shellQuoteIfNeeded(value: string): string {
+  return /[\s'"]/.test(value) ? shellQuote(value) : value;
+}
+
+/**
  * Canonical default pipeline name when none is given — api-core's
  * `defaultPipelineName`, the SAME rule pipeline-core's PipelineConfiguration
  * uses (`<org>-<project>-pipeline`, non-alphanumeric → '_', lowercased, plus a

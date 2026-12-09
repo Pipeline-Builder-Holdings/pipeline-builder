@@ -53,7 +53,7 @@ export interface CustomSweepDefinition {
 export type SweepDefinition = IntervalSweepDefinition | CustomSweepDefinition;
 
 /** Build (not start) the scheduler for one definition; null when it is disabled. */
-export function buildSweep(def: SweepDefinition): Scheduler | null {
+function buildSweep(def: SweepDefinition): Scheduler | null {
   if ('create' in def) return def.create();
   const { name, lockKey, intervalMs, runOnStart, run, concurrencySafe } = def;
   return lockKey

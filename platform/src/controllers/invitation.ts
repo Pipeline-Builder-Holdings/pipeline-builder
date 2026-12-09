@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createLogger, paginationMeta, sendError, sendSuccess, errorMessage, seatRemedy, isSystemAdmin, userHasPermission, listPage, type SeatRemedy } from '@pipeline-builder/api-core';
-import { isAdminOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import type { Request, Response } from 'express';
 import { config } from '../config/index.js';
 import { audit } from '../helpers/audit.js';
-import { forbid, requireOrgMembership, withController, roleAssignmentActor } from '../helpers/controller-helper.js';
+import { forbid, getAdminContext, isSameOrg, requireOrgMembership, withController, roleAssignmentActor } from '../helpers/controller-helper.js';
 import { isAncestorOrg } from '../helpers/org-hierarchy.js';
 import { pooledSeatUsage } from '../helpers/seats.js';
 import { auditService, invitationService } from '../services/index.js';
@@ -84,7 +83,9 @@ const acceptOAuthErrorMap = {
  * Responds and returns null when it refuses, so callers `if (!target) return;`.
  */
 async function resolveInviteTarget(req: Request, actorOrgId: string, targetOrgId: string | undefined, res: Response): Promise<string | null> {
-  if (!targetOrgId || targetOrgId === actorOrgId) return actorOrgId;
+  // `isSameOrg`, not `===`: an org is never its own ancestor, so a re-cased
+  // spelling of the actor's own id would otherwise fall to the walk and be refused.
+  if (!targetOrgId || isSameOrg(actorOrgId, targetOrgId)) return actorOrgId;
   if (!(await isAncestorOrg(actorOrgId, targetOrgId))) {
     forbid(req, res, 'org-scope', 'You can only invite into your own organization or one of its teams');
     return null;
@@ -109,6 +110,12 @@ export const sendInvitation = withController('Send invitation', async (req, res)
 
   const targetOrgId = await resolveInviteTarget(req, orgId, body.targetOrgId, res);
   if (!targetOrgId) return;
+  // The admin-invite ceiling uses the CANONICAL admin predicate (a superadmin, or
+  // an admin/owner of a tenant org) — the same one `roleAssignmentActor` reads.
+  // The bare `role === admin|owner` label also counted a system-org admin, whom
+  // nothing else treats as an org admin: that org is administered by superadmins.
+  const admin = getAdminContext(req);
+  const inviterIsAdmin = admin.isSuperAdmin || admin.isOrgAdmin;
 
   // Roles are validated ONCE, before the loop, and a rejection fails the whole
   // REQUEST rather than landing in `failed[]`: the same ids apply to every
@@ -148,7 +155,7 @@ export const sendInvitation = withController('Send invitation', async (req, res)
         inviterId: req.user!.sub,
         // The permission the ROUTE proved, and separately the admin ceiling.
         inviterCanManage: invitationManager(req),
-        inviterIsAdmin: isAdminOrgRole(req.user?.role) || isSystemAdmin(req),
+        inviterIsAdmin,
         email,
         role: body.role,
         roleIds: roleIds.map(String),

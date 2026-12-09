@@ -14,7 +14,7 @@ import { EditCampaignModal } from '@/components/discounts/EditCampaignModal';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useToast } from '@/components/ui/Toast';
-import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { Pagination } from '@/components/ui/Pagination';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -23,7 +23,6 @@ import { formatError } from '@/lib/constants';
 import { formatCents } from '@/lib/format';
 import api from '@/lib/api';
 import type { Campaign } from '@/types';
-
 
 /**
  * Campaigns page (system admin only) — the identity a set of discount codes and
@@ -73,7 +72,7 @@ export default function CampaignsPage() {
   const [editTarget, setEditTarget] = useState<Campaign | null>(null);
 
   // Ending a campaign also deactivates every code in it, which is the point —
-  // so it is confirmed, and the confirmation says how many codes it will take.
+  // so it is confirmed, and the confirmation says so.
   const [endTarget, setEndTarget] = useState<Campaign | null>(null);
   const [ending, setEnding] = useState(false);
   const endCampaign = useCallback(async () => {
@@ -83,12 +82,14 @@ export default function CampaignsPage() {
       const res = await api.endCampaign(endTarget.id);
       const n = res.data?.discountsDeactivated ?? 0;
       toast.success(n === 1 ? 'Campaign ended, 1 code deactivated' : `Campaign ended, ${n} codes deactivated`);
-      setEndTarget(null);
       list.refresh();
     } catch (err) {
       list.setError(formatError(err, 'Could not end the campaign'));
     } finally {
+      // Closed either way: a refusal is reported by the page's error banner,
+      // which an open dialog would cover.
       setEnding(false);
+      setEndTarget(null);
     }
   }, [endTarget, list, toast]);
 
@@ -241,13 +242,19 @@ export default function CampaignsPage() {
       )}
 
       {endTarget && (
-        <DeleteConfirmModal
-          title="End campaign"
-          itemName={`${endTarget.name} — this also deactivates every discount code in it`}
+        <ConfirmDialog
+          title="End campaign?"
+          confirmLabel="End campaign"
+          tone="danger"
           loading={ending}
           onCancel={() => setEndTarget(null)}
           onConfirm={endCampaign}
-        />
+        >
+          <p>
+            End <strong className="text-fg">{endTarget.name}</strong>? This also deactivates every
+            discount code in it, and cannot be undone.
+          </p>
+        </ConfirmDialog>
       )}
     </DashboardLayout>
   );

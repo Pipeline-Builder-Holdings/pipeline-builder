@@ -275,3 +275,20 @@ describe('who is refused (every console route)', () => {
     expect(res.body).toMatchObject({ code: 'SYSTEM_ORG_REQUIRED' });
   });
 });
+
+describe('the toolchain-fix decisions (approve / reject): system org + toolchain:operate + plugins:write + aal2, and a step-up', () => {
+  const FIX = `/plugins/toolchain-fixes/${randomUUID()}`;
+  const DECISIONS = [`${FIX}/approve`, `${FIX}/reject`];
+
+  it.each([
+    // The member role holds plugins:write: that alone no longer approves a fleet-wide release.
+    ['a system-org plugins:write holder without toolchain:operate', () => token(['plugins:read', 'plugins:write']), 403],
+    ['a system-org toolchain:operate + plugins:write holder on an aal1 session', () => token([...OPERATOR, 'plugins:write'], { aal: 1 }), 401],
+    ['a tenant Admin (plus toolchain:operate on the token)', () => token([...ROLE_PERMISSIONS.admin, 'toolchain:operate'], { org: TENANT }), 403],
+  ] as const)('refused for %s', async (_who, tok, status) => {
+    for (const path of DECISIONS) {
+      const res = await call('POST', path, tok(), { body: { reason: 'r' }, stepUp: stepUpToken() });
+      expect([path, res.status]).toEqual([path, status]);
+    }
+  });
+});

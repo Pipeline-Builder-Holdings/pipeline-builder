@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useId } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 import { formatError } from '@/lib/constants';
 import { useFormState } from '@/hooks/useFormState';
 import { Modal } from '@/components/ui/Modal';
@@ -41,7 +42,6 @@ function PriceBreakdown({ breakdown }: { breakdown: DiscountPriceBreakdown }) {
 
 interface ApplyDiscountModalProps {
   discount: Discount;
-  /** Org picker options (loaded by the caller when the modal opens). */
   onClose: () => void;
   /** Called with the target org id after the grant succeeded. */
   onApplied: (orgId: string) => void;
@@ -57,6 +57,9 @@ export function ApplyDiscountModal({ discount, onClose, onApplied }: ApplyDiscou
   // a redemption. Cleared when the org id changes.
   const [applyPreview, setApplyPreview] = useState<{ applied: string; priceBreakdown: DiscountPriceBreakdown } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  // The org the picker shows right now, read when a preview lands: a preview
+  // asked for one org must not be shown once the operator picked another.
+  const currentOrgRef = useLatest(applyOrgId);
 
   const handlePreviewApply = async () => {
     const org = applyOrgId.trim();
@@ -68,8 +71,10 @@ export function ApplyDiscountModal({ discount, onClose, onApplied }: ApplyDiscou
     applyForm.setError(null);
     try {
       const res = await api.previewDiscountForOrg(discount.id, org);
+      if (currentOrgRef.current.trim() !== org) return;
       if (res.success && res.data) setApplyPreview(res.data);
     } catch (err) {
+      if (currentOrgRef.current.trim() !== org) return;
       applyForm.setError(formatError(err, 'Failed to preview discount'));
     } finally {
       setPreviewLoading(false);

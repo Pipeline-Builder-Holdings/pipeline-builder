@@ -181,17 +181,18 @@ const UploadConfigTab = forwardRef<UploadConfigTabRef, UploadConfigTabProps>(
 
     const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
-      if (file) {
-        if (!file.name.endsWith('.json')) {
-          setPropsError('Please upload a JSON file');
-          return;
-        }
-        setPropsFile(file);
-        setPropsInput('');
-        setPropsError(null);
-      }
-      // Clear the input so choosing the same file again (after pasting) still fires onChange.
+      // Clear the input so choosing the same file again (after pasting, or after
+      // a refusal) still fires onChange.
       e.target.value = '';
+      if (!file) return;
+      // Any case: the picker's `accept=".json"` already offers "PIPELINE.JSON".
+      if (!file.name.toLowerCase().endsWith('.json')) {
+        setPropsError('Please upload a JSON file');
+        return;
+      }
+      setPropsFile(file);
+      setPropsInput('');
+      setPropsError(null);
     };
 
     return (

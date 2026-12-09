@@ -225,8 +225,8 @@ describe('getStagePerformance', () => {
 describe('getResourceConsumption', () => {
   it('computes each pipeline\'s share of the total build time', async () => {
     tx.queue([
-      { project: 'web', pipeline_id: 'p1', pipeline_name: 'web', build_seconds: 750, runs: 10 },
-      { project: 'api', pipeline_id: 'p2', pipeline_name: 'api', build_seconds: 250, runs: 5 },
+      { project: 'web', pipeline_id: 'p1', pipeline_name: 'web', build_seconds: 750, runs: 10, total_build_seconds: '1000' },
+      { project: 'api', pipeline_id: 'p2', pipeline_name: 'api', build_seconds: 250, runs: 5, total_build_seconds: '1000' },
     ]);
     const result = await getResourceConsumption(SCOPE);
     expect(result.totalBuildSeconds).toBe(1000);
@@ -307,9 +307,9 @@ describe('getPromotionView', () => {
 });
 
 describe('getOutdatedPlugins', () => {
-  it('counts the distinct pipelines behind, and the major gaps', async () => {
+  it('reads the distinct pipelines behind, and the major gaps, from the query totals', async () => {
     tx.queue([
-      { pipeline_id: 'p1', pipeline_name: 'web', stage_name: 'Build', step_name: 'a', plugin: 'acme/trivy', resolved_version: '1.0.0', latest_version: '2.0.0', version_gap: 'major', within_policy: true },
+      { pipeline_id: 'p1', pipeline_name: 'web', stage_name: 'Build', step_name: 'a', plugin: 'acme/trivy', resolved_version: '1.0.0', latest_version: '2.0.0', version_gap: 'major', within_policy: true, behind_pipelines: 2, major_behind: 2 },
       { pipeline_id: 'p1', pipeline_name: 'web', stage_name: 'Build', step_name: 'b', plugin: 'acme/cdk', resolved_version: '1.0.0', latest_version: '1.1.0', version_gap: 'minor', within_policy: true },
       { pipeline_id: 'p2', pipeline_name: 'api', stage_name: 'Build', step_name: 'a', plugin: 'acme/trivy', resolved_version: '1.0.0', latest_version: '2.0.0', version_gap: 'major', within_policy: false },
     ]);
@@ -331,9 +331,9 @@ describe('getOutdatedPlugins', () => {
 });
 
 describe('getPluginVulnerabilities', () => {
-  it('counts exposed pipelines and the ones with a Critical, separately', async () => {
+  it('reads exposed pipelines and the ones with a Critical, separately, from the query totals', async () => {
     tx.queue([
-      { pipeline_id: 'p1', pipeline_name: 'web', plugin: 'acme/trivy', plugin_version: '1.0.0', source: 'deployed', critical_count: 2, high_count: 1, top_findings: [{ id: 'CVE-1' }], flagged_at: new Date('2026-09-10T00:00:00Z') },
+      { pipeline_id: 'p1', pipeline_name: 'web', plugin: 'acme/trivy', plugin_version: '1.0.0', source: 'deployed', critical_count: 2, high_count: 1, top_findings: [{ id: 'CVE-1' }], flagged_at: new Date('2026-09-10T00:00:00Z'), exposed_pipelines: 2, critical_pipelines: 1 },
       { pipeline_id: 'p2', pipeline_name: 'api', plugin: 'acme/trivy', plugin_version: '1.0.0', source: 'declared', critical_count: 0, high_count: 4, top_findings: null, flagged_at: new Date('2026-09-10T00:00:00Z') },
     ]);
     const result = await getPluginVulnerabilities(SCOPE);

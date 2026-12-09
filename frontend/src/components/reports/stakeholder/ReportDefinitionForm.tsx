@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { WeekStart } from '@pipeline-builder/api-core';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Checkbox } from '@/components/ui/Checkbox';
@@ -47,17 +47,18 @@ const TEMPLATES: { id: ReportTemplate; label: string; cadence: ReportCadence; bl
  *
  * Periods are cut in the REPORT's timezone, not the reader's, so this is a real
  * decision: a weekly report for a team in Chicago that buckets in UTC puts
- * Sunday evening's deploys in the wrong week. The browser's own zone leads the
- * list because it is right far more often than UTC is.
+ * Sunday evening's deploys in the wrong week. The zone already chosen (the
+ * report's own, or the org default) leads, then the browser's own zone, because
+ * it is right far more often than UTC is.
  */
-function timezoneOptions(): string[] {
+function timezoneOptions(...lead: (string | undefined)[]): string[] {
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const common = [
     'UTC', 'America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York',
     'Europe/London', 'Europe/Berlin', 'Europe/Madrid', 'Asia/Kolkata', 'Asia/Singapore',
     'Asia/Tokyo', 'Australia/Sydney',
   ];
-  return [...new Set([local, ...common].filter(Boolean))];
+  return [...new Set([...lead, local, ...common].filter((z): z is string => !!z))];
 }
 
 /** Why an address would be skipped, in words a lead can act on. */
@@ -74,6 +75,13 @@ interface ReportDefinitionFormProps {
   /** Editing an existing definition, or undefined to create one. */
   definition?: ReportDefinition;
   recipients: ReportRecipient[];
+  /**
+   * The organization's defaults from reporting settings, for a NEW report. Unset
+   * falls back to the browser's zone and Monday. The form always sends both
+   * fields, so the server's own policy fallback never reaches a web-made report —
+   * the defaults have to be applied here.
+   */
+  orgDefaults?: { timezone?: string | null; weekStart?: string | null };
   /** `reports:rollup` — a rollup scope is refused at save without it. */
   canRollup: boolean;
   /**
@@ -98,20 +106,25 @@ interface ReportDefinitionFormProps {
  * saying they never got it.
  */
 export function ReportDefinitionForm({
-  definition, recipients, canRollup, emailAvailable = true, readOnly = false, onSaved, onCancel,
+  definition, recipients, orgDefaults, canRollup, emailAvailable = true, readOnly = false, onSaved, onCancel,
 }: ReportDefinitionFormProps) {
   const form = useFormState();
   const [name, setName] = useState(definition?.name ?? '');
   const [template, setTemplate] = useState<ReportTemplate>(definition?.template ?? 'weekly_delivery');
   const [cadence, setCadence] = useState<ReportCadence>(definition?.cadence ?? 'weekly');
-  const [timezone, setTimezone] = useState(definition?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC');
-  const [weekStart, setWeekStart] = useState<WeekStart>(definition?.weekStart ?? 'monday');
+  const orgWeekStart = orgDefaults?.weekStart === 'sunday' || orgDefaults?.weekStart === 'monday' ? orgDefaults.weekStart : undefined;
+  const [timezone, setTimezone] = useState(
+    definition?.timezone ?? (orgDefaults?.timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+  );
+  const [weekStart, setWeekStart] = useState<WeekStart>(definition?.weekStart ?? orgWeekStart ?? 'monday');
   const [scopeKind, setScopeKind] = useState<'org' | 'projects' | 'rollup'>(definition?.scope.kind ?? 'org');
   const [projects, setProjects] = useState((definition?.scope.projects ?? []).join(', '));
   const [autoSend, setAutoSend] = useState(definition?.autoSend ?? false);
   const [selected, setSelected] = useState<string[]>(definition?.recipients ?? []);
 
-  const zones = useMemo(timezoneOptions, []);
+  // The seeded zone is always an option, even one outside the short list (a
+  // report saved in, or an org default of, `America/Phoenix`).
+  const [zones] = useState(() => timezoneOptions(timezone));
   const chosenTemplate = TEMPLATES.find((t) => t.id === template);
 
   /** Picking a template moves the cadence with it — that is what the template means. */

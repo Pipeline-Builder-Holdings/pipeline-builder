@@ -39,6 +39,7 @@ function makeSub(overrides: Partial<Subscription> = {}): Subscription {
 const baseProps = {
   canChangePlan: true,
   selfService: true,
+  portalAvailable: true,
   actionLoading: false,
   portalLoading: false,
   onReactivate: jest.fn<AnyFn>(),
@@ -58,6 +59,17 @@ describe('SubscriptionStatusCard — standing billing access', () => {
   it('hides billing controls when the viewer cannot manage the plan', () => {
     render(<SubscriptionStatusCard {...baseProps} canChangePlan={false} subscription={makeSub()} />);
     expect(screen.queryByRole('button', { name: /manage billing/i })).not.toBeInTheDocument();
+  });
+});
+
+describe('SubscriptionStatusCard — no hosted portal (stub / AWS Marketplace)', () => {
+  // billing's POST /portal answers 501 for a provider without a hosted portal,
+  // so both portal buttons would only ever produce an error toast.
+  it('offers neither "Manage billing" nor "Update payment method"', () => {
+    render(<SubscriptionStatusCard {...baseProps} portalAvailable={false} subscription={makeSub({ status: 'past_due' })} />);
+    expect(screen.getByText(/payment failed/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /manage billing/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /update payment method/i })).not.toBeInTheDocument();
   });
 });
 

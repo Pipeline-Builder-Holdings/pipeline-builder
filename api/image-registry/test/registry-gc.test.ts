@@ -464,6 +464,42 @@ describe('runRegistryGc — cosign companions are never aged on their own', () =
   });
 });
 
+describe('runRegistryGc — an index pinned by digest (untagged, in use) protects what it lists', () => {
+  // A pipeline pins PINNED by digest; its tag has since moved on, so no tag walk
+  // sees the per-arch manifests it lists. Deleting one breaks the pinned pull.
+  const PINNED = `sha256:${hex('9')}`;
+  const CHILD = `sha256:${hex('d')}`;
+
+  it('keeps a stale index\'s child that an in-use untagged index also lists', async () => {
+    wireTagged({
+      'v0.1.0': { digest: `sha256:${hex('1')}`, created: STALE, mediaType: IDX, manifests: [{ digest: CHILD }] },
+      [CHILD]: { digest: CHILD, created: STALE },
+      [PINNED]: { digest: PINNED, created: RECENT, mediaType: IDX, manifests: [{ digest: CHILD }] },
+    });
+    listTags.mockImplementation(async () => ({ tags: ['v0.1.0'] }));
+    inUseDigests = [PINNED];
+
+    const result = await runRegistryGc({ prefix: 'org-acme/', dryRun: false });
+
+    expect(result.deleted).toBe(1);
+    expect(deletedDigests()).toEqual([`sha256:${hex('1')}`]);
+  });
+
+  it('never age-deletes a tagged image an in-use untagged index lists as a child', async () => {
+    wireTagged({
+      'amd64-0.1.0': { digest: CHILD, created: STALE },
+      [PINNED]: { digest: PINNED, created: RECENT, mediaType: IDX, manifests: [{ digest: CHILD }] },
+    });
+    listTags.mockImplementation(async () => ({ tags: ['amd64-0.1.0'] }));
+    inUseDigests = [PINNED];
+
+    const result = await runRegistryGc({ prefix: 'org-acme/', dryRun: false });
+
+    expect(deleteManifest).not.toHaveBeenCalled();
+    expect(result.deleted).toBe(0);
+  });
+});
+
 describe('runRegistryGc — check-then-act re-verification before deleting', () => {
   it('keeps a candidate that gained a second tag between the scan and the delete', async () => {
     const repo = wireTagged({ 'v0.1.0': { digest: D_OLD, created: STALE } });

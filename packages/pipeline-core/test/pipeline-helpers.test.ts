@@ -11,7 +11,8 @@ const mockManualApprovalStep = jest.fn();
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock());
 jest.unstable_mockModule('aws-cdk-lib', () => ({
-  Duration: { minutes: jest.fn(), seconds: jest.fn() },
+  // A class (metadata `timeout` is checked with `instanceof Duration`).
+  Duration: Object.assign(class {}, { minutes: jest.fn(), seconds: jest.fn() }),
   SecretValue: { plainText: jest.fn((v: string) => v) },
   CustomResource: jest.fn(),
   RemovalPolicy: { DESTROY: 'DESTROY', RETAIN: 'RETAIN' },
@@ -60,7 +61,7 @@ jest.unstable_mockModule('../src/core/network.js', () => ({
 }));
 
 const { merge, replaceNonAlphanumeric, extractMetadataEnv } = await import('../src/core/metadata-helpers.js');
-const { createCodeBuildStep, resolvePluginImage } = await import('../src/core/pipeline-helpers.js');
+const { createCodeBuildStep, resolvePluginImage, getComputeType } = await import('../src/core/pipeline-helpers.js');
 
 describe('merge', () => {
   it('should merge multiple metadata objects', () => {
@@ -360,9 +361,133 @@ describe('createCodeBuildStep — ShellStep plugins that need Secrets Manager en
     expect(mockCodeBuildStep).not.toHaveBeenCalled();
   });
 
+  /**
+   * `codebuildstep:*` metadata (a timeout, IAM statements, a cache, a partial
+   * buildspec) only exists on a CodeBuildStep: a ShellStep dropped it and the step
+   * ran on the default timeout with none of the permissions it asked for.
+   */
+  it('promotes for codebuildstep:* metadata (rolePolicyStatements, timeout, …)', async () => {
+    const { metadataForCodeBuildStep } = await import('../src/core/metadata-builder.js');
+    (metadataForCodeBuildStep as jest.Mock).mockReturnValue({ rolePolicyStatements: ['stmt'] });
+    try {
+      build(shellPlugin());
+      expect(mockShellStep).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((mockCodeBuildStep.mock.calls[0]![1] as any).rolePolicyStatements).toEqual(['stmt']);
+    } finally {
+      (metadataForCodeBuildStep as jest.Mock).mockReturnValue({});
+    }
+  });
+
   it('fails the synth (no silent drop) when promoted without a default build image', () => {
     expect(() => build(shellPlugin({ secrets: [{ name: 'SONAR_TOKEN', required: true }] }), { defaultBuildImage: undefined }))
       .toThrow(/BOOTSTRAP_IMAGE_UNRESOLVED/);
+  });
+});
+
+describe('CodeBuild timeout bounds', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const buildWith = (extra: Record<string, unknown>): any => createCodeBuildStep({
+    id: 'step',
+    plugin: { name: 'p', version: '1.0.0', pluginType: 'CodeBuildStep', buildType: 'metadata_only', commands: ['echo'], metadata: {}, env: {}, secrets: [], computeType: 'SMALL' },
+    metadata: {},
+    scope: undefined,
+    defaultBuildImage: 'default-image',
+    pipelineScope: { pipeline: {} },
+    ...extra,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+
+  /** CodeBuild accepts 5..2160 minutes; outside that the synth passed and the deploy failed. */
+  it.each([1, 4, 2161])('refuses a step timeout of %i minutes at synth', (minutes) => {
+    expect(() => buildWith({ timeout: minutes })).toThrow(/between 5 and 2160/);
+  });
+
+  it.each([1, 99999])('refuses a metadata timeout of %i minutes at synth', async (minutes) => {
+    const { metadataForCodeBuildStep, asInt } = await import('../src/core/metadata-builder.js');
+    (metadataForCodeBuildStep as jest.Mock).mockReturnValue({ timeout: minutes });
+    (asInt as jest.Mock).mockImplementation((v: unknown) => v as number);
+    try {
+      expect(() => buildWith({})).toThrow(/between 5 and 2160/);
+    } finally {
+      (metadataForCodeBuildStep as jest.Mock).mockReturnValue({});
+      (asInt as jest.Mock).mockReset();
+    }
+  });
+
+  it('accepts the bounds themselves', () => {
+    expect(() => buildWith({ timeout: 5 })).not.toThrow();
+    expect(() => buildWith({ timeout: 2160 })).not.toThrow();
+  });
+});
+
+describe('codebuildstep:env metadata', () => {
+  /**
+   * Spread whole, a metadata `env` REPLACED the action env — dropping
+   * PIPELINE_EXECUTION_ID — and a JSON-string value (the picker's type) handed
+   * CodeBuildStep a string where it needs a map.
+   */
+  it.each([
+    ['an object', { STAGE: 'prod' }],
+    ['a JSON string', '{"STAGE":"prod"}'],
+  ])('merges %s into the action env and keeps PIPELINE_EXECUTION_ID', async (_label, env) => {
+    const { metadataForCodeBuildStep } = await import('../src/core/metadata-builder.js');
+    (metadataForCodeBuildStep as jest.Mock).mockReturnValue({ env });
+    try {
+      mockCodeBuildStep.mockClear();
+      createCodeBuildStep({
+        id: 'step',
+        plugin: { name: 'p', version: '1.0.0', pluginType: 'CodeBuildStep', buildType: 'metadata_only', commands: ['echo'], metadata: {}, env: {}, secrets: [], computeType: 'SMALL' },
+        metadata: {},
+        scope: undefined,
+        defaultBuildImage: 'default-image',
+        pipelineScope: { pipeline: {} },
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((mockCodeBuildStep.mock.calls[0]![1] as any).env).toEqual({
+        STAGE: 'prod',
+        PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}',
+      });
+    } finally {
+      (metadataForCodeBuildStep as jest.Mock).mockReturnValue({});
+    }
+  });
+});
+
+describe('compute type', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const computeTypeFor = (pluginCompute: string, defaultComputeType?: string): any => {
+    mockCodeBuildStep.mockClear();
+    createCodeBuildStep({
+      id: 'step',
+      plugin: { name: 'p', version: '1.0.0', pluginType: 'CodeBuildStep', buildType: 'metadata_only', commands: ['echo'], metadata: {}, env: {}, secrets: [], computeType: pluginCompute },
+      metadata: {},
+      scope: undefined,
+      defaultBuildImage: 'default-image',
+      pipelineScope: { pipeline: {} },
+      ...(defaultComputeType ? { defaultComputeType } : {}),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return (mockCodeBuildStep.mock.calls[0]![1] as any).buildEnvironment.computeType;
+  };
+
+  /**
+   * Every plugin row carries a compute type (the column defaults to SMALL), so a
+   * plain `plugin ?? operator` never reached the operator's CODEBUILD_COMPUTE_TYPE.
+   * The operator's value is the FLOOR: a plugin may ask for more, never less.
+   */
+  it('applies the operator default as a floor over the plugin compute type', () => {
+    expect(computeTypeFor('SMALL', 'LARGE')).toBe('LARGE');
+    expect(computeTypeFor('LARGE', 'MEDIUM')).toBe('LARGE');
+    expect(computeTypeFor('MEDIUM')).toBe('MEDIUM');
+  });
+
+  /** A metadata typo built on SMALL with only a log line; the env path already throws. */
+  it('refuses an unknown compute type instead of building on SMALL', () => {
+    expect(() => getComputeType('XLARGE')).toThrow(/compute type/i);
+    expect(getComputeType('large')).toBe('LARGE');
   });
 });
 

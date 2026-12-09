@@ -57,12 +57,12 @@ export default function RuleHistory({ ruleId, ruleName, onBack }: RuleHistoryPro
         </h2>
       </div>
 
-      {error && !loading && <RetryError message={error.message} onRetry={() => void refetch()} />}
-
       {loading ? (
         <div className="flex items-center justify-center py-12">
           <LoadingSpinner label="Loading rule history" />
         </div>
+      ) : error ? (
+        <RetryError message={error.message} onRetry={() => void refetch()} />
       ) : history.length === 0 ? (
         <TextEmptyState>No history entries found.</TextEmptyState>
       ) : (

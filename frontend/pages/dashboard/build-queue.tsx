@@ -139,7 +139,8 @@ export default function BuildQueuePage() {
   const { refetch: refetchDlq } = dlq;
 
   // Re-enqueue a single DLQ job onto the main build queue, then refetch the
-  // DLQ list so the replayed row drops out. Mirrors the triage page's replay.
+  // DLQ list + aggregate status so the replayed row drops out and the DLQ count
+  // follows. Mirrors the triage page's replay.
   const handleReplayDlq = useCallback(async (job: FailedJob) => {
     const key = failedJobKey(job);
     setReplayingIds((prev) => new Set(prev).add(key));
@@ -148,6 +149,7 @@ export default function BuildQueuePage() {
       const newJobId = res.data?.newJobId ?? '?';
       toast.success(`Re-enqueued as job ${newJobId}`);
       refetchDlq();
+      void fetchStatus();
     } catch (err) {
       toast.error(formatError(err, 'Failed to replay DLQ job'));
     } finally {
@@ -157,7 +159,7 @@ export default function BuildQueuePage() {
         return next;
       });
     }
-  }, [toast, refetchDlq]);
+  }, [toast, refetchDlq, fetchStatus]);
 
   // Re-enqueue a single failed build onto the main build queue, then refetch
   // the failed list + aggregate status so the retried row drops out. Mirrors

@@ -26,6 +26,7 @@ import { RunnerVersionCell } from '../src/components/runners/RunnerVersionCell';
 import RunnersPage from '../pages/dashboard/runners';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
 jest.mock('@/components/admin/StepUpModal', () => ({

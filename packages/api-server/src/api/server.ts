@@ -6,7 +6,7 @@ import { assertEnvValid, assertJwtIssuerAudienceConfigured, buildRouteTable, cre
 import { Config, readEveryPipelineCoreSetting } from '@pipeline-builder/pipeline-core';
 import { getConnection, closeConnection } from '@pipeline-builder/pipeline-data';
 import type { Express } from 'express';
-import { installGracefulShutdown } from './graceful-shutdown.js';
+import { installGracefulShutdown, shutdownDrainDelayMs } from './graceful-shutdown.js';
 import { setReady, isReady } from './readiness.js';
 import { apiServerConfig, readEveryApiServerSetting } from '../config.js';
 import { SSEManager } from '../http/sse-connection-manager.js';
@@ -247,6 +247,9 @@ export async function startServer(
     server,
     name,
     timeoutMs: shutdownTimeoutMs,
+    // Keep serving briefly after NotReady so the load balancer pulls this
+    // instance before its listener closes.
+    drainDelayMs: shutdownDrainDelayMs(shutdownTimeoutMs),
     beforeClose: [
       ...(onShutdown ? [onShutdown] : []),
       ...(sseManager ? [() => { sseManager.shutdown(); logger.info('SSE connections closed'); }] : []),

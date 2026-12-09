@@ -9,15 +9,17 @@
  *  - THE CLAIM COMES FIRST — before any work with a side effect. A claim taken after the
  *    compose would leave a window wide enough for a second sweep to compose and DELIVER
  *    the same report, which is the failure a manager notices. The one read ahead of it is
- *    the account-root lookup: the claim advances `lastRunAt`, so a lookup that failed
- *    after it lost the owed periods, while one that fails before it leaves them due.
+ *    the account-root lookup: the claim pushes `nextRunAt` a period out, so a lookup that
+ *    failed after it held the owed periods back, while one that fails before it leaves
+ *    them due. `lastRunAt` moves only as each period FINISHES (recordPeriodRun).
  *  - A LOST CLAIM IS SILENT AND HARMLESS. The loser must do nothing at all, not retry.
  *  - AUTHORITY IS RE-CHECKED PER RUN, and the three revoked answers PAUSE with the
  *    reason while an UNREADABLE answer only skips. That third case is the one worth a
  *    test: treating "platform is down" as "revoked" would pause every report in the
  *    fleet during a five-minute blip and need a human to resume each one.
  *  - THE SCHEDULE IS ADVANCED EVEN WHEN THE RUN THROWS, so a permanently failing
- *    definition costs its own period rather than starving the batch forever.
+ *    definition waits for its next slot rather than starving the batch forever. The
+ *    unfinished period stays owed: `lastRunAt` never moved past it.
  *  - JITTER IS STABLE per definition, so a report lands in roughly the same slot each
  *    period instead of walking around the window.
  */
@@ -33,6 +35,7 @@ const store = {
   pauseDefinition: jest.fn<AnyFn>(),
   publishRun: jest.fn<AnyFn>(),
   recordDelivery: jest.fn<AnyFn>(),
+  recordPeriodRun: jest.fn<AnyFn>(),
 };
 
 const mockAuthority = jest.fn<AnyFn>();
@@ -166,6 +169,7 @@ beforeEach(() => {
   store.pauseDefinition.mockResolvedValue(undefined);
   store.publishRun.mockResolvedValue({ run: run(), alreadyPublished: false });
   store.recordDelivery.mockResolvedValue(undefined);
+  store.recordPeriodRun.mockResolvedValue(undefined);
   mockAuthority.mockResolvedValue({
     active: true, permissions: ['reports:write', 'reports:publish'], features: ['stakeholder_reports'],
   });
@@ -208,7 +212,7 @@ describe('claiming', () => {
     const authorityOrder = mockAuthority.mock.invocationCallOrder[0] ?? 0;
     const composeOrder = mockComposeRun.mock.invocationCallOrder[0] ?? 0;
     // A claim taken after the compose leaves a window wide enough to duplicate a
-    // delivery; an authority read taken after the claim loses the period on a blip.
+    // delivery; an authority read taken after the claim holds the period back a cycle on a blip.
     expect(authorityOrder).toBeLessThan(claimOrder);
     expect(claimOrder).toBeLessThan(composeOrder);
   });
@@ -303,8 +307,8 @@ describe('the per-run authority recheck', () => {
     mockAuthority.mockResolvedValue({ active: true, permissions: ['reports:write', 'reports:rollup', 'reports:publish'], features: ['stakeholder_reports'] });
     mockRollup.mockRejectedValue(new Error('platform unreachable'));
     await cycle();
-    // The team list is read BEFORE the claim: the claim advances lastRunAt, which the
-    // owed periods are counted from, so a team-list blip read after it lost the period for good.
+    // The team list is read BEFORE the claim: the claim pushes nextRunAt a period out, so a
+    // team-list blip read after it held the owed period back a whole cycle.
     expect(store.claimDefinition).not.toHaveBeenCalled();
     expect(mockEmit).toHaveBeenCalledWith('report_rollup_unavailable_total', {});
 
@@ -400,8 +404,8 @@ describe('running a definition', () => {
   });
 
   it('leaves an unresolvable definition UNCLAIMED, so its periods are retried next cycle', async () => {
-    // The claim advances lastRunAt, which is what the owed periods are counted from: a
-    // lookup failure after it lost those periods for good.
+    // The claim pushes nextRunAt a period out: a lookup failure after it held the owed
+    // periods back until then.
     mockRetentionRoot.mockResolvedValueOnce(null);
     store.dueDefinitions.mockResolvedValue([definition()]);
     await cycle();
@@ -481,7 +485,7 @@ describe('running a definition', () => {
     store.dueDefinitions.mockResolvedValue([definition({ autoSend: true })]);
     mockComposeRun.mockResolvedValue({ ok: true, run: run({ publishedAt: null }), period: period('2026-W38'), reused: true });
     await cycle();
-    // The claim has advanced past this period — skipping it here would mean it is never sent.
+    // Skipping it here would record the period as run — and it would never be sent.
     expect(store.publishRun).toHaveBeenCalledWith('acme', 'run-1', 'user-lead');
     expect(mockDeliver).toHaveBeenCalledTimes(1);
   });
@@ -507,10 +511,101 @@ describe('running a definition', () => {
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValue({ ok: true, run: run(), period: period('2026-W38'), reused: false });
     await cycle();
-    // The schedule was already advanced by the claim, so a definition that fails every
-    // cycle costs its own period instead of starving the batch forever.
+    // The claim already pushed nextRunAt out, so a definition that fails every cycle
+    // waits for its next slot instead of starving the batch forever.
     expect(store.claimDefinition).toHaveBeenCalledTimes(2);
     expect(mockReadyForReview).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A period ending at `end` (the only field the lastRunAt bookkeeping reads). */
+const periodEnding = (label: string, end: string) => ({ ...period(label), end: new Date(end) });
+
+/** The `lastRunAt` each recordPeriodRun call advanced to, as ISO strings. */
+const recorded = () => store.recordPeriodRun.mock.calls.map((c) => [c[0], (c[1] as Date).toISOString()]);
+
+describe('lastRunAt advances per FINISHED period (the claim no longer moves it)', () => {
+  const W37 = '2026-09-14T05:00:00.000Z';
+  const W38 = '2026-09-21T05:00:00.000Z';
+
+  it('a composed review-mode period is recorded once the lead has been told', async () => {
+    store.dueDefinitions.mockResolvedValue([definition()]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W38', W38)]);
+    mockReadyForReview.mockImplementationOnce(async () => { expect(store.recordPeriodRun).not.toHaveBeenCalled(); });
+    await cycle();
+    expect(mockReadyForReview).toHaveBeenCalledTimes(1);
+    expect(recorded()).toEqual([['def-1', W38]]);
+  });
+
+  it('an auto-sent period is recorded after its publish and delivery', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: true })]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W38', W38)]);
+    mockDeliver.mockImplementationOnce(async () => { expect(store.recordPeriodRun).not.toHaveBeenCalled(); return null; });
+    await cycle();
+    expect(mockDeliver).toHaveBeenCalledTimes(1);
+    expect(recorded()).toEqual([['def-1', W38]]);
+  });
+
+  it('a period a person published between compose and auto-send is recorded', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: true })]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W38', W38)]);
+    store.publishRun.mockResolvedValue({ run: run({ publishedAt: new Date() }), alreadyPublished: true });
+    await cycle();
+    expect(recorded()).toEqual([['def-1', W38]]);
+  });
+
+  it('a reused (already published, or review-mode) period is recorded', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: false })]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W38', W38)]);
+    mockComposeRun.mockResolvedValue({ ok: true, run: run({ publishedAt: null }), period: period('2026-W38'), reused: true });
+    await cycle();
+    expect(recorded()).toEqual([['def-1', W38]]);
+  });
+
+  it('a REFUSED period is recorded after the lead is told, and each period in order', async () => {
+    store.dueDefinitions.mockResolvedValue([definition()]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W37', W37), periodEnding('2026-W38', W38)]);
+    mockComposeRun
+      .mockResolvedValueOnce({ ok: false, refusal: { kind: 'unreportable', message: 'past your retention horizon' } })
+      .mockResolvedValueOnce({ ok: true, run: run(), period: period('2026-W38'), reused: false });
+    await cycle();
+    expect(recorded()).toEqual([['def-1', W37], ['def-1', W38]]);
+  });
+
+  it('a PAUSED definition records nothing: the owed periods stay owed', async () => {
+    store.dueDefinitions.mockResolvedValue([definition({ autoSend: true })]);
+    mockAuthority.mockResolvedValue({ active: true, permissions: ['reports:write'], features: ['stakeholder_reports'] });
+    await cycle();
+    expect(store.pauseDefinition).toHaveBeenCalled();
+    expect(store.recordPeriodRun).not.toHaveBeenCalled();
+  });
+
+  it('a catch-up cut short records only the periods it finished', async () => {
+    store.dueDefinitions.mockResolvedValue([definition()]);
+    mockPeriods.mockReturnValue([periodEnding('2026-W37', W37), periodEnding('2026-W38', W38)]);
+    mockComposeRun
+      .mockResolvedValueOnce({ ok: true, run: run({ periodLabel: '2026-W37' }), period: period('2026-W37'), reused: false })
+      .mockRejectedValueOnce(new Error('boom'));
+    await cycle();
+    expect(recorded()).toEqual([['def-1', W37]]);
+  });
+
+  it('a refused period is NOT re-notified on the next cycle', async () => {
+    // The real bookkeeping: the definition's lastRunAt is what recordPeriodRun leaves,
+    // and the periods owed are those ending after it.
+    let lastRunAt: Date | null = null;
+    store.recordPeriodRun.mockImplementation(async (_id: unknown, end: unknown) => {
+      if (!lastRunAt || (end as Date) > lastRunAt) lastRunAt = end as Date;
+    });
+    store.dueDefinitions.mockImplementation(async () => [definition({ lastRunAt })]);
+    mockPeriods.mockImplementation((...a: unknown[]) => {
+      const since = a[3] as Date | null;
+      return [periodEnding('2026-W38', W38)].filter((p) => !since || p.end > since);
+    });
+    mockComposeRun.mockResolvedValue({ ok: false, refusal: { kind: 'unreportable', message: 'past your retention horizon' } });
+    await cycle();
+    await cycle();
+    expect(mockRunFailed).toHaveBeenCalledTimes(1);
   });
 });
 

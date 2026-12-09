@@ -699,8 +699,8 @@ export const config = {
     },
     // Domain-based join: how often the re-verification sweep runs (0 disables it)
     // and how long since the last successful DNS check before a domain is re-checked.
-    domainReverifyIntervalMs: envInt('DOMAIN_REVERIFY_INTERVAL_MS', 24 * 60 * 60 * 1000, { max: MAX_TIMER_MS }),
-    domainReverifyStaleMs: envInt('DOMAIN_REVERIFY_STALE_MS', 7 * 24 * 60 * 60 * 1000),
+    domainReverifyIntervalMs: envInt('DOMAIN_REVERIFY_INTERVAL_MS', 24 * 60 * 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
+    domainReverifyStaleMs: envInt('DOMAIN_REVERIFY_STALE_MS', 7 * 24 * 60 * 60 * 1000, { min: 60_000 }),
     // Most service accounts one org may hold (services/service-account-service.ts).
     // Bounds the blast radius of a compromised admin session and the per-org
     // listing cost; reported to the console as `maxAccounts`.
@@ -739,20 +739,20 @@ export const config = {
     maxPendingStates: envInt('OAUTH_MAX_PENDING_STATES', 1000, { min: 1 }),
     /** OIDC discovery/JWKS cache TTL. Kept short so IdP key rotation is picked
      *  up quickly; a `kid` miss also forces a live JWKS refetch regardless. */
-    oidcDocCacheTtlMs: envInt('OIDC_DOC_CACHE_TTL_MS', 60 * 60 * 1000, { max: MAX_TIMER_MS }),
+    oidcDocCacheTtlMs: envInt('OIDC_DOC_CACHE_TTL_MS', 60 * 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
     /** Clock skew tolerated on a SAML assertion's NotBefore / NotOnOrAfter.
      *  Small on purpose — this is the allowance for ordinary NTP drift between
      *  the IdP and this deployment, not a way to accept stale assertions. */
-    samlClockSkewMs: envInt('SAML_CLOCK_SKEW_MS', 60 * 1000, { max: MAX_TIMER_MS }),
+    samlClockSkewMs: envInt('SAML_CLOCK_SKEW_MS', 60 * 1000, { min: 0, max: MAX_TIMER_MS }),
     /** How long an unanswered SAML AuthnRequest id stays valid, i.e. how long a
      *  user has to finish signing in at their IdP. */
-    samlRequestTtlMs: envInt('SAML_REQUEST_TTL_MS', 10 * 60 * 1000, { max: MAX_TIMER_MS }),
+    samlRequestTtlMs: envInt('SAML_REQUEST_TTL_MS', 10 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     /** Floor on how long a SPENT assertion id is remembered for replay refusal.
      *  The real window is the assertion's own NotOnOrAfter when that is longer. */
-    samlAssertionReplayTtlMs: envInt('SAML_ASSERTION_REPLAY_TTL_MS', 10 * 60 * 1000, { max: MAX_TIMER_MS }),
+    samlAssertionReplayTtlMs: envInt('SAML_ASSERTION_REPLAY_TTL_MS', 10 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     /** How long the one-time handoff minted by the ACS stays redeemable — the
      *  few seconds it takes the browser to follow one redirect. */
-    samlHandoffTtlMs: envInt('SAML_HANDOFF_TTL_MS', 2 * 60 * 1000, { max: MAX_TIMER_MS }),
+    samlHandoffTtlMs: envInt('SAML_HANDOFF_TTL_MS', 2 * 60 * 1000, { min: 1000, max: MAX_TIMER_MS }),
     /** An IdP-initiated SAML logout revokes the matching sessions in batches of
      *  this many, and at most `samlSloMaxSessions` per message: one replayed
      *  LogoutRequest must not pull unbounded rows or hold the request open. Over
@@ -865,16 +865,16 @@ export const config = {
     provider: envOneOf('BILLING_PROVIDER', BILLING_PROVIDERS, DEFAULT_BILLING_PROVIDER),
     serviceHost: process.env.BILLING_SERVICE_HOST || 'billing',
     servicePort: envInt('BILLING_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
+    serviceTimeoutMs: envInt('BILLING_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }), // 5s
     // Paid-signup provisioning: retry the billing subscription POST a couple of
     // times with short backoff before persisting the durable pending marker.
     provisionRetryAttempts: envInt('BILLING_PROVISION_RETRY_ATTEMPTS', 3, { min: 1 }),
-    provisionRetryBaseMs: envInt('BILLING_PROVISION_RETRY_BASE_MS', 200, { max: MAX_TIMER_MS }),
+    provisionRetryBaseMs: envInt('BILLING_PROVISION_RETRY_BASE_MS', 200, { min: 0, max: MAX_TIMER_MS }),
     // Reconcile cadence for orgs whose signup billing bootstrap failed
     // (pendingBillingPlanId marker). The pass also runs once at start, under the
     // same leader lock. 0 disables reconcile entirely (markers then stay until
     // it is re-enabled — BillingReconcileStuck will say so).
-    reconcileIntervalMs: envInt('BILLING_RECONCILE_INTERVAL_MS', 300000, { max: MAX_TIMER_MS }), // 5 min
+    reconcileIntervalMs: envInt('BILLING_RECONCILE_INTERVAL_MS', 300000, { min: 0, max: MAX_TIMER_MS }), // 5 min
     // How long a 404 "plan not found" keeps being retried, from the marker's
     // first attempt, before it counts as a refusal. Covers a fresh install
     // whose plan catalog is still seeding, and a plan being renamed.
@@ -885,14 +885,14 @@ export const config = {
     reconcileBatchSize: envInt('BILLING_RECONCILE_BATCH_SIZE', 50, { min: 1 }),
     // Max random per-org jitter (ms) inside a reconcile pass, so a fleet-wide
     // billing outage doesn't produce a synchronized retry thundering-herd.
-    reconcileJitterMs: envInt('BILLING_RECONCILE_JITTER_MS', 250, { max: MAX_TIMER_MS }),
+    reconcileJitterMs: envInt('BILLING_RECONCILE_JITTER_MS', 250, { min: 0, max: MAX_TIMER_MS }),
   },
 
   compliance: {
     enabled: envBool('COMPLIANCE_ENABLED', true),
     serviceHost: process.env.COMPLIANCE_SERVICE_HOST || 'compliance',
     servicePort: envInt('COMPLIANCE_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('COMPLIANCE_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
+    serviceTimeoutMs: envInt('COMPLIANCE_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }), // 5s
   },
 
   // Message service — used for service-to-service in-app notifications
@@ -902,7 +902,7 @@ export const config = {
     enabled: envBool('MESSAGE_ENABLED', true),
     serviceHost: process.env.MESSAGE_SERVICE_HOST || 'message',
     servicePort: envInt('MESSAGE_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('MESSAGE_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
+    serviceTimeoutMs: envInt('MESSAGE_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }), // 5s
   },
   // Reached by ONE caller: the org-delete cascade's private-namespace purge
   // (`DELETE /internal/org-namespace/:orgId`). Platform holds no registry
@@ -946,7 +946,7 @@ export const config = {
     // on, and the scheduler re-checks owners anyway.
     serviceHost: process.env.REPORTING_SERVICE_HOST || 'reporting',
     servicePort: envInt('REPORTING_SERVICE_PORT', 3000, { min: 1, max: 65_535 }),
-    serviceTimeoutMs: envInt('REPORTING_SERVICE_TIMEOUT_MS', 5000, { max: MAX_TIMER_MS }), // 5s
+    serviceTimeoutMs: envInt('REPORTING_SERVICE_TIMEOUT_MS', 5000, { min: 1, max: MAX_TIMER_MS }), // 5s
   },
 } as const;
 

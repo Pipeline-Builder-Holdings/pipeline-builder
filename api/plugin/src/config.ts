@@ -70,6 +70,28 @@ function parseRescanTimeZone(raw: string): string {
   return raw;
 }
 
+/**
+ * `os/arch[/variant]` — ONE platform. buildctl, crane and syft all read it, and
+ * a list (`linux/amd64,linux/arm64`) builds a multi-platform index the scan and
+ * the USER read cannot address as one image.
+ */
+function parsePublishPlatform(raw: string): string {
+  if (!/^[a-z0-9]+\/[a-z0-9_]+(?:\/[a-z0-9]+)?$/.test(raw)) throw new Error('is not one os/arch[/variant] platform (e.g. linux/amd64)');
+  return raw;
+}
+
+/** An absolute http(s) URL, trailing slashes dropped: the registry credential is written for its host. */
+function parseHttpUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('is not an absolute http(s) URL');
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.host) throw new Error('is not an absolute http(s) URL');
+  return raw.replace(/\/+$/, '');
+}
+
 export interface PluginRemediationServiceConfig extends PluginRemediationConfig {
   concurrency: number;
   baseConcurrency: number;
@@ -187,7 +209,7 @@ export const config = {
     /** The buildkit sidecar's CPU limit in milli-vCPU; the credit ladder is derived from it. */
     get buildkitMilliVcpu(): number { return envInt('PLUGIN_BUILDKIT_MILLI_VCPU', 1500, { min: 1 }); },
     /** The platform the plugin image is published for. */
-    get publishPlatform(): string { return envStr('PUBLISH_PLATFORM', 'linux/amd64'); },
+    get publishPlatform(): string { return envParsed('PUBLISH_PLATFORM', 'linux/amd64', parsePublishPlatform); },
     /** Persist a version whose build-time scan could not run. */
     get allowUnscanned(): boolean { return envBool('PLUGIN_ALLOW_UNSCANNED', false); },
     /** One `crane` call (base-image digest / config reads against a registry). */
@@ -276,7 +298,7 @@ export const config = {
     /** Where grype keeps its DB; empty = a temp dir chosen by the caller. */
     get dbCacheDir(): string { return envStr('GRYPE_DB_CACHE_DIR', ''); },
     /** The grype-DB volume's declared size limit in bytes (0 = not declared; no gauge). */
-    get dbCacheLimitBytes(): number { return envInt('PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES', 0); },
+    get dbCacheLimitBytes(): number { return envInt('PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES', 0, { min: 0 }); },
     /** Directory of operator OpenVEX documents; empty = none. */
     get vexDir(): string { return envStr('PLUGIN_VULN_VEX_DIR', ''); },
     /** Longest a risk acceptance may run, in days (1..365; outside it is clamped and reported). */
@@ -313,11 +335,15 @@ export const config = {
   registry: {
     /** image-registry's token TTL (s); where a blob-GC push freeze begins. */
     get tokenExpiresInSeconds(): number { return envInt('REGISTRY_TOKEN_EXPIRES_IN', 300, { min: 1 }); },
-    /** The registry's advertised token realm, else PLATFORM_BASE_URL's; undefined when neither is set. */
+    /**
+     * The registry's advertised token realm, else PLATFORM_BASE_URL's; undefined
+     * when neither is set. Either one that is not an http(s) URL is recorded
+     * (the boot is refused) and treated as unset.
+     */
     get tokenRealmUrl(): string | undefined {
-      const realm = envStr('IMAGE_REGISTRY_TOKEN_REALM', '');
+      const realm = envParsed('IMAGE_REGISTRY_TOKEN_REALM', '', parseHttpUrl);
       if (realm) return realm;
-      const base = envStr('PLATFORM_BASE_URL', '');
+      const base = envParsed('PLATFORM_BASE_URL', '', parseHttpUrl);
       return base ? `${base}/image-registry/token` : undefined;
     },
   },
@@ -393,9 +419,10 @@ function readAll(node: object): void {
  * (per request, per build, per pass), so without this a malformed or
  * out-of-range value of such a knob was never seen by the start-up
  * `assertEnvValid`: the service booted on the default and only warned on first
- * use. Called at boot (index.ts) BEFORE `runServer`, and by the CLI scripts
- * before their own `assertEnvValid`, so every bad value refuses the start
- * naming its variable. `build.tierConcurrency` and `queue.redisDb` are
+ * use. Called through `readEveryPluginServiceSetting` (read-every-setting.ts)
+ * at boot (index.ts) BEFORE `runServer` and by the CLI scripts before their
+ * own `assertEnvValid`, so every bad value refuses the start naming its
+ * variable. `build.tierConcurrency` and `queue.redisDb` are
  * functions (their names are built per tier), so each tier is read here.
  */
 export function readEveryPluginSetting(): void {

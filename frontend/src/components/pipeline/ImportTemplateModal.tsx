@@ -89,8 +89,9 @@ export function ImportTemplateModal({ canPublish, onClose, onImported }: ImportT
       return;
     }
     if (!parsed || typeof parsed !== 'object') { setError('JSON must be a template object.'); return; }
-    // `typeof` first: a non-string "name" (e.g. 5) made `.trim()` throw here,
-    // outside the parse try, so the import crashed instead of saying why.
+    // `typeof` first: a non-string field (e.g. `"name": 5`) made `.trim()` throw
+    // here, outside the parse try, so the import crashed instead of saying why.
+    // A required one is refused; an optional one is ignored, like non-string keywords.
     if (typeof parsed.name !== 'string' || !parsed.name.trim()) { setError('Template JSON is missing a "name".'); return; }
     if (!parsed.props || typeof parsed.props !== 'object') { setError('Template JSON is missing a "props" (BuilderProps) object.'); return; }
 
@@ -106,9 +107,9 @@ export function ImportTemplateModal({ canPublish, onClose, onImported }: ImportT
     const note = requested === 'public' && !canPublish ? ' (imported as org-shared — publishing needs templates:publish)' : '';
     await importM.run({
       name: parsed.name.trim(),
-      description: parsed.description?.trim() || undefined,
+      description: (typeof parsed.description === 'string' && parsed.description.trim()) || undefined,
       keywords: Array.isArray(parsed.keywords) ? parsed.keywords.filter((k) => typeof k === 'string') : undefined,
-      category: parsed.category?.trim() || 'general',
+      category: (typeof parsed.category === 'string' && parsed.category.trim()) || 'general',
       visibility,
       props: parsed.props,
       inputs: Array.isArray(parsed.inputs) ? parsed.inputs : [],

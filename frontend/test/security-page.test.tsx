@@ -377,6 +377,17 @@ describe('Security — the password form', () => {
     await postureSettled();
   });
 
+  it('asks for the current password before the step-up, not after it has been spent', async () => {
+    render(<SecurityPage />);
+    fireEvent.change(await screen.findByLabelText('New password'), { target: { value: 'new-password' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'new-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /change password/i }));
+    expect(await screen.findByText('Enter your current password')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'confirm-step-up' })).not.toBeInTheDocument();
+    expect(changePassword).not.toHaveBeenCalled();
+    await postureSettled();
+  });
+
   it('is not offered to an account with no password (OAuth / SSO only)', async () => {
     mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1', authFactors: { hasPassword: false, passkeyCount: 0, hasTotp: false, providers: ['google'] } } });
     render(<SecurityPage />);

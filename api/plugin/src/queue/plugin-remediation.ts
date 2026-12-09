@@ -58,6 +58,7 @@ import {
   type RemediationVersionBump,
   type PluginSmokeTest,
 } from '@pipeline-builder/api-core';
+import { incCounter } from '@pipeline-builder/api-server';
 import { schema, type PluginRemediation } from '@pipeline-builder/pipeline-data';
 import { DelayedError, type Job, type Queue } from 'bullmq';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -82,7 +83,7 @@ import { sendRemediationNotice } from '../services/remediation-notices.js';
 const logger = createLogger('plugin-remediation');
 
 /** How long a job without a remediation slot waits before trying again. */
-export const REMEDIATION_SLOT_RETRY_MS = 60_000;
+const REMEDIATION_SLOT_RETRY_MS = 60_000;
 
 export interface RemediationJobDeps {
   ports?: RemediationPorts;
@@ -254,13 +255,13 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   };
   const current = (await updateRemediation(row.id, base, ACTIVE_BUILD_REMEDIATION_STAGES));
   if (!current) {
-    if (outcome.candidate) await ports.discardImage(outcome.candidate.ref).catch(() => undefined);
+    if (outcome.candidate) await discardCandidate(ports, outcome.candidate.ref, row.id);
     return 'skipped'; // cancelled while it ran
   }
 
   // A canary is a dry run: verified, never published.
   if (isCanaryPlugin(row.orgId, row.pluginName)) {
-    if (outcome.candidate) await ports.discardImage(outcome.candidate.ref).catch(() => undefined);
+    if (outcome.candidate) await discardCandidate(ports, outcome.candidate.ref, row.id);
     const stage = outcome.candidate ? 'done' : 'needs_owner';
     const result = outcome.candidate ? (outcome.remaining.length ? 'partial' : 'cleared') : 'owner_request';
     await updateRemediation(row.id, { stage, outcome: result, finishedAt: new Date() });
@@ -300,7 +301,7 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
   if (decision.mode !== 'apply') {
     // Propose: nothing is published without a plugins:write approval with step-up.
     // The candidate image goes; approval re-runs and publishes a freshly verified build.
-    await ports.discardImage(c.ref).catch(() => undefined);
+    await discardCandidate(ports, c.ref, row.id);
     const waiting = (await updateRemediation(row.id, { stage: 'awaiting_approval', decidedAt: null, decidedBy: null }, ACTIVE_BUILD_REMEDIATION_STAGES)) ?? current;
     countStage('awaiting_approval', null);
     await sendRemediationNotice({
@@ -325,7 +326,7 @@ export async function runRemediation(row: PluginRemediation, deps: RemediationJo
     if (outcome.remaining.length > 0) await sendOwnerRequest(published, outcome.remaining, from.createdBy ?? null);
     return published.stage;
   } catch (err) {
-    await ports.discardImage(c.ref).catch(() => undefined);
+    await discardCandidate(ports, c.ref, row.id);
     if (err instanceof RemediationPublishAbort) return 'skipped';
     logger.warn('Remediation publish failed', { remediationId: row.id, error: errorMessage(err) });
     return fail(row, (err as { code?: string }).code ?? 'PUBLISH_FAILED');
@@ -378,6 +379,22 @@ async function resumeStoredFix(row: PluginRemediation, fix: { id: string; versio
   // A failed start is counted and retried by the nightly sweep, as at publish.
   const started = await recordRolloutStart(published, await startTenantRollout(published), 'publish');
   return (started.row ?? published).stage;
+}
+
+/**
+ * Remove a candidate image that will not be published — best-effort, never
+ * allowed to change the run's outcome. A failure leaves a pushed, signed image
+ * no version row references, so it is logged and counted on the same
+ * `plugin_refused_image_discards_total{outcome="failed"}` a refused build's
+ * discard is alerted on, rather than swallowed.
+ */
+async function discardCandidate(ports: RemediationPorts, ref: Parameters<RemediationPorts['discardImage']>[0], remediationId: string): Promise<void> {
+  try {
+    await ports.discardImage(ref);
+  } catch (err) {
+    incCounter('plugin_refused_image_discards_total', { outcome: 'failed' });
+    logger.error('Could not remove a remediation candidate image; it stays in the registry, signed', { remediationId, error: errorMessage(err) });
+  }
 }
 
 let quota: QuotaService | null = null;

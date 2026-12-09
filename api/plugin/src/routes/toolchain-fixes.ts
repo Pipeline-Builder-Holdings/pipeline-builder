@@ -7,10 +7,13 @@
  * the "Toolchain fixes" card in the Toolchain console. Mounted at `/plugins`
  * behind the shared auth + org chain, before the read routes (`/:id`).
  *
- * Gate: the system-org check plus `plugins:write` on every route — the same
+ * Gate: the system-org check plus `plugins:write` on the reads — the same
  * gate as the Official patch export (`plugins:write` is not a system-org-only
  * permission, so requireSystemOrgPermission cannot take it). The two decisions
- * also step up (always on) and are audited:
+ * publish or discard a FLEET-WIDE release, so they take the Toolchain console's
+ * operator gate as well — `requireSystemOrgPermission('toolchain:operate')`
+ * (system org + the permission + an aal2 session) — and step up (always on);
+ * both are audited:
  *
  *   GET  /plugins/toolchain-fixes               the candidates, newest first, and the knobs
  *   POST /plugins/toolchain-fixes/:id/approve   publish the release (both halves) + N34      toolchain.fix.approved
@@ -30,6 +33,7 @@ import {
   requirePermission,
   requireStepUp,
   requireSystemOrg,
+  requireSystemOrgPermission,
   sendSuccess,
 } from '@pipeline-builder/api-core';
 import type { PluginRemediation } from '@pipeline-builder/pipeline-data';
@@ -60,6 +64,7 @@ export function createToolchainFixRoutes(opts: ToolchainFixRouteOptions = {}): R
   const router = Router();
   const gate = [requireSystemOrg as RequestHandler, requirePermission('plugins:write') as RequestHandler];
   const stepUp = requireStepUp as RequestHandler;
+  const decide = [...requireSystemOrgPermission('toolchain:operate'), requirePermission('plugins:write') as RequestHandler, stepUp];
   const ports = opts.ports ?? livePorts;
   const readArtifact = opts.readArtifact ?? readRemediationArtifact;
   const deps = async () => ({ ports: await ports(), ...(opts.inputs ? { inputs: opts.inputs } : {}) });
@@ -76,14 +81,14 @@ export function createToolchainFixRoutes(opts: ToolchainFixRouteOptions = {}): R
     sendSuccess(res, 200, { fixes: (await listToolchainFixes()).map(toToolchainFixDto), enabled: cfg.enabled, mode: cfg.toolchains });
   }));
 
-  router.post('/toolchain-fixes/:id/approve', ...gate, stepUp, audited('toolchain.fix.approved') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
+  router.post('/toolchain-fixes/:id/approve', ...decide, audited('toolchain.fix.approved') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
     const { reason } = bodyFrom(req, PluginRemediationDecisionSchema);
     const row = await fixOf(param(req, 'id'));
     const done = await approveToolchainFix(row, caller.userId, reason ?? null, await deps());
     sendSuccess(res, 200, toToolchainFixDto(done));
   }));
 
-  router.post('/toolchain-fixes/:id/reject', ...gate, stepUp, audited('toolchain.fix.rejected') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
+  router.post('/toolchain-fixes/:id/reject', ...decide, audited('toolchain.fix.rejected') as RequestHandler, ecosystemRoute(async ({ req, res, caller }) => {
     const { reason } = bodyFrom(req, PluginRemediationDecisionSchema);
     const row = await fixOf(param(req, 'id'));
     const done = await rejectToolchainFix(row, caller.userId, reason ?? null, await deps());

@@ -37,7 +37,7 @@ type EcosystemPrefKey = keyof NotificationPrefs['ecosystem'];
  * org's plugin security recipients and digest, are transactional (no opt-out),
  * and each lands where its follow-up happens.
  */
-export const REMEDIATION_NOTICES: { code: string; label: string; href: string; where: string }[] = [
+const REMEDIATION_NOTICES: { code: string; label: string; href: string; where: string }[] = [
   { code: 'N36', label: 'A fixed version was published, or is awaiting approval', href: '/dashboard/plugins?tab=security&section=remediations', where: 'Remediations' },
   { code: 'N37', label: 'A rollout of a fix finished or paused', href: '/dashboard/plugins?tab=security&section=remediations', where: 'Remediations' },
   { code: 'N38', label: 'A pipeline was moved back after a failed run', href: '/dashboard/pipelines', where: 'Pipelines' },

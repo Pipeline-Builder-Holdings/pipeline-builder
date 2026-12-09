@@ -147,10 +147,10 @@ export function setStorageRegistryClientForTests(c: RegistryHttp | null): void {
  */
 const contractClient = (c: RegistryHttp): ContractHttpClient => c as unknown as ContractHttpClient;
 
-function client(): RegistryHttp {
+function client(timeoutMs: number = TIMEOUT_MS): RegistryHttp {
   if (clientOverride) return clientOverride;
   const services = Config.get('server').services;
-  return new InternalHttpClient({ host: services.imageRegistryHost, port: services.imageRegistryPort, timeout: TIMEOUT_MS });
+  return new InternalHttpClient({ host: services.imageRegistryHost, port: services.imageRegistryPort, timeout: timeoutMs });
 }
 
 /**
@@ -162,9 +162,9 @@ function client(): RegistryHttp {
 const orgAuth = (orgId: string) => getServiceAuthHeader({ serviceName: 'plugin', orgId, role: 'member' });
 
 /** The registry's per-version breakdown, or `null` when it cannot answer. */
-async function fetchBreakdown(orgId: string): Promise<RegistryBreakdown | null> {
+async function fetchBreakdown(orgId: string, timeoutMs?: number): Promise<RegistryBreakdown | null> {
   try {
-    const res = await callInternal(contractClient(client()), IMAGE_REGISTRY_INTERNAL.orgStorageBreakdown, {
+    const res = await callInternal(contractClient(client(timeoutMs)), IMAGE_REGISTRY_INTERNAL.orgStorageBreakdown, {
       params: { orgId },
       options: { headers: { Authorization: orgAuth(orgId) }, maxRetries: 0 },
     });
@@ -210,6 +210,24 @@ function pluginNameFromRepo(repo: string, orgId: string): string | null {
  */
 export async function reclaimPlan(orgId: string): Promise<ReclaimPlan | null> {
   return (await computePlan(orgId))?.plan ?? null;
+}
+
+/**
+ * Each image's marginal bytes (what removing it alone frees), keyed
+ * `<plugin>@<tag>`, straight from the registry's breakdown — none of
+ * {@link reclaimPlan}'s per-version reference reads, which a caller that only
+ * wants the figures (the tidy preview) would wait on and discard. `null` when
+ * the registry cannot answer within `timeoutMs`.
+ */
+export async function imageMarginalBytes(orgId: string, timeoutMs?: number): Promise<Map<string, number> | null> {
+  const breakdown = await fetchBreakdown(orgId, timeoutMs);
+  if (!breakdown) return null;
+  const bytes = new Map<string, number>();
+  for (const e of breakdown.entries) {
+    const name = pluginNameFromRepo(e.repo, orgId);
+    if (name) bytes.set(`${name}@${e.tag}`, e.marginalBytes);
+  }
+  return bytes;
 }
 
 /** {@link reclaimPlan}, plus the owned rows it was joined against (the prune needs their ids). */

@@ -18,7 +18,7 @@ import { withRoute, incCounter } from '@pipeline-builder/api-server';
 import { type Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import { canReadRepo, canWriteRepo } from './repo-access.js';
-import { denyRepoNotOwned, logger, recordRegistryAudit, RegistryMetrics } from './shared.js';
+import { denyRepoNotOwned, invalidateRepoStorage, logger, recordRegistryAudit, RegistryMetrics } from './shared.js';
 import { copyManifestTree, InvalidManifestError, SourceIncompleteError } from '../../services/manifest-copy.js';
 import { inSystemNamespace, isRepositoryName, isTagName, repoOwnerOrgId, repoTenant } from '../../services/namespaces.js';
 import {
@@ -159,6 +159,8 @@ export function registerCopyRoutes(router: Router): void {
       // partial-failure metric so operators can spot copies that need a rerun
       // (idempotent) or cleanup, regardless of which failure class it was.
       incCounter(RegistryMetrics.TAG_COPY_PARTIAL);
+      // Whatever landed in the target before the failure counts against it.
+      invalidateRepoStorage(targetRepo);
       // The target may now hold some of the tree, so the attempt goes on the
       // durable trail as a failure (the success row below never fires).
       recordRegistryAudit(req, userId, {
@@ -195,6 +197,10 @@ export function registerCopyRoutes(router: Router): void {
       }
       throw err;
     }
+
+    // The target holds a new tag (and possibly new blobs): its owner's storage
+    // figure — what the push gate enforces — must be re-measured.
+    invalidateRepoStorage(targetRepo);
 
     ctx.log('COMPLETED', 'Copied manifest', {
       source,

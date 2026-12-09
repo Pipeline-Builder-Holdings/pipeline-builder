@@ -13,7 +13,7 @@ import { formatError } from '@/lib/constants';
 import { scanTagsForDigest } from '@/lib/registry-scan';
 import { redactString, redactDetails } from '@/lib/redact';
 import type { RegistryManifestKind, RegistryPlatformRef } from '@/types';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { formatBytes, formatDate, formatDateTime } from '@/lib/format';
 import { useFetch } from '@/hooks/useFetch';
 
 interface BreadcrumbSegment {
@@ -208,7 +208,7 @@ function IndexSummary({
               <span className="ml-auto text-xs text-fg-muted font-mono truncate">
                 {p.digest.slice(0, 19)}…
               </span>
-              <span className="text-xs text-fg-subtle">{p.size ? `${p.size} B` : ''}</span>
+              <span className="text-xs text-fg-subtle">{p.size ? formatBytes(p.size) : ''}</span>
               <ChevronRight className="w-4 h-4 text-fg-subtle flex-shrink-0" />
             </button>
           </li>
@@ -233,19 +233,17 @@ function Field({ label, value, mono = false }: { label: string; value: string; m
  * before they even hit the delete button — and as a general "what else is
  * this manifest tagged as?" reference.
  *
- * Default-open behavior: when 2+ tags share the digest, auto-open the
- * disclosure so the blast radius is visible without an extra click. The
- * operator can still toggle it closed; `manualOpen` overrides the auto
- * default after any user interaction.
+ * Default-open behavior: when 2+ tags share the digest (or the scan failed),
+ * auto-open the disclosure so the blast radius is visible without an extra
+ * click. The operator can still toggle it closed; `manualOpen` overrides the
+ * auto default after any user interaction.
  */
-
-/** Stable empty result for a scan that failed. */
-const EMPTY_TAGS: string[] = [];
-
 function TagsForDigest({ repo, digest, activeTag }: { repo: string; digest: string; activeTag?: string }) {
   const [manualOpen, setManualOpen] = useState<boolean | null>(null);
   const [scannedCount, setScannedCount] = useState(0);
-  const [totalCount, setTotalCount] = useState(0);
+  const [toScanCount, setToScanCount] = useState(0);
+  // Tags past the scan cap: never read, so they may share the digest too.
+  const [skippedCount, setSkippedCount] = useState(0);
 
   const scan = useFetch(
     async (signal) => {
@@ -256,25 +254,26 @@ function TagsForDigest({ repo, digest, activeTag }: { repo: string; digest: stri
       // `activeTag` avoids re-running the whole scan on every tag selection.
       return scanTagsForDigest(repo, digest, {
         isCancelled: () => signal.aborted,
-        onScope: (toScan, skipped) => setTotalCount(toScan + skipped),
+        onScope: (toScan, skipped) => { setToScanCount(toScan); setSkippedCount(skipped); },
         onProgress: setScannedCount,
       });
     },
     [repo, digest],
-    // A failed scan shows "no other tags", not the previous digest's tags.
+    // A failed scan must not keep showing the previous digest's tags.
     { clearDataOnError: true },
   );
-  const tags = scan.data ?? (scan.error ? EMPTY_TAGS : null);
   // A cancelled scan resolves with nothing; it is still in progress as far as
   // this panel is concerned (a newer scan has taken over).
   const scanning = scan.loading || (!scan.error && !scan.data);
+  // A failed scan leaves the blast radius UNKNOWN — never shown as "none".
+  const scanError = scanning ? null : scan.error;
 
   // The scanned set includes the active tag; exclude it for display (this only
   // re-filters — it does NOT re-scan — when the selected tag changes).
-  const displayTags = tags?.filter((t) => t !== activeTag) ?? null;
+  const displayTags = scan.data?.filter((t) => t !== activeTag) ?? null;
 
   // Auto-open when other tags share this digest. Manual toggle overrides.
-  const autoOpen = !!displayTags && displayTags.length > 0;
+  const autoOpen = !!scanError || (!!displayTags && displayTags.length > 0);
   const isOpen = manualOpen ?? autoOpen;
   const sharedCount = displayTags?.length ?? 0;
 
@@ -289,8 +288,8 @@ function TagsForDigest({ repo, digest, activeTag }: { repo: string; digest: stri
         <>
           <span>Other tags pointing to this digest</span>
           {!scanning && (
-            <span className={`ml-auto text-xs font-normal ${sharedCount > 0 ? 'text-orange-700 dark:text-orange-300' : 'text-gray-500'}`}>
-              {sharedCount === 0 ? '(none)' : `(${sharedCount} found)`}
+            <span className={`ml-auto text-xs font-normal ${scanError || sharedCount > 0 ? 'text-warning' : 'text-fg-subtle'}`}>
+              {scanError ? '(unknown)' : sharedCount === 0 ? '(none)' : `(${sharedCount} found)`}
             </span>
           )}
         </>
@@ -298,16 +297,21 @@ function TagsForDigest({ repo, digest, activeTag }: { repo: string; digest: stri
     >
       {scanning && (
         <div className="text-xs text-fg-muted">
-          Scanning… {scannedCount}/{Math.min(totalCount, 50)} tag(s) checked
+          Scanning… {scannedCount}/{toScanCount} tag(s) checked
+        </div>
+      )}
+      {scanError && (
+        <div className="text-xs text-warning-strong">
+          Could not check which other tags share this digest: {formatError(scanError, 'the registry did not answer')}
         </div>
       )}
       {!scanning && displayTags && displayTags.length === 0 && (
-        <div className="text-xs text-fg-muted">No other tags share this digest{totalCount > 50 ? ' (scan capped at 50 — repo has more)' : ''}.</div>
+        <div className="text-xs text-fg-muted">No other tags share this digest{skippedCount > 0 ? ` (scan capped at ${toScanCount} — repo has more)` : ''}.</div>
       )}
       {!scanning && displayTags && displayTags.length > 0 && (
         <ul className="font-mono text-xs space-y-0.5">
           {displayTags.map((t) => <li key={t}>{t}</li>)}
-          {totalCount > 50 && <li className="italic text-fg-muted">…and {totalCount - 50} tag(s) not scanned</li>}
+          {skippedCount > 0 && <li className="italic text-fg-muted">…and {skippedCount} tag(s) not scanned</li>}
         </ul>
       )}
     </Disclosure>

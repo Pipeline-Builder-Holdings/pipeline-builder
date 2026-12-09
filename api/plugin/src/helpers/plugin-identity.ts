@@ -29,3 +29,15 @@ export function pluginIdentityProblem(
   }
   return null;
 }
+
+/**
+ * An image plugin's version IS its Docker tag, and a tag has no `+`: semver
+ * build metadata passes {@link pluginIdentityProblem} and then fails the build
+ * permanently (docker-build's tag check), after quota and a build slot were
+ * spent. Every path that builds an image refuses it up front.
+ */
+export function imageTagVersionProblem(version: unknown, label = 'plugin-spec.yaml'): string | null {
+  return typeof version === 'string' && version.includes('+')
+    ? `${label}: version "${version}" carries +build metadata, which an image plugin's Docker tag cannot hold; drop the +… suffix`
+    : null;
+}

@@ -345,6 +345,20 @@ describe('list + get commands (shared runners)', () => {
     }
   });
 
+  /**
+   * Commander's `parseInt` parser turned `10abc` into 10 and `1e3` into 1 before
+   * validateNumber's whole-number check (which only runs on a string) saw it.
+   */
+  it.each([
+    ['plugin', '--limit', '10abc'],
+    ['pipeline', '--offset', '1e3'],
+  ])('refuses a partially numeric value: %s list %s %s', async (group, flag, value) => {
+    handler = (_req, _body, res) => json(res, 200, { plugins: [], pipelines: [], total: 0 });
+    const err = await run(group === 'plugin' ? listPlugins : listPipelines, group, ['list', flag, value]);
+    expect(err).toBeInstanceOf(ExitError);
+    expect(seen).toHaveLength(0);
+  });
+
   it('a list API failure exits non-zero', async () => {
     handler = (_req, _body, res) => json(res, 403, { message: 'forbidden' });
     const err = await run(listPlugins, 'plugin', ['list']);

@@ -306,6 +306,14 @@ export interface OrganizationData {
    * idempotency the sweep always had).
    */
   purgeStartedAt?: Date | null;
+  /**
+   * Bumped (on the account's ROOT org) by every seat-taking write of a CAPPED account, inside that
+   * write's transaction (`helpers/seats.ts` `withSeatGuard`). Its value means
+   * nothing; the WRITE is the point: two transactions taking seats in one
+   * account now conflict on this document, so the loser retries against the
+   * winner's committed seat instead of both passing their snapshot re-checks.
+   */
+  seatGuardSeq?: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -724,6 +732,10 @@ const organizationSchema = new Schema<OrganizationData>(
     purgeStartedAt: {
       type: Date,
       default: null,
+    },
+    // Seat-write serializer (see interface docs). Never read.
+    seatGuardSeq: {
+      type: Number,
     },
   },
   {

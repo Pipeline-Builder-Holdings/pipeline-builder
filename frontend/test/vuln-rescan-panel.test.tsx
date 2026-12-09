@@ -81,7 +81,14 @@ describe('VulnRescanPanel', () => {
     render(<VulnRescanPanel can={canAll} />);
     expect(await screen.findByTestId('rescan-running')).toHaveTextContent(/catch-up/i);
     expect(screen.getByTestId('rescan-pending')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled();
+    // Explained-unavailable, not natively disabled: the reason is announced and
+    // the button stays in the tab order (a `title` alone reaches neither touch
+    // nor most screen readers).
+    const run = screen.getByRole('button', { name: 'Run now' });
+    expect(run).toHaveAttribute('aria-disabled', 'true');
+    expect(run).toHaveAccessibleDescription(/already queued/i);
+    fireEvent.click(run);
+    expect(screen.queryByTestId('step-up')).toBeNull();
   });
 
   it('Run now asks for a step-up, sends its token, and refreshes', async () => {
@@ -103,11 +110,12 @@ describe('VulnRescanPanel', () => {
 
   it('disables Run now without plugins:moderate, and when the rescan is switched off', async () => {
     const { unmount } = render(<VulnRescanPanel can={() => false} />);
-    expect(await screen.findByRole('button', { name: 'Run now' })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: 'Run now' })).toHaveAccessibleDescription(/requires plugins:moderate/i);
+    expect(screen.getByRole('button', { name: 'Run now' })).toHaveAttribute('aria-disabled', 'true');
     unmount();
     api.getVulnRescanStatus.mockResolvedValue(ok({ ...STATUS, enabled: false }));
     render(<VulnRescanPanel can={canAll} />);
-    expect(await screen.findByText(/switched off/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Run now' })).toBeDisabled();
+    expect(await screen.findAllByText(/switched off/i)).not.toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Run now' })).toHaveAttribute('aria-disabled', 'true');
   });
 });

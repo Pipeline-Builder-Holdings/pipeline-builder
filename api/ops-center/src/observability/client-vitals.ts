@@ -128,14 +128,14 @@ export const FRONTEND_ROUTE_PATTERNS = [
 ] as const;
 
 /** The label every route outside {@link FRONTEND_ROUTE_PATTERNS} is recorded under. */
-export const OTHER_ROUTE = 'other';
+const OTHER_ROUTE = 'other';
 
 /** The Core Web Vitals plus FCP and TTFB — the metrics `web-vitals` reports. */
-export const CLIENT_VITAL_METRICS = ['LCP', 'INP', 'CLS', 'FCP', 'TTFB'] as const;
+const CLIENT_VITAL_METRICS = ['LCP', 'INP', 'CLS', 'FCP', 'TTFB'] as const;
 /** The `web-vitals` rating vocabulary. */
-export const VITAL_RATINGS = ['good', 'needs-improvement', 'poor'] as const;
+const VITAL_RATINGS = ['good', 'needs-improvement', 'poor'] as const;
 /** Where in the UI an error boundary sits (frontend ErrorBoundary `boundary` prop). */
-export const ERROR_BOUNDARIES = ['app', 'page', 'ask-panel', 'chart'] as const;
+const ERROR_BOUNDARIES = ['app', 'page', 'ask-panel', 'chart'] as const;
 
 /** Which passkey ceremony: the sign-in page's autofill (conditional UI) or button, a step-up, an enrolment. */
 export const PASSKEY_MODES = ['autofill', 'button', 'stepup', 'register'] as const;
@@ -200,7 +200,7 @@ export function routeLabel(route: string): string {
 }
 
 /** Record one validated batch on the two metrics. */
-export function recordClientTelemetry(body: ClientVitalsBody): void {
+function recordClientTelemetry(body: ClientVitalsBody): void {
   for (const s of body.samples) {
     const route = routeLabel(s.route);
     if (s.kind === 'vital') {

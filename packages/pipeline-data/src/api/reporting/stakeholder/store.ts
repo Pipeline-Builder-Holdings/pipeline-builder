@@ -149,6 +149,18 @@ function purgeStamp(now: Date): { purgeAfter?: Date } {
   return ms > 0 ? { purgeAfter: new Date(now.getTime() + ms) } : {};
 }
 
+/** The pause reasons that are about the OWNER, and so are lifted by handing the definition to another one. */
+const OWNER_PAUSE_REASONS: ReadonlySet<ReportPauseReason> = new Set(['owner_inactive', 'permission_lost']);
+
+/** The refusal for acting on a run a newer version has replaced. */
+function supersededRunConflict(runId: string, run: ReportRun): ConflictError {
+  return new ConflictError(
+    'A newer version of this report exists — use that one instead.',
+    ErrorCode.CONFLICT,
+    { runId, supersededBy: run.supersededBy },
+  );
+}
+
 export class StakeholderReportStore {
   // ── Definitions ────────────────────────────────────────────────────────────
 
@@ -224,25 +236,39 @@ export class StakeholderReportStore {
    * Hand a definition to a new owner. The owner is who a scheduled run is
    * authorized AS, so this is a privilege move, not a metadata edit — the route
    * checks the new owner is a live member of the org before calling.
+   *
+   * A definition paused because its PREVIOUS OWNER lost access
+   * ({@link OWNER_PAUSE_REASONS}) is live again under an owner who has it; the
+   * scheduler re-checks every run anyway, so the worst case is one more paused
+   * run, never a standing grant. Any other inactive state is left alone: an
+   * entitlement pause is billing's to lift (its resume leg looks for that exact
+   * reason), and a definition someone switched off stays off.
+   *
+   * The scheduler's pause clears `nextRunAt`, and the due scan only matches
+   * `next_run_at <= now` — so a revived definition with no schedule is made due
+   * now, and its claim derives the real next run from the cadence.
    */
   async transferOwner(orgId: string, id: string, newOwnerId: string, actorId: string): Promise<ReportDefinition> {
-    const rows = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-      .set({
-        ownerId: newOwnerId,
-        updatedBy: actorId,
-        updatedAt: new Date(),
-        // A definition paused because its previous owner lost access is live again
-        // under an owner who has it. The scheduler re-checks every run anyway, so
-        // the worst case is one more paused run, never a standing grant.
-        isActive: true,
-        pausedReason: null,
-      })
-      .where(and(
+    const rows = await withTenantTx(async (tx) => {
+      const where = and(
         eq(schema.reportDefinition.id, id),
         eq(schema.reportDefinition.orgId, orgId),
         isNull(schema.reportDefinition.deletedAt),
-      ))
-      .returning());
+      );
+      const current = (await tx.select().from(schema.reportDefinition).where(where).for('update'))[0] as ReportDefinition | undefined;
+      if (!current) return [];
+      const now = new Date();
+      const revive = !current.isActive && current.pausedReason !== null && OWNER_PAUSE_REASONS.has(current.pausedReason);
+      return tx.update(schema.reportDefinition)
+        .set({
+          ownerId: newOwnerId,
+          updatedBy: actorId,
+          updatedAt: now,
+          ...(revive ? { isActive: true, pausedReason: null, ...(current.nextRunAt ? {} : { nextRunAt: now }) } : {}),
+        })
+        .where(where)
+        .returning();
+    });
     const updated = (rows as ReportDefinition[])[0];
     if (!updated) throw new NotFoundError('Report definition not found');
     return updated;
@@ -548,6 +574,12 @@ export class StakeholderReportStore {
    * two clicks — or two tabs — produce one publish and one set of deliveries
    * rather than two. A run with no snapshot cannot be published: there would be
    * nothing for a recipient to read.
+   *
+   * Also conditional on the run not being SUPERSEDED: a version a regenerate
+   * replaced carries numbers the lead already corrected. Checked in the UPDATE,
+   * not only before it, so a regenerate landing between the read and the write
+   * still stops the publish. A run already out stays an idempotent
+   * `alreadyPublished`, superseded since or not.
    */
   async publishRun(orgId: string, id: string, publishedBy: string): Promise<{ run: ReportRun; alreadyPublished: boolean }> {
     const run = await this.requireRun(orgId, id);
@@ -558,6 +590,7 @@ export class StakeholderReportStore {
         { runId: id, status: run.status },
       );
     }
+    if (!run.publishedAt && run.supersededBy) throw supersededRunConflict(id, run);
     const now = new Date();
     const rows = await withTenantTx((tx) => tx.update(schema.reportRun)
       .set({ status: 'published', publishedBy, publishedAt: now, updatedAt: now })
@@ -565,13 +598,17 @@ export class StakeholderReportStore {
         eq(schema.reportRun.id, id),
         eq(schema.reportRun.orgId, orgId),
         isNull(schema.reportRun.publishedAt),
+        isNull(schema.reportRun.supersededBy),
         isNull(schema.reportRun.deletedAt),
       ))
       .returning());
     const published = (rows as ReportRun[])[0];
     if (published) return { run: published, alreadyPublished: false };
-    // The conditional update matched nothing: someone else published it first.
-    return { run: await this.requireRun(orgId, id), alreadyPublished: true };
+    // The conditional update matched nothing: someone else published it first, or
+    // a regenerate superseded it in between.
+    const current = await this.requireRun(orgId, id);
+    if (!current.publishedAt) throw supersededRunConflict(id, current);
+    return { run: current, alreadyPublished: true };
   }
 
   // ── Share links ────────────────────────────────────────────────────────────
@@ -597,6 +634,9 @@ export class StakeholderReportStore {
         { runId: input.runId, status: run.status },
       );
     }
+    // A corrected report's earlier version: a fresh link would hand out numbers
+    // the lead has since fixed.
+    if (run.supersededBy) throw supersededRunConflict(input.runId, run);
     const days = Math.min(input.ttlDays ?? DEFAULT_SHARE_LINK_TTL_DAYS, MAX_SHARE_LINK_TTL_DAYS);
     const now = input.now ?? new Date();
     const { token, tokenHash } = mintReportToken();
@@ -1341,11 +1381,16 @@ export class StakeholderReportStore {
    *
    * Runs as sysadmin for the same reason as the scan, and returns whether the claim
    * won so the caller can simply skip a lost race.
+   *
+   * It does NOT touch `lastRunAt`. That is the end of the last period actually
+   * REPORTED, and the catch-up list counts from it — advanced here, a pause verdict
+   * or a run cut short after the claim lost every period it still owed. The caller
+   * records each period as it completes ({@link recordPeriodRun}).
    */
   async claimDefinition(id: string, seenNextRunAt: Date, nextRunAt: Date, now = new Date()): Promise<boolean> {
     return runWithTenantContext({ isSuperAdmin: true }, async () => {
       const claimed = await withTenantTx((tx) => tx.update(schema.reportDefinition)
-        .set({ lastRunAt: now, nextRunAt, updatedAt: now })
+        .set({ nextRunAt, updatedAt: now })
         .where(and(
           eq(schema.reportDefinition.id, id),
           eq(schema.reportDefinition.nextRunAt, seenNextRunAt),
@@ -1357,6 +1402,22 @@ export class StakeholderReportStore {
         ))
         .returning({ id: schema.reportDefinition.id }));
       return (claimed as unknown[]).length > 0;
+    });
+  }
+
+  /**
+   * Mark a period as reported: advance `lastRunAt` to its end, never backwards.
+   *
+   * Called by the scheduler once per period it finished (composed and delivered,
+   * queued for review, or refused for a reason the data will not change), so a
+   * catch-up interrupted halfway resumes at the first period it did not finish.
+   * Sysadmin, like the claim it follows.
+   */
+  async recordPeriodRun(id: string, periodEnd: Date): Promise<void> {
+    await runWithTenantContext({ isSuperAdmin: true }, async () => {
+      await withTenantTx((tx) => tx.update(schema.reportDefinition)
+        .set({ lastRunAt: sql`GREATEST(COALESCE(${schema.reportDefinition.lastRunAt}, ${periodEnd}), ${periodEnd})` })
+        .where(eq(schema.reportDefinition.id, id)));
     });
   }
 

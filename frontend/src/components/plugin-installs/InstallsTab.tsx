@@ -56,10 +56,11 @@ export function InstallsTab({ canInstall, usage }: { canInstall: boolean; usage:
       ) : list.loading && !list.data ? (
         <InlineLoading className="py-6 text-sm text-fg-muted">Loading installs…</InlineLoading>
       ) : installs.length === 0 ? (
+        // A status filter that leaves nothing is not "nothing installed".
         <EmptyState
           icon={PackageCheck}
-          title="No installs"
-          description={implicit
+          title={status !== 'all' ? 'No installs match' : 'No installs'}
+          description={status !== 'all' || implicit
             ? 'Nothing matches this filter.'
             : 'Install listings from the Catalog tab. Official plugins are available automatically unless your policy says otherwise.'}
         />

@@ -82,6 +82,7 @@ const EMPTY_CONDITIONS: AutoRuleConditions = {
 const NAME_MAX = 255;
 const MAX_PER_LISTING_PER_DAY = 1000;
 const MAX_PER_DAY = 100_000;
+const SERVICE_ACCOUNT_MAX = 64;
 
 /** Why a rule would be refused, or null. */
 function ruleProblem(value: { name: string; conditions: AutoRuleConditions }): string | null {
@@ -90,6 +91,7 @@ function ruleProblem(value: { name: string; conditions: AutoRuleConditions }): s
   if (name.trim().length > NAME_MAX) return `The name is at most ${NAME_MAX} characters.`;
   if (c.requestKinds.length === 0) return 'Choose at least one request kind.';
   if (c.publisherTiers.length === 0) return 'Choose at least one publisher tier.';
+  if ((c.submitterServiceAccount?.length ?? 0) > SERVICE_ACCOUNT_MAX) return `The service account is at most ${SERVICE_ACCOUNT_MAX} characters.`;
   if (c.requestKinds.includes('new_version') && c.bumps.length === 0) return 'Choose which version bumps new versions may auto-approve.';
   if (c.maxPerListingPerDay != null && (!Number.isInteger(c.maxPerListingPerDay) || c.maxPerListingPerDay > MAX_PER_LISTING_PER_DAY)) return `Max per listing per day is a whole number up to ${MAX_PER_LISTING_PER_DAY}.`;
   if (c.maxPerDay != null && (!Number.isInteger(c.maxPerDay) || c.maxPerDay > MAX_PER_DAY)) return `Max per day is a whole number up to ${MAX_PER_DAY}.`;
@@ -329,11 +331,10 @@ export function AutoApprovalRulesPanel({ can, currentUserId }: Props) {
                           variant="ghost"
                           size="xs"
                           onClick={() => setPending({ kind: 'enable', rule: r })}
-                          disabled={!!r.pendingChange}
-                          // Explained only indirectly, by the pending-change
-                          // block further down the row — which a reader who
-                          // clicked here has already scrolled past.
-                          title={r.pendingChange ? 'A proposed change is awaiting a second approval' : undefined}
+                          // Explained here, not only by the pending-change block
+                          // further down the row — which a reader who clicked
+                          // here has already scrolled past.
+                          disabledReason={r.pendingChange ? 'A proposed change is awaiting a second approval' : undefined}
                           aria-label={`Enable ${r.name}`}
                         >
                           <Power className="w-3.5 h-3.5 mr-1" aria-hidden />Enable

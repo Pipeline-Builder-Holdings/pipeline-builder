@@ -5,7 +5,6 @@ import { useId, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
-import { SuccessAlert } from '@/components/ui/SuccessAlert';
 import { ModalFooter } from '@/components/ui/ModalFooter';
 import { useToast } from '@/components/ui/Toast';
 import { useFormState } from '@/hooks/useFormState';
@@ -70,7 +69,7 @@ export function CreateOrgModal({ parentOrg, parentOrgId, onClose, onCreated }: C
     >
       <p className="text-sm text-fg-muted mb-4">
         Create a <strong>team</strong> nested under <strong>{parentOrg?.name}</strong>. It gets
-        its own members, quotas, and secrets, and you&apos;ll be its owner.
+        its own members and secrets, and you&apos;ll be its owner.
         <br />
         <span className="text-xs">Need a separate top-level organization instead? A system admin creates those from the Organizations page.</span>
       </p>
@@ -96,7 +95,6 @@ export function CreateOrgModal({ parentOrg, parentOrgId, onClose, onCreated }: C
         </p>
       </div>
       <ErrorAlert message={form.error} className="mt-3" />
-      <SuccessAlert message={form.success} className="mt-3" />
     </Modal>
   );
 }

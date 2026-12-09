@@ -41,7 +41,10 @@ interface TeamMemberAccessProps {
  * Read-only by design: managing a team's members still happens from the team.
  */
 export function TeamMemberAccess({ teams, currentUserId, readOnly }: TeamMemberAccessProps) {
-  const [teamId, setTeamId] = useState(teams[0]?.orgId ?? '');
+  const [pickedTeamId, setTeamId] = useState(teams[0]?.orgId ?? '');
+  // A team deleted elsewhere drops out of `teams`; fall back to one still listed
+  // rather than reading (and offering to view members of) a team that is gone.
+  const teamId = teams.some((t) => t.orgId === pickedTeamId) ? pickedTeamId : (teams[0]?.orgId ?? '');
   const [search, setSearch] = useState('');
   const [viewing, setViewing] = useState<{ member: OrganizationMember; teamId: string } | null>(null);
 
@@ -128,7 +131,13 @@ export function TeamMemberAccess({ teams, currentUserId, readOnly }: TeamMemberA
                 <p className="truncate text-xs text-fg-muted">{m.email}</p>
               </div>
               {m.id !== currentUserId && (
-                <Button type="button" variant="secondary" readOnly={readOnly} onClick={() => { setActionError(null); setViewing({ member: m, teamId }); }}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  readOnly={readOnly}
+                  aria-label={`View ${m.username}'s account`}
+                  onClick={() => { setActionError(null); setViewing({ member: m, teamId }); }}
+                >
                   View as user
                 </Button>
               )}

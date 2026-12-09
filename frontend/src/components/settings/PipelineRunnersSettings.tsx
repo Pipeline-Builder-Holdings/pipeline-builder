@@ -753,7 +753,7 @@ export function PipelineRunnersSettings({ orgId, readOnly = false, parentOrgName
                     Uses {runner.fromOrgName}&apos;s signing key, whatever this team&apos;s key setting.
                   </p>
                   <RunnerMeta runner={runner} />
-                          <RunnerJwks runner={runner} />
+                  <RunnerJwks runner={runner} />
                   <UnhealthyBanner runner={runner} readOnly={readOnly} locked={locked} />
                 </div>
               ))}

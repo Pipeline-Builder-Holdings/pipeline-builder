@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Modal } from '@/components/ui/Modal';
 import { Input } from '@/components/ui/Input';
 import { ModalFooter } from '@/components/ui/ModalFooter';
+import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import type { FormState } from '@/hooks/useFormState';
 import { invitationsHref } from '@/lib/tabbed-pages';
 
@@ -65,7 +66,7 @@ export function AddToTeamModal({
         className="text-sm"
         autoFocus
       />
-      {form.error && <p className="text-sm text-danger mt-3">{form.error}</p>}
+      <ErrorAlert message={form.error} className="mt-3" />
       {offerInvite && (
         <p className="mt-2 text-sm text-fg-muted">
           {canInvite ? (

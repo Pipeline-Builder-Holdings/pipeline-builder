@@ -180,12 +180,3 @@ export function interactiveSessionEndReason(
   if (Number.isNaN(idle) || idle <= now.getTime()) return 'idle';
   return null;
 }
-
-/** Whether an interactive slot is past either bound at `now`. */
-export function interactiveSessionExpired(
-  slot: InteractiveLifetime,
-  limits: SessionLimits,
-  now: Date = new Date(),
-): boolean {
-  return interactiveSessionEndReason(slot, limits, now) !== null;
-}

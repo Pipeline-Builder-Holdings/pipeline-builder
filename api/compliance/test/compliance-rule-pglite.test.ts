@@ -15,9 +15,10 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from '@jest/glo
 import { ConcurrencyConflictError, ConflictError } from '@pipeline-builder/api-core';
 import { asTenantContext, bootTenantDb, type TenantTestDb } from '@pipeline-builder/pipeline-data/testing';
 
-const { complianceRuleService, InvalidRuleRegexError, UnknownRulePolicyError } = await import('../src/services/compliance-rule-service.js');
+const { complianceRuleService, InvalidRuleRegexError, UnknownRulePolicyError, UnknownRuleDependencyError } = await import('../src/services/compliance-rule-service.js');
 const { evaluateEntity } = await import('../src/helpers/evaluate-entity.js');
 const { compliancePolicyService } = await import('../src/services/policy-service.js');
+const { subscriptionService } = await import('../src/services/subscription-service.js');
 
 let tdb: TenantTestDb;
 // The raw PGlite handle's type, via the testing entry (PGlite is pipeline-data's dependency, not this service's).
@@ -326,11 +327,113 @@ describe('an inactive policy switches its rules off (real Postgres, RLS)', () =>
     expect(await ruleChangeScans()).toBe(1);
   });
 
+  it('deleting a policy does not switch its rules off (the purge that follows only unlinks them)', async () => {
+    const { policy, rule } = await linkedRule();
+    await as(() => compliancePolicyService.delete(policy.id, ORG, USER));
+    await settle();
+    expect([...await as(() => complianceRuleService.inactivePolicyIds([policy.id]))]).toEqual([]);
+    expect((await verdict()).blocked).toBe(true);
+    expect((await as(() => complianceRuleService.findAllEnforced(ORG))).map((r) => r.id)).toContain(rule.id);
+  });
+
+  it('deleting a DEACTIVATED policy puts its rules back in force at once, with a rescan', async () => {
+    const { policy } = await linkedRule();
+    await as(() => compliancePolicyService.update(policy.id, { isActive: false }, ORG, USER));
+    await settle();
+    expect((await verdict()).blocked).toBe(false);
+    await owner((q) => q.exec('DELETE FROM compliance_scans'));
+
+    await as(() => compliancePolicyService.delete(policy.id, ORG, USER));
+    await settle();
+    expect((await verdict()).blocked).toBe(true);
+    expect(await ruleChangeScans()).toBe(1);
+  });
+
+  it('creating an INACTIVE policy over existing rules switches them off, with a rescan', async () => {
+    const rule = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    await settle();
+    expect((await verdict()).blocked).toBe(true);
+    await owner((q) => q.exec('DELETE FROM compliance_scans'));
+
+    await as(() => compliancePolicyService.createWithRules(
+      { orgId: ORG, name: 'off', version: '1.0.0', isActive: false, createdBy: USER } as never, [rule.name], USER,
+    ));
+    await settle();
+    expect((await verdict()).blocked).toBe(false);
+    expect(await ruleChangeScans()).toBe(1);
+  });
+
   it('marks the rules of an inactive policy so a rule list cannot read them as enforced', async () => {
     const { policy, rule } = await linkedRule();
     await as(() => compliancePolicyService.update(policy.id, { isActive: false }, ORG, USER));
     const inactive = await as(() => complianceRuleService.inactivePolicyIds([policy.id, null]));
     expect([...inactive]).toEqual([policy.id]);
     expect(rule.policyId).toBe(policy.id);
+  });
+});
+
+describe('a published rule\'s subscribers are found across every org (real Postgres, RLS)', () => {
+  // Subscriptions are own-org rows under RLS. The rule-change notifier and the
+  // delete path read every subscriber of a SYSTEM rule from the system org's
+  // request context, so an unelevated read found none and notified no one.
+  const SYSTEM = '000000000000000000000001';
+
+  it('finds other orgs\' subscriptions from a non-sysadmin system-org context', async () => {
+    const published = await as(() => complianceRuleService.create(
+      ruleInput({ orgId: SYSTEM, name: 'published-one', scope: 'published' }) as never, USER,
+    ), SYSTEM);
+    await owner((q) => q.query(
+      `INSERT INTO compliance_rule_subscriptions (org_id, rule_id, subscribed_by, is_active)
+       VALUES ($1, $3, 'u', true), ($2, $3, 'u', false)`,
+      [ORG, OTHER, published.id],
+    ));
+
+    const subscribers = await as(() => subscriptionService.findSubscribers(published.id), SYSTEM);
+    expect(subscribers.map((s) => s.orgId).sort()).toEqual([ORG, OTHER].sort());
+  });
+});
+
+describe('a condition\'s dependsOnRule names a rule the org can see (real Postgres, RLS)', () => {
+  // A dependent rule is evaluated only once its dependency has PASSED. A
+  // dependency naming no rule (a typo, another tenant's private rule, the rule
+  // itself) can never pass, so the rule was saved and silently never enforced.
+  const dependent = (dependsOnRule: string) => ruleInput({
+    name: 'dependent',
+    field: undefined,
+    operator: undefined,
+    value: undefined,
+    conditions: [{ field: 'project', operator: 'eq', value: 'web', dependsOnRule }],
+  });
+
+  it('refuses an id that names no rule', async () => {
+    await expect(as(() => complianceRuleService.create(dependent('00000000-0000-4000-8000-000000000000') as never, USER)))
+      .rejects.toBeInstanceOf(UnknownRuleDependencyError);
+  });
+
+  it('refuses another org\'s private rule', async () => {
+    const foreign = await as(() => complianceRuleService.create(ruleInput({ orgId: OTHER }) as never, USER), OTHER);
+    await expect(as(() => complianceRuleService.create(dependent(foreign.id) as never, USER)))
+      .rejects.toBeInstanceOf(UnknownRuleDependencyError);
+  });
+
+  it('refuses a rule depending on itself', async () => {
+    const rule = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    await expect(as(() => complianceRuleService.update(rule.id, {
+      conditions: [{ field: 'project', operator: 'eq', value: 'web', dependsOnRule: rule.id }],
+    } as never, ORG, USER))).rejects.toBeInstanceOf(UnknownRuleDependencyError);
+  });
+
+  it('refuses a dependency cycle (A on B on A: neither could ever run)', async () => {
+    const a = await as(() => complianceRuleService.create(ruleInput({ name: 'a' }) as never, USER));
+    const b = await as(() => complianceRuleService.create(dependent(a.id) as never, USER));
+    await expect(as(() => complianceRuleService.update(a.id, {
+      conditions: [{ field: 'project', operator: 'eq', value: 'web', dependsOnRule: b.id }],
+    } as never, ORG, USER))).rejects.toBeInstanceOf(UnknownRuleDependencyError);
+  });
+
+  it('accepts the org\'s own rule', async () => {
+    const base = await as(() => complianceRuleService.create(ruleInput() as never, USER));
+    const created = await as(() => complianceRuleService.create(dependent(base.id) as never, USER));
+    expect(created.name).toBe('dependent');
   });
 });

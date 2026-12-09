@@ -41,7 +41,7 @@ describe('assembleCommand', () => {
 
   it('masks secrets in the assembled command', () => {
     const { command } = assembleCommand(TARGETS.ec2, { keyPair: 'k', domain: 'd', hostedZoneId: 'z', ghcrToken: 'ghp_supersecret' });
-    expect(command).toContain('--ghcr-token ***');
+    expect(command).toContain('GHCR_TOKEN=***');
     expect(command).not.toContain('ghp_supersecret');
   });
 
@@ -71,10 +71,19 @@ describe('assembleCommand', () => {
     expect(TARGETS.docker.postDeploy).toContain('init-platform.sh docker');
   });
 
-  it('reveals the real secret only with { mask: false } (for execution)', () => {
+  /**
+   * The GHCR PAT goes to the deploy script through its ENVIRONMENT, never argv:
+   * `bash -lc "… --ghcr-token ghp_…"` put it in `ps` and /proc/<pid>/cmdline for
+   * every local user for the whole 15–30 minute deploy. Both setup.sh scripts
+   * read GHCR_TOKEN from the environment.
+   */
+  it('hands the real secret over in the environment, never on the command line', () => {
     const params = { keyPair: 'k', domain: 'd', hostedZoneId: 'z', ghcrToken: 'ghp_real' };
-    expect(assembleCommand(TARGETS.ec2, params).command).toContain('--ghcr-token ***');
-    expect(assembleCommand(TARGETS.ec2, params, { mask: false }).command).toContain('--ghcr-token ghp_real');
+    const real = assembleCommand(TARGETS.ec2, params, { mask: false });
+    expect(real.command).not.toContain('ghp_real');
+    expect(real.command).not.toContain('--ghcr-token');
+    expect(real.env).toEqual({ GHCR_TOKEN: 'ghp_real' });
+    expect(assembleCommand(TARGETS.ec2, params).env).toEqual({ GHCR_TOKEN: '***' });
   });
 
   it('auto-init is default-on: emits neither flag by default, --no-auto-init only when opted out', () => {

@@ -86,15 +86,20 @@ export function FailedJobsTable({
     [jobs],
   );
 
+  // A filter whose chip this page doesn't carry is dropped, not kept: with no
+  // chip (and, when the page has no categories at all, no "All" either) there
+  // would be nothing to click to clear it, and every row would stay hidden.
+  const activeCategory = showCategory && categoryFilter !== null && categories.includes(categoryFilter) ? categoryFilter : null;
+
   const filtered = useMemo(() => {
     const q = nameQuery.trim().toLowerCase();
     return jobs.filter((j) => {
       if (q && !(j.pluginName ?? '').toLowerCase().includes(q)) return false;
-      if (showCategory && categoryFilter && (j as DlqJob).failureCategory !== categoryFilter) return false;
+      if (activeCategory && (j as DlqJob).failureCategory !== activeCategory) return false;
       if (remediationOnly && hasRemediation && remediationJobOf(j) === null) return false;
       return true;
     });
-  }, [jobs, nameQuery, showCategory, categoryFilter, remediationOnly, hasRemediation]);
+  }, [jobs, nameQuery, activeCategory, remediationOnly, hasRemediation]);
 
   // Sorting stays CLIENT-side (DataTable's default): the server hands back one
   // newest-first page and these headers reorder THAT page, which is what the
@@ -105,7 +110,9 @@ export function FailedJobsTable({
         id: 'id',
         header: 'Job ID',
         cellClassName: 'font-mono text-xs text-fg-muted whitespace-nowrap',
-        render: (job) => job.id?.slice(0, 12),
+        // Whole id, truncated by width rather than by a fixed character count:
+        // a 12-char cut left every remediation build reading `remediation-`.
+        render: (job) => <span className="block max-w-[12rem] truncate" title={job.id}>{job.id}</span>,
       },
       {
         id: 'pluginName',
@@ -242,7 +249,7 @@ export function FailedJobsTable({
     return cols;
   }, [showCategory, onAction, actionPendingIds, actionLabel, actionPendingLabel, actionTitle, onDismiss]);
 
-  const filterActive = nameQuery.trim() !== '' || (showCategory && categoryFilter !== null) || (remediationOnly && hasRemediation);
+  const filterActive = nameQuery.trim() !== '' || activeCategory !== null || (remediationOnly && hasRemediation);
 
   return (
     <div>
@@ -274,9 +281,9 @@ export function FailedJobsTable({
             <button
               type="button"
               onClick={() => setCategoryFilter(null)}
-              aria-pressed={categoryFilter === null}
+              aria-pressed={activeCategory === null}
               className={`px-3 py-1.5 text-xs font-medium rounded-full border transition-colors ${
-                categoryFilter === null
+                activeCategory === null
                   ? 'border-info-border bg-info-bg text-info-strong'
                   : 'border-default text-fg-muted hover:bg-surface-muted'
               }`}
@@ -287,10 +294,10 @@ export function FailedJobsTable({
               <button
                 key={cat}
                 type="button"
-                onClick={() => setCategoryFilter((prev) => (prev === cat ? null : cat))}
-                aria-pressed={categoryFilter === cat}
+                onClick={() => setCategoryFilter(activeCategory === cat ? null : cat)}
+                aria-pressed={activeCategory === cat}
                 className={`px-3 py-1.5 text-xs font-medium rounded-full border capitalize transition-colors ${
-                  categoryFilter === cat
+                  activeCategory === cat
                     ? cat === 'permanent'
                       ? 'border-danger-border bg-danger-bg text-danger'
                       : 'border-warning-border bg-warning-bg text-warning'

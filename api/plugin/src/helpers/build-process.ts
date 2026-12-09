@@ -67,7 +67,9 @@ export class BuildProcessError extends Error {
 // Secret masking
 // -----------------------------------------------------------------------------
 
-const SECRET_RE = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIALS|AUTH)([=: ]+)([^\s"']+)/gi;
+// The separator may be quoted on either side (`"password": "…"` in JSON output,
+// `api_key: '…'` in YAML), so the value is matched past an optional quote.
+const SECRET_RE = /(TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|CREDENTIALS|AUTH)(["']?[=: ]+["']?)([^\s"']+)/gi;
 const BEARER_RE = /\b(BEARER)\s+(\S+)/gi;
 // JWT-shaped (three base64url segments) or long base64 runs (≥32 chars).
 const JWT_RE = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;

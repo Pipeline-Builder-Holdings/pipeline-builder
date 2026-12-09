@@ -88,3 +88,25 @@ it('offers Cancel scan on a queued (pending) scan too', async () => {
   fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Cancel scan')!);
   await waitFor(() => expect(cancelScan).toHaveBeenCalledWith('scan-1'));
 });
+
+it('keeps the scan on screen while it re-reads after a cancel, instead of blanking to a full-page spinner', async () => {
+  render(<ScanDetail scanId="scan-1" onBack={jest.fn<AnyFn>()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /cancel scan/i }));
+  let finish!: (v: unknown) => void;
+  getScan.mockReturnValueOnce(new Promise((r) => { finish = r; }));
+  const dialog = screen.getByRole('dialog');
+  fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Cancel scan')!);
+  await waitFor(() => expect(getScan).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('heading', { name: 'Scan details' })).toBeInTheDocument();
+  finish({ success: true, data: { scan: { ...runningScan, status: 'cancelled' } } });
+  await waitFor(() => expect(screen.queryByRole('button', { name: /cancel scan/i })).not.toBeInTheDocument());
+});
+
+it('says the entity results failed to load, with a retry, instead of "No audit entries"', async () => {
+  getComplianceAuditLog.mockRejectedValueOnce(new Error('audit down'));
+  render(<ScanDetail scanId="scan-1" onBack={jest.fn<AnyFn>()} />);
+  expect(await screen.findByText(/audit down/)).toBeInTheDocument();
+  expect(screen.queryByText('No audit entries for this scan.')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('No audit entries for this scan.')).toBeInTheDocument();
+});

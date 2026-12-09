@@ -71,7 +71,9 @@ export function PublicHeader() {
           {signedIn && user ? (
             <>
               <LinkButton href="/dashboard" className="px-3 py-1.5 text-sm">Open app</LinkButton>
+              {/* An image, so the label is exposed: ARIA names no generic element. */}
               <span
+                role="img"
                 aria-label={`Signed in as ${user.username || user.email}`}
                 title={user.username || user.email}
                 className="grid h-8 w-8 place-items-center rounded-full bg-surface-muted text-2xs font-semibold uppercase text-fg-muted"

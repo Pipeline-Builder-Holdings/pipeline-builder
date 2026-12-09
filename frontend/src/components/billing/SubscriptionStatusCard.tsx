@@ -13,6 +13,9 @@ interface SubscriptionStatusCardProps {
   canChangePlan: boolean;
   /** False when the plan is managed in AWS Marketplace: billing refuses in-app cancel/reactivate there. */
   selfService: boolean;
+  /** Whether the provider has a hosted payment portal (Stripe only — billing's
+   *  POST /portal answers 501 for stub and AWS Marketplace). */
+  portalAvailable: boolean;
   actionLoading: boolean;
   /** Spinner state for the billing-portal redirect (shared across CTAs). */
   portalLoading: boolean;
@@ -43,6 +46,7 @@ export function SubscriptionStatusCard({
   subscription,
   canChangePlan,
   selfService,
+  portalAvailable,
   actionLoading,
   portalLoading,
   onReactivate,
@@ -64,7 +68,7 @@ export function SubscriptionStatusCard({
               <p className="text-sm text-danger mt-0.5" data-testid="dunning-message">
                 {dunningMessage(subscription)}
               </p>
-              {canChangePlan && (
+              {canChangePlan && portalAvailable && (
                 <div className="mt-3">
                   <Button variant="danger" onClick={onManageBilling} loading={portalLoading}>
                     Update payment method
@@ -79,7 +83,7 @@ export function SubscriptionStatusCard({
         <h2 className="h2">Current subscription</h2>
         {/* Standing access to the hosted portal to manage the payment method /
             invoices — not just reachable after a purchase throws a 402. */}
-        {canChangePlan && (
+        {canChangePlan && portalAvailable && (
           <Button variant="secondary" size="sm" onClick={onManageBilling} loading={portalLoading}>
             <CreditCard className="w-4 h-4 mr-1.5" /> Manage billing
           </Button>

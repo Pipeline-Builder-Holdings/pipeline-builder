@@ -13,14 +13,15 @@
 
 import { assertEnvValid } from '@pipeline-builder/api-core';
 
-import { readEveryPluginSetting } from '../config.js';
+import { readEveryPluginServiceSetting } from '../read-every-setting.js';
 import { measureSuperseded } from '../services/retention/measure.js';
 
 try {
   // A CLI never reaches startServer's environment check: run it here, over
-  // every setting, so a malformed value refuses the run instead of measuring
-  // on its default.
-  readEveryPluginSetting();
+  // every setting the service reads (the shared database and S3 knobs too, not
+  // only its own config), so a malformed value refuses the run instead of
+  // measuring on its default.
+  readEveryPluginServiceSetting();
   assertEnvValid();
   process.stdout.write(`${JSON.stringify(await measureSuperseded(), null, 2)}\n`);
   process.exit(0);

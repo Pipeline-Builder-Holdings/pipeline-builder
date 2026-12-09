@@ -209,6 +209,8 @@ export function AdvisoriesPanel({ can }: Props) {
           confirmLabel="Continue"
           listings={(listingsQ.data ?? []).map((l) => ({ id: l.id, label: `${l.publisherHandle}/${l.name}` }))}
           listingsLoading={listingsQ.loading && !listingsQ.data}
+          listingsError={listingsQ.error && !listingsQ.loading ? formatError(listingsQ.error, 'Failed to load listings') : null}
+          onRetryListings={() => void listingsQ.refetch()}
           intro={<p>The draft stays private until you publish it from the drafts list.</p>}
           draft={action.draft}
           initialError={action.error}

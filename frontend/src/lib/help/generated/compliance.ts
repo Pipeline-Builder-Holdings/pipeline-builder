@@ -1,6 +1,6 @@
 // GENERATED FROM docs/compliance.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 18d151351714830e41ba022f33e0248560386ba4475875f8033acd61e2e5435e
+// SOURCE-SHA256: da62e20297319b6cdd24b89736a567c52e729fe707f9abf78422fd46fed8ac0c
 // SPDX-License-Identifier: Apache-2.0
 import { ShieldCheck } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -405,6 +405,14 @@ export const complianceTopic: HelpTopic = {
           "content": "Policies are named groups of rules (e.g. SOC2, Security Baseline) so a team can manage a whole compliance standard as one unit. Deactivating a policy (PUT /compliance/policies/:id with isActive: false) stops every rule in it from being enforced — by live validation, dry-runs, scans and entity events — while each rule keeps its own isActive; rule reads mark such rules policyInactive: true. Activating or deactivating a policy queues a rule-change rescan, as a rule edit does."
         },
         {
+          "type": "text",
+          "content": "Deleting a policy does not switch its rules off: a soft-deleted policy no longer counts as inactive, so its rules stay in force (each by its own isActive) until you deactivate them or the purge unlinks them. Deleting a policy that was deactivated therefore puts its rules back in force: the rule caches are dropped and a rule-change rescan is queued, as on activation. Creating a policy with isActive: false that links existing rules switches those rules off the same way, with the same rescan."
+        },
+        {
+          "type": "text",
+          "content": "Only a super admin acting in the system org can create a template policy (isTemplate: true); anyone else gets 403."
+        },
+        {
           "type": "table",
           "headers": [
             "Method",
@@ -768,7 +776,28 @@ export const complianceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A condition can also depend on another rule via dependsOnRule — the rule is only evaluated when the referenced rule has passed, letting you chain rules conditionally."
+          "content": "A condition can also depend on another rule via dependsOnRule. The rule is then only evaluated when the referenced rule has passed, which lets you chain rules conditionally. Create and update refuse a dependency the rule could never satisfy, with 400 VALIDATION_ERROR. Valid dependencies are:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "the org's own rule;",
+            "a published rule;",
+            "a parent org's rule marked propagateToChildren."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "These are refused:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "an unknown id;",
+            "another org's rule;",
+            "the rule itself;",
+            "a chain that loops back to the rule."
+          ]
         }
       ]
     },
@@ -802,7 +831,7 @@ export const complianceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Published rules: Only the system org can create rules with scope: \"published\". These appear in the published catalog for teams to browse and subscribe to. Subscriptions start inactive — the team explicitly activates the ones they want enforced. Subscribed rules can be exempted per-entity, giving teams full control over their compliance posture."
+          "content": "Published rules: Only a super admin acting in the system org can create rules with scope: \"published\" (anyone else, including a super admin whose token names another org, gets 403). These appear in the published catalog for teams to browse and subscribe to. Subscriptions start inactive — the team explicitly activates the ones they want enforced. Subscribed rules can be exempted per-entity, giving teams full control over their compliance posture."
         }
       ]
     },

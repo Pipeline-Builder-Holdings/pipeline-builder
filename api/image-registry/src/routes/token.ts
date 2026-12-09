@@ -14,25 +14,28 @@ import { authorizeAndIssue, parseScope, storageGateReason, type RequestedScope, 
 const logger = createLogger('token-route');
 
 /**
- * Most `scope` params one /token request may carry. Docker asks for one to a
- * handful (a cross-repo blob mount is two); every granted scope lands in the
- * JWT `access` claim — sent on every registry request — and in the audit row,
- * so an unbounded list would mint oversized tokens and trail entries.
+ * Most scopes one /token request may carry (`REGISTRY_TOKEN_MAX_SCOPES`).
+ * Docker asks for one to a handful (a cross-repo blob mount is two); every
+ * granted scope lands in the JWT `access` claim — sent on every registry
+ * request — and in the audit row, so an unbounded list would mint oversized
+ * tokens and trail entries.
  */
-/** Override via `REGISTRY_TOKEN_MAX_SCOPES`. */
 const MAX_SCOPES_PER_TOKEN_REQUEST = tunables.tokenMaxScopesPerRequest;
 
-/** The raw `scope` query as a list — it can be a string, an array, or absent. */
-function rawScopeList(raw: unknown): unknown[] {
-  return Array.isArray(raw) ? raw : raw ? [raw] : [];
+/**
+ * The raw `scope` query as a list of single scopes. The param may be absent, a
+ * string, or repeated (Docker's form); one value may also carry several scopes
+ * separated by spaces (the OAuth2 form some clients send). Non-string entries
+ * are dropped.
+ */
+function rawScopeList(raw: unknown): string[] {
+  const values = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  return values.filter((s): s is string => typeof s === 'string').flatMap((s) => s.split(' ').filter(Boolean));
 }
 
 /** Parse `scope` query, dropping entries the parser rejects. */
 function collectScopes(raw: unknown): RequestedScope[] {
-  return rawScopeList(raw)
-    .filter((s): s is string => typeof s === 'string')
-    .map(parseScope)
-    .filter((s): s is RequestedScope => s !== null);
+  return rawScopeList(raw).map(parseScope).filter((s): s is RequestedScope => s !== null);
 }
 
 /** Decode an `Authorization: Basic <b64>` header into username + password. */
@@ -155,7 +158,7 @@ export function createTokenRoute(): Router {
 
     // Refused before credential resolution: an oversized request costs nothing.
     if (rawScopeList(req.query.scope).length > MAX_SCOPES_PER_TOKEN_REQUEST) {
-      sendError(res, 400, `At most ${MAX_SCOPES_PER_TOKEN_REQUEST} scope parameters per token request`, ErrorCode.VALIDATION_ERROR);
+      sendError(res, 400, `At most ${MAX_SCOPES_PER_TOKEN_REQUEST} scopes per token request`, ErrorCode.VALIDATION_ERROR);
       return;
     }
 

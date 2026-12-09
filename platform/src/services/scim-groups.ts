@@ -20,6 +20,7 @@ import { toOrgId } from '../helpers/org-id.js';
 import IdpGroupMapping, { type IdpGroupMappingDocument } from '../models/idp-group-mapping.js';
 import UserOrganization from '../models/user-organization.js';
 import User from '../models/user.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('scim-service');
@@ -151,11 +152,6 @@ async function applyGroupMembership(
   return touched;
 }
 
-/** Mongo's duplicate-key error. */
-function isDuplicateKey(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
-}
-
 /**
  * Run a write that claims a group key, answering the unique index's
  * duplicate-key error with SCIM `uniqueness` (409). The `exists` pre-checks
@@ -167,7 +163,7 @@ async function claimingGroupName<T>(displayName: string, write: () => Promise<T>
   try {
     return await write();
   } catch (err) {
-    if (isDuplicateKey(err)) throw scimUniqueness(`A group named '${displayName}' already exists in this organization.`);
+    if (isDuplicateKeyError(err)) throw scimUniqueness(`A group named '${displayName}' already exists in this organization.`);
     throw err;
   }
 }

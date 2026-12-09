@@ -239,6 +239,21 @@ describe('GET /token — scope handling', () => {
     expect(scopes.map((s) => s.name)).toEqual(['a', 'b']);
   });
 
+  it('splits a SPACE-delimited scope list in one param (the OAuth2 form some clients send)', async () => {
+    await getToken({ auth: basic('u', 'p'), query: `?scope=${encodeURIComponent('repository:a:pull repository:b:pull,push')}` });
+
+    const [, scopes] = authorizeAndIssue.mock.calls[0] as unknown as [unknown, Array<{ name: string }>];
+    expect(scopes.map((s) => s.name)).toEqual(['a', 'b']);
+  });
+
+  it('counts space-delimited scopes against the cap', async () => {
+    const one = Array.from({ length: 33 }, (_, i) => `repository:org-acme/r${i}:pull`).join(' ');
+    const res = await getToken({ auth: basic('u', 'p'), query: `?scope=${encodeURIComponent(one)}` });
+
+    expect(res.status).toBe(400);
+    expect(resolveIdentity).not.toHaveBeenCalled();
+  });
+
   it('400s a request carrying more scope params than the cap, before resolving credentials', async () => {
     // Each granted scope lands in the JWT `access` claim (sent on every
     // registry request) and the audit row, so the count must be bounded.

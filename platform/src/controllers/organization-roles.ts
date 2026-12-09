@@ -1,11 +1,12 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ORG_ONLY_PERMISSIONS, createLogger, paginationMeta, parsePage, sendError, sendSuccess } from '@pipeline-builder/api-core';
+import { SYSTEM_ORG_ONLY_PERMISSIONS, createLogger, paginationMeta, parsePage, sendSuccess } from '@pipeline-builder/api-core';
 import type { Request } from 'express';
 import { audit } from '../helpers/audit.js';
 import {
   canAccessOrg,
+  forbid,
   requireOrgScope,
   getAdminContext,
   ensureAuthenticated,
@@ -43,7 +44,7 @@ export const getOrganizationRoles = withController('Get roles', async (req, res)
   const id = req.params.id as string;
   // Read-level gate: own org (any member), a managed team (parent admin), or sysadmin.
   if (!(await canAccessOrg(req, id))) {
-    return sendError(res, 403, 'Forbidden: Can only view roles within your organization');
+    return forbid(req, res, 'org-access', 'Forbidden: Can only view roles within your organization');
   }
 
   // Paged only when the caller NAMES a `limit` (the management page); pickers

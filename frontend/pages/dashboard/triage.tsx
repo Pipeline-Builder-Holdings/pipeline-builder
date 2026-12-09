@@ -208,7 +208,9 @@ export default function TriagePage() {
             return (
               <div key={g.category} className={`border rounded-lg ${meta.color}`}>
                 <button
+                  type="button"
                   onClick={() => toggle(g.category)}
+                  aria-expanded={isOpen}
                   className="w-full px-4 py-3 text-left flex items-center justify-between"
                 >
                   <div className="flex items-center gap-3">
@@ -218,7 +220,7 @@ export default function TriagePage() {
                       • {g.pluginNames.length} plugin{g.pluginNames.length === 1 ? '' : 's'} affected
                     </span>
                   </div>
-                  <span className="text-xs">{isOpen ? '▼' : '▶'}</span>
+                  <span className="text-xs" aria-hidden="true">{isOpen ? '▼' : '▶'}</span>
                 </button>
                 {isOpen && (
                   <div className="px-4 pb-4">

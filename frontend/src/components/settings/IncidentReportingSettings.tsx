@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import { useUrlTab } from '@/hooks/useUrlTab';
 import { Siren, KeyRound, Webhook, FlaskConical, Clock, Archive, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SectionCard } from '@/components/ui/SectionCard';
@@ -23,6 +23,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError } from '@/lib/constants';
@@ -144,11 +145,13 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
   const genericUrl = `${origin}/api/reports/incidents`;
   const alertmanagerUrl = `${origin}/api/reports/incidents/alertmanager`;
 
+  // Everything here is the ACTIVE org's (the token's), and the page stays
+  // mounted across an org switch: every read is keyed on it, every write is
+  // scoped to it, and the per-org drafts are dropped when it changes (below).
+  const orgId = useAuth().user?.organizationId;
+
   // ── Per-org correlation window ──
-  const loadSettings = useCallback(async (): Promise<IncidentSettings | null> => {
-    return (await api.getIncidentSettings()) ?? null;
-  }, []);
-  const { data: settingsLoaded, loading: settingsLoading, refetch: reloadSettings } = useFetch<IncidentSettings | null>(() => loadSettings(), [loadSettings], {
+  const { data: settingsLoaded, loading: settingsLoading, refetch: reloadSettings } = useFetch<IncidentSettings | null>(async () => (await api.getIncidentSettings()) ?? null, [orgId], {
     onError: (err) => toast.error(formatError(err, 'Failed to load incident settings')),
   });
   const settings = settingsLoaded ?? null;
@@ -157,6 +160,7 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
 
   const windowSave = useMutation({
     fn: (h: number) => api.putReportingSettings({ incidentWindowHours: h }),
+    scopeKey: orgId,
     errorFallback: 'Failed to update window',
     toast: { success: 'Correlation window updated', error: true },
     onSuccess: () => {
@@ -196,6 +200,7 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
       if (!res.success || !res.data) throw new Error('Failed to create token');
       return res.data.key;
     },
+    scopeKey: orgId,
     errorFallback: 'Failed to create token',
     toast: { success: 'Webhook token created', error: true },
     onSuccess: (key) => setNewToken(key),
@@ -223,6 +228,7 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
 
   const testIncident = useMutation({
     fn: (environment: string) => api.sendTestIncident(environment),
+    scopeKey: orgId,
     errorFallback: 'Test failed',
     toast: { error: true },
     onSuccess: (r) => {
@@ -241,19 +247,31 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
 
   // ── Recent incidents list (paged; the backend reports `hasMore`) ──
   const [incidentOffset, setIncidentOffset] = useState(0);
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setWindowInput('');
+    setNewToken(null);
+    setPendingCreate(null);
+    setTestResult(null);
+    setIncidentOffset(0);
+  }
   const {
     data: incidentPage, loading: incidentsLoading, error: incidentsFetchError, refetch: reloadIncidents,
   } = useFetch(
     async (signal) => {
       const res = await api.listIncidents({ limit: INCIDENT_PAGE_SIZE, offset: incidentOffset }, { signal });
-      if (res.success && res.data) return res.data;
+      if (res.success && res.data) return { ...res.data, orgId };
       throw new Error('Failed to load incidents');
     },
-    [incidentOffset],
+    [orgId, incidentOffset],
     { keepPreviousData: true },
   );
-  const incidents: IncidentListItem[] = incidentPage?.incidents ?? [];
-  const incidentsHasMore = incidentPage?.pagination.hasMore ?? false;
+  // The previous PAGE is a fair placeholder while the next loads; the previous
+  // ORG's page is not.
+  const orgPage = incidentPage?.orgId === orgId ? incidentPage : null;
+  const incidents: IncidentListItem[] = orgPage?.incidents ?? [];
+  const incidentsHasMore = orgPage?.pagination.hasMore ?? false;
   const incidentsError = incidentsFetchError ? formatError(incidentsFetchError, 'Failed to load incidents') : null;
 
   const incidentColumns: Column<IncidentListItem>[] = [
@@ -272,6 +290,39 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
     },
     { id: 'openedAt', header: 'Opened', render: (i) => (i.openedAt ? <RelativeTime value={i.openedAt} /> : '—') },
   ];
+
+  // The list has no total (the backend pages by `hasMore`), so it steps page by
+  // page rather than jumping to a numbered page. Kept under a failed page too,
+  // so "Newer" still leads back.
+  const incidentPager = (incidentOffset > 0 || incidentsHasMore) && (
+    <nav className="mt-3 flex items-center justify-between gap-2 text-sm" aria-label="Incident pages">
+      <span className="text-fg-muted">
+        {incidentsError ? '' : incidents.length > 0
+          ? `Showing ${incidentOffset + 1}–${incidentOffset + incidents.length}`
+          : 'No incidents on this page'}
+      </span>
+      <div className="flex gap-2">
+        <Button
+          variant="secondary"
+          size="xs"
+          onClick={() => setIncidentOffset((o) => Math.max(0, o - INCIDENT_PAGE_SIZE))}
+          disabled={incidentOffset === 0 || incidentsLoading}
+          className="gap-1"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" /> Newer
+        </Button>
+        <Button
+          variant="secondary"
+          size="xs"
+          onClick={() => setIncidentOffset((o) => o + INCIDENT_PAGE_SIZE)}
+          disabled={!incidentsHasMore || incidentsLoading || !!incidentsError}
+          className="gap-1"
+        >
+          Older <ChevronRight className="w-3.5 h-3.5" />
+        </Button>
+      </div>
+    </nav>
+  );
 
   return (
     <div className="space-y-6">
@@ -459,8 +510,13 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
       >
         {incidentsLoading && incidents.length === 0 ? (
           <div className="space-y-2 p-5">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-10 rounded-lg" />)}</div>
-        ) : incidentsError && incidents.length === 0 ? (
-          <div className="p-5"><RetryError message={incidentsError} onRetry={reloadIncidents} /></div>
+        ) : incidentsError ? (
+          // Shown whatever is kept on screen: `keepPreviousData` would otherwise
+          // pass the previous page off as the one that failed to load.
+          <div className="space-y-3 p-5">
+            <RetryError message={incidentsError} onRetry={reloadIncidents} />
+            {incidentPager}
+          </div>
         ) : (
           <div className="overflow-x-auto p-5">
             <DataTable
@@ -471,37 +527,7 @@ export function IncidentReportingSettings({ readOnly }: { readOnly: boolean }) {
               getRowKey={(i) => i.incidentId}
               emptyState={{ icon: Siren, title: 'No incidents yet', description: 'Incidents will appear here once your tooling posts them.' }}
             />
-            {/* The list has no total (the backend pages by `hasMore`), so it
-                steps page by page rather than jumping to a numbered page. */}
-            {(incidentOffset > 0 || incidentsHasMore) && (
-              <nav className="mt-3 flex items-center justify-between gap-2 text-sm" aria-label="Incident pages">
-                <span className="text-fg-muted">
-                  {incidents.length > 0
-                    ? `Showing ${incidentOffset + 1}–${incidentOffset + incidents.length}`
-                    : 'No incidents on this page'}
-                </span>
-                <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setIncidentOffset((o) => Math.max(0, o - INCIDENT_PAGE_SIZE))}
-                    disabled={incidentOffset === 0 || incidentsLoading}
-                    className="gap-1"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" /> Newer
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setIncidentOffset((o) => o + INCIDENT_PAGE_SIZE)}
-                    disabled={!incidentsHasMore || incidentsLoading}
-                    className="gap-1"
-                  >
-                    Older <ChevronRight className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-              </nav>
-            )}
+            {incidentPager}
           </div>
         )}
       </SectionCard>

@@ -32,7 +32,9 @@ const putManifest = jest.fn<(name: string, ref: string, raw: Buffer, mediaType: 
 const isNotFound = (e: unknown): boolean => (e as { statusCode?: number })?.statusCode === 404;
 
 // The delete routes evict the storage caches; the real module needs registry calls this suite does not mock.
-jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ invalidateStorageCache: jest.fn(), invalidateOrgStorageCache: jest.fn() }));
+const invalidateStorageCache = jest.fn<AnyFn>();
+const invalidateOrgStorageCache = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ invalidateStorageCache, invalidateOrgStorageCache }));
 jest.unstable_mockModule('../src/services/registry-client.js', () => ({
   listRepositories: jest.fn<AnyFn>(),
   listTags: jest.fn<AnyFn>(),
@@ -235,6 +237,20 @@ describe('POST /api/images/copy — body validation', () => {
 });
 
 describe('POST /api/images/copy — happy paths', () => {
+  it('evicts the TARGET namespace\'s storage figures: a copy adds bytes the push gate must see', async () => {
+    invalidateStorageCache.mockClear();
+    invalidateOrgStorageCache.mockClear();
+    const { status } = await copy('super', { source: 'org-acme/foo:1.0', target: 'org-beta/foo:1.0', allowCrossTenant: true });
+    expect(status).toBe(200);
+    expect(invalidateStorageCache).toHaveBeenCalledWith('org-beta/');
+
+    invalidateStorageCache.mockClear();
+    const promoted = await copy('promoter', { source: 'system/foo:1.0', target: 'system/foo:2.0' });
+    expect(promoted.status).toBe(200);
+    expect(invalidateStorageCache).toHaveBeenCalledWith('system/');
+    expect(invalidateOrgStorageCache).toHaveBeenCalledWith(SYSTEM_ORG);
+  });
+
   it('copies a single-arch image (mounts config+layers, PUTs the manifest)', async () => {
     const { status, body } = await copy('super', { source: 'library/foo:1.0', target: 'library/bar:1.0' });
     expect(status).toBe(200);

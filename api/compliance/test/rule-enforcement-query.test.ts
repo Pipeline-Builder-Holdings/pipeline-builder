@@ -143,6 +143,36 @@ describe('ComplianceRuleService — enforcement queries (real query builder)', (
     expect(result.blocked).toBe(false);
     expect(JSON.stringify([plugins, pipelines])).not.toMatch(/sekret|"pw"/);
   });
+  describe('published-rule reads match only the SYSTEM org\'s published rows', () => {
+    const SYSTEM = '000000000000000000000001';
+    it('the subscription join pins the published rule to the system org', async () => {
+      rdb.results.push([], []);
+      await svc.findActiveByOrgAndTarget(ORG, 'plugin');
+      expect(paramsForColumn(rdb.statements[1]!, 'org_id')).toContain(SYSTEM);
+    });
+
+    it('findManyByIds (no owners) and findPublishedById pin org_id to the system org', async () => {
+      await svc.findManyByIds(['r-1']);
+      rdb.results.push([]);
+      await svc.findPublishedById('r-1');
+      expect(paramsForColumn(rdb.statements[0]!, 'org_id')).toEqual([SYSTEM]);
+      expect(paramsForColumn(rdb.statements[1]!, 'org_id')).toEqual([SYSTEM]);
+    });
+
+    it('findManyByIds with owners: published means system-org published; the named owners still pass', async () => {
+      await svc.findManyByIds(['r-1'], { alsoOwnedBy: ['org-a'] });
+      const stmt = rdb.statements[0]!;
+      expect(paramsForColumn(stmt, 'org_id')).toEqual([SYSTEM]);
+      expect(stmt.params).toEqual(expect.arrayContaining(['published', 'org-a']));
+    });
+
+    it('cloneRule reads the source only from the system org\'s published rules', async () => {
+      rdb.results.push([]);
+      await expect(svc.cloneRule('r-x', ORG, 'u-1')).rejects.toThrow();
+      expect(paramsForColumn(rdb.statements[0]!, 'org_id')).toEqual([SYSTEM]);
+    });
+  });
+
   describe('findManyByIds — sysadmin scope, so PUBLISHED only unless owners are named', () => {
     it('filters to scope = published by default (another tenant\'s private rule is never returned)', async () => {
       await svc.findManyByIds(['r-1', 'r-2']);
@@ -156,7 +186,7 @@ describe('ComplianceRuleService — enforcement queries (real query builder)', (
     it('alsoOwnedBy admits the NAMED orgs\' own rules besides published ones — lowercased, blanks dropped', async () => {
       await svc.findManyByIds(['r-1'], { alsoOwnedBy: ['ORG-A', undefined, 'org-parent'] });
       const stmt = rdb.statements[0]!;
-      expect(stmt.sql).toMatch(/\("compliance_rules"\."scope" = \$\d+ or "compliance_rules"\."org_id" in \(\$\d+, \$\d+\)\)/);
+      expect(stmt.sql).toMatch(/\(\("compliance_rules"\."org_id" = \$\d+ and "compliance_rules"\."scope" = \$\d+\) or "compliance_rules"\."org_id" in \(\$\d+, \$\d+\)\)/);
       expect(stmt.params).toEqual(expect.arrayContaining(['published', 'org-a', 'org-parent']));
     });
 

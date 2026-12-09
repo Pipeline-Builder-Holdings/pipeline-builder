@@ -7,6 +7,7 @@ import { LoadingSpinner } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { queryTags } from '@/lib/api-cache';
 import { formatCents } from '@/lib/format';
 import type { AddonPriceBreakdown } from '@/types';
 
@@ -32,16 +33,18 @@ import type { AddonPriceBreakdown } from '@/types';
  * computing one number is how they come to disagree.
  */
 export function CurrentChargesCard() {
+  // Re-read in place after any billing write: they all invalidate the
+  // subscription (`useBillingActions.reloadAll`), which this tag follows.
   const charges = useFetch(async (signal) => {
     const res = await api.getCurrentCharges({ signal });
     return res.data?.priceBreakdown ?? null;
-  }, []);
+  }, [], { keepPreviousData: true, tags: [queryTags.subscription] });
 
   const breakdown: AddonPriceBreakdown | null = charges.data ?? null;
 
   return (
     <SectionCard title="Current charges" icon={Receipt}>
-      {charges.loading && <LoadingSpinner />}
+      {charges.loading && !breakdown && <LoadingSpinner />}
       {charges.error && (
         <RetryError message="Your current charges could not be loaded" onRetry={charges.refetch} />
       )}

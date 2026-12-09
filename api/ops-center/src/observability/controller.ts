@@ -39,7 +39,7 @@ import {
   substituteOrg,
 } from './catalog.js';
 import * as prom from './prometheus-client.js';
-import { sendUpstreamFailure, upstreamFailureResult } from './upstream.js';
+import { sendUpstreamFailure, upstreamFailureResult, type UpstreamError } from './upstream.js';
 import { REQUEST_LIMITS } from '../config/request-limits.js';
 import { audit } from '../helpers/audit.js';
 import { ensureAuthenticated, forbid, getAdminContext, withController } from '../helpers/controller-helper.js';
@@ -526,6 +526,13 @@ export const observabilitySilenceDelete = withController('Observability silence 
     audit(req, 'observability.silence.delete', { targetType: 'silence', targetId: id });
     sendSuccess(res, 200, undefined, 'Silence expired');
   } catch (err) {
+    // An id Alertmanager does not hold (a sysadmin skips the ownership lookup
+    // above) is the caller's miss — the same 404 a member gets — not the
+    // "rejected query" 500 every other upstream 4xx means.
+    if ((err as Partial<UpstreamError> | null)?.kind === 'upstream-4xx' && (err as { status?: unknown }).status === 404) {
+      sendError(res, 404, 'Silence not found');
+      return;
+    }
     sendUpstreamError(res, err);
   }
 });

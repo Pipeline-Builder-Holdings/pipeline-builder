@@ -50,6 +50,27 @@ describe('connectMongo', () => {
     m.listeners.reconnected![0]!();
   });
 
+  /**
+   * The driver throws when min > max, so a pod sized MONGO_MAX_POOL=1 (with the
+   * default min of 2) retried the connect forever and never went Ready. The
+   * default min follows a smaller max; an explicit larger min is recorded so the
+   * boot refuses it by name.
+   */
+  it('never hands the driver a minimum pool above the maximum', async () => {
+    process.env.MONGO_MAX_POOL = '1';
+    delete process.env.MONGO_MIN_POOL;
+    const m = fakeMongoose();
+    await connectMongo(m, 'mongodb://db/x');
+    expect(m.connect).toHaveBeenLastCalledWith('mongodb://db/x', expect.objectContaining({ maxPoolSize: 1, minPoolSize: 1 }));
+
+    process.env.MONGO_MAX_POOL = '3';
+    process.env.MONGO_MIN_POOL = '5';
+    await connectMongo(m, 'mongodb://db/x');
+    expect(m.connect).toHaveBeenLastCalledWith('mongodb://db/x', expect.objectContaining({ maxPoolSize: 3, minPoolSize: 3 }));
+    const { envProblems } = await import('@pipeline-builder/api-core');
+    expect(envProblems().get('MONGO_MIN_POOL')).toContain('outside the allowed range 0..3');
+  });
+
   it('defaults the pool when the environment says nothing, and propagates a failed connect', async () => {
     delete process.env.MONGO_MAX_POOL;
     delete process.env.MONGO_MIN_POOL;

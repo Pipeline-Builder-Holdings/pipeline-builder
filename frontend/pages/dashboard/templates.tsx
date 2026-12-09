@@ -34,6 +34,7 @@ import { useMutation } from '@/hooks/useMutation';
 import { FormField } from '@/components/ui/FormField';
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { derivedPipelineNamePreview, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
+import { canModify } from '@/lib/resource-helpers';
 
 // Authoring modals and the recently-deleted panel load on first use.
 const RecentlyDeletedPanel = dynamic(() => import('@/components/RecentlyDeletedPanel').then((m) => m.RecentlyDeletedPanel), { ssr: false });
@@ -61,18 +62,18 @@ function booleanDefault(value: string | number | boolean): boolean {
   return v === 'true' || v === '1';
 }
 
+/** The two states of the list, as the query string spells them. */
+const DELETED_VIEWS = ['active', 'deleted'] as const;
+
 /**
  * Golden-path templates gallery. Browse the shared catalog, fill a template's
  * declared inputs, and instantiate it into a real pipeline (the instantiate
  * endpoint renders the props; creation goes through the normal pipeline-create
  * path, so compliance + quota still apply).
  */
-/** The two states of the list, as the query string spells them. */
-const DELETED_VIEWS = ['active', 'deleted'] as const;
-
 export default function TemplatesPage() {
   const uid = useId();
-  const { accessDenied, user, isReady, can } = useAuthGuard();
+  const { accessDenied, user, isReady, isSuperAdmin, can } = useAuthGuard();
   const toast = useToast();
   const router = useRouter();
   // Authoring a template is `templates:*`; INSTANTIATING one creates a pipeline,
@@ -90,25 +91,17 @@ export default function TemplatesPage() {
   // restore should not bounce back to the active list.
   const [deletedView, setDeletedView] = useUrlTab<'active' | 'deleted'>('view', DELETED_VIEWS, 'active');
 
-  // Delete state
-
-  // Edit state
   const [editTarget, setEditTarget] = useState<PipelineTemplate | null>(null);
 
-  // Mirrors the backend ladder gate on PUT/DELETE /pipeline-templates/:id:
-  // a PUBLIC (shared) template needs pipelines:publish, a PRIVATE one belongs to
-  // its author alone, and an ORG one just needs pipelines:write.
+  // Mirrors the backend gate on PUT/DELETE /pipeline-templates/:id: both routes
+  // need templates:write and scope to the caller's org (another org's template —
+  // the system catalog, a parent org's — is read-only here); then the ladder: a
+  // PUBLIC (shared) template also needs templates:publish, and a PRIVATE one
+  // belongs to its author alone (`createdBy` is the author's user id).
   const canManage = useCallback(
-    (t: PipelineTemplate) => {
-      if (user?.isSuperAdmin) return true;
-      if (t.visibility === 'public') return canPublish;
-      // `createdBy` is the author's user id — the same `sub` the frontend stores
-      // as `user.id` — so a colleague sees no edit/delete affordance on a draft
-      // the backend would refuse them anyway.
-      if (t.visibility === 'private') return canWrite && t.createdBy === user?.id;
-      return canWrite;
-    },
-    [canPublish, canWrite, user?.id, user?.isSuperAdmin],
+    (t: PipelineTemplate) => isSuperAdmin
+      || (canWrite && canModify(t, { isSuperAdmin, canPublish, userId: user?.id, orgId: user?.organizationId })),
+    [canPublish, canWrite, isSuperAdmin, user?.id, user?.organizationId],
   );
 
   // Server-paged gallery: one limit/offset window at a time, with the server's
@@ -242,8 +235,6 @@ export default function TemplatesPage() {
     </div>
   );
 
-  const gallery = templates;
-
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;
 
@@ -293,7 +284,7 @@ export default function TemplatesPage() {
           loading={loading}
           error={error}
           onRefresh={fetchAll}
-          isEmpty={gallery.length === 0}
+          isEmpty={templates.length === 0}
           pagination={{ ...page, total }}
           onPageChange={(offset) => setPage((p) => ({ ...p, offset }))}
           onPageSizeChange={(limit) => setPage({ offset: 0, limit })}
@@ -320,7 +311,7 @@ export default function TemplatesPage() {
           }}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {gallery.map((t) => (
+            {templates.map((t) => (
               <Card key={t.id} className="flex flex-col p-4">
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="font-semibold text-fg">{t.name}</h3>

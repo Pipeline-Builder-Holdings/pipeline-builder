@@ -2,20 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Test the per-participant unread check used by MessageList. Replicates
- * the exported helper since it's not exported from the component file —
- * this both documents the contract and locks the case-insensitive match.
+ * The per-participant unread check MessageList renders its dot from — the
+ * real export, so a change to its lookup semantics (e.g. case sensitivity)
+ * fails here.
  */
 
 import { describe, it, expect } from '@jest/globals';
 import type { Message } from '../src/types';
-
-// Mirrors the helper in src/components/message/MessageList.tsx — kept in
-// sync via the test below. If MessageList changes the lookup semantics
-// (e.g. case sensitivity), this test should fail.
-function isUnreadFor(msg: Message, currentOrgId: string): boolean {
-  return !msg.readBy[currentOrgId.toLowerCase()];
-}
+import { isUnreadFor } from '../src/components/message/MessageList';
 
 function makeMessage(readBy: Record<string, string> = {}): Message {
   return {

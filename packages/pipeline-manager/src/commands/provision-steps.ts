@@ -23,6 +23,7 @@ import {
 import { TOOLS_DIR, fetchTool, isFetchable } from '../agent/tools.js';
 import { matchIssues } from '../agent/troubleshoot.js';
 import { shellQuote } from '../config/cli.constants.js';
+import { ValidationError } from '../utils/error-handler.js';
 import { printSection, printKeyValue, printInfo, printWarning, printError, printSuccess } from '../utils/output-utils.js';
 
 /**
@@ -200,19 +201,24 @@ export async function runDeployWithRetry(
   // Bound retries so an unattended `--yes` run can't auto-re-run a 15–30 min
   // deploy an unbounded number of times on a persistently-retryable signature.
   const MAX_RETRIES = 5;
-  const requestedRetries = Math.max(0, parseInt(opts.retries ?? '', 10) || 0);
+  // Whole digits only: `parseInt('abc') || 0` turned a typo into "no retries".
+  const rawRetries = (opts.retries ?? '0').trim();
+  if (!/^\d+$/.test(rawRetries)) {
+    throw new ValidationError(`--retries must be a whole number of attempts (0-${MAX_RETRIES}), got "${opts.retries}"`);
+  }
+  const requestedRetries = Number(rawRetries);
   const maxAttempts = 1 + Math.min(requestedRetries, MAX_RETRIES);
   let runParams: Record<string, unknown> = params;
   let succeeded = false;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const realCommand = assembleCommand(spec, runParams, { mask: false }).command;
+    const { command: realCommand, env: secretEnv } = assembleCommand(spec, runParams, { mask: false });
     printSection(attempt === 1 ? 'Deploying' : `Deploying — retry ${attempt - 1}`);
     if (attempt === 1) {
       printInfo(`Deploying ${spec.label} → ${url}`);
       printInfo(spec.deploys);
       printInfo('Streaming the deploy below — first run is the slow one (image pulls + cert generation).');
     }
-    const { code, tail } = await runScript(realCommand, cwd, { capture: true });
+    const { code, tail } = await runScript(realCommand, cwd, { capture: true, env: secretEnv });
     if (code === 0) { succeeded = true; break; }
 
     printError(`\nDeploy failed (exit ${code}).`);

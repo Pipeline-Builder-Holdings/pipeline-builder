@@ -131,7 +131,7 @@ export interface RegistryTunables {
  * known-good build (which may be an OLD build) — the `REGISTRY_GC_PROTECTED_TAGS`
  * default.
  */
-export const DEFAULT_GC_PROTECTED_TAGS: readonly string[] = [
+const DEFAULT_GC_PROTECTED_TAGS: readonly string[] = [
   'latest', 'stable', 'main', 'master', 'release', 'prod', 'production', 'edge',
 ];
 

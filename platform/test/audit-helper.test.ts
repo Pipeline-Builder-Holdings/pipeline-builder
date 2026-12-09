@@ -112,6 +112,15 @@ describe('audit helper', () => {
     }));
   });
 
+  it('stores the canonical (lower-case) org ids, whatever spelling the caller passed', async () => {
+    audit(mockReq({ user: { sub: 'u1', organizationId: 'ABCDEF0123456789ABCDEF01' } }), 'org.create', { affectedOrgId: 'FEDCBA9876543210FEDCBA98' });
+    await flush();
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
+      orgId: 'abcdef0123456789abcdef01',
+      affectedOrgId: 'fedcba9876543210fedcba98',
+    }));
+  });
+
   it('should default actorId to anonymous when no user', async () => {
     audit(mockReq(), 'user.register');
     await flush();
@@ -265,7 +274,7 @@ describe('audit helper', () => {
       mockCreate.mockResolvedValue({});
       const res = await drainLocalAuditSpool();
 
-      expect(res).toEqual({ delivered: 1, failed: 0 });
+      expect(res).toEqual({ delivered: 1, failed: 0, dropped: 0 });
       expect(spool.queue).toHaveLength(0);
       const retried = mockCreate.mock.calls[1][0] as { idempotencyKey: string; occurredAt: Date };
       expect(retried.idempotencyKey).toBe(firstKey);
@@ -287,8 +296,30 @@ describe('audit helper', () => {
       spool.queue.push({ event: { action: 'user.logout', actorId: 'u1', orgId: 'org-1', occurredAt: new Date().toISOString() }, serviceName: 'platform' });
       mockCreate.mockRejectedValue(new Error('still down'));
 
-      expect(await drainLocalAuditSpool()).toEqual({ delivered: 0, failed: 1 });
+      expect(await drainLocalAuditSpool()).toEqual({ delivered: 0, failed: 1, dropped: 0 });
       expect(spool.queue).toHaveLength(1);
+    });
+
+    it('drops (acks) an entry Mongo can never accept instead of requeueing it forever', async () => {
+      const spool = memorySpool();
+      setLocalAuditSpoolForTest(spool as never);
+      spool.queue.push({ event: { action: 'user.logout', actorId: 'u1', orgId: 'org-1' }, serviceName: 'platform' });
+      spool.queue.push({ event: { action: 'user.login', actorId: 'u2', orgId: 'org-1' }, serviceName: 'platform' });
+      const invalid = Object.assign(new Error('AuditEvent validation failed: outcome'), { name: 'ValidationError' });
+      mockCreate.mockRejectedValueOnce(invalid).mockResolvedValueOnce({});
+
+      // A permanent failure requeued at the HEAD would be retried first on every
+      // pass; enough of them and nothing behind them ever drains.
+      expect(await drainLocalAuditSpool()).toEqual({ delivered: 1, failed: 0, dropped: 1 });
+      expect(spool.queue).toHaveLength(0);
+    });
+
+    it('does not spool an event Mongo rejected as invalid (a retry cannot fix it)', async () => {
+      const spool = memorySpool();
+      setLocalAuditSpoolForTest(spool as never);
+      mockCreate.mockRejectedValueOnce(Object.assign(new Error('Cast to Number failed'), { name: 'CastError' }));
+      await recordAuditEventDurably({ action: 'user.logout', actorId: 'u1', orgId: 'org-1' });
+      expect(spool.enqueue).not.toHaveBeenCalled();
     });
 
     it('recordAuditEventDurably resolves only once the event is written — or spooled when the write failed', async () => {

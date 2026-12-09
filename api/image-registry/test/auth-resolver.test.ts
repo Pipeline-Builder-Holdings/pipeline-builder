@@ -192,6 +192,23 @@ describe('resolveIdentity', () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
+  it('never relays a JWT that failed verification to platform /auth/login (no lockout, no token in a login body)', async () => {
+    // An expired / foreign-key token presented as the password is a token, not
+    // a password: posting it as one counts a failed login against the account.
+    const token = await signTestUserToken(
+      { ...testUserIdentityClaims(), sub: 'user-x', role: 'member', organizationId: 'acme' },
+      { key: generateTestSigningKey(), expiresIn: 600 },
+    );
+    await expect(resolveIdentity('ci@acme.com', token)).resolves.toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('still relays a password that merely contains dots to platform login', async () => {
+    mockPost.mockResolvedValueOnce({ status: 401, data: {} });
+    await resolveIdentity('user@acme.com', 'my.pass.word');
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
   it('returns null for JWT verified but missing organizationId', async () => {
     const token = await signPlatformJwt({ sub: 'user-x' });
     await expect(resolveIdentity('whoever', token)).resolves.toBeNull();

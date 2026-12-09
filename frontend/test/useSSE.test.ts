@@ -2,18 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Tests for useSSE — the generic EventSource hook with exponential-backoff
- * reconnect used by useBuildStatus and useMessageNotifications.
+ * Tests for useSSE — the generic EventSource hook used by useBuildStatus and
+ * useMessageNotifications.
  *
- * Regression guard: a received SSE *message* must NOT reset the retry counter.
- * Only a genuinely established connection (EventSource `onopen`) is the signal
- * that the connection is healthy and the counter may reset. If a message reset
- * the counter, a flapping connection (open → 1 message → drop, repeat) would
- * never approach `maxRetries`, backoff would stay pinned at the base delay, and
- * the hook would reconnect forever — a reconnect storm. These tests assert that
- * (1) message→drop cycles WITHOUT an onopen keep incrementing the counter (so
- * `onRetriesExhausted` is reachable and the backoff delay grows), and (2) an
- * onopen resets the counter (backoff returns to the base delay).
+ * The hook does NOT reconnect in-band: both streams are ticketed (a single-use
+ * ticket is exchanged for the stream), so replaying the same URL would just
+ * 401. On the first error it closes the stream and calls `onRetriesExhausted`;
+ * the consumer mints a fresh ticket and changes `url`, which is the only thing
+ * that reconnects. These tests pin that contract, and that `everConnected`
+ * flips true only on a real `onopen` and stays true after a drop.
  */
 
 import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals';

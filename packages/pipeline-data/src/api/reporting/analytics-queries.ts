@@ -443,7 +443,10 @@ export async function getResourceConsumption(scope: AnalyticsScope, limit = 20):
       r.pipeline_id,
       p.pipeline_name,
       SUM(r.build_seconds)::int AS build_seconds,
-      SUM(r.runs)::int AS runs
+      SUM(r.runs)::int AS runs,
+      -- The WHOLE scope's total, computed before the LIMIT: the list is a top-N,
+      -- the total and every share are of everything.
+      (SUM(SUM(r.build_seconds)) OVER ())::bigint AS total_build_seconds
     FROM execution_daily_rollups r
     LEFT JOIN pipelines p ON p.id::text = r.pipeline_id
     WHERE r.org_id ${q.org}
@@ -454,7 +457,7 @@ export async function getResourceConsumption(scope: AnalyticsScope, limit = 20):
     LIMIT ${limit}
   `));
   const list = rowsOf(rows);
-  const total = list.reduce((s, r) => s + num(r.build_seconds), 0);
+  const total = list.length > 0 ? num(list[0]!.total_build_seconds) : 0;
   return {
     totalBuildSeconds: total,
     pipelines: list.map((r) => ({
@@ -557,20 +560,33 @@ export async function getOutdatedPlugins(scope: AnalyticsScope, limit = 50): Pro
   behindPipelines: number;
   majorBehind: number;
 }> {
+  // The headline counts cover EVERY behind step, not only the rows the LIMIT keeps.
   const rows = await analyticsRead(scope, (q, tx) => tx.execute(sql`
+    WITH behind AS (
+      SELECT r.*
+      FROM pipeline_plugin_resolution r
+      WHERE r.org_id ${q.org}
+        AND (r.version_gap IN ('major', 'minor', 'patch') OR r.within_policy = false)
+    ),
+    totals AS (
+      SELECT COUNT(DISTINCT pipeline_id)::int AS behind_pipelines,
+             (COUNT(*) FILTER (WHERE version_gap = 'major'))::int AS major_behind
+      FROM behind
+    )
     SELECT
       r.pipeline_id, p.pipeline_name, r.stage_name, r.step_name,
       COALESCE(r.plugin_publisher || '/', '') || r.plugin_name AS plugin,
-      r.resolved_version, r.latest_version, r.version_gap, r.within_policy
-    FROM pipeline_plugin_resolution r
+      r.resolved_version, r.latest_version, r.version_gap, r.within_policy,
+      t.behind_pipelines, t.major_behind
+    FROM behind r
+    CROSS JOIN totals t
     LEFT JOIN pipelines p ON p.id::text = r.pipeline_id
-    WHERE r.org_id ${q.org}
-      AND (r.version_gap IN ('major', 'minor', 'patch') OR r.within_policy = false)
     ORDER BY CASE r.version_gap WHEN 'major' THEN 0 WHEN 'minor' THEN 1 WHEN 'patch' THEN 2 ELSE 3 END,
              r.pipeline_id
     LIMIT ${limit}
   `));
-  const list = rowsOf(rows).map((r) => ({
+  const raw = rowsOf(rows);
+  const list = raw.map((r) => ({
     pipelineId: String(r.pipeline_id),
     pipelineName: (r.pipeline_name as string | null) ?? null,
     stageName: String(r.stage_name),
@@ -583,8 +599,8 @@ export async function getOutdatedPlugins(scope: AnalyticsScope, limit = 50): Pro
   }));
   return {
     rows: list,
-    behindPipelines: new Set(list.map((r) => r.pipelineId)).size,
-    majorBehind: list.filter((r) => r.gap === 'major').length,
+    behindPipelines: num(raw[0]?.behind_pipelines),
+    majorBehind: num(raw[0]?.major_behind),
   };
 }
 
@@ -616,19 +632,32 @@ export async function getPluginVulnerabilities(scope: AnalyticsScope, limit = 50
   criticalPipelines: number;
 }> {
   const now = new Date();
+  // The headline counts cover EVERY live exposure, not only the rows the LIMIT keeps.
   const rows = await analyticsRead(scope, (q, tx) => tx.execute(sql`
+    WITH live AS (
+      SELECT v.*
+      FROM plugin_vuln_exposure v
+      WHERE v.org_id ${q.org}
+        AND ${liveExposurePredicate(now, 'v')}
+    ),
+    totals AS (
+      SELECT COUNT(DISTINCT pipeline_id)::int AS exposed_pipelines,
+             (COUNT(DISTINCT pipeline_id) FILTER (WHERE critical_count > 0))::int AS critical_pipelines
+      FROM live
+    )
     SELECT
       v.pipeline_id, p.pipeline_name,
       COALESCE(v.plugin_publisher || '/', '') || v.plugin_name AS plugin,
-      v.plugin_version, v.source, v.critical_count, v.high_count, v.top_findings, v.flagged_at
-    FROM plugin_vuln_exposure v
+      v.plugin_version, v.source, v.critical_count, v.high_count, v.top_findings, v.flagged_at,
+      t.exposed_pipelines, t.critical_pipelines
+    FROM live v
+    CROSS JOIN totals t
     LEFT JOIN pipelines p ON p.id::text = v.pipeline_id
-    WHERE v.org_id ${q.org}
-      AND ${liveExposurePredicate(now, 'v')}
     ORDER BY v.critical_count DESC, v.high_count DESC
     LIMIT ${limit}
   `));
-  const list = rowsOf(rows).map((r) => ({
+  const raw = rowsOf(rows);
+  const list = raw.map((r) => ({
     pipelineId: String(r.pipeline_id),
     pipelineName: (r.pipeline_name as string | null) ?? null,
     plugin: String(r.plugin),
@@ -641,8 +670,8 @@ export async function getPluginVulnerabilities(scope: AnalyticsScope, limit = 50
   }));
   return {
     rows: list,
-    exposedPipelines: new Set(list.map((r) => r.pipelineId)).size,
-    criticalPipelines: new Set(list.filter((r) => r.critical > 0).map((r) => r.pipelineId)).size,
+    exposedPipelines: num(raw[0]?.exposed_pipelines),
+    criticalPipelines: num(raw[0]?.critical_pipelines),
   };
 }
 

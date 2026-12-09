@@ -70,11 +70,20 @@ const MESSAGE: Record<Exclude<QuotaPressureLevel, 'none'>, (p: QuotaPressure, pe
   critical: (p) => `${p.label} quota exceeded (${p.percent}%). New requests will be rejected until reset.`,
 };
 
-/** Build a stable session-storage key per (orgId, period). */
-function dismissKey(quota: OrgQuotaResponse): string {
-  // Use the apiCalls reset time as the period marker (all reset together).
+/**
+ * The session-storage key a dismissal is recorded under: per org, per period
+ * (the apiCalls reset time marks the global window) and per pressure LEVEL. The
+ * level is what makes a dismissal answer the notice that was showing — closing
+ * "approaching the limit" must not also hide "exceeded" when usage crosses it
+ * later in the same period.
+ */
+function dismissKey(quota: OrgQuotaResponse, level: QuotaPressureLevel): string {
   const reset = quota.quotas.apiCalls?.resetAt ?? '';
-  return `${DISMISS_KEY}:${quota.orgId}:${reset}`;
+  return `${DISMISS_KEY}:${quota.orgId}:${reset}:${level}`;
+}
+
+function isDismissed(key: string): boolean {
+  try { return sessionStorage.getItem(key) === '1'; } catch { return false; /* sessionStorage may be unavailable */ }
 }
 
 interface QuotaBannerProps {
@@ -84,7 +93,9 @@ interface QuotaBannerProps {
 
 export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
   const [quota, setQuota] = useState<OrgQuotaResponse | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  // The keys dismissed while mounted — sessionStorage is the record,
+  // this is what re-renders the banner away on click.
+  const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const unmountedRef = useUnmountedRef();
 
@@ -92,11 +103,7 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
     try {
       const result = await api.getOwnQuotas();
       if (unmountedRef.current) return;
-      const q = result.data?.quota ?? null;
-      setQuota(q);
-      if (q) {
-        try { setDismissed(sessionStorage.getItem(dismissKey(q)) === '1'); } catch { /* sessionStorage may be unavailable */ }
-      }
+      setQuota(result.data?.quota ?? null);
     } catch {
       // Quota service unavailable — render nothing.
     }
@@ -109,7 +116,9 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
   const { muteQuotaWarnings } = useNotificationPrefs(user?.id, user?.organizationId);
 
   const pressure = highestPressure(quota);
-  if (pressure.level === 'none' || dismissed || !quota) return null;
+  if (pressure.level === 'none' || !quota) return null;
+  const key = dismissKey(quota, pressure.level);
+  if (dismissedKeys.has(key) || isDismissed(key)) return null;
   // Muting silences approaching-limit notices only; an exceeded limit means
   // requests are being rejected, which the user needs to see.
   if (muteQuotaWarnings && pressure.level !== 'critical') return null;
@@ -133,8 +142,8 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
       <button
         type="button"
         onClick={() => {
-          try { sessionStorage.setItem(dismissKey(quota), '1'); } catch { /* sessionStorage may be unavailable */ }
-          setDismissed(true);
+          try { sessionStorage.setItem(key, '1'); } catch { /* sessionStorage may be unavailable */ }
+          setDismissedKeys((prev) => new Set(prev).add(key));
         }}
         className="rounded p-1 hover:bg-black/10 dark:hover:bg-white/10"
         aria-label="Dismiss quota notice"

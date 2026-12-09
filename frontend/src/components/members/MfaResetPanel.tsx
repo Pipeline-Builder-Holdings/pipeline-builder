@@ -155,12 +155,19 @@ export function MfaResetPanel({
                     </div>
                     <div className="flex gap-2">
                       {!mine && !aboutMe && (
-                        <Button size="xs" readOnly={readOnly} disabled={busy} onClick={() => setApproving(r)}>
+                        <Button size="xs" readOnly={readOnly} disabled={busy} onClick={() => setApproving(r)} aria-label={`Approve the reset for ${r.targetEmail}`}>
                           Approve
                         </Button>
                       )}
                       {!aboutMe && (
-                        <Button size="xs" variant="secondary" readOnly={readOnly} disabled={busy} onClick={() => setDenying(r)}>
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          readOnly={readOnly}
+                          disabled={busy}
+                          onClick={() => setDenying(r)}
+                          aria-label={`${mine ? 'Withdraw' : 'Deny'} the reset for ${r.targetEmail}`}
+                        >
                           {mine ? 'Withdraw' : 'Deny'}
                         </Button>
                       )}

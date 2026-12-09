@@ -1,8 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Request } from 'express';
-import { rollupIds } from './report-helpers.js';
+import { ErrorCode, parseReportInterval, sendBadRequest } from '@pipeline-builder/api-core';
+import { securityBound } from '@pipeline-builder/pipeline-data';
+import type { Request, Response } from 'express';
+import { parseReportBucket, rollupIds } from './report-helpers.js';
 import { cutRange, resolveOrgRetentionWindow, retentionOrgIdFor, type RetentionKind } from './retention-cap.js';
 
 /** What a per-org report reads: its retention-bounded window and rollup org set. */
@@ -40,4 +42,24 @@ export async function resolveReportScope(
   const range = cutRange(req.query, win);
   if ('error' in range) return range;
   return { range, orgIds, minFromMs: win.minFromMs };
+}
+
+/**
+ * The shared front half of a BUCKETED per-org read (the security, flow and
+ * delivery reports): `?interval=`, `?tz=` / `?weekStart=` and the
+ * {@link resolveReportScope} window + rollup, shaped as the scope and bucketing
+ * pipeline-data's analytics reads take. Sends the 400 itself and resolves
+ * `undefined` on bad input.
+ */
+export async function resolveBucketedQuery(req: Request, res: Response, orgId: string, kind: RetentionKind) {
+  const interval = parseReportInterval(req.query);
+  if (typeof interval === 'object') { sendBadRequest(res, interval.error, ErrorCode.VALIDATION_ERROR); return undefined; }
+  const bucket = parseReportBucket(req.query);
+  if ('error' in bucket) { sendBadRequest(res, bucket.error, ErrorCode.VALIDATION_ERROR); return undefined; }
+  const scope = await resolveReportScope(req, orgId, kind);
+  if ('error' in scope) { sendBadRequest(res, scope.error, ErrorCode.VALIDATION_ERROR); return undefined; }
+  return {
+    scope: { orgId, ...(scope.orgIds ? { orgIds: scope.orgIds } : {}), from: securityBound(scope.range.from, bucket.tz), to: securityBound(scope.range.to, bucket.tz) },
+    bucket: { interval, tz: bucket.tz, weekStart: bucket.weekStart },
+  };
 }

@@ -78,3 +78,23 @@ describe('EditDiscountModal redeem-by', () => {
     expect(updateDiscount).toHaveBeenCalledWith('d1', expect.objectContaining({ redeemBy: lastInstantOf(2027, 1, 15) }));
   });
 });
+
+describe('max redemptions — refused up front when the server would 400', () => {
+  // billing's schema: z.number().int().min(1).max(1_000_000).
+  it.each(['2.5', '1000001'])('mint refuses %s without calling the API', async (v) => {
+    render(<MintDiscountModal onClose={jest.fn<AnyFn>()} onCreated={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: 'WELCOME' } });
+    fireEvent.change(screen.getByLabelText(/Max redemptions/), { target: { value: v } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Discount' }));
+    expect(await screen.findByText(/max redemptions must be/i)).toBeInTheDocument();
+    expect(createDiscount).not.toHaveBeenCalled();
+  });
+
+  it.each(['2.5', '1000001'])('edit refuses %s without calling the API', async (v) => {
+    render(<EditDiscountModal discount={discount()} onClose={jest.fn<AnyFn>()} onSaved={jest.fn<AnyFn>()} />);
+    fireEvent.change(screen.getByLabelText('Max redemptions'), { target: { value: v } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText(/max redemptions must be/i)).toBeInTheDocument();
+    expect(updateDiscount).not.toHaveBeenCalled();
+  });
+});

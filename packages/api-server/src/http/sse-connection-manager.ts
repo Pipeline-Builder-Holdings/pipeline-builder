@@ -191,6 +191,8 @@ export class SSEManager {
   readonly logStreamEnabled: boolean;
   /** This manager instance's id — tags relayed frames so we ignore our own echo. */
   private readonly nodeId = randomBytes(8).toString('hex');
+  /** Set by {@link shutdown}: no stream opens after the existing ones were closed. */
+  private closed = false;
 
   constructor(options: SSEManagerOptions = {}) {
     this.maxClientsPerRequest = options.maxClientsPerRequest ?? apiServerConfig.sse.maxClientsPerRequest;
@@ -321,6 +323,7 @@ export class SSEManager {
     // registers under one and every send()/relay writes to another, dropping all
     // frames. Normalizing here (and in send/sendLocal/closeRequest/etc.) unifies them.
     requestId = normalizeRequestId(requestId);
+    if (this.closed) return false;
     // A response that already closed never emits 'close' again, so registering
     // it would leak the entry (and its per-org slot) until the cleanup sweep.
     if (isGone(res)) return false;
@@ -668,6 +671,13 @@ export class SSEManager {
     return async (req: { params: { requestId: string }; query?: { ticket?: unknown } }, res: Response) => {
       const { requestId } = req.params;
 
+      // Shutting down: the open streams were just closed, and one opened now
+      // would hold `server.close` open until the force-exit timer.
+      if (this.closed) {
+        res.status(503).end('Shutting down');
+        return;
+      }
+
       if (!SSE_REQUEST_ID_RE.test(requestId)) {
         res.status(400).end('Invalid requestId format');
         return;
@@ -812,6 +822,7 @@ export class SSEManager {
    * Shutdown the SSE manager and close all connections
    */
   shutdown(): void {
+    this.closed = true;
     if (this.cleanupInterval) {
       clearInterval(this.cleanupInterval);
       this.cleanupInterval = null;

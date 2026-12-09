@@ -173,8 +173,8 @@ async function postSubscription(orgId: string, planId: string, idempotencyKey: s
  * else stops at once: a retry seconds later cannot fix a credential or a plan.
  */
 async function attemptWithRetry(orgId: string, planId: string, idempotencyKey: string): Promise<{ answer: BillingAnswer; attempts: number }> {
-  const max = Math.max(1, config.billing.provisionRetryAttempts);
-  const baseMs = Math.max(0, config.billing.provisionRetryBaseMs);
+  const max = config.billing.provisionRetryAttempts;
+  const baseMs = config.billing.provisionRetryBaseMs;
 
   let answer: BillingAnswer = { kind: 'transient', status: undefined, code: undefined, error: 'not attempted' };
   let attempts = 0;
@@ -423,7 +423,7 @@ export async function reconcilePendingBillingSubscriptions(): Promise<BillingRec
   const pending = await authService.listPendingBillingOrgs(config.billing.reconcileBatchSize);
   summary.scanned = pending.length;
 
-  const jitterMax = Math.max(0, config.billing.reconcileJitterMs);
+  const jitterMax = config.billing.reconcileJitterMs;
   // Isolated per org: the listing is oldest-first, so an org that threw on every
   // pass would otherwise abort every pass at the same place and nothing behind
   // it would ever reconcile. Its marker stays; the pass then fails loudly.

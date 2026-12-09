@@ -58,7 +58,7 @@ const GIB = 1024 ** 3;
  * volumeClaimTemplate each one's claims come from. Kubernetes names those claims
  * `<template>-<statefulset>-<ordinal>`.
  */
-export const TEMPLATED_STATEFULSETS: readonly { statefulSet: string; template: string }[] = [
+const TEMPLATED_STATEFULSETS: readonly { statefulSet: string; template: string }[] = [
   { statefulSet: 'rustfs', template: 'data' },
   { statefulSet: 'redis', template: 'data' },
   { statefulSet: 'postgres-replica', template: 'postgres-replica-data' },

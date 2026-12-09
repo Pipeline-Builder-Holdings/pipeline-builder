@@ -32,6 +32,7 @@ type FakeJob = { id: string; name: string; data: any; state: string; remove: Any
 let jobs: FakeJob[] = [];
 const fakeQueue = (queue: string) => ({
   getJobs: async (types: string[]) => jobs.filter((j) => j.data.__queue === queue && types.includes(j.state)),
+  getJob: async (id: string) => jobs.find((j) => j.data.__queue === queue && j.id === id),
 });
 const job = (id: string, state: string, data: Record<string, unknown>, name = 'build', queue = 'tier'): FakeJob => {
   const j: FakeJob = { id, name, state, data: { ...data, __queue: queue }, remove: jest.fn(async () => { jobs = jobs.filter((x) => x !== j); }) };
@@ -113,6 +114,28 @@ describe('in-flight builds and remediations of a name', () => {
     expect(jobs.map((j) => j.id).sort()).toEqual(['2', '3']);
     expect(mockRelease).toHaveBeenCalledTimes(2);
     expect(mockCleanup).toHaveBeenCalledWith({ contextDir: '/tmp/1', s3Key: '1.zip' });
+  });
+
+  it('REGRESSION: a DLQ record whose hand-off never landed gives its slot back; one whose hand-off landed does not', async () => {
+    // The DLQ processor marks `slotHandedOff` BEFORE its add. Mid-retry after a
+    // failed add, the record carries the mark with no re-queued job owning the
+    // slot — cancelling it used to leak that slot.
+    const stuck = build('6', 'delayed', 'lint', 'org-1', 'dlq');
+    stuck.data.slotHandedOff = true;
+    jobs = [stuck];
+    await inflight.cancelQueued('org-1', 'lint', {} as never);
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect((mockRelease.mock.calls[0]![0] as FakeJob).data.slotHandedOff).toBeUndefined();
+
+    // Landed: the re-queued `dlq-retry:<id>` job owns the slot (and is cancelled
+    // here too, releasing it); the record keeps its mark, so no second release.
+    mockRelease.mockClear();
+    const handedOff = build('7', 'delayed', 'lint', 'org-1', 'dlq');
+    handedOff.data.slotHandedOff = true;
+    jobs = [build('dlq-retry:7', 'waiting'), handedOff];
+    await inflight.cancelQueued('org-1', 'lint', {} as never);
+    expect(mockRelease).toHaveBeenCalledTimes(2);
+    expect(handedOff.data.slotHandedOff).toBe(true);
   });
 
   it('waits for running ones, and gives up after the wait (the store then refuses them)', async () => {

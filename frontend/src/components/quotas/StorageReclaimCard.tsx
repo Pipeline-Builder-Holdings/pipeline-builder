@@ -11,6 +11,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { RetryError } from '@/components/ui/RetryError';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useFetch } from '@/hooks/useFetch';
+import { useMutation } from '@/hooks/useMutation';
 import { formatError } from '@/lib/constants';
 import { formatBytes } from '@/lib/format';
 import type { ReclaimCandidate, StorageReclaimPlan } from '@/types';
@@ -74,15 +75,28 @@ export function StorageReclaimCard() {
   // reclaimable, which is what lets them ask someone who can.
   const canRead = can('plugins:read');
   const canManage = can('plugins:write');
-  const [pruning, setPruning] = useState<string | null>(null);
   /** The version awaiting confirmation: retiring deletes its image for good. */
   const [confirming, setConfirming] = useState<ReclaimCandidate | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const { data, loading, error: loadError, refetch } = useFetch<StorageReclaimPlan | null>(
     async (signal) => (await api.getStorageReclaim({ signal })).data ?? null,
     [canRead],
     { enabled: canRead },
   );
+  // A `useMutation` for its synchronous lock: the dialog's busy state disables
+  // "Retire version" only a render later, so a double click would otherwise
+  // send a second delete for a version the first already removed.
+  const pruneM = useMutation({
+    fn: async (c: ReclaimCandidate) => {
+      await api.pruneStorageVersion(c.repo, c.tag);
+      await refetch();
+    },
+    // A 409 here (shown inline) is the server re-checking at the moment of
+    // deletion — a pipeline may have started using the version since this list was read.
+  });
+  // The dialog stays open until the retire settles, so the candidate it holds
+  // is the one being retired — its row reads "Retiring…".
+  const pruning = pruneM.pending && confirming ? `${confirming.repo}:${confirming.tag}` : null;
+  const error = pruneM.error;
 
   // Only the FIRST read hides the card: the re-read after a retire keeps the
   // list (and any refusal message) on screen.
@@ -98,22 +112,6 @@ export function StorageReclaimCard() {
     );
   }
   if (!data || data.candidates.length === 0) return null;
-
-  const prune = async (c: ReclaimCandidate) => {
-    const key = `${c.repo}:${c.tag}`;
-    setPruning(key);
-    setError(null);
-    try {
-      await api.pruneStorageVersion(c.repo, c.tag);
-      await refetch();
-    } catch (err) {
-      // A 409 here is the server re-checking at the moment of deletion — a
-      // pipeline may have started using the version since this list was read.
-      setError(formatError(err));
-    } finally {
-      setPruning(null);
-    }
-  };
 
   return (
     <Card>
@@ -193,7 +191,7 @@ export function StorageReclaimCard() {
           confirmLabel="Retire version"
           tone="danger"
           loading={pruning !== null}
-          onConfirm={() => { const c = confirming; void prune(c).finally(() => setConfirming(null)); }}
+          onConfirm={() => { void pruneM.run(confirming).then(() => setConfirming(null)); }}
           onCancel={() => setConfirming(null)}
         >
           <p className="text-sm text-fg-muted">

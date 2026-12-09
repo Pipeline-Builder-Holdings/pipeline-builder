@@ -38,7 +38,7 @@ export function MessagesThreadPanel({ selectedMessage, casesByThread, ...threadP
           // inline edit belong to ONE thread — without a remount, text
           // typed in thread A would be sent into thread B.
           key={selectedMessage.id}
-          supportCase={selectedMessage ? casesByThread?.[selectedMessage.id] : undefined}
+          supportCase={casesByThread?.[selectedMessage.id]}
           rootMessage={selectedMessage}
           {...threadProps}
         />

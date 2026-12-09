@@ -23,10 +23,14 @@ import { JsonPreviewPanel } from './JsonPreviewPanel';
 import { useBuilderWizard } from '@/hooks/useBuilderWizard';
 import CollapsibleSection from './editors/CollapsibleSection';
 import { WIZARD_STEPS } from '@/lib/wizard-validation';
-import { useIsDirty } from '@/hooks/useIsDirty';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import { BLANK_EDITABLE_INPUT, templateInputsProblem, toEditableInputs, toTemplateInputs, type EditableInput } from '@/lib/template-inputs';
 import { TemplateInputsEditor } from './editors/TemplateInputsEditor';
+
+/** The template fields this modal owns, as one comparable value. */
+function ownFieldsKey(f: { name: string; category: string; visibility: TemplateVisibility; inputs: EditableInput[] }): string {
+  return JSON.stringify([f.name, f.category, f.visibility, f.inputs]);
+}
 
 /** Props for {@link EditTemplateModal}. */
 interface EditTemplateModalProps {
@@ -72,8 +76,11 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
   const { currentStep, setCurrentStep, next: handleNext, prev: handlePrevious, reset: resetWizard, scrollRef, preview } = useBuilderWizard(formRef);
   // The builder owns the bulk of the form, so it reports its own edits; the
   // fields this modal owns are compared here. Together they gate the discard prompt.
+  // The baseline is the fetched record (re-taken after a save), not the list
+  // row this opened with: the row may omit `inputs`, so seeding them is not an edit.
   const [formDirty, setFormDirty] = useState(false);
-  const ownFieldsDirty = useIsDirty({ name, category, visibility, inputs });
+  const [ownBaseline, setOwnBaseline] = useState<string | null>(null);
+  const ownFieldsDirty = ownBaseline !== null && ownFieldsKey({ name, category, visibility, inputs }) !== ownBaseline;
 
   const autoClose = useAutoCloseTimer();
 
@@ -99,7 +106,9 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     setName(fullTemplate.name);
     setCategory(fullTemplate.category);
     setVisibility(fullTemplate.visibility ?? 'private');
-    setInputs(toEditableInputs(fullTemplate.inputs));
+    const seededInputs = toEditableInputs(fullTemplate.inputs);
+    setInputs(seededInputs);
+    setOwnBaseline(ownFieldsKey({ name: fullTemplate.name, category: fullTemplate.category, visibility: fullTemplate.visibility ?? 'private', inputs: seededInputs }));
   }, [fullTemplate]);
 
   // Resolved template data (fetched by ID, or fallback to list data).
@@ -166,6 +175,9 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     });
 
     if (response?.success) {
+      // Saved: nothing is unsaved during the close window.
+      formRef.current?.markPristine();
+      setOwnBaseline(ownFieldsKey({ name, category, visibility, inputs }));
       setSuccess('Template updated successfully!');
       onSaved();
       autoClose.schedule(onClose, 1500);
@@ -215,7 +227,9 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
 
   const jsonPreview = <JsonPreviewPanel preview={preview} edit={{ subject: 'template', disabled: loading }} />;
 
-  const footer = (
+  // A function footer: Modal hands it the guarded close, so Cancel asks before
+  // discarding unsaved edits exactly as Escape / the backdrop / the X do.
+  const footer = (requestClose: () => void) => (
     <div className="flex items-center justify-between">
       <Button
         variant="secondary"
@@ -226,7 +240,7 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
       </Button>
 
       <div className="flex items-center space-x-3">
-        <Button variant="secondary" onClick={onClose} disabled={loading}>
+        <Button variant="secondary" onClick={requestClose} disabled={loading}>
           Cancel
         </Button>
 

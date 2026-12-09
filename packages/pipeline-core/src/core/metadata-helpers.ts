@@ -53,9 +53,10 @@ export function resolveFailureBehavior(category?: string, authored?: 'fail' | 'w
 
 /**
  * The first command of a step's install and build phases: `cd` into the
- * `WORKDIR` metadata/env value (default `./`, the checked-out source).
+ * `WORKDIR` metadata/env value (default `./`, the checked-out source). Quoted,
+ * so a path with a space is one path rather than split and globbed.
  */
-export const STEP_BOOTSTRAP_CMD = 'export WORKDIR=${WORKDIR:-./}; cd ${WORKDIR}';
+export const STEP_BOOTSTRAP_CMD = 'export WORKDIR="${WORKDIR:-./}"; cd "${WORKDIR}"';
 
 /**
  * Wrap build commands based on failure behavior.

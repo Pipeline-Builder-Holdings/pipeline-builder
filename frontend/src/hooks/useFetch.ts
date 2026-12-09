@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runCancellableFetch } from './internal/fetchCore';
 import { useTagEpoch } from './internal/useTagEpoch';
-import { useStableDeps } from './useLatest';
+import { sameElements, useStableDeps } from './useLatest';
 
 /**
  * Generic "fetch-once-or-on-deps-change" hook.
@@ -72,11 +72,6 @@ export interface UseFetchOptions<T> {
   tags?: ReadonlyArray<string>;
 }
 
-/** Element-wise `Object.is` — the comparison React applies to effect deps. */
-function sameDeps(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean {
-  return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
-}
-
 interface Stamped<V> { value: V; deps: ReadonlyArray<unknown> }
 
 export function useFetch<T>(
@@ -131,7 +126,7 @@ export function useFetch<T>(
     if (!keepPreviousData) {
       // Drop a stored answer for other deps, so going back to them later
       // can't resurface it while their re-read is in flight.
-      setLoaded((prev) => (prev && sameDeps(prev.deps, runDeps) ? prev : null));
+      setLoaded((prev) => (prev && sameElements(prev.deps, runDeps) ? prev : null));
     }
     let ok = false;
     return runCancellableFetch((signal) => fetcherRef.current(signal), {
@@ -160,10 +155,10 @@ export function useFetch<T>(
   }, [runDeps, tick, tagEpoch, enabled, clearDataOnError, keepPreviousData]);
 
   const current = (s: Stamped<unknown> | null) =>
-    !!s && (keepPreviousData || (enabled && sameDeps(s.deps, deps)));
+    !!s && (keepPreviousData || (enabled && sameElements(s.deps, deps)));
   const data = current(loaded) ? loaded!.value : null;
   const error = current(failed) ? failed!.value : null;
-  const loading = enabled && (!settled || !sameDeps(startedFor, deps));
+  const loading = enabled && (!settled || !sameElements(startedFor, deps));
 
   const refetch = useCallback(() => new Promise<boolean>((resolve) => {
     waitersRef.current.push(resolve);

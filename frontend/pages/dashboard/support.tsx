@@ -59,7 +59,7 @@ export default function SupportPage() {
   const cases = useCursorPages<SupportCaseSummary>(async (cursor) => {
     const res = await api.getSupportCases(cursor ? { cursor } : {});
     return { items: res.data?.cases ?? [], hasMore: !!res.data?.hasMore, nextCursor: res.data?.nextCursor };
-  }, []);
+  }, [], { enabled: isReady && entitled });
 
   // The ACCOUNT's one-time incident balance — read whether or not the org holds
   // a support add-on, because an incident is exactly the door for an org that

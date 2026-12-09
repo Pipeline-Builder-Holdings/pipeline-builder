@@ -90,6 +90,7 @@ const changeSubscription = jest.fn<AnyFn>();
 const cancelSubscription = jest.fn<AnyFn>();
 const getBillingUsage = jest.fn<AnyFn>();
 const getBundles = jest.fn<AnyFn>();
+const getCurrentCharges = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => {
   const overrides: Record<string, unknown> = {
     getPlans: (...a: unknown[]) => getPlans(...a),
@@ -98,6 +99,7 @@ jest.mock('@/lib/api', () => {
     changeSubscription: (...a: unknown[]) => changeSubscription(...a),
     getSubscription: (...a: unknown[]) => getSubscription(...a),
     getBundles: (...a: unknown[]) => getBundles(...a),
+    getCurrentCharges: (...a: unknown[]) => getCurrentCharges(...a),
   };
   const api = new Proxy({}, { get: (_t, k: string) => overrides[k] ?? (() => Promise.resolve({ success: true, data: null })) });
   return { __esModule: true, default: api, ApiError: class extends Error {} };
@@ -116,6 +118,7 @@ describe('BillingPage', () => {
     cancelSubscription.mockResolvedValue({ success: true });
     getBillingUsage.mockResolvedValue({ success: true, data: null });
     getBundles.mockResolvedValue({ success: true, data: { bundles: [{ id: 'b1', name: 'Seat pack' }], selfService: true, comboDiscounts: [] } });
+    getCurrentCharges.mockReset().mockResolvedValue({ success: true, data: { priceBreakdown: null } });
     mockAuthGuard({ isAdmin: true, user: { id: 'u1', organizationId: 'org-1' }, can: () => true });
   });
 
@@ -226,5 +229,27 @@ describe('BillingPage', () => {
     expect(await screen.findByText(/couldn't load the add-on catalog/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/Add-on grid/)).toBeInTheDocument();
+  });
+
+  it('exposes which billing interval is selected to assistive tech', async () => {
+    mockRouter.query = { tab: 'billing', section: 'plans' };
+    render(<BillingPage />);
+    const monthly = await screen.findByRole('button', { name: 'Monthly' });
+    const annual = screen.getByRole('button', { name: /^Annual/ });
+    expect(monthly).toHaveAttribute('aria-pressed', 'true');
+    expect(annual).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(annual);
+    expect(annual).toHaveAttribute('aria-pressed', 'true');
+    expect(monthly).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('re-reads the current charges after a billing change made on the Overview, so the itemized bill is not stale', async () => {
+    render(<BillingPage />);
+    await waitFor(() => expect(getCurrentCharges).toHaveBeenCalledTimes(1));
+    // Any write on this tab (an offer basket, cancel, reactivate) runs the same reload.
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel subscription' }));
+    await waitFor(() => expect(cancelSubscription).toHaveBeenCalled());
+    await waitFor(() => expect(getCurrentCharges).toHaveBeenCalledTimes(2));
   });
 });

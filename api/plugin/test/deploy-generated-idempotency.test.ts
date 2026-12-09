@@ -592,6 +592,8 @@ describe('POST /deploy-generated — plugin identity', () => {
     ['a name with a path separator', { name: 'tools/../system/trivy' }],
     ['a name with a CR/LF', { name: 'trivy\r\nBcc: x' }],
     ['a non-semver version', { version: 'latest' }],
+    // The image's Docker tag IS the version, and a tag has no `+`: the build refused it late.
+    ['a version with +build metadata', { version: '1.0.0+build.5' }],
   ])('refuses %s with 400 before the idempotency claim, quota and build', async (_label, over) => {
     const { validateBody } = await import('@pipeline-builder/api-core') as any;
     validateBody.mockReturnValueOnce({ ok: true, value: { ...valid, ...over } });

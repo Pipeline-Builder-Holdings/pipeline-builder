@@ -10,8 +10,8 @@ import { complianceRuleService } from './compliance-rule-service.js';
 
 const logger = createLogger('policy-service');
 
-export type CompliancePolicy = typeof schema.compliancePolicy.$inferSelect;
-export type CompliancePolicyInsert = typeof schema.compliancePolicy.$inferInsert;
+type CompliancePolicy = typeof schema.compliancePolicy.$inferSelect;
+type CompliancePolicyInsert = typeof schema.compliancePolicy.$inferInsert;
 type CompliancePolicyUpdate = Partial<Omit<CompliancePolicy, 'id' | 'createdAt' | 'createdBy'>>;
 
 export class CompliancePolicyService extends CrudService<
@@ -66,10 +66,31 @@ export class CompliancePolicyService extends CrudService<
     const before = data.isActive === undefined ? null : await this.findById(id, orgId);
     const updated = await super.update(id, data, orgId, userId, options);
     if (updated && before && before.isActive !== updated.isActive) {
-      await complianceRuleService.onPolicyActivationChanged(updated.id, updated.orgId, userId).catch((err) =>
-        logger.warn('Failed to apply policy activation change', { policyId: updated.id, orgId: updated.orgId, ...logFields.failure(err) }));
+      await this.applyActivationChange(updated, userId);
     }
     return updated;
+  }
+
+  /**
+   * Soft-delete a policy. Deleting a grouping leaves its rules in force (a
+   * tombstone is not a deactivated policy — see
+   * `ComplianceRuleService.inactivePolicyIds`), so deleting a policy that was
+   * DEACTIVATED puts its rules back into enforcement: dropped caches and a
+   * rescan, exactly as reactivating it would.
+   */
+  async delete(id: string, orgId: string, userId: string): Promise<CompliancePolicy | null> {
+    const before = await this.findById(id, orgId);
+    const deleted = await super.delete(id, orgId, userId);
+    if (deleted && before?.isActive === false) {
+      await this.applyActivationChange(deleted, userId);
+    }
+    return deleted;
+  }
+
+  /** Re-derive enforcement for a policy whose rules entered or left the enforced set. Never throws. */
+  private async applyActivationChange(policy: CompliancePolicy, userId: string): Promise<void> {
+    await complianceRuleService.onPolicyActivationChanged(policy.id, policy.orgId, userId).catch((err) =>
+      logger.warn('Failed to apply policy activation change', { policyId: policy.id, orgId: policy.orgId, ...logFields.failure(err) }));
   }
 
   /**
@@ -121,9 +142,13 @@ export class CompliancePolicyService extends CrudService<
       }
       return created as CompliancePolicy;
     });
-    // Cached rule sets carry `policyId` into violations: drop them so
-    // enforcement reports the new policy at once, not at TTL.
-    if (linkedAny) {
+    if (linkedAny && policy.isActive === false) {
+      // Grouping rules under an INACTIVE policy switches them off: the same
+      // dropped caches (subscribers' included) and rescan as deactivating it.
+      await this.applyActivationChange(policy, userId);
+    } else if (linkedAny) {
+      // Cached rule sets carry `policyId` into violations: drop them so
+      // enforcement reports the new policy at once, not at TTL.
       await complianceRuleService.invalidateRulesCache(policy.orgId).catch((err) =>
         logger.warn('Failed to invalidate rules cache after policy create', { orgId: policy.orgId, ...logFields.failure(err) }));
     }

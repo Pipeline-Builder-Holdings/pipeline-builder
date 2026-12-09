@@ -102,8 +102,9 @@ export function createPat(program: Command): void {
         }
 
         // Validate expiry → seconds.
-        const days = Math.floor(Number(options.expiresDays));
-        if (!Number.isFinite(days) || days < 1 || days > MAX_EXPIRES_DAYS) {
+        // Whole digits only: `Math.floor(Number('1.9'))` minted a 1-day key.
+        const days = /^\d+$/.test(String(options.expiresDays).trim()) ? Number(options.expiresDays) : NaN;
+        if (!Number.isSafeInteger(days) || days < 1 || days > MAX_EXPIRES_DAYS) {
           printError(`--expires-days must be an integer between 1 and ${MAX_EXPIRES_DAYS}`);
           process.exit(ERROR_CODES.VALIDATION);
         }

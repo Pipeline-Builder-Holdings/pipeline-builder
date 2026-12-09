@@ -7,13 +7,10 @@ import { Input } from '@/components/ui/Input';
 import { useCombobox } from '@/hooks/useCombobox';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useFetch } from '@/hooks/useFetch';
-// The FRONTEND's copy, not api-core's: importing the api-core barrel here pulls
-// in express, which has no TextDecoder under jsdom, and took out every suite
-// that renders this picker at LOAD. `@/lib/tiers` holds the same list and
-// plan-tier-presets.test.ts now asserts it equals api-core's, so the drift this
-// import was meant to prevent is covered by a test instead.
+// The browser-safe `tier-limits` subpath, not the api-core barrel: the barrel
+// pulls in express, which has no TextDecoder under jsdom.
 import { TEAM_CAPABLE_TIERS } from '@pipeline-builder/api-core/tier-limits';
-import type { TierKey } from '@/lib/tiers';
+import { getTierMeta, type TierKey } from '@/lib/tiers';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 
@@ -33,6 +30,15 @@ export interface ParentOrgOption {
  * is every org's tier when billing is disabled.
  */
 const TEAM_TIERS = TEAM_CAPABLE_TIERS;
+/**
+ * The purchasable team-capable plans, named for the copy ("Team, Business or
+ * Enterprise"). `unlimited` is searched but never named: it is not a plan anyone
+ * can pick, only the tier every org has when billing is off.
+ */
+export const TEAM_PLAN_NAMES = (() => {
+  const names = TEAM_TIERS.filter((t) => t !== 'unlimited').map((t) => getTierMeta(t).label);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('');
+})();
 /** Rows fetched per tier per keystroke — a picker, not a listing. */
 const PAGE = 20;
 
@@ -62,14 +68,13 @@ async function searchEligibleParents(
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const NO_OPTIONS: ParentOrgOption[] = [];
+
 /**
  * Typeahead over {@link searchEligibleParents}. Shows the selection as a chip;
  * clearing it re-opens the search. Only eligible roots are ever offered, so a
  * pick can't be refused for tier or nesting depth.
  */
-
-const NO_OPTIONS: ParentOrgOption[] = [];
-
 export function EligibleParentPicker({
   value,
   onChange,
@@ -137,7 +142,7 @@ export function EligibleParentPicker({
         onChange={box.handleInputChange}
         onFocus={() => box.setOpen(true)}
         onKeyDown={(e) => box.handleKeyDown(e, options, select)}
-        placeholder="Search Team or Enterprise organizations…"
+        placeholder={`Search ${TEAM_PLAN_NAMES} organizations…`}
         aria-label={label}
         autoComplete="off"
         disabled={disabled}
@@ -152,7 +157,7 @@ export function EligibleParentPicker({
             <div role="alert" className="px-3 py-2 text-danger">{error}</div>
           ) : options.length === 0 ? (
             <div className="px-3 py-2 text-fg-muted">
-              No matching top-level organizations on the Team or Enterprise plan.
+              No matching top-level organizations on the {TEAM_PLAN_NAMES} plan.
             </div>
           ) : options.map((o, i) => (
             <button
@@ -174,7 +179,7 @@ export function EligibleParentPicker({
         </div>
       )}
       <p className="text-xs text-fg-muted">
-        Only top-level organizations on the Team or Enterprise plan can have teams.
+        Only top-level organizations on the {TEAM_PLAN_NAMES} plan can have teams.
       </p>
     </div>
   );

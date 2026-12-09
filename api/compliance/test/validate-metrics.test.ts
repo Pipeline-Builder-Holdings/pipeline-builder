@@ -35,7 +35,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
 jest.unstable_mockModule('../src/helpers/evaluate-entity.js', () => ({
   evaluateEntity: jest.fn(async () => {
     if (verdict === null) throw new Error('rules unavailable');
-    return { result: { passed: !verdict.blocked, rulesEvaluated: 1, rulesSkipped: 0, exemptionsApplied: [], ...verdict }, deferredFields: [] as string[] };
+    return { result: { passed: !verdict.blocked, rulesEvaluated: 1, rulesSkipped: 0, exemptionsApplied: [], ...verdict }, deferredFields: [] as string[], unresolved: [] as string[] };
   }),
 }));
 jest.unstable_mockModule('../src/helpers/compliance-check-log.js', () => ({ logComplianceCheck: (...a: unknown[]) => mockLogCheck(...a) }));

@@ -6,7 +6,7 @@ import { ChevronRight, ChevronDown, Activity } from 'lucide-react';
 import { CopyableId } from '@/components/ui/CopyableId';
 import { Button } from '@/components/ui/Button';
 import { CopyButton } from '@/components/ui/CopyButton';
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
+import { useCopyToClipboard, type CopyState } from '@/hooks/useCopyToClipboard';
 import { COPY_FEEDBACK_RESET_MS } from '@/lib/constants';
 import { parseLogLine } from '@/lib/log-line';
 import { normalizeLevel, type LogEntry, type LogLevel } from '@/types/logs';
@@ -32,6 +32,13 @@ const LEVEL_TEXT: Record<LogLevel | 'unknown', string> = {
   info: 'text-success',
   debug: 'text-fg-muted',
   unknown: 'text-fg-muted',
+};
+
+/** "Copy as JSON" button text per clipboard-write outcome — a refused write says so. */
+const JSON_COPY_LABEL: Record<CopyState, string> = {
+  idle: 'Copy as JSON',
+  copied: 'Copied JSON',
+  failed: 'Clipboard unavailable',
 };
 
 /** Labels rendered as the inline prefix; the rest go in the detail table. */
@@ -100,7 +107,7 @@ export function LogEntryRow({ entry, wrap, showOrg, onShowContext }: LogEntryRow
               size="xs"
               onClick={() => copyJson(JSON.stringify({ time: entry.time, line: entry.line, labels: entry.labels }, null, 2))}
             >
-              {jsonCopyState === 'copied' ? 'Copied JSON' : 'Copy as JSON'}
+              {JSON_COPY_LABEL[jsonCopyState]}
             </Button>
             {onShowContext && (
               <button

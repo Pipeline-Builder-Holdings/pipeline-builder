@@ -55,12 +55,6 @@ type Resource =
   | 'compliance-rule' | 'compliance-policy'
   | 'dashboard' | 'alert-rule' | 'alert-destination';
 
-/**
- * Per-resource registry: labels + a list-deleted loader (throws on failure so
- * `useFetch` surfaces it) + a step-up-gated restore call. Adding a resource
- * (once its backend grows a list-deleted route) is a single entry here plus a
- * widening of the `Resource` union — no branching in the component body.
- */
 /** One page request. Ignored by an unpaged loader (its route returns every tombstone). */
 interface PageRequest { limit: number; offset: number }
 
@@ -179,6 +173,12 @@ function alertDestinationToRow(d: AlertDestination): DeletedRow {
   return { id: d.id, name: `${d.label || d.id} (${d.channel})`, deletedAt: d.deletedAt, deletedBy: d.deletedBy };
 }
 
+/**
+ * Per-resource registry: labels + a list-deleted loader (throws on failure so
+ * `useFetch` surfaces it) + step-up-gated restore and purge calls. Adding a resource
+ * (once its backend grows a list-deleted route) is a single entry here plus a
+ * widening of the `Resource` union — no branching in the component body.
+ */
 const RESOURCES: Record<Resource, ResourceConfig> = {
   pipeline: {
     labels: { singular: 'pipeline', plural: 'pipelines' },
@@ -326,7 +326,6 @@ export function RecentlyDeletedPanel({ resource, canRestoreRow, onRestored }: {
         nextOffset.current = DELETED_PAGE_SIZE;
         setHasMore(page.hasMore);
       },
-      onError: (err) => toast.error(formatError(err, `Failed to load deleted ${labels.plural}`)),
     },
   );
   const loadError = loadErrorFailure ? formatError(loadErrorFailure, `Failed to load deleted ${labels.plural}`) : null;
@@ -485,6 +484,7 @@ export function RecentlyDeletedPanel({ resource, canRestoreRow, onRestored }: {
             size="xs"
             onClick={() => setPendingRestore(r)}
             disabled={restoring === r.id}
+            aria-label={`Restore ${labels.singular} "${r.name}"`}
             className="gap-1 text-brand hover:text-brand-strong"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Restore
@@ -494,6 +494,7 @@ export function RecentlyDeletedPanel({ resource, canRestoreRow, onRestored }: {
             size="xs"
             onClick={() => setPendingPurge(r)}
             disabled={purging === r.id}
+            aria-label={`Purge ${labels.singular} "${r.name}"`}
             className="gap-1 text-danger hover:text-danger-strong"
           >
             <Trash2 className="w-3.5 h-3.5" /> Purge

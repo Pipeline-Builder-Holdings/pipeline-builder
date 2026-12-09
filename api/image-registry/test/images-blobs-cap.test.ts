@@ -23,9 +23,9 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
   withRoute: (h: Function) => async (req: any, res: any) => { await h({ req, res, ctx: { log: jest.fn() } }); },
 }));
-jest.unstable_mockModule('../src/services/registry-client.js', () => registryClientMock({
-  headBlob: async () => ({ contentLength: 3 * 1024 * 1024 }),
-}));
+const headBlob = jest.fn(async () => ({ contentLength: 3 * 1024 * 1024 }));
+const getBlobStream = jest.fn<() => Promise<any>>();
+jest.unstable_mockModule('../src/services/registry-client.js', () => registryClientMock({ headBlob, getBlobStream }));
 jest.unstable_mockModule('../src/routes/images/repo-access.js', () => ({ canReadRepo: () => true }));
 
 const { registerBlobRoutes } = await import('../src/routes/images/images-blobs.js');
@@ -42,6 +42,25 @@ describe('blob proxy cap message', () => {
     expect(res.status).toHaveBeenCalledWith(413);
     expect(json).toHaveBeenCalledWith({ message: expect.stringContaining('2 MiB') });
     expect(json).not.toHaveBeenCalledWith({ message: expect.stringContaining('5MB') });
+  });
+});
+
+describe('blob proxy: a GET larger than its HEAD', () => {
+  it('refuses (413) when the GET announces more than the cap, without streaming a byte', async () => {
+    // HEAD said 1 MiB; the blob GET answers 3 MiB (it changed, or the HEAD lied).
+    headBlob.mockResolvedValueOnce({ contentLength: 1024 * 1024 });
+    const { PassThrough } = await import('stream');
+    const stream = new PassThrough();
+    getBlobStream.mockResolvedValueOnce({ stream, contentType: 'application/json', contentLength: 3 * 1024 * 1024 });
+    const routes: any[] = [];
+    registerBlobRoutes({ get: (...a: any[]) => routes.push(a) } as any);
+    const handler = routes[0].at(-1);
+    const json = jest.fn();
+    const res = { status: jest.fn((_s: number) => ({ json })), setHeader: jest.fn(), headersSent: false };
+    await handler({ params: { name: 'org-acme/app', digest: `sha256:${'a'.repeat(64)}` }, user: {}, on: jest.fn() }, res);
+    expect(res.status).toHaveBeenCalledWith(413);
+    expect(res.setHeader).not.toHaveBeenCalledWith('Content-Length', String(3 * 1024 * 1024));
+    expect(stream.destroyed).toBe(true);
   });
 });
 

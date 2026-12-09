@@ -25,7 +25,7 @@ import { createInternalOrgPurgeRoutes, OPS_INTERNAL_MOUNT } from './routes/inter
 import observabilityRoutes from './routes/observability.js';
 
 /** The Alertmanager relay webhook (its own burst bucket — see middleware/limiters.ts). */
-export const ALERT_WEBHOOK_PATH = '/observability/alert-webhook';
+const ALERT_WEBHOOK_PATH = '/observability/alert-webhook';
 
 /**
  * The PagerDuty inbound acknowledgement webhook. PagerDuty signs the exact

@@ -43,7 +43,7 @@ it('forwards the triggeredBy filter to the scan list', async () => {
   render(<ScanManager />);
   await screen.findByRole('button', { name: 'Cancel scan' });
   fireEvent.change(screen.getByRole('combobox', { name: 'Filter scans by trigger' }), { target: { value: 'scheduled' } });
-  await waitFor(() => expect(getScans).toHaveBeenLastCalledWith(expect.objectContaining({ triggeredBy: 'scheduled' })));
+  await waitFor(() => expect(getScans).toHaveBeenLastCalledWith(expect.objectContaining({ triggeredBy: 'scheduled' }), { signal: expect.any(AbortSignal) }));
 });
 
 it('confirms before cancelling a running scan', async () => {
@@ -94,4 +94,13 @@ it('offers Cancel scan on a queued (pending) scan too', async () => {
   const dialog = screen.getByRole('dialog');
   fireEvent.click(Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Cancel scan')!);
   await waitFor(() => expect(cancelScan).toHaveBeenCalledWith('scan-1'));
+});
+
+it('says the scan list failed to load (with a retry) instead of "No scans found."', async () => {
+  getScans.mockRejectedValueOnce(new Error('compliance down'));
+  render(<ScanManager />);
+  expect(await screen.findByText(/compliance down/)).toBeInTheDocument();
+  expect(screen.queryByText('No scans found.')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByRole('button', { name: 'Cancel scan' });
 });

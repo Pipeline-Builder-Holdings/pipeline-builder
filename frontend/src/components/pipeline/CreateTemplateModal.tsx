@@ -268,9 +268,10 @@ export function CreateTemplateModal({ pipeline, draft, canPublish, onClose, onCr
     await createM.run(sourceProps);
   };
 
-  const footer = (
+  // Cancel takes Modal's guarded close: it asks before discarding a half-built template.
+  const footer = (requestClose: () => void) => (
     <ModalFooter
-      onCancel={onClose}
+      onCancel={requestClose}
       onConfirm={handleCreate}
       loading={saving}
       confirmDisabled={!sourceProps || !name.trim()}

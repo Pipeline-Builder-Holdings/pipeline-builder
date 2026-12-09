@@ -27,12 +27,15 @@ const cleanupBuildArtifacts = jest.fn();
 // connections live in connections.js, slot release in build-quota.js, and the
 // build context/artifact and build-event helpers in build-workspace.js /
 // build-failures.js, so each is mocked at its own specifier.
+/** Tier queues the hand-off lookup probes for a `dlq-retry:<id>` job. */
+const tierQueues: Array<{ getJob: (id: string) => Promise<unknown> }> = [];
 const dlqQueue = { getJobs: jest.fn<(states: string[]) => Promise<unknown[]>>(), getJobCounts: jest.fn<(...s: string[]) => Promise<Record<string, number>>>(), add: jest.fn(), obliterate: jest.fn<() => Promise<void>>() };
 jest.unstable_mockModule('../src/queue/connections.js', () => ({
   DLQ_NAME: 'plugin-build-dlq',
   getBuildCfg: () => ({ dlqMaxSize: 3, dlqMaxAttempts: 3, dlqBackoffBaseMs: 1000, maxAttempts: 2 }),
   getConnectionForDb: () => ({}),
   getDeadLetterQueue: () => dlqQueue,
+  getAllTierQueues: () => tierQueues.map((queue) => ({ tier: 'developer', queue })),
   totalAttemptBudget: () => 8,
   getTierQueue: jest.fn(),
   getOrgTier: jest.fn(),
@@ -242,6 +245,32 @@ describe('purgeDlq', () => {
 
     expect(cleanupBuildArtifacts).toHaveBeenCalledTimes(1);
     expect(releasePluginQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it('REGRESSION: a mid-retry record whose hand-off never landed gives its slot back', async () => {
+    // The processor marks `slotHandedOff` BEFORE its add; a record waiting for
+    // a processor retry after a failed add carries the mark with no re-queued
+    // job owning the slot, and obliterating it used to leak that slot.
+    tierQueues.push({ getJob: jest.fn<(id: string) => Promise<unknown>>().mockResolvedValue(undefined) });
+    const stuck = job('s', { attemptsMade: 1, maxAttempts: 3, timestamp: 1, slotHandedOff: true });
+    withJobs([], [stuck]);
+
+    await purgeDlq(quotaService);
+    tierQueues.length = 0;
+
+    expect(stuck.data.slotHandedOff).toBeUndefined();
+    expect(releasePluginQuota).toHaveBeenCalledWith(stuck, quotaService);
+  });
+
+  it('a mid-retry record whose hand-off DID land keeps the mark (the re-queued job owns the slot)', async () => {
+    tierQueues.push({ getJob: jest.fn<(id: string) => Promise<unknown>>(async (id) => (id === 'dlq-retry:s' ? { id } : undefined)) });
+    const landed = job('s', { attemptsMade: 1, maxAttempts: 3, timestamp: 1, slotHandedOff: true });
+    withJobs([], [landed]);
+
+    await purgeDlq(quotaService);
+    tierQueues.length = 0;
+
+    expect(landed.data.slotHandedOff).toBe(true);
   });
 
   it('counts every purged record, released or not', async () => {

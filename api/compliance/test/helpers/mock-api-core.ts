@@ -32,6 +32,7 @@ const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record
 
 /** Compliance-specific defaults layered over the shared base. */
 const complianceDefaults = (): Record<string, unknown> => ({
+  SYSTEM_ORG_ID: '000000000000000000000001',
   isSystemOrgId: (orgId?: string) => orgId === '000000000000000000000001',
   // Module-load tunables (scan batch sizes, regex cap, …). Reads the env like
   // the real helper so a suite can set e.g. COMPLIANCE_SCAN_ENTITY_PAGE_SIZE.

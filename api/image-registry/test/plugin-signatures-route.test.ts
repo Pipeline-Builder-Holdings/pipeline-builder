@@ -18,9 +18,10 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 import { registryClientMock } from './helpers/registry-client-mock.js';
 
 const headManifest = jest.fn<(name: string, ref: string) => Promise<{ digest: string } | null>>();
-const getManifest = jest.fn<(name: string, ref: string) => Promise<{ digest: string }>>();
+const getManifest = jest.fn<(name: string, ref: string) => Promise<{ digest: string; body?: unknown }>>();
 const deleteManifest = jest.fn<(name: string, digest: string) => Promise<void>>();
-jest.unstable_mockModule('../src/services/registry-client.js', () => registryClientMock({ headManifest, getManifest, deleteManifest }));
+const listTags = jest.fn<(name: string) => Promise<{ name: string; tags: string[] }>>();
+jest.unstable_mockModule('../src/services/registry-client.js', () => registryClientMock({ headManifest, getManifest, deleteManifest, listTags }));
 // The internal router also mounts the public/* publication routes; they have
 // their own coverage (route-coverage + their own suite), so stub them out here.
 jest.unstable_mockModule('../src/routes/internal-publications.js', () => ({
@@ -283,6 +284,11 @@ describe('POST /internal/plugin-images/discard', () => {
       ? { digest: `sha256:${(ref.endsWith('.sig') ? 'c' : 'd').repeat(64)}` }
       : { digest: DIGEST }));
     deleteManifest.mockResolvedValue(undefined);
+    getManifest.mockImplementation(async (_repo, ref) => {
+      if (ref === DIGEST) return { digest: DIGEST, body: {} };
+      throw notFound();
+    });
+    listTags.mockResolvedValue({ name: `org-${ORG}/foo`, tags: [] });
   });
 
   it('deletes the signature, the attestation and the manifest, and audits it as registry.image.delete', async () => {
@@ -298,6 +304,42 @@ describe('POST /internal/plugin-images/discard', () => {
       targetId: `org-${ORG}/foo`,
       details: expect.objectContaining({ scope: 'refused-build', digest: DIGEST, manifestsDeleted: 3 }),
     }));
+  });
+
+  it('an INDEX takes the per-arch children no surviving tag needs (and their companions) with it', async () => {
+    // A plugin build is an index (image + BuildKit provenance). Left behind,
+    // its children are untagged manifests nothing ever collects.
+    const CHILD = `sha256:${'e'.repeat(64)}`;
+    const SHARED = `sha256:${'f'.repeat(64)}`;
+    const OTHER = `sha256:${'b'.repeat(64)}`;
+    listTags.mockResolvedValue({ name: `org-${ORG}/foo`, tags: ['1.0', '2.0'] });
+    getManifest.mockImplementation(async (_repo, ref) => {
+      if (ref === DIGEST || ref === '1.0') return { digest: DIGEST, body: { manifests: [{ digest: CHILD }, { digest: SHARED }] } };
+      if (ref === '2.0') return { digest: OTHER, body: { manifests: [{ digest: SHARED }] } };
+      throw notFound();
+    });
+    headManifest.mockImplementation(async (_repo, ref) => (ref.startsWith('sha256-') ? null : { digest: DIGEST }));
+
+    const { status, body } = await discard({ repository: `org-${ORG}/foo`, digest: DIGEST });
+
+    expect(status).toBe(200);
+    expect(deleteManifest.mock.calls.map((c) => c[1])).toEqual([DIGEST, CHILD]);
+    expect(body.data).toMatchObject({ deleted: 2 });
+  });
+
+  it('refuses (409) a digest a surviving tagged index still lists, deleting nothing', async () => {
+    const PARENT = `sha256:${'b'.repeat(64)}`;
+    listTags.mockResolvedValue({ name: `org-${ORG}/foo`, tags: ['1.0'] });
+    getManifest.mockImplementation(async (_repo, ref) => {
+      if (ref === DIGEST) return { digest: DIGEST, body: {} };
+      if (ref === '1.0') return { digest: PARENT, body: { manifests: [{ digest: DIGEST }] } };
+      throw notFound();
+    });
+
+    const { status } = await discard({ repository: `org-${ORG}/foo`, digest: DIGEST });
+
+    expect(status).toBe(409);
+    expect(deleteManifest).not.toHaveBeenCalled();
   });
 
   it('is idempotent: everything already gone answers deleted: 0 and audits nothing', async () => {

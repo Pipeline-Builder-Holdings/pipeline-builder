@@ -33,6 +33,7 @@ import {
   createEmailChannel,
   createWebhookChannel,
   errorMessage,
+  SYSTEM_ACTOR_ID,
   SYSTEM_ORG_ID,
   type ChannelTarget,
   type NotificationChannel,
@@ -161,13 +162,21 @@ const inAppChannel: NotificationChannel<AlertNotification> = {
   // Authored by the system org; priority maps from severity. The caller runs
   // this under `runWithTenantContext({ isSuperAdmin: true })` so the cross-org
   // write passes FORCE'd RLS on `messages`. See the layering note at the top.
+  //
+  // Shaped exactly like the message service's `/internal/notify` rows: the
+  // system actor on the `notifications` channel (what its notification age-out
+  // recognises, so these are not kept forever), and already READ by the
+  // sending system org — which sees every message, so an empty `readBy` put
+  // every tenant's alert in the system org's unread count.
   async deliver(msg) {
     try {
       await withTenantTx(async (tx) => tx.insert(schema.message).values({
         orgId: SYSTEM_ORG_ID,
         recipientOrgId: msg.recipientOrgId,
-        createdBy: 'alert-relay',
-        updatedBy: 'alert-relay',
+        createdBy: SYSTEM_ACTOR_ID,
+        updatedBy: SYSTEM_ACTOR_ID,
+        channel: 'notifications',
+        readBy: { [SYSTEM_ORG_ID]: new Date().toISOString() },
         messageType: msg.messageType,
         subject: msg.subject,
         content: msg.body,

@@ -28,6 +28,11 @@ describe('AddToTeamModal', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it('announces a failed add (an alert, like every other modal\'s error)', () => {
+    render(<AddToTeamModal target={{ orgId: 't1', orgName: 'Platform' }} email="bee@acme.test" onEmailChange={jest.fn()} form={form(false, 'User not found')} onSubmit={jest.fn()} onClose={jest.fn()} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('User not found');
+  });
+
   describe('a person outside the account (MEMBER_INVITATION_REQUIRED)', () => {
     const refused = form(false, 'That person is not in your organization yet. Send them an invitation — they join when they accept.');
 

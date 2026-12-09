@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bfdfc63b7fd0f8bc1ff3dc4e4bd50c94dadb98a8ded2d2658fb5d3434d1c84c7
+// SOURCE-SHA256: 6f20182e70c806e6520dbea9e283dd6963eeda5016ad40a0cb7f19ec70af3894
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -578,7 +578,7 @@ export const apiReferenceTopic: HelpTopic = {
               "pending_second_approval\\",
               "approved\\",
               "rejected\\",
-              "withdrawn, paged (?limit= default 50, max 200; ?cursor=) → { requests, nextCursor } (plugins:read`)"
+              "withdrawn, paged (?limit= default 50, max 200; ?cursor=) → { requests, nextCursor }; advisory requests (embargoed drafts) are listed only to a publishers:manage holder (plugins:read`)"
             ],
             [
               "GET",
@@ -4052,7 +4052,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/toolchain-fixes/:id/approve",
-              "system org; plugins:write; step-up",
+              "system org; toolchain:operate; plugins:write; MFA session (aal2); step-up",
               "apiCalls",
               "toolchain.fix.approved"
             ],
@@ -4066,7 +4066,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "POST",
               "/plugins/toolchain-fixes/:id/reject",
-              "system org; plugins:write; step-up",
+              "system org; toolchain:operate; plugins:write; MFA session (aal2); step-up",
               "apiCalls",
               "toolchain.fix.rejected"
             ],
@@ -5135,7 +5135,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/messages/support/bulk",
               "system org; support_cases:write; MFA session (aal2)",
               "apiCalls",
-              "support.case.assign"
+              "support.case.assign, support.case.status"
             ],
             [
               "GET",
@@ -5300,35 +5300,35 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/admin/org-idp",
-              "org_idp:write",
+              "superadmin; org_idp:write",
               "—",
               "—"
             ],
             [
               "DELETE",
               "/admin/org-idp/:orgId",
-              "org_idp:write; MFA session (aal2); step-up",
+              "superadmin; org_idp:write; MFA session (aal2); step-up",
               "—",
               "admin.org-idp.delete"
             ],
             [
               "GET",
               "/admin/org-idp/:orgId",
-              "org_idp:write",
+              "superadmin; org_idp:write",
               "—",
               "—"
             ],
             [
               "PATCH",
               "/admin/org-idp/:orgId",
-              "org_idp:write; MFA session (aal2); step-up",
+              "superadmin; org_idp:write; MFA session (aal2); step-up",
               "—",
               "admin.org-idp.upsert"
             ],
             [
               "PUT",
               "/admin/org-idp/:orgId",
-              "org_idp:write; MFA session (aal2); step-up",
+              "superadmin; org_idp:write; MFA session (aal2); step-up",
               "—",
               "admin.org-idp.upsert"
             ],
@@ -5342,35 +5342,35 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "DELETE",
               "/admin/orgs/:orgId/kms-config",
-              "org_kms:write; MFA session (aal2); step-up",
+              "superadmin; org_kms:write; MFA session (aal2); step-up",
               "—",
               "admin.org.kms-config.delete"
             ],
             [
               "GET",
               "/admin/orgs/:orgId/kms-config",
-              "org_kms:write",
+              "superadmin; org_kms:write",
               "—",
               "—"
             ],
             [
               "PUT",
               "/admin/orgs/:orgId/kms-config",
-              "org_kms:write; MFA session (aal2); step-up",
+              "superadmin; org_kms:write; MFA session (aal2); step-up",
               "—",
               "admin.org.kms-config.upsert"
             ],
             [
               "POST",
               "/admin/orgs/:orgId/kms-config/runner-keys/reencrypt",
-              "org_kms:write; MFA session (aal2); step-up",
+              "superadmin; org_kms:write; MFA session (aal2); step-up",
               "—",
               "admin.org.kms-config.runner-keys.reencrypt"
             ],
             [
               "POST",
               "/admin/orgs/:orgId/kms-config/test",
-              "org_kms:write",
+              "superadmin; org_kms:write",
               "—",
               "—"
             ],
@@ -5449,7 +5449,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/auth/device/token",
               "no bearer token",
               "—",
-              "device.authorize.expire"
+              "device.authorize.expire, user.login"
             ],
             [
               "POST",
@@ -5470,7 +5470,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/auth/login",
               "no bearer token",
               "—",
-              "user.login, user.login.failed"
+              "user.login, user.login.failed, user.password.change_required"
             ],
             [
               "POST",
@@ -5491,7 +5491,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/auth/mfa/verify",
               "no bearer token",
               "—",
-              "user.login, user.login.failed"
+              "user.login, user.login.failed, user.password.change_required, user.mfa.recovery_used"
             ],
             [
               "POST",
@@ -5589,7 +5589,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/auth/register",
               "no bearer token",
               "—",
-              "user.register"
+              "user.register, invitation.accept"
             ],
             [
               "POST",
@@ -5610,7 +5610,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/auth/sso/:orgId/callback",
               "no bearer token",
               "—",
-              "user.login, user.login.failed"
+              "user.login, user.login.failed, sso.jit.provision, sso.jit.role.change, sso.jit.refused"
             ],
             [
               "POST",

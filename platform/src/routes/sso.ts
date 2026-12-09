@@ -45,7 +45,7 @@ router.post('/logout', requireAuth, audited('sso.saml.logout'), startSsoLogout);
 router.get('/:orgId/authorize', authDiscoveryLimiter, getSsoAuthUrl);
 
 /** POST /auth/sso/:orgId/callback - Exchange code + validate id_token → tokens (OIDC) */
-router.post('/:orgId/callback', signInLimiter, audited('user.login', 'user.login.failed'), handleSsoCallback);
+router.post('/:orgId/callback', signInLimiter, audited('user.login', 'user.login.failed', 'sso.jit.provision', 'sso.jit.role.change', 'sso.jit.refused'), handleSsoCallback);
 
 /** GET /auth/sso/:orgId/saml/metadata - Service-provider metadata for the IdP admin */
 router.get('/:orgId/saml/metadata', authDiscoveryLimiter, getSamlMetadata);

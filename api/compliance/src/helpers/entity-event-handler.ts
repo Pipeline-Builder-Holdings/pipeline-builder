@@ -83,9 +83,13 @@ export async function evaluateEntityEvent(event: EntityEventInput): Promise<Eval
     // A plugin event carries the stored row; derive the image facts the plugin
     // rules read (`signed`, `scanned`, …) exactly as the live checks send them.
     // A pipeline event gets its resolved step facts when a rule reads them.
-    const { result } = await evaluateEntity({
+    const { result, unresolved } = await evaluateEntity({
       target: ruleTarget, rules, attributes: event.attributes || {}, orgId: event.orgId, parentOrgId, storedPlugin: true, exemptions,
     });
+    // Rules over a fact compliance could not resolve were skipped, and nothing
+    // re-evaluates them: that is no verdict, so fail the event (the producer
+    // retries) instead of logging a pass.
+    if (unresolved.length > 0) throw new Error(`Compliance could not resolve ${unresolved.join(', ')}`);
 
     logComplianceCheck(
       event.orgId,

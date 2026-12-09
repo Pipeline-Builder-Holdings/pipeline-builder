@@ -94,7 +94,8 @@ function remediationInboxItems(r: PluginRemediationDto): InboxItem[] {
 /**
  * Unified actionable inbox: a single triage queue that aggregates a developer's
  * action items across domains — failing pipelines they own, compliance
- * exemptions awaiting review (admins), and unread messages. Frontend-only
+ * exemptions awaiting review (admins), plugin security fixes that need someone,
+ * and unread messages. Frontend-only
  * aggregation over existing endpoints; each source is loaded independently so
  * one failing source never blanks the page. Sources that aren't queryable today
  * (invitations to accept, AWS manual-approval steps) are intentionally omitted.
@@ -121,9 +122,9 @@ export default function NotificationsTab() {
   const counts = useQuery(joinEnabled ? queries.executionCount() : null);
 
   // Compliance exemptions awaiting review (admins only).
-  const exemptions = useFetch(async () => {
+  const exemptions = useFetch(async (signal) => {
     if (!active || !canReviewCompliance) return null;
-    const res = await api.getExemptions({ status: 'pending', limit: EXEMPTION_PREVIEW, offset: 0 });
+    const res = await api.getExemptions({ status: 'pending', limit: EXEMPTION_PREVIEW, offset: 0 }, { signal });
     if (!(res.success && res.data)) throw new Error('source unavailable');
     return res.data;
   }, [active, canReviewCompliance]);
@@ -137,9 +138,9 @@ export default function NotificationsTab() {
   }, [active, canReadMessages]);
 
   // Plugin security fixes that need someone (approval, owner, paused rollout, rollbacks).
-  const remediations = useFetch(async () => {
+  const remediations = useFetch(async (signal) => {
     if (!active || !canReadPlugins) return null;
-    const res = await api.listPluginRemediations({ stage: REMEDIATION_ACTION_STAGES, limit: REMEDIATION_PREVIEW });
+    const res = await api.listPluginRemediations({ stage: REMEDIATION_ACTION_STAGES, limit: REMEDIATION_PREVIEW }, { signal });
     if (!(res.success && res.data)) throw new Error('source unavailable');
     return res.data;
   }, [active, canReadPlugins]);
@@ -287,7 +288,7 @@ export default function NotificationsTab() {
             <EmptyState
               icon={CheckCircle2}
               title="Inbox zero"
-              description="No failing pipelines you own, no pending reviews, and no unread messages."
+              description="No failing pipelines you own, no pending reviews, no plugin security fixes waiting on you, and no unread messages."
             />
           </Card>
         ) : (

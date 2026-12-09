@@ -6,6 +6,7 @@ import { StepUpModal } from '@/components/admin/StepUpModal';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Switch } from '@/components/ui/Switch';
 import { useToast } from '@/components/ui/Toast';
+import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { showIdpSaveWarnings } from '@/lib/idp-save-warnings';
@@ -31,18 +32,24 @@ export function SsoEnableToggle({
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
 
+  // The switch shows the stored value until the PATCH lands, so it is locked
+  // meanwhile: a second click would open another step-up and send it again.
+  const write = useMutation({
+    fn: (next: boolean, stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { enabled: next }, stepUpToken),
+    scopeKey: orgId,
+    onSuccess: (res) => {
+      if (res.data?.config) onSaved(res.data.config);
+      showIdpSaveWarnings(res, toast);
+    },
+    onError: (err, _message, next) => setError(formatError(err, next ? 'Could not enable single sign-on' : 'Could not disable single sign-on')),
+  });
+
   const save = async (stepUpToken: string) => {
     const next = pending;
     setPending(null);
     if (next === null) return;
     setError(null);
-    try {
-      const res = await api.patchOwnOrgIdpConfig(orgId, { enabled: next }, stepUpToken);
-      if (res.data?.config) onSaved(res.data.config);
-      showIdpSaveWarnings(res, toast);
-    } catch (err) {
-      setError(formatError(err, next ? 'Could not enable single sign-on' : 'Could not disable single sign-on'));
-    }
+    await write.run(next, stepUpToken);
   };
 
   return (
@@ -51,7 +58,7 @@ export function SsoEnableToggle({
         <Switch
           id="sso-enabled"
           checked={config.enabled}
-          disabled={readOnly}
+          disabled={readOnly || write.pending}
           onChange={(v) => setPending(v)}
           aria-label="Enable single sign-on"
         />

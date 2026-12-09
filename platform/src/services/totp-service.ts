@@ -56,6 +56,7 @@ import { ACTIVE_TOTP, hasActiveTotp } from '../helpers/auth-factors.js';
 import { removeUnlessLastSignInMethod } from '../helpers/sign-in-methods.js';
 import { findSsoEnforcementForEmail } from '../helpers/sso-enforcement.js';
 import { User, UserTotp } from '../models/index.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { unwrapEncrypted, wrapEncrypted } from '../utils/secret-blob.js';
 import { generateTotpSecret, totpAuthUri, verifyTotp } from '../utils/totp.js';
 
@@ -179,7 +180,7 @@ export async function beginEnrolment(userId: string): Promise<TotpEnrolment> {
       { upsert: true, returnDocument: 'after' },
     );
   } catch (err) {
-    if ((err as { code?: number })?.code === 11000) throw new Error(TOTP_ALREADY_ENROLLED);
+    if (isDuplicateKeyError(err)) throw new Error(TOTP_ALREADY_ENROLLED);
     throw err;
   }
 

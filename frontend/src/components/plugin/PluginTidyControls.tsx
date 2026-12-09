@@ -48,11 +48,13 @@ export function PluginTidyControls({ name, view, onChanged, readOnly = false }: 
   const keep = useMutation({
     fn: (id: string) => api.keepPluginVersion(id),
     errorFallback: 'Could not keep the version',
+    toast: { error: true },
     onSuccess: () => { toast.success('Version kept: its clock restarted'); onChanged(); },
   });
   const never = useMutation({
     fn: (value: boolean) => api.setPluginNeverTidy(name, value),
     errorFallback: 'Could not change never tidy',
+    toast: { error: true },
     onSuccess: () => onChanged(),
   });
   if (!view?.report || !view.settings || view.report.mode === 'off') return null;
@@ -108,6 +110,7 @@ export function TidyKeepBanner({ pluginId, canWrite, onDone }: { pluginId: strin
   const keep = useMutation({
     fn: (id: string) => api.keepPluginVersion(id),
     errorFallback: 'Could not keep the version',
+    toast: { error: true },
     onSuccess: (res) => {
       const p = res.data?.plugin;
       toast.success(p ? `Kept ${p.name}@${p.version}: its clock restarted` : 'Version kept');

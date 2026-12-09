@@ -328,6 +328,8 @@ describe('an image a pipeline references is never deleted', () => {
     getManifest.mockReset();
     deleteManifest.mockReset();
     deleteManifest.mockResolvedValue(undefined);
+    // One tag on the image (the one a manifest DELETE names).
+    listTags.mockResolvedValue({ tags: ['1.0.0'] });
   });
 
   it('DELETE a manifest refuses 409 naming the pipelines, deletes nothing, and records the refusal', async () => {
@@ -487,5 +489,66 @@ describe('a deleted multi-arch index takes its no-longer-needed children with it
     expect(deleteManifest.mock.calls.map((c) => c[1])).toEqual([IDX1, A]);
     // The pipelines check covers the child about to go, not only the index.
     expect([...pipelineRefs.mock.calls[0]![0]].sort()).toEqual([A, IDX1].sort());
+  });
+
+  it('DELETE a per-arch child a surviving tagged index still lists refuses 409 and deletes nothing', async () => {
+    // 1.0 → IDX1 [A, B]. Deleting A by digest would leave 1.0 pointing at an
+    // index whose amd64 manifest is gone: every pull of 1.0 on that arch fails.
+    listTags.mockResolvedValue({ tags: ['1.0'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0' || ref === IDX1) return { digest: IDX1, mediaType: IDX_MT, body: { manifests: [{ digest: A }, { digest: B }] } };
+      if (ref === A || ref === B) return { digest: ref, mediaType: IMG_MT, body: { layers: [] } };
+      throw notFound();
+    });
+
+    const res = await fetch(`${baseUrl}/api/images/${encodeURIComponent('org-acme/multi')}/manifests/${encodeURIComponent(A)}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(409);
+    expect(deleteManifest).not.toHaveBeenCalled();
+  });
+
+  it('DELETE by TAG refuses (409) when another tag shares the digest — it would vanish with it, unasked', async () => {
+    // A by-digest delete removes EVERY tag on the digest: deleting `1.0` would
+    // silently take `latest` too.
+    listTags.mockResolvedValue({ tags: ['1.0', 'latest'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0' || ref === 'latest' || ref === A) return { digest: A, mediaType: IMG_MT, body: { layers: [] } };
+      throw notFound();
+    });
+
+    const res = await fetch(`${baseUrl}/api/images/${encodeURIComponent('org-acme/multi')}/manifests/1.0`, { method: 'DELETE' });
+    const body = await res.json() as { message: string };
+
+    expect(res.status).toBe(409);
+    expect(body.message).toMatch(/latest/);
+    expect(deleteManifest).not.toHaveBeenCalled();
+  });
+
+  it('DELETE by DIGEST removes the image and every tag on it (the explicit form)', async () => {
+    listTags.mockResolvedValue({ tags: ['1.0', 'latest'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '1.0' || ref === 'latest' || ref === A) return { digest: A, mediaType: IMG_MT, body: { layers: [] } };
+      throw notFound();
+    });
+
+    const res = await fetch(`${baseUrl}/api/images/${encodeURIComponent('org-acme/multi')}/manifests/${encodeURIComponent(A)}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(deleteManifest.mock.calls.map((c) => c[1])).toEqual([A]);
+  });
+
+  it('DELETE a child digest no tagged index lists any more is allowed', async () => {
+    // A is an orphaned per-arch manifest (its index was deleted): nothing tagged needs it.
+    listTags.mockResolvedValue({ tags: ['2.0'] });
+    manifest.mockImplementation(async (_n, ref) => {
+      if (ref === '2.0' || ref === IDX2) return { digest: IDX2, mediaType: IDX_MT, body: { manifests: [{ digest: B }] } };
+      if (ref === A || ref === B) return { digest: ref, mediaType: IMG_MT, body: { layers: [] } };
+      throw notFound();
+    });
+
+    const res = await fetch(`${baseUrl}/api/images/${encodeURIComponent('org-acme/multi')}/manifests/${encodeURIComponent(A)}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(200);
+    expect(deleteManifest.mock.calls.map((c) => c[1])).toEqual([A]);
   });
 });

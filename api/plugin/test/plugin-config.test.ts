@@ -28,6 +28,8 @@ const KNOBS: Knob[] = [
   { env: 'ECOSYSTEM_EXECUTION_INTERVAL_MS', read: () => config.ecosystem.executionIntervalMs, def: 30_000, set: '60000', want: 60_000, low: '100', min: 5_000 },
   { env: 'ECOSYSTEM_METRICS_INTERVAL_MS', read: () => config.ecosystem.metricsIntervalMs, def: 60_000, set: '30000', want: 30_000, low: '100', min: 5_000 },
   { env: 'PLUGIN_SECURITY_WEBHOOK_TIMEOUT_MS', read: () => config.ecosystem.securityWebhookTimeoutMs, def: 10_000, set: '20000', want: 20_000, low: '1', min: 1_000 },
+  // A negative volume limit used to be accepted silently (and then just never published).
+  { env: 'PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES', read: () => config.vulnScan.dbCacheLimitBytes, def: 0, set: '8589934592', want: 8_589_934_592, low: '-1', min: 0 },
 ];
 
 afterEach(() => {
@@ -56,6 +58,51 @@ describe.each(KNOBS)('$env', (k) => {
     process.env[k.env] = k.low;
     expect(k.read()).toBe(k.min);
     expect(envProblems().get(k.env)).toMatch(/outside the allowed range/);
+  });
+});
+
+/**
+ * PUBLISH_PLATFORM goes to buildctl (`--opt platform=`), crane and syft
+ * (`--platform`), and IMAGE_REGISTRY_TOKEN_REALM / PLATFORM_BASE_URL name the
+ * host the registry credential is written for. A malformed value of either was
+ * accepted silently: a platform list built a multi-platform image the scan and
+ * USER read could not address, and a realm that is not a URL was skipped, so
+ * every push answered 401 with nothing naming the variable.
+ */
+describe('PUBLISH_PLATFORM / IMAGE_REGISTRY_TOKEN_REALM / PLATFORM_BASE_URL', () => {
+  const NAMES = ['PUBLISH_PLATFORM', 'IMAGE_REGISTRY_TOKEN_REALM', 'PLATFORM_BASE_URL'];
+  afterEach(() => { for (const n of NAMES) delete process.env[n]; resetEnvProblems(); });
+
+  it('reads a well-formed platform, and defaults to linux/amd64', () => {
+    expect(config.build.publishPlatform).toBe('linux/amd64');
+    process.env.PUBLISH_PLATFORM = 'linux/arm64/v8';
+    expect(config.build.publishPlatform).toBe('linux/arm64/v8');
+    expect(envProblems().size).toBe(0);
+  });
+
+  it.each(['linux/amd64,linux/arm64', 'amd64', 'linux/amd64 --push'])('refuses PUBLISH_PLATFORM=%s (default kept, problem recorded)', (value) => {
+    process.env.PUBLISH_PLATFORM = value;
+    expect(config.build.publishPlatform).toBe('linux/amd64');
+    expect(envProblems().has('PUBLISH_PLATFORM')).toBe(true);
+  });
+
+  it('reads the token realm, else PLATFORM_BASE_URL\'s, else none', () => {
+    expect(config.registry.tokenRealmUrl).toBeUndefined();
+    process.env.PLATFORM_BASE_URL = 'https://pb.example.com/';
+    expect(config.registry.tokenRealmUrl).toBe('https://pb.example.com/image-registry/token');
+    process.env.IMAGE_REGISTRY_TOKEN_REALM = 'http://nginx:8080/image-registry/token';
+    expect(config.registry.tokenRealmUrl).toBe('http://nginx:8080/image-registry/token');
+    expect(envProblems().size).toBe(0);
+  });
+
+  it.each([
+    ['IMAGE_REGISTRY_TOKEN_REALM', 'nginx:8080/image-registry/token'],
+    ['IMAGE_REGISTRY_TOKEN_REALM', 'not a url'],
+    ['PLATFORM_BASE_URL', 'pb.example.com'],
+  ])('refuses %s=%s (recorded, so the boot is refused)', (name, value) => {
+    process.env[name] = value;
+    expect(config.registry.tokenRealmUrl).toBeUndefined();
+    expect(envProblems().has(name)).toBe(true);
   });
 });
 

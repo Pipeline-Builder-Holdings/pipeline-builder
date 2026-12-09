@@ -26,7 +26,7 @@ import { fetchImageSbom, fetchPublicImageSbom } from '../../helpers/supply-chain
 const logger = createLogger('ecosystem-review');
 
 /** `name@version` for every package in an SPDX document. */
-export function sbomPackages(sbom: Record<string, unknown>): string[] {
+function sbomPackages(sbom: Record<string, unknown>): string[] {
   const pkgs = Array.isArray(sbom.packages) ? sbom.packages as Array<Record<string, unknown>> : [];
   return [...new Set(pkgs
     .map((p) => (typeof p.name === 'string' ? `${p.name}${typeof p.versionInfo === 'string' ? `@${p.versionInfo}` : ''}` : null))

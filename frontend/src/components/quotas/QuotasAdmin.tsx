@@ -12,7 +12,7 @@ import { Card } from '@/components/ui/Card';
 import { RetryError } from '@/components/ui/RetryError';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { QUOTA_WARNING_THRESHOLD } from '@/lib/constants';
-import type { OrgQuotaResponse, PlanTier, DisplayedQuotaType, User } from '@/types';
+import type { OrgQuotaResponse, PlanTier, DisplayedQuotaType } from '@/types';
 import type { AtRiskDimension } from '@/lib/api/domains/admin';
 import { QUOTA_TYPE_LABEL } from '@/lib/quota-pressure';
 import { formatQuotaValue, type QuotaHealthLevel } from '@/lib/quota-helpers';
@@ -95,7 +95,6 @@ export function QuotasAdmin({
   /** Omitted when the caller holds no cut-off state — the picker is then not
    *  rendered rather than rendered inert. */
   setAtRiskThreshold?: (threshold: number) => void;
-  user: User | null;
   setSearchFilter: (value: string) => void;
   handleSelectOrg: (orgId: string) => void;
   handleReset: () => void;
@@ -175,10 +174,12 @@ export function QuotasAdmin({
       actions={headerActions}
       mainClassName="!p-0"
     >
-      <div className="flex min-h-[calc(100vh-theme(spacing.16))]">
-        {/* The org sidebar — the fleet view, so `platform:read`. */}
+      <div className="flex flex-col md:flex-row min-h-[calc(100vh-theme(spacing.16))]">
+        {/* The org sidebar — the fleet view, so `platform:read`. On a phone it
+            stacks above the quotas (with a bounded list) rather than taking a
+            fixed 16rem column beside them. */}
         {isFleetOperator && (
-          <div className="w-64 min-w-[16rem] border-r border-default bg-surface flex flex-col">
+          <aside aria-label="Organizations" className="w-full md:w-64 md:min-w-[16rem] border-b md:border-b-0 md:border-r border-default bg-surface flex flex-col">
             <div className="p-4 border-b border-default">
               <p className="text-xs font-semibold uppercase tracking-wider text-fg-subtle mb-3">
                 Organizations
@@ -186,6 +187,7 @@ export function QuotasAdmin({
               <Input
                 type="text"
                 placeholder="Filter..."
+                aria-label="Filter organizations"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 className="!py-1.5 text-xs"
@@ -196,7 +198,7 @@ export function QuotasAdmin({
                   : `${platformOrgs.length} org${platformOrgs.length !== 1 ? 's' : ''}`}
               </p>
             </div>
-            <div className="flex-1 overflow-y-auto">
+            <div className="max-h-64 md:max-h-none flex-1 overflow-y-auto">
               {filteredOrgs.map((org) => (
                 <OrgListItem
                   key={org.id}
@@ -210,11 +212,11 @@ export function QuotasAdmin({
                 <p className="p-5 text-sm text-fg-subtle text-center">No matches</p>
               )}
             </div>
-          </div>
+          </aside>
         )}
 
         {/* Main content */}
-        <div className="flex-1 overflow-y-auto p-6 lg:p-8">
+        <div className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className="max-w-4xl">
             {loadError && !loading && (
               <RetryError message={loadError} onRetry={onRetryOrg} className="mb-6" />
@@ -352,14 +354,12 @@ export function QuotasAdmin({
                       <button
                         key={tier}
                         type="button"
-                        disabled={!canEditQuotas}
-                        onClick={() => canEditQuotas && handleTierChange(tier)}
+                        aria-pressed={isSelected}
+                        onClick={() => handleTierChange(tier)}
                         className={`relative card text-left transition-all ${
                           isSelected
                             ? 'ring-2 ring-blue-500 dark:ring-blue-400 border-info-border'
-                            : canEditQuotas
-                              ? 'hover:border-default cursor-pointer'
-                              : 'opacity-60'
+                            : 'hover:border-default cursor-pointer'
                         }`}
                       >
                         <div className="flex items-center gap-2 mb-1">

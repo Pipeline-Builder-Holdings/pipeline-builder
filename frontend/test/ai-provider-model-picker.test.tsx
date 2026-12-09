@@ -58,3 +58,16 @@ describe('AiProviderModelPicker: Local model', () => {
     expect(screen.getByRole('button', { name: /custom API key/ })).toBeInTheDocument();
   });
 });
+
+describe('AiProviderModelPicker: key override and layout', () => {
+  it('names the API key field (a placeholder is not a label)', () => {
+    render(<AiProviderModelPicker ai={state(ANTHROPIC, { selectedProvider: 'anthropic', showKeyOverride: true })} />);
+    expect(screen.getByLabelText('API key for Anthropic')).toHaveAttribute('type', 'password');
+  });
+
+  it('stacks provider and model on a phone, side by side from sm up', () => {
+    render(<AiProviderModelPicker ai={state(ANTHROPIC, { selectedProvider: 'anthropic' })} />);
+    const grid = screen.getByLabelText('Provider').closest('.grid');
+    expect(grid).toHaveClass('grid-cols-1', 'sm:grid-cols-2');
+  });
+});

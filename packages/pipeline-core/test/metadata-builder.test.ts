@@ -53,6 +53,42 @@ describe('metadataForCodePipeline', () => {
   });
 });
 
+/**
+ * Keys whose CDK prop is a CONSTRUCT (an IRole, an IBucket, a FileSet, …) or a
+ * platform-resolved default. Metadata is tenant JSON, so a value there can never
+ * be the construct: passed through, `role: "arn:…"` crashed the synth with a
+ * TypeError, and a JSON `codeBuildDefaults` silently replaced the platform's own
+ * (the bootstrap image, PLATFORM_BASE_URL, PIPELINE_ID). Refused with the key named.
+ */
+describe('construct-typed metadata keys', () => {
+  it.each([
+    ['aws:cdk:pipelines:codebuildstep:role', 'arn:aws:iam::111111111111:role/x'],
+    ['aws:cdk:pipelines:codebuildstep:actionrole', 'arn:aws:iam::111111111111:role/x'],
+    ['aws:cdk:pipelines:codebuildstep:filesystemlocations', [{ identifier: 'efs' }]],
+  ])('refuses a JSON %s on a step', (key, value) => {
+    expect(() => metadataForCodeBuildStep({ [key]: value } as never)).toThrow(new RegExp(key));
+  });
+
+  it.each([
+    ['aws:cdk:pipelines:codepipeline:role', 'arn:aws:iam::111111111111:role/x'],
+    ['aws:cdk:pipelines:codepipeline:artifactbucket', 'my-bucket'],
+    ['aws:cdk:pipelines:codepipeline:dockercredentials', '[]'],
+    ['aws:cdk:pipelines:codepipeline:codebuilddefaults', { buildEnvironment: { privileged: true } }],
+    ['aws:cdk:pipelines:codepipeline:synthcodebuilddefaults', '{}'],
+    ['aws:cdk:pipelines:codepipeline:synth', 'x'],
+    ['aws:cdk:pipelines:codepipeline:codepipeline', 'x'],
+    ['aws:cdk:pipelines:codepipeline:crossregionreplicationbuckets', { 'us-east-1': 'b' }],
+  ])('refuses a JSON %s on the pipeline', (key, value) => {
+    expect(() => metadataForCodePipeline({ [key]: value } as never)).toThrow(new RegExp(key));
+  });
+
+  it('passes a real construct through (a programmatic caller)', () => {
+    class FakeRole { roleArn = 'arn'; }
+    const role = new FakeRole();
+    expect(metadataForCodeBuildStep({ 'aws:cdk:pipelines:codebuildstep:role': role as never })).toEqual({ role });
+  });
+});
+
 describe('metadataForCodeBuildStep', () => {
   it('should extract CodeBuildStep passthrough keys', () => {
     const metadata = {

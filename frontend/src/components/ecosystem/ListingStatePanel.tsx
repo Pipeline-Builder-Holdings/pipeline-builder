@@ -168,6 +168,9 @@ export function ListingStatePanel({ can }: Props) {
       toast.success(`Unyanking ${l.name} v${action.version.version} now waits for a second approver`);
     }
     void listingsQ.refetch();
+    // A yank, deprecation or state change can take a version off the triage
+    // list above, which would otherwise keep showing it until a reload.
+    void attentionQ.refetch();
   };
 
   return (

@@ -32,7 +32,7 @@ async function queued(deps: Deps, runnerId: string, over: Record<string, unknown
 
 const ENV = { ...process.env };
 beforeEach(() => {
-  mockFindById.mockReset(); mockFindById.mockResolvedValue({ id: PIPE });
+  mockFindById.mockReset(); mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG });
   resetRunRequestCachesForTesting();
 });
 afterEach(() => { process.env = { ...ENV }; });

@@ -54,8 +54,9 @@ export function auditTokens(program: Command): void {
     .action(async (options) => {
       const executionId = printCommandHeader('Audit Tokens', undefined, { quiet: options.json });
       const region = resolveAwsRegion(options.region);
-      const warnDays = parseInt(options.warnDays, 10);
-      if (!Number.isFinite(warnDays) || warnDays < 0) {
+      // Whole digits only: `parseInt('7days')` is 7, a typo read as a window.
+      const warnDays = /^\d+$/.test(String(options.warnDays).trim()) ? Number(options.warnDays) : NaN;
+      if (!Number.isSafeInteger(warnDays)) {
         printError('Invalid --warn-days value', { provided: options.warnDays });
         process.exit(2);
       }
@@ -76,8 +77,11 @@ export function auditTokens(program: Command): void {
         // `.../pipeline-registry-write`). All expire and all are auto-rotated, so
         // a stalled rotation on any of them must surface here. Derived from
         // store-token's own scope list so a new scope cannot go unaudited.
-        const CREDENTIAL_LEAVES = ['platform', ...STORE_TOKEN_SCOPES.map(scopeSecretLeaf)].map((leaf) => `/${leaf}`);
-        const platformSecrets = secrets.filter((s) => CREDENTIAL_LEAVES.some((leaf) => s.name.endsWith(leaf)));
+        //
+        // A leaf is the last path segment (`…/<leaf>`), or — for a platform
+        // secret name with no `/` — a `-<leaf>` suffix (siblingSecretName).
+        const CREDENTIAL_LEAVES = ['platform', ...STORE_TOKEN_SCOPES.map(scopeSecretLeaf)];
+        const platformSecrets = secrets.filter((s) => CREDENTIAL_LEAVES.some((leaf) => s.name.endsWith(`/${leaf}`) || s.name.endsWith(`-${leaf}`)));
 
         const entries: TokenAuditEntry[] = [];
         // Secrets the scan could not READ (AWS error). Skipping them silently
@@ -120,7 +124,8 @@ export function auditTokens(program: Command): void {
             continue;
           }
 
-          const daysUntilExpiry = Math.floor((expiresAt.getTime() - now) / (24 * 60 * 60 * 1000));
+          // Toward zero: floor rounded a key 25 hours past expiry to "2 days ago".
+          const daysUntilExpiry = Math.trunc((expiresAt.getTime() - now) / (24 * 60 * 60 * 1000));
           let status: TokenAuditEntry['status'] =
             expiresAt.getTime() < now ? 'expired'
               : expiresAt.getTime() < warnCutoff ? 'expiring-soon'
@@ -180,8 +185,8 @@ export function auditTokens(program: Command): void {
               const label = e.status === 'unverifiable'
                 ? `UNUSABLE — ${e.reason}`
                 : e.status === 'expired'
-                  ? `EXPIRED ${Math.abs(days)} day${days === -1 ? '' : 's'} ago`
-                  : `expires in ${days} day${days === 1 ? '' : 's'}`;
+                  ? (days === 0 ? 'EXPIRED today' : `EXPIRED ${Math.abs(days)} day${days === -1 ? '' : 's'} ago`)
+                  : (days === 0 ? 'expires today' : `expires in ${days} day${days === 1 ? '' : 's'}`);
               printWarning(`${e.secretName} — ${label}`);
             }
             printError(`${atRisk.length} secret${atRisk.length === 1 ? '' : 's'} need rotation. Run \`pipeline-manager infra store-token --expires-days <N>\` (add --scope for a scoped credential) to reissue.`);

@@ -31,6 +31,7 @@ import {
   parseCatalogEdits,
   PLUGIN_CATALOG_FIELDS,
   PUBLISH_PERMISSION_REQUEST_KINDS,
+  PUBLISH_REQUEST_KINDS,
   publisherTermsVersion,
   TENANT_REQUEST_KINDS,
   type Permission,
@@ -99,7 +100,12 @@ function assertPublisherActive(publisher: Publisher): void {
 async function ownPlugin(caller: Caller, pluginId: unknown): Promise<PluginRow> {
   if (typeof pluginId !== 'string' || pluginId === '') throw new EcosystemError(ErrorCode.MISSING_REQUIRED_FIELD, 'pluginId is required');
   const plugin = await plugins.byId(pluginId, caller.orgId);
-  if (!plugin) throw new EcosystemError(ErrorCode.NOT_FOUND, 'Plugin version not found in your organization');
+  // The plugin read rule: another member's `private` version is author-only, so
+  // it is missing here too — the draft would otherwise describe it (digest,
+  // findings, metadata) to anyone in the org holding plugins:publish.
+  if (!plugin || (plugin.visibility === 'private' && plugin.createdBy !== caller.userId)) {
+    throw new EcosystemError(ErrorCode.NOT_FOUND, 'Plugin version not found in your organization');
+  }
   return plugin;
 }
 
@@ -600,7 +606,7 @@ export async function withdraw(caller: Caller, id: string) {
 }
 
 /** Views for a list of requests (listings and publishers each read in ONE batched query). */
-export async function requestViews(rows: Req[]) {
+async function requestViews(rows: Req[]) {
   const listingIds = [...new Set(rows.map((r) => r.listingId).filter((x): x is string => !!x))];
   const [listingRows, publisherRows] = await Promise.all([
     listings.byIds(listingIds),
@@ -616,7 +622,7 @@ const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 
 /** `limit` + `cursor` from a query string (400 on a malformed cursor). */
-export function pageParams(query: { limit?: unknown; cursor?: unknown }): { limit: number; cursor: RequestCursor | null } {
+function pageParams(query: { limit?: unknown; cursor?: unknown }): { limit: number; cursor: RequestCursor | null } {
   const { limit } = parsePage(query, { def: PAGE_DEFAULT, max: PAGE_MAX });
   const cursor = decodeRequestCursor(query.cursor);
   if (cursor === 'invalid') throw new EcosystemError(ErrorCode.VALIDATION_ERROR, 'cursor is not a valid page cursor', { field: 'cursor' });
@@ -641,7 +647,11 @@ export async function ownRequests(caller: Caller, query: { status?: unknown; lim
   const publisher = await publishers.byOrg(caller.orgId);
   if (!publisher) return { requests: [], nextCursor: null };
   const statuses = typeof query.status === 'string' ? REQUEST_STATUS_FILTERS[query.status] : undefined;
-  const { items, nextCursor } = await pageOf({ publisherId: publisher.id, ...(statuses ? { statuses } : {}) }, page);
+  // An `advisory` request carries its draft's summary, severity and range: the
+  // embargoed drafts stay with the publisher's managers (as GET
+  // /plugins/publisher/advisories keeps them), so other members never list one.
+  const kinds = can(caller, 'publishers:manage') ? undefined : PUBLISH_REQUEST_KINDS.filter((k) => k !== 'advisory');
+  const { items, nextCursor } = await pageOf({ publisherId: publisher.id, ...(statuses ? { statuses } : {}), ...(kinds ? { kinds } : {}) }, page);
   return { requests: await requestViews(items), nextCursor };
 }
 

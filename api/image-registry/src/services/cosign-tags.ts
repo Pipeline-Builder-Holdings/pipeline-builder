@@ -10,7 +10,7 @@ import { deleteManifest, headManifest, isNotFound } from './registry-client.js';
  * listings, and deleted along with the manifest they describe so a delete
  * doesn't strand them (or leave a repo "non-empty" with nothing runnable in it).
  */
-const COSIGN_COMPANION_TAG_RE = /^sha256-[0-9a-f]{64}\.(sig|att)$/;
+const COSIGN_COMPANION_TAG_RE = /^sha256-([0-9a-f]{64})\.(?:sig|att)$/;
 
 export function isCosignCompanionTag(tag: string): boolean {
   return COSIGN_COMPANION_TAG_RE.test(tag);
@@ -29,7 +29,7 @@ export function cosignCompanionTags(digest: string, kinds: readonly CosignCompan
 
 /** The subject digest (`sha256:<hex>`) a companion tag describes, or null for any other tag. */
 export function cosignCompanionSubject(tag: string): string | null {
-  const match = /^sha256-([0-9a-f]{64})\.(?:sig|att)$/.exec(tag);
+  const match = COSIGN_COMPANION_TAG_RE.exec(tag);
   return match ? `sha256:${match[1]}` : null;
 }
 

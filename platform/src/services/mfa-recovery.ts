@@ -60,6 +60,7 @@ import {
   WebAuthnCredential,
   type MfaResetRequestData,
 } from '../models/index.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('mfa-recovery');
@@ -304,7 +305,7 @@ export async function requestMfaReset(input: {
     return toRequestView(created.toObject());
   } catch (err) {
     // The partial unique index: one pending request per member per org.
-    if ((err as { code?: number }).code === 11000) throw new Error(MFA_RESET_ALREADY_PENDING);
+    if (isDuplicateKeyError(err)) throw new Error(MFA_RESET_ALREADY_PENDING);
     throw err;
   }
 }

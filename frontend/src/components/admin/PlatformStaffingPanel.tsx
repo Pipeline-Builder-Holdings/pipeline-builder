@@ -1,17 +1,22 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { BadgeCheck, Landmark, LifeBuoy, Wrench } from 'lucide-react';
+import { BadgeCheck, Container, Eye, Headset, Landmark, LifeBuoy, Wrench } from 'lucide-react';
+import { SEED_BUNDLES } from '@pipeline-builder/api-core/permissions';
 import { Callout } from '@/components/ui/Callout';
 import { SystemOrgRoleRoster } from '@/components/admin/SystemOrgRoleRoster';
 import { SYSTEM_ORG_JOB_ROLES } from '@/lib/system-org-roles';
 
-/** One icon per job, so the four rosters are distinguishable at a glance. */
+/** One icon per job, so the rosters are distinguishable at a glance. Keyed by
+ *  the seeded names (the same handle `SYSTEM_ORG_JOB_ROLES` uses), not a copy. */
 const ICONS: Record<string, typeof Wrench> = {
-  'Platform Operator': Wrench,
-  'Account Manager': Landmark,
-  'Console Administrator': BadgeCheck,
-  'Support Agent': LifeBuoy,
+  [SEED_BUNDLES.platform_observer.name]: Eye,
+  [SEED_BUNDLES.platform_operator.name]: Wrench,
+  [SEED_BUNDLES.account_manager.name]: Landmark,
+  [SEED_BUNDLES.console_admin.name]: BadgeCheck,
+  [SEED_BUNDLES.support_agent.name]: LifeBuoy,
+  [SEED_BUNDLES.support_lead.name]: Headset,
+  [SEED_BUNDLES.registry_operator.name]: Container,
 };
 
 interface Props {

@@ -102,8 +102,23 @@ export function buildSpendsCredits(data: Pick<PluginBuildJobData, 'orgId' | 'set
  * attempt, so without this condition a job retried to exhaustion charges once per
  * attempt — and `PLUGIN_BUILD_MAX_ATTEMPTS` defaults to 2.
  */
-export function failedBuildIsCharged(category: FailureCategory | undefined): boolean {
-  return category === 'permanent';
+export function failedBuildIsCharged(category: FailureCategory | undefined, error?: Error): boolean {
+  return category === 'permanent' && !(error && platformCausedFailure(error));
+}
+
+/** BullMQ's unrecoverable verdict on a job whose worker died under it. */
+const STALLED_VERDICT = /stalled more than allowable limit|started more than allowable limit/;
+
+/**
+ * A failure that is terminal (so `permanent`) yet the PLATFORM's, not the
+ * tenant's: BullMQ failing a job whose worker crashed or was evicted under it,
+ * or a typed 5xx refusal such as the org slot gate giving up. Neither ran the
+ * tenant's build to a verdict, so neither is charged.
+ */
+function platformCausedFailure(error: Error): boolean {
+  if (STALLED_VERDICT.test(error.message)) return true;
+  const { statusCode } = error as Error & { statusCode?: unknown };
+  return typeof statusCode === 'number' && statusCode >= 500;
 }
 
 /** `user` for a person in a browser session, `automation` for a key-driven build. */
@@ -127,10 +142,12 @@ export async function chargeBuildCredits(
   outcome: 'success' | 'failed',
   /** The failure's classification (`classifyFailure`); required for `failed` to charge at all. */
   category?: FailureCategory,
+  /** The failure itself, so a platform-caused terminal one is not charged ({@link failedBuildIsCharged}). */
+  error?: Error,
 ): Promise<void> {
   const orgId = job.data?.orgId;
   if (!orgId || !buildSpendsCredits(job.data)) return;
-  if (outcome === 'failed' && !failedBuildIsCharged(category)) return;
+  if (outcome === 'failed' && !failedBuildIsCharged(category, error)) return;
 
   const buildSize = job.data.buildSize ?? '1x';
   const buildClass = job.data.buildClass ?? 'standard';

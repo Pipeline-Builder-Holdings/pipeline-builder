@@ -234,7 +234,7 @@ export default function AuditPage() {
   return (
     <DashboardLayout
       title="Audit log"
-      subtitle="System-wide action history"
+      subtitle={isSuperAdmin ? 'System-wide action history' : "This organization's action history"}
       // The badge states SCOPE, which is a fact, not the viewer's role label.
       // The page's gate is `audit:read` — org-assignable and templated in
       // Security Officer and Access Approver — so an "Org Admin" badge would be
@@ -262,7 +262,7 @@ export default function AuditPage() {
           plus an inline result badge sitting above the filters. */}
       {isSuperAdmin && <ChainVerifyStrip orgId={verifyOrgId} renderOrgRef={renderOrgRef} />}
 
-      <ErrorAlert message={list.error} className="mb-4" />
+      <ErrorAlert message={list.error} onRetry={list.refresh} className="mb-4" />
 
       {/* Search + collapsible advanced panel (count badge, clear-all) — the
           shared FilterBar every other list page uses. */}
@@ -396,7 +396,10 @@ export default function AuditPage() {
         </div>
       )}
 
-      {/* Results */}
+      {/* Results. A failed read with nothing to show is reported (with a retry)
+          by the alert above — an empty state here would claim nothing was ever
+          recorded. */}
+      {!(events.length === 0 && list.error) && (
       <Card className="mt-2 overflow-hidden">
         {events.length === 0 && !list.isLoading ? (
           <EmptyState
@@ -483,6 +486,7 @@ export default function AuditPage() {
           </div>
         )}
       </Card>
+      )}
 
       {list.pagination.total > list.pagination.limit && (
         <div className="mt-3">

@@ -65,7 +65,7 @@ describe('ExemptionManager', () => {
     render(<ExemptionManager />);
     expect(await screen.findByText('trivy-scan')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Filter exemptions by status'), { target: { value: 'approved' } });
-    await waitFor(() => expect(getExemptions).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'approved', offset: 0 })));
+    await waitFor(() => expect(getExemptions).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'approved', offset: 0 }), { signal: expect.any(AbortSignal) }));
   });
 
   it('an exemption the daily sweep expired shows Expired (not Approved) with no review actions', async () => {
@@ -76,7 +76,7 @@ describe('ExemptionManager', () => {
     expect(screen.queryByText('Approved', { selector: 'span' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Filter exemptions by status'), { target: { value: 'expired' } });
-    await waitFor(() => expect(getExemptions).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'expired' })));
+    await waitFor(() => expect(getExemptions).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'expired' }), { signal: expect.any(AbortSignal) }));
   });
 
   it('a refused read shows an error with Retry, not "No exemptions found"', async () => {
@@ -84,6 +84,8 @@ describe('ExemptionManager', () => {
     render(<ExemptionManager />);
     expect(await screen.findByText(/compliance down/)).toBeInTheDocument();
     expect(screen.queryByText('No exemptions found.')).not.toBeInTheDocument();
+    // Reported once, in place — not also as a toast.
+    expect(pageToast.error).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /retry/i }));
     expect(await screen.findByText('trivy-scan')).toBeInTheDocument();
   });

@@ -10,7 +10,8 @@
 import { jest, describe, it, expect, afterEach } from '@jest/globals';
 
 const KEYS = ['DORA_INCIDENT_WINDOW_HOURS', 'MANAGED_TOOLCHAIN_PARENT_CACHE_TTL_MS', 'MANAGED_TOOLCHAIN_PARENT_CACHE_MAX',
-  'MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 'AWS_LAMBDA_FUNCTION_NAME', 'DB_PASSWORD', 'NODE_ENV', 'DB_STATEMENT_TIMEOUT_MS', 'RLS_CONTEXT_MODE', 'DB_HOST', 'DB_PORT'];
+  'MANAGED_TOOLCHAIN_PARENT_TIMEOUT_MS', 'AWS_LAMBDA_FUNCTION_NAME', 'DB_PASSWORD', 'NODE_ENV', 'DB_STATEMENT_TIMEOUT_MS', 'RLS_CONTEXT_MODE', 'DB_HOST', 'DB_PORT',
+  'SOFT_DELETE_PURGE_INTERVAL_HOURS', 'REPORTING_ROLLUP_BATCH_DAYS'];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 afterEach(() => {
   for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
@@ -36,6 +37,24 @@ describe('pipelineDataConfig', () => {
       expect(envProblems().get('DORA_INCIDENT_WINDOW_HOURS')).toContain(why);
       expect(() => assertEnvValid()).toThrow(/DORA_INCIDENT_WINDOW_HOURS=/);
     }
+  });
+
+  /**
+   * The purge interval becomes a `setInterval` delay in ms: past 2^31-1 Node
+   * clamps it to 1 ms and the purge runs back to back. A rollup pass runs one
+   * statement per batch day, so an unbounded batch is an unbounded pass.
+   */
+  it('softDelete.purgeIntervalHours and reporting.rollupBatchDays are bounded above', async () => {
+    const cfg = await load();
+    process.env.SOFT_DELETE_PURGE_INTERVAL_HOURS = '596';
+    expect(cfg.softDelete.purgeIntervalHours).toBe(596);
+    process.env.SOFT_DELETE_PURGE_INTERVAL_HOURS = '720';
+    expect(cfg.softDelete.purgeIntervalHours).toBe(596);
+    process.env.REPORTING_ROLLUP_BATCH_DAYS = '400';
+    expect(cfg.reporting.rollupBatchDays).toBe(366);
+    const { envProblems } = await import('@pipeline-builder/api-core');
+    expect(envProblems().get('SOFT_DELETE_PURGE_INTERVAL_HOURS')).toContain('outside the allowed range');
+    expect(envProblems().get('REPORTING_ROLLUP_BATCH_DAYS')).toContain('outside the allowed range');
   });
 
   it('managedToolchain: defaults, overrides, and clamps', async () => {

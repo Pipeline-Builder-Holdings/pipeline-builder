@@ -108,6 +108,39 @@ export class SourceBuilder {
   }
 
   /**
+   * The only two secrets a GitHub source may read: the org default and the
+   * secret of THIS repository's owner, default first. A prefix check
+   * (`<default>/…`) also let through another owner's token, or a nested path no
+   * store command writes.
+   */
+  private githubTokenSecrets(orgId: string, repo: string): string[] {
+    const orgDefault = githubTokenSecretName(orgId, undefined, CoreConstants.SECRETS_PATH_PREFIX);
+    const owner = repo.split('/')[0] ?? '';
+    return githubOwnerProblem(owner) === null
+      ? [orgDefault, githubTokenSecretName(orgId, owner, CoreConstants.SECRETS_PATH_PREFIX)]
+      : [orgDefault];
+  }
+
+  /**
+   * An explicit token reference naming a secret under the platform's path must
+   * be one of this source's GitHub token secrets. `name` is the secret name, or
+   * (`fromArn`) the name part of an ARN, which may carry Secrets Manager's
+   * random `-XXXXXX` suffix.
+   */
+  private assertExplicitTokenSecret(name: string, repo: string, fromArn: boolean): void {
+    if (!name.startsWith(`${CoreConstants.SECRETS_PATH_PREFIX}/`)) return;
+    const allowed = this.orgId
+      ? this.githubTokenSecrets(this.orgId, repo)
+      : [];
+    const matches = fromArn
+      ? allowed.some((a) => name === a || new RegExp(`^${escapeRegExp(a)}-[A-Za-z0-9]{6}$`).test(name))
+      : allowed.includes(name);
+    if (!matches) {
+      throw new Error(`The GitHub token secret "${name}" is not this source's GitHub token secret (${allowed.length > 0 ? allowed.join(' or ') : 'no org id to scope it to'}).`);
+    }
+  }
+
+  /**
    * Resolve the GitHub authentication token into a {@link SecretValue} without
    * leaking the token value into the synthesized template.
    *
@@ -132,18 +165,9 @@ export class SourceBuilder {
           + 'Synthesize with the pipeline\'s org (orgId), set `token` to a Secrets Manager reference, or use a codestar source.',
         );
       }
-      // The only two secrets this source may read: the org default and the
-      // secret of THIS repository's owner. A prefix check (`<default>/…`) also let
-      // through another owner's token, or a nested path no store command writes.
-      const orgDefault = githubTokenSecretName(this.orgId, undefined, CoreConstants.SECRETS_PATH_PREFIX);
-      const owner = options.repo.split('/')[0] ?? '';
-      const allowed = githubOwnerProblem(owner) === null
-        ? [orgDefault, githubTokenSecretName(this.orgId, owner, CoreConstants.SECRETS_PATH_PREFIX)]
-        : [orgDefault];
-      const chosen = this.tokenSecret ?? orgDefault;
-      if (!allowed.includes(chosen)) {
-        throw new Error(`The GitHub token secret "${chosen}" is not this source's GitHub token secret (${allowed.join(' or ')}).`);
-      }
+      const allowed = this.githubTokenSecrets(this.orgId, options.repo);
+      const chosen = this.tokenSecret ?? allowed[0]!;
+      assertGitHubTokenSecret(chosen, allowed);
       return SecretValue.secretsManager(chosen);
     }
 
@@ -167,11 +191,20 @@ export class SourceBuilder {
 
     // A string that names a Secrets Manager secret is resolved to a reference so
     // only the pointer — not the token — is written to the template / CDK context.
+    //
+    // A reference into the platform's own secret path is held to the same names
+    // the implicit default may read: that path also holds the org's
+    // full-privilege `platform` credential, the registry key, and — in a shared
+    // deploy account — other orgs' secrets, none of which may be presented to
+    // GitHub. A secret outside the path is the org's own naming and is trusted.
     if (SECRETS_MANAGER_ARN.test(token)) {
+      this.assertExplicitTokenSecret(token.replace(/^.*?:secret:/i, ''), options.repo, true);
       return SecretValue.secretsManager(token);
     }
     if (token.toLowerCase().startsWith(SECRETS_MANAGER_REF_PREFIX)) {
-      return SecretValue.secretsManager(token.slice(SECRETS_MANAGER_REF_PREFIX.length));
+      const name = token.slice(SECRETS_MANAGER_REF_PREFIX.length);
+      this.assertExplicitTokenSecret(name, options.repo, false);
+      return SecretValue.secretsManager(name);
     }
 
     // Genuine raw plaintext token — this is the exposure. Reject by default and
@@ -225,4 +258,15 @@ export class SourceBuilder {
       trigger: options.trigger === TriggerType.AUTO ? CodeCommitTrigger.EVENTS : CodeCommitTrigger.NONE,
     });
   }
+}
+
+/** Refuse a secret that is not one of `allowed`. */
+function assertGitHubTokenSecret(chosen: string, allowed: readonly string[]): void {
+  if (!allowed.includes(chosen)) {
+    throw new Error(`The GitHub token secret "${chosen}" is not this source's GitHub token secret (${allowed.join(' or ')}).`);
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

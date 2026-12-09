@@ -85,7 +85,7 @@ export interface SubmissionGateReport {
   completedAt: string;
 }
 
-export function gateReportOf(s: Pick<PluginSubmission, 'gateReport'>): SubmissionGateReport | null {
+function gateReportOf(s: Pick<PluginSubmission, 'gateReport'>): SubmissionGateReport | null {
   const r = s.gateReport as SubmissionGateReport | null;
   return r && Array.isArray(r.gates) ? r : null;
 }
@@ -93,7 +93,7 @@ export function gateReportOf(s: Pick<PluginSubmission, 'gateReport'>): Submissio
 const payloadOf = (r: PluginPublishRequest) => (r.payload ?? {}) as { submissionId?: string; name?: string; version?: string; newListing?: boolean };
 
 /** The submission a `submission` request moderates. */
-export async function submissionForRequest(r: PluginPublishRequest): Promise<PluginSubmission> {
+async function submissionForRequest(r: PluginPublishRequest): Promise<PluginSubmission> {
   const id = payloadOf(r).submissionId;
   const s = typeof id === 'string' ? await submissions.byId(id) : null;
   if (!s) throw new EcosystemError(ErrorCode.NOT_FOUND, 'The submission no longer exists.');

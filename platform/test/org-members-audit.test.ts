@@ -193,6 +193,46 @@ describe('transferOwnership audit', () => {
   });
 });
 
+describe('transferring the SYSTEM org\'s ownership', () => {
+  // Only superadmins administer the system org: its owner role must not be a
+  // way to hand the platform's own tenant to someone else.
+  const transfer = (orgId: string): { req: any; res: any } => {
+    const req: any = { params: { id: orgId }, body: { newOwnerId: 'u2' }, user: { sub: 'u1', organizationId: orgId } };
+    return { req, res: mockRes() };
+  };
+
+  it.each(['000000000000000000000001', ' 000000000000000000000001 '])(
+    'refuses the system org\'s owner who is not a superadmin (%j)', async (orgId) => {
+      mockIsSystemAdmin.mockReturnValue(false);
+      mockIsOrgOwner.mockResolvedValue(true);
+      const { req, res } = transfer(orgId);
+      await (transferOrganizationOwnership as unknown as (req: any, res: any) => Promise<void>)(req, res);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockTransferOwnership).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalled();
+    });
+
+  it('lets a superadmin transfer the system org', async () => {
+    mockIsSystemAdmin.mockReturnValue(true);
+    mockIsOrgOwner.mockResolvedValue(false);
+    mockTransferOwnership.mockResolvedValue(undefined);
+    const { req, res } = transfer('000000000000000000000001');
+    await (transferOrganizationOwnership as unknown as (req: any, res: any) => Promise<void>)(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockTransferOwnership).toHaveBeenCalledWith('000000000000000000000001', 'u2');
+  });
+
+  it('still lets a tenant owner transfer their own org', async () => {
+    mockIsSystemAdmin.mockReturnValue(false);
+    mockIsOrgOwner.mockResolvedValue(true);
+    mockTransferOwnership.mockResolvedValue(undefined);
+    const { req, res } = transfer('org-acme');
+    await (transferOrganizationOwnership as unknown as (req: any, res: any) => Promise<void>)(req, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockTransferOwnership).toHaveBeenCalledWith('org-acme', 'u2');
+  });
+});
+
 describe('deactivate / activate member audit', () => {
   it('records org.member.deactivate', async () => {
     mockDeactivateMember.mockResolvedValue({ revokedInvitations: [] });

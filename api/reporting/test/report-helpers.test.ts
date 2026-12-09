@@ -5,7 +5,8 @@
  * The two org-subtree readers, and the one difference between them that matters.
  *
  * `resolveOrgRollup` is FAIL-SOFT — an unreachable platform reads as "no teams",
- * which is right for an on-demand dashboard. `resolveOrgSubtree` is STRICT — it
+ * which is right only for the ingest allow-list (narrowing is its safe direction).
+ * `resolveOrgSubtree` is STRICT — it
  * throws, which is what the account-wide entitlement sync and a rollup report
  * need: for them a root-only answer is a wrong answer, not a degraded one. The
  * sync once used the fail-soft reader inside a try/catch that could never fire,
@@ -22,6 +23,7 @@ const mockParent = jest.fn<AnyFn>();
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   fetchOrgDescendants: (...a: unknown[]) => mockDescendants(...a),
   fetchParentOrgId: (...a: unknown[]) => mockParent(...a),
+  userHasPermission: (req: { user?: { permissions?: string[] } }, perm: string) => (req.user?.permissions ?? []).includes(perm),
 }));
 
 const helpers = await import('../src/helpers/report-helpers.js');
@@ -47,6 +49,34 @@ describe('org subtree readers', () => {
   it('the fail-soft reader degrades to "no teams" on the same failure', async () => {
     mockDescendants.mockRejectedValue(new Error('ECONNREFUSED'));
     await expect(helpers.resolveOrgRollup('root')).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * The dashboard rollup (`?includeDescendants=true`). It used the fail-soft reader,
+ * so a platform outage answered a rollup request with the parent org's numbers
+ * alone — served as if they covered the teams. That is a wrong answer, not a
+ * degraded one (the benchmark and stakeholder rollups already refuse it), so the
+ * request now fails with a 503 the caller can retry.
+ */
+describe('rollupIds', () => {
+  const req = (permissions: string[], includeDescendants = 'true') =>
+    ({ query: { includeDescendants }, user: { permissions } }) as never;
+
+  it('rolls up over the subtree for a reports:rollup holder', async () => {
+    mockDescendants.mockResolvedValue(['root', 'team-a']);
+    await expect(helpers.rollupIds(req(['reports:rollup']), 'root')).resolves.toEqual(['root', 'team-a']);
+  });
+
+  it('ignores the flag without reports:rollup, and without the flag', async () => {
+    await expect(helpers.rollupIds(req([]), 'root')).resolves.toBeUndefined();
+    await expect(helpers.rollupIds(req(['reports:rollup'], 'false'), 'root')).resolves.toBeUndefined();
+    expect(mockDescendants).not.toHaveBeenCalled();
+  });
+
+  it('refuses with a 503 when platform cannot say what the teams are, never a parent-only answer', async () => {
+    mockDescendants.mockRejectedValue(new Error('ECONNREFUSED'));
+    await expect(helpers.rollupIds(req(['reports:rollup']), 'root')).rejects.toMatchObject({ statusCode: 503 });
   });
 });
 

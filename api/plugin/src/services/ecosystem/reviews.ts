@@ -66,15 +66,15 @@ import { DAY_MS } from '../../helpers/time.js';
 const logger = createLogger('ecosystem-reviews');
 
 /** Burst detection: the unverified review that makes this many on one listing within the window is held (and every one after it). */
-export const REVIEW_BURST_THRESHOLD = 5;
-export const REVIEW_BURST_WINDOW_MS = 3_600_000;
+const REVIEW_BURST_THRESHOLD = 5;
+const REVIEW_BURST_WINDOW_MS = 3_600_000;
 /** Spam filter: more links than this in a title + body holds the review. */
-export const REVIEW_MAX_LINKS = 3;
+const REVIEW_MAX_LINKS = 3;
 export const REVIEW_TITLE_MAX = 120;
 export const REVIEW_BODY_MAX = 5_000;
 export const REPLY_BODY_MAX = 5_000;
 export const REPORT_REASON_MAX = 2_000;
-export const AUTHOR_NAME_MAX = 100;
+const AUTHOR_NAME_MAX = 100;
 
 /** Per-org cap on NEW reviews in a rolling day (`REVIEW_ORG_DAILY_LIMIT`, default 20). */
 export const reviewOrgDailyLimit = (): number => config.ecosystem.reviewOrgDailyLimit;
@@ -114,7 +114,7 @@ export function replyView(r: PluginReviewReply, publisher: Pick<Publisher, 'disp
 }
 
 /** The AUTHOR's view of their own review (includes the markdown, the status and a removal reason). */
-export function ownReviewView(r: PluginReview, reply: PluginReviewReply | null, publisher: Pick<Publisher, 'displayName'>) {
+function ownReviewView(r: PluginReview, reply: PluginReviewReply | null, publisher: Pick<Publisher, 'displayName'>) {
   return {
     id: r.id,
     rating: r.rating,

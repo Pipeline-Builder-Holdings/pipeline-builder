@@ -151,6 +151,25 @@ describe('AccessRequestsPage — deciding', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  it('clears a failed action\'s error once the next action succeeds, and lets it be dismissed', async () => {
+    serve({ toDecide: [pending(), pending({ id: 'req-2' })] });
+    decideImpersonationRequest.mockRejectedValueOnce(new ApiError('Upstream is down', 503));
+    render(<AccessRequestsPage />);
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Deny' }))[0]!);
+    expect(await screen.findByText('Upstream is down')).toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Deny' })[1]!);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Request denied'));
+    expect(screen.queryByText('Upstream is down')).not.toBeInTheDocument();
+
+    decideImpersonationRequest.mockRejectedValueOnce(new ApiError('Upstream is down', 503));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Deny' })[0]!);
+    expect(await screen.findByText('Upstream is down')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByText('Upstream is down')).not.toBeInTheDocument();
+  });
+
   it('reports a request someone else already answered — not as an error', async () => {
     serve({ toDecide: [pending()] });
     decideImpersonationRequest.mockRejectedValue(new ApiError('Request is no longer pending', 409, 'IMP_ALREADY_DECIDED'));

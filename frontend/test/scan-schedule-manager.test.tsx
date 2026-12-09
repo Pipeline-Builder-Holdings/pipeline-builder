@@ -48,3 +48,14 @@ describe('ScanScheduleManager create', () => {
     expect(createScanSchedule).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ScanScheduleManager load failure', () => {
+  it('shows the failure with a retry instead of "no schedules" (which invites a duplicate)', async () => {
+    getScanSchedules.mockRejectedValueOnce(new Error('compliance down'));
+    render(<ScanScheduleManager />);
+    expect(await screen.findByText(/compliance down/)).toBeInTheDocument();
+    expect(screen.queryByText(/No scan schedules/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(getScanSchedules).toHaveBeenCalledTimes(2));
+  });
+});

@@ -101,9 +101,9 @@ export const orgAlertRule = pgTable('org_alert_rules', {
   updatedBy: text('updated_by').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 
-  /** Operator-supplied rule name. Sanitized into a valid Prom alert name at
-   * materialization time (becomes `OrgRule_<orgId>_<slug>` to avoid name
-   * collisions across orgs). */
+  /** Operator-supplied rule name. Escaped into a valid Prom alert name at
+   * materialization time (`OrgRule_<escaped orgId>__<escaped name>`, see
+   * ops-center's `toPromAlertName`), so names never collide across orgs. */
   name: varchar('name', { length: 100 }).notNull(),
   /** PromQL expression. MUST substring-contain `org_id="<orgId>"`. */
   expr: text('expr').notNull(),

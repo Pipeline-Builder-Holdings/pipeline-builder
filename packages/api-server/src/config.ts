@@ -142,7 +142,9 @@ export const apiServerConfig: ApiServerConfig = {
   },
   mongo: {
     get maxPoolSize() { return envInt('MONGO_MAX_POOL', 20, { min: 1 }); },
-    get minPoolSize() { return envInt('MONGO_MIN_POOL', 2, { min: 0 }); },
+    // At most the max: the driver throws on min > max, which left the pod
+    // retrying the connect forever. An explicit larger min is recorded.
+    get minPoolSize() { return envInt('MONGO_MIN_POOL', 2, { min: 0, max: this.maxPoolSize }); },
     get serverSelectionTimeoutMs() { return envInt('MONGO_SERVER_SELECTION_MS', 5000, { min: 1, max: MAX_TIMER_MS }); },
   },
   readReplica: {

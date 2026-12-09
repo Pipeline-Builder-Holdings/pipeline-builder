@@ -123,12 +123,23 @@ describe('pipeline-security helpers', () => {
   it('bounds the acceptance window to tomorrow … 90 days out, clamping a day past the server ceiling', () => {
     const w = acceptanceWindow(now);
     expect(w.min < w.max).toBe(true);
-    expect(acceptedUntilIso('2026-11-02', now)).toBeNull(); // today 00:00Z is already past
-    expect(acceptedUntilIso('2026-12-01', now)).toBe('2026-12-01T00:00:00.000Z');
+    expect(acceptedUntilIso('2026-11-02', now)).toBeNull(); // today has already begun
+    // The start of the chosen day in the VIEWER's zone (the suite runs in America/Chicago, UTC-6).
+    expect(acceptedUntilIso('2026-12-01', now)).toBe('2026-12-01T06:00:00.000Z');
     // 90 days + 1 → clamped inside the server's window, never over it.
     const clamped = Date.parse(acceptedUntilIso('2027-02-01', now)!);
     expect(clamped).toBeLessThanOrEqual(now.getTime() + 90 * 86_400_000);
     expect(acceptedUntilIso('nope', now)).toBeNull();
+  });
+
+  it('accepts the earliest day the picker offers, late in the evening west of UTC', () => {
+    // 22:00 on 2 Nov in Chicago is already 3 Nov in UTC. The picker's `min` is
+    // the local tomorrow (3 Nov); its UTC midnight had passed, so the one day
+    // the form offered first was refused as "not from tomorrow".
+    const evening = new Date('2026-11-03T04:00:00Z');
+    const { min } = acceptanceWindow(evening);
+    expect(min).toBe('2026-11-03');
+    expect(acceptedUntilIso(min, evening)).toBe('2026-11-03T06:00:00.000Z');
   });
 
   it('asks for a reason, a valid date and — only for KEV — the acknowledgement', () => {
@@ -139,7 +150,7 @@ describe('pipeline-security helpers', () => {
     expect(triageProblem(base, true, now)).toMatch(/KEV/);
     expect(triageProblem({ ...base, kevAck: true }, true, now)).toBeNull();
     expect(triageProblem({ action: 'reopen', reason: '', day: '', kevAck: false }, true, now)).toBeNull();
-    expect(triageBody({ ...base, kevAck: true }, true, now)).toEqual({ action: 'accept', reason: 'fix scheduled', acceptedUntil: '2026-12-01T00:00:00.000Z', kev: true });
+    expect(triageBody({ ...base, kevAck: true }, true, now)).toEqual({ action: 'accept', reason: 'fix scheduled', acceptedUntil: '2026-12-01T06:00:00.000Z', kev: true });
     expect(triageBody(base, false, now)).not.toHaveProperty('kev');
     expect(triageBody({ action: 'false_positive', reason: ' n/a ', day: '', kevAck: false }, false, now)).toEqual({ action: 'false_positive', reason: 'n/a' });
   });
@@ -494,6 +505,12 @@ describe('KeptSetupImagesPanel', () => {
     expect(screen.getByRole('list', { name: 'Remaining findings' })).toHaveTextContent('CVE-2026-7 (openssl@3.0.1 → 3.0.2)');
     unmount();
     render(<KeptSetupImagesPanel can={() => false} />);
-    expect(await screen.findByRole('button', { name: 'Promote trivy@0.74.0' })).toBeDisabled();
+    // Explained-unavailable (aria-disabled + a described reason), not natively
+    // disabled: a disabled button leaves the tab order with its reason.
+    const locked = await screen.findByRole('button', { name: 'Promote trivy@0.74.0' });
+    expect(locked).toHaveAttribute('aria-disabled', 'true');
+    expect(locked).toHaveAccessibleDescription(/requires plugins:moderate/i);
+    fireEvent.click(locked);
+    expect(api.promoteKeptSetupImage).toHaveBeenCalledTimes(1);
   });
 });

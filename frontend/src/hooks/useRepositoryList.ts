@@ -18,7 +18,8 @@ const PAGE_LIMIT = 100;
 /**
  * Cursor-paginated repository list for the registry page's left pane.
  *
- * Loads the first page on mount. `loadMore()` appends the next page using
+ * Loads the first page on mount — or, with `enabled: false` (a viewer the page
+ * refuses, a session not settled yet), nothing until it turns true. `loadMore()` appends the next page using
  * the cursor the server returned with the previous batch (`next`).
  * `refresh()` resets the cursor and reloads from the beginning.
  *
@@ -26,7 +27,7 @@ const PAGE_LIMIT = 100;
  * first, then `org-*` alphabetical by suffix — so the UI can render
  * collapsible sections without re-deriving on each render.
  */
-export function useRepositoryList() {
+export function useRepositoryList({ enabled = true }: { enabled?: boolean } = {}) {
   const [state, setState] = useState<State>({
     repos: [],
     lastCursor: null,
@@ -75,14 +76,16 @@ export function useRepositoryList() {
   // requests for the same cursor (and append the same repos twice).
   // `hasMore` is checked too so a final-page click is also a no-op.
   const loadMore = useCallback(() => {
-    if (state.loading || !state.hasMore) return;
+    if (!enabled || state.loading || !state.hasMore) return;
     return loadPage(state.lastCursor, true);
-  }, [loadPage, state.lastCursor, state.loading, state.hasMore]);
-  const refresh = useCallback(() => loadPage(null, false), [loadPage]);
+  }, [enabled, loadPage, state.lastCursor, state.loading, state.hasMore]);
+  const refresh = useCallback(async () => {
+    if (enabled) await loadPage(null, false);
+  }, [enabled, loadPage]);
 
   useEffect(() => {
-    void loadPage(null, false);
-  }, [loadPage]);
+    if (enabled) void loadPage(null, false);
+  }, [enabled, loadPage]);
 
   /**
    * Bucket repos by namespace (`system` or `org-<id>`). Repos whose name

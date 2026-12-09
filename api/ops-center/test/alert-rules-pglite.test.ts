@@ -308,8 +308,8 @@ describe('materializer', () => {
     const res = await call(ctl.materializeAlertRules, { orgId: A.orgId, userId: 'operator' });
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toMatch(/yaml/);
-    expect(res.sent).toContain('OrgRule_org_rules_a_OnA');
-    expect(res.sent).toContain('OrgRule_org_rules_b_OnB');
+    expect(res.sent).toContain('OrgRule_org_Drules_Da__OnA');
+    expect(res.sent).toContain('OrgRule_org_Drules_Db__OnB');
     expect(res.sent).not.toContain('Disabled');
   });
 });

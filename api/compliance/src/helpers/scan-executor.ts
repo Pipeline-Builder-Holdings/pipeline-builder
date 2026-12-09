@@ -320,9 +320,12 @@ async function evaluateBatch(
   const settled = await Promise.allSettled(slice.map(async (entity) => {
     const exemptions = exemptionMap.get(entity.id) ?? [];
     // A pipeline's step facts are resolved per entity, and only when a rule reads them.
-    const { result } = await evaluateEntity({
+    const { result, unresolved } = await evaluateEntity({
       target, rules, attributes: entity.attributes, orgId: scan.orgId, parentOrgId, storedPlugin: true, exemptions,
     });
+    // Rules over a fact compliance could not resolve were skipped: not a pass.
+    // Thrown, so the entity counts as blocked below and no `pass` row is logged.
+    if (unresolved.length > 0) throw new Error(`Compliance could not resolve ${unresolved.join(', ')} for ${entity.id}`);
 
     if (!isDryRun) {
       // Awaited inside the entity's task, so `config.scan.concurrency` bounds the

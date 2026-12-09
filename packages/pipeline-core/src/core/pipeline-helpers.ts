@@ -207,9 +207,10 @@ function resolveExternalPullTarget(
  *      pipeline's default image (`codeBuildDefaults`: the toolchain release's
  *      `system/pipeline-bootstrap@<digest>`, see {@link resolveDefaultBuildImage}).
  *
- * `scope` and `orgId` are required: the per-org platform Secret is named
- * `pipeline-builder/<orgId>/platform`, and `Secret.fromSecretNameV2()`
- * needs a Construct to anchor the imported secret to.
+ * `scope` and `orgId` are required: the per-org registry credential is named
+ * `pipeline-builder/<orgId>/registry-push` (see `REGISTRY_CREDENTIAL_SECRET`),
+ * and `Secret.fromSecretNameV2()` needs a Construct to anchor the imported
+ * secret to.
  */
 export function resolvePluginImage(scope: Construct | undefined, plugin: ResolvedPlugin, orgId?: string): IBuildImage | undefined {
   // `metadata_only` plugins legitimately have no image — their work runs
@@ -534,9 +535,11 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   // pipeline's default image — the same image the ShellStep would have used.
   //
   // Likewise a SHELL_STEP that sets anything only a CodeBuildStep can carry —
-  // a timeout, a step network (VPC), or `codebuild:buildenvironment` metadata
-  // (privileged, computeType, …): ShellStep has no such props, so those were
-  // silently dropped and the step ran unbounded, outside its VPC, unprivileged.
+  // a timeout, a step network (VPC), `codebuild:buildenvironment` metadata
+  // (privileged, computeType, …) or any `codebuildstep:*` metadata (IAM
+  // statements, cache, partial buildspec, …): ShellStep has no such props, so
+  // those were silently dropped and the step ran unbounded, outside its VPC,
+  // unprivileged, without the permissions it asked for.
   //
   // Otherwise we keep the original ShellStep — it's lighter weight and the
   // default CodeBuild image is fine.
@@ -557,13 +560,20 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     return step;
   };
 
+  // `codebuildstep:*` metadata is applied only on the CodeBuildStep path (a
+  // ShellStep reads the `shellstep:*` namespace) — read once, used by the
+  // promotion check and the CodeBuildStep below.
+  const codeBuildStepMeta = metadataForCodeBuildStep(merged);
+
   if (plugin.pluginType === PluginType.SHELL_STEP) {
+    const codeBuildMetaKeys = Object.keys(codeBuildStepMeta);
     const promoteFor = [
       pluginBuildImage && 'the plugin image is actually used',
       (Object.keys(secretEnvVars).length > 0 || Object.keys(reportKeyEnvVar).length > 0) && 'its Secrets Manager env vars are injected',
       timeout && 'its timeout applies',
       resolvedNetwork && 'it runs in its network',
       Object.keys(rawMetaBuildEnv).length > 0 && 'its build-environment metadata applies',
+      codeBuildMetaKeys.length > 0 && `its CodeBuildStep metadata (${codeBuildMetaKeys.join(', ')}) applies`,
     ].filter((reason): reason is string => typeof reason === 'string');
     if (promoteFor.length === 0) {
       return register(new ShellStep(id, {
@@ -578,8 +588,12 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     // Fall through to the CodeBuildStep path below.
   }
 
-  const computeType = getComputeType(
-    plugin.computeType ?? options.defaultComputeType ?? 'SMALL',
+  // Every plugin carries a compute type (the column defaults to SMALL), so the
+  // operator's CODEBUILD_COMPUTE_TYPE is a FLOOR rather than a fallback that a
+  // plugin row always pre-empted: a plugin may ask for more, never less.
+  const computeType = atLeastComputeType(
+    getComputeType(plugin.computeType ?? 'SMALL'),
+    options.defaultComputeType ? getComputeType(options.defaultComputeType) : undefined,
   );
 
   const networkProps = resolvedNetwork
@@ -597,11 +611,12 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     partialBuildSpec: metaPartialBuildSpec,
     cache: metaCache,
     buildEnvironment: metaStepBuildEnv,
+    env: metaStepEnv,
     ...metaStepProps
-  } = metadataForCodeBuildStep(merged);
+  } = codeBuildStepMeta;
   const stepTimeout = metaTimeout !== undefined
     ? toTimeout(metaTimeout, id)
-    : (timeout ? Duration.minutes(timeout) : undefined);
+    : (timeout ? Duration.minutes(boundedTimeoutMinutes(timeout, 'timeout', id)) : undefined);
   const cache = metaCache !== undefined ? toCache(scope, options.uniqueId, metaCache, id) : undefined;
 
   // Build-environment overrides come from two metadata doors —
@@ -624,7 +639,9 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     ...(additionalInputs && { additionalInputs }),
     ...(stepTimeout && { timeout: stepTimeout }),
     ...(cache && { cache }),
-    env: actionEnv,
+    // A metadata `env` MERGES under the action env: spread whole it replaced it,
+    // dropping PIPELINE_EXECUTION_ID.
+    env: { ...(toObject(metaStepEnv, 'env', id) as Record<string, string> | undefined), ...actionEnv },
     primaryOutputDirectory: plugin.primaryOutputDirectory ?? undefined,
     // Pin the buildspec shell to POSIX /bin/sh so execution is identical to
     // CodeBuild's default and portable across minimal base images (no bash
@@ -679,7 +696,21 @@ function toTimeout(raw: unknown, stepId: string): Duration {
   if (minutes === undefined) {
     throw new Error(`Step "${stepId}": metadata timeout must be a positive whole number of minutes, got ${JSON.stringify(raw)}`);
   }
-  return Duration.minutes(minutes);
+  return Duration.minutes(boundedTimeoutMinutes(minutes, 'metadata timeout', stepId));
+}
+
+/** CodeBuild's `TimeoutInMinutes` range. */
+const CODEBUILD_TIMEOUT_MINUTES = { min: 5, max: 2160 } as const;
+
+/**
+ * A step timeout CodeBuild will accept. Outside 5..2160 minutes the synth used to
+ * pass and the CloudFormation deploy fail, far from the value that caused it.
+ */
+function boundedTimeoutMinutes(minutes: number, what: string, stepId: string): number {
+  if (minutes < CODEBUILD_TIMEOUT_MINUTES.min || minutes > CODEBUILD_TIMEOUT_MINUTES.max) {
+    throw new Error(`Step "${stepId}": ${what} must be between ${CODEBUILD_TIMEOUT_MINUTES.min} and ${CODEBUILD_TIMEOUT_MINUTES.max} minutes (CodeBuild's range), got ${minutes}`);
+  }
+  return minutes;
 }
 
 /**
@@ -802,10 +833,26 @@ export function getComputeType(input: string | CDKComputeType = 'SMALL'): CDKCom
 
   const result = mapping[normalized];
   if (!result) {
-    log.warn(`Unknown compute type "${input}", falling back to SMALL`);
-    return CDKComputeType.SMALL;
+    // A typo used to build on SMALL with only a log line; the env path
+    // (CODEBUILD_COMPUTE_TYPE) already refuses one.
+    throw new Error(`Unknown compute type "${input}": use SMALL, MEDIUM, LARGE or X2_LARGE (or a BUILD_GENERAL1_* value)`);
   }
   return result;
+}
+
+/** The general-purpose sizes, smallest first — the order {@link atLeastComputeType} compares in. */
+const COMPUTE_TYPE_ORDER: readonly CDKComputeType[] = [CDKComputeType.SMALL, CDKComputeType.MEDIUM, CDKComputeType.LARGE, CDKComputeType.X2_LARGE];
+
+/**
+ * `requested`, raised to `floor` when it is a smaller general-purpose size. A
+ * type outside that ladder (a Lambda or attribute-based compute) is the plugin's
+ * deliberate choice and is kept.
+ */
+function atLeastComputeType(requested: CDKComputeType, floor: CDKComputeType | undefined): CDKComputeType {
+  if (floor === undefined) return requested;
+  const have = COMPUTE_TYPE_ORDER.indexOf(requested);
+  const min = COMPUTE_TYPE_ORDER.indexOf(floor);
+  return have >= 0 && min >= 0 && have < min ? floor : requested;
 }
 
 /**

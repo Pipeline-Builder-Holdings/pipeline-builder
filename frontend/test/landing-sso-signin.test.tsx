@@ -149,6 +149,17 @@ describe('domain discovery', () => {
     expect(ssoButton()).toBeInTheDocument();
   });
 
+  it('asks once when the debounce fires while the blur lookup is still out', async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    mockApi.discoverSso.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await enterIdentifier('ada@corp.example');
+    // The debounce (500 ms) comes due while the blur's request is unanswered.
+    await act(async () => { await new Promise((r) => setTimeout(r, 650)); });
+    expect(mockApi.discoverSso).toHaveBeenCalledTimes(1);
+    await act(async () => { answer({ data: { sso: true, required: true } }); });
+    await waitFor(() => expect(ssoButton()).toBeInTheDocument());
+  });
+
   it('falls back to the password when the lookup fails — a hint never blocks a sign-in', async () => {
     mockApi.discoverSso.mockRejectedValue(Object.assign(new Error('Too many requests'), { statusCode: 429 }));
     await enterIdentifier('ada@corp.example');

@@ -41,17 +41,19 @@ export function SysadminGrantHistory({ userId, isSuperAdmin }: { userId: string;
   return (
     <div className="rounded-lg border border-default px-3 py-2 text-sm">
       <button
+        type="button"
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
         className="flex w-full items-center justify-between text-left font-medium text-fg-muted"
       >
         <span>Platform-admin grant history {isSuperAdmin && <Badge color="red">currently granted</Badge>}</span>
-        <span className="text-xs text-fg-muted">{expanded ? '▾' : '▸'}</span>
+        <span className="text-xs text-fg-muted" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
       </button>
       {expanded && (
         <div className="mt-2">
           {loading && <LoadingSpinner size="sm" />}
           <ErrorAlert message={error} />
-          {!loading && events.length === 0 && (
+          {!loading && !error && events.length === 0 && (
             <p className="text-xs text-fg-muted">No grant events on file.</p>
           )}
           {events.length > 0 && (

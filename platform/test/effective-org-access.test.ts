@@ -109,6 +109,36 @@ describe('canManageOrgScope', () => {
   });
 });
 
+// The system org is administered by super admins ONLY. A system-org member who
+// holds the seeded Admin Role (or a delegated permission) but is NOT a super
+// admin passes requirePermission and the same-org check — and must still be
+// refused every write to the system org (rename, members, roles, policies…).
+describe('the system org: super admins only', () => {
+  const sysAdmin = reqWith({ role: 'admin', organizationId: SYSTEM_ORG_ID, permissions: ['members:manage', 'roles:manage'] });
+
+  it('refuses a non-super-admin system-org admin on canManageOrgScope', async () => {
+    expect(await canManageOrgScope(sysAdmin, SYSTEM_ORG_ID)).toBe(false);
+  });
+
+  it('refuses a non-super-admin system-org admin on canAdministerOrg', async () => {
+    expect(await canAdministerOrg(sysAdmin, SYSTEM_ORG_ID)).toBe(false);
+  });
+
+  it('refuses whatever the casing of the target id', async () => {
+    expect(await canManageOrgScope(sysAdmin, SYSTEM_ORG_ID.toUpperCase())).toBe(false);
+  });
+
+  it('allows a super admin', async () => {
+    const superAdmin = reqWith({ isSuperAdmin: true, role: 'admin', organizationId: SYSTEM_ORG_ID });
+    expect(await canManageOrgScope(superAdmin, SYSTEM_ORG_ID)).toBe(true);
+    expect(await canAdministerOrg(superAdmin, SYSTEM_ORG_ID)).toBe(true);
+  });
+
+  it('still lets the system-org admin READ their own org', async () => {
+    expect(await canAccessOrg(sysAdmin, SYSTEM_ORG_ID)).toBe(true);
+  });
+});
+
 describe('canAccessOrg', () => {
   it('lets a member read their own org', async () => {
     expect(await canAccessOrg(reqWith({ role: 'member', organizationId: 'team-a' }), 'team-a')).toBe(true);

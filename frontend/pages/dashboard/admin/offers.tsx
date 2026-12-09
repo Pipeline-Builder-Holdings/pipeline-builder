@@ -21,8 +21,7 @@ import api from '@/lib/api';
 import type { AdminOffer, AdminOfferSummary, OfferExclusion, OfferLiftArm } from '@/types';
 
 /**
- * What the expansion-offers agent has been doing
- *.
+ * What the expansion-offers agent has been doing.
  *
  * **An automated granter needs its own view.** Without this, "why did this
  * account get this?" has no answer in the UI — which is what the `Offer` record
@@ -186,16 +185,16 @@ export default function AdminOffersPage() {
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             <Card>
               <h3 className="text-sm font-semibold text-fg">Outcomes</h3>
-              <CountList counts={summary?.counts.byStatus ?? {}} empty="No decisions recorded yet." />
+              <CountList counts={summary.counts.byStatus} empty="No decisions recorded yet." />
               <p className="mt-3 text-xs text-fg-subtle">
-                {summary?.counts.holdout ?? 0} in the measurement holdout — never offered to, so the lift
+                {summary.counts.holdout} in the measurement holdout — never offered to, so the lift
                 calculation has a control group.
               </p>
             </Card>
             <Card>
               <h3 className="text-sm font-semibold text-fg">Suppressed, by reason</h3>
               <CountList
-                counts={summary?.counts.bySuppressionReason ?? {}}
+                counts={summary.counts.bySuppressionReason}
                 empty="Nothing suppressed yet."
               />
             </Card>
@@ -212,15 +211,15 @@ export default function AdminOffersPage() {
               accounts we solicited converted less than the ones we left alone.
             </p>
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <Arm label="Offered" arm={summary?.lift.offered} />
-              <Arm label="Holdout" arm={summary?.lift.holdout} />
+              <Arm label="Offered" arm={summary.lift.offered} />
+              <Arm label="Holdout" arm={summary.lift.holdout} />
               <div>
                 <p className="text-xs uppercase tracking-wider text-fg-subtle">Lift</p>
                 <p
-                  className={`text-xl font-semibold tabular-nums ${liftTone(summary?.lift.lift)}`}
+                  className={`text-xl font-semibold tabular-nums ${liftTone(summary.lift.lift)}`}
                   data-testid="offer-lift"
                 >
-                  {summary ? `${(summary.lift.lift * 100).toFixed(1)} pts` : '—'}
+                  {`${(summary.lift.lift * 100).toFixed(1)} pts`}
                 </p>
               </div>
             </div>
@@ -230,11 +229,11 @@ export default function AdminOffersPage() {
                 <p className="mt-1 text-xs text-fg-muted">
                   An account that converts to a DIFFERENT SKU is a targeting failure wearing a conversion win.
                 </p>
-                <CountList counts={summary?.lift.skuMatch ?? {}} empty="No conversions yet." />
+                <CountList counts={summary.lift.skuMatch} empty="No conversions yet." />
               </div>
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-fg-subtle">Time to conversion</h4>
-                <CountList counts={summary?.lift.timeToConversion ?? {}} empty="No conversions yet." />
+                <CountList counts={summary.lift.timeToConversion} empty="No conversions yet." />
               </div>
             </div>
           </Card>
@@ -351,23 +350,23 @@ export default function AdminOffersPage() {
 }
 
 /** One arm of the comparison: how many accounts, how many converted. */
-function Arm({ label, arm }: { label: string; arm?: OfferLiftArm }) {
+function Arm({ label, arm }: { label: string; arm: OfferLiftArm }) {
   return (
     <div>
       <p className="text-xs uppercase tracking-wider text-fg-subtle">{label}</p>
       <p className="text-xl font-semibold tabular-nums text-fg">
-        {arm ? `${(arm.conversionRate * 100).toFixed(1)}%` : '—'}
+        {`${(arm.conversionRate * 100).toFixed(1)}%`}
       </p>
       <p className="text-xs text-fg-muted tabular-nums">
-        {arm ? `${arm.conversions} of ${arm.accounts} accounts` : ''}
+        {`${arm.conversions} of ${arm.accounts} accounts`}
       </p>
     </div>
   );
 }
 
-/** Green for a positive lift, danger for a negative one, neutral before there is one. */
-function liftTone(lift?: number): string {
-  if (lift === undefined || lift === 0) return 'text-fg';
+/** Green for a positive lift, danger for a negative one, neutral for none. */
+function liftTone(lift: number): string {
+  if (lift === 0) return 'text-fg';
   return lift > 0 ? 'text-success' : 'text-danger';
 }
 

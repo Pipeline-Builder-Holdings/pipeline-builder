@@ -690,7 +690,7 @@ export async function approveToolchainFix(row: PluginRemediation, actor: string,
   }
 
   const finished = new Date();
-  const done = (await updateRemediation(row.id, {
+  const done = await updateRemediation(row.id, {
     stage: 'done',
     outcome: 'cleared',
     toVersion: c.toRelease,
@@ -698,7 +698,9 @@ export async function approveToolchainFix(row: PluginRemediation, actor: string,
     publishedAt: finished,
     finishedAt: finished,
     toolchainCandidate: { ...c, publish: state },
-  }, ['awaiting_approval']))!;
+  }, ['awaiting_approval']);
+  // Moved meanwhile (cancelled by a delete, or finished by an attempt that took the lease over): its stage stands.
+  if (!done) throw stageConflict((await getRemediation(row.id))?.stage ?? 'gone');
   countStage('done', 'cleared');
   countCleared(done);
   countCandidate('approved');
@@ -744,10 +746,21 @@ export async function rejectToolchainFix(row: PluginRemediation, actor: string, 
   // Only before publishing starts: an approved candidate may already have a stored half.
   if (c.publish) throw stageConflict('being published', { reason: 'PUBLISH_STARTED' });
   const now = new Date();
-  const done = await updateRemediation(row.id, {
-    stage: 'failed', outcome: 'rejected', decidedBy: actor, decidedAt: now, decisionReason: reason, finishedAt: now,
-  }, ['awaiting_approval']);
-  if (!done) throw stageConflict('changing');
+  // Conditional on no publish having been claimed SINCE `row` was read: an
+  // approve that got there first may be storing a half FROM these images.
+  const R = schema.pluginRemediation;
+  const [done] = await elevatedTx((tx) => tx.update(R).set({
+    stage: 'failed', outcome: 'rejected', decidedBy: actor, decidedAt: now, decisionReason: reason, finishedAt: now, updatedAt: now,
+  }).where(and(
+    eq(R.id, row.id),
+    eq(R.stage, 'awaiting_approval'),
+    sql`${R.toolchainCandidate}->'publish' IS NULL`,
+  )).returning()) as PluginRemediation[];
+  if (!done) {
+    const cur = await getRemediation(row.id);
+    if (cur?.stage === 'awaiting_approval' && cur.toolchainCandidate?.publish) throw stageConflict('being published', { reason: 'PUBLISH_STARTED' });
+    throw stageConflict('changing');
+  }
   for (const half of [c.bootstrap, c.cdkSynth]) {
     if (half.rebuilt) await discardHalf(deps.ports, { orgId: SYSTEM_ORG_ID, name: half.name, digest: half.digest }, row.id);
   }

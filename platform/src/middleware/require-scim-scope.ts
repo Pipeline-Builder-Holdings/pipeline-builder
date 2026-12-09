@@ -31,7 +31,7 @@ import { incCounter } from '../observability/metrics.js';
 import { sendScimError } from '../utils/scim-response.js';
 
 /** The capability scope every SCIM credential must carry. */
-export const SCIM_SCOPE = 'scim';
+const SCIM_SCOPE = 'scim';
 
 export function requireScimScope(req: Request, res: Response, next: NextFunction): void {
   const principal = req.user?.principalType;

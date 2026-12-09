@@ -57,7 +57,7 @@ export function useKeyedValue<T>(value: T, key: string): T {
 }
 
 /** Element-wise `Object.is` — the comparison React applies to effect deps. */
-function sameElements(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean {
+export function sameElements(a: ReadonlyArray<unknown>, b: ReadonlyArray<unknown>): boolean {
   return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
 }
 

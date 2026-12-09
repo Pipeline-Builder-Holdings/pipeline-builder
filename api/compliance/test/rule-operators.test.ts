@@ -436,3 +436,27 @@ describe('notEmpty refuses values with nothing in them', () => {
     expect(evaluateOperator('notEmpty', true, undefined)).toBe(true);
   });
 });
+
+describe('a value-bearing operator with no usable rule value fails closed', () => {
+  // A rule saved without its value (the schemas accept `value` as optional) or
+  // a `notIn` whose value is not a list cannot say anything about an entity.
+  // These operators PASSED such a rule on every entity — a silently inert rule.
+  it.each(['eq', 'neq', 'contains', 'notContains', 'regex', 'in', 'notIn', 'gt', 'lte', 'countLt'] as const)(
+    '%s with an omitted rule value is violated',
+    (op) => {
+      expect(evaluateOperator(op, 'anything', undefined)).toBe(false);
+      expect(evaluateOperator(op, undefined, undefined)).toBe(false);
+    },
+  );
+
+  it('notIn with a rule value that is not a list is violated', () => {
+    expect(evaluateOperator('notIn', 'latest', 'latest')).toBe(false);
+    expect(evaluateOperator('notIn', 'v1', 'latest')).toBe(false);
+  });
+
+  it('the valueless operators still need no value', () => {
+    expect(evaluateOperator('exists', 'x', undefined)).toBe(true);
+    expect(evaluateOperator('notExists', undefined, undefined)).toBe(true);
+    expect(evaluateOperator('notEmpty', 'x', undefined)).toBe(true);
+  });
+});

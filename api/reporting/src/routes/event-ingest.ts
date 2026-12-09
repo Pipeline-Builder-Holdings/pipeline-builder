@@ -143,7 +143,6 @@ const ingestBatchSchema = z.object({
     .max(CoreConstants.MAX_EVENTS_PER_BATCH, `Maximum ${CoreConstants.MAX_EVENTS_PER_BATCH} events per batch`),
 });
 
-
 /**
  * Wire fields the event row keeps inside `detail` (jsonb) rather than in a column
  * of their own: the structured `failure` (read back by the execution reports),
@@ -192,8 +191,9 @@ const isPipelineUuid = (id: string): boolean => z.uuid().safeParse(id).success;
  * once each, with the first well-formed AWS region any of its events carried
  * (the region trigger/cancel later address, so a malformed one is dropped, not
  * recorded) and the first well-formed CodePipeline name (the name it actually
- * deployed as, which the registry records; a malformed one is dropped too). None for a cross-tenant caller or one with no org: self-registration
- * is confined to the orgs the events were authenticated for.
+ * deployed as, which the registry records; a malformed one is dropped too).
+ * None for a cross-tenant caller or one with no org: self-registration is
+ * confined to the orgs the events were authenticated for.
  */
 function firstEventCandidates(
   events: ReadonlyArray<{ pipelineId: string; eventSource: string; region?: string; pipelineName?: string }>,
@@ -268,11 +268,10 @@ async function resolveIngestCaller(req: Request): Promise<IngestCaller> {
   if (!crossTenant) {
     const callerOrg = req.user?.organizationId;
     if (callerOrg) {
-      // FAIL CLOSED. resolveOrgRollup is deliberately fail-soft for reports
-      // (undefined on any error), which is the wrong direction for a tenancy
-      // boundary: an unreachable platform must narrow the caller to its own
-      // org, never widen it. A parent org loses its teams' events during that
-      // outage — they are dropped and counted, not silently accepted.
+      // FAIL CLOSED: resolveOrgRollup answers undefined on any error, which
+      // narrows the caller to its own org — never widens it. A parent org loses
+      // its teams' events during that outage — they are dropped and counted,
+      // not silently accepted.
       const rollup = await resolveOrgRollup(callerOrg);
       allowedOrgIds = rollup ?? [callerOrg];
     }

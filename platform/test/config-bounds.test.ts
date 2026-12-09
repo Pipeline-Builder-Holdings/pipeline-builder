@@ -76,6 +76,23 @@ const BAD = {
   PLUGIN_SERVICE_PORT: '70000',
   OPS_CENTER_SERVICE_PORT: '70000',
   REPORTING_SERVICE_PORT: '70000',
+  // Downstream timeouts, SAML/OIDC windows and the domain/billing sweep knobs:
+  // a negative or zero value used to be read as written (a 0ms timeout aborts
+  // every call; a negative SAML clock skew refuses every assertion).
+  BILLING_SERVICE_TIMEOUT_MS: '0',
+  COMPLIANCE_SERVICE_TIMEOUT_MS: '0',
+  MESSAGE_SERVICE_TIMEOUT_MS: '0',
+  REPORTING_SERVICE_TIMEOUT_MS: '0',
+  BILLING_PROVISION_RETRY_BASE_MS: '-1',
+  BILLING_RECONCILE_INTERVAL_MS: '-1',
+  BILLING_RECONCILE_JITTER_MS: '-1',
+  DOMAIN_REVERIFY_INTERVAL_MS: '-1',
+  DOMAIN_REVERIFY_STALE_MS: '0',
+  OIDC_DOC_CACHE_TTL_MS: '-1',
+  SAML_CLOCK_SKEW_MS: '-1',
+  SAML_REQUEST_TTL_MS: '0',
+  SAML_ASSERTION_REPLAY_TTL_MS: '0',
+  SAML_HANDOFF_TTL_MS: '0',
 } as const;
 const saved = Object.fromEntries(Object.keys(BAD).map((k) => [k, process.env[k]]));
 

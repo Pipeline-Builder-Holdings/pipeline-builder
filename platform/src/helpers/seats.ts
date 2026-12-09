@@ -49,16 +49,17 @@ export async function seatsUsedAcross(orgIds: readonly string[], session?: Clien
  *   an active member in a sibling team may be over-counted (rare — the per-org
  *   `INV_ALREADY_MEMBER` guard blocks the common case). Over-counting errs
  *   toward blocking slightly early, which is the safe direction for a cap.
- * - Read-then-write, not an atomic reservation — a small overshoot is possible
- *   under concurrent invites/adds against the same account. This is the PRE-write
- *   check; the write paths pair it with a post-write re-check
- *   ({@link seatCapacityStillWithinCap}) inside the same transaction to shrink the
- *   window. See that function's note for the residual limitation.
+ * - This is the PRE-write check; the write paths pair it with a post-write
+ *   re-check ({@link seatCapacityStillWithinCap}) inside the same transaction.
+ *   `serialize` (with a `session`, on a capped account) also bumps the root's
+ *   `seatGuardSeq` there, so concurrent seat-takers of one account conflict
+ *   instead of each passing against its own snapshot (see that function's note).
  */
 export async function seatCapacityAvailable(
   orgId: string,
   addCount: number,
   session?: ClientSession | null,
+  opts: { serialize?: boolean } = {},
 ): Promise<boolean> {
   const { rootOrgId } = await resolveOrgLineage(orgId);
 
@@ -66,6 +67,9 @@ export async function seatCapacityAvailable(
     .select('quotas.seats').session(session ?? null).lean();
   const seatLimit = root?.quotas?.seats ?? -1;
   if (seatLimit === -1) return true;
+  if (opts.serialize && session) {
+    await Organization.updateOne({ _id: toOrgId(rootOrgId) }, { $inc: { seatGuardSeq: 1 } }, { session });
+  }
 
   // Every org-id field is now a plain ObjectId, and `.map(toOrgId)` casts the
   // 24-hex scope ids accordingly, so the same id set feeds both the membership
@@ -90,18 +94,14 @@ export async function seatCapacityAvailable(
  * already held a seat elsewhere doesn't raise the distinct count, so re-adding them
  * can't trip this.
  *
- * WHY (and the residual window): the pre-write check + this post-write re-check are
- * BOTH read-then-compare against a MongoDB snapshot. Two transactions that INSERT
- * DISTINCT documents (different member ids / invite emails) do NOT write-conflict
- * under WiredTiger, so neither sees the other's still-uncommitted row and both
- * post-write re-checks can pass — leaving a bounded overshoot possible. This
- * re-check DOES close the common cases (a later transaction whose snapshot already
- * reflects the other's commit; a same-document retry). Fully closing the race would
- * need a single serialization point every writer contends on — e.g. a per-account
- * seat-counter document bumped in each transaction so concurrent writers
- * write-conflict and one retries — i.e. a schema change. Consistent with the
- * documented "over-count errs toward blocking early" stance, the residual error is
- * a small overshoot, not a hard failure.
+ * WHY this alone is not enough: the pre-write check and this re-check both read a
+ * MongoDB snapshot, and two transactions that insert DISTINCT documents (different
+ * member ids / invite emails) do not write-conflict — neither sees the other's
+ * row, and both re-checks pass. So the pre-write check run by `withSeatGuard`
+ * (`serialize`) also bumps the ROOT org's `seatGuardSeq` inside the transaction:
+ * every capped seat-taker of the account writes that one document, the second of
+ * two overlapping ones write-conflicts, and its retried transaction sees the
+ * first one's committed seat.
  */
 export async function seatCapacityStillWithinCap(
   orgId: string,
@@ -151,16 +151,17 @@ export interface SeatGuardOptions {
  * Run a seat-taking write under the pooled seat cap: the pre-write capacity
  * check, the write, then the post-write re-check inside the SAME transaction
  * (see {@link seatCapacityStillWithinCap}) — throwing `errorCode` from either so
- * the surrounding transaction aborts and rolls the write back. A person who
- * already holds a seat in the account consumes no new one, so both checks are
- * skipped for them.
+ * the surrounding transaction aborts and rolls the write back. Inside a
+ * transaction the account's capped seat-takers are serialized (see
+ * `seatCapacityAvailable`'s `serialize`). A person who already holds a seat in the
+ * account consumes no new one, so the checks are skipped for them.
  */
 export async function withSeatGuard<T>(opts: SeatGuardOptions, insert: () => Promise<T>): Promise<T> {
   const session = opts.session ?? null;
   const refusal = async (): Promise<Error> => (opts.refuse ? opts.refuse() : new Error(opts.errorCode));
   const consumes = opts.consumesSeat !== false
     && !(opts.userId !== undefined && await userHasSeatInAccount(opts.userId, opts.orgId, session));
-  if (consumes && !(await seatCapacityAvailable(opts.orgId, 1, session))) throw await refusal();
+  if (consumes && !(await seatCapacityAvailable(opts.orgId, 1, session, { serialize: true }))) throw await refusal();
   const result = await insert();
   if (consumes && !(await seatCapacityStillWithinCap(opts.orgId, session))) throw await refusal();
   return result;

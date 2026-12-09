@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { attachmentDisposition, createLogger, ErrorCode, fetchOrgDescendants, fetchParentOrgId, InternalHttpClient, MAX_ORG_DEPTH, maskLine, parseReportTimezone, parseWeekStart, RETENTION_MAX_DAYS, sendError, serviceEndpoint, userHasPermission, type InternalService, type WeekStart } from '@pipeline-builder/api-core';
+import { AppError, attachmentDisposition, createLogger, ErrorCode, fetchOrgDescendants, fetchParentOrgId, InternalHttpClient, MAX_ORG_DEPTH, maskLine, parseReportTimezone, parseWeekStart, RETENTION_MAX_DAYS, sendError, serviceEndpoint, userHasPermission, type InternalService, type WeekStart } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { config } from '../config.js';
 import type { PdfFailure, PdfRefusal } from '../services/report-pdf.js';
@@ -133,16 +133,16 @@ export function resolveOrgSubtree(orgId: string): Promise<string[] | undefined> 
 
 /**
  * Org → team rollup, FAIL-SOFT: {@link resolveOrgSubtree}, but `undefined` on
- * ANY error as well — callers then fall back to the normal single-org report.
- * This makes the rollup a best-effort enhancement that can never break an
- * on-demand dashboard read. Use the strict form wherever narrowing to one org
- * would be a wrong answer rather than a degraded one.
+ * ANY error as well. Only for a caller whose SAFE direction is the single org:
+ * the ingest tenancy allow-list, where an unreachable platform must narrow the
+ * caller to its own org rather than widen it. A report must not use it — a
+ * parent-only answer to a rollup request is a wrong answer (see {@link rollupIds}).
  */
 export async function resolveOrgRollup(orgId: string): Promise<string[] | undefined> {
   try {
     return await resolveOrgSubtree(orgId);
   } catch (err) {
-    _descLogger.warn('Org rollup resolution failed; falling back to single-org report', { orgId, err: String(err) });
+    _descLogger.warn('Org rollup resolution failed; narrowing to the single org', { orgId, err: String(err) });
     return undefined;
   }
 }
@@ -179,21 +179,33 @@ export async function resolveOrgAncestors(orgId: string, knownParent?: string): 
  * Resolve the org-id set a rollup-aware report should span for this request.
  *
  * `?includeDescendants=true` rolls a parent org's report up over its team
- * subtree (via {@link resolveOrgRollup}). SECURITY: downward (parent → child)
- * visibility is a granted capability — org members get no inherited view of
- * their teams (matches the RBAC model), so the flag is honored only for callers
- * holding `reports:rollup` (built-in Admin/Owner bundles + superadmin-implicit-all;
- * grantable to a custom Role). Everyone else silently gets their own-org report
- * (returns `undefined` → single-org).
+ * subtree. SECURITY: downward (parent → child) visibility is a granted
+ * capability — org members get no inherited view of their teams (matches the
+ * RBAC model), so the flag is honored only for callers holding `reports:rollup`
+ * (built-in Admin/Owner bundles + superadmin-implicit-all; grantable to a custom
+ * Role). Everyone else silently gets their own-org report (`undefined` →
+ * single-org).
  *
- * Shared by the execution + plugin report routers so the two authz gates can
- * never drift — a divergence would be an authorization bug.
+ * STRICT for an honored rollup: when platform cannot say what the teams are, the
+ * request fails with a 503 rather than answering with the parent org alone —
+ * numbers served as covering the teams that quietly do not are a wrong report,
+ * the same reason the benchmark and stakeholder rollups refuse.
+ *
+ * Shared by every rollup-aware report router so the authz gate can never drift
+ * — a divergence would be an authorization bug.
  */
-export function rollupIds(req: Request, orgId: string): Promise<string[] | undefined> {
-  const canRollup = userHasPermission(req, 'reports:rollup');
-  return req.query.includeDescendants === 'true' && canRollup
-    ? resolveOrgRollup(orgId)
-    : Promise.resolve(undefined);
+export async function rollupIds(req: Request, orgId: string): Promise<string[] | undefined> {
+  if (req.query.includeDescendants !== 'true' || !userHasPermission(req, 'reports:rollup')) return undefined;
+  try {
+    return await resolveOrgSubtree(orgId);
+  } catch (err) {
+    _descLogger.warn('Org rollup resolution failed; refusing the rollup report', { orgId, err: String(err) });
+    throw new AppError(
+      503,
+      ErrorCode.SERVICE_UNAVAILABLE,
+      'The team hierarchy is temporarily unavailable, so the report could not include your teams. Retry, or turn off "include teams".',
+    );
+  }
 }
 
 /**

@@ -6,7 +6,7 @@ import { buildComplianceAuditConditions, schema } from '@pipeline-builder/pipeli
 import { and, desc } from 'drizzle-orm';
 import { paginatedList } from './paginated-list.js';
 
-export interface ComplianceAuditFilter {
+interface ComplianceAuditFilter {
   target?: RuleTarget;
   action?: string;
   result?: ComplianceCheckVerdict;

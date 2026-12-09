@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState, useEffect, useRef } from 'react';
-import { useIsDirty } from '@/hooks/useIsDirty';
 import { Send, Paperclip, X } from 'lucide-react';
 import type { MessageType, MessagePriority, MessageAttachment } from '@/types';
 import { useMutation } from '@/hooks/useMutation';
@@ -55,7 +54,8 @@ interface ComposeModalProps {
   /** Whether the current user is a sysadmin. Gates ONLY the broadcast
    *  announcement toggle (recipient `*` fans out to every org) — a genuine
    *  platform-operator capability, so it stays sysadmin-only even for
-   *  `messages:write` holders. */
+   *  `messages:write` holders, and needs `canWrite` too (a broadcast is
+   *  `POST /messages`). */
   isSuperAdmin: boolean;
   /** Other orgs/teams the user can message (every org in their account). Feeds the
    *  team typeahead in the full-compose recipient picker (value = org id, label =
@@ -64,8 +64,9 @@ interface ComposeModalProps {
   /** Recently-messaged orgs (most-recent first) for a one-tap quick-pick above the
    *  recipient field. Value = org id, label = name. */
   recentRecipients?: ReadonlyArray<{ value: string; label: string }>;
-  /** Cross-org directory search — supplied only for sysadmins (who alone may
-   *  message an org they don't belong to). Feeds the recipient combobox so they can
+  /** Cross-org directory search — supplied only for a sysadmin acting in the
+   *  system org (who alone may message an org outside their account; the
+   *  directory is a system-org route). Feeds the recipient combobox so they can
    *  find any org by name; omitted ⇒ compose stays limited to own/recent orgs. */
   searchRecipients?: (query: string) => Promise<Array<{ value: string; label: string }>>;
   /** Support alias to prefill the "To" field with — sourced from the server's
@@ -143,7 +144,11 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
   };
   // Attachments uploaded (pending) for this compose — their ids are linked on send.
   const [attachments, setAttachments] = useState<MessageAttachment[]>([]);
-  const dirty = useIsDirty({ content, recipientUserId, recipientOrgId, channel, severity, attachmentCount: attachments.length });
+  // Compared against a FRESH draft, not a first-render snapshot: this component
+  // stays mounted across opens and `supportAlias` loads after the first render,
+  // so a snapshot read an untouched (or just-sent and reopened) compose as dirty.
+  const dirty = content.trim() !== '' || attachments.length > 0 || recipientUserId !== '' || channel !== ''
+    || severity !== 'normal' || isAnnouncement || (recipientOrgId !== '' && !aliasSet.has(recipientOrgId.toLowerCase()));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Apply the configured alias to the To fields when the modal opens — the
@@ -320,9 +325,11 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
     }
   };
 
-  const footer = (
+  // A function footer: Cancel takes the Modal's guarded close, so it asks
+  // before discarding a draft like Escape / the backdrop / the X do.
+  const footer = (requestClose: () => void) => (
     <div className="flex justify-end gap-3">
-      <Button onClick={onClose} variant="ghost" className="text-sm">
+      <Button onClick={requestClose} variant="ghost" className="text-sm">
         Cancel
       </Button>
       <Button
@@ -353,8 +360,8 @@ export function ComposeModal({ isOpen, onClose, onSend, canWrite, isSuperAdmin, 
         <div className="space-y-3">
           <ErrorAlert message={error} />
 
-          {/* System org: toggle announcement vs conversation */}
-          {isSuperAdmin && (
+          {/* Sysadmin with messages:write: toggle announcement vs conversation */}
+          {isSuperAdmin && canWrite && (
             <div className="flex gap-2">
               <button
                 type="button"

@@ -28,7 +28,7 @@ jest.mock('@/hooks/useMessageNotifications', () => ({
 jest.mock('@/hooks/usePolling', () => ({ __esModule: true, usePolling: () => {} }));
 
 // Capture what the page hands the compose modal.
-type ComposeProps = { recipientSuggestions?: unknown; onUploadAttachment?: unknown; canWrite?: unknown; onSend?: unknown };
+type ComposeProps = { recipientSuggestions?: unknown; onUploadAttachment?: unknown; canWrite?: unknown; onSend?: unknown; searchRecipients?: unknown };
 const composeProps: ComposeProps[] = [];
 jest.mock('next/dynamic', () => ({
   __esModule: true,
@@ -115,4 +115,23 @@ it('withholds the attachment uploader from a reader', async () => {
   await waitFor(() => expect(lastCompose()).toBeDefined());
   expect(lastCompose()?.onUploadAttachment).toBeUndefined();
   expect(lastCompose()?.canWrite).toBe(false);
+});
+
+// The org directory (`GET /organizations`) is `requireSystemOrgPermission('orgs:read')`:
+// a Super Admin acting in a tenant org is refused SYSTEM_ORG_REQUIRED, so the
+// search would only ever come back empty there.
+it('hands compose the org-directory search only to a Super Admin acting in the system org', async () => {
+  mockAuthGuard({ isSuperAdmin: true, user: { id: 'u1', organizationId: '000000000000000000000001', isSuperAdmin: true }, can: () => true });
+  const { unmount } = render(<MessagesPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New Message' }));
+  await waitFor(() => expect(lastCompose()).toBeDefined());
+  expect(typeof lastCompose()?.searchRecipients).toBe('function');
+  unmount();
+  composeProps.length = 0;
+
+  mockAuthGuard({ isSuperAdmin: true, user: { id: 'u1', organizationId: 'org-1', isSuperAdmin: true }, can: () => true });
+  render(<MessagesPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New Message' }));
+  await waitFor(() => expect(lastCompose()).toBeDefined());
+  expect(lastCompose()?.searchRecipients).toBeUndefined();
 });

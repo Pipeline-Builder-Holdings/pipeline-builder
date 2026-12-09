@@ -12,8 +12,11 @@ import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import { RetryError } from '@/components/ui/RetryError';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
+import { hasPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { formatError } from '@/lib/constants';
 import type { CannedResponse } from '@/types';
 
@@ -32,16 +35,25 @@ const BODY_MAX = 5000;
  * (`createCannedResponse` / `updateCannedResponse` / `deleteCannedResponse`)
  * with no caller anywhere in the UI.
  *
- * Lives on the staff queue page, which is `systemAdminOnly` in `nav.ts`. The
+ * Lives on the staff queue page, whose gate is `support_cases:write`. The
  * templates are system-wide rather than per-tenant — the vendor's own wording
  * for recurring questions — so there is no org context to scope this to, and
- * all four routes are system-admin gated on read as well as write.
+ * all four routes are `requireSystemOrgPermission('support_content:write')` on
+ * read as well as write. A Support Agent need not hold that, so the section
+ * renders only for someone who does, in the system org; anyone else would get
+ * a card whose every read and write 403s.
  *
  * Editing is in place: a template's whole value is that its wording gets
  * improved as the desk learns what answers well, so the edit has to be as cheap
  * as the create.
  */
 export function CannedResponseManager() {
+  const { user } = useAuth();
+  if (!isSystemOrgActive(user) || !hasPermission(user ?? null, 'support_content:write')) return null;
+  return <CannedResponseLibrary />;
+}
+
+function CannedResponseLibrary() {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [editing, setEditing] = useState<string | null>(null);

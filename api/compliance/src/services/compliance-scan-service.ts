@@ -7,7 +7,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm';
 import { paginatedList } from './paginated-list.js';
 import { queueScanInTx } from './scan-queue.js';
 
-export interface ComplianceScanFilter {
+interface ComplianceScanFilter {
   target?: ComplianceScanTarget;
   status?: ComplianceScanStatus;
   triggeredBy?: ComplianceScanTrigger;

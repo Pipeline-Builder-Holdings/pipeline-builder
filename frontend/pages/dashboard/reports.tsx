@@ -242,6 +242,10 @@ export default function ReportsPage() {
   });
 
   const tabNoun = topTab === 'dora' ? 'DORA' : topTab === 'plugins' ? 'plugin' : 'pipeline';
+  // The Scorecard roll-up is a fixed server-side 30-day window and the
+  // Stakeholder tab's saved reports carry their own window and scope — neither
+  // takes `filters`, so the date / interval / rollup controls would be inert there.
+  const usesSharedFilters = topTab !== 'scorecard' && topTab !== 'stakeholder';
 
   return (
     <DashboardLayout
@@ -250,7 +254,7 @@ export default function ReportsPage() {
       maxWidth="7xl"
       actions={
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end">
-          {canRollup && hasTeams && topTab !== 'scorecard' && (
+          {canRollup && hasTeams && usesSharedFilters && (
             <label className="inline-flex items-center gap-2 text-sm text-fg" title="Aggregate analytics across this organization and its teams">
               <Checkbox
                 checked={includeDescendants}
@@ -259,10 +263,7 @@ export default function ReportsPage() {
               Include child teams
             </label>
           )}
-          {/* Date-range controls drive dateFrom/dateTo/interval, which the
-              Scorecard tab ignores (its roll-up is a fixed server-side 30-day
-              window) — so hide them there rather than render inert controls. */}
-          {topTab !== 'scorecard' && (
+          {usesSharedFilters && (
           <>
           {/* Presets — set the same dateFrom/dateTo the manual picker drives. A
               preset wider than the tab cap still clamps (with the note below). */}
@@ -332,7 +333,7 @@ export default function ReportsPage() {
 
           {/* Subtle clamp note — the requested window was narrowed to the tab's
               retention cap (a quiet inline note, NOT a red dead-end error). */}
-          {topTab !== 'scorecard' && (clamped || isRangeError) && (
+          {usesSharedFilters && (clamped || isRangeError) && (
             <p className="text-xs text-fg-muted" role="status">
               Showing the last {effectiveMax} days — the maximum for {tabNoun} reports.
               {extendHref && (
@@ -367,8 +368,6 @@ export default function ReportsPage() {
           {topTab === 'insights' && doraGate.isLoaded && (
             <InsightsTab filters={filters} enabled={doraEnabled} onStatus={onStatus} />
           )}
-          {/* Security: vulnerability exposure / time to fix and the compliance trend —
-              advanced_reporting, waiting on the verdict like the DORA tab. */}
           {/* Flow: queue / provisioning time (free) plus its trend and approval wait
               (advanced_reporting — locked, and never requested, without it). Waits on
               the verdict so an entitled org never sees a flash of the lock. */}
@@ -376,6 +375,8 @@ export default function ReportsPage() {
           {topTab === 'flow' && doraGate.isLoaded && (
             <FlowTab filters={filters} advancedEnabled={doraEnabled} onStatus={onStatus} />
           )}
+          {/* Security: vulnerability exposure / time to fix and the compliance trend —
+              advanced_reporting, waiting on the verdict like the DORA tab. */}
           {topTab === 'security' && !doraGate.isLoaded && <TwoColumnSkeleton />}
           {topTab === 'security' && doraGate.isLoaded && (
             <SecurityTab filters={filters} enabled={doraEnabled} onStatus={onStatus} />

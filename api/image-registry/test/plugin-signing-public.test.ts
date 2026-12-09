@@ -51,6 +51,10 @@ jest.unstable_mockModule('../src/services/registry-client.js', () => registryCli
   mintRepositoryPushToken, mintRepositoryPullToken, headManifest, deleteManifest,
 }));
 
+// The cosign concurrency gate, observed: every signing step must take a slot.
+const withSigningSlot = jest.fn(<T>(_label: string, fn: () => Promise<T>) => fn());
+jest.unstable_mockModule('../src/services/signing-gate.js', () => ({ withSigningSlot }));
+
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-signing-public-test-'));
 const keyFile = path.join(keyDir, 'plugin-signing.key');
 const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -201,6 +205,8 @@ describe('resignPublicImage', () => {
     expect(execCalls.map((c) => c.args[0])).toEqual(['import-key-pair', 'sign']);
     expect(execCalls[1].args).toEqual(expect.arrayContaining(['-a', 'pb.trust=official', '-a', 'pb.publisher=acme']));
     expect(execCalls[1].dockerConfig).toEqual({ auths: { 'registry:5000': { registrytoken: `push-token-for-${PUBLIC}` } } });
+    // A re-sign is a cosign signing run like any other: it waits for a slot.
+    expect(withSigningSlot).toHaveBeenCalledWith('resign', expect.any(Function));
   });
 
   it('refuses a private repository (only public/* carries tier annotations)', async () => {

@@ -237,6 +237,58 @@ describe('the daily rollup statement', () => {
     expect(row.failures_by_category).toEqual({ timeout: 1 });
   });
 
+  /**
+   * A retry that crosses midnight: the stage FAILED late on day one and its retry
+   * SUCCEEDED early on day two. The run's outcome is the success, which day two
+   * counts — so day one must STOP counting the failure once the retry lands,
+   * even though that makes its run count smaller. The never-shrink guard is for
+   * the retention sweep, not for an outcome that moved to the next day.
+   */
+  describe('a retry that crosses midnight', () => {
+    const EXEC = 'exec-midnight';
+    /** A terminal row of the execution. `ingestedAt` omitted ⇒ ingested now (after any earlier rebuild). */
+    const terminal = (status: string, at: string, ingestedAt?: string) => owner((db) => db.query(
+      `INSERT INTO pipeline_events
+         (pipeline_id, org_id, event_source, event_type, status, execution_id,
+          stage_name, duration_ms, completed_at, created_at)
+       VALUES ($1, $2, 'codepipeline', 'STAGE', $3, $4, 'Build', 1000, $5, COALESCE($6::timestamptz, NOW()))`,
+      [PIPE_A, ORG, status, EXEC, at, ingestedAt ?? null],
+    ));
+
+    it('moves the outcome to the retry day when the day had other runs', async () => {
+      await seedEvent({ at: `${DAY}T09:00:00Z` });
+      await terminal('FAILED', `${DAY}T23:50:00Z`, `${DAY}T23:50:00Z`);
+      await rebuild();
+      expect((await rollups())[0]).toMatchObject({ runs: 2, succeeded: 1, failed: 1 });
+
+      await terminal('SUCCEEDED', `${nextDay(DAY)}T00:20:00Z`);
+      await rebuild();
+      expect((await rollups())[0]).toMatchObject({ runs: 1, succeeded: 1, failed: 0 });
+    });
+
+    it('empties the day when the overtaken failure was its only outcome', async () => {
+      await terminal('FAILED', `${DAY}T23:50:00Z`, `${DAY}T23:50:00Z`);
+      await rebuild();
+      expect((await rollups())[0]).toMatchObject({ runs: 1, failed: 1 });
+
+      await terminal('SUCCEEDED', `${nextDay(DAY)}T00:20:00Z`);
+      await expect(rebuild()).resolves.toBe(1);
+      expect((await rollups())[0]).toMatchObject({ runs: 0, succeeded: 0, failed: 0, failures_by_category: {} });
+    });
+
+    it('still keeps the day intact when the sweep then deletes its events', async () => {
+      await seedEvent({ at: `${DAY}T09:00:00Z` });
+      await seedEvent({ at: `${DAY}T10:00:00Z` });
+      await terminal('FAILED', `${DAY}T23:50:00Z`, `${DAY}T23:50:00Z`);
+      await terminal('SUCCEEDED', `${nextDay(DAY)}T00:20:00Z`);
+      await rebuild();
+      expect((await rollups())[0]).toMatchObject({ runs: 2, succeeded: 2, failed: 0 });
+      await owner((db) => db.query('DELETE FROM pipeline_events WHERE created_at < $1', [`${DAY}T09:30:00Z`]));
+      await rebuild();
+      expect((await rollups())[0]).toMatchObject({ runs: 2, succeeded: 2 });
+    });
+  });
+
   it('keeps orgs and pipelines apart', async () => {
     await seedEvent({ pipelineId: PIPE_A });
     await seedEvent({ pipelineId: PIPE_B });

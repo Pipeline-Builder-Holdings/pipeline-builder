@@ -445,9 +445,6 @@ export interface RunnerDeployParams {
   concurrency?: number;
 }
 
-/** The stack tag that carries the runner's label (display only: the stack is named by the runner id, api-core `runnerStackName`). */
-export const RUNNER_LABEL_TAG = 'pb.runner-label';
-
 /** Name suffix on the role/function/API/log group (`pipeline-builder-runner-<runnerId>`). */
 export function runnerNameSuffix(runnerId: string): string {
   return `-${runnerId}`;

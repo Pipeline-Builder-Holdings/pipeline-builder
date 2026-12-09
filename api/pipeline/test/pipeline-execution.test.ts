@@ -81,7 +81,7 @@ beforeEach(() => {
   expect(ORG).toBe(ORG_ID);
   mockClaim.mockResolvedValue({ token: 'tok-1' });
   mockRelease.mockResolvedValue(undefined);
-  mockPipelineFindById.mockResolvedValue({ id: PIPE });
+  mockPipelineFindById.mockResolvedValue({ id: PIPE, orgId: ORG });
   deps = testDeps();
   setRunnerDepsForTesting(deps);
 });

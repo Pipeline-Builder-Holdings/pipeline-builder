@@ -93,7 +93,6 @@ export function SsoGroupMappings({
     [roles],
   );
 
-
   const resetDraft = () => { setEditing(null); setEditingScim(false); setGroup(''); setRoleIds([]); };
 
   // `useFormState.run` owns the step-up replay: a write refused pending re-auth
@@ -130,7 +129,10 @@ export function SsoGroupMappings({
     setEditing(m.id);
     setEditingScim(m.scimManaged);
     setGroup(m.group);
-    setRoleIds(m.roleIds);
+    // Only roles the editor shows a checkbox for: a rule's `roleIds` keeps the
+    // id of a role deleted since, which nobody could untick here and which the
+    // server refuses (RL_ROLE_NOT_FOUND) on every save.
+    setRoleIds(m.roleIds.filter((id) => assignableRoles.some((r) => r.id === id)));
   };
 
   const toggleRole = (id: string) => {

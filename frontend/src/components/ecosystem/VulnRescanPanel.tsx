@@ -107,8 +107,8 @@ export function VulnRescanPanel({ can }: { can: (permission: Permission) => bool
               variant="secondary"
               className="text-xs"
               onClick={() => setConfirming(true)}
-              disabled={!!runDisabledReason}
-              title={runDisabledReason ?? 'Start a rescan pass now'}
+              disabledReason={runDisabledReason}
+              title="Start a rescan pass now"
             >
               Run now
             </Button>

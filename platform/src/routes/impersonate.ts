@@ -13,7 +13,7 @@ import {
 } from '../controllers/impersonate.js';
 import { requireAuth } from '../middleware/index.js';
 
-const router: Router = Router({ mergeParams: true });
+const router: Router = Router();
 
 /**
  * ASSURANCE. Every route below that MINTS an impersonation session demands

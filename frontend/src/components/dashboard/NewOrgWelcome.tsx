@@ -68,6 +68,9 @@ export function NewOrgWelcome({ signals, onDismiss }: NewOrgWelcomeProps) {
                     </span>
                     <span className={`text-sm font-medium ${step.done ? 'text-fg-subtle line-through' : 'text-fg'}`}>
                       {step.title}
+                      {/* The check icon is aria-hidden and the strike-through is
+                          visual only — say "done" in words too. */}
+                      {step.done && <span className="sr-only"> (done)</span>}
                     </span>
                   </div>
                   <p className="text-xs text-fg-muted mt-0.5">

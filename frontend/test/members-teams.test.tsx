@@ -107,7 +107,7 @@ describe('Create Team gate', () => {
     const reasonId = btn.getAttribute('aria-describedby');
     expect(reasonId).toBeTruthy();
     const reason = document.getElementById(reasonId!);
-    expect(reason).toHaveTextContent(/Teams need a Team or Enterprise plan/i);
+    expect(reason).toHaveTextContent(/Teams need a Team, Business or Enterprise plan/i);
     expect(within(reason!).getByRole('link', { name: /upgrade this organization/i }))
       .toHaveAttribute('href', '/dashboard/usage?tab=billing');
   });
@@ -398,7 +398,7 @@ describe('Pending two-factor resets panel', () => {
     });
     render(<MembersPage />);
     expect(await screen.findByText('nine@acme.test')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'Approve the reset for nine@acme.test' })).toHaveAttribute('aria-disabled', 'true');
   });
 });
 

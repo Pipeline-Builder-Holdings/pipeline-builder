@@ -43,7 +43,7 @@ export default function EnforcedRulesView() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Shield className="h-5 w-5 text-success" />
-          <h2 className="text-lg font-semibold text-fg">All enforced rules ({rules.length})</h2>
+          <h2 className="text-lg font-semibold text-fg">All enforced rules{data ? ` (${rules.length})` : ''}</h2>
         </div>
         <FilterSelect
           value={targetFilter}
@@ -55,10 +55,10 @@ export default function EnforcedRulesView() {
         </FilterSelect>
       </div>
 
-      {error && !loading && <RetryError message={error.message} onRetry={() => void refetch()} />}
-
       {loading ? (
         <div className="flex items-center justify-center py-12"><LoadingSpinner label="Loading enforced rules" /></div>
+      ) : error ? (
+        <RetryError message={error.message} onRetry={() => void refetch()} />
       ) : rules.length === 0 ? (
         <TextEmptyState>No rules are currently enforced. Create org rules or activate subscribed rules.</TextEmptyState>
       ) : (

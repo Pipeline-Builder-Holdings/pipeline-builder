@@ -26,6 +26,15 @@ type Namespace = (typeof NAMESPACE)[keyof typeof NAMESPACE];
 interface NamespaceKeyConfig {
   booleanKeys: readonly string[];
   passthroughKeys: readonly string[];
+  /**
+   * Passthrough keys whose CDK prop is a CONSTRUCT (an IRole, an IBucket, a
+   * FileSet, …) or a default the platform resolves itself. Metadata is tenant
+   * JSON, which can never be such a value: passed through, `role: "arn:…"`
+   * crashed the synth with a TypeError, and a JSON `codeBuildDefaults` silently
+   * replaced the platform's own (the bootstrap image, PLATFORM_BASE_URL,
+   * PIPELINE_ID). Only a real object from a programmatic caller is admitted.
+   */
+  constructKeys?: readonly string[];
 }
 
 const NAMESPACE_KEY_MAP: Record<Namespace, NamespaceKeyConfig> = {
@@ -36,6 +45,7 @@ const NAMESPACE_KEY_MAP: Record<Namespace, NamespaceKeyConfig> = {
   [NAMESPACE.CODE_BUILD_STEP]: {
     booleanKeys: [],
     passthroughKeys: ['actionRole', 'additionalInputs', 'buildEnvironment', 'cache', 'commands', 'env', 'envFromCfnOutputs', 'fileSystemLocations', 'input', 'installCommands', 'logging', 'partialBuildSpec', 'primaryOutputDirectory', 'projectName', 'role', 'rolePolicyStatements', 'timeout'],
+    constructKeys: ['actionRole', 'fileSystemLocations', 'role'],
   },
   [NAMESPACE.BUILD_ENVIRONMENT]: {
     booleanKeys: ['privileged'],
@@ -44,6 +54,7 @@ const NAMESPACE_KEY_MAP: Record<Namespace, NamespaceKeyConfig> = {
   [NAMESPACE.CODE_PIPELINE]: {
     booleanKeys: ['crossAccountKeys', 'dockerEnabledForSelfMutation', 'dockerEnabledForSynth', 'enableKeyRotation', 'publishAssetsInParallel', 'reuseCrossRegionSupportStacks', 'selfMutation', 'useChangeSets', 'usePipelineRoleForActions'],
     passthroughKeys: ['artifactBucket', 'assetPublishingCodeBuildDefaults', 'cdkAssetsCliVersion', 'cliVersion', 'codeBuildDefaults', 'codePipeline', 'crossRegionReplicationBuckets', 'dockerCredentials', 'pipelineName', 'pipelineType', 'role', 'selfMutationCodeBuildDefaults', 'synth', 'synthCodeBuildDefaults'],
+    constructKeys: ['artifactBucket', 'codeBuildDefaults', 'codePipeline', 'crossRegionReplicationBuckets', 'dockerCredentials', 'role', 'synth', 'synthCodeBuildDefaults'],
   },
 };
 
@@ -70,7 +81,7 @@ export function buildConfigFromMetadata(
   metadata: MetaDataType,
   namespace: string,
 ): Record<string, unknown> {
-  const { booleanKeys, passthroughKeys } =
+  const { booleanKeys, passthroughKeys, constructKeys = [] } =
     NAMESPACE_KEY_MAP[namespace as Namespace] ?? EMPTY_KEY_CONFIG;
 
   const result: Record<string, unknown> = {};
@@ -81,11 +92,27 @@ export function buildConfigFromMetadata(
   }
 
   for (const key of passthroughKeys) {
-    const raw = metadata[getCustomKey(namespace, key)];
-    if (raw !== undefined) result[key] = raw;
+    const metaKey = getCustomKey(namespace, key);
+    const raw = metadata[metaKey];
+    if (raw === undefined) continue;
+    if (constructKeys.includes(key) && isJsonValue(raw)) {
+      throw new Error(
+        `Metadata ${metaKey} cannot be set from pipeline JSON: its CDK prop is a construct or a platform-resolved default, not a value. `
+        + 'Use the pipeline\'s own settings (role / network / defaults / artifact retention) instead.',
+      );
+    }
+    result[key] = raw;
   }
 
   return result;
+}
+
+/** A value JSON can carry (a primitive, an array, or a plain object) — i.e. not a CDK construct. */
+function isJsonValue(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return true;
+  if (Array.isArray(value)) return true;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 /** Extract CodePipeline config from metadata. */

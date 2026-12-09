@@ -111,6 +111,14 @@ describe('failedBuildIsCharged — whose fault was it', () => {
     expect(failedBuildIsCharged('retryable')).toBe(false);
     expect(failedBuildIsCharged(undefined)).toBe(false);
   });
+
+  it('does NOT charge a terminal failure the platform caused: a stalled worker, a typed 5xx', () => {
+    expect(failedBuildIsCharged('permanent', new Error('job stalled more than allowable limit'))).toBe(false);
+    expect(failedBuildIsCharged('permanent', Object.assign(new Error('No build slot after 1900s'), { statusCode: 503 }))).toBe(false);
+    // A tenant-caused verdict carries a 4xx (or nothing) and is still charged.
+    expect(failedBuildIsCharged('permanent', Object.assign(new Error('PLUGIN_VULN_GATE'), { statusCode: 422 }))).toBe(true);
+    expect(failedBuildIsCharged('permanent', new Error('COMPLIANCE_VIOLATION: blocked'))).toBe(true);
+  });
 });
 
 describe('buildTrigger', () => {

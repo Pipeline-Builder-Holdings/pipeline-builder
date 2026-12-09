@@ -156,6 +156,17 @@ describe('buildPublishedRuleCatalogConditions', () => {
     expect(out.sql).toMatch(/"scope" = \$.*"name" ilike.*"target" = .*"severity" = .*"tags".*"is_active" = /);
   });
 
+  /**
+   * The catalog is read as sysadmin (it is cross-tenant by design), so RLS does
+   * not narrow it: the filter itself must pin the system org, or any tenant row
+   * that ever carried scope='published' would be served to every org.
+   */
+  it('only ever returns the system org\'s rules', () => {
+    const out = render(qb.buildPublishedRuleCatalogConditions({}));
+    expect(out.sql).toMatch(/"org_id" = \$/);
+    expect(out.params).toContain(SYSTEM_ORG_ID);
+  });
+
   it('honours an explicit isActive: false (still never keyed off id)', () => {
     expect(render(qb.buildPublishedRuleCatalogConditions({ isActive: false })).params).toContain(false);
   });

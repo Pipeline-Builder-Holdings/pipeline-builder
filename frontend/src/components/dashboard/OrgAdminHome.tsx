@@ -43,6 +43,7 @@ import { fmtNum } from '@/lib/format';
 import { pct as quotaPct, statusInfo } from '@/lib/quota-helpers';
 import { complianceActionLabel } from '@/lib/compliance-styles';
 import { POOLING_TITLE } from '@/components/quotas/constants';
+import { INVITATIONS_HREF, MEMBERS_PATH } from '@/lib/tabbed-pages';
 import type { DisplayedQuotaType } from '@/types';
 import type { ComplianceAuditEntry } from '@/types/compliance';
 
@@ -155,7 +156,9 @@ export function OrgAdminHome({ organizationId }: Props) {
               if (!q) return null;
               // The shared thresholds (`statusInfo`), so this tile and the
               // Quotas page can't call the same usage different colours.
-              const pct = q.unlimited || q.limit <= 0 ? null : quotaPct(q.used, q.limit);
+              // A 0 cap refuses every request, so it reads 100% (`quotaPct`),
+              // never "unlimited"; only a negative limit means unlimited.
+              const pct = q.unlimited || q.limit < 0 ? null : quotaPct(q.used, q.limit);
               const tone = statusInfo(q.used, q.limit).color;
               return (
                 <div key={type} className="rounded-lg border border-default px-3 py-2">
@@ -210,7 +213,7 @@ export function OrgAdminHome({ organizationId }: Props) {
                 {pendingInvites ?? '—'}
               </div>
               {!!pendingInvites && (
-                <Link href="/dashboard/members?tab=invitations" className="action-link text-xs inline-flex items-center gap-1 mt-1">
+                <Link href={INVITATIONS_HREF} className="action-link text-xs inline-flex items-center gap-1 mt-1">
                   Review <ArrowRight className="w-3 h-3" />
                 </Link>
               )}
@@ -227,7 +230,7 @@ export function OrgAdminHome({ organizationId }: Props) {
                   <Building2 className="w-3 h-3" aria-hidden="true" /> Teams
                 </div>
                 <div className="mt-1 text-2xl font-semibold text-fg">{childOrgCount}</div>
-                <Link href="/dashboard/members" className="action-link text-xs inline-flex items-center gap-1 mt-1">
+                <Link href={`${MEMBERS_PATH}?tab=teams`} className="action-link text-xs inline-flex items-center gap-1 mt-1">
                   View <ArrowRight className="w-3 h-3" />
                 </Link>
               </div>
@@ -328,8 +331,8 @@ export function OrgAdminHome({ organizationId }: Props) {
           Common tasks
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
-          <Link href="/dashboard/members?tab=invitations" className="action-link">Invite members</Link>
-          <Link href="/dashboard/members" className="action-link">Manage roles</Link>
+          <Link href={INVITATIONS_HREF} className="action-link">Invite members</Link>
+          <Link href={`${MEMBERS_PATH}?tab=roles`} className="action-link">Manage roles</Link>
           <Link href="/dashboard/usage?tab=quotas" className="action-link">Quotas</Link>
           {billingEnabled && (
             <Link href="/dashboard/usage?tab=billing" className="action-link">Billing</Link>

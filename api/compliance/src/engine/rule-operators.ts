@@ -9,7 +9,7 @@
  */
 
 import { createContext, Script, type Context } from 'vm';
-import { createLogger, errorMessage } from '@pipeline-builder/api-core';
+import { createLogger, errorMessage, VALUELESS_RULE_OPERATORS } from '@pipeline-builder/api-core';
 import type { RuleFieldFunction, RuleOperator } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 
@@ -254,8 +254,9 @@ const OPERATORS: Readonly<Record<RuleOperator, (fv: unknown, rv: unknown) => boo
   lt: numeric((a, b) => a < b),
   lte: numeric((a, b) => a <= b),
   // Set membership
+  // A rule value that is not a list is a misconfigured rule: both fail closed.
   in: (fv, rv) => Array.isArray(rv) && rv.some((v) => String(v) === String(fv)),
-  notIn: (fv, rv) => !Array.isArray(rv) || !rv.some((v) => String(v) === String(fv)),
+  notIn: (fv, rv) => Array.isArray(rv) && !rv.some((v) => String(v) === String(fv)),
   // Existence
   exists: (fv) => fv !== null && fv !== undefined,
   notExists: (fv) => fv === null || fv === undefined,
@@ -270,6 +271,9 @@ const OPERATORS: Readonly<Record<RuleOperator, (fv: unknown, rv: unknown) => boo
   lengthGt: numeric((a, b) => a > b),
   lengthLt: numeric((a, b) => a < b),
 };
+
+/** Operators that read no rule value (`exists`, `notExists`, `notEmpty`). */
+const VALUELESS: ReadonlySet<RuleOperator> = new Set(VALUELESS_RULE_OPERATORS);
 
 /**
  * Evaluate a single operator against field and rule values.
@@ -295,6 +299,11 @@ export function evaluateOperator(
   // `toString` resolved to Object.prototype.toString, whose truthy string
   // return read as SATISFIED — a fail-OPEN.
   if (!Object.hasOwn(OPERATORS, operator)) return false;
+  // A value-bearing operator whose rule carries no value (the schemas accept
+  // `value` as optional) is misconfigured. `eq` / `neq` / `notContains` read
+  // the missing value as a comparand and PASSED nearly every entity — a rule
+  // that looked enforced and never fired. Fail closed instead.
+  if (ruleValue === undefined && !VALUELESS.has(operator)) return false;
   return OPERATORS[operator](fieldValue, ruleValue);
 }
 

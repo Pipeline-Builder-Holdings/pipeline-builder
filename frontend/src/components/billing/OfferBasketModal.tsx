@@ -75,7 +75,7 @@ export function OfferBasketModal({
 
   return (
     <Modal
-      title="Add capacity on all three limits"
+      title={items.length === 1 && firstItem ? `Add ${firstItem.bundle.name}` : `Add ${items.length > 1 ? `${items.length} add-ons` : 'add-ons'} together`}
       onClose={onClose}
       footer={
         <ModalFooter
@@ -83,6 +83,7 @@ export function OfferBasketModal({
           onConfirm={() => void apply()}
           confirmLabel={items.length > 0 ? `Add ${items.length === 1 ? 'add-on' : `${items.length} add-ons`}` : 'Nothing to add'}
           loading={busy}
+          confirmDisabled={items.length === 0}
         />
       }
     >

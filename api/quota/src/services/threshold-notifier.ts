@@ -160,7 +160,7 @@ export function crossedThresholds(limit: number, used: number, amount: number): 
 }
 
 /** Every line `used` is at or past (`t% ≤ used`); none for an unlimited or zero limit. */
-export function reachedThresholds(limit: number, used: number): QuotaNoticeThreshold[] {
+function reachedThresholds(limit: number, used: number): QuotaNoticeThreshold[] {
   return crossedThresholds(limit, used, 0);
 }
 

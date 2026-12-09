@@ -100,6 +100,7 @@ import { publishUserRevocation } from '../helpers/session-revocation.js';
 import { emailDomain, ownsVerifiedDomain } from '../helpers/sso-enforcement.js';
 import UserOrganization, { type ScimMembershipState, type UserOrganizationDocument } from '../models/user-organization.js';
 import User, { type UserDocument } from '../models/user.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 
 const logger = createLogger('scim-service');
@@ -387,7 +388,7 @@ async function createMembership(
         return user._id;
       }));
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) {
+    if (isDuplicateKeyError(err)) {
       throw scimUniqueness(`A user with userName '${attrs.userName ?? email}' already exists in this organization.`);
     }
     throw err;

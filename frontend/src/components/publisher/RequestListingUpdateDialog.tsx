@@ -59,9 +59,9 @@ export function RequestListingUpdateDialog({ listing, onClose, onSubmitted }: {
       maxWidth="max-w-4xl"
       tall
       dirty={dirty}
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           onConfirm={() => void submit()}
           confirmLabel="Submit update request"
           loading={busy}

@@ -232,9 +232,29 @@ export async function resolveIdentity(username: string, password: string): Promi
   // and api/plugin minting service tokens for its own pushes).
   const fromJwt = await verifyPlatformJwt(password, true);
   if (fromJwt) return fromJwt;
+  // A token that failed verification (expired, revoked, foreign key) is still a
+  // token, not a password: relaying it to /auth/login would count a failed
+  // login against the account (a CI job with a stale token locks its user out)
+  // and put a bearer credential in a login body.
+  if (isJwtShaped(password)) return null;
 
   // Path 2: platform user — `docker login` flow.
   return resolvePlatformUser(username, password);
+}
+
+/**
+ * Whether `value` is a JWT: three base64url segments whose first decodes to a
+ * JSON header naming an `alg`. A password that merely contains two dots is not.
+ */
+function isJwtShaped(value: string): boolean {
+  const parts = value.split('.');
+  if (parts.length !== 3 || !/^[A-Za-z0-9_-]+$/.test(parts[0]!)) return false;
+  try {
+    const header = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString('utf-8')) as unknown;
+    return typeof header === 'object' && header !== null && typeof (header as { alg?: unknown }).alg === 'string';
+  } catch {
+    return false;
+  }
 }
 
 /**

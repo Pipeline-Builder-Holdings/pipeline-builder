@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/Input';
 import { FilterSelect } from '@/components/ui/FilterSelect';
 import { DeleteConfirmModal } from '@/components/ui/DeleteConfirmModal';
 import { useToast } from '@/components/ui/Toast';
+import { RetryError } from '@/components/ui/RetryError';
 import { TextEmptyState } from '@/components/ui/EmptyState';
 import { DataTable, type Column } from '@/components/ui/DataTable';
 import type { ScanSchedule } from '@/types/compliance';
@@ -38,10 +39,11 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
   const [formData, setFormData] = useState<ScanScheduleFormData>(EMPTY_FORM);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
-  const { data, loading, refetch: fetchSchedules } = useFetch<ScanSchedule[]>(
+  // A failed read renders in place (below), not as a toast over an empty list:
+  // "No scan schedules" while schedules exist invites creating a duplicate.
+  const { data, loading, error: loadError, refetch: fetchSchedules } = useFetch<ScanSchedule[]>(
     async () => (await api.getScanSchedules()).data?.schedules ?? [],
     [],
-    { onError: (err) => toast.error(formatError(err, 'Failed to load scan schedules')) },
   );
   const schedules = data ?? [];
 
@@ -212,6 +214,8 @@ export default function ScanScheduleManager({ readOnly = false }: ScanScheduleMa
       {/* Table */}
       {loading ? (
         <div className="flex items-center justify-center py-12"><LoadingSpinner label="Loading scan schedules" /></div>
+      ) : loadError ? (
+        <RetryError message={formatError(loadError, 'Failed to load scan schedules')} onRetry={() => void fetchSchedules()} />
       ) : schedules.length === 0 ? (
         <TextEmptyState>No scan schedules found.</TextEmptyState>
       ) : (

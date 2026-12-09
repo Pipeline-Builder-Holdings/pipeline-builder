@@ -160,6 +160,16 @@ describe('buildBootstrapCommand', () => {
     );
   });
 
+  /**
+   * SHELL_UNSAFE admits spaces and quotes, and the command runs through a
+   * shell: unquoted, `--trust "111111111111 --force"` injected a cdk flag and a
+   * `'` broke the command. Every other cdk call already quotes.
+   */
+  it('quotes a value that would otherwise word-split', () => {
+    const cmd = buildBootstrapCommand({ account: '123456789012', region: 'us-east-1', trust: '111111111111 --force', qualifier: "o'q" });
+    expect(cmd).toBe("cdk bootstrap aws://123456789012/us-east-1 --qualifier='o'\\''q' --trust='111111111111 --force'");
+  });
+
   it('should not include optional flags when undefined', () => {
     const cmd = buildBootstrapCommand({
       account: '123456789012',

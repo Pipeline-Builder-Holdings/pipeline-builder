@@ -341,10 +341,11 @@ export async function resignPublicImage(repository: string, digest: string, anno
   if (!isPublicRepository(repository)) throw new PluginSigningError(`Not a public repository: ${repository}`);
   const key = await signingKey();
   await dropSignature(repository, digest);
-  await withCredential(repository, 'push', (env) => cosign(
+  // A re-sign job walks every listing: each one takes a signing slot like a publish does.
+  await withSigningSlot('resign', () => withCredential(repository, 'push', (env) => cosign(
     ['sign', '--key', key.key, ...annotationArgs(annotations), ...COSIGN_SIGN_FLAGS, '--yes', ...registryFlags(), refOf(repository, digest)],
     { ...env, ...key.env },
-  ));
+  )));
   logger.info('Re-signed public plugin image', { repository, digest });
 }
 

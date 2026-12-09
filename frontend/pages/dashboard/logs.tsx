@@ -209,7 +209,7 @@ export default function LogsPage() {
         </div>
       )}
     >
-      {actionError && <ErrorAlert message={actionError} className="mb-4" />}
+      <ErrorAlert message={actionError} onDismiss={() => setActionError(null)} className="mb-4" />
       {error && <RetryError message={formatError(error)} onRetry={refresh} className="mb-4" />}
       {data?.degraded && (
         <WarningAlert
@@ -336,6 +336,9 @@ export default function LogsPage() {
 
       {context && (
         <Modal title="Context" onClose={closeContext} maxWidth="max-w-5xl" tall>
+          {/* A failed re-read at a new width: said here, where the person is
+              looking, not only on the page behind the dialog. */}
+          <ErrorAlert message={actionError} onDismiss={() => setActionError(null)} className="mb-2" />
           <div className="mb-2 flex items-center justify-end gap-2">
             <FilterSelect
               aria-label="Context window"

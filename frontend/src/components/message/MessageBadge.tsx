@@ -14,6 +14,9 @@ export function MessageBadge({ count, className = '' }: MessageBadgeProps) {
 
   return (
     <span
+      // The pill alone reads as a bare number; the label says what it counts.
+      role="status"
+      aria-label={`${count} unread message${count === 1 ? '' : 's'}`}
       className={`inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold text-white bg-red-500 rounded-full ${className}`}
     >
       {display}

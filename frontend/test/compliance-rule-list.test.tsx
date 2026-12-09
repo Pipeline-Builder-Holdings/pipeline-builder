@@ -109,3 +109,10 @@ it('shows a rule of a deactivated policy as "Inactive (policy off)", never "Acti
   expect(await screen.findByText('Inactive (policy off)')).toBeInTheDocument();
   expect(screen.queryByText('Active')).not.toBeInTheDocument();
 });
+
+it('a failed load does not also claim the org has no rules', async () => {
+  getComplianceRules.mockRejectedValue(new Error('rules down'));
+  render(<RuleList />);
+  expect(await screen.findByText(/rules down/)).toBeInTheDocument();
+  expect(screen.queryByText(/No compliance rules found/)).not.toBeInTheDocument();
+});

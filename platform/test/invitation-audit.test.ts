@@ -135,6 +135,46 @@ describe('invitation controller — team target, delivery and bulk', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  it('treats a re-cased spelling of the actor\'s OWN org as that org (no 403)', async () => {
+    const own = { sub: 'u1', organizationId: 'aaaaaaaaaaaaaaaaaaaaaaaa', role: 'owner' };
+    mockValidateBody.mockReturnValue({ emails: ['x@y.io'], role: 'member', targetOrgId: 'AAAAAAAAAAAAAAAAAAAAAAAA' });
+    // An org is never its own ancestor — the walk alone would refuse it (the
+    // default `isAncestorOrg` answer here is false).
+    mockSend.mockResolvedValue({
+      invitation: { _id: 'inv-o', email: 'x@y.io', role: 'member', status: 'pending' },
+      token: SECRET_TOKEN,
+      delivery: 'sent',
+    });
+
+    const res = makeRes();
+    await (sendInvitation as any)({ user: own, body: {} }, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'aaaaaaaaaaaaaaaaaaaaaaaa' }));
+  });
+
+  it('does not give a SYSTEM-org admin the admin-invite ceiling (only superadmins administer it)', async () => {
+    const systemOrgAdmin = { sub: 'u1', organizationId: '000000000000000000000001', role: 'admin', permissions: ['invitations:manage'] };
+    mockValidateBody.mockReturnValue({ emails: ['x@y.io'], role: 'admin' });
+    mockSend.mockRejectedValue(new Error('INV_ADMIN_REQUIRES_ADMIN'));
+
+    const res = makeRes();
+    await (sendInvitation as any)({ user: systemOrgAdmin, body: {} }, res);
+
+    expect(mockSend).toHaveBeenCalledWith(expect.objectContaining({ inviterIsAdmin: false }));
+  });
+
+  it('gives a tenant admin and a superadmin the admin-invite ceiling', async () => {
+    mockValidateBody.mockReturnValue({ emails: ['x@y.io'], role: 'admin' });
+    mockSend.mockRejectedValue(new Error('INV_ALREADY_SENT'));
+
+    await (sendInvitation as any)({ user: { sub: 'u1', organizationId: 'org-actor', role: 'admin' }, body: {} }, makeRes());
+    await (sendInvitation as any)({ user: { sub: 'u2', organizationId: '000000000000000000000001', role: 'member', isSuperAdmin: true }, body: {} }, makeRes());
+
+    expect(mockSend).toHaveBeenNthCalledWith(1, expect.objectContaining({ inviterIsAdmin: true }));
+    expect(mockSend).toHaveBeenNthCalledWith(2, expect.objectContaining({ inviterIsAdmin: true }));
+  });
+
   it('invites into a DESCENDANT team, and audits the org being joined', async () => {
     mockValidateBody.mockReturnValue({ emails: ['x@y.io'], role: 'member', targetOrgId: 'org-team' });
     mockIsAncestorOrg.mockResolvedValueOnce(true);

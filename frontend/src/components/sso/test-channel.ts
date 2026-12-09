@@ -56,6 +56,9 @@ const SSO_TEST_TIMEOUT_MS = 10 * 60_000;
 /** Wait for the popup's result for `state`, from either transport. */
 export function awaitSsoTestResult(state: string, signal: AbortSignal, timeoutMs = SSO_TEST_TIMEOUT_MS): Promise<SsoTestPopupResult> {
   return new Promise<SsoTestPopupResult>((resolve, reject) => {
+    // Cancelled before the wait began (e.g. while the test was still being
+    // started): an `abort` listener added now would never fire.
+    if (signal.aborted) { reject(new Error('Test cancelled')); return; }
     let channel: BroadcastChannel | null = null;
     const cleanup = () => {
       window.clearTimeout(timer);

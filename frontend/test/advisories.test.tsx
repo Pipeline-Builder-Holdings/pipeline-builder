@@ -416,6 +416,16 @@ describe('AdvisoriesPanel (console)', () => {
     expect(screen.getByLabelText(/^fixed version/i)).toHaveValue('1.0.5');
   });
 
+  it('says the listings failed to load (with a retry) instead of offering an empty picker', async () => {
+    api.listEcosystemListings.mockRejectedValueOnce(new Error('upstream down'));
+    render(<AdvisoriesPanel can={can} />);
+    fireEvent.click(await screen.findByRole('button', { name: /new draft/i }));
+    expect(await screen.findByText(/upstream down/)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'No listings' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'acme/eslint' })).toBeInTheDocument());
+  });
+
   it('shows no write controls without plugins:moderate', async () => {
     render(<AdvisoriesPanel can={() => false} />);
     await screen.findByTestId('eco-advisory-a1');

@@ -307,7 +307,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -332,7 +332,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -362,7 +362,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -387,7 +387,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -417,7 +417,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -473,7 +473,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -503,7 +503,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -528,7 +528,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -558,7 +558,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -588,7 +588,7 @@
         "allowService": false
       }
     ],
-    "systemAdmin": false,
+    "systemAdmin": true,
     "servicePrincipal": false,
     "dynamicAuthz": [],
     "internalCallers": [],
@@ -884,7 +884,8 @@
     "features": [],
     "scopes": [],
     "audit": [
-      "device.authorize.expire"
+      "device.authorize.expire",
+      "user.login"
     ]
   },
   {
@@ -944,7 +945,8 @@
     "scopes": [],
     "audit": [
       "user.login",
-      "user.login.failed"
+      "user.login.failed",
+      "user.password.change_required"
     ]
   },
   {
@@ -1002,7 +1004,9 @@
     "scopes": [],
     "audit": [
       "user.login",
-      "user.login.failed"
+      "user.login.failed",
+      "user.password.change_required",
+      "user.mfa.recovery_used"
     ]
   },
   {
@@ -1261,7 +1265,8 @@
     "features": [],
     "scopes": [],
     "audit": [
-      "user.register"
+      "user.register",
+      "invitation.accept"
     ]
   },
   {
@@ -1315,7 +1320,10 @@
     "scopes": [],
     "audit": [
       "user.login",
-      "user.login.failed"
+      "user.login.failed",
+      "sso.jit.provision",
+      "sso.jit.role.change",
+      "sso.jit.refused"
     ]
   },
   {

@@ -88,7 +88,8 @@ export default function ToolchainConsolePage() {
   const canWrite = can('toolchain:operate') && !isReadOnly;
   // The Toolchain fixes card's routes are system org + plugins:write. The read is a GET, which a read-only
   // session may still make, so the read gate is the raw permission (can() reports false for every mutation
-  // permission in a read-only session); approve / reject also need a writable session.
+  // permission in a read-only session); approve / reject are also operator decisions (toolchain:operate,
+  // which the server pairs with an aal2 session) and need a writable session.
   const canReviewFixes = hasPermission(user, 'plugins:write');
   const view = releases.data;
   // The per-release panels default to the canary, else the newest release. A
@@ -118,7 +119,7 @@ export default function ToolchainConsolePage() {
               <ReleaseSelect releases={view.releases} value={selected} onChange={setPicked} />
             )}
             {tab === 'releases' && (
-              <ToolchainFixesCard allowed={canReviewFixes} canWrite={canReviewFixes && !isReadOnly} onPublished={releases.refetch} />
+              <ToolchainFixesCard allowed={canReviewFixes} canWrite={canReviewFixes && canWrite} onPublished={releases.refetch} />
             )}
             {tab === 'releases' && (
               <ToolchainReleasesPanel view={view} canWrite={canWrite} onChanged={releases.refetch} onOpenCanary={openCanary} />

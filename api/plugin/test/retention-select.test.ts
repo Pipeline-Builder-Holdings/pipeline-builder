@@ -163,6 +163,14 @@ describe('the notice period', () => {
     const out = decide([v('1.0.0', { yanked: true, retirement: { deprecatedAt: NOW } }), ...rest()]);
     expect(states(out)['1.0.0']).toBe('yank:finish_retirement');
   });
+
+  it('a yanked-by-the-pass version that is HELD now (a pending publish request, a pipeline, a declared resolution) is kept, its retirement record intact', () => {
+    const pending = { yanked: true, retirement: { deprecatedAt: NOW } };
+    const held = decide([v('1.0.0', { ...pending, held: 'publish_request_pending' }), ...rest()]);
+    expect(held.decisions.find((d) => d.version === '1.0.0')).toMatchObject({ state: 'keep', rule: 'publish_request_pending' });
+    const all = decide([v('1.0.0', pending), ...rest()], { holdAll: 'declared_without_resolution' });
+    expect(all.decisions.find((d) => d.version === '1.0.0')).toMatchObject({ state: 'keep', rule: 'declared_without_resolution' });
+  });
 });
 
 describe('the per-plugin throttle', () => {

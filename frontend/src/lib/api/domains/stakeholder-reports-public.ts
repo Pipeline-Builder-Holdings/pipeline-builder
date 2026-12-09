@@ -69,8 +69,10 @@ export interface SharedReport {
 export function getSharedReport(
   token: string,
   opts: { signal?: AbortSignal } = {},
-): Promise<{ success?: boolean; data?: { report: SharedReport; expiresAt: string } }> {
-  return anonymousRequest(`/api/public/reports/${encodeURIComponent(token)}`, { signal: opts.signal });
+): Promise<{ report: SharedReport; expiresAt: string }> {
+  // `anonymousRequest` unwraps the `{ success, data }` envelope: this resolves
+  // to the payload itself.
+  return anonymousRequest<{ report: SharedReport; expiresAt: string }>(`/api/public/reports/${encodeURIComponent(token)}`, { signal: opts.signal });
 }
 
 /**

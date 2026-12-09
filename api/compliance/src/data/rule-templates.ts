@@ -38,7 +38,8 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     target: 'plugin',
     severity: 'warning',
     field: 'description',
-    operator: 'exists',
+    // `notEmpty`, not `exists`: `exists` passes `description: ''`.
+    operator: 'notEmpty',
     priority: 10,
     tags: ['quality', 'documentation'],
     category: 'quality',

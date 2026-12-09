@@ -5,6 +5,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { ModalFooter } from '@/components/ui/ModalFooter';
+import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import type { OrganizationMember, MemberTeam } from '@/types';
 
 interface ManageTeamsModalProps {
@@ -49,7 +50,7 @@ export function ManageTeamsModal({
         Select which teams <strong>{target.username}</strong> belongs to.
         A member can be on multiple teams; each membership keeps its own role.
       </p>
-      {error && <p className="text-sm text-danger mb-3 whitespace-pre-line">{error}</p>}
+      <ErrorAlert message={error} className="mb-3 whitespace-pre-line" />
       {loading ? (
         <p className="text-sm text-fg-muted">Loading teams…</p>
       ) : roster.length === 0 ? (

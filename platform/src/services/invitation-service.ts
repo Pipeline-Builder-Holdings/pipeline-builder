@@ -18,6 +18,7 @@ import { Invitation, type InvitationDocument, Organization, type OrganizationDoc
 import type { OAuthProviderName } from '../types/oauth-provider.js';
 import { emailService } from '../utils/email.js';
 import { generateInvitationToken, hashInvitationToken } from '../utils/invitation-token.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -513,7 +514,7 @@ class InvitationService {
           // A concurrent send to the same address read "no pending invite" too;
           // the partial unique index on (organizationId, email) where pending
           // refused this one. Same answer as the in-transaction check above.
-          if ((err as { code?: number }).code === 11000) throw new Error(INV_ALREADY_SENT);
+          if (isDuplicateKeyError(err)) throw new Error(INV_ALREADY_SENT);
           throw err;
         }
       });

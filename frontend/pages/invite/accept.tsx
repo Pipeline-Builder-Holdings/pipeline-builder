@@ -180,7 +180,8 @@ export default function AcceptInvitePage({ siteUrl = DEFAULT_SITE_URL }: Partial
     e.preventDefault();
     if (!invite) return;
     setActionError(null);
-    if (username.trim().length < 3) { setActionError('Username must be at least 3 characters'); return; }
+    // The platform's registerSchema minimum.
+    if (username.trim().length < 2) { setActionError('Username must be at least 2 characters'); return; }
     if (password.length < 8) { setActionError('Password must be at least 8 characters'); return; }
     if (password !== confirmPassword) { setActionError('Passwords do not match'); return; }
     await registerAndAccept.run(invite.email);

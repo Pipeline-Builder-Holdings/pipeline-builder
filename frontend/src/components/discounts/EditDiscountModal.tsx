@@ -10,7 +10,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import api from '@/lib/api';
 import type { Discount } from '@/types';
 import { TIER_KEYS } from '@/lib/tiers';
-import { formatDiscount } from './formatDiscount';
+import { formatDiscount, isValidMaxRedemptions } from './formatDiscount';
 import { localDay, localDayEndIso } from '@/lib/local-day';
 
 // Selectable tiers a discount can target — sourced from the shared TIER_KEYS so
@@ -43,10 +43,9 @@ export function EditDiscountModal({ discount, onClose, onSaved }: EditDiscountMo
 
   const handleEdit = async () => {
     const maxR = editMaxRedemptions.trim() ? Number(editMaxRedemptions.trim()) : undefined;
-    // The API only accepts a positive cap (schema min 1); a blank field leaves the
-    // existing value untouched rather than clearing it.
-    if (maxR !== undefined && (!Number.isFinite(maxR) || maxR < 1)) {
-      editForm.setError('Max redemptions must be a positive number (leave blank to keep unchanged).');
+    // A blank field leaves the existing cap untouched rather than clearing it.
+    if (maxR !== undefined && !isValidMaxRedemptions(maxR)) {
+      editForm.setError('Max redemptions must be a whole number from 1 to 1,000,000 (leave blank to keep unchanged).');
       return;
     }
     const body: { isActive?: boolean; maxRedemptions?: number; redeemBy?: string; appliesToTiers?: string[] } = {

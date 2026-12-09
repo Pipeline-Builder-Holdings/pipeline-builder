@@ -222,8 +222,12 @@ export function decidePlugin(input: DecideInput): PluginDecision {
     const base = { pluginId: v.pluginId, version: v.version, digest: v.digest };
     if (v.yanked) {
       // Yanked by this pass, but the soft-delete did not land: finish it —
-      // unless the version is protected from automatic removal now.
-      if (v.retirement && v.protection) return { ...base, state: 'keep' as const, rule: v.protection };
+      // unless something holds the version now (a reference rule, a pending
+      // publish request the delete would refuse for, the declared-resolution
+      // rule) or it is protected from automatic removal. Kept, its retirement
+      // record intact, so a later pass finishes it once nothing holds it.
+      const holds = input.holdAll ?? v.held ?? v.protection ?? null;
+      if (v.retirement && holds) return { ...base, state: 'keep' as const, rule: holds };
       return v.retirement
         ? { ...base, state: 'yank' as const, rule: 'finish_retirement', deprecatedAt: v.retirement.deprecatedAt }
         : { ...base, state: 'keep' as const, rule: 'already_yanked' };

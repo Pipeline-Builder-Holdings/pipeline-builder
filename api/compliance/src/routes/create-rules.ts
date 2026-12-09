@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendError, ErrorCode, audited, isSystemAdmin, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, sendError, ErrorCode, audited, isSystemAdmin, isSystemOrgId, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { ComplianceRuleCreateSchema } from './rule-schemas.js';
@@ -18,10 +18,12 @@ export function createCreateRuleRoutes(): Router {
 
     const body = validation.value;
 
-    // Published rules are operator-curated content that ships to every org;
-    // only sysadmins may create them.
-    if (body.scope === 'published' && !isSystemAdmin(req)) {
-      return sendError(res, 403, 'Only sysadmins can create published rules', ErrorCode.INSUFFICIENT_PERMISSIONS);
+    // Published rules are operator-curated content that ships to every org:
+    // only a sysadmin may create one, and only IN the system org — the catalog,
+    // rule visibility and subscription all read the library from there, so a
+    // published rule in any other org is unlisted yet subscribable by id.
+    if (body.scope === 'published' && (!isSystemAdmin(req) || !isSystemOrgId(orgId))) {
+      return sendError(res, 403, 'Only sysadmins can create published rules, in the system org', ErrorCode.INSUFFICIENT_PERMISSIONS);
     }
 
     // A bad regex operator or an unknown `set:` tag raises a ValidationError,
@@ -33,7 +35,7 @@ export function createCreateRuleRoutes(): Router {
       effectiveUntil: body.effectiveUntil ? new Date(body.effectiveUntil) : undefined,
       createdBy: userId,
       updatedBy: userId,
-    }, userId);
+    }, userId, { parentOrgId: req.user?.parentOrganizationId });
 
     ctx.log('COMPLETED', 'Created compliance rule', { id: rule.id, name: rule.name });
 

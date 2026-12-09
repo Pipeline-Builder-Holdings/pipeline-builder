@@ -13,12 +13,11 @@ import type { MemberOption } from './RecipientPicker';
  * member / org-directory search, the account's reachable orgs (fetched only
  * while composing) and the attachment upload.
  */
-export function useInboxCompose({ messages, currentOrgId, resolveOrgName, sendMessage, isSuperAdmin, canWrite, showCompose }: {
+export function useInboxCompose({ messages, currentOrgId, resolveOrgName, sendMessage, canWrite, showCompose }: {
   messages: Message[];
   currentOrgId: string;
   resolveOrgName: (id?: string | null) => string | undefined;
   sendMessage: ReturnType<typeof useMessages>['sendMessage'];
-  isSuperAdmin: boolean;
   canWrite: boolean;
   showCompose: boolean;
 }) {
@@ -63,13 +62,14 @@ export function useInboxCompose({ messages, currentOrgId, resolveOrgName, sendMe
     }
   }, []);
 
-  // Cross-org directory search backing the compose recipient combobox —
-  // SYSADMIN ONLY, since only sysadmins may message an org they don't belong to
-  // (the send-reachability gate is bypassed for isSystemAdmin). Reuses the
-  // sysadmin org roster (GET /api/organizations, supports `search`); best-effort.
+  // Cross-org directory search backing the compose recipient combobox. The
+  // page hands it to compose only for a Super Admin in the system org: only a
+  // Super Admin may message an org outside their account (the send-reachability
+  // gate is bypassed for isSystemAdmin), and the directory (GET /organizations,
+  // supports `search`) is a system-org route. Best-effort.
   const searchRecipients = useCallback(async (query: string): Promise<{ value: string; label: string }[]> => {
     const q = query.trim();
-    if (!isSuperAdmin || !q) return [];
+    if (!q) return [];
     try {
       const res = await api.listOrganizations({ search: q, limit: 10 });
       return (res.data?.organizations ?? [])
@@ -78,7 +78,7 @@ export function useInboxCompose({ messages, currentOrgId, resolveOrgName, sendMe
     } catch {
       return [];
     }
-  }, [isSuperAdmin, currentOrgId]);
+  }, [currentOrgId]);
 
   // Compose recipients: every org in the caller's account (root + teams), from
   // the message service's own reachability listing — the same set its send gate

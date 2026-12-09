@@ -86,7 +86,6 @@ import { pdfAvailable, renderPdf } from '../services/report-pdf.js';
 import { composeRun } from '../services/report-runner.js';
 import { nextRunFor } from '../services/report-schedule.js';
 
-
 /** The redeliver refusal while another attempt holds the run's delivery. */
 const STILL_DELIVERING = 'This report is still being delivered — check back in a few minutes';
 
@@ -433,9 +432,9 @@ export function createStakeholderReportRoutes(): Router {
    * A privilege move, not a metadata edit: a scheduled run is authorized as the
    * OWNER, so this changes whose access the numbers are computed with. The new
    * owner must be an active member who holds `reports:write` (and `reports:rollup`
-   * when the definition rolls up its teams, `reports:publish` when it auto-sends) — checked against platform, not
-   * inferred — so a definition cannot be parked on an account that would never
-   * pass the scheduler's own re-check.
+   * when the definition rolls up its teams, `reports:publish` when it auto-sends)
+   * — checked against platform, not inferred — so a definition cannot be parked on
+   * an account that would never pass the scheduler's own re-check.
    */
   router.post('/definitions/:id/transfer', requirePermission('reports:write'), audited('reporting.report.ownership.transfer'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
@@ -598,6 +597,11 @@ export function createStakeholderReportRoutes(): Router {
     rateLimitByOrg({ name: 'report-pdf', max: 10, windowMs: 60_000, message: 'Too many PDF downloads — wait a minute and try again.' }),
     withRoute(async ({ req, res, ctx, orgId }) => {
       const run = await stakeholderReportStore.requireRun(orgId, getParam(req.params, 'id') ?? '');
+      // A failed or still-composing run has no snapshot, and the renderer reads that as
+      // "no sections" — a file titled as the report with nothing in it.
+      if (!run.snapshot) {
+        return sendError(res, 409, 'This run has no report to download — it failed or is still being composed.', ErrorCode.CONFLICT);
+      }
       if (!await pdfAvailable()) {
         return sendError(res, 503, 'PDF download is not available on this instance.', ErrorCode.SERVICE_UNAVAILABLE);
       }
@@ -611,7 +615,7 @@ export function createStakeholderReportRoutes(): Router {
         publishedAt: run.publishedAt?.toISOString() ?? null,
         leadNotes: run.leadNotes,
         executiveSummary: run.aiDraft,
-        snapshot: run.snapshot as Parameters<typeof renderReportHtml>[0]['snapshot'],
+        snapshot: run.snapshot as unknown as Parameters<typeof renderReportHtml>[0]['snapshot'],
         renderedAt: new Date().toISOString(),
       });
       const result = await renderPdf(html);
@@ -733,6 +737,13 @@ export function createStakeholderReportRoutes(): Router {
    */
   router.post('/runs/:id/publish', requirePermission('reports:publish'), audited('reporting.report.published', 'reporting.report.republished'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
     const id = getParam(req.params, 'id') ?? '';
+    // A version a regenerate replaced carries numbers the lead already corrected, so
+    // only the current one may go out (a retried click on one already out still
+    // answers `alreadyPublished` below).
+    const target = await stakeholderReportStore.requireRun(orgId, id);
+    if (target.supersededBy && !target.publishedAt) {
+      return sendError(res, 409, 'A newer version of this report exists — publish that one instead.', ErrorCode.CONFLICT);
+    }
     const { run, alreadyPublished } = await stakeholderReportStore.publishRun(orgId, id, userId);
     const definition = await stakeholderReportStore.getDefinition(orgId, run.definitionId);
     const recipients = await stakeholderReportStore.getRecipients(orgId, definition?.recipients ?? []);

@@ -202,6 +202,14 @@ describe('message route coverage', () => {
     expect(unknown).toEqual([]);
   });
 
+  // The bulk case action writes `support.case.assign` rows for `assign` and
+  // `support.case.status` rows for `close`; the table must name both, or a
+  // reviewer reading it would not know the route can close cases.
+  it('declares every action the bulk support route records', () => {
+    const bulk = table.find((e) => e.method === 'PATCH' && e.path === '/messages/support/bulk');
+    expect([...(bulk?.audit ?? [])].sort()).toEqual(['support.case.assign', 'support.case.status']);
+  });
+
   it('gates every internal route on requireInternalService, with the declared callers', () => {
     expect(findInternalRouteViolations(table, INTERNAL_ROUTES)).toEqual([]);
   });
