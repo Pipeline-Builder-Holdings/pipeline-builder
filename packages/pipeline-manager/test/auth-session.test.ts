@@ -13,7 +13,7 @@
  *   and still deletes it locally when the platform can't be told.
  */
 
-import { rmSync } from 'node:fs';
+import { readFileSync as fsReadFile, rmSync, writeFileSync as fsWriteFile } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -239,6 +239,50 @@ describe('session renewal (G5)', () => {
       post.mockRestore();
       process.env.CLI_CONFIG_PATH = saved;
     }
+  });
+
+  // REGRESSION (2026-12-09): the access token lives 2 h and the idle clock only moves on a
+  // renewal, so renewing only at expiry idled every CLI session out at 2 h however busy it was.
+  const valid = (minutesSinceSaved: number, url = baseUrl) => {
+    store.saveSession(url, { accessToken: 'still.valid', refreshToken: 'r1', expiresAt: Date.now() + 60 * 60_000 });
+    const file = join(HOME, '.pipeline-manager', 'credentials.json');
+    const data = JSON.parse(fsReadFile(file, 'utf8'));
+    for (const k of Object.keys(data.sessions)) data.sessions[k].savedAt = new Date(Date.now() - minutesSinceSaved * 60_000).toISOString();
+    fsWriteFile(file, JSON.stringify(data));
+  };
+  const renewing = () => {
+    handler = (req, _body, res) => (req.url === '/api/auth/refresh'
+      ? json(res, 200, { data: { accessToken: 'fresh.jwt', refreshToken: 'r2', expiresIn: 7200 } })
+      : json(res, 200, {}));
+  };
+
+  it('REGRESSION: renews a still-valid session last renewed over ACTIVITY_RENEW_AFTER_MS ago, so commands keep the idle clock moving', async () => {
+    valid(5);
+    renewing();
+    await expect(resolveToken({})).resolves.toBe('fresh.jwt');
+    expect(JSON.parse(seen.find((r) => r.url === '/api/auth/refresh')!.body)).toEqual({ refreshToken: 'r1', activity: 'user' });
+    expect(store.loadSession(baseUrl)?.refreshToken).toBe('r2');
+  });
+
+  it('does not renew a session renewed within ACTIVITY_RENEW_AFTER_MS (one renewal per few minutes, not per command)', async () => {
+    valid(1);
+    renewing();
+    await expect(resolveToken({})).resolves.toBe('still.valid');
+    expect(seen.some((r) => r.url === '/api/auth/refresh')).toBe(false);
+  });
+
+  it('an activity renewal that cannot reach the platform still serves the command with the valid token', async () => {
+    process.env.PLATFORM_BASE_URL = 'http://127.0.0.1:1';
+    valid(5, 'http://127.0.0.1:1');
+    await expect(resolveToken({})).resolves.toBe('still.valid');
+    expect(store.loadSession('http://127.0.0.1:1')?.refreshToken).toBe('r1');
+  });
+
+  it('an activity renewal the platform REFUSES (the session idled out) forgets the session', async () => {
+    valid(20);
+    handler = (_req, _body, res) => json(res, 401, { message: 'Session expired' });
+    await expect(resolveToken({})).rejects.toThrow('Authentication required');
+    expect(store.loadSession(baseUrl)).toBeUndefined();
   });
 
   it('a 400 rejection forgets the session (as a 401 does)', async () => {

@@ -7,7 +7,7 @@ import pico from 'picocolors';
 import { ApiClient } from './api-client.js';
 import { getSecretJson } from './aws-secrets.js';
 import { type Config, getApiConfig, getConfigWithOptions } from './config-loader.js';
-import { clearSession, isSessionUsable, loadSession, saveSession, withRefreshLock, type StoredSession } from './credential-store.js';
+import { clearSession, isActivityFresh, isSessionUsable, loadSession, saveSession, withRefreshLock, type StoredSession } from './credential-store.js';
 import { AuthenticationError } from './error-handler.js';
 import { printBlank, printError, printKeyValue, printSection, printWarning } from './output-utils.js';
 import { requestCorrelationHeaders, setInvocationId } from './request-context.js';
@@ -121,7 +121,16 @@ export async function refreshStoredSession(baseUrl: string, stale: StoredSession
   // rather than spending the same single-use refresh token again.
   return withRefreshLock(async () => {
     const current = loadSession(baseUrl);
-    if (isSessionUsable(current)) return current.accessToken;
+    if (isSessionUsable(current) && isActivityFresh(current)) return current.accessToken;
+    if (isSessionUsable(current)) {
+      // Still valid, renewed only to report activity (see ACTIVITY_RENEW_AFTER_MS).
+      // If the platform cannot be reached, the valid token still serves this command.
+      try {
+        return (await renewSession(baseUrl, current)) ?? undefined;
+      } catch {
+        return current.accessToken;
+      }
+    }
     return renewSession(baseUrl, current ?? stale);
   });
 }
@@ -209,7 +218,7 @@ export async function resolveToken(options: {
   if (!options.storeTokens) {
     const baseUrl = getApiConfig().api.baseUrl;
     const stored = loadSession(baseUrl);
-    if (isSessionUsable(stored)) {
+    if (isSessionUsable(stored) && isActivityFresh(stored)) {
       printCredentialNote('Using the stored session from "auth login"');
       return stored.accessToken;
     }
