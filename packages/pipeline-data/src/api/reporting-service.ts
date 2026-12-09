@@ -295,7 +295,17 @@ export class ReportingService {
           -- retry did not fail the execution.
           (ARRAY_AGG(e.stage_name) FILTER (WHERE e.event_type = 'STAGE' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_stage,
           (ARRAY_AGG(e.action_name) FILTER (WHERE e.event_type = 'ACTION' AND e.status = 'FAILED' AND ${notOvertaken}))[1] AS failing_action,
-          (ARRAY_AGG(e.detail->'failure') FILTER (WHERE e.detail ? 'failure' AND ${notOvertaken}))[1] AS failure
+          -- The reason, most structured first. CodePipeline events carry no
+          -- top-level failure, so detail.failure is rare: a synth refusal comes
+          -- as detail.pbFailure (events Lambda), and a plain build failure only
+          -- as the failed action's error_message + failure_category. Reading
+          -- detail.failure alone left every real run's reason blank.
+          COALESCE(
+            (ARRAY_AGG(e.detail->'failure') FILTER (WHERE e.detail ? 'failure' AND ${notOvertaken}))[1],
+            (ARRAY_AGG(e.detail->'pbFailure') FILTER (WHERE e.detail ? 'pbFailure' AND ${notOvertaken}))[1],
+            (ARRAY_AGG(jsonb_strip_nulls(jsonb_build_object('code', e.failure_category, 'message', e.error_message)))
+              FILTER (WHERE e.event_type = 'ACTION' AND e.status = 'FAILED' AND e.error_message IS NOT NULL AND ${notOvertaken}))[1]
+          ) AS failure
         FROM ${schema.pipelineEvent} e
         JOIN ${schema.pipeline} p ON p.id = e.pipeline_id
         WHERE p.org_id ${pred} AND e.pipeline_id = ${pipelineId} AND e.execution_id IS NOT NULL

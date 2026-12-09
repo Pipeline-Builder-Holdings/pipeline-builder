@@ -82,6 +82,11 @@ interface Ev {
   durationMs?: number;
   environment?: string;
   failure?: Record<string, unknown>;
+  /** The whole stored `detail`, when a test needs more than `failure` in it. */
+  detail?: Record<string, unknown>;
+  /** error_message / failure_category, as the ingest stores them on a failed action. */
+  errorMessage?: string;
+  category?: string;
   /** When the platform stored it (a redrive stores old events late). */
   storedAt?: string;
 }
@@ -91,13 +96,15 @@ async function seed(executionId: string, events: Ev[]): Promise<void> {
     await pg.query(
       `INSERT INTO pipeline_events
          (pipeline_id, org_id, event_source, event_type, status, execution_id, stage_name, action_name,
-          started_at, completed_at, duration_ms, environment, detail, source_event_id, created_at)
-       VALUES ($1, $2, 'codepipeline', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          started_at, completed_at, duration_ms, environment, detail, source_event_id, created_at,
+          error_message, failure_category)
+       VALUES ($1, $2, 'codepipeline', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
       [
         PIPE, ORG, ev.type, ev.status, executionId, ev.stage ?? null, ev.action ?? null,
         ev.start, ev.end ?? null, ev.durationMs ?? null, ev.environment ?? null,
-        ev.failure ? JSON.stringify({ failure: ev.failure }) : null,
+        ev.detail ? JSON.stringify(ev.detail) : ev.failure ? JSON.stringify({ failure: ev.failure }) : null,
         randomUUID(), ev.storedAt ?? ev.end ?? ev.start,
+        ev.errorMessage ?? null, ev.category ?? null,
       ],
     );
   }
@@ -206,6 +213,61 @@ describe('RESUMED rows (accepted at ingest from now on)', () => {
     expect((await list())[0]).toMatchObject({ status: 'in-progress', retried: true, failing_stage: null });
     expect(await count()).toBeUndefined();
     expect(await reportingService.getSuccessRate(ORG, 'day', FROM, TO)).toEqual([]);
+  });
+});
+
+/**
+ * The Failure column's reason, for runs as the events Lambda actually stores
+ * them. CodePipeline events never carry a top-level `failure`, so
+ * `detail.failure` is absent on every real run: a synth refusal arrives as
+ * `detail.pbFailure`, and an ordinary build failure only as the action's
+ * `error_message` (+ the ingest's `failure_category`). Reading `detail.failure`
+ * alone left every failed run's reason blank (QA 2026-12-09, Build-alias).
+ */
+describe('the failure reason of a real run', () => {
+  const failedWith = (action: Partial<Ev>): Ev[] => [
+    { type: 'PIPELINE', status: 'STARTED', start: RUN_START },
+    { type: 'STAGE', status: 'FAILED', stage: 'Build', start: t('19:53:46'), end: t('19:56:49'), durationMs: 183_000 },
+    { type: 'ACTION', status: 'FAILED', stage: 'Build', action: SYNTH, start: t('19:53:47'), end: t('19:56:49'), durationMs: 182_000, ...action },
+    { type: 'PIPELINE', status: 'FAILED', start: RUN_START, end: t('19:56:49'), durationMs: 189_000 },
+  ];
+
+  it('a plain build failure shows the action\'s error message, coded by its category', async () => {
+    await seed('exec-build', failedWith({
+      errorMessage: 'Error while executing command: npm run build. Reason: exit status 1',
+      category: 'build',
+    }));
+    expect((await list())[0]).toMatchObject({
+      status: 'failed',
+      failing_stage: 'Build',
+      failure: { code: 'build', message: 'Error while executing command: npm run build. Reason: exit status 1' },
+    });
+  });
+
+  it('an uncategorised failure shows its message with no code', async () => {
+    await seed('exec-nocat', failedWith({ errorMessage: 'exit status 2' }));
+    expect((await list())[0].failure).toEqual({ message: 'exit status 2' });
+  });
+
+  it('a synth refusal shows the structured reason the Lambda put in detail.pbFailure', async () => {
+    const pbFailure = {
+      code: 'PLUGIN_NOT_INSTALLED',
+      message: 'plugin acme/jest is not installed',
+      plugins: [{ plugin: 'acme/jest', code: 'PLUGIN_NOT_INSTALLED' }],
+    };
+    await seed('exec-synth', failedWith({
+      detail: { pbFailure },
+      errorMessage: 'PLUGIN_NOT_INSTALLED: plugin acme/jest is not installed',
+      category: 'configuration',
+    }));
+    expect((await list())[0].failure).toEqual(pbFailure);
+  });
+
+  it('a failure that passed on retry leaves no reason behind', async () => {
+    await seed('exec-retried', retriedThenSucceeded.map((e) => (e.status === 'FAILED' && e.type === 'ACTION'
+      ? { ...e, failure: undefined, errorMessage: 'exit status 1', category: 'build' }
+      : e)));
+    expect((await list())[0]).toMatchObject({ status: 'succeeded', failure: null });
   });
 });
 
