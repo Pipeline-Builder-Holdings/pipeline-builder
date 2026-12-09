@@ -102,6 +102,10 @@ function PipelineDetail({ id }: { id: string }) {
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
   // What the deploy panel last read about THIS pipeline: a runner can deploy it (the banner then just says "Deploy").
   const [deployability, setDeployability] = useState<{ pipelineId: string; canDeploy: boolean } | null>(null);
+  // The pipeline a deploy FINISHED on in this page view. Its reload makes the pipeline registered,
+  // which would unmount the panel and hide its "Deployed to …" result (how it runs, the DORA token
+  // hint) the moment it appears; keep the panel for that pipeline until the page is left.
+  const [deployedHere, setDeployedHere] = useState<string | null>(null);
   // Saving as a template is a TEMPLATE write (`POST /pipeline-templates` gates on
   // `templates:write`, and the public rung on `templates:publish`) — not a
   // pipeline write, which a member can hold without either.
@@ -218,8 +222,9 @@ function PipelineDetail({ id }: { id: string }) {
         />
       )}
       {/* Never deployed and editable: deploy it through a pipeline runner from here. */}
-      {pipeline?.registration && !pipeline.registration.registered && !pipeline.registration.hasEvents && canEdit && (
-        <DeployPipelinePanel className="mb-4 rounded-xl border border-default p-4" pipelineId={pipeline.id} onDeployed={() => { void reloadPipeline(); }} onDeployability={(canDeploy) => setDeployability({ pipelineId: pipeline.id, canDeploy })} />
+      {pipeline && (deployedHere === pipeline.id
+        || (pipeline.registration && !pipeline.registration.registered && !pipeline.registration.hasEvents && canEdit)) && (
+        <DeployPipelinePanel className="mb-4 rounded-xl border border-default p-4" pipelineId={pipeline.id} onDeployed={() => { setDeployedHere(pipeline.id); void reloadPipeline(); }} onDeployability={(canDeploy) => setDeployability({ pipelineId: pipeline.id, canDeploy })} />
       )}
 
       {fetching && !pipeline && <LoadingSpinner />}

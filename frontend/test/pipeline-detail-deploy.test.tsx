@@ -117,6 +117,17 @@ describe('deploying a never-deployed pipeline from its page', () => {
     await waitFor(() => expect(api.getPipelineById.mock.calls.length).toBeGreaterThanOrEqual(2));
   });
 
+  it('REGRESSION: keeps the panel (its "Deployed to" result) after the reload that makes the pipeline registered', async () => {
+    render(<PipelineDetailPage />);
+    await screen.findByTestId('deploy-panel');
+    // The deploy finishes: the reload now answers registered, which alone would unmount the panel.
+    api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline, registration: DEPLOYED } });
+    fireEvent.click(screen.getByRole('button', { name: 'finish deploy' }));
+    // Wait for the page to RE-RENDER as deployed (the banner goes), then the panel must still be there.
+    await waitFor(() => expect(screen.queryByText(/Not deployed yet/)).not.toBeInTheDocument());
+    expect(screen.getByTestId('deploy-panel')).toBeInTheDocument();
+  });
+
   it('no panel for a viewer who cannot edit the pipeline', async () => {
     canAll = false;
     mockAuthGuard({ user: { id: 'u2', organizationId: 'org-1' }, can: (p: string) => p === 'pipelines:read' });
