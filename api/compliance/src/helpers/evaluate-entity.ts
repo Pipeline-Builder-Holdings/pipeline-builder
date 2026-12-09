@@ -40,12 +40,21 @@ interface EvaluatedEntity {
   /** What the rules saw: the input plus its derived fields. */
   attributes: Record<string, unknown>;
   deferredFields: string[];
+  /**
+   * The derived facts compliance itself OWED this evaluation and could not
+   * resolve (a pipeline's `stepFacts` during a resolution outage). The rules
+   * reading them were skipped, and unlike a caller's own deferral nobody
+   * evaluates them later — so a non-empty list means "no verdict", never a
+   * pass. (A stored plugin's `packages` is a by-design deferral, not listed.)
+   */
+  unresolved: string[];
 }
 
 export async function evaluateEntity<R extends EvaluableRule>(input: EvaluateEntityInput<R>): Promise<EvaluatedEntity> {
   const { target, rules, orgId, parentOrgId } = input;
   let attributes = input.attributes;
   const deferredFields = [...(input.deferredFields ?? [])];
+  const unresolved: string[] = [];
 
   if (target === 'plugin' && input.storedPlugin) {
     const derived = withPluginImageFacts(attributes);
@@ -56,9 +65,10 @@ export async function evaluateEntity<R extends EvaluableRule>(input: EvaluateEnt
     const derived = await withPipelineStepFacts(attributes, orgId, parentOrgId);
     attributes = derived.attributes;
     deferredFields.push(...derived.deferredFields);
+    unresolved.push(...derived.deferredFields);
   }
 
   const enforced = target === 'pipeline' ? asNonBlockingVulnRules(rules) : [...rules];
   const result = evaluateRules(enforced, attributes, input.exemptions ?? [], deferredFields);
-  return { result, attributes, deferredFields };
+  return { result, attributes, deferredFields, unresolved };
 }

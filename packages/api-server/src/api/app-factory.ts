@@ -464,7 +464,6 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   installTerminalHandler(app);
 
   applySecurityHeaders(app, options, enableOpenApi);
-  applyBodyParsing(app, options);
 
   // Trust proxy (must be set before rate limiter so req.ip resolves correctly)
   app.set('trust proxy', Config.get('server').trustProxy);
@@ -497,6 +496,11 @@ export function createApp(options: CreateAppOptions = {}): CreateAppResult {
   app.use(clientVersionGate());
   if (enableRateLimit) mountRateLimiter(app, serviceName);
   applyRequestTelemetry(app);
+  // The body is read LAST of the global middleware: after the request id,
+  // metrics, the readiness guard and the limiter (so a malformed or oversized
+  // body is traced, counted and throttled like any other request instead of
+  // answered before all of them), and inside the request timeout.
+  applyBodyParsing(app, options);
 
   // NOTE: idempotency is intentionally NOT mounted here. It needs the VERIFIED
   // org id to namespace its replay cache, but this pre-auth position runs before

@@ -35,8 +35,12 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   reportingService: { getReportingSettings: mockGetIncidentSettings },
 }));
 
-const { orgRetentionWindowFromSettings, resolveOrgRetentionWindow, floorFrom, parseOrgReportRange, retentionOrgIdFor } =
+const { orgRetentionWindowFromSettings, resolveOrgRetentionWindow, floorFrom, cutRange, retentionOrgIdFor } =
   await import('../src/helpers/retention-cap.js');
+
+/** What a per-org report route does: resolve the window, then cut the query against it. */
+const parseOrgReportRange = async (query: Record<string, unknown>, orgId: string, kind: 'event' | 'dora', retentionOrgId: string) =>
+  cutRange(query, await resolveOrgRetentionWindow(orgId, kind, retentionOrgId));
 
 const DAY_MS = 86_400_000;
 // A fixed clock so minFromMs is deterministic: 2026-08-20T00:00:00Z.
@@ -127,7 +131,7 @@ describe('resolveOrgRetentionWindow (fetch + compute)', () => {
   });
 });
 
-describe('parseOrgReportRange (cap + floor)', () => {
+describe('resolveOrgRetentionWindow + cutRange (cap + floor)', () => {
   beforeEach(() => { jest.clearAllMocks(); });
 
   it('floors an over-retention `from` up to the horizon', async () => {
@@ -188,7 +192,7 @@ describe('retentionOrgIdFor (a team reads its ROOT\'s retention)', () => {
   it('a sysadmin header override reads the TARGET org (claims describe the admin\'s own org)', () => {
     expect(retentionOrgIdFor({ user: { isSuperAdmin: true, organizationId: 'team-1', rootOrganizationId: 'system' } }, 'team-1')).toBe('team-1');
   });
-  it('reads the root row for a team through parseOrgReportRange', async () => {
+  it('reads the root row for a team through resolveOrgRetentionWindow', async () => {
     mockGetIncidentSettings.mockResolvedValue({ eventRetentionDays: 400, doraRetentionDays: null, ...DEFAULTS });
     await parseOrgReportRange({}, 'team-1', 'event', 'root-1');
     expect(mockGetIncidentSettings).toHaveBeenCalledWith('team-1', 'root-1');

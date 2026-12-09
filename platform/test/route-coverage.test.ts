@@ -417,14 +417,6 @@ const QUOTA_EXCEPTIONS: QuotaCoverageException[] = [
     reason: 'directory sync has its own per-org SCIM bucket and must not spend the interactive apiCalls budget',
   },
   {
-    // Per-org IdP and customer-managed-KMS configuration: the controllers enforce
-    // `requireSystemAdmin`, so only vendor staff reach these. Vendor work on a
-    // tenant's behalf must not spend (or be blocked by) the tenant's quota.
-    path: /^\w+ \/admin\/(org-idp|orgs\/:orgId\/kms-config)(\/|$)/,
-    waive: 'all',
-    reason: 'vendor surface: controllers require the superadmin flag; operator work must not bill or be blocked by the tenant',
-  },
-  {
     // Consent-gated impersonation: opened by vendor staff (`impersonation:open`)
     // or a parent-org admin, decided/revoked by the impersonated user. The
     // consent off-switch (decide/revoke) must keep working for an org that is

@@ -15,9 +15,12 @@ import { DataTable, type Column } from '@/components/ui/DataTable';
 import { useServerPagination } from '@/hooks/useServerPagination';
 import { useMutation } from '@/hooks/useMutation';
 import type { ComplianceScan } from '@/types/compliance';
+import type { ComplianceScanTrigger } from '@pipeline-builder/api-core/wire-vocabulary';
 import { SCAN_STATUS_CONFIG as STATUS_CONFIG, RULE_TARGET_IDS, RULE_TARGET_LABELS, SCAN_STATUS_IDS } from '@/lib/compliance-styles';
 import { formatDateTime } from '@/lib/format';
 import { LoadingSpinner } from '@/components/ui/Loading';
+import { RetryError } from '@/components/ui/RetryError';
+import { formatError } from '@/lib/constants';
 
 interface ScanManagerProps {
   onViewScan?: (scanId: string) => void;
@@ -36,16 +39,17 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
     items: scans,
     pagination,
     loading,
+    error: loadError,
     setOffset,
     setLimit,
     refetch: fetchScans,
   } = useServerPagination<ComplianceScan, { target: string; status: string; triggeredBy: string }>(
-    async ({ offset, limit, filters }) => {
-      const params: Record<string, string | number> = { limit, offset };
+    async ({ offset, limit, filters, signal }) => {
+      const params: NonNullable<Parameters<typeof api.getScans>[0]> = { limit, offset };
       if (filters.target) params.target = filters.target;
       if (filters.status) params.status = filters.status;
-      if (filters.triggeredBy) params.triggeredBy = filters.triggeredBy;
-      const res = await api.getScans(params);
+      if (filters.triggeredBy) params.triggeredBy = filters.triggeredBy as ComplianceScanTrigger;
+      const res = await api.getScans(params, { signal });
       if (!res.success || !res.data) {
         return { items: [], pagination: { offset, limit, total: 0 } };
       }
@@ -58,8 +62,6 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
     },
     { target: targetFilter, status: statusFilter, triggeredBy: triggeredByFilter },
   );
-
-
 
   const triggerM = useMutation({
     fn: (target: 'plugin' | 'pipeline' | 'all', dryRun: boolean) =>
@@ -207,6 +209,8 @@ export default function ScanManager({ onViewScan, readOnly = false }: ScanManage
 
       {loading ? (
         <div className="flex items-center justify-center py-12"><LoadingSpinner label="Loading scans" /></div>
+      ) : loadError ? (
+        <RetryError message={formatError(loadError, 'Failed to load scans')} onRetry={fetchScans} />
       ) : scans.length === 0 ? (
         <TextEmptyState>No scans found.</TextEmptyState>
       ) : (

@@ -107,3 +107,39 @@ describe('EditPluginModal — team ownership', () => {
     expect(screen.queryByLabelText('Owner')).not.toBeInTheDocument();
   });
 });
+
+describe('EditPluginModal — footer Cancel goes through the discard guard', () => {
+  function renderWithClose() {
+    const onClose = jest.fn<AnyFn>();
+    render(<EditPluginModal plugin={PLUGIN} canPublish onClose={onClose} onSaved={jest.fn<AnyFn>()} />);
+    return { onClose };
+  }
+
+  it('Cancel on an untouched editor closes straight away', async () => {
+    const { onClose } = renderWithClose();
+    await screen.findByRole('option', { name: /Team: Payments/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Cancel with an unsaved owner change asks before discarding it', async () => {
+    const { onClose } = renderWithClose();
+    await screen.findByRole('option', { name: /Team: Payments/ });
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'team:team-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('Cancel after a successful save (the 1.5s close window) closes without asking', async () => {
+    const { onClose } = renderWithClose();
+    await screen.findByRole('option', { name: /Team: Payments/ });
+    fireEvent.change(screen.getByLabelText('Owner'), { target: { value: 'team:team-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText('Plugin updated successfully!')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalled();
+  });
+});

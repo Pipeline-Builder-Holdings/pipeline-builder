@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1820e987e7f9ddf8e5ed3d4e8f678534c0e350182f0d3c6a7f200e982b76c663
+// SOURCE-SHA256: 2785b5a7a983574e6d8bfb3268e4c99752785517a3e16c3ff2c138299589de92
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -151,7 +151,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLATFORM_BASE_URL",
               "https://localhost:8443",
-              "API gateway URL (a trailing / is trimmed where it is used as a base). The services take it as written — an http:// value other than localhost only logs a warning; the pipeline-events Lambda refuses to start on a value that is not an absolute http(s) URL. Billing has no default: it derives the Stripe webhook URL it expects (<PLATFORM_BASE_URL>/api/billing/stripe/webhook) from it, and has none when it is unset"
+              "API gateway URL (a trailing / is trimmed where it is used as a base). The services take it as written — an http:// value other than localhost only logs a warning; the pipeline-events Lambda and the plugin service refuse to start on a value that is not an absolute http(s) URL. Billing has no default: it derives the Stripe webhook URL it expects (<PLATFORM_BASE_URL>/api/billing/stripe/webhook) from it, and has none when it is unset"
             ],
             [
               "PLATFORM_FRONTEND_URL",
@@ -1818,7 +1818,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "IMAGE_REGISTRY_TOKEN_REALM",
               "${PLATFORM_BASE_URL}/image-registry/token",
-              "Bearer-token realm the plugin keys its registry credential under. Must match the registry's REGISTRY_AUTH_TOKEN_REALM (e.g. http://image-registry:3000/token in-cluster) — when the registry redirects a push to a different host than the push target, the plugin only sends Basic auth if it has a credential keyed under that realm host. Set on every target's plugin so pushes don't 401 / insufficient_scope."
+              "Bearer-token realm the plugin keys its registry credential under. Must match the registry's REGISTRY_AUTH_TOKEN_REALM (e.g. http://image-registry:3000/token in-cluster) — when the registry redirects a push to a different host than the push target, the plugin only sends Basic auth if it has a credential keyed under that realm host. Set on every target's plugin so pushes don't 401 / insufficient_scope. A value that is not an absolute http(s) URL refuses startup (a trailing / is trimmed)."
             ]
           ]
         },
@@ -2061,7 +2061,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_GRYPE_DB_CACHE_LIMIT_BYTES",
               "unset (0, no limit published)",
-              "The grype-db volume's size limit, in bytes. Published as plugin_vuln_db_cache_limit_bytes next to the measured plugin_vuln_db_cache_bytes, so the PluginVulnDbCacheNearLimit alert can fire before the kubelet evicts the pod. Keep equal to the emptyDir sizeLimit (every Kubernetes target sets 20 Gi). Unset = no limit gauge, so the alert stays silent"
+              "The grype-db volume's size limit, in bytes. Published as plugin_vuln_db_cache_limit_bytes next to the measured plugin_vuln_db_cache_bytes, so the PluginVulnDbCacheNearLimit alert can fire before the kubelet evicts the pod. Keep equal to the emptyDir sizeLimit (every Kubernetes target sets 20 Gi). Unset = no limit gauge, so the alert stays silent. Minimum 0; a negative value is reported and clamped"
             ],
             [
               "PLUGIN_RESCAN_ENABLED",
@@ -3290,7 +3290,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PUBLISH_PLATFORM",
               "linux/amd64",
-              "The platform a plugin BASE image is built and published for. Set it to linux/arm64 on an arm fleet; a mismatch surfaces late, as a plugin image that builds and then refuses to run on the node that pulls it"
+              "The platform a plugin BASE image is built and published for. Set it to linux/arm64 on an arm fleet; a mismatch surfaces late, as a plugin image that builds and then refuses to run on the node that pulls it. Exactly one os/arch[/variant] (no list); anything else refuses startup"
             ],
             [
               "ECOSYSTEM_BOOTSTRAP_WINDOW_HOURS",

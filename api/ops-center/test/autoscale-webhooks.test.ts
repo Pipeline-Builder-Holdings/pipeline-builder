@@ -181,6 +181,14 @@ describe('node-disk-autoexpand', () => {
     expect(recordAuditEvent.mock.calls[0]![0]).toMatchObject({ action: 'observability.node_disk.autoexpand', outcome });
   });
 
+  it('counts the ignored alerts of a batch that also carries an actionable one', async () => {
+    // The PVC and Postgres siblings count every ignored alert; this counted them
+    // only when NOTHING in the batch was actionable.
+    expandNodeDisk.mockResolvedValue({ outcome: 'disabled' });
+    await call(nodeDiskAutoExpandWebhook, { alerts: [firing('NodeDiskFillingUp'), firing('Other'), firing('Other2')] });
+    expect(incCounter).toHaveBeenCalledWith('node_disk_autoexpand_ignored_total', {}, 2);
+  });
+
   it('records nothing when it did not act', async () => {
     expandNodeDisk.mockResolvedValue({ outcome: 'disabled' });
     await call(nodeDiskAutoExpandWebhook, { alerts: [firing('NodeDiskFillingUp')] });

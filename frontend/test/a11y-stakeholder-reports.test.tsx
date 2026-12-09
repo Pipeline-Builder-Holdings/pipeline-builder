@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import type { AnyFn } from './helpers/mock-fn';
+import { ApiError } from '@/lib/api/errors';
 
 const mockGetShared = jest.fn<AnyFn>();
 const mockUnsubscribe = jest.fn<AnyFn>();
@@ -96,7 +97,8 @@ beforeEach(() => {
     }),
   });
   mockRouter.query = { token: 't'.repeat(40) };
-  mockGetShared.mockResolvedValue({ success: true, data: { report: report(), expiresAt: '2026-10-21T00:00:00Z' } });
+  // The client unwraps the `{ success, data }` envelope, so this is what the page receives.
+  mockGetShared.mockResolvedValue({ report: report(), expiresAt: '2026-10-21T00:00:00Z' });
   mockUnsubscribe.mockResolvedValue({ success: true });
 });
 
@@ -158,7 +160,7 @@ describe('the shared report page', () => {
   });
 
   it('tells a reader with a dead link what to do, without saying why it died', async () => {
-    mockGetShared.mockResolvedValue({ success: false });
+    mockGetShared.mockRejectedValue(new ApiError('Not found', 404));
     render(<SharedReportPage />);
     const gone = await screen.findByTestId('shared-report-gone');
     expect(gone.textContent).toMatch(/ask whoever shared it/i);
@@ -208,7 +210,7 @@ describe('the shared report page', () => {
   });
 
   it('offers no PDF at all when the link is dead', async () => {
-    mockGetShared.mockResolvedValue({ success: false });
+    mockGetShared.mockRejectedValue(new ApiError('Not found', 404));
     render(<SharedReportPage />);
     await screen.findByTestId('shared-report-gone');
     // A download button on a dead link is an invitation to a second failure.

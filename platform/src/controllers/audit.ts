@@ -1,10 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isRemoteAuditAction, isServicePrincipal, isSystemAdmin, isSystemOrgId, recordAuthzDenial, sanitizeCorrelationId, sanitizeUserAgent, parseQueryString, sendError, sendSuccess, createLogger, errorMessage, parseOptionalDate, listPage } from '@pipeline-builder/api-core';
+import { isRemoteAuditAction, isServicePrincipal, isSystemAdmin, isSystemOrgId, normalizeOrgId, recordAuthzDenial, sanitizeCorrelationId, sanitizeUserAgent, parseQueryString, sendError, sendSuccess, createLogger, errorMessage, parseOptionalDate, listPage } from '@pipeline-builder/api-core';
 import type { Request, Response } from 'express';
 import { isAuditOutcome, type AuditOutcome } from '../constants/vocabulary.js';
-import { getAdminContext, requirePlatformPermission, withController } from '../helpers/controller-helper.js';
+import { getAdminContext, isSameOrg, requirePlatformPermission, withController } from '../helpers/controller-helper.js';
 import { resolveServiceTenant } from '../helpers/service-tenant.js';
 import { verifyAuditChainAnchored } from '../services/audit-head-export.js';
 import { auditService, type AuditFilter } from '../services/audit-service.js';
@@ -166,7 +166,9 @@ export const listAuditEvents = withController('List audit events', async (req, r
 export const verifyAuditChainHandler = withController('Verify audit chain', async (req, res) => {
   if (!requirePlatformPermission(req, res, 'audit:read')) return;
 
-  const orgId = parseQueryString(req.query.orgId);
+  // Canonical form: the chain is keyed by the lowercase id, and the pin below
+  // must not refuse a caller's own org spelled in another case.
+  const orgId = normalizeOrgId(parseQueryString(req.query.orgId));
   if (!orgId) {
     return sendError(res, 400, 'orgId query parameter is required');
   }
@@ -188,7 +190,7 @@ export const verifyAuditChainHandler = withController('Verify audit chain', asyn
   // either, which is precisely how the sibling handler's version of this bug
   // stayed open.
   const admin = getAdminContext(req);
-  if (!admin.isSuperAdmin && orgId !== req.user!.organizationId) {
+  if (!admin.isSuperAdmin && !isSameOrg(orgId, req.user!.organizationId)) {
     recordAuthzDenial(req, 'audit:read');
     return sendError(res, 403, 'Forbidden: verifying another organization\'s audit chain requires a platform administrator');
   }

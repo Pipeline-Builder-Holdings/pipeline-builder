@@ -3,8 +3,8 @@
 
 /**
  * Dark mode toggle hook with localStorage persistence.
- * On mount, reads the stored theme preference from localStorage.
- * Falls back to the OS-level `prefers-color-scheme` media query if no preference is stored.
+ * On mount, reads the stored theme choice from localStorage, falling back to
+ * the OS-level `prefers-color-scheme` media query when none is stored.
  */
 import { useState, useEffect } from 'react';
 import { THEME_STORAGE_KEY } from '@/lib/constants';
@@ -23,20 +23,24 @@ export function getInitialDark(): boolean {
 
 /**
  * Manages dark mode state and toggles the `dark` class on `<html>`.
- * Persists the user's preference to localStorage under the "theme" key.
+ * Persists the user's CHOICE to localStorage under the "theme" key — only when
+ * they toggle. A viewer who never chose keeps following the OS: writing the
+ * resolved value on mount pinned whatever the OS said on the first visit.
  *
  * @returns Current dark mode state and a toggle callback
  */
 export function useDarkMode() {
   const [isDark, setIsDark] = useState(getInitialDark);
 
-  // Single source of truth: sync DOM class and localStorage whenever isDark changes
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
-    try { localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light'); } catch { /* localStorage may be unavailable */ }
   }, [isDark]);
 
-  const toggle = () => setIsDark(prev => !prev);
+  const toggle = () => {
+    const next = !isDark;
+    try { localStorage.setItem(THEME_STORAGE_KEY, next ? 'dark' : 'light'); } catch { /* localStorage may be unavailable */ }
+    setIsDark(next);
+  };
 
   return { isDark, toggle };
 }

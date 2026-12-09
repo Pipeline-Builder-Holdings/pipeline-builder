@@ -21,6 +21,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const evaluateEntityMock = jest.fn(async (..._a: unknown[]) => ({
   result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 0, exemptionsApplied: [] },
   deferredFields: [] as string[],
+  unresolved: [] as string[],
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
@@ -89,6 +90,7 @@ describe('POST /validate/{target} — facts compliance itself could not resolve 
     result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 1, exemptionsApplied: [] },
     attributes: {},
     deferredFields: ['stepFacts'],
+    unresolved: ['stepFacts'],
   };
 
   it('answers 503 (compliance unavailable), not a 200 pass', async () => {
@@ -97,7 +99,7 @@ describe('POST /validate/{target} — facts compliance itself could not resolve 
   });
 
   it('a field the CALLER deferred is still skipped, not refused', async () => {
-    evaluateEntityMock.mockResolvedValueOnce({ ...unresolved, deferredFields: ['signed'] } as never);
+    evaluateEntityMock.mockResolvedValueOnce({ ...unresolved, deferredFields: ['signed'], unresolved: [] } as never);
     const { status } = await validate('plugin', SERVICE, { attributes: {}, deferredFields: ['signed'] });
     expect(status).toHaveBeenCalledWith(200);
   });
@@ -109,6 +111,7 @@ describe('POST /validate/{target}/dry-run — an unresolved fact is a 503 there 
       result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 1, exemptionsApplied: [] },
       attributes: {},
       deferredFields: ['stepFacts'],
+      unresolved: ['stepFacts'],
     } as never);
     const router = createValidateRoutes();
     const layer = (router.stack as any[]).find((l) => l.route?.path === '/pipeline/dry-run' && l.route?.methods?.post);

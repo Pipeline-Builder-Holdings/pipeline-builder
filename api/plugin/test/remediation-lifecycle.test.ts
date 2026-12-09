@@ -527,6 +527,13 @@ describe('the remediation job', () => {
     expect(notices[0]).toMatchObject({ code: 'N36', awaitingApproval: true, proposeReasons: ['org_mode'] });
   });
 
+  it('REGRESSION: a candidate whose discard FAILS is counted (it stays in the registry, signed), and the run still proposes', async () => {
+    const row = await queued(ORG, 'lint', '1.0.0');
+    const p = { ...ports(), discardImage: async () => { throw new Error('image-registry refused'); } };
+    expect(await runRemediation(row, { ports: p })).toBe('awaiting_approval');
+    expect(counters).toContainEqual(['plugin_refused_image_discards_total', { outcome: 'failed' }]);
+  });
+
   it('a plugin without a smokeTest stops at propose even in apply mode', async () => {
     await settings(ORG, 'apply');
     const row = await queued(ORG, 'lint', '1.0.0', { smoke: null });

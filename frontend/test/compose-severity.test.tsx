@@ -169,3 +169,12 @@ describe('compose form accessibility', () => {
     expect(screen.getByRole('button', { name: 'Announcement' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
+
+describe('the announcement toggle', () => {
+  // A broadcast is `POST /messages` (messages:write). A Super Admin without the
+  // write — a read-only session — would be offered a send the server refuses.
+  it('is not offered to a Super Admin who cannot write', () => {
+    open({ canWrite: false, isSuperAdmin: true });
+    expect(screen.queryByRole('button', { name: 'Announcement' })).not.toBeInTheDocument();
+  });
+});

@@ -53,13 +53,13 @@ const EditPluginModal = dynamic(() => import('@/components/plugin/EditPluginModa
 
 // ─── Page ───────────────────────────────────────────────
 
-/** Plugin management page. Lists, creates, edits, and deletes plugins with filtering by type, compute, and access. */
 /** The two states of the list, as the query string spells them. */
 const DELETED_VIEWS = ['active', 'deleted'] as const;
 
 /** Listing states the public directory serves (see the `public_listings` view). */
 const PUBLIC_LISTING_STATES: ReadonlySet<ListingState> = new Set<ListingState>(['listed', 'unmaintained']);
 
+/** Plugin management page. Lists, creates, edits, and deletes plugins with filtering by type, compute, and access. */
 export default function PluginsPage() {
   const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
   const toast = useToast();

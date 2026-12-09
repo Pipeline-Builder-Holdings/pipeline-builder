@@ -203,8 +203,11 @@ export default function SettingsPage() {
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const updates: { username?: string; email?: string } = {};
-    if (username !== user?.username) updates.username = username;
-    if (email !== user?.email) updates.email = email;
+    // Padding is not a change, and is never sent.
+    const trimmedUsername = username.trim();
+    const trimmedEmail = email.trim();
+    if (trimmedUsername !== user?.username) updates.username = trimmedUsername;
+    if (trimmedEmail !== user?.email) updates.email = trimmedEmail;
 
     if (Object.keys(updates).length === 0) {
       profile.setError('No changes to save');

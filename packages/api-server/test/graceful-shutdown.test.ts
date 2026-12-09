@@ -85,6 +85,24 @@ describe('installGracefulShutdown', () => {
     ]);
   });
 
+  /**
+   * Flipping NotReady only stops new work once the probe has seen it and the
+   * load balancer has pulled the endpoint; closing the listener at once refused
+   * the connections still being routed here during that window.
+   */
+  it('keeps accepting through the drain delay before it closes the listener', async () => {
+    const handle = installGracefulShutdown({ server, signals: [], drainDelayMs: 80 });
+    uninstall = handle.uninstall;
+    const started = Date.now();
+    void handle.shutdown('SIGTERM');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(isReady()).toBe(false);
+    expect(events).not.toContain('close(ready=false)');
+    await waitFor(() => events.includes('exit(0)'));
+    expect(events[0]).toBe('close(ready=false)');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(75);
+  });
+
   it('runs once when two signals arrive', async () => {
     const handle = installGracefulShutdown({
       server,

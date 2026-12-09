@@ -156,7 +156,16 @@ export const failedStatusList = sql.join(FAILED_EVENT_STATUSES.map((s) => sql`${
  */
 export const notOvertaken = sql`NOT EXISTS (
             SELECT 1 FROM pipeline_events later
-            WHERE later.execution_id = e.execution_id
+            WHERE ${laterOvertakesE()}
+          )`;
+
+/**
+ * The predicate behind {@link notOvertaken}: the row aliased `later` overtakes
+ * the row aliased `e`. Exported for the daily rollup, which needs WHEN a row was
+ * overtaken (the overtaker's ingest time), not only whether.
+ */
+export function laterOvertakesE(): SQL {
+  return sql`later.execution_id = e.execution_id
               AND later.pipeline_id = e.pipeline_id
               AND later.event_type = e.event_type
               AND later.stage_name IS NOT DISTINCT FROM e.stage_name
@@ -164,8 +173,8 @@ export const notOvertaken = sql`NOT EXISTS (
               AND (
                 (later.status IN (${terminalStatusList}) AND later.completed_at > e.completed_at)
                 OR (later.status = 'RESUMED' AND later.started_at > e.completed_at)
-              )
-          )`;
+              )`;
+}
 
 /** The report window on `e.started_at` (inclusive `[from, to]`). */
 export function startedAtWindow(from: string, to: string): ReturnType<typeof sql> {

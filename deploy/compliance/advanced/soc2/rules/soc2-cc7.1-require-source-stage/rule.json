@@ -4,7 +4,7 @@
   "target": "pipeline",
   "severity": "warning",
   "field": "props.synth.source",
-  "operator": "exists",
+  "operator": "notEmpty",
   "scope": "published",
   "tags": [
     "set:advanced",

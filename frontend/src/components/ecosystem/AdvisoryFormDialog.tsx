@@ -3,6 +3,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
+import { RetryError } from '@/components/ui/RetryError';
 import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
@@ -26,6 +27,10 @@ interface Props {
   /** The listing picker's options; omit when editing an existing advisory (its listing is fixed). */
   listings?: Array<{ id: string; label: string }>;
   listingsLoading?: boolean;
+  /** The listing picker's options could not be read: said so, with a retry,
+   *  rather than an empty picker that reads as "no listings exist". */
+  listingsError?: string | null;
+  onRetryListings?: () => void;
   /** Editing an existing draft: pre-fills every field. */
   initial?: AdvisoryView;
   /** What the person had typed before a later step (the confirmation, the
@@ -46,7 +51,7 @@ interface Props {
  * sanitizes them into `detailsHtml`).
  */
 export function AdvisoryFormDialog({
-  title, confirmLabel, listings, listingsLoading = false, initial, draft, initialError = null, intro, onSubmit, onClose,
+  title, confirmLabel, listings, listingsLoading = false, listingsError = null, onRetryListings, initial, draft, initialError = null, intro, onSubmit, onClose,
 }: Props) {
   const editing = !!initial;
   const d = draft?.advisory;
@@ -113,6 +118,8 @@ export function AdvisoryFormDialog({
         {intro && <div className="space-y-2 text-fg-muted">{intro}</div>}
         {initial ? (
           <p className="text-fg-muted">Listing: <span className="font-mono text-fg">{initial.publisherHandle}/{initial.listingName}</span></p>
+        ) : listingsError ? (
+          <RetryError title="Couldn't load the listings" message={listingsError} onRetry={() => onRetryListings?.()} />
         ) : (
           <FormField label="Listing" required>
             <Select value={listingId} onChange={(e) => setListingId(e.target.value)} disabled={listingsLoading || busy}>

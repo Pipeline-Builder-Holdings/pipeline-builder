@@ -1,6 +1,6 @@
 // GENERATED FROM docs/metadata-keys.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 53e11f7120ff9d83e581f0c13209c9a45671fa532be5408c9a7e2e958b892e3f
+// SOURCE-SHA256: 546e0710ea49e23999518c4e402a990427f35877b1c88027e57e548a791c616d
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -286,6 +286,10 @@ export const metadataKeysTopic: HelpTopic = {
               "aws:cdk:pipelines:codepipeline:synthcodebuilddefaults"
             ]
           ]
+        },
+        {
+          "type": "note",
+          "content": "Note: PIPELINE_NAME cannot rename the pipeline. A value that differs from the pipeline's own name (pipelineName, or the derived <organization>-<project>-pipeline) is refused at synth; set the pipeline's name instead."
         }
       ]
     },

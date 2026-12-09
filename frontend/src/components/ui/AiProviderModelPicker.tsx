@@ -32,6 +32,7 @@ interface AiProviderModelPickerProps {
  */
 export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerProps) {
   if (ai.aiDisabled) return <AIDisabledNotice />;
+  const providerName = ai.providers.find((p) => p.id === ai.selectedProvider)?.name;
   return (
     <>
       {/* A provider-fetch failure must not read as the plausible-looking "no
@@ -39,7 +40,9 @@ export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerPro
           three tabs) so every consumer of the hook reports it identically. */}
       {ai.error && <ErrorAlert message={ai.error} className="mb-4" />}
       {/* Provider and Model Selection */}
-      <div className="grid grid-cols-2 gap-4">
+      {/* One column on a phone: two selects of long provider/model names
+          side by side at 390px truncate both. */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <FormField label="Provider">
           <Select
             value={ai.selectedProvider}
@@ -94,6 +97,7 @@ export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerPro
               <Input
                 type="password"
                 autoComplete="off"
+                aria-label={providerName ? `API key for ${providerName}` : 'API key'}
                 value={ai.customApiKey}
                 onChange={(e) => ai.setCustomApiKey(e.target.value)}
                 placeholder={

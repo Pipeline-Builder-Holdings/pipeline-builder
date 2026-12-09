@@ -105,7 +105,7 @@ export async function listingOwnerHash(listingId: string): Promise<string | null
 }
 
 /** How many of the most-installed listings the confusable-name check compares against. */
-export const TOP_LISTINGS_FOR_NAMES = 100;
+const TOP_LISTINGS_FOR_NAMES = 100;
 
 /**
  * The names of the {@link TOP_LISTINGS_FOR_NAMES} most-installed listings

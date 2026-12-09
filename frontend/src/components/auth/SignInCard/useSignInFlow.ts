@@ -126,6 +126,9 @@ export function useSignInFlow() {
   // `false`: discovery is a hint, and the password path still refuses a covered
   // account with SSO_REQUIRED, which surfaces the same SSO action.
   const ssoByDomain = useRef(new Map<string, 'required' | 'offered' | 'none'>());
+  // The lookup still out per domain: the blur and the debounce both fire for one
+  // typed address, and the second must wait on the first, not ask again.
+  const ssoLookups = useRef(new Map<string, Promise<'required' | 'offered' | 'none'>>());
   // Latest identifier, read by the in-flight lookup so an answer that arrives
   // after the person has typed on is discarded rather than applied.
   const identifierRef = useRef(identifier);
@@ -175,14 +178,23 @@ export function useSignInFlow() {
     const known = ssoByDomain.current.get(domain);
     if (known !== undefined) { setSsoDomain(known !== 'none' ? domain : null); return; }
 
-    let mode: 'required' | 'offered' | 'none' = 'none';
-    try {
-      const res = await api.discoverSso(value.trim());
-      if (res.data?.sso === true) mode = res.data.required === true ? 'required' : 'offered';
-    } catch {
-      // Fail soft — never block a sign-in on a hint.
+    let lookup = ssoLookups.current.get(domain);
+    if (!lookup) {
+      lookup = (async () => {
+        let found: 'required' | 'offered' | 'none' = 'none';
+        try {
+          const res = await api.discoverSso(value.trim());
+          if (res.data?.sso === true) found = res.data.required === true ? 'required' : 'offered';
+        } catch {
+          // Fail soft — never block a sign-in on a hint.
+        }
+        ssoByDomain.current.set(domain, found);
+        ssoLookups.current.delete(domain);
+        return found;
+      })();
+      ssoLookups.current.set(domain, lookup);
     }
-    ssoByDomain.current.set(domain, mode);
+    const mode = await lookup;
     const sso = mode !== 'none';
     // The person may have typed on: only apply an answer that still matches.
     setSsoDomain((current) => (emailDomain(identifierRef.current) === domain ? (sso ? domain : null) : current));

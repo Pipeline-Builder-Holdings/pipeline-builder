@@ -116,3 +116,25 @@ it('toggling a policy re-reads every rule view: its rules leave or rejoin the en
   fireEvent.click(screen.getByRole('button', { name: 'Deactivate policy' }));
   await waitFor(() => expect(invalidateComplianceRules).toHaveBeenCalled());
 });
+
+it('pages through policies past the first server page instead of leaving them unreachable', async () => {
+  getCompliancePolicies.mockImplementation((params?: { offset?: number }) => Promise.resolve({
+    success: true,
+    data: {
+      policies: [policy({ id: params?.offset ? 'p2' : 'p1', name: params?.offset ? 'Second page policy' : 'Baseline' })],
+      pagination: { total: 60, limit: 25, offset: params?.offset ?? 0 },
+    },
+  }));
+  render(<PolicyManager />);
+  expect(await screen.findByText('Baseline')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(await screen.findByText('Second page policy')).toBeInTheDocument();
+  expect(getCompliancePolicies).toHaveBeenLastCalledWith(expect.objectContaining({ offset: expect.any(Number) }));
+});
+
+it('a failed load does not also claim there are no policies', async () => {
+  getCompliancePolicies.mockRejectedValueOnce(new Error('load exploded'));
+  render(<PolicyManager />);
+  await screen.findByRole('alert');
+  expect(screen.queryByText(/No compliance policies found/)).not.toBeInTheDocument();
+});

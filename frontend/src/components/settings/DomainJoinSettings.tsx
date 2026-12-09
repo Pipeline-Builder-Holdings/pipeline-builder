@@ -27,7 +27,20 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgDomainDto } from '@/lib/api/domains/organizations-sso';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { TIER_FEATURES } from '@pipeline-builder/api-core/feature-flags';
+import { getTierMeta, type TierKey } from '@/lib/tiers';
 import { JoinRequestsPanel } from './JoinRequestsPanel';
+
+/** The paid tiers that may register a domain, as prose ("Team, Business or
+ *  Enterprise"). Derived from `TIER_FEATURES` exactly as the server's
+ *  `isDomainJoinEntitled` is (the tier includes `sso`), so a new tier is named
+ *  here without a copy to update; `unlimited` (billing off) is never sold. */
+const DOMAIN_TIER_NAMES = (() => {
+  const names = (Object.keys(TIER_FEATURES) as TierKey[])
+    .filter((t) => t !== 'unlimited' && (TIER_FEATURES[t] ?? []).includes('sso'))
+    .map((t) => getTierMeta(t).label);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : names.join('');
+})();
 
 /**
  * Admin panel for the org's EMAIL DOMAINS: register + DNS-verify them, choose
@@ -136,7 +149,7 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
     <SectionCard
       icon={Globe}
       title="Email domains"
-      description={`Verify a domain you own with a DNS TXT record. Single sign-on serves only verified domains, and matching signups use them to find and join this organization.${!entitled ? ' Registering one needs the Team or Enterprise tier.' : ''}`}
+      description={`Verify a domain you own with a DNS TXT record. Single sign-on serves only verified domains, and matching signups use them to find and join this organization.${!entitled ? ` Registering one needs the ${DOMAIN_TIER_NAMES} tier.` : ''}`}
     >
       {form.error && <div className="mb-3"><ErrorAlert message={form.error} /></div>}
 
@@ -160,7 +173,7 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
               <Button type="submit" disabled={locked || !newDomain.trim()}>Add</Button>
             </form>
           ) : (
-            <Callout variant="neutral" className="mb-4" title="Registering a domain needs the Team or Enterprise tier">
+            <Callout variant="neutral" className="mb-4" title={`Registering a domain needs the ${DOMAIN_TIER_NAMES} tier`}>
               A verified domain unlocks two things: <strong>single sign-on</strong> — an identity provider&apos;s
               sign-ins are refused for any domain you haven&apos;t verified (Google Workspace is the one exception:
               Google verifies the domain itself), and &ldquo;require single sign-on&rdquo; cannot be switched on at
@@ -169,7 +182,7 @@ export function DomainJoinSettings({ orgId, readOnly = false }: { orgId: string;
               {sso.isLoaded && sso.entitled && (
                 <>
                   {' '}You hold {sso.label}, but domain registration is gated on the account tier, so an SSO
-                  connection here cannot be completed until the account is on Team or Enterprise.{' '}
+                  connection here cannot be completed until the account is on {DOMAIN_TIER_NAMES}.{' '}
                   <Link href={sso.upsellHref} className="underline">{sso.upsellCta}</Link>.
                 </>
               )}

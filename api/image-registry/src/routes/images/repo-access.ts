@@ -60,7 +60,7 @@ export function canReadRepo(user: RepoAccessUser | undefined, repo: string): boo
   if (tenant !== null) return ownsTenant(user, tenant);
   // system/* and library/* base images are pull-open to any authenticated caller
   // (mirrors the token authorizer's "anyone can pull system/library" rule).
-  if (inSystemNamespace(repo) || inLibraryNamespace(repo)) return true;
+  if (inSystemNamespace(repo) || inLibraryNamespace(repo)) return !!user;
   // Unrecognized namespace → superadmin-only (deny by default).
   return false;
 }

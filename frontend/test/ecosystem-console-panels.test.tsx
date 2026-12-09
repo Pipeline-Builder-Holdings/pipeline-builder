@@ -65,6 +65,7 @@ const api = {
   unsuspendPublisher: jest.fn<AnyFn>(),
   setPublisherTier: jest.fn<AnyFn>(),
   listEcosystemListings: jest.fn<AnyFn>(),
+  listEcosystemFlaggedVersions: jest.fn<AnyFn>(),
   setListingState: jest.fn<AnyFn>(),
   yankListingVersion: jest.fn<AnyFn>(),
   requestUnyankListingVersion: jest.fn<AnyFn>(),
@@ -486,6 +487,27 @@ describe('Auto-approval rules', () => {
     }, 'step-tok'));
   });
 
+  it('refuses a service account over 64 characters before the step-up', async () => {
+    api.listAutoRules.mockResolvedValue({ success: true, data: { rules: [] } });
+    render(<AutoApprovalRulesPanel can={canAll} currentUserId="u-me" />);
+    fireEvent.click(await screen.findByRole('button', { name: /new rule/i }));
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'Fixes' } });
+    fireEvent.change(screen.getByLabelText(/submitted by service account/i), { target: { value: 'a'.repeat(65) } });
+    expect(screen.getByText(/service account is at most 64 characters/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+
+  it('says why Enable is unavailable while a change is pending, to assistive tech too', async () => {
+    api.listAutoRules.mockResolvedValue({ success: true, data: { rules: [rule({ enabled: false, pendingChange: pendingChange('u-other') })] } });
+    render(<AutoApprovalRulesPanel can={canAll} currentUserId="u-me" />);
+    const enable = await screen.findByRole('button', { name: 'Enable Verified updates' });
+    // aria-disabled, not native `disabled`: a natively disabled button leaves
+    // the tab order, so a keyboard user never reaches the reason.
+    expect(enable).not.toBeDisabled();
+    expect(enable).toHaveAttribute('aria-disabled', 'true');
+    expect(enable).toHaveAccessibleDescription(/awaiting a second approval/i);
+  });
+
   it('a refused save returns to the FILLED form with the reason', async () => {
     api.listAutoRules.mockResolvedValue({ success: true, data: { rules: [] } });
     api.createAutoRule.mockRejectedValue(new Error('Invalid conditions: bumps: bad'));
@@ -636,6 +658,17 @@ describe('Listing state', () => {
     fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'False positive' } });
     fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
     await waitFor(() => expect(api.requestUnyankListingVersion).toHaveBeenCalledWith('l1', '0.9.0', 'False positive', 'step-tok'));
+  });
+
+  it('a yank re-reads the needs-attention list too, so the yanked version leaves it', async () => {
+    api.listEcosystemFlaggedVersions.mockResolvedValue({ success: true, data: { flagged: [], staleOrUnscanned: [] } });
+    render(<ListingStatePanel can={canAll} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Yank eslint v1.0.0' }));
+    const reads = api.listEcosystemFlaggedVersions.mock.calls.length;
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: 'Malicious' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
+    await waitFor(() => expect(api.yankListingVersion).toHaveBeenCalled());
+    await waitFor(() => expect(api.listEcosystemFlaggedVersions.mock.calls.length).toBeGreaterThan(reads));
   });
 
   it('re-signs every published image with a reason and step-up', async () => {
@@ -794,6 +827,18 @@ describe('Reserved names', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Verify step-up' }));
     await waitFor(() => expect(api.deleteReservedName).toHaveBeenCalledWith('trivy', 'step-tok'));
     expect(pageToast.success).toHaveBeenCalledWith('trivy is no longer reserved');
+  });
+
+  it('a failed publisher list blocks the form but can be retried in place', async () => {
+    api.listEcosystemPublishers.mockRejectedValueOnce(new Error('upstream down'));
+    render(<ReservedNamesPanel can={canAll} />);
+    await screen.findByTestId('reserved-trivy');
+    fireEvent.change(screen.getByLabelText(/^name/i), { target: { value: 'snyk' } });
+    expect(await screen.findByText(/publishers could not be loaded/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^reserve$/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /retry loading publishers/i }));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'acme' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: /^reserve$/i })).toBeEnabled();
   });
 
   it('is read-only without plugins:moderate, and shows an empty state', async () => {

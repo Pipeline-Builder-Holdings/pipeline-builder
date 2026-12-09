@@ -131,7 +131,7 @@ async function runValidation(
   // here would let every entity saved during the outage through those rules.
   // That is compliance being unavailable — a 503, which the caller treats as
   // such (fail closed unless its operator opted into a bypass).
-  const unresolved = evaluated.deferredFields.filter((f) => !deferredFields.includes(f));
+  const unresolved = evaluated.unresolved.filter((f) => !deferredFields.includes(f));
   if (unresolved.length > 0) {
     throw new AppError(503, ErrorCode.SERVICE_UNAVAILABLE, `Compliance could not resolve ${unresolved.join(', ')}; retry`);
   }

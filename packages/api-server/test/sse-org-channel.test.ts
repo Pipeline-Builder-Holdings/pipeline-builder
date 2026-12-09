@@ -226,3 +226,60 @@ describe('org-keyed SSE channel', () => {
     expect(relay.publish).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * The ticket route and the stream route, driven with fakes for the two edges a
+ * real socket cannot be made to hit on cue.
+ */
+describe('registerSseTicketChannel edge cases', () => {
+  type Handler = (req: unknown, res: unknown) => Promise<void> | void;
+  function capture(ticketStore: Record<string, unknown>, sseManager: Record<string, unknown>) {
+    const routes: Record<string, Handler> = {};
+    const app = {
+      post: (path: string, ...handlers: Handler[]) => { routes[`POST ${path}`] = handlers[handlers.length - 1]!; },
+      get: (path: string, ...handlers: Handler[]) => { routes[`GET ${path}`] = handlers[handlers.length - 1]!; },
+    };
+    registerSseTicketChannel(app as never, {
+      ticketPath: '/n/ticket',
+      streamPath: '/n',
+      label: 'notification',
+      ticketStore: ticketStore as never,
+      sseManager: { enableRelay: () => undefined, ...sseManager } as never,
+    });
+    return routes;
+  }
+  function fakeRes(over: Record<string, unknown> = {}) {
+    const res: any = {
+      headers: {} as Record<string, string>,
+      statusCode: 200,
+      headersSent: false,
+      writableEnded: false,
+      setHeader(k: string, v: string) { res.headers[k.toLowerCase()] = v; },
+      status(code: number) { res.statusCode = code; return res; },
+      json: jest.fn(() => res),
+      ...over,
+    };
+    return res;
+  }
+
+  /** A store outage is a retryable capacity answer, not a generic 500. */
+  it('answers a failing mint with 503 and Retry-After', async () => {
+    const routes = capture({ issue: async () => { throw new Error('redis down'); } }, {});
+    const res = fakeRes();
+    await routes['POST /n/ticket']!({ user: { organizationId: 'org-a' } }, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.headers['retry-after']).toBeDefined();
+  });
+
+  /** A client that left while its ticket was consumed is not "too many connections". */
+  it('writes nothing to a client that disconnected before its slot was reserved', async () => {
+    const routes = capture(
+      { consume: async () => ({ orgId: 'org-a' }) },
+      { addOrgClient: () => false },
+    );
+    const res = fakeRes({ destroyed: true });
+    await routes['GET /n']!({ query: { ticket: 't' } }, res);
+    expect(res.json).not.toHaveBeenCalled();
+  });
+});
+

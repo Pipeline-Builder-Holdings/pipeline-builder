@@ -187,6 +187,24 @@ describe('composeRun', () => {
     expect(mockCompose).not.toHaveBeenCalled();
   });
 
+  it('reuses the period\'s CURRENT version, not v1, once it has been regenerated', async () => {
+    // v1 and v2 exist (v2 superseded v1). Asking for v1 handed back the superseded
+    // snapshot as "reused" — and the scheduler's auto-send then published and mailed
+    // the numbers the lead had already corrected.
+    store.nextVersion.mockResolvedValue(3);
+    store.createRun.mockResolvedValue({ run: run({ id: 'run-2', version: 2, snapshot: { sections: [] } }), created: false });
+    const result = await composeRun({ definition: definition(), features: [] });
+    expect(store.createRun).toHaveBeenCalledWith(expect.objectContaining({ version: 2 }));
+    expect(result).toMatchObject({ ok: true, reused: true, run: { id: 'run-2', version: 2 } });
+    expect(mockCompose).not.toHaveBeenCalled();
+  });
+
+  it('starts at v1 for a period with no run yet', async () => {
+    store.nextVersion.mockResolvedValue(1);
+    await composeRun({ definition: definition(), features: [] });
+    expect(store.createRun).toHaveBeenCalledWith(expect.objectContaining({ version: 1 }));
+  });
+
   it('recomputes an existing run that has NO snapshot', async () => {
     store.createRun.mockResolvedValue({ run: run({ snapshot: null }), created: false });
     const result = await composeRun({ definition: definition(), features: [] });

@@ -26,11 +26,11 @@ interface SupportCaseNotesProps {
  * than a schema preference: `messages` is read through one shared visibility
  * predicate, so a flag there would leak a note from any read path that forgot
  * the extra condition. A separate table has to be joined deliberately, so it
- * cannot leak by omission. All three routes behind this are system-admin gated
- * server-side as well.
+ * cannot leak by omission. All three routes behind this are
+ * `requireSystemOrgPermission('support_cases:write')` server-side as well.
  *
- * Rendered only on the staff queue page, which is itself `systemAdminOnly` in
- * `nav.ts`. Collapsed by default: notes are reference material during triage,
+ * Rendered only on the staff queue page, whose gate in `nav.ts` is that same
+ * permission. Collapsed by default: notes are reference material during triage,
  * not something to read on every row of a queue.
  *
  * Loaded on EXPAND rather than with the queue, because a queue of fifty cases

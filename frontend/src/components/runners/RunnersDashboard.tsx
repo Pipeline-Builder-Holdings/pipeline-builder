@@ -14,6 +14,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 import { ResourceList } from '@/components/ui/ResourceList';
 import { StatCard } from '@/components/ui/StatCard';
 import { useToast } from '@/components/ui/Toast';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { usePolling } from '@/hooks/usePolling';
@@ -46,11 +47,21 @@ const WIDE_ONLY = 'hidden md:table-cell';
  */
 export function RunnersDashboard({ readOnly }: { readOnly: boolean }) {
   const toast = useToast();
-  const read = useFetch(async (signal): Promise<PipelineRunnersDto | null> => (await api.getPipelineRunners({ signal })).data ?? null, []);
+  // The list is the ACTIVE org's, and the page stays mounted across an org
+  // switch: re-read it then, and drop what was held for the previous org.
+  const orgId = useAuth().user?.organizationId;
+  const read = useFetch(async (signal): Promise<PipelineRunnersDto | null> => (await api.getPipelineRunners({ signal })).data ?? null, [orgId]);
   // Upgrades newer than the list's (from the POST and the polls), until the list catches up.
   const [latest, setLatest] = useState<Record<string, RunnerUpgradeDto>>({});
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [pending, setPending] = useState<PipelineRunner | null>(null);
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setLatest({});
+    setExpanded(new Set());
+    setPending(null);
+  }
 
   const dto = read.data;
   const own: PipelineRunner[] = (dto?.own ?? []).map((r) => ({ ...r, upgrade: latest[r.id] ?? r.upgrade }));
@@ -95,6 +106,7 @@ export function RunnersDashboard({ readOnly }: { readOnly: boolean }) {
       if (!res.success || !res.data) throw new Error(res.message || 'The upgrade was refused');
       return res.data;
     },
+    scopeKey: orgId,
     formatError: (e) => runnerWriteErrorMessage(e, 'Could not start the upgrade'),
     onSuccess: (u, r) => {
       const { reused: _reused, ...upgrade } = u;

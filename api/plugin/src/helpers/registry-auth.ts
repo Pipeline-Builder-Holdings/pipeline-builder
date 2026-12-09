@@ -107,16 +107,10 @@ export function writeDockerConfig(registry: RegistryInfo, username: string, pass
   // localhost:8443 is not routable from inside the plugin container.
   // Prefer the explicit env var so the plugin stays in lockstep with the
   // registry's advertised realm regardless of which deploy this is.
+  // config validates it as an http(s) URL (a malformed value refuses the boot,
+  // and reads as unset), so its host always parses here.
   const realmUrl = config.registry.tokenRealmUrl;
-  if (realmUrl) {
-    try {
-      const realmHost = new URL(realmUrl).host;
-      if (realmHost) auths[realmHost] = { auth };
-    } catch {
-      // Malformed URL — skip silently; the in-cluster auth still works
-      // for in-cluster realms (or when the registry isn't redirecting).
-    }
-  }
+  if (realmUrl) auths[new URL(realmUrl).host] = { auth };
 
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ auths }));
   return dir;

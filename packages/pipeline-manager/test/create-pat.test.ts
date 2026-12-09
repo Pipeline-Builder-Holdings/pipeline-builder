@@ -71,7 +71,13 @@ beforeEach(() => {
   keyStatus = 200;
   jest.spyOn(console, 'log').mockImplementation((...a: unknown[]) => { stdout.push(a.map(String).join(' ')); });
   for (const m of ['error', 'warn', 'info'] as const) jest.spyOn(console, m).mockImplementation(() => {});
-  jest.spyOn(process, 'exit').mockImplementation(((c?: number) => { throw new ExitError(c); }) as never);
+  // The first exit wins: the command's catch would otherwise turn the thrown
+  // ExitError into a second, different exit.
+  let first: number | undefined;
+  jest.spyOn(process, 'exit').mockImplementation(((c?: number) => {
+    if (first === undefined) first = c;
+    throw new ExitError(first);
+  }) as never);
 });
 
 /** program (with its own `--quiet`, as cli.ts defines it) -> `auth` -> `pat`. */
@@ -123,6 +129,17 @@ describe('auth pat', () => {
     } finally {
       post.mockRestore();
       process.env.CLI_CONFIG_PATH = saved;
+    }
+  });
+
+  /** `Math.floor(Number('1.9'))` minted a 1-day key; the message already said "integer". */
+  it.each(['1.9', '7days', ''])('refuses a non-integer --expires-days %p (VALIDATION) and sends nothing', async (value) => {
+    const post = jest.spyOn(axios, 'post');
+    try {
+      expect(await run(['--expires-days', value])).toBe(2);
+      expect(post).not.toHaveBeenCalled();
+    } finally {
+      post.mockRestore();
     }
   });
 

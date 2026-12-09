@@ -157,6 +157,14 @@ describe('PlatformStaffingPanel', () => {
     });
     render(<PlatformStaffingPanel isSuperAdmin canWrite />);
     await waitFor(() => expect(screen.getAllByText('Role not found')).toHaveLength(SYSTEM_ORG_JOB_ROLES.length));
+    // Built-in Roles are seeded with the system org and cannot be renamed or
+    // deleted, and nothing backfills them at startup: the only cause left is
+    // this console and the platform disagreeing on the name.
+    const advice = screen.getAllByText(/no built-in/i);
+    for (const el of advice) {
+      expect(el).not.toHaveTextContent(/backfill|restart the platform/i);
+      expect(el).toHaveTextContent(/same release/i);
+    }
   });
 
   it('names what nobody holding a Role costs', async () => {

@@ -189,6 +189,30 @@ describe('invalidateCredential', () => {
   });
 });
 
+describe('invalidateCredential during an exchange', () => {
+  /**
+   * An exchange still in flight when the credential was invalidated (a 401 on
+   * another record) used to land afterwards and cache its token anyway — the
+   * token of the key that was just declared dead.
+   */
+  it('does not cache the token of an exchange started before the invalidation', async () => {
+    process.env.PLATFORM_ACCESS_KEY = 'pb_sa_' + 'x'.repeat(24);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stale = { ok: true, status: 200, json: async () => ({ data: { accessToken: 'stale', expiresIn: 300 } }) };
+    (globalThis as { fetch: unknown }).fetch = jest.fn(async () => { await gate; return stale; });
+    const first = getAuthToken();
+    await new Promise((r) => setImmediate(r));
+    invalidateCredential();
+    release();
+    await first;
+
+    exchangeReturns({ data: { accessToken: 'fresh', expiresIn: 300 } });
+    await expect(getAuthToken()).resolves.toBe('fresh');
+    delete process.env.PLATFORM_ACCESS_KEY;
+  });
+});
+
 describe('concurrent callers on a cold container', () => {
   it('share ONE exchange instead of each trading the key (platform rate-limits the exchange per key)', async () => {
     const spy = exchangeReturns({ data: { accessToken: 'shared', expiresIn: 300 } });

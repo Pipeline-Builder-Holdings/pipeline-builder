@@ -12,6 +12,7 @@ import { MessageAttachments } from '@/components/message/MessageAttachments';
 import { SupportCasePanel } from '@/components/message/SupportCasePanel';
 import { CannedResponsePicker } from '@/components/message/CannedResponsePicker';
 import { useAuth } from '@/hooks/useAuth';
+import { hasPermission } from '@/lib/auth-helpers';
 import type { MemberOption } from '@/components/message/RecipientPicker';
 import type { MessageEdit } from '@/hooks/useMessages';
 import api from '@/lib/api';
@@ -128,7 +129,7 @@ function PriorityBadge({ priority }: { priority: string }) {
 
 /** Chat-style thread view displaying a conversation with reply input. */
 export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOrgName, fetchMembers, onBack, autoFocusBack = false, onThreadRead, onDelete, onFollowUpCreated, canDelete, canWrite = false, readOnly = false, supportCase, supportContacts = [], onCaseChanged, lastEdit = null }: ThreadViewProps) {
-  const { organizations } = useAuth();
+  const { organizations, user } = useAuth();
   const backRef = useRef<HTMLButtonElement>(null);
   // Once per thread: read on mount only (the inbox keys this view by thread, so
   // a new thread remounts), never again when the viewport later changes.
@@ -177,19 +178,28 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
    * showing an enabled box that 403s is worse than showing a disabled one.
    */
   const isSupportThread = Boolean(supportCase);
+  // WHO IS SUPPORT STAFF, as the reply route decides it: the system org AND
+  // `support_cases:write` — not system-org membership alone. A system-org member
+  // without it (billing, finance) is refused on any support-channel thread,
+  // case or no case, whatever else they hold.
+  const inSystemOrg = currentOrgId.toLowerCase() === SYSTEM_ORG_ID;
+  const isSupportStaff = inSystemOrg && hasPermission(user ?? null, 'support_cases:write');
+  const isSupportChannel = rootMessage.channel?.toLowerCase() === 'support';
+  const staffOnlyThread = inSystemOrg && !isSupportStaff && isSupportChannel;
   const mayReplyToCase = isSupportThread && Boolean(currentUserId) && (
     rootMessage.createdBy === currentUserId
     || supportCase!.tenantContact === currentUserId
-    || currentOrgId === SYSTEM_ORG_ID
+    || isSupportStaff
   );
   const isRootMine = rootMessage.orgId.toLowerCase() === currentOrgId.toLowerCase();
   // An announcement is one-way for its SENDER: the server refuses a reply on the
   // broadcast itself (staff answer each customer in that customer's own thread).
   const ownAnnouncement = rootMessage.messageType === 'announcement' && isRootMine;
-  const canReply = !readOnly && !ownAnnouncement && (canWrite || mayReplyToCase);
+  const canReply = !readOnly && !ownAnnouncement && !staffOnlyThread && (canWrite || mayReplyToCase);
   const noReplyReason = readOnly ? READ_ONLY_REASON
     : ownAnnouncement ? 'Announcements are one-way. Customers who reply get their own conversation, where you can answer them.'
-      : NO_WRITE_REASON;
+      : staffOnlyThread ? 'Only support staff (support_cases:write) may reply to a support conversation'
+        : NO_WRITE_REASON;
 
   // The counterparty org for the header: the recipient when the thread is one we
   // started, else the sender.
@@ -319,7 +329,7 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
   const handleSendReply = async () => {
     // Block send while an attachment is still uploading — we snapshot
     // replyAttachments here, so an in-flight upload would otherwise be dropped.
-    // `canWrite` is re-checked here too: the composer is inert without it, but
+    // `canReply` is re-checked here too: the composer is inert without it, but
     // Enter-to-send would otherwise bypass the disabled button.
     if (!canReply || !replyContent.trim() || uploading) return;
 
@@ -406,7 +416,10 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
     fn: async (files: File[]) => {
       for (const file of files) {
         const res = isSupportThread ? await api.uploadSupportAttachment(file) : await api.uploadAttachment(file);
-        if (res.data?.attachment) setReplyAttachments((cur) => [...cur, res.data.attachment]);
+        // No attachment back is a failed upload, not a file to drop silently.
+        const attachment = res.data?.attachment;
+        if (!attachment) throw new Error(`Attachment upload failed: ${file.name}`);
+        setReplyAttachments((cur) => [...cur, attachment]);
       }
     },
     scopeKey: rootMessage.id,
@@ -654,16 +667,17 @@ export function ThreadView({ rootMessage, currentOrgId, currentUserId, resolveOr
           >
             <Paperclip className="w-5 h-5" />
           </button>
-          {/* The canned-reply picker, for STAFF on a support case only.
-              `currentOrgId === SYSTEM_ORG_ID` is the staff signal available
-              here. The component degrades safely for a tenant anyway — the
-              route is sysadmin-gated, so the list comes back empty and it
-              renders nothing — but offering a control that can only ever be
-              empty is worse than not offering it.
+          {/* The canned-reply picker, for support STAFF on a support-channel
+              thread, and only for a holder of `support_content:write` — the
+              library's READ gate (requireSystemOrgPermission), so anyone
+              else's picker could only ever 403 into an empty control. Keyed
+              on the channel, not `supportCase`: the case list is the CALLER's
+              org's, so in the system org's inbox a tenant's thread never
+              carries one and a case-keyed picker never rendered.
 
               It INSERTS, never sends: the value of a canned reply is the part
               the staff member then changes. */}
-          {supportCase && currentOrgId === SYSTEM_ORG_ID && canWrite && (
+          {isSupportStaff && isSupportChannel && canReply && hasPermission(user ?? null, 'support_content:write') && (
             <CannedResponsePicker
               onPick={(body) => setReplyContent((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${body}` : body))}
             />

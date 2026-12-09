@@ -25,14 +25,14 @@ import { createLimiter, userOrIpKey } from '../middleware/rate-limiter.js';
 const router: Router = Router();
 
 /** POST /auth/register - Create a new user account */
-router.post('/register', registerLimiter, audited('user.register'), register);
+router.post('/register', registerLimiter, audited('user.register', 'invitation.accept'), register);
 
 /** POST /auth/login - Authenticate and receive tokens.
  *  Failed sign-ins are bounded twice: per IP (`signInLimiter`, which stops one
  *  address guessing many accounts) and per ACCOUNT (`loginAccountLimiter`, which
  *  stops many addresses guessing one) — see middleware/auth-limiters.ts and
  *  middleware/login-limiter.ts. */
-router.post('/login', signInLimiter, loginAccountLimiter, audited('user.login', 'user.login.failed'), login);
+router.post('/login', signInLimiter, loginAccountLimiter, audited('user.login', 'user.login.failed', 'user.password.change_required'), login);
 
 /**
  * Two limiters guard the access-key exchange, because neither can do both jobs:
@@ -194,7 +194,7 @@ const mfaVerifyLimiter = createLimiter({
   message: 'Too many verification attempts. Please wait a minute and try again.',
 });
 
-router.post('/mfa/verify', mfaVerifyLimiter, signInLimiter, audited('user.login', 'user.login.failed'), verifyMfaLogin);
+router.post('/mfa/verify', mfaVerifyLimiter, signInLimiter, audited('user.login', 'user.login.failed', 'user.password.change_required', 'user.mfa.recovery_used'), verifyMfaLogin);
 
 /** POST /auth/password/change-required — last leg of a password sign-in whose
  *  password no longer meets the person's org password policy: challenge handle

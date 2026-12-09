@@ -52,7 +52,7 @@ export function moderationClockStart(r: Pick<PluginPublishRequest, 'kind' | 'pay
 }
 
 /** How long a decided submission keeps its submitter email. */
-export const EMAIL_RETENTION_DAYS = 90;
+const EMAIL_RETENTION_DAYS = 90;
 
 /** When a submission decided at `now` has its submitter email purged. */
 export const emailPurgeAt = (now: Date): Date => new Date(now.getTime() + EMAIL_RETENTION_DAYS * DAY_MS);

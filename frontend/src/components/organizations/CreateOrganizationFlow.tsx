@@ -8,6 +8,7 @@ import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useToast } from '@/components/ui/Toast';
 import { OrgSetupStep } from '@/components/onboarding/OrgSetupStep';
 import { EligibleParentPicker, type ParentOrgOption } from '@/components/teams/EligibleParentPicker';
@@ -72,7 +73,7 @@ function CreateOrganizationModal({ onClose, onCreated }: {
   const [newOrgTier, setNewOrgTier] = useState<PlanTier>('developer');
   // Defaults to a top-level org (matching the "New Organization" label); check
   // the Team box to instead nest under a parent. Parent candidates come from a
-  // server-side search over the ELIGIBLE roots only (team/enterprise tier), so
+  // server-side search over the ELIGIBLE roots only (a team-capable tier), so
   // the picker can't offer a parent the backend would refuse.
   const [createAsSubOrg, setCreateAsSubOrg] = useState(false);
   const [parent, setParent] = useState<ParentOrgOption | null>(null);
@@ -104,6 +105,7 @@ function CreateOrganizationModal({ onClose, onCreated }: {
     <Modal
       title={createAsSubOrg ? 'Create team' : 'Create Organization'}
       onClose={onClose}
+      busy={createForm.loading}
       footer={
         <ModalFooter
           onCancel={onClose}
@@ -172,7 +174,7 @@ function CreateOrganizationModal({ onClose, onCreated }: {
           <EligibleParentPicker value={parent} onChange={setParent} disabled={createForm.loading} />
         )}
       </div>
-      {createForm.error && <p className="text-sm text-danger mt-3">{createForm.error}</p>}
+      <ErrorAlert message={createForm.error} className="mt-3" />
     </Modal>
   );
 }

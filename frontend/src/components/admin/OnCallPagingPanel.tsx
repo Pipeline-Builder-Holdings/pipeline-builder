@@ -181,7 +181,6 @@ export function OnCallPagingPanel({ canManage }: { canManage: boolean }) {
           size="xs"
           onClick={() => void testPage.run()}
           disabled={testing || loading}
-          readOnly={!canManage}
           aria-label="Send a test page to the on-call"
           title="Sends a REAL page to whoever is on call right now"
           className="gap-1"

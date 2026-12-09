@@ -30,6 +30,26 @@ describe('PipelineConfiguration', () => {
       expect(config.organization).toBe('my_org');
     });
 
+    /**
+     * The pipeline's name is its identity across the platform (the alarm, the
+     * bucket tag, the template scope, event correlation, runner org parsing). A
+     * `codepipeline:pipelinename` metadata value renamed only the CodePipeline
+     * and left all of those on the other name.
+     */
+    it('refuses a pipelinename metadata value that disagrees with the pipeline name', () => {
+      expect(() => new PipelineConfiguration(validProps({
+        global: { 'aws:cdk:pipelines:codepipeline:pipelinename': 'my-custom' },
+      } as Partial<BuilderProps>))).toThrow(/pipelinename.*my-custom/);
+    });
+
+    it('accepts a pipelinename metadata value equal to the pipeline name', () => {
+      const config = new PipelineConfiguration(validProps({
+        pipelineName: 'my-custom',
+        global: { 'aws:cdk:pipelines:codepipeline:pipelinename': 'my-custom' },
+      } as Partial<BuilderProps>));
+      expect(config.pipelineName).toBe('my-custom');
+    });
+
     it('throws when project is missing', () => {
       expect(() => new PipelineConfiguration(validProps({ project: '' }))).toThrow(
         'BuilderProps.project is required',

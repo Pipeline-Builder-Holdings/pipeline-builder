@@ -80,8 +80,6 @@ const AUDIT_ACTIONS: { value: string; label: string }[] = [
   { value: 'deleted', label: 'Entity deleted' },
 ];
 
-
-
 /**
  * Compact, action-oriented "Recent changes" feed — the second tab of the Overview
  * activity panel. Reads the same compliance audit trail as "Recent check results"
@@ -184,6 +182,9 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
   const [activityTab, setActivityTab] = useUrlTab<ActivityTab>('activity', ACTIVITY_TAB_IDS, 'checks');
   const [changes, setChanges] = useState<ComplianceAuditEntry[] | null>(null);
   const [changesError, setChangesError] = useState<string | null>(null);
+  // Bumped by Retry. A failed read leaves `changes` null already, so resetting
+  // it re-ran nothing and Retry left the spinner up for good.
+  const [changesAttempt, setChangesAttempt] = useState(0);
   useEffect(() => {
     if (activityTab !== 'changes' || changes !== null) return;
     let cancelled = false;
@@ -196,7 +197,7 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
       })
       .catch((err) => { if (!cancelled) setChangesError(formatError(err, 'Failed to load recent changes')); });
     return () => { cancelled = true; };
-  }, [activityTab, changes]);
+  }, [activityTab, changes, changesAttempt]);
   const totalChecks = checks ? checks.pass + checks.warn + checks.block : 0;
   const passRate = checks && totalChecks > 0 ? Math.round((checks.pass / totalChecks) * 100) : 100;
 
@@ -370,7 +371,7 @@ export function ComplianceOverview({ onGoToRules }: OverviewProps) {
           )}
         </div>
         {activityTab === 'changes' ? (
-          <ChangesFeed changes={changes} error={changesError} onRetry={() => { setChanges(null); setChangesError(null); }} />
+          <ChangesFeed changes={changes} error={changesError} onRetry={() => { setChangesError(null); setChangesAttempt((n) => n + 1); }} />
         ) : auditError ? (
           <RetryError message={auditError} onRetry={onRetryAudit} />
         ) : audit.length === 0 ? (

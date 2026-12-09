@@ -32,6 +32,8 @@ jest.mock('@/lib/api', () => ({
   ApiError: class ApiError extends Error { statusCode = 0; },
 }));
 
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
+
 import { AIProviderConfig } from '../src/components/settings/AIProviderConfig';
 
 beforeEach(() => {

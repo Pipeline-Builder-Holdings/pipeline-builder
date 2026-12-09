@@ -658,6 +658,17 @@ describe('gcSystemImage (a retired system plugin version\'s build copy)', () => 
     await expect(gcSystemImage(SYS, DIGEST, '1.2.0')).rejects.toBeInstanceOf(PublicationConflictError);
   });
 
+  it('refuses (409) when the version\'s OWN tag resolves to an index that lists the digest as a child', async () => {
+    // 1.2.0 → OTHER (an index) [DIGEST]. The digest is not 1.2.0's own manifest:
+    // removing the tag and the child would leave OTHER untagged with a hole in it.
+    headManifest.mockResolvedValue({ digest: DIGEST });
+    listTags.mockResolvedValue({ name: SYS, tags: ['1.2.0'] });
+    getManifest.mockResolvedValue({ body: { manifests: [{ digest: DIGEST }] }, raw: Buffer.from('{}'), digest: OTHER, mediaType: INDEX });
+    await expect(gcSystemImage(SYS, DIGEST, '1.2.0')).rejects.toBeInstanceOf(PublicationConflictError);
+    expect(deleteTag).not.toHaveBeenCalled();
+    expect(deleteManifest).not.toHaveBeenCalled();
+  });
+
   it('is idempotent (deleted:false) and tolerates the own tag vanishing before its delete', async () => {
     headManifest.mockResolvedValue(null);
     expect(await gcSystemImage(SYS, DIGEST, '1.2.0')).toEqual({ deleted: false });

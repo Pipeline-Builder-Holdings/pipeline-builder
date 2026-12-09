@@ -145,7 +145,8 @@ export const pipelineDataConfig: PipelineDataConfig = {
   softDelete: {
     retentionDays: envInt('SOFT_DELETE_RETENTION_DAYS', 30, { min: 0 }),
     get purgeEnabled() { return envBool('SOFT_DELETE_PURGE_ENABLED', true); },
-    get purgeIntervalHours() { return envInt('SOFT_DELETE_PURGE_INTERVAL_HOURS', 6, { min: 1 }); },
+    // Becomes a `setInterval` delay in ms, which Node clamps to 1 ms past 2^31-1.
+    get purgeIntervalHours() { return envInt('SOFT_DELETE_PURGE_INTERVAL_HOURS', 6, { min: 1, max: Math.floor(MAX_TIMER_MS / 3_600_000) }); },
     get purgeStartupDelayMs() { return envInt('SOFT_DELETE_PURGE_STARTUP_DELAY_MS', 120_000, { min: 0, max: MAX_TIMER_MS }); },
     get purgeLockTtlMs() { return envInt('SOFT_DELETE_PURGE_LOCK_TTL_MS', DEFAULT_LEADER_LOCK_TTL_MS, { min: 1000, max: MAX_TIMER_MS }); },
   },
@@ -153,7 +154,8 @@ export const pipelineDataConfig: PipelineDataConfig = {
     inventoryCacheTtlSeconds: envInt('CACHE_TTL_REPORT_INVENTORY_SECONDS', 300, { min: 1 }),
     timeseriesCacheTtlSeconds: envInt('CACHE_TTL_REPORT_TIMESERIES_SECONDS', 120, { min: 1 }),
     get rollupSettleHours() { return envInt('REPORTING_ROLLUP_SETTLE_HOURS', 6, { min: 0 }); },
-    get rollupBatchDays() { return envInt('REPORTING_ROLLUP_BATCH_DAYS', 7, { min: 1 }); },
+    // One statement per day per pass: a year is the most a pass should ever rebuild.
+    get rollupBatchDays() { return envInt('REPORTING_ROLLUP_BATCH_DAYS', 7, { min: 1, max: 366 }); },
   },
   readLag: {
     get maxLagSeconds() { return envInt('DB_READ_MAX_LAG_SECONDS', 5, { min: 1 }); },

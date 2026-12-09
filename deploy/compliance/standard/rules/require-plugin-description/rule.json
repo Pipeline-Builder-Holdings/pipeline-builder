@@ -4,7 +4,7 @@
   "target": "plugin",
   "severity": "warning",
   "field": "description",
-  "operator": "exists",
+  "operator": "notEmpty",
   "priority": 10,
   "scope": "published",
   "tags": [

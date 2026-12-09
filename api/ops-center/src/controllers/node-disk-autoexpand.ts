@@ -41,10 +41,9 @@ export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand',
   if (!alerts) return sendError(res, 400, 'Invalid webhook payload');
 
   const firing = alerts.filter((a) => a.status === 'firing' && ACTIONABLE.has(a.labels.alertname ?? ''));
-  if (firing.length === 0) {
-    incCounter('node_disk_autoexpand_ignored_total', {}, alerts.length);
-    return sendSuccess(res, 200, { considered: 0, ignored: alerts.length });
-  }
+  const ignored = alerts.length - firing.length;
+  if (ignored > 0) incCounter('node_disk_autoexpand_ignored_total', {}, ignored);
+  if (firing.length === 0) return sendSuccess(res, 200, { considered: 0, ignored });
 
   const result = await expandNodeDisk(config.nodeDiskAutoExpand);
   // Audited when the volume or its filesystem actually changed, or the attempt
@@ -66,5 +65,5 @@ export const nodeDiskAutoExpandWebhook = withController('Node disk auto-expand',
     });
   }
   logger.info('Node-disk auto-expand processed', { instance: auth.instance.id, firing: firing.length, outcome: result.outcome });
-  sendSuccess(res, 200, { considered: 1, ignored: alerts.length - firing.length, result });
+  sendSuccess(res, 200, { considered: 1, ignored, result });
 });

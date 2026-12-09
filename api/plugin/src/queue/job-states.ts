@@ -24,3 +24,25 @@ export const LIVE_JOB_STATES = [...QUEUED_JOB_STATES, ...RUNNING_JOB_STATES] as 
 
 /** Every state the queue-depth gauge reports (bounded label values). */
 export const GAUGE_JOB_STATES = ['waiting', 'prioritized', 'active', 'completed', 'failed', 'delayed'] as const satisfies readonly JobType[];
+
+/**
+ * The tier-queue job id a DLQ record hands its build back under. Fixed per
+ * record, so a retried DLQ processor cannot enqueue the build twice — and so
+ * whoever later settles the record's slot can tell whether the hand-off landed.
+ */
+export function dlqHandOffJobId(dlqRecordId: string | undefined): string {
+  return `dlq-retry:${dlqRecordId}`;
+}
+
+/**
+ * Whether the re-queued job a DLQ record handed off to exists in any of
+ * `tierQueues`. The DLQ processor marks `slotHandedOff` BEFORE its add, so a
+ * record whose add failed carries the mark with nothing owning the slot.
+ * Rejects when a queue cannot be read; callers then treat it as landed
+ * (stranding a slot self-heals at the period reset; releasing one a live build
+ * owns over-admits now).
+ */
+export async function dlqHandOffLanded(dlqRecordId: string | undefined, tierQueues: ReadonlyArray<{ getJob(id: string): Promise<unknown> }>): Promise<boolean> {
+  const found = await Promise.all(tierQueues.map((q) => q.getJob(dlqHandOffJobId(dlqRecordId))));
+  return found.some(Boolean);
+}

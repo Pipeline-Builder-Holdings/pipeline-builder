@@ -15,6 +15,7 @@ import { toOrgId } from '../helpers/org-id.js';
 import { withSeatGuard } from '../helpers/seats.js';
 import { emailDomain } from '../helpers/sso-enforcement.js';
 import { OrgDomain, JoinRequest, Organization, RoleAssignment, UserOrganization, User, type JoinRequestData, type OrgDomainDocument } from '../models/index.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import { escapeRegex } from '../utils/regex.js';
 
@@ -115,7 +116,7 @@ class OrgDomainService {
     } catch (err) {
       // Concurrent add of the same (orgId, domain) races past the `mine` check and
       // hits the unique index — return the row the winner created (idempotent).
-      if ((err as { code?: number }).code === 11000) {
+      if (isDuplicateKeyError(err)) {
         const existing = await OrgDomain.findOne({ organizationId: orgId, domain });
         if (existing) return existing;
       }
@@ -174,7 +175,7 @@ class OrgDomainService {
     } catch (err) {
       // Lost a concurrent verify race for the same domain (partial-unique index) —
       // surface as a clean 409 rather than a raw 500.
-      if ((err as { code?: number }).code === 11000) throw new Error(DOMAIN_TAKEN);
+      if (isDuplicateKeyError(err)) throw new Error(DOMAIN_TAKEN);
       throw err;
     }
     // Evict every other org's now-losing UNVERIFIED claim on this domain (first

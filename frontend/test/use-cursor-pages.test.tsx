@@ -36,3 +36,21 @@ describe('useCursorPages.loadMore', () => {
     expect(result.current.loadingMore).toBe(false);
   });
 });
+
+describe('useCursorPages enabled', () => {
+  it('reads nothing while disabled, then the first page once enabled', async () => {
+    const fetchPage = jest.fn<AnyFn>(async () => ({ items: ['a'], hasMore: false }));
+    const { result, rerender } = renderHook(
+      ({ on }: { on: boolean }) => useCursorPages<string>(fetchPage as never, [], { enabled: on }),
+      { initialProps: { on: false } },
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.rows).toEqual([]);
+
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.rows).toEqual(['a']));
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+});

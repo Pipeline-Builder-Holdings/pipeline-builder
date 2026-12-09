@@ -4,7 +4,7 @@
 import mongoose, { Schema, Document } from 'mongoose';
 
 /** Where an invoice row was mirrored from. */
-export const BILLING_INVOICE_SOURCES = ['stripe', 'marketplace'] as const;
+const BILLING_INVOICE_SOURCES = ['stripe', 'marketplace'] as const;
 export type BillingInvoiceSource = (typeof BILLING_INVOICE_SOURCES)[number];
 
 /** An invoice row's settlement status (a reversal moves it to refunded / disputed / void). */

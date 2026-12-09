@@ -26,6 +26,8 @@ jest.mock('@/lib/api', () => ({
     updatePlugin: (...a: unknown[]) => updatePlugin(...a),
   },
 }));
+// The wizard's edit picker reads the viewer to offer only editable versions.
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { id: 'u1', isSuperAdmin: false } })));
 jest.mock('@/hooks/useBuildStatus', () => ({
   useBuildStatus: () => ({ status: 'idle', events: [], lastEvent: null }),
 }));

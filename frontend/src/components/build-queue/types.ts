@@ -34,12 +34,10 @@ export interface FailedJob {
 }
 
 export interface DlqJob extends FailedJob {
-  version?: string;
   failureCategory?: string;
   lastError?: string;
   createdAt?: string;
 }
-
 
 /**
  * A failed job's identity on screen: its tier queue AND its id. BullMQ mints ids

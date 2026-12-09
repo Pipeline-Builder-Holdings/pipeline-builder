@@ -140,7 +140,7 @@ describe('MfaResetPanel', () => {
     approveMfaReset.mockResolvedValue({ success: true, message: 'Reset', data: { request: request({ status: 'approved' }) } });
     render(<MfaResetPanel orgId="org-1" currentUserId="a2" readOnly={false} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /^approve$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve the reset for mia@example.com' }));
     expect(lastStrong).toBe(true);
     await act(async () => { fireEvent.click(screen.getByTestId('stepup-modal')); });
     expect(approveMfaReset).toHaveBeenCalledWith('org-1', 'r1', {}, 'step-up-token');
@@ -149,7 +149,7 @@ describe('MfaResetPanel', () => {
   it('offers the requester only "Withdraw", never "Approve"', async () => {
     listMfaResets.mockResolvedValue({ success: true, data: { requests: [request({ requestedBy: 'a1' })] } });
     render(<MfaResetPanel orgId="org-1" currentUserId="a1" readOnly={false} />);
-    expect(await screen.findByRole('button', { name: /withdraw/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Withdraw the reset for mia@example.com' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^approve$/i })).not.toBeInTheDocument();
     expect(screen.getByText(/a different admin has to approve it/i)).toBeInTheDocument();
   });
@@ -167,7 +167,7 @@ describe('MfaResetPanel', () => {
     denyMfaReset.mockImplementation(() => new Promise((r) => { release = r; }));
     render(<MfaResetPanel orgId="org-1" currentUserId="a2" readOnly={false} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /^deny$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Deny the reset for mia@example.com' }));
     // Two "Deny" buttons once the dialog is up: the row's and the dialog's.
     const dialog = screen.getByRole('dialog');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /^deny$/i })); });
@@ -183,7 +183,7 @@ describe('MfaResetPanel', () => {
     approveMfaReset.mockResolvedValue({ success: true, message: 'Two-factor reset for mia@example.com', data: {} });
     const { container } = render(<MfaResetPanel orgId="org-1" currentUserId="a2" readOnly={false} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /^approve$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve the reset for mia@example.com' }));
     // Present and empty BEFORE the decision — a region added together with its
     // text is not announced.
     const live = container.querySelector('[role="status"]')!;

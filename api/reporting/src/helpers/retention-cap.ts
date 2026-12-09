@@ -125,23 +125,6 @@ export function floorFrom(
   return { from: new Date(floored).toISOString(), to: range.to };
 }
 
-/**
- * Parse a `?from&to` query for a PER-ORG report route, capped AND floored to the
- * org's effective retention window for `kind`. The single entry point the per-org
- * report routes use so the width-cap + `from`-floor can't drift between them.
- * (The platform-operator error/failure routes deliberately bypass this — they
- * keep the absolute ceiling and no floor.)
- */
-export async function parseOrgReportRange(
-  query: Record<string, unknown>,
-  orgId: string,
-  kind: RetentionKind,
-  /** The account root whose retention applies — see {@link retentionOrgIdFor}. */
-  retentionOrgId: string,
-): Promise<{ from: string; to: string } | { error: string }> {
-  return cutRange(query, await resolveOrgRetentionWindow(orgId, kind, retentionOrgId));
-}
-
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /**

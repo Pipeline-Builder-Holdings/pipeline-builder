@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { SYSTEM_ACTOR_ID, ConflictError, createCacheService, createLogger, errorMessage, RULE_TARGETS, ruleFieldError, isSystemOrgId, toComplianceAttributes, ValidationError, type RuleSeverity } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, ConflictError, createCacheService, createLogger, errorMessage, RULE_TARGETS, ruleFieldError, isSystemOrgId, SYSTEM_ORG_ID, toComplianceAttributes, ValidationError, type RuleSeverity } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { CrudService, buildComplianceRuleConditions, buildPublishedRuleCatalogConditions, runWithTenantContext, schema, withTenantTx, type ComplianceRuleFilter, type CrudMutationContext, type CrudTx, type RuleTarget, type RuleScope, type UpdateOptions } from '@pipeline-builder/pipeline-data';
 import { SQL, eq, and, or, asc, desc, inArray, isNotNull, isNull } from 'drizzle-orm';
@@ -14,6 +14,16 @@ import { subscriptionService } from './subscription-service.js';
 import { validateRuleRegexPatterns } from '../engine/rule-operators.js';
 import { knownSetTags, unknownSetTag } from '../helpers/content-set-tags.js';
 import { notifyPublishedRuleChange } from '../helpers/rule-change-notifier.js';
+
+/**
+ * A live catalog rule: published BY THE SYSTEM ORG. Every published-rule read
+ * below runs under sysadmin scope, so `scope='published'` alone would match a
+ * published-scoped row in any org; the org pin keeps these reads to the
+ * catalog (the same pair {@link buildPublishedRuleCatalogConditions} uses).
+ */
+function publishedSystemRule(): SQL {
+  return and(eq(schema.complianceRule.orgId, SYSTEM_ORG_ID), eq(schema.complianceRule.scope, 'published' as RuleScope))!;
+}
 
 /**
  * Thrown by `create`/`update` when one of the rule's regex operators fails
@@ -65,6 +75,32 @@ async function assertOwnPolicy(policyId: unknown, orgId: string): Promise<void> 
     .where(and(eq(policy.id, policyId), eq(policy.orgId, orgId), isNull(policy.deletedAt)))
     .limit(1));
   if (rows.length === 0) throw new UnknownRulePolicyError(policyId);
+}
+
+/**
+ * Thrown by `create`/`update` when a condition's `dependsOnRule` names no rule
+ * the org is bound by. A dependent rule is evaluated only once its dependency
+ * PASSED, so a dependency on nothing (a typo, another tenant's private rule,
+ * the rule itself) left the rule saved and silently never enforced. Extends
+ * `ValidationError`, so `withRoute` answers it as a 400.
+ */
+export class UnknownRuleDependencyError extends ValidationError {
+  constructor(ruleId: string, cycle = false) {
+    super(cycle
+      ? `dependsOnRule ${ruleId} would make the rule depend on itself, so it could never run`
+      : `dependsOnRule names no rule this organization can depend on: ${ruleId}`);
+    this.name = 'UnknownRuleDependencyError';
+  }
+}
+
+/** The `dependsOnRule` ids a rule body's conditions name. */
+function dependencyIds(conditions: unknown): string[] {
+  if (!Array.isArray(conditions)) return [];
+  const ids = conditions
+    .map((c) => (c && typeof c === 'object' ? (c as { dependsOnRule?: unknown }).dependsOnRule : undefined))
+    .filter((id): id is string => typeof id === 'string' && id !== '')
+    .map((id) => id.toLowerCase());
+  return [...new Set(ids)];
 }
 
 /** Why the first unreadable field of `data` (its own, or a condition's) is unreadable for `target`, or null. */
@@ -122,9 +158,9 @@ const warnNonFatal = (err: unknown): void => { logger.warn('Non-fatal side effec
 /** Cache for active rules per org+target. Rules change infrequently. */
 const rulesCache = createCacheService('compliance:rules:', CoreConstants.CACHE_TTL_COMPLIANCE_RULES_SECONDS);
 
-export type ComplianceRule = typeof schema.complianceRule.$inferSelect;
-export type ComplianceRuleInsert = typeof schema.complianceRule.$inferInsert;
-export type ComplianceRuleUpdate = Partial<Omit<ComplianceRule, 'id' | 'createdAt' | 'createdBy'>>;
+type ComplianceRule = typeof schema.complianceRule.$inferSelect;
+type ComplianceRuleInsert = typeof schema.complianceRule.$inferInsert;
+type ComplianceRuleUpdate = Partial<Omit<ComplianceRule, 'id' | 'createdAt' | 'createdBy'>>;
 
 /**
  * A rule as the merged enforced view returns it. Rules a team inherits from its
@@ -299,7 +335,7 @@ export class ComplianceRuleService extends CrudService<
             // Soft-delete-aware, like every other published-rule read in this file:
             // a soft-deleted rule must stop being enforced for subscribers.
             isNull(schema.complianceRule.deletedAt),
-            eq(schema.complianceRule.scope, 'published' as RuleScope),
+            publishedSystemRule(),
           ),
         )
         .where(and(
@@ -352,9 +388,15 @@ export class ComplianceRuleService extends CrudService<
   }
 
   /**
-   * The ids among `policyIds` that name a deactivated policy. Read under
+   * The ids among `policyIds` that name a deactivated LIVE policy. Read under
    * sysadmin scope: a team's inherited rules and subscribed published rules
    * point at their owner's policies, outside the caller's RLS scope.
+   *
+   * A soft-deleted policy is not "deactivated": its tombstone carries
+   * `isActive = false`, so counting it switched every rule it grouped off
+   * enforcement on delete — silently, and only until the purge's
+   * `ON DELETE SET NULL` unlinked them and they came back. Deleting a grouping
+   * leaves its rules in force (see `CompliancePolicyService.delete`).
    */
   async inactivePolicyIds(policyIds: ReadonlyArray<string | null | undefined>): Promise<Set<string>> {
     const ids = [...new Set(policyIds.filter((id): id is string => typeof id === 'string' && id !== ''))];
@@ -364,7 +406,7 @@ export class ComplianceRuleService extends CrudService<
       withTenantTx(async (tx) => tx
         .select({ id: policy.id })
         .from(policy)
-        .where(and(inArray(policy.id, ids), eq(policy.isActive, false)))));
+        .where(and(inArray(policy.id, ids), eq(policy.isActive, false), isNull(policy.deletedAt)))));
     return new Set(rows.map((r: { id: string }) => r.id));
   }
 
@@ -472,7 +514,7 @@ export class ComplianceRuleService extends CrudService<
         .from(schema.complianceRule)
         .where(and(
           eq(schema.complianceRule.id, ruleId),
-          eq(schema.complianceRule.scope, 'published' as RuleScope),
+          publishedSystemRule(),
           eq(schema.complianceRule.isActive, true),
           isNull(schema.complianceRule.deletedAt),
         ))),
@@ -602,8 +644,8 @@ export class ComplianceRuleService extends CrudService<
     if (ids.length === 0) return [];
     const owners = [...new Set((options.alsoOwnedBy ?? []).filter((o): o is string => !!o).map((o) => o.toLowerCase()))];
     const visible = owners.length > 0
-      ? or(eq(schema.complianceRule.scope, 'published' as RuleScope), inArray(schema.complianceRule.orgId, owners))!
-      : eq(schema.complianceRule.scope, 'published' as RuleScope);
+      ? or(publishedSystemRule(), inArray(schema.complianceRule.orgId, owners))!
+      : publishedSystemRule();
     const rows = await runWithTenantContext({ isSuperAdmin: true }, () =>
       withTenantTx(async (tx) => tx
         .select()
@@ -632,7 +674,7 @@ export class ComplianceRuleService extends CrudService<
         .from(schema.complianceRule)
         .where(and(
           eq(schema.complianceRule.id, id),
-          eq(schema.complianceRule.scope, 'published' as RuleScope),
+          publishedSystemRule(),
           options.includeInactive ? undefined : eq(schema.complianceRule.isActive, true),
           isNull(schema.complianceRule.deletedAt),
         ))),
@@ -735,9 +777,45 @@ export class ComplianceRuleService extends CrudService<
     return {};
   }
 
+  /**
+   * Refuse a `dependsOnRule` that names no live rule `orgId` is bound by: its
+   * own, a published one, or one its parent propagates to it. On an update
+   * (`selfId`) a dependency that leads back to the rule itself is refused too —
+   * every rule on such a cycle waits on another and none of them ever runs.
+   */
+  private async assertKnownDependencies(conditions: unknown, orgId: string, parentOrgId?: string, selfId?: string): Promise<void> {
+    const ids = dependencyIds(conditions);
+    if (ids.length === 0) return;
+    const self = selfId?.toLowerCase();
+    const org = orgId.toLowerCase();
+    const parent = parentOrgId?.toLowerCase();
+    const visible = { alsoOwnedBy: [org, parent], includeInactive: true };
+    const isUsable = (r: ComplianceRule) => r.scope === 'published'
+      || r.orgId.toLowerCase() === org
+      || (!!parent && r.orgId.toLowerCase() === parent && r.propagateToChildren);
+
+    const found = (await this.findManyByIds(ids, visible)).filter(isUsable);
+    const usable = new Set(found.map((r) => r.id.toLowerCase()));
+    if (self && ids.includes(self)) throw new UnknownRuleDependencyError(self, true);
+    const missing = ids.find((id) => !usable.has(id));
+    if (missing) throw new UnknownRuleDependencyError(missing);
+    if (!self) return;
+
+    // Walk the dependency graph from the named rules; reaching `self` is a cycle.
+    const seen = new Set(ids);
+    let frontier = found;
+    while (frontier.length > 0) {
+      const next = frontier.flatMap((r) => dependencyIds(r.conditions)).filter((id) => !seen.has(id));
+      if (next.includes(self)) throw new UnknownRuleDependencyError(self, true);
+      next.forEach((id) => seen.add(id));
+      frontier = next.length > 0 ? await this.findManyByIds([...new Set(next)], visible) : [];
+    }
+  }
+
   // Override mutations to record history
 
-  async create(data: ComplianceRuleInsert, userId: string): Promise<ComplianceRule> {
+  /** `parentOrgId` (a team's parent) lets a condition depend on a rule the parent propagates. */
+  async create(data: ComplianceRuleInsert, userId: string, opts: { parentOrgId?: string } = {}): Promise<ComplianceRule> {
     // validateRuleRegexPatterns is structural over `operator?: string` etc.;
     // the schema's `RuleOperator | null` is compatible at runtime but TS
     // can't narrow the union, so cast to the validator's input shape.
@@ -752,6 +830,7 @@ export class ComplianceRuleService extends CrudService<
       if (setTagError) throw new InvalidSetTagError(setTagError);
     }
     await assertOwnPolicy((data as { policyId?: unknown }).policyId, data.orgId as string);
+    await this.assertKnownDependencies(data.conditions, data.orgId as string, opts.parentOrgId);
     // Never overwrites: a live same-name rule, or a deleted one (which comes back
     // through restore, behind step-up), is a 409 — see CrudService.create.
     const created = await super.create(data, userId).catch((err: unknown) => {
@@ -774,8 +853,9 @@ export class ComplianceRuleService extends CrudService<
     data: Partial<ComplianceRuleUpdate>,
     orgId: string,
     userId: string,
-    options: UpdateOptions = {},
+    options: UpdateOptions & { parentOrgId?: string } = {},
   ): Promise<ComplianceRule | null> {
+    const { parentOrgId, ...updateOptions } = options;
     const existing = await this.findById(id, orgId);
     // The patch is partial, so validate the pattern that will be STORED — the
     // patch merged over the existing rule. Checking the patch alone let
@@ -801,10 +881,13 @@ export class ComplianceRuleService extends CrudService<
       const setTagError = invalidSetTagMessage((data as { tags?: unknown }).tags);
       if (setTagError) throw new InvalidSetTagError(setTagError);
     }
-    if (existing) await assertOwnPolicy((data as { policyId?: unknown }).policyId, orgId);
+    if (existing) {
+      await assertOwnPolicy((data as { policyId?: unknown }).policyId, orgId);
+      await this.assertKnownDependencies(data.conditions, orgId, parentOrgId, id);
+    }
     // History (with `existing` as the prior state) is written in the update
     // transaction by onUpdateInTx; a stale `expectedUpdatedAt` is a 412.
-    const updated = await previousStateCtx.run({ id, previousState: existing }, () => super.update(id, data, orgId, userId, options));
+    const updated = await previousStateCtx.run({ id, previousState: existing }, () => super.update(id, data, orgId, userId, updateOptions));
     if (updated && existing) {
       this.invalidateRulesCache(orgId).catch(warnNonFatal);
       this.triggerRuleChangeScan(orgId, existing.target, userId).catch(warnNonFatal);
@@ -824,7 +907,7 @@ export class ComplianceRuleService extends CrudService<
     // reach no one. Snapshot it first and hand it to the notifier explicitly.
     const subscribers = existing?.scope === 'published'
       ? await subscriptionService.findSubscribers(id).catch((err: unknown) => {
-        logger.warn('Non-fatal side effect failed', { error: errorMessage(err) });
+        warnNonFatal(err);
         return [];
       })
       : [];

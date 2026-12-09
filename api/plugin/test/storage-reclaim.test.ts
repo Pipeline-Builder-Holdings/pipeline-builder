@@ -59,7 +59,7 @@ jest.unstable_mockModule('../src/services/plugin-service.js', () => ({
   pluginService: { countPipelinesUsing: mockCountPipelinesUsing, retirePrunedVersion: mockRetirePrunedVersion },
 }));
 
-const { reclaimPlan, pruneVersion, setStorageRegistryClientForTests } = await import('../src/services/storage-reclaim.js');
+const { imageMarginalBytes, reclaimPlan, pruneVersion, setStorageRegistryClientForTests } = await import('../src/services/storage-reclaim.js');
 
 const get = jest.fn<AnyFn>();
 const del = jest.fn<AnyFn>();
@@ -78,6 +78,22 @@ beforeEach(() => {
   setStorageRegistryClientForTests({ get, delete: del } as never);
   del.mockResolvedValue({ statusCode: 200, body: { data: {} } });
   mockCountPipelinesUsing.mockResolvedValue(0);
+});
+
+describe('imageMarginalBytes', () => {
+  it('maps the org\'s own repos to name@tag without any reference read', async () => {
+    referencesThrow = true; // never consulted
+    breakdown([
+      { repo: 'org-acme/app', tag: '1.0.0', totalBytes: 9, marginalBytes: 7, published: false },
+      { repo: 'public/other', tag: '2.0.0', totalBytes: 9, marginalBytes: 5, published: true },
+    ]);
+    expect(await imageMarginalBytes('acme')).toEqual(new Map([['app@1.0.0', 7]]));
+  });
+
+  it('is null when the registry cannot answer', async () => {
+    get.mockRejectedValue(new Error('ECONNREFUSED'));
+    expect(await imageMarginalBytes('acme')).toBeNull();
+  });
 });
 
 describe('reclaimPlan', () => {

@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { useEventCallback } from '@/hooks/useLatest';
+import { useEventCallback, useLatest } from '@/hooks/useLatest';
 import { formatError } from '@/lib/constants';
 import { Users, UserPlus } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -90,6 +90,12 @@ export default function UsersPage() {
     enabled: isAuthenticated && isSuperAdmin,
   });
 
+  // Multi-select state for bulk delete. Stored as a Set of user IDs so
+  // selection survives across filter / page changes within a session —
+  // matches the typical sysadmin flow (search → check several → repeat
+  // with a different search → bulk-delete the union).
+  const { selectedIds, toggle: toggleSelected, toggleAll, clear: clearSelection, replace: replaceSelection } = useRowSelection();
+
   // Deleting an account and editing it both need a fresh password check; the
   // pending action is held here until StepUpModal confirms.
   const [pendingDelete, setPendingDelete] = useState<UserListItem | null>(null);
@@ -99,19 +105,26 @@ export default function UsersPage() {
   // DeleteConfirmModal triplet to fold into `useDelete`. The replay still
   // matters: a token that raced its expiry is refused again, the global dialog
   // takes it over, and the list must refresh when that replay lands.
+  // A deleted user also leaves the bulk selection, or the banner keeps counting
+  // them and the next bulk delete sends an id that no longer exists.
   const executeDelete = useCallback(async (stepUpToken: string) => {
     if (!pendingDelete) return;
-    try {
-      await api.deleteUserById(pendingDelete.id, stepUpToken);
+    const deletedId = pendingDelete.id;
+    const done = () => {
+      replaceSelection(Array.from(selectedIds).filter((id) => id !== deletedId));
       list.refresh();
+    };
+    try {
+      await api.deleteUserById(deletedId, stepUpToken);
+      done();
     } catch (err) {
-      if (!continueAfterStepUp(err, () => list.refresh())) {
+      if (!continueAfterStepUp(err, done)) {
         list.setError(formatError(err, 'Failed to delete user'));
       }
     } finally {
       setPendingDelete(null);
     }
-  }, [list, pendingDelete]);
+  }, [list, pendingDelete, selectedIds, replaceSelection]);
 
   // Client-side "Super Admins only" facet over the current page (no backend
   // param — platform-admin isn't a server-side list filter).
@@ -301,11 +314,6 @@ export default function UsersPage() {
     }
   }, [breakglassTarget, breakglassJustification, list]);
 
-  // Multi-select state for bulk delete. Stored as a Set of user IDs so
-  // selection survives across filter / page changes within a session —
-  // matches the typical sysadmin flow (search → check several → repeat
-  // with a different search → bulk-delete the union).
-  const { selectedIds, toggle: toggleSelected, toggleAll, clear: clearSelection, replace: replaceSelection } = useRowSelection();
   const [pendingBulkDelete, setPendingBulkDelete] = useState(false);
   const [bulkResult, setBulkResult] = useState<{ deleted: number; failed: number; errors: string[] } | null>(null);
 
@@ -370,9 +378,21 @@ export default function UsersPage() {
   // `editingId` is a real dep: when it changes, `detail.data` (stamped by its
   // deps in useFetch) is already null for the new id, so this cannot refill
   // the editor from the previous user's record.
+  // A field the admin already changed keeps their value: the read can land
+  // after they started typing (and re-lands after a feature-override save), and
+  // must not throw an unsaved edit away. Untouched fields take the fresh value.
+  const editingUserRef = useLatest(editingUser);
   useEffect(() => {
-    if (detail.data && detail.data.id === editingId) fillEditor(toListItem(detail.data));
-  }, [detail.data, editingId, fillEditor]);
+    const prev = editingUserRef.current;
+    if (!detail.data || detail.data.id !== editingId || !prev) return;
+    const fresh = toListItem(detail.data);
+    const keep = <T,>(edited: T, was: T, now: T) => (edited === was ? now : edited);
+    setEditingUser(fresh);
+    setEditUsername((v) => keep(v, prev.username, fresh.username));
+    setEditEmail((v) => keep(v, prev.email, fresh.email));
+    setEditOrgId((v) => keep(v, prev.organizationId || '', fresh.organizationId || ''));
+    setEditRole((v) => keep(v, prev.role, fresh.role));
+  }, [detail.data, editingId, editingUserRef]);
 
   const handleSaveUser = async () => {
     if (!editingUser) return;

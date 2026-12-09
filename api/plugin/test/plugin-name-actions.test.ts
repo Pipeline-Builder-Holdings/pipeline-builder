@@ -126,7 +126,7 @@ beforeEach(async () => {
   locked.clear();
   lockEvents.length = 0;
   quotaDenied = false;
-  await owner((q) => q.exec('DELETE FROM plugin_source_orphans; DELETE FROM plugin_remediations; DELETE FROM plugin_listing_versions; DELETE FROM plugin_listings; DELETE FROM plugins;'));
+  await owner((q) => q.exec('DELETE FROM plugin_source_orphans; DELETE FROM plugin_retirements; DELETE FROM plugin_remediations; DELETE FROM plugin_listing_versions; DELETE FROM plugin_listings; DELETE FROM plugins;'));
 });
 
 describe('Delete plugin — preview and delete', () => {
@@ -490,5 +490,24 @@ describe('version-purge edges', () => {
     await owner((q) => q.query("INSERT INTO plugin_source_orphans (org_id, kind, bucket, target, last_error) VALUES ($1, 'image', $2, $3, 'E')", [ORG, `org-${ORG}/lint`, digestOf('again')]));
     expect(await retryPurgeOrphans()).toEqual({ tried: 1, cleared: 1, failed: 0 });
     expect(mockDiscard).not.toHaveBeenCalled();
+  });
+
+  it('a retention-retired SYSTEM version keeps its image for the retention collection (which re-checks every hold); others still discard', async () => {
+    const { discardPurgedImage, retryPurgeOrphans } = await import('../src/services/version-purge.js');
+    const SYS = '000000000000000000000001';
+    const retired = '00000000-0000-4000-8000-0000000000c1';
+    const manual = '00000000-0000-4000-8000-0000000000c2';
+    await owner((q) => q.query(`INSERT INTO plugin_retirements (plugin_id, plugin_name, version, image_digest, rule, yanked_at)
+      VALUES ($1, 'lint', '1.0.0', $2, 'superseded_in_major', now())`, [retired, digestOf('ret')]));
+    expect(await discardPurgedImage({ id: retired, orgId: SYS, name: 'lint', version: '1.0.0', imageDigest: digestOf('ret') })).toBe('kept_retention');
+    expect(mockDiscard).not.toHaveBeenCalled();
+    expect(mockIncCounter).toHaveBeenCalledWith('plugin_purge_image_discards_total', { outcome: 'kept_retention' });
+    // An image orphan of a retired version is cleared without a discard too.
+    await owner((q) => q.query("INSERT INTO plugin_source_orphans (org_id, kind, bucket, target, plugin_id, plugin_version, last_error) VALUES ($1, 'image', 'system/lint', $2, $3, '1.0.0', 'E')", [SYS, digestOf('ret'), retired]));
+    expect(await retryPurgeOrphans()).toEqual({ tried: 1, cleared: 1, failed: 0 });
+    expect(mockDiscard).not.toHaveBeenCalled();
+    // A system version retention never retired (an operator's own delete and purge) is discarded as before.
+    expect(await discardPurgedImage({ id: manual, orgId: SYS, name: 'lint', version: '1.1.0', imageDigest: digestOf('man') })).toBe('discarded');
+    expect(mockDiscard.mock.calls[0]![0]).toMatchObject({ repository: 'registry:5000/system/lint', digest: digestOf('man') });
   });
 });

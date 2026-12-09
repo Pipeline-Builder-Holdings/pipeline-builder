@@ -22,7 +22,6 @@ const mockListAlerts = jest.fn<(orgId?: string) => Promise<Array<{ labels: Recor
 jest.unstable_mockModule('../src/observability/alertmanager-client.js', () => ({
   listSilences: () => mockListSilences(),
   deleteSilence: (id: string) => mockDeleteSilence(id),
-  expireSilence: (id: string) => mockDeleteSilence(id),
   listAlerts: (orgId?: string) => mockListAlerts(orgId),
   createSilence: jest.fn(async () => ({ silenceID: 'new' })),
 }));
@@ -190,5 +189,21 @@ describe('silence id', () => {
     }) as never, res as never);
     expect(res.statusCode).toBe(400);
     expect(mockDeleteSilence).not.toHaveBeenCalled();
+  });
+});
+
+describe('expiring a silence Alertmanager does not hold', () => {
+  // A sysadmin skips the ownership lookup, so an unknown (or already-collected)
+  // id reaches Alertmanager, which answers 404. That is the caller's miss, not
+  // the "Upstream rejected query (catalog bug)" 500 every other 4xx means.
+  it('answers 404 for a sysadmin, not a 500', async () => {
+    mockDeleteSilence.mockRejectedValueOnce({ kind: 'upstream-4xx', status: 404, message: 'silence not found' });
+    const res = makeRes();
+    await observabilitySilenceDelete(req({
+      method: 'DELETE',
+      params: { id: 'gone' },
+      user: { sub: 'root', organizationId: 'system', role: 'admin', isSuperAdmin: true },
+    }) as never, res as never);
+    expect(res.statusCode).toBe(404);
   });
 });

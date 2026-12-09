@@ -220,9 +220,15 @@ export class ComplianceRuleSubscriptionService {
     });
   }
 
-  /** Every org subscribed to a rule: the published-rule delete notice and cache invalidation fan out to them. */
+  /**
+   * Every org subscribed to a rule: the published-rule change and delete
+   * notices fan out to them. Subscriptions are own-org rows under RLS and the
+   * caller is the rule's owner (the system org), so this is a cross-tenant read
+   * under sysadmin scope — unelevated, it found no subscriber at all for a
+   * system-org editor who is not a sysadmin.
+   */
   async findSubscribers(ruleId: string): Promise<ComplianceRuleSubscription[]> {
-    return withTenantTx(async (tx) => tx
+    return runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx(async (tx) => tx
       .select()
       .from(schema.complianceRuleSubscription)
       .innerJoin(schema.complianceRule, eq(schema.complianceRuleSubscription.ruleId, schema.complianceRule.id))
@@ -231,7 +237,7 @@ export class ComplianceRuleSubscriptionService {
         isNull(schema.complianceRuleSubscription.unsubscribedAt),
         isNull(schema.complianceRule.deletedAt),
       ))
-      .then((rows) => rows.map((r: { compliance_rule_subscriptions: ComplianceRuleSubscription }) => r.compliance_rule_subscriptions)));
+      .then((rows) => rows.map((r: { compliance_rule_subscriptions: ComplianceRuleSubscription }) => r.compliance_rule_subscriptions))));
   }
 
   /**

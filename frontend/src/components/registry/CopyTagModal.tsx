@@ -4,7 +4,6 @@
 import { useMemo, useState } from 'react';
 import { Link as LinkIcon } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
-import { CopyButton } from '@/components/ui/CopyButton';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
@@ -71,6 +70,8 @@ export function CopyTagModal({
   const [targetRepo, setTargetRepo] = useState(defaultTargetRepo);
   const [targetRef, setTargetRef] = useState(sourceRef);
   const [confirmPhrase, setConfirmPhrase] = useState('');
+  // The digest conflict of the LAST submitted target. Any target edit drops it:
+  // its Overwrite button must never resubmit against a target it was not shown for.
   const [conflict, setConflict] = useState<{ existing: string; requested: string } | null>(null);
 
   const effectiveTargetRef = targetRef.trim() || sourceRef;
@@ -163,7 +164,7 @@ export function CopyTagModal({
             id="copy-target-repo"
             type="text"
             value={targetRepo}
-            onChange={(e) => setTargetRepo(e.target.value)}
+            onChange={(e) => { setTargetRepo(e.target.value); setConflict(null); }}
             list="copy-target-suggestions"
             placeholder="e.g. system/foo"
             className="w-full px-3 py-1.5 text-sm font-mono border border-default rounded-md bg-surface text-fg"
@@ -180,7 +181,7 @@ export function CopyTagModal({
             id="copy-target-ref"
             type="text"
             value={targetRef}
-            onChange={(e) => setTargetRef(e.target.value)}
+            onChange={(e) => { setTargetRef(e.target.value); setConflict(null); }}
             placeholder={sourceRef}
             className="w-full px-3 py-1.5 text-sm font-mono border border-default rounded-md bg-surface text-fg"
           />
@@ -247,7 +248,6 @@ export function CopyTagModal({
         <div className="pt-2 border-t border-default flex items-center gap-2 text-xs text-fg-muted">
           <LinkIcon className="w-3.5 h-3.5 flex-shrink-0" />
           <span className="flex-1">Need someone else to do this? Copy a share link.</span>
-          <CopyButton text={shareLink} />
           <Button variant="link" onClick={() => { void copyShareLink(shareLink); }}>
             {SHARE_COPY_LABEL[shareCopyState]}
           </Button>

@@ -769,6 +769,7 @@ describe('breakglassImpersonation', () => {
 
   it('refuses a user with no organization — there is nobody to notify', async () => {
     mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue({ ...target, lastActiveOrgId: undefined }) });
+    mockUOFindOne.mockReturnValue({ sort: () => ({ select: () => ({ lean: () => Promise.resolve(null) }) }) });
     const res = await call({ sub: 'sysadmin' }, { justification });
     expect(res.status).toHaveBeenCalledWith(400);
     expect(mockCreateBreakglass).not.toHaveBeenCalled();
@@ -799,6 +800,35 @@ describe('breakglassImpersonation', () => {
     expect(mockIssueImpersonation).not.toHaveBeenCalled();
     expect(mockNotifyBreakglass).toHaveBeenCalledWith(expect.objectContaining({ awaitingSecondSysadmin: true }));
     metered('breakglass', 'pending');
+  });
+
+  it('pins to an org the target is a LIVE member of, not a stale last-active org', async () => {
+    // Last active in `org-gone` (removed since, or a team only entered on
+    // inherited authority): that org's policy must not decide four-eyes, and its
+    // admins must not be the ones told — the target's real org is.
+    mockUserFindById.mockReturnValue({ select: jest.fn<AnyFn>().mockResolvedValue({ ...target, lastActiveOrgId: 'org-gone' }) });
+    mockUOFindOne.mockImplementation((filter: any) => {
+      if (filter.organizationId === 'org-gone') return { select: () => ({ lean: () => Promise.resolve(null) }) };
+      return { sort: () => ({ select: () => ({ lean: () => Promise.resolve({ organizationId: 'org-real' }) }) }) };
+    });
+    mockCreateBreakglass.mockResolvedValue({ request: { id: 'req-9' }, fourEyes: null, recentCount: 0 });
+    mockIssueImpersonation.mockResolvedValue({ accessToken: 'imp.jwt', expiresIn: 900 });
+
+    const res = await call({ sub: 'sysadmin' }, { justification });
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockResolvePolicy).toHaveBeenCalledWith('org-real');
+    expect(mockCreateBreakglass).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-real' }));
+    expect(mockNotifyBreakglass).toHaveBeenCalledWith(expect.objectContaining({ orgId: 'org-real' }));
+  });
+
+  it('refuses a target with no live membership anywhere — there is nobody to notify', async () => {
+    mockUOFindOne.mockImplementation((filter: any) => (filter.organizationId
+      ? { select: () => ({ lean: () => Promise.resolve(null) }) }
+      : { sort: () => ({ select: () => ({ lean: () => Promise.resolve(null) }) }) }));
+    const res = await call({ sub: 'sysadmin' }, { justification });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(mockCreateBreakglass).not.toHaveBeenCalled();
   });
 
   it('records how many admins were actually reached, so a silent notice failure is visible', async () => {

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { paginationMeta, type PaginationMeta } from '@pipeline-builder/api-core';
+import { normalizeOrgId, paginationMeta, type PaginationMeta } from '@pipeline-builder/api-core';
 import type { AuditOutcome } from '../constants/vocabulary.js';
 import { appendAuditEvent } from '../helpers/audit-chain.js';
 import AuditEvent, { type AuditEventData, type StoredAuditEvent } from '../models/audit-event.js';
@@ -76,15 +76,20 @@ export interface PaginatedAuditResult {
 export function buildAuditQuery(filter: AuditFilter): Record<string, unknown> {
   const query: Record<string, unknown> = {};
 
-  if (filter.orgIdOrAffected) {
+  // Org ids are STORED canonical (`appendAuditEvent` normalizes them), so the
+  // filter is matched in the same spelling.
+  const orgIdOrAffected = normalizeOrgId(filter.orgIdOrAffected);
+  if (orgIdOrAffected) {
     // Org-admin reads need union: events actor=their-org OR target=their-org.
     query.$or = [
-      { orgId: filter.orgIdOrAffected },
-      { affectedOrgId: filter.orgIdOrAffected },
+      { orgId: orgIdOrAffected },
+      { affectedOrgId: orgIdOrAffected },
     ];
   } else {
-    if (filter.orgId) query.orgId = filter.orgId;
-    if (filter.affectedOrgId) query.affectedOrgId = filter.affectedOrgId;
+    const orgId = normalizeOrgId(filter.orgId);
+    const affectedOrgId = normalizeOrgId(filter.affectedOrgId);
+    if (orgId) query.orgId = orgId;
+    if (affectedOrgId) query.affectedOrgId = affectedOrgId;
   }
   if (filter.actorId) query.actorId = filter.actorId;
   const actionPredicates: Record<string, unknown>[] = [];

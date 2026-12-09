@@ -106,7 +106,7 @@ describe('DomainJoinSettings', () => {
   it('names BOTH things a verified domain unlocks (and no Add form) when not entitled', async () => {
     listOrgDomains.mockResolvedValue({ success: true, data: { domains: [], entitled: false } });
     render(<DomainJoinSettings orgId="org-1" />);
-    const note = await screen.findByText(/Registering a domain needs the Team or Enterprise tier/i);
+    const note = await screen.findByText(/Registering a domain needs the Team, Business or Enterprise tier/i);
     const box = note.closest('div')!.parentElement!;
     expect(box).toHaveTextContent(/single sign-on/i);
     expect(box).toHaveTextContent(/domain-based join/i);
@@ -117,7 +117,7 @@ describe('DomainJoinSettings', () => {
     ssoEntitled = true;
     listOrgDomains.mockResolvedValue({ success: true, data: { domains: [], entitled: false } });
     render(<DomainJoinSettings orgId="org-1" />);
-    expect(await screen.findByText(/cannot be completed until the account is on Team or Enterprise/i)).toBeInTheDocument();
+    expect(await screen.findByText(/cannot be completed until the account is on Team, Business or Enterprise/i)).toBeInTheDocument();
     // The CTA goes to PLANS, never to `?highlight=sso` — there is no SSO add-on
     // to highlight, so that link would drop the admin on a grid without it.
     const cta = screen.getByRole('link', { name: /Compare plans/i });
@@ -128,14 +128,14 @@ describe('DomainJoinSettings', () => {
   it('says nothing about SSO in the upsell when the viewer does not hold it', async () => {
     listOrgDomains.mockResolvedValue({ success: true, data: { domains: [], entitled: false } });
     render(<DomainJoinSettings orgId="org-1" />);
-    expect(await screen.findByText(/Registering a domain needs the Team or Enterprise tier/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Registering a domain needs the Team, Business or Enterprise tier/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Compare plans/i })).not.toBeInTheDocument();
   });
 
   it('names Google Workspace as the one provider exempt from domain verification', async () => {
     listOrgDomains.mockResolvedValue({ success: true, data: { domains: [], entitled: false } });
     render(<DomainJoinSettings orgId="org-1" />);
-    const note = await screen.findByText(/Registering a domain needs the Team or Enterprise tier/i);
+    const note = await screen.findByText(/Registering a domain needs the Team, Business or Enterprise tier/i);
     expect(note.closest('div')!.parentElement!).toHaveTextContent(/Google Workspace is the one exception/i);
   });
 

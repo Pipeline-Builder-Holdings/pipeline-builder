@@ -139,21 +139,6 @@ export default function PlatformSettingsPage() {
     },
   ] : [];
 
-  /**
-   * FOUR TABS, not one scroll.
-   *
-   * The page had grown to six stacked surfaces — a read-only banner, five
-   * console tiles, four fleet counters, the env table, the on-call posture and
-   * four role rosters — which is three different jobs in one column: what this
-   * deploy is CONFIGURED to do, whether it is HEALTHY, and who is ALLOWED to do
-   * what. Finding the staffing rosters meant scrolling past everything else.
-   *
-   * `requires` is a permission the tab's content needs. Filtered on HELD
-   * permissions rather than `can()`, the same rule the Ecosystem console uses: a
-   * read-only impersonation session should still SEE a tab whose writes are
-   * disabled, and `can()` returns false for a write-class permission there.
-   */
-  const activeTab: SettingsTab = tab;
 
   return (
     <DashboardLayout
@@ -174,7 +159,7 @@ export default function PlatformSettingsPage() {
 
       <TabBar
         items={SETTINGS_TABS.map(({ id, label }) => ({ id, label }))}
-        activeId={activeTab}
+        activeId={tab}
         onSelect={(id) => setTab(id as SettingsTab)}
         idPrefix={TAB_PREFIX}
         ariaLabel="Platform settings sections"
@@ -184,12 +169,12 @@ export default function PlatformSettingsPage() {
       {/* The summary fetch backs the Configuration and Posture tabs only, so its
           failure is reported there rather than at the top of a page whose other
           two tabs do not use it. */}
-      {read.error && activeTab !== 'consoles' && activeTab !== 'staffing' && (
+      {read.error && tab !== 'consoles' && tab !== 'staffing' && (
         <RetryError className="mb-4" message={formatError(read.error, 'Failed to load platform settings')} onRetry={load} />
       )}
 
-      <div {...tabPanelProps(TAB_PREFIX, activeTab)}>
-        {activeTab === 'config' && (
+      <div {...tabPanelProps(TAB_PREFIX, tab)}>
+        {tab === 'config' && (
           <>
             <Card className="mb-4 border-amber-200/60 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-900/20">
               <div className="flex items-start gap-2">
@@ -244,7 +229,7 @@ export default function PlatformSettingsPage() {
           </>
         )}
 
-        {activeTab === 'posture' && (
+        {tab === 'posture' && (
           <>
             {loading && !summary && <LoadingSpinner />}
             {summary && (
@@ -279,9 +264,9 @@ export default function PlatformSettingsPage() {
         {/* Neither of the last two tabs depends on the summary fetch. They used
             to sit inside its guard, which meant a slow or failed
             `GET /admin/summary` hid the ONLY surface that assigns the job Roles. */}
-        {activeTab === 'consoles' && user && <AdminConsoleLinks user={user} />}
+        {tab === 'consoles' && user && <AdminConsoleLinks user={user} />}
 
-        {activeTab === 'staffing' && (
+        {tab === 'staffing' && (
           <PlatformStaffingPanel isSuperAdmin={isSuperAdmin} canWrite={!isReadOnly} />
         )}
       </div>

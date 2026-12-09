@@ -31,7 +31,7 @@ export async function assertRunnersAvailable(deps: RunnerDeps): Promise<void> {
  *
  * - A malformed pipeline id or stop execution id → 400 VALIDATION_ERROR (nothing is read).
  * - Runners unavailable (paused, no secret encryption, no tables) → 409 RUNNERS_UNAVAILABLE.
- * - A pipeline the caller cannot see → 404 NOT_FOUND (no runner is asked).
+ * - A pipeline that is not the caller's org's own → 404 NOT_FOUND (no runner is asked).
  * - Linked to an eligible runner → queued for it (409 RUNNER_UNREACHABLE when unhealthy).
  * - Otherwise discovery (see {@link discoverRunner}).
  */
@@ -39,7 +39,11 @@ export async function routeExecution(input: RouteInput, deps: RunnerDeps = runne
   if (!UUID.test(input.pipelineId)) throw new RunnerRouteError('VALIDATION_ERROR', 'Pipeline id must be a UUID.');
   if (input.executionId !== undefined && !EXECUTION_ID.test(input.executionId)) throw new RunnerRouteError('VALIDATION_ERROR', 'Execution id is malformed.');
   await assertRunnersAvailable(deps);
-  if (!(await pipelineService.findById(input.pipelineId, input.orgId))) throw new RunnerRouteError('NOT_FOUND', 'Pipeline not found.');
+  // The caller's OWN pipeline only: the read ladder also returns the system org's
+  // (and a team's parent's) public pipelines, which another org may see but never
+  // run or stop — as the deploy and remediation routes already refuse them.
+  const pipeline = await pipelineService.findById(input.pipelineId, input.orgId);
+  if (!pipeline || pipeline.orgId.toLowerCase() !== input.orgId.toLowerCase()) throw new RunnerRouteError('NOT_FOUND', 'Pipeline not found.');
 
   const link = await deps.store.getRegistryLink(input.pipelineId, input.orgId);
   let eligible: EligibleRunner[] | undefined;

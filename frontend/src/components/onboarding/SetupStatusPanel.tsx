@@ -42,8 +42,8 @@ function Row({ label, status, extra }: { label: string; status: SetupItemStatus;
 
 /**
  * What the platform can SEE of the setup guide having been followed, read live:
- * the two keys `store-token` issues, and whether the event forwarder has reported
- * in. "Done" on the popup proves nothing; this does — in particular a forwarder
+ * the four keys `store-token` issues, and whether the event forwarder has
+ * reported in. "Done" on the popup proves nothing; this does — in particular a forwarder
  * holding the wrong credential shows here as "no events", not as finished.
  *
  * Each read is gated on the permission its endpoint enforces, and a row the

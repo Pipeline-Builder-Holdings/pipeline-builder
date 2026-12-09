@@ -26,9 +26,12 @@ import { useAskAvailability } from './useAskAvailability';
 import { useProposalActions } from './useProposalActions';
 
 /**
- * The "Ask" agent panel — a read-only, streaming chat grounded in the platform docs.
- * Opens from the topbar Ask action. v1 keeps conversation state client-side (the
- * transcript is sent back as history each turn); nothing is persisted or mutated.
+ * The "Ask" agent panel — a streaming chat grounded in the platform docs.
+ * Opens from the topbar Ask action. Conversation state is client-side (the
+ * transcript is sent back as history each turn, and kept in sessionStorage
+ * across a drawer close — see transcript-store). The agent itself changes
+ * nothing; a drafted proposal is applied only by the reader's own Apply,
+ * through the same write routes (and permissions) as the dashboard.
  */
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button
@@ -198,10 +201,6 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
   // Which surface this drawer is: the agent, or help topics (see useAskAvailability).
   const availability = useAskAvailability(askUiMode);
 
-  // `available === false` EXPLICITLY, not `!available`. A payload that does not
-  // carry the field (a proxy's generic envelope) would otherwise read as unavailable and replace the assistant with
-  // a help page — failing CLOSED, which is the opposite of what the probe
-  // promises everywhere else.
   // Rating an answer. Fire-and-forget on purpose: the verdict is recorded
   // locally the moment it is clicked, and a telemetry call that fails is not
   // something to interrupt a reader with.
@@ -214,6 +213,10 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
     void api.sendAskFeedback({ kind: 'answer', rating, sources }).catch(() => { /* telemetry only */ });
   }, []);
 
+  // `available === false` EXPLICITLY, not `!available`. A payload that does not
+  // carry the field (a proxy's generic envelope) would otherwise read as
+  // unavailable and replace the assistant with a help page — failing CLOSED,
+  // which is the opposite of what the probe promises everywhere else.
   const blocked = availability?.available === false ? availability : null;
   const helpOnly = askUiMode === 'help-topics' || blocked !== null;
 

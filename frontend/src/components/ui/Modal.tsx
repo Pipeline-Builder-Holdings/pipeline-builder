@@ -41,8 +41,10 @@ interface ModalProps {
    * The form inside has unsaved edits. Escape / backdrop / the X then ask before
    * discarding instead of closing outright, so a misplaced click can't wipe a
    * 20-field plugin edit or a half-written message with no warning and no undo.
-   * Explicit in-form actions (Cancel/Save) call `onClose` directly and bypass
-   * this, as they should.
+   * A footer Cancel asks too: pass `footer` as a function and wire Cancel to the
+   * `requestClose` it receives. Only a completed action (Save, Submit) calls
+   * `onClose` directly, and a form that stays open after saving resets what
+   * counts as dirty so its next close does not offer to discard saved edits.
    */
   dirty?: boolean;
   /** Body text for the discard prompt. Defaults to a generic warning. */

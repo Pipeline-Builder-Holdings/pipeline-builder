@@ -348,7 +348,7 @@ const pluginProposalStream = () => (async function* stream() {
 })();
 /** A connected OIDC login connection, so the SSO page renders its summary. */
 const ORG_DETAIL = {
-  id: 'org-2', orgName: 'Child Co', slug: 'childco', description: '', tier: 'team',
+  id: 'org-2', name: 'Child Co', slug: 'childco', description: '', tier: 'team',
   parentOrgId: null, childOrgCount: 0, memberCount: 3, createdAt: '2026-01-01T00:00:00Z',
 };
 /** A connected OIDC login connection, so the SSO page renders its summary. */
@@ -1584,8 +1584,8 @@ const CONTROLS: Control[] = [
     behaviour: {
       mount: page('../src/components/members/MembersTab'),
       guard: { isAdmin: true, isOrgAdminUser: true },
-      api: { listMfaResets: { requests: [{ id: 'r1', userId: 'u2', userEmail: 'b@c.test', reason: 'lost phone', requestedBy: 'u3', requestedAt: '2026-09-01T00:00:00Z', status: 'pending' }] } },
-      find: button(/^approve$/i),
+      api: { listMfaResets: { requests: [{ id: 'r1', organizationId: 'org-1', targetUserId: 'u2', targetEmail: 'b@c.test', reason: 'lost phone', requestedBy: 'u3', requestedByEmail: 'd@c.test', createdAt: '2026-09-01T00:00:00Z', expiresAt: '2026-09-04T00:00:00Z', status: 'pending' }] } },
+      find: button(/^approve the reset for b@c\.test$/i),
     },
   },
   {
@@ -2035,7 +2035,7 @@ const CONTROLS: Control[] = [
       router: { query: { orgId: 'org-2' }, pathname: '/dashboard/admin/orgs/[orgId]' },
       guard: { isSuperAdmin: true },
       gatedOn: 'systemAdmin',
-      api: { getOrganization: { organization: ORG_DETAIL } },
+      api: { getOrganization: ORG_DETAIL },
       find: button(/^move organization$/i),
     },
   },
@@ -2058,7 +2058,7 @@ const CONTROLS: Control[] = [
       router: { query: { orgId: 'org-2' }, pathname: '/dashboard/admin/orgs/[orgId]' },
       guard: { isSuperAdmin: true },
       gatedOn: 'systemAdmin',
-      api: { getOrganization: { organization: ORG_DETAIL } },
+      api: { getOrganization: ORG_DETAIL },
       find: button(/^edit$/i),
     },
   },
@@ -2080,7 +2080,7 @@ const CONTROLS: Control[] = [
       mount: page('../pages/dashboard/admin/orgs/[orgId]'),
       router: { query: { orgId: 'org-2', tab: 'entitlements' }, pathname: '/dashboard/admin/orgs/[orgId]' },
       guard: { isSuperAdmin: true },
-      api: { getOrganization: { organization: ORG_DETAIL } },
+      api: { getOrganization: ORG_DETAIL },
       find: button(/^grant incidents$/i),
     },
   },
@@ -3057,7 +3057,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   }),
   'billing GET /billing/admin/events': {
     category: 'sysadmin-console',
-    why: 'listBillingEvents in src/components/billing/BillingHistory.tsx — the fleet-wide event feed on the Billing admin page.',
+    why: 'listBillingEvents in src/components/billing/BillingHistory.tsx — the fleet-wide event feed, read only when the active org is the system org and the viewer holds subscriptions:read.',
   },
   'message GET /messages/support/queue': {
     category: 'sysadmin-console',
@@ -3615,7 +3615,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     'DELETE /messages/support/canned/:id',
   ], {
     category: 'sysadmin-console',
-    why: 'The canned-reply library. src/components/message/CannedResponseManager.tsx on pages/dashboard/admin/support.tsx authors, edits and retires templates; src/components/message/CannedResponsePicker.tsx inserts one into the staff reply box (never sends it — the value of a canned reply is the part the staff member then changes). The manager is not optional: without it nothing could CREATE a template, so the library stayed empty and the picker, which hides itself on an empty list, made the whole feature invisible. System-wide rather than per-tenant, so the table has no `org_id` and no RLS underneath, which is why even the READ is sysadmin-gated.',
+    why: 'The canned-reply library. src/components/message/CannedResponseManager.tsx on pages/dashboard/admin/support.tsx authors, edits and retires templates; src/components/message/CannedResponsePicker.tsx inserts one into the staff reply box (never sends it — the value of a canned reply is the part the staff member then changes). The manager is not optional: without it nothing could CREATE a template, so the library stayed empty and the picker, which hides itself on an empty list, made the whole feature invisible. System-wide rather than per-tenant, so the table has no `org_id` and no RLS underneath, which is why even the READ is gated on the system-org permission `support_content:write` (the page mounts the manager only for its holders).',
   }),
   ...group('billing', [
     'POST /billing/internal/support-incidents/:orgId/consume',
@@ -3626,21 +3626,21 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   }),
   'message PATCH /messages/support/bulk': {
     category: 'sysadmin-console',
-    why: 'Support queue console (pages/dashboard/admin/support.tsx, systemAdminOnly in nav.ts): the per-row checkbox plus the "Take all" / "Release all" / "Close all" bar. Bounded at 100 cases per request so one click cannot rewrite the queue, and it reports MOVED against REQUESTED — on a shared queue a stale selection is the normal case, not an edge one.',
+    why: 'Support queue console (pages/dashboard/admin/support.tsx, gated on `support_cases:write` in nav.ts): the per-row checkbox plus the "Take all" / "Release all" / "Close all" bar. Bounded at 100 cases per request so one click cannot rewrite the queue, and it reports MOVED against REQUESTED — on a shared queue a stale selection is the normal case, not an edge one.',
   },
   ...group('message', [
     'POST /messages/support/:id/notes',
     'DELETE /messages/support/:id/notes/:noteId',
   ], {
     category: 'sysadmin-console',
-    why: 'Support queue console (pages/dashboard/admin/support.tsx, systemAdminOnly in nav.ts): the collapsible "Internal notes" block from src/components/message/SupportCaseNotes.tsx — "Add note" and the per-note delete. Staff-only on BOTH ends, and more strictly than the rest of the case: notes are the one surface on a case the tenant must never see, which is why they live in their own TABLE rather than as a flag on `messages` — a flag there would leak from any read path that forgot the extra condition, while a separate table has to be joined deliberately.',
+    why: 'Support queue console (pages/dashboard/admin/support.tsx, gated on `support_cases:write` in nav.ts): the collapsible "Internal notes" block from src/components/message/SupportCaseNotes.tsx — "Add note" and the per-note delete. Staff-only on BOTH ends, and more strictly than the rest of the case: notes are the one surface on a case the tenant must never see, which is why they live in their own TABLE rather than as a flag on `messages` — a flag there would leak from any read path that forgot the extra condition, while a separate table has to be joined deliberately.',
   }),
   ...group('message', [
     'PATCH /messages/support/:id/assign',
     'PATCH /messages/support/:id/severity',
   ], {
     category: 'sysadmin-console',
-    why: 'Support queue console (pages/dashboard/admin/support.tsx, systemAdminOnly in nav.ts): "Take case" / "Release case" and the per-row Severity select. Staff-only rather than permission-gated for the same reason the routes are — `messages:read` is held by ordinary members in every tenant, and this surface spans all of them. Severity re-ranking is deliberately NOT offered to the tenant: they choose it at open, so a tenant-settable re-rank would let them pick the response target they are owed.',
+    why: 'Support queue console (pages/dashboard/admin/support.tsx, gated on `support_cases:write` in nav.ts): "Take case" / "Release case" and the per-row Severity select. Staff-only rather than permission-gated for the same reason the routes are — `messages:read` is held by ordinary members in every tenant, and this surface spans all of them. Severity re-ranking is deliberately NOT offered to the tenant: they choose it at open, so a tenant-settable re-rank would let them pick the response target they are owed.',
   }),
   'plugin DELETE /plugins/queue/dlq': { category: 'sysadmin-console', why: '"Purge DLQ" on pages/dashboard/build-queue.tsx, wrapped in a `plugin_queue:manage` check matching the route; the confirm is a StepUpModal whose token api.purgeDlq sends as X-Step-Up-Token (the route requires step-up).' },
   'quota PUT /quotas/:orgId': { category: 'sysadmin-console', why: '"Save" in src/components/quotas/QuotasAdmin.tsx, rendered only when the viewer holds `quotas:manage` (the `canEditQuotas` prop). Note the PAGE gate is quotas:read — the control-level check is what matches the route.' },
@@ -3701,7 +3701,7 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
   ], { category: 'sysadmin-console', why: "Toolchain console writes (pages/dashboard/toolchain.tsx, gated on toolchain:operate): edit notes, canary orgs, set as default (with the blast-radius confirm), deprecate, yank, delete, notify affected owners — each control on can('toolchain:operate'), and every route is toolchain:operate + system-org + aal2 + step-up, audited toolchain.*. A tenant Admin or a toolchain:manage holder never reaches the page or the routes." }),
   ...group('plugin', [
     'POST /plugins/toolchain-fixes/:id/approve', 'POST /plugins/toolchain-fixes/:id/reject',
-  ], { category: 'sysadmin-console', why: "The Toolchain console's \"Toolchain fixes\" card (src/components/toolchain/ToolchainFixesCard.tsx on pages/dashboard/toolchain.tsx's Releases tab): Approve / Reject a nightly toolchain release candidate, each through the card's own StepUpModal. The page is system-org-only (toolchain:operate nav entry); the card reads and decides only for can('plugins:write') — the routes' gate, requireSystemOrg + plugins:write + step-up, audited toolchain.fix.approved / toolchain.fix.rejected. A tenant never reaches the page or the routes." }),
+  ], { category: 'sysadmin-console', why: "The Toolchain console's \"Toolchain fixes\" card (src/components/toolchain/ToolchainFixesCard.tsx on pages/dashboard/toolchain.tsx's Releases tab): Approve / Reject a nightly toolchain release candidate, each through the card's own StepUpModal. The page is system-org-only (toolchain:operate nav entry); the card reads and decides only for can('plugins:write') — the page's toolchain:operate gate plus that make up the routes' gate, requireSystemOrgPermission('toolchain:operate') (system org + aal2) + plugins:write + step-up, audited toolchain.fix.approved / toolchain.fix.rejected. A tenant never reaches the page or the routes." }),
 
   // ── Driven by a control whose gate a mapped row already proves ───────────
   ...group('compliance', [

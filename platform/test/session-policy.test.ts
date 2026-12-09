@@ -19,7 +19,7 @@ jest.unstable_mockModule('../src/helpers/org-policy-lineage.js', () => ({
 }));
 
 const {
-  interactiveSessionEnd, interactiveSessionEndReason, interactiveSessionExpired, platformSessionLimits, resolveEffectiveSessionPolicy, sessionLimitsFor,
+  interactiveSessionEnd, interactiveSessionEndReason, platformSessionLimits, resolveEffectiveSessionPolicy, sessionLimitsFor,
 } = await import('../src/helpers/session-policy.js');
 
 const DAY = 86400_000;
@@ -106,7 +106,7 @@ describe('interactive session expiry', () => {
     ['past the maximum age however active', 31, 0, true],
     ['exactly at the idle bound', 7, 15, true],
   ])('%s', (_label, signedInDays, idleMinutes, expired) => {
-    expect(interactiveSessionExpired({ authTime: ago(signedInDays), lastActiveAt: minsAgo(idleMinutes) }, limits, now)).toBe(expired);
+    expect(interactiveSessionEndReason({ authTime: ago(signedInDays), lastActiveAt: minsAgo(idleMinutes) }, limits, now) !== null).toBe(expired);
   });
 
   it('names WHICH bound ended it', () => {
@@ -120,6 +120,6 @@ describe('interactive session expiry', () => {
     // so without this the slot would be inside both bounds forever.
     expect(interactiveSessionEndReason({ authTime: 'not-a-date', lastActiveAt: minsAgo(1) }, limits, now)).toBe('max-age');
     expect(interactiveSessionEndReason({ authTime: ago(1), lastActiveAt: 'not-a-date' }, limits, now)).toBe('idle');
-    expect(interactiveSessionExpired({ authTime: undefined as unknown as Date, lastActiveAt: minsAgo(1) }, limits, now)).toBe(true);
+    expect(interactiveSessionEndReason({ authTime: undefined as unknown as Date, lastActiveAt: minsAgo(1) }, limits, now)).toBe('max-age');
   });
 });

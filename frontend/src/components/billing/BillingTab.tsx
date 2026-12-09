@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { formatError } from '@/lib/constants';
 import { useRouter } from 'next/router';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
@@ -7,6 +7,8 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useBillingEnabledState, useBillingProvider } from '@/hooks/useBillingEnabled';
 import { useQuery } from '@/hooks/useQuery';
 import { useFetch } from '@/hooks/useFetch';
+import { hasPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { ALL_TIER_KEYS, getTierMeta, TIER_KEYS } from '@/lib/tiers';
 import { tierAvailabilityText } from '@/lib/addon-tiers';
 import { TabbedLayout as DashboardLayout } from '@/components/ui/TabbedPage';
@@ -229,30 +231,23 @@ export default function BillingTab() {
 
   // Monthly/annual toggle — shared by the Plans and Add-ons tabs (both price per
   // interval), so it's defined once and rendered on each.
+  const intervalOption = (value: BillingInterval, label: ReactNode) => (
+    <button
+      type="button"
+      aria-pressed={billingInterval === value}
+      onClick={() => setBillingInterval(value)}
+      className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+        billingInterval === value ? 'bg-brand-solid text-white' : 'text-fg-muted hover:text-fg'
+      }`}
+    >
+      {label}
+    </button>
+  );
   const intervalToggle = (
     <div className="flex justify-center">
-      <Card className="inline-flex items-center p-1">
-        <button
-          onClick={() => setBillingInterval('monthly')}
-          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-            billingInterval === 'monthly'
-              ? 'bg-brand-solid text-white'
-              : 'text-fg-muted hover:text-fg'
-          }`}
-        >
-          Monthly
-        </button>
-        <button
-          onClick={() => setBillingInterval('annual')}
-          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
-            billingInterval === 'annual'
-              ? 'bg-brand-solid text-white'
-              : 'text-fg-muted hover:text-fg'
-          }`}
-        >
-          Annual
-          <span className="ml-1 text-xs text-success">Save ~17%</span>
-        </button>
+      <Card className="inline-flex items-center p-1" role="group" aria-label="Billing interval">
+        {intervalOption('monthly', 'Monthly')}
+        {intervalOption('annual', <>Annual<span className="ml-1 text-xs text-success">Save ~17%</span></>)}
       </Card>
     </div>
   );
@@ -305,6 +300,7 @@ export default function BillingTab() {
                 subscription={subscription}
                 canChangePlan={canChangePlan}
                 selfService={billingProvider !== 'aws-marketplace'}
+                portalAvailable={billingProvider === 'stripe'}
                 actionLoading={busy}
                 portalLoading={portalLoading}
                 onReactivate={handleReactivate}
@@ -464,7 +460,7 @@ export default function BillingTab() {
 
             {/* Billing history events (credit applied/consumed/exhausted, discounts,
                 combos), paged on the server. Self-fetching on demand. */}
-            <BillingHistory isSuperAdmin={isSuperAdmin} />
+            <BillingHistory fleetWide={isSystemOrgActive(user) && hasPermission(user, 'subscriptions:read')} />
           </div>
         )}
 

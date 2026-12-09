@@ -193,6 +193,15 @@ describe('promoteKeptSetupImage', () => {
     expect(mockAudit.mock.calls[2]![0]).toMatchObject({ targetId: 'p-new', details: expect.objectContaining({ refusedFor: 'PLUGIN_VULN_GATE', waived: 1 }) });
   });
 
+  it('REGRESSION: a stored promotion whose kept row cannot be dropped still answers the stored version (not a 500)', async () => {
+    const id = await keep();
+    process.env.PLUGIN_VULN_WAIVERS = 'trivy@1.0.0:2099-12-31:CVE-2026-1';
+    db.failNextDelete('plugin_kept_setup_images', new Error('connection reset'));
+    const out = await kept.promoteKeptSetupImage(id, SYSTEM);
+    expect(out.plugin).toEqual({ id: 'p-new', name: 'trivy', version: '1.0.0', imageDigest: DIGEST });
+    expect(mockAudit.mock.calls.map((c: any) => c[0].action)).toContain('plugin.setup_image.promoted');
+  });
+
   it('refuses a compliance BLOCK the same way', async () => {
     const id = await keep();
     mockEstablishImageFacts.mockResolvedValueOnce({ ...FACTS, vulnCriticalFixable: 0, findings: [] });

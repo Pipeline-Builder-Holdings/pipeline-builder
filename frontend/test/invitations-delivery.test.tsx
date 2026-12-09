@@ -28,7 +28,7 @@ jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks'
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
 jest.mock('@/hooks/useOrgHierarchy', () => require('./helpers/pageMocks').orgHierarchyModule());
 
-const mockRouter = { query: {}, pathname: '/dashboard/invitations', asPath: '/dashboard/invitations', isReady: true, replace: jest.fn<AnyFn>(), push: jest.fn<AnyFn>() };
+const mockRouter: { query: Record<string, string>; [k: string]: unknown } = { query: {}, pathname: '/dashboard/invitations', asPath: '/dashboard/invitations', isReady: true, replace: jest.fn<AnyFn>(), push: jest.fn<AnyFn>() };
 jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => mockRouter));
 jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 
@@ -238,5 +238,29 @@ describe('invitations composer — clean-send auto-close', () => {
     act(() => { fireEvent.click(confirm); fireEvent.click(confirm); });
     await act(async () => { resolve({ success: true }); });
     expect(revokeInvitation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('invitations composer — the `?email=` handoff from Add member', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRouter.query = {};
+  });
+
+  it('opens the composer prefilled for someone who can send', async () => {
+    mockAuthGuard({ isAdmin: true, can: () => true });
+    mockRouter.query = { email: 'new@x.io' };
+    render(<InvitationsPage />);
+    const dialog = await screen.findByRole('dialog');
+    expect((within(dialog).getByRole('textbox', { name: /email/i }) as HTMLTextAreaElement).value).toBe('new@x.io');
+    expect(mockRouter.replace).toHaveBeenCalled();
+  });
+
+  it('does not open a composer whose send would be refused (read-only session), but still drops the param', async () => {
+    mockAuthGuard({ isAdmin: true, isReadOnly: true, can: () => false, user: { id: 'me', organizationId: 'org-1', permissions: ['invitations:manage'] } });
+    mockRouter.query = { email: 'new@x.io' };
+    render(<InvitationsPage />);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

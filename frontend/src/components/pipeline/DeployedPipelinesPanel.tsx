@@ -3,12 +3,14 @@ import { useDelete } from '@/hooks/useDelete';
 import { Cloud, RefreshCw, X } from 'lucide-react';
 import { Disclosure } from '@/components/ui/Disclosure';
 import { Modal } from '@/components/ui/Modal';
+import { ModalFooter } from '@/components/ui/ModalFooter';
 import { ResourceList } from '@/components/ui/ResourceList';
 import api from '@/lib/api';
 import { formatRelativeTime } from '@/lib/relative-time';
 import { formatDateTime } from '@/lib/format';
 import { formatError } from '@/lib/constants';
 import { IconButton } from '@/components/ui/IconButton';
+import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { identityMismatchText } from '@/lib/pipeline-identity-mismatch';
 import type { RegistryIdentityMismatch } from '@/lib/api/domains/pipelines';
 
@@ -44,7 +46,10 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
   // Tracks "have we fetched once?" — distinct from rows so that an empty
   // list is still treated as loaded and we don't refetch on every reopen.
   const [loaded, setLoaded] = useState(false);
+  // The load's error replaces the list (with Retry); a failed Remove or Load
+  // more is said above the rows already shown, which stay.
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // The server's total, so the badge and the list cover every deployment,
   // not just the first page.
@@ -54,6 +59,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
   const fetchRegistry = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setActionError(null);
     try {
       const res = await api.listPipelineRegistry({ limit: REGISTRY_PAGE, offset: 0 });
       if (res.success && res.data) {
@@ -73,7 +79,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
   /** Append the next page. */
   const loadMore = async () => {
     setLoadingMore(true);
-    setError(null);
+    setActionError(null);
     try {
       const res = await api.listPipelineRegistry({ limit: REGISTRY_PAGE, offset: rows.length });
       if (res.success && res.data) {
@@ -81,10 +87,10 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
         setRows((prev) => [...prev, ...res.data.registry.filter((r) => !seen.has(r.id))]);
         setTotal(res.data.pagination?.total ?? total);
       } else {
-        setError('Failed to load more of the registry');
+        setActionError('Failed to load more of the registry');
       }
     } catch (err) {
-      setError(formatError(err, 'Failed to load more of the registry'));
+      setActionError(formatError(err, 'Failed to load more of the registry'));
     } finally {
       setLoadingMore(false);
     }
@@ -103,7 +109,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
   // it: a removal refused pending re-auth lands once the person confirms.
   const del = useDelete<RegistryRow>(
     async (row) => {
-      setError(null);
+      setActionError(null);
       const res = await api.deletePipelineRegistry(row.id);
       if (!res.success) throw new Error('Failed to remove registry entry');
     },
@@ -111,7 +117,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
       setRows((prev) => prev.filter((r) => r.id !== row.id));
       setTotal((t) => Math.max(0, t - 1));
     },
-    (err) => setError(formatError(err, 'Failed to remove registry entry')),
+    (err) => setActionError(formatError(err, 'Failed to remove registry entry')),
   );
   const removing = del.loading ? del.target?.id ?? null : null;
 
@@ -149,6 +155,7 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
             and remove-confirm flow. Refresh button + count live in the
             Disclosure summary above; we hide ResourceList's header entirely
             (no filter, no refresh) to preserve the existing UX. */}
+        <ErrorAlert message={actionError} onDismiss={() => setActionError(null)} className="mb-2" />
         <ResourceList<RegistryRow>
           variant="inline"
           loading={loading}
@@ -214,8 +221,18 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
       {del.target && (
         <Modal
           title="Remove from registry"
-          onClose={() => removing ? undefined : del.close()}
+          onClose={del.close}
+          busy={!!removing}
           maxWidth="max-w-md"
+          footer={(
+            <ModalFooter
+              onCancel={del.close}
+              onConfirm={() => void del.confirm()}
+              loading={!!removing}
+              confirmVariant="danger"
+              confirmLabel={del.loading ? 'Removing…' : 'Remove record'}
+            />
+          )}
         >
           <div className="space-y-3 text-sm">
             <p className="text-fg-muted">
@@ -223,22 +240,6 @@ export function DeployedPipelinesPanel({ canWrite = false }: { canWrite?: boolea
             </p>
             <div className="p-3 rounded border border-warning-border bg-warning-bg text-warning-strong text-xs">
               This only removes the platform&apos;s record. It does NOT delete the CloudFormation stack or pipeline. Use this to reconcile drift when the AWS stack was already deleted out-of-band.
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                onClick={del.close}
-                disabled={!!removing}
-                className="px-4 py-1.5 text-sm border border-default rounded-md text-fg-muted hover:bg-surface-muted"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => void del.confirm()}
-                disabled={!!removing}
-                className="px-4 py-1.5 text-sm bg-red-600 text-white rounded-md hover:bg-red-700 disabled:opacity-50"
-              >
-                {del.loading ? 'Removing…' : 'Remove record'}
-              </button>
             </div>
           </div>
         </Modal>

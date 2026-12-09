@@ -32,6 +32,7 @@ import { Card } from '@/components/ui/Card';
 import { SectionCard } from '@/components/reports/stakeholder/ReportReview';
 import type { ComposedSection } from '@/lib/api/domains/stakeholder-reports';
 import { getSharedReport, sharedReportPdfUrl, type SharedReport } from '@/lib/api/domains/stakeholder-reports-public';
+import { ApiError } from '@/lib/api/errors';
 import { tokenFromQuery } from '@/lib/plugin-submissions/status';
 
 type State =
@@ -39,6 +40,19 @@ type State =
   | { kind: 'ready'; report: SharedReport; expiresAt: string }
   | { kind: 'gone' }
   | { kind: 'error' };
+
+/** A shared-report payload as the client hands it over (envelope already unwrapped). */
+function isSharedPayload(v: unknown): v is { report: SharedReport; expiresAt: string } {
+  if (!v || typeof v !== 'object') return false;
+  const { report, expiresAt } = v as { report?: unknown; expiresAt?: unknown };
+  return !!report && typeof report === 'object' && typeof expiresAt === 'string';
+}
+
+/** The API's refusal of the link itself, as opposed to the server failing to answer. */
+function isRefusal(err: unknown): boolean {
+  const status = err instanceof ApiError ? err.statusCode : 0;
+  return status >= 400 && status < 500 && status !== 429;
+}
 
 export default function SharedReportPage() {
   const router = useRouter();
@@ -52,17 +66,18 @@ export default function SharedReportPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await getSharedReport(token, { signal: controller.signal });
+        const payload = await getSharedReport(token, { signal: controller.signal });
         if (cancelled) return;
-        if (res.success && res.data) setState({ kind: 'ready', report: res.data.report, expiresAt: res.data.expiresAt });
-        // A non-2xx is the server's single indistinguishable refusal. It is not an error to
-        // report as a fault — the link simply does not work any more.
+        // `anonymousRequest` has already unwrapped the `{ success, data }` envelope, so
+        // the payload IS `{ report, expiresAt }`. Anything else is not a readable report.
+        if (isSharedPayload(payload)) setState({ kind: 'ready', report: payload.report, expiresAt: payload.expiresAt });
         else setState({ kind: 'gone' });
       } catch (err) {
         if (cancelled || controller.signal.aborted) return;
-        // A TRANSPORT failure is different from a refused link, and conflating them would
-        // tell somebody with a perfectly good link to go and ask for a new one.
-        setState({ kind: (err as { statusCode?: number }).statusCode ? 'gone' : 'error' });
+        // The server's refusal is one indistinguishable 4xx: the link simply does not work
+        // any more. A transport failure, a 5xx or a rate limit is different, and conflating
+        // them would tell somebody with a perfectly good link to go and ask for a new one.
+        setState({ kind: isRefusal(err) ? 'gone' : 'error' });
       }
     })();
     return () => { cancelled = true; controller.abort(); };

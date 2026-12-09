@@ -69,13 +69,18 @@ export function registerBlobRoutes(router: Router): void {
       throw err;
     }
 
-    // Stream the body. If the registry omitted Content-Length on the GET
-    // (unlikely after a successful HEAD with it set), byte-count the
-    // stream and abort on overrun.
+    // Stream the body, byte-counting it and aborting on overrun (the GET may
+    // omit Content-Length even after a HEAD that carried one).
     let stream;
     try {
       const got = await getBlobStream(name, digest);
       stream = got.stream;
+      // The HEAD's answer is not a promise about the GET: refuse a body the GET
+      // itself announces as over the cap before a byte (or its length) is sent.
+      if (got.contentLength !== undefined && got.contentLength > MAX_BLOB_PROXY_BYTES) {
+        stream.destroy();
+        return sendError(res, 413, OVERSIZE_MESSAGE, ErrorCode.PAYLOAD_TOO_LARGE);
+      }
       res.setHeader('Content-Type', got.contentType);
       if (got.contentLength !== undefined) {
         res.setHeader('Content-Length', String(got.contentLength));

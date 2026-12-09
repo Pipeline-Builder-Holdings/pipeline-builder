@@ -33,9 +33,9 @@ const logger = createLogger('ecosystem-submission-config');
 // -----------------------------------------------------------------------------
 
 /** Entries an anonymous package may hold (a tenant upload may hold far more). */
-export const ANONYMOUS_MAX_ENTRIES = 2_000;
+const ANONYMOUS_MAX_ENTRIES = 2_000;
 /** Extracted bytes an anonymous package may expand to, as a multiple of `SUBMISSION_MAX_ZIP_BYTES`. */
-export const ANONYMOUS_EXPANSION_FACTOR = 10;
+const ANONYMOUS_EXPANSION_FACTOR = 10;
 /** The magic link's lifetime. */
 export const VERIFY_TOKEN_TTL_MS = 30 * 60_000;
 
@@ -76,7 +76,7 @@ export function submissionConfig(): SubmissionConfig {
  * consumer of an anonymous zip — inspect, submit and the quarantine worker —
  * parses with these, never the tenant-upload limits (GBs, 10 000 entries).
  */
-export function anonymousExtractOptions(cfg: SubmissionConfig = submissionConfig()): Required<ParseZipOptions> {
+function anonymousExtractOptions(cfg: SubmissionConfig = submissionConfig()): Required<ParseZipOptions> {
   return {
     limits: { maxBytes: cfg.maxZipBytes * ANONYMOUS_EXPANSION_FACTOR, maxEntries: ANONYMOUS_MAX_ENTRIES },
     extractRoot: cfg.extractDir,
@@ -115,7 +115,7 @@ export async function withExtractSlot<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** What a flag-on instance is missing (empty = nothing). Every item fails the path closed. */
-export function missingConfiguration(cfg: SubmissionConfig = submissionConfig()): string[] {
+function missingConfiguration(cfg: SubmissionConfig = submissionConfig()): string[] {
   const missing: string[] = [];
   if (!cfg.powSecret) missing.push('SUBMISSION_POW_SECRET');
   if (!cfg.emailHashSecret) missing.push('SUBMISSION_EMAIL_HASH_SECRET');
@@ -129,7 +129,7 @@ let warnedMissing = false;
  * Whether the anonymous path is served right now: the flag, every secret, and
  * outbound email (cached 60 s, fail closed).
  */
-export async function submissionsAvailable(): Promise<boolean> {
+async function submissionsAvailable(): Promise<boolean> {
   if (!isAnonymousSubmissionsEnabled()) return false;
   const missing = missingConfiguration();
   if (missing.length > 0) {

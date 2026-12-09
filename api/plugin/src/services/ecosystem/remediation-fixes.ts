@@ -77,7 +77,7 @@ async function updateRemediation(id: string, patch: Partial<PluginRemediation>):
  * needs. Its actor id is SYSTEM_PLUGIN_REMEDIATION, so the request's audit
  * entries are separable from a person's.
  */
-export function remediationSubmitter(): Caller {
+function remediationSubmitter(): Caller {
   return {
     userId: SYSTEM_PLUGIN_REMEDIATION,
     orgId: SYSTEM_ORG_ID.toLowerCase(),
@@ -192,7 +192,7 @@ function livePipelineClient(): ContractHttpClient {
  * `rolling_out` when the rollout starts. Returns whether it started (or was
  * already running). Never throws.
  */
-export async function startOfficialFixRollout(remediationId: string): Promise<boolean> {
+async function startOfficialFixRollout(remediationId: string): Promise<boolean> {
   if (!remediationNoticesEnabled()) return false;
   try {
     const row = await remediationById(remediationId);

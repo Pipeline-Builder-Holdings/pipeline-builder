@@ -233,6 +233,8 @@ export default function QuotasTab() {
   }
 
   function handleSelectOrg(orgId: string) {
+    // Re-selecting the open org is not a switch: keep the edits, ask nothing.
+    if (orgId === selectedOrgId) return;
     // Switching orgs throws away unsaved quota edits — ask in-app rather than
     // through the browser's unstyled confirm.
     if (dirty) { setPendingOrgSwitch(orgId); return; }
@@ -362,7 +364,6 @@ export default function QuotasTab() {
       atRisk={atRisk}
       atRiskThreshold={atRiskThreshold}
       setAtRiskThreshold={setAtRiskThreshold}
-      user={user}
       setSearchFilter={setSearchFilter}
       handleSelectOrg={handleSelectOrg}
       handleReset={handleReset}

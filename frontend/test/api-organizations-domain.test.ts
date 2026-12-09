@@ -55,6 +55,13 @@ describe('organizationsApi', () => {
     expect(JSON.stringify(calls[0]!.init)).toContain('X-Step-Up-Token');
   });
 
+  it('forwards the step-up token on the operator seat-limit override (the route requires one)', async () => {
+    const { core, calls } = fakeCore();
+    await organizationsApi(core).setOrganizationSeatLimit('org-1', 25, 'su-token');
+    expect(calls[0]).toMatchObject({ path: '/api/organization/org-1/seat-limit', init: { method: 'PUT', body: '{"seats":25}' } });
+    expect((calls[0]!.init!.headers as Record<string, string>)['X-Step-Up-Token']).toBe('su-token');
+  });
+
   it('the export reads the body as text, with no timeout (it streams)', async () => {
     const { core, calls } = fakeCore();
     await expect(organizationsApi(core).exportOrganization('org-1')).resolves.toBe('{"org":1}');

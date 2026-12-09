@@ -1,7 +1,7 @@
 'use client';
 
 import { Badge } from '@/components/ui/Badge';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useRef } from 'react';
 import { ShieldOff, Check, X, Plus, Clock, Trash2, Upload, CalendarClock } from 'lucide-react';
 import api from '@/lib/api';
 import { useMutation } from '@/hooks/useMutation';
@@ -55,17 +55,10 @@ function toExpiryInstant(cell: string): string | null {
 export default function ExemptionManager({ readOnly = false, sessionReadOnly = false }: ExemptionManagerProps) {
   const canRequest = !sessionReadOnly;
   const toast = useToast();
-  // Read toast via a ref so the fetcher closure stays referentially stable —
-  // useServerPagination compares filters by JSON, but the fetcher itself is
-  // tracked by ref and we don't want toast-context churn to thrash it.
-  const toastRef = useRef(toast);
-  toastRef.current = toast;
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<{ ruleId: string; entityType: 'plugin' | 'pipeline'; entityId: string; entityName: string; reason: string }>({ ruleId: '', entityType: 'plugin', entityId: '', entityName: '', reason: '' });
   const [rejectingId, setRejectingId] = useState<string | null>(null);
-  // Submit had no in-flight state: repeated clicks fired N create calls, and an
-  // incomplete form did nothing at all (a bare `return`) with no explanation.
   const [rejectionReason, setRejectionReason] = useState('');
   /** The exemption whose review (approve / reject) is in flight — a second
    *  click would send a second `PUT /:id/review`, which the server refuses. */
@@ -89,10 +82,10 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     setLimit,
     refetch: fetchExemptions,
   } = useServerPagination<ComplianceExemption, { status: string }>(
-    async ({ offset, limit, filters }) => {
+    async ({ offset, limit, filters, signal }) => {
       const params: Record<string, string | number> = { limit, offset };
       if (filters.status) params.status = filters.status;
-      const res = await api.getExemptions(params);
+      const res = await api.getExemptions(params, { signal });
       // A refused read is an error, not "no exemptions": an empty list here reads
       // as "nothing is exempted" while exemptions may well be in force.
       if (!res.success || !res.data) throw new Error(res.message || 'Failed to load exemptions');
@@ -105,11 +98,6 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     },
     { status: statusFilter },
   );
-
-  // Surface fetch errors as toasts.
-  useEffect(() => {
-    if (fetchError) toastRef.current.error(fetchError.message || 'Failed to load exemptions');
-  }, [fetchError]);
 
   const create = useMutation({
     fn: async (data: typeof form) => {
@@ -128,7 +116,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     onSuccess: () => {
       setShowForm(false);
       setForm({ ruleId: '', entityType: 'plugin', entityId: '', entityName: '', reason: '' });
-      toastRef.current.success('Exemption requested');
+      toast.success('Exemption requested');
       fetchExemptions();
     },
   });
@@ -144,10 +132,10 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
     setReviewingId(id);
     try {
       await api.reviewExemption(id, 'approved');
-      toastRef.current.success('Exemption approved');
+      toast.success('Exemption approved');
       fetchExemptions();
     } catch (err) {
-      toastRef.current.error(formatError(err, 'Failed to approve exemption'));
+      toast.error(formatError(err, 'Failed to approve exemption'));
     } finally {
       setReviewingId(null);
     }
@@ -160,10 +148,10 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
       await api.reviewExemption(id, 'rejected', rejectionReason || undefined);
       setRejectingId(null);
       setRejectionReason('');
-      toastRef.current.success('Exemption rejected');
+      toast.success('Exemption rejected');
       fetchExemptions();
     } catch (err) {
-      toastRef.current.error(formatError(err, 'Failed to reject exemption'));
+      toast.error(formatError(err, 'Failed to reject exemption'));
     } finally {
       setReviewingId(null);
     }
@@ -173,8 +161,8 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
   // completes and refreshes once the person confirms in the global dialog.
   const del = useDelete<{ id: string; label: string }>(
     (ex) => api.deleteExemption(ex.id),
-    () => { toastRef.current.success('Exemption deleted'); fetchExemptions(); },
-    (err) => toastRef.current.error(formatError(err, 'Failed to delete exemption')),
+    () => { toast.success('Exemption deleted'); fetchExemptions(); },
+    (err) => toast.error(formatError(err, 'Failed to delete exemption')),
   );
 
   // Bulk-import exemptions from a user-uploaded CSV.
@@ -305,7 +293,7 @@ export default function ExemptionManager({ readOnly = false, sessionReadOnly = f
       // 30th" covers the 30th.
       await api.extendExemptionExpiry(id, localDayEndIso(extendDay));
       closeExtend();
-      toastRef.current.success('Exemption expiry extended');
+      toast.success('Exemption expiry extended');
       fetchExemptions();
     } catch (err) {
       setExtendError(formatError(err, 'Failed to extend the exemption'));

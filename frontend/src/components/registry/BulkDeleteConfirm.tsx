@@ -136,7 +136,18 @@ export function BulkDeleteConfirm({ repo, refs, onClose, onProgress, onDone }: B
         return;
       }
       try {
-        const res = await api.deleteImageManifest(repo, leadRef);
+        const res = await api.deleteImageManifest(repo, leadRef).catch((err: unknown) => {
+          // The registry refuses a tag delete that would take other tags with it
+          // (409 `digest-shared-by-tags`). When this selection holds every one of
+          // them, deleting the digest is exactly what was asked; otherwise an
+          // unselected tag would go too, so the refusal stands.
+          const d = err instanceof ApiError && err.statusCode === 409 ? err.details : undefined;
+          if (d?.reason === 'digest-shared-by-tags' && typeof d.digest === 'string' && Array.isArray(d.otherTags)
+            && d.otherTags.every((t) => groupRefs.includes(t as string))) {
+            return api.deleteImageManifest(repo, d.digest);
+          }
+          throw err;
+        });
         const digest = res.data?.digest ?? known;
         if (digest) deletedDigests.add(digest);
         groupRefs.forEach((r) => settle(r, digest));

@@ -172,7 +172,6 @@ export function readableSignal(token: string): string {
   if (token === 'crossover') return 'your add-ons costing more than the next plan';
   if (token === 'co_occurrence') return 'several limits under pressure at once';
   if (token === 'sustained_pressure') return 'sustained use near a limit';
-  if (token.startsWith('pressure:')) return '';
-  if (token.startsWith('candidate_tier:')) return '';
+  // `pressure:<dim>`, `candidate_tier:<tier>` and anything unknown are internal.
   return '';
 }

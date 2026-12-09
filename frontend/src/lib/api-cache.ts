@@ -75,6 +75,9 @@ export const queryTags = {
   /** Every org's members, or one org's. */
   orgMembers: (orgId?: string) => (orgId ? `${PREFIX.orgMembers}${orgId}?` : PREFIX.orgMembers),
   complianceRules: PREFIX.complianceRules,
+  /** The active org's subscription and everything billed from it (the
+   *  itemized current charges): every billing write invalidates it. */
+  subscription: PREFIX.subscription,
 } as const;
 
 type PipelineParams = Record<string, string>;

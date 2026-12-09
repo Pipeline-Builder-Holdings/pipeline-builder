@@ -99,6 +99,28 @@ describe('POST /reports/ingest-health', () => {
     expect(mockSendSuccess).toHaveBeenCalledWith(expect.anything(), 200, { ok: true });
   });
 
+  it('reads a body orgId the way the token\'s org is read (trimmed, lower case)', async () => {
+    // The token's org is normalized once (getIdentity), so the row the Reports
+    // page reads is keyed lower case. A body value kept as sent wrote a row the
+    // org's own GET never finds — and a tenant key naming its OWN org in another
+    // case was refused as cross-org.
+    await getHandler()({
+      __orgId: 'tenant-a',
+      user: { scope: 'reporting:ingest' },
+      body: { orgId: ' TENANT-A ', forwarded: 1 },
+    }, res());
+    expect(mockSendError).not.toHaveBeenCalled();
+    expect(mockRecordHealth).toHaveBeenCalledWith('tenant-a', { forwarded: 1 });
+
+    jest.clearAllMocks();
+    await getHandler()({
+      __orgId: '000000000000000000000001',
+      user: { scope: 'reporting:ingest' },
+      body: { orgId: 'Tenant-B', forwarded: 2 },
+    }, res());
+    expect(mockRecordHealth).toHaveBeenCalledWith('tenant-b', { forwarded: 2 });
+  });
+
   it('refuses a TENANT key naming another org, and never writes that org\'s row', async () => {
     // `reporting:ingest` is the only gate here and a tenant's own ingest key
     // carries it, so an unconditional body orgId let any tenant overwrite

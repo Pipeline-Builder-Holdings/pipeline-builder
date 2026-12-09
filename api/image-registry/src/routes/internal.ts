@@ -32,13 +32,14 @@ import { callerOrg } from './internal-caller.js';
 import { registerPublicationRoutes } from './internal-publications.js';
 import { tunables } from '../config/tunables.js';
 import { deleteCosignCompanions } from '../services/cosign-tags.js';
+import { deleteManifestIfPresent, planManifestDelete } from '../services/manifest-delete.js';
 import { QUARANTINE_PREFIX, inQuarantineNamespace, orgNamespace, repoOwnerOrgId } from '../services/namespaces.js';
 import {
   PluginSigningError,
   signPluginImage,
 } from '../services/plugin-signing.js';
 import { mintQuarantineCredential } from '../services/quarantine-credential.js';
-import { deleteManifest, deleteTag, headManifest, isNotFound } from '../services/registry-client.js';
+import { deleteTag, getManifest, headManifest, isNotFound } from '../services/registry-client.js';
 import { deleteOrgNamespace, deleteQuarantineRepository } from '../services/registry-gc.js';
 import { sizeLabel } from '../services/size-label.js';
 import { readOrgStorageUsage } from '../services/storage-snapshot.js';
@@ -69,17 +70,27 @@ export const STORAGE_USAGE_PATH = contractRoute(C.orgStorageUsage, MOUNT).replac
 
 /**
  * Delete one manifest by digest plus the cosign `.sig` / `.att` companion tags
- * signed for it. Companions first: a signature with no image is litter, an
- * image with a signature but no catalog row is the thing being removed. Every
- * step tolerates 404, so a retried discard converges. Returns manifests deleted.
+ * signed for it — and, for a multi-arch index (every BuildKit plugin build: the
+ * image plus its provenance), the child manifests no surviving tag still needs,
+ * with their companions. Companions first: a signature with no image is
+ * litter, an image with a signature but no catalog row is the thing being
+ * removed. Every step tolerates 404, so a retried discard converges. Returns
+ * manifests deleted, or `'listed'` (nothing deleted) when the digest is a child
+ * a surviving tagged index still lists — deleting it would break that tag.
  */
-async function deleteSignedManifest(repository: string, digest: string): Promise<number> {
-  let deleted = await deleteCosignCompanions(repository, digest);
+async function deleteSignedManifest(repository: string, digest: string): Promise<number | 'listed'> {
+  let children: string[] = [];
   try {
-    await deleteManifest(repository, digest);
-    deleted++;
+    const plan = await planManifestDelete(repository, await getManifest(repository, digest));
+    if (plan.listedByLiveIndex) return 'listed';
+    children = plan.children;
   } catch (err) {
     if (!isNotFound(err)) throw err;
+  }
+  let deleted = 0;
+  for (const d of [digest, ...children]) {
+    deleted += await deleteCosignCompanions(repository, d);
+    if (await deleteManifestIfPresent(repository, d)) deleted++;
   }
   return deleted;
 }
@@ -133,8 +144,6 @@ function discardContext(raw: unknown): DiscardContext {
  * operator's to move.
  */
 const SBOM_MAX_BYTES = tunables.sbomMaxBytes;
-
-/** Human spelling of {@link SBOM_MAX_BYTES} for the refusal message. */
 
 /**
  * Stream the request body to a file, refusing past {@link SBOM_MAX_BYTES}.
@@ -353,6 +362,11 @@ export function createInternalRoutes(): Router {
       const why = discardContext(context);
 
       const deleted = await deleteSignedManifest(repository, digest);
+      if (deleted === 'listed') {
+        return sendError(res, 409,
+          `${repository}@${digest} is a per-architecture image of a multi-arch tag that is still in place; nothing was deleted.`,
+          ErrorCode.CONFLICT);
+      }
       ctx.log('COMPLETED', 'Discarded plugin image', { repository, digest, deleted, scope: discardScope(why) });
       if (deleted > 0) {
         // The org's figure is measured, not metered: re-measure it now so a

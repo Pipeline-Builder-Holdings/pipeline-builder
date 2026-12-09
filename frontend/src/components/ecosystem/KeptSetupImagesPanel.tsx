@@ -106,9 +106,10 @@ export function KeptSetupImagesPanel({ can }: { can: (permission: Permission) =>
                     variant="secondary"
                     className="text-xs"
                     onClick={() => void promote(img)}
-                    disabled={!mayModerate || promoteM.pending}
+                    disabled={promoteM.pending}
+                    disabledReason={mayModerate ? undefined : 'Requires plugins:moderate'}
                     aria-label={`Promote ${img.pluginName}@${img.pluginVersion}`}
-                    title={mayModerate ? 'Re-run the current gates and store the version if it passes' : 'Requires plugins:moderate'}
+                    title="Re-run the current gates and store the version if it passes"
                   >
                     {promoteM.pending && busy === img.id ? <LoadingSpinner size="sm" /> : null}
                     Promote

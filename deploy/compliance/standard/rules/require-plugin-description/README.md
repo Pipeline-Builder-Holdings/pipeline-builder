@@ -11,7 +11,7 @@ Ensures every plugin has a non-empty description field so users can understand w
 
 | Field | Operator | Value |
 |-------|----------|-------|
-| `description` | `exists` | — |
+| `description` | `notEmpty` | — |
 
 ## Rationale
 

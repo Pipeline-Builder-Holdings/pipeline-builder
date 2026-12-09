@@ -197,7 +197,7 @@ Tenant routes: each only submits a request or narrows the caller's own reach; ev
 | `POST` | `/plugins/publisher/listings/:listingId/deprecate` | `{ version, message }` — deprecate one of the publisher's own listed versions at once, without review (it only narrows: lookup warns, AI selection skips it, installers are notified (N14)); a message is required; there is no tenant un-deprecate. Answers the listing (`plugins:publish`) |
 | `GET` | `/plugins/publisher/advisories` | `{ advisories }` on the publisher's own listings: `published` and `withdrawn` ones for any member; a `publishers:manage` holder also sees the embargoed drafts (`plugins:read`) |
 | `GET` | `/plugins/publisher/incoming-transfers` | Open transfers offered to the org's publisher, paged (`?limit=` default 50, max 200; `?cursor=`) → `{ requests, nextCursor }` (`publishers:manage`) |
-| `GET` | `/plugins/publish-requests` | The publisher's requests, newest first; `?status=open\|decided\|pending\|pending_second_approval\|approved\|rejected\|withdrawn`, paged (`?limit=` default 50, max 200; `?cursor=`) → `{ requests, nextCursor }` (`plugins:read`) |
+| `GET` | `/plugins/publish-requests` | The publisher's requests, newest first; `?status=open\|decided\|pending\|pending_second_approval\|approved\|rejected\|withdrawn`, paged (`?limit=` default 50, max 200; `?cursor=`) → `{ requests, nextCursor }`; `advisory` requests (embargoed drafts) are listed only to a `publishers:manage` holder (`plugins:read`) |
 | `GET` | `/plugins/publish-requests/draft?pluginId=` | The request form for a version: `kind` (`new_listing` / `new_version`), the submit `gates`, the effective catalog metadata with each field's source (and, for a new version, the live listing's value), and the changed-fields `listingUpdateOffer` (`plugins:publish`) |
 | `POST` | `/plugins/publish-requests` | Submit `{ kind, … }`: `new_listing` / `new_version` `{ pluginId, metadata?, securityFixAdvisoryId?, breaking? }`, `listing_update` `{ listingId, metadata, sources? }`, `yank` `{ listingId, version, reason, securityFixAdvisoryId? }`, `unpause` `{ listingId, version? }`, `transfer` `{ listingId, target: { targetPublisherHandle } }`, `claim` `{ target: { handle } \| { listingId } \| { name } }` (a community listing, by id or name), `profile_change` `{ target: { handle?, displayName? } }`, `advisory` `{ listingId, advisory: { affectedRange, severity, summary, detailsMd?, cveIds?, fixedVersion? } }` (a private security-advisory draft only the system org publishes; audited `plugin.advisory.create`), `verify` `{ application: { domain?, notes? } }` (eligibility checked automatically: 403 `VERIFIED_PLAN_REQUIRED`, 409 `VERIFIED_DOMAIN_REQUIRED` / `VERIFIED_OWNER_MFA_REQUIRED`, 503 when it can't be checked; `details.checks`) → 201 `{ request, autoApproved }` (`request.executing` while an automatic approval is still publishing or retrying). Version kinds pin the image digest and freeze the version. Failing gates → 409 `PUBLISH_GATE_FAILED` (`details.gates`); listings limit → 429 `QUOTA_EXCEEDED` (`details.quotaType: listings`); stale terms → 403 `PUBLISHER_TERMS_REQUIRED`; an open request of the same kind for the same target → 409 `DUPLICATE_ENTRY` (`details.requestId`); team org → 403 `PUBLISHER_ROOT_ORG_REQUIRED`; publishing off on the instance → 403 `PLUGIN_PUBLISHING_DISABLED`. `unpause`, `transfer`, `claim` and `profile_change` take an optional `reason`. `new_listing` / `new_version` / `listing_update` / `yank` / `unpause` need `plugins:publish`; the rest `publishers:manage` |
 | `POST` | `/plugins/publish-requests/:id/withdraw` | Withdraw an open request (releases the version freeze; discards an `advisory` draft). Needs the permission that submits the request's kind; a request the platform opened → 403 |
@@ -845,9 +845,9 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `PUT` | `/plugins/tidy/settings` | `org_settings:write` | `apiCalls` | `plugin.tidy.settings.update` |
 | `POST` | `/plugins/tidy/versions/:id/keep` | `plugins:write` | `apiCalls` | `plugin.tidy.kept` |
 | `GET` | `/plugins/toolchain-fixes` | system org; `plugins:write` | `apiCalls` | — |
-| `POST` | `/plugins/toolchain-fixes/:id/approve` | system org; `plugins:write`; step-up | `apiCalls` | `toolchain.fix.approved` |
+| `POST` | `/plugins/toolchain-fixes/:id/approve` | system org; `toolchain:operate`; `plugins:write`; MFA session (aal2); step-up | `apiCalls` | `toolchain.fix.approved` |
 | `GET` | `/plugins/toolchain-fixes/:id/export` | system org; `plugins:write` | `apiCalls` | — |
-| `POST` | `/plugins/toolchain-fixes/:id/reject` | system org; `plugins:write`; step-up | `apiCalls` | `toolchain.fix.rejected` |
+| `POST` | `/plugins/toolchain-fixes/:id/reject` | system org; `toolchain:operate`; `plugins:write`; MFA session (aal2); step-up | `apiCalls` | `toolchain.fix.rejected` |
 | `GET` | `/plugins/toolchain/affected` | system org; `toolchain:operate`; MFA session (aal2) | `apiCalls` | — |
 | `POST` | `/plugins/toolchain/affected/notify` | system org; `toolchain:operate`; MFA session (aal2); step-up | `apiCalls` | `toolchain.recovery.notify` |
 | `GET` | `/plugins/toolchain/cleanup` | system org; `toolchain:operate`; MFA session (aal2) | `apiCalls` | — |
@@ -1016,7 +1016,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `PATCH` | `/messages/support/:id/status` | `messages:read` | `apiCalls` | `support.case.status` |
 | `PATCH` | `/messages/support/:id/transfer` | `messages:read` | `apiCalls` | `support.case.transfer` |
 | `POST` | `/messages/support/attachments` | `messages:read` | `apiCalls` | `message.attachment.upload` |
-| `PATCH` | `/messages/support/bulk` | system org; `support_cases:write`; MFA session (aal2) | `apiCalls` | `support.case.assign` |
+| `PATCH` | `/messages/support/bulk` | system org; `support_cases:write`; MFA session (aal2) | `apiCalls` | `support.case.assign`, `support.case.status` |
 | `GET` | `/messages/support/canned` | system org; `support_content:write`; MFA session (aal2) | `apiCalls` | — |
 | `POST` | `/messages/support/canned` | system org; `support_content:write`; MFA session (aal2) | `apiCalls` | `support.canned.write` |
 | `DELETE` | `/messages/support/canned/:id` | system org; `support_content:write`; MFA session (aal2) | `apiCalls` | `support.canned.write` |
@@ -1044,17 +1044,17 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `POST` | `/admin/impersonate/requests/:id/decide` | decided per request | — | `admin.impersonate.approve`, `admin.impersonate.deny` |
 | `POST` | `/admin/impersonate/requests/:id/redeem` | decided per request; MFA session (aal2); step-up | — | `admin.impersonate.start` |
 | `POST` | `/admin/impersonate/requests/:id/revoke` | decided per request | — | `admin.impersonate.revoke` |
-| `GET` | `/admin/org-idp` | `org_idp:write` | — | — |
-| `DELETE` | `/admin/org-idp/:orgId` | `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.delete` |
-| `GET` | `/admin/org-idp/:orgId` | `org_idp:write` | — | — |
-| `PATCH` | `/admin/org-idp/:orgId` | `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.upsert` |
-| `PUT` | `/admin/org-idp/:orgId` | `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.upsert` |
+| `GET` | `/admin/org-idp` | superadmin; `org_idp:write` | — | — |
+| `DELETE` | `/admin/org-idp/:orgId` | superadmin; `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.delete` |
+| `GET` | `/admin/org-idp/:orgId` | superadmin; `org_idp:write` | — | — |
+| `PATCH` | `/admin/org-idp/:orgId` | superadmin; `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.upsert` |
+| `PUT` | `/admin/org-idp/:orgId` | superadmin; `org_idp:write`; MFA session (aal2); step-up | — | `admin.org-idp.upsert` |
 | `GET` | `/admin/orgs/:orgId/k8s-namespace.yaml` | system org; `platform:read`; MFA session (aal2); step-up | — | — |
-| `DELETE` | `/admin/orgs/:orgId/kms-config` | `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.delete` |
-| `GET` | `/admin/orgs/:orgId/kms-config` | `org_kms:write` | — | — |
-| `PUT` | `/admin/orgs/:orgId/kms-config` | `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.upsert` |
-| `POST` | `/admin/orgs/:orgId/kms-config/runner-keys/reencrypt` | `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.runner-keys.reencrypt` |
-| `POST` | `/admin/orgs/:orgId/kms-config/test` | `org_kms:write` | — | — |
+| `DELETE` | `/admin/orgs/:orgId/kms-config` | superadmin; `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.delete` |
+| `GET` | `/admin/orgs/:orgId/kms-config` | superadmin; `org_kms:write` | — | — |
+| `PUT` | `/admin/orgs/:orgId/kms-config` | superadmin; `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.upsert` |
+| `POST` | `/admin/orgs/:orgId/kms-config/runner-keys/reencrypt` | superadmin; `org_kms:write`; MFA session (aal2); step-up | — | `admin.org.kms-config.runner-keys.reencrypt` |
+| `POST` | `/admin/orgs/:orgId/kms-config/test` | superadmin; `org_kms:write` | — | — |
 | `GET` | `/admin/summary` | system org; `platform:read`; MFA session (aal2) | — | — |
 | `DELETE` | `/admin/users/:id/grants` | superadmin; MFA session (aal2); step-up | — | `admin.superadmin.revoke` |
 | `POST` | `/admin/users/:id/grants` | superadmin; MFA session (aal2); step-up | — | `admin.superadmin.grant` |
@@ -1065,13 +1065,13 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `GET` | `/auth/device/authorize` | signed in | — | — |
 | `POST` | `/auth/device/code` | no bearer token | — | `device.authorize.start` |
 | `POST` | `/auth/device/deny` | signed in | — | `device.authorize.deny` |
-| `POST` | `/auth/device/token` | no bearer token | — | `device.authorize.expire` |
+| `POST` | `/auth/device/token` | no bearer token | — | `device.authorize.expire`, `user.login` |
 | `POST` | `/auth/key/revoke` | no bearer token | — | `org.service-account.key.revoke`, `org.service-account.key.rotate.failed` |
 | `POST` | `/auth/key/rotate` | no bearer token | — | `org.service-account.key.rotate`, `org.service-account.key.rotate.failed` |
-| `POST` | `/auth/login` | no bearer token | — | `user.login`, `user.login.failed` |
+| `POST` | `/auth/login` | no bearer token | — | `user.login`, `user.login.failed`, `user.password.change_required` |
 | `POST` | `/auth/logout` | signed in | — | `user.logout` |
 | `POST` | `/auth/mark-email-verified` | signed in | — | `user.email.verified` |
-| `POST` | `/auth/mfa/verify` | no bearer token | — | `user.login`, `user.login.failed` |
+| `POST` | `/auth/mfa/verify` | no bearer token | — | `user.login`, `user.login.failed`, `user.password.change_required`, `user.mfa.recovery_used` |
 | `POST` | `/auth/oauth/:provider/callback` | no bearer token | — | `user.login`, `user.login.failed` |
 | `GET` | `/auth/oauth/:provider/url` | no bearer token | — | — |
 | `GET` | `/auth/oauth/providers` | no bearer token | — | — |
@@ -1085,10 +1085,10 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `GET` | `/auth/recovery-codes` | signed in | — | — |
 | `POST` | `/auth/recovery-codes` | step-up | — | `user.mfa.recovery_regenerate` |
 | `POST` | `/auth/refresh` | no bearer token | — | — |
-| `POST` | `/auth/register` | no bearer token | — | `user.register` |
+| `POST` | `/auth/register` | no bearer token | — | `user.register`, `invitation.accept` |
 | `POST` | `/auth/send-verification` | signed in | — | — |
 | `GET` | `/auth/sso/:orgId/authorize` | no bearer token | — | — |
-| `POST` | `/auth/sso/:orgId/callback` | no bearer token | — | `user.login`, `user.login.failed` |
+| `POST` | `/auth/sso/:orgId/callback` | no bearer token | — | `user.login`, `user.login.failed`, `sso.jit.provision`, `sso.jit.role.change`, `sso.jit.refused` |
 | `POST` | `/auth/sso/:orgId/saml/acs` | no bearer token | — | `sso.saml.refused`, `sso.jit.provision`, `sso.jit.role.change`, `user.login.failed` |
 | `POST` | `/auth/sso/:orgId/saml/complete` | no bearer token | — | `user.login` |
 | `GET` | `/auth/sso/:orgId/saml/metadata` | no bearer token | — | — |

@@ -24,7 +24,7 @@ function add(deps: Deps, over: Parameters<typeof runnerRow>[0] = {}) {
 const input = (over: Record<string, unknown> = {}) => ({ pipelineId: PIPE, orgId: ORG, requestedBy: 'user-1', action: 'start' as const, ...over });
 
 const ENV = { ...process.env };
-beforeEach(() => { mockFindById.mockReset(); mockFindById.mockResolvedValue({ id: PIPE }); });
+beforeEach(() => { mockFindById.mockReset(); mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG }); });
 afterEach(() => { process.env = { ...ENV }; });
 
 describe('1. the unreachable transition is taken once', () => {

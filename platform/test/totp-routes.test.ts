@@ -185,6 +185,6 @@ describe('TOTP on the sign-in surface', () => {
     // Pre-auth by construction: the caller holds a challenge handle, not a session.
     expect(mw).not.toContain('requireAuth');
     expect(mw).toContain('limiter:mfa-verify');
-    expect(mw).toContain('audited:user.login,user.login.failed');
+    expect(mw).toContain('audited:user.login,user.login.failed,user.password.change_required,user.mfa.recovery_used');
   });
 });

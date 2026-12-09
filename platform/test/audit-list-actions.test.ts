@@ -34,10 +34,11 @@ jest.unstable_mockModule('../src/helpers/controller-helper.js', () => controller
 }));
 jest.unstable_mockModule('../src/helpers/audit-chain.js', () => ({ verifyAuditChain: jest.fn<AnyFn>(), PublishedHeadInvalidError: class extends Error {} }));
 jest.unstable_mockModule('../src/config/index.js', () => mockConfig({}));
-jest.unstable_mockModule('../src/services/audit-head-export.js', () => ({ verifyAuditChainAnchored: jest.fn<AnyFn>() }));
+const verifyAuditChainAnchored = jest.fn<AnyFn>(async () => ({ ok: true, count: 0 }));
+jest.unstable_mockModule('../src/services/audit-head-export.js', () => ({ verifyAuditChainAnchored }));
 jest.unstable_mockModule('../src/helpers/service-tenant.js', () => ({ resolveServiceTenant: jest.fn<AnyFn>() }));
 
-const { listAuditEvents } = await import('../src/controllers/audit.js');
+const { listAuditEvents, verifyAuditChainHandler } = await import('../src/controllers/audit.js');
 
 function res() {
   const r: { statusCode?: number; body?: unknown; status: (c: number) => typeof r; json: (b: unknown) => typeof r } = {
@@ -118,5 +119,38 @@ describe('GET /audit — tenant pin', () => {
     const out = await asDelegate({ sub: 'u1' });
     expect(out.statusCode).toBe(403);
     expect(findEvents).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /audit/verify — the org id is canonical', () => {
+  const ORG = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+  const verify = async (orgId: string, user: Record<string, unknown>) => {
+    const out = res();
+    await (verifyAuditChainHandler as unknown as (req: unknown, res: unknown) => Promise<void>)(
+      { method: 'GET', query: { orgId }, user }, out,
+    );
+    return out;
+  };
+
+  beforeEach(() => { verifyAuditChainAnchored.mockClear(); });
+
+  it('lets an audit:read holder verify their OWN org named in another case, against the canonical chain key', async () => {
+    adminContext = { isSuperAdmin: false, isOrgAdmin: true, adminType: 'org admin' };
+    const out = await verify(ORG.toUpperCase(), { sub: 'u1', organizationId: ORG, permissions: ['audit:read'] });
+    expect(out.statusCode).toBe(200);
+    expect(verifyAuditChainAnchored).toHaveBeenCalledWith(ORG);
+  });
+
+  it('still refuses another org', async () => {
+    adminContext = { isSuperAdmin: false, isOrgAdmin: true, adminType: 'org admin' };
+    const out = await verify('bbbbbbbbbbbbbbbbbbbbbbbb', { sub: 'u1', organizationId: ORG, permissions: ['audit:read'] });
+    expect(out.statusCode).toBe(403);
+    expect(verifyAuditChainAnchored).not.toHaveBeenCalled();
+  });
+
+  it('verifies a superadmin-named org under its canonical key', async () => {
+    const out = await verify(ORG.toUpperCase(), { sub: 'u1', organizationId: 'x', isSuperAdmin: true });
+    expect(out.statusCode).toBe(200);
+    expect(verifyAuditChainAnchored).toHaveBeenCalledWith(ORG);
   });
 });

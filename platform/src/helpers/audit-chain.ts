@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHmac, randomUUID } from 'crypto';
-import { createLogger, scrubAwsIdentifiers, errorMessage, safeEqual, stableStringify } from '@pipeline-builder/api-core';
+import { createLogger, normalizeOrgId, scrubAwsIdentifiers, errorMessage, safeEqual, stableStringify } from '@pipeline-builder/api-core';
 import { requireAuditChainHmacKey } from '../config/audit-chain-key.js';
 import { envLite } from '../config/env-lite.js';
 import AuditChainCheckpoint, { type AuditChainCheckpointDoc } from '../models/audit-chain-checkpoint.js';
@@ -10,6 +10,7 @@ import AuditChainHead from '../models/audit-chain-head.js';
 import AuditEvent, { type AuditEventDocument, type StoredAuditEvent } from '../models/audit-event.js';
 import { incCounter } from '../observability/metrics.js';
 import type { AuditCreateInput } from '../services/audit-service.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('audit-chain');
 
@@ -191,7 +192,7 @@ interface DupKeyError { code?: number; keyPattern?: Record<string, unknown>; mes
 
 function isDupOn(err: unknown, field: string): boolean {
   const e = err as DupKeyError | null;
-  if (!e || e.code !== 11000) return false;
+  if (!e || !isDuplicateKeyError(e)) return false;
   if (e.keyPattern) return Object.prototype.hasOwnProperty.call(e.keyPattern, field);
   return typeof e.message === 'string' && e.message.includes(field);
 }
@@ -232,7 +233,7 @@ async function advanceHead(chainKey: string, seq: number, hash: string, headCrea
       { upsert: true },
     );
   } catch (err) {
-    if ((err as DupKeyError)?.code === 11000) return;
+    if (isDuplicateKeyError(err)) return;
     throw err;
   }
 }
@@ -263,16 +264,23 @@ async function repairHead(chainKey: string): Promise<void> {
  * (`audit()` spools; the ingest returns 5xx so the remote client spools).
  */
 export async function appendAuditEvent(input: AuditCreateInput): Promise<StoredAuditEvent> {
-  const affectedOrgId = input.affectedOrgId ?? input.orgId;
+  // Org ids in their ONE canonical spelling (`normalizeOrgId`), at this single
+  // choke point: callers pass raw `:id` route params, and a mixed-case id stored
+  // as written would open a second chain for the same org and hide the row from
+  // the org's own (canonical-id) audit list.
+  const orgId = normalizeOrgId(input.orgId);
+  const affectedOrgId = normalizeOrgId(input.affectedOrgId) ?? orgId;
   const chainKey = affectedOrgId ?? GENESIS_CHAIN_KEY;
 
   // Defense-in-depth: scrub AWS account identifiers (bare 12-digit ids and the
   // account segment of any ARN) out of `details` at this single choke point,
   // BEFORE the hash is computed, so verify stays deterministic. An AWS account
   // id must never be persisted.
-  const scrubbedInput: AuditCreateInput = input.details
-    ? { ...input, details: scrubAwsIdentifiers(input.details) }
-    : input;
+  const scrubbedInput: AuditCreateInput = {
+    ...input,
+    orgId,
+    ...(input.details ? { details: scrubAwsIdentifiers(input.details) } : {}),
+  };
 
   return withChainLock(chainKey, async () => {
     for (let attempt = 0; ; attempt++) {
@@ -402,7 +410,7 @@ export async function recordRetentionWatermark(
   try {
     await AuditChainCheckpoint.create({ ...fields, prunedAt, sig: signCheckpoint(fields) });
   } catch (err) {
-    if ((err as DupKeyError)?.code === 11000) return;
+    if (isDuplicateKeyError(err)) return;
     throw err;
   }
 }
@@ -511,7 +519,9 @@ export class PublishedHeadInvalidError extends Error {
  *
  * @param chainKey the tenant chain to verify (an org id, or {@link GENESIS_CHAIN_KEY}).
  */
-export async function verifyAuditChain(chainKey: string, opts: VerifyOptions = { retentionMs: Infinity }): Promise<AuditChainVerifyResult> {
+export async function verifyAuditChain(rawChainKey: string, opts: VerifyOptions = { retentionMs: Infinity }): Promise<AuditChainVerifyResult> {
+  // The chain an org's events were appended to is keyed by its CANONICAL id.
+  const chainKey = normalizeOrgId(rawChainKey) ?? GENESIS_CHAIN_KEY;
   const now = opts.now ?? new Date();
   let published: PublishedHead | null = null;
   let publishedCheck: PublishedHeadCheck | undefined;

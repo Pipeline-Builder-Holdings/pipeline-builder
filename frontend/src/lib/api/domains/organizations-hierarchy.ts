@@ -43,13 +43,15 @@ export function organizationHierarchyApi(core: ApiCore) {
 
     /** PUT /organization/:id/seat-limit — set the account (root) seat limit.
      *  Body is `{ seats }` (integer >= -1; -1 = unlimited); applied to the
-     *  resolved ROOT org. NO step-up. Gated to a service principal or a SYSTEM
-     *  ADMIN (not a plain org-admin) — this is normally billing's entitlement
-     *  sync, exposed here for sysadmin override. Returns the resolved root id. */
-    setOrganizationSeatLimit: async (id: string, seats: number) => {
+     *  resolved ROOT org. Two callers: billing's entitlement sync (service
+     *  token, no step-up), and a platform operator overriding by hand — system
+     *  org + `orgs:manage` + a step-up, like the sibling `PATCH /:id/tier`, so
+     *  the operator path passes `stepUpToken`. Returns the resolved root id. */
+    setOrganizationSeatLimit: async (id: string, seats: number, stepUpToken?: string) => {
       return core.request<ApiResponse<{ rootOrgId: string }>>(`/api/organization/${encodeURIComponent(id)}/seat-limit`, {
         method: 'PUT',
         body: JSON.stringify({ seats }),
+        headers: core.stepUpHeader(stepUpToken),
       });
     },
 

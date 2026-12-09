@@ -155,11 +155,7 @@ export function UsageCard({ rollup, onPeriodChange, overridden = false }: UsageC
             type="seats"
             used={rollup.seats.used}
             limit={rollup.seats.limit}
-            percent={rollup.seats.limit < 0
-              ? null
-              : rollup.seats.limit === 0
-                ? 100
-                : pct(rollup.seats.used, rollup.seats.limit)}
+            percent={rollup.seats.limit < 0 ? null : pct(rollup.seats.used, rollup.seats.limit)}
           />
         )}
         {Object.entries(rollup.usage).map(([key, entry]) => (

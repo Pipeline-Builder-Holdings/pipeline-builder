@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from '@jest/globals';
 import { RULE_TEMPLATES, type RuleTemplate } from '../src/data/rule-templates.js';
+import { evaluateRules } from '../src/engine/rule-engine.js';
 
 describe('RULE_TEMPLATES', () => {
   it('exports a non-empty array', () => {
@@ -161,5 +162,24 @@ describe('derivePipelineStepFacts', () => {
     expect(rulesReadStepFacts([{ field: 'pipelineName' }])).toBe(false);
     expect(rulesReadStepFacts([{ field: 'stepFacts.kevSteps' }])).toBe(true);
     expect(rulesReadStepFacts([{ field: null, conditions: [{ field: '$count(stepFacts.kevStepNames)' }] }])).toBe(true);
+  });
+});
+
+describe('require-description', () => {
+  // The template promises a NON-EMPTY description, but used `exists`, which
+  // passes `description: ''` (and a lone space) — the rule never fired on the
+  // plugins it was written for.
+  const tpl = RULE_TEMPLATES.find((t) => t.id === 'tpl-require-description')!;
+  const rule = { ...tpl, id: 'r-desc', scope: 'org', suppressNotification: false };
+  const warns = (description: unknown) => evaluateRules([rule], { description }).warnings.length > 0;
+
+  it('flags an empty or blank description', () => {
+    expect(warns('')).toBe(true);
+    expect(warns('   ')).toBe(true);
+    expect(warns(undefined)).toBe(true);
+  });
+
+  it('passes a real description', () => {
+    expect(warns('Builds the web image')).toBe(false);
   });
 });

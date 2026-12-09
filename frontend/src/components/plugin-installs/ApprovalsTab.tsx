@@ -243,9 +243,9 @@ function ReasonDialog({ title, confirmLabel, onConfirm, onClose }: {
       title={title}
       onClose={onClose}
       dirty={reason.trim().length > 0}
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           confirmLabel={confirmLabel}
           confirmVariant="danger"
           loading={submit.pending}
@@ -274,9 +274,9 @@ function DenyDialog({ install, onDeny, onClose }: {
       title={`Deny ${install.name}?`}
       onClose={onClose}
       dirty={reason.trim().length > 0}
-      footer={(
+      footer={(requestClose) => (
         <ModalFooter
-          onCancel={onClose}
+          onCancel={requestClose}
           confirmLabel="Deny"
           confirmVariant="danger"
           loading={submit.pending}

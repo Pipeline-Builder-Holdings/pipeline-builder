@@ -105,17 +105,18 @@ export function scoreCandidate(promptTokens: Set<string>, c: SimilarPluginCandid
     + overlap(promptTokens, textTokens) * WEIGHT_TEXT;
 }
 
+/** Health as a tie-breaker: unknown ranks below any score. */
+const health = (c: SimilarPluginCandidate): number => (typeof c.healthScore === 'number' ? c.healthScore : -1);
+
 /**
  * Rank `candidates` by similarity to `prompt` and return the top `limit`.
  *
  * `candidates` must already exclude deprecated/yanked/deleted rows and be
  * ordered so the preferred version of each plugin (own org first, then the
  * default, then the highest semver) comes FIRST for its name: only the first
- * row per name is considered. Ties keep that input order.
+ * row per name is considered. Equal scores favour the healthier plugin, then
+ * keep that input order.
  */
-/** Health as a tie-breaker: unknown ranks below any score. */
-const health = (c: SimilarPluginCandidate): number => (typeof c.healthScore === 'number' ? c.healthScore : -1);
-
 export function rankSimilarPlugins(
   prompt: string,
   candidates: readonly SimilarPluginCandidate[],

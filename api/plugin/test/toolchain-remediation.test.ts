@@ -27,8 +27,14 @@ const testDb = await bootTestDb(() => realPipelineData.getTenantContext());
 const raw = testDb.raw;
 const audits = bindTestAuditService('plugin');
 
+/** Fault injection: run before the Nth next transaction (1 = the very next one). */
+const txHook: { inTx: number; run: (() => Promise<void>) | null } = { inTx: 0, run: null };
+const hookedTx = (async (...a: unknown[]) => {
+  if (txHook.run && --txHook.inTx === 0) { const run = txHook.run; txHook.run = null; await run(); }
+  return (testDb.withTenantTx as AnyFn)(...a);
+}) as typeof testDb.withTenantTx;
 jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@pipeline-builder/pipeline-data', {
-  ...realPipelineData, withTenantTx: testDb.withTenantTx, pipelinesOnVersion: jest.fn<AnyFn>(async () => []),
+  ...realPipelineData, withTenantTx: hookedTx, pipelinesOnVersion: jest.fn<AnyFn>(async () => []),
 }));
 const counters: Array<[string, Record<string, string>]> = [];
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -191,7 +197,7 @@ async function queuedToolchain(findings = [finding()]) {
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  faults.persistName = null; faults.notice = 0;
+  faults.persistName = null; faults.notice = 0; txHook.run = null;
   notices.length = 0; persisted.length = 0; counters.length = 0; enqueued.length = 0; hygieneEvents.length = 0; artifacts.clear();
   await raw.exec('DELETE FROM plugin_remediations; DELETE FROM plugin_remediation_settings; DELETE FROM plugins; DELETE FROM toolchain_release;');
   setPluginServiceConfigForTests({ enabled: true, severities: ['critical', 'high'], maxPerOrgPerDay: 20, concurrency: 2, toolchains: 'propose' });
@@ -466,6 +472,20 @@ describe('the decision routes (system org + plugins:write; approve / reject step
     expect(audits.mock.calls.map((x) => (x[0] as any).action)).toContain('toolchain.fix.rejected');
   });
 
+  it('a reject racing an approve that already claimed the publish is refused: nothing discarded, the publish carries on', async () => {
+    const { row } = await awaiting();
+    const stale = (await getRemediation(row.id))!;
+    // The approve claims the publish after the reject read the row (no `publish` in its copy).
+    await raw.query(`UPDATE plugin_remediations SET decided_by = 'op-2', decided_at = now(),
+      toolchain_candidate = jsonb_set(toolchain_candidate, '{publish}', $2::jsonb) WHERE id = $1`,
+    [row.id, JSON.stringify({ approvedBy: 'op-2', approvedAt: new Date().toISOString(), leaseUntil: '2999-01-01T00:00:00.000Z', steps: { bootstrap: null, cdkSynth: null, inputs: false, notice: false }, resumes: 0 })]);
+    const p = ports();
+    const { rejectToolchainFix } = await import('../src/services/remediation/toolchain.js');
+    await expect(rejectToolchainFix(stale, 'op-1', null, { ports: p })).rejects.toMatchObject({ details: expect.objectContaining({ reason: 'PUBLISH_STARTED' }) });
+    expect(p.discarded).toEqual([]);
+    expect((await getRemediation(row.id))!).toMatchObject({ stage: 'awaiting_approval', decidedBy: 'op-2' });
+  });
+
   it('export downloads the spec patch for the release workflow', async () => {
     const { row } = await awaiting();
     const { router } = routes();
@@ -526,6 +546,22 @@ describe('the decision routes (system org + plugins:write; approve / reject step
     expect(persisted).toEqual([]);
     expect(hygieneEvents).toEqual([{ kind: 'fixed', releaseVersion: RELEASE, fixedRelease: NEXT, cleared: ['CVE-2026-1'] }]);
     expect(await pluginRows()).toHaveLength(2);
+  });
+
+  it('a fix cancelled right after its publish finished answers 409 (not a 500) and stays cancelled', async () => {
+    const { row } = await awaiting();
+    const { router } = routes();
+    const hygiene = (await import('../src/services/toolchain-hygiene.js')).notifyToolchainHygiene as jest.Mock<AnyFn>;
+    hygiene.mockImplementationOnce(async (e: unknown) => {
+      hygieneEvents.push(e);
+      // The notice step's save is the next transaction; the delete's cancel lands right after it.
+      txHook.inTx = 2;
+      txHook.run = async () => { await raw.query("UPDATE plugin_remediations SET stage = 'failed', outcome = 'cancelled', error = 'VERSION_DELETED' WHERE id = $1", [row.id]); };
+      return { orgDefaultOrgs: 1, pinnedOrgs: 0 };
+    });
+    const res = await call(router, 'post', '/toolchain-fixes/:id/approve', { params: { id: row.id } });
+    expect(res.statusCode).toBe(409);
+    expect((await getRemediation(row.id))!).toMatchObject({ stage: 'failed', outcome: 'cancelled' });
   });
 
   it('two concurrent approves: exactly one publishes, the other is refused', async () => {

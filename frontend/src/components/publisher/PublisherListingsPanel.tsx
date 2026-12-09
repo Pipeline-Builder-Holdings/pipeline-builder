@@ -159,51 +159,59 @@ export function PublisherListingsPanel({ canPublish, canManage }: Props) {
               </div>
 
               {l.versions && l.versions.length > 0 && (
-                <table className="w-full text-xs">
-                  <thead className="text-left text-fg-subtle">
-                    <tr><th className="py-1 font-medium">Version</th><th className="py-1 font-medium">Published</th><th className="py-1 font-medium">Status</th><th className="py-1"><span className="sr-only">Actions</span></th></tr>
-                  </thead>
-                  <tbody className="divide-y divide-default">
-                    {l.versions.map((v) => (
-                      <tr key={v.id} data-testid={`version-${l.name}-${v.version}`}>
-                        <td className="py-1.5 font-mono">{v.version}{v.breaking && <span className="ml-1 text-warning-strong">(breaking)</span>}</td>
-                        <td className="py-1.5 text-fg-muted">{formatDate(v.publishedAt)}</td>
-                        <td className="py-1.5">
-                          <span className="inline-flex flex-wrap gap-1">
-                            {v.yankedAt ? <Badge color="red">Yanked</Badge> : v.pausedAt ? <Badge color="yellow">Paused</Badge> : <Badge color="green">Available</Badge>}
-                            {v.deprecatedAt && <Badge color="yellow">Deprecated</Badge>}
-                            <VulnSummary facts={v} quiet />
-                          </span>
-                          {v.yankReason && <span className="block text-fg-muted">{v.yankReason}</span>}
-                          {v.deprecatedAt && v.deprecationMessage && <span className="block text-warning-strong">{v.deprecationMessage}</span>}
-                        </td>
-                        <td className="py-1.5 text-right">
-                          {canPublish && !v.yankedAt && (
-                            <span className="inline-flex gap-1">
-                              {v.pausedAt ? (
-                                <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'unpause', listing: l, version: v })} aria-label={`Request unpause of ${l.name} v${v.version}`}>
-                                  Request unpause
-                                </Button>
-                              ) : (
-                                <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'pause', listing: l, version: v })} aria-label={`Pause ${l.name} v${v.version}`}>
-                                  Pause
-                                </Button>
-                              )}
-                              <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'yank', listing: l, version: v })} aria-label={`Request yank of ${l.name} v${v.version}`}>
-                                <Ban className="w-3.5 h-3.5 mr-1" aria-hidden />Request yank
-                              </Button>
-                              {!v.deprecatedAt && (
-                                <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'deprecate', listing: l, version: v })} aria-label={`Deprecate ${l.name} v${v.version}`}>
-                                  <Archive className="w-3.5 h-3.5 mr-1" aria-hidden />Deprecate
-                                </Button>
-                              )}
-                            </span>
-                          )}
-                        </td>
+                // Scrolls on its own: the actions column alone is wider than a phone's card.
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="text-left text-fg-subtle">
+                      <tr>
+                        <th scope="col" className="py-1 font-medium">Version</th>
+                        <th scope="col" className="py-1 font-medium">Published</th>
+                        <th scope="col" className="py-1 font-medium">Status</th>
+                        <th scope="col" className="py-1"><span className="sr-only">Actions</span></th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-default">
+                      {l.versions.map((v) => (
+                        <tr key={v.id} data-testid={`version-${l.name}-${v.version}`}>
+                          <td className="py-1.5 font-mono">{v.version}{v.breaking && <span className="ml-1 text-warning-strong">(breaking)</span>}</td>
+                          <td className="py-1.5 text-fg-muted">{formatDate(v.publishedAt)}</td>
+                          <td className="py-1.5">
+                            <span className="inline-flex flex-wrap gap-1">
+                              {v.yankedAt ? <Badge color="red">Yanked</Badge> : v.pausedAt ? <Badge color="yellow">Paused</Badge> : <Badge color="green">Available</Badge>}
+                              {v.deprecatedAt && <Badge color="yellow">Deprecated</Badge>}
+                              <VulnSummary facts={v} quiet />
+                            </span>
+                            {v.yankReason && <span className="block text-fg-muted">{v.yankReason}</span>}
+                            {v.deprecatedAt && v.deprecationMessage && <span className="block text-warning-strong">{v.deprecationMessage}</span>}
+                          </td>
+                          <td className="py-1.5 text-right">
+                            {canPublish && !v.yankedAt && (
+                              <span className="inline-flex gap-1">
+                                {v.pausedAt ? (
+                                  <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'unpause', listing: l, version: v })} aria-label={`Request unpause of ${l.name} v${v.version}`}>
+                                    Request unpause
+                                  </Button>
+                                ) : (
+                                  <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'pause', listing: l, version: v })} aria-label={`Pause ${l.name} v${v.version}`}>
+                                    Pause
+                                  </Button>
+                                )}
+                                <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'yank', listing: l, version: v })} aria-label={`Request yank of ${l.name} v${v.version}`}>
+                                  <Ban className="w-3.5 h-3.5 mr-1" aria-hidden />Request yank
+                                </Button>
+                                {!v.deprecatedAt && (
+                                  <Button variant="ghost" size="xs" onClick={() => setPending({ kind: 'deprecate', listing: l, version: v })} aria-label={`Deprecate ${l.name} v${v.version}`}>
+                                    <Archive className="w-3.5 h-3.5 mr-1" aria-hidden />Deprecate
+                                  </Button>
+                                )}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </li>
           ))}

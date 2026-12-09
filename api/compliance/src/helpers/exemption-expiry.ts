@@ -58,7 +58,11 @@ interface LapsingRow {
 
 function groupByOrg(rows: LapsingRow[]): Map<string, LapsingRow[]> {
   const byOrg = new Map<string, LapsingRow[]>();
-  for (const r of rows) byOrg.set(r.orgId, [...(byOrg.get(r.orgId) ?? []), r]);
+  for (const r of rows) {
+    const list = byOrg.get(r.orgId);
+    if (list) list.push(r);
+    else byOrg.set(r.orgId, [r]);
+  }
   return byOrg;
 }
 

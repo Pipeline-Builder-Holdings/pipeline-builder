@@ -34,7 +34,7 @@ import { WEBHOOK_DONE_TTL_SECONDS } from '../config/webhook-retention.js';
 export const WEBHOOK_SOURCES = ['sns', 'stripe'] as const;
 export type WebhookSource = (typeof WEBHOOK_SOURCES)[number];
 /** The two phases of a delivery's idempotency row. */
-export const WEBHOOK_STATUSES = ['in_progress', 'done'] as const;
+const WEBHOOK_STATUSES = ['in_progress', 'done'] as const;
 export type WebhookStatus = (typeof WEBHOOK_STATUSES)[number];
 
 export interface WebhookDedupeDocument extends Document {

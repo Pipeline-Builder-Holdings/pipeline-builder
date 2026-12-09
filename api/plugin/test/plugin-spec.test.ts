@@ -112,6 +112,17 @@ commands:
     await expect(parsePluginZip(buildZip({ 'plugin-spec.yaml': spec('lint', '"1.0.0\\nx"') }))).rejects.toThrow(/version must be semver/);
   });
 
+  it('refuses at upload a `+build` version on an image plugin: the version is its Docker tag, which has no `+`', async () => {
+    const spec = (version: string, extra = '') => `name: lint\nversion: "${version}"\ncommands:\n  - echo hi\n${extra}`;
+    await expect(parsePluginZip(buildZip({ 'plugin-spec.yaml': spec('1.0.0+build.7'), 'Dockerfile': 'FROM node:20' })))
+      .rejects.toThrow(/\+build metadata.*Docker tag/);
+    // No image, no tag: a metadata_only plugin or an approval step keeps it.
+    const meta = await parsePluginZip(buildZip({ 'plugin-spec.yaml': spec('1.0.0+build.7'), 'config.yaml': 'buildType: metadata_only\n' }));
+    expect(meta.pluginSpec.version).toBe('1.0.0+build.7');
+    const approval = await parsePluginZip(buildZip({ 'plugin-spec.yaml': 'name: gate\nversion: "1.0.0+b.1"\npluginType: ManualApprovalStep\n' }));
+    expect(approval.pluginSpec.version).toBe('1.0.0+b.1');
+  });
+
   it('should throw on path traversal in dockerfile field', async () => {
     const pluginSpecYaml = `
 name: evil-plugin

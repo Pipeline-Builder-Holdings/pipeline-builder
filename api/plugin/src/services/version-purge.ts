@@ -11,7 +11,11 @@
  * - its image with its cosign signature and SBOM attestations, through
  *   image-registry's existing `discardPluginImage` contract — UNLESS another
  *   stored version of the same name (live or tombstoned) still carries the same
- *   digest, an identical rebuild whose pipelines pull that manifest.
+ *   digest, an identical rebuild whose pipelines pull that manifest — or it
+ *   is a SYSTEM version the retention pass retired: its `system/<name>`
+ *   image is the retention collection's (retention/retire.ts
+ *   `collectRetiredImages`), which re-checks every hold (installs, template
+ *   and deleted-pipeline pins, declared resolutions, a protected tag) first.
  *
  * The version's `plugin_remediations` rows that never produced a fix are
  * deleted in the purge transaction itself (PluginService.onBeforePurge); a
@@ -24,11 +28,11 @@
  * {@link retryPurgeOrphans} — the purge sweep's retry — tries it again.
  */
 
-import { createLogger, pluginSourceVersionPrefix } from '@pipeline-builder/api-core';
+import { createLogger, isSystemOrgId, pluginSourceVersionPrefix } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
 import { Config } from '@pipeline-builder/pipeline-core';
 import { runWithTenantContext, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, isNotNull, ne } from 'drizzle-orm';
 
 import { deletePluginSourcePrefix, recordSourceOrphan, retryPluginSourceOrphans } from './plugin-sources.js';
 import { imageRepository, type RegistryInfo } from '../helpers/registry-auth.js';
@@ -63,16 +67,33 @@ async function digestStillStored(row: PurgedVersion): Promise<boolean> {
   return others.length > 0;
 }
 
+/** Whether `pluginId` is a system version the retention pass yanked (its image is the retention collection's). */
+async function retiredByRetention(orgId: string, pluginId: string | null): Promise<boolean> {
+  if (!pluginId || !isSystemOrgId(orgId)) return false;
+  const r = schema.pluginRetirement;
+  const rows = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx
+    .select({ id: r.id })
+    .from(r)
+    .where(and(eq(r.pluginId, pluginId), isNotNull(r.yankedAt)))
+    .limit(1)));
+  return rows.length > 0;
+}
+
 /**
  * Remove a purged version's image (and its signature and attestations) unless
- * another stored version shares the digest. Never throws: a failure is an
+ * another stored version shares the digest, or it is a retention-retired
+ * system version (see the module comment). Never throws: a failure is an
  * `image` orphan.
  */
-export async function discardPurgedImage(row: PurgedVersion, userId?: string): Promise<'discarded' | 'kept_shared' | 'failed' | 'none'> {
+export async function discardPurgedImage(row: PurgedVersion, userId?: string): Promise<'discarded' | 'kept_shared' | 'kept_retention' | 'failed' | 'none'> {
   if (!row.imageDigest) return 'none';
   const registry = registryInfo();
   const repository = relativeRepository(row.name, row.orgId, registry);
   try {
+    if (await retiredByRetention(row.orgId, row.id)) {
+      incCounter('plugin_purge_image_discards_total', { outcome: 'kept_retention' });
+      return 'kept_retention';
+    }
     if (await digestStillStored(row)) {
       incCounter('plugin_purge_image_discards_total', { outcome: 'kept_shared' });
       logger.info('Purged version\'s image kept: another stored version carries the same digest', { orgId: row.orgId, name: row.name, version: row.version, digest: row.imageDigest });
@@ -108,14 +129,15 @@ export async function teardownPurgedVersions(rows: readonly PurgedVersion[], opt
 /**
  * The purge sweep's retry of failed source and image deletes. An image orphan
  * is re-checked for a sharing version first (one may have been uploaded since)
- * and then discarded again; the digest kept for a sharing version clears the
- * orphan, since nothing is left to delete.
+ * and then discarded again; the digest kept for a sharing version (or left to
+ * the retention collection) clears the orphan, since nothing is left to delete.
  */
 export async function retryPurgeOrphans(limit = 100): Promise<{ tried: number; cleared: number; failed: number }> {
   const registry = registryInfo();
   return retryPluginSourceOrphans({
     limit,
     retryImage: async (o) => {
+      if (await retiredByRetention(o.orgId, o.pluginId)) return;
       const name = o.bucket.split('/').slice(1).join('/');
       const shared = await digestStillStored({ id: o.pluginId ?? '00000000-0000-0000-0000-000000000000', orgId: o.orgId, name, version: o.pluginVersion ?? '', imageDigest: o.target });
       if (shared) return;

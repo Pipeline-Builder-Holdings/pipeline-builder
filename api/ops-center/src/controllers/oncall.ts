@@ -208,7 +208,7 @@ export const oncallWebhook = withController('On-call paging webhook', async (req
  * (docs.pagerduty.com/developer/webhook-behavior). A genuine delivery is never
  * older than that, so anything older is a replay.
  */
-export const PAGERDUTY_RETRY_WINDOW_MS = 48 * 3600_000;
+const PAGERDUTY_RETRY_WINDOW_MS = 48 * 3600_000;
 /** Tolerated clock skew for an `occurred_at` slightly in the future. */
 const ACK_CLOCK_SKEW_MS = 5 * 60_000;
 /**
@@ -216,7 +216,7 @@ const ACK_CLOCK_SKEW_MS = 5 * 60_000;
  * outlast the age bound — a replay old enough for its id to have expired is
  * then already refused as stale, so no replay is ever accepted twice.
  */
-export const ACK_REPLAY_GUARD_TTL_SECONDS = (PAGERDUTY_RETRY_WINDOW_MS + 3600_000) / 1000;
+const ACK_REPLAY_GUARD_TTL_SECONDS = (PAGERDUTY_RETRY_WINDOW_MS + 3600_000) / 1000;
 /** The shape of a provider event id worth keying Redis on. */
 const EVENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 

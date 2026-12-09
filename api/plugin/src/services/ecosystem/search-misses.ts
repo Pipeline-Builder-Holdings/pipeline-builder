@@ -16,7 +16,7 @@ import { elevated } from './store.js';
 import { DAY_MS } from '../../helpers/time.js';
 
 /** How long a search miss is kept after it was last seen. */
-export const SEARCH_MISS_RETENTION_DAYS = 30;
+const SEARCH_MISS_RETENTION_DAYS = 30;
 
 const rowCount = (res: unknown): number => {
   const r = res as { rowCount?: unknown; rows?: unknown[] } | null;

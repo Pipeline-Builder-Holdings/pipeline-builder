@@ -32,7 +32,7 @@ import { setGauge } from '../observability/metrics.js';
 const logger = createLogger('alert-delivery-status');
 
 /** Delivery error CLASSES (never the downstream status code or host). */
-export const DELIVERY_ERROR_KINDS = ['timeout', 'rejected', 'unreachable', 'unknown-channel'] as const;
+const DELIVERY_ERROR_KINDS = ['timeout', 'rejected', 'unreachable', 'unknown-channel'] as const;
 export type DeliveryErrorKind = typeof DELIVERY_ERROR_KINDS[number];
 
 /** Streak threshold, health window/cadence and retention: operator-sized, see config. */
@@ -138,7 +138,7 @@ export async function recordDeliveryOutcome(
 }
 
 /** The notice's plain-text body (the relay's tenant leg sends text). */
-export function failingDestinationText(d: StatusDestination, failures: number, kind: DeliveryErrorKind): string {
+function failingDestinationText(d: StatusDestination, failures: number, kind: DeliveryErrorKind): string {
   const settingsUrl = `${config.app.frontendUrl}/dashboard/observability/alert-destinations`;
   return [
     'Hello,',

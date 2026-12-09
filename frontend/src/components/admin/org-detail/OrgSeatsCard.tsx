@@ -12,14 +12,18 @@ import { Input } from '@/components/ui/Input';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useFormState } from '@/hooks/useFormState';
+import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { StepUpModal } from '@/components/admin/StepUpModal';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
 
 /**
  * Pooled account seat usage plus the sysadmin seat-limit override.
  *
- * `seats` is platform-owned (not a quota type); -1 = unlimited. The PUT is
- * sysadmin/service only with no step-up (it is billing's entitlement sync, so a
- * human MFA gate would block the sync), hence no StepUpModal here.
+ * `seats` is platform-owned (not a quota type); -1 = unlimited. The PUT has two
+ * callers: billing's entitlement sync (no step-up), and an operator here, gated
+ * like the sibling tier change — system org + `orgs:manage` + a step-up, which
+ * is asked for up front in a `StepUpModal` stating the new cap, as the tier
+ * change does.
  *
  * Seats POOL AT THE ROOT. When the org on screen is a team, the numbers (and
  * the write) belong to its parent's account, so this card sends the operator
@@ -41,15 +45,21 @@ export function OrgSeatsCard({
 }) {
   const orgId = org.id;
   const isTeam = !!org.parentOrgId;
+  // The page is `orgs:read`; the write is `orgs:manage` (see OrgOperationsCard).
+  const { can } = useAuthGuard();
+  const mayManage = can('orgs:manage');
   const form = useFormState();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [unlimited, setUnlimited] = useState(false);
+  /** The validated cap awaiting the step-up confirmation. */
+  const [pendingSeats, setPendingSeats] = useState<number | null>(null);
 
   const openEditor = () => {
-    const current = seatUsage?.limit ?? 0;
+    // A failed seat read prefills nothing rather than a 0 nobody set.
+    const current = seatUsage?.limit;
     setUnlimited(current === -1);
-    setInput(current === -1 ? '' : String(current));
+    setInput(current === undefined || current === -1 ? '' : String(current));
     form.reset();
     setOpen(true);
   };
@@ -57,14 +67,24 @@ export function OrgSeatsCard({
   const save = async () => {
     let seats = -1;
     if (!unlimited) {
-      const n = Number(input);
-      if (!Number.isInteger(n) || n < 0) {
+      // `Number('')` is 0: an empty field must not save a zero-seat cap.
+      const trimmed = input.trim();
+      const n = Number(trimmed);
+      if (trimmed === '' || !Number.isInteger(n) || n < 0) {
         form.setError('Enter a whole number of seats (0 or more), or check Unlimited.');
         return;
       }
       seats = n;
     }
-    await form.run(() => api.setOrganizationSeatLimit(orgId, seats), {
+    form.setError(null);
+    setPendingSeats(seats);
+  };
+
+  const executeSave = async (stepUpToken: string) => {
+    const seats = pendingSeats;
+    setPendingSeats(null);
+    if (seats === null) return;
+    await form.run(() => api.setOrganizationSeatLimit(orgId, seats, stepUpToken), {
       onSuccess: () => {
         setOpen(false);
         onChanged();
@@ -79,7 +99,7 @@ export function OrgSeatsCard({
           <Armchair className="w-5 h-5 text-fg-muted" />
           <h3 className="text-base font-semibold text-fg">Seats</h3>
         </div>
-        {!isTeam && (
+        {!isTeam && mayManage && (
           <button type="button" onClick={openEditor} className="action-link text-sm">Set limit</button>
         )}
       </div>
@@ -142,6 +162,14 @@ export function OrgSeatsCard({
             </label>
           </div>
         </Modal>
+      )}
+
+      {pendingSeats !== null && (
+        <StepUpModal
+          action={`Set ${org.name}'s seat limit to ${pendingSeats === -1 ? 'unlimited' : pendingSeats}`}
+          onConfirmed={executeSave}
+          onClose={() => setPendingSeats(null)}
+        />
       )}
     </Card>
   );

@@ -52,7 +52,7 @@ export function createUpdateRuleRoutes(): Router {
     // A bad regex operator or an unknown `set:` tag raises a ValidationError,
     // which `withRoute` answers as a 400 — no try/catch here. A stale
     // `expectedUpdatedAt` raises ConcurrencyConflictError → 412.
-    const updated = await complianceRuleService.update(id, updateData, orgId, userId, { expectedUpdatedAt });
+    const updated = await complianceRuleService.update(id, updateData, orgId, userId, { expectedUpdatedAt, parentOrgId: req.user?.parentOrganizationId });
     if (!updated) {
       // Not in the caller's org — a team editing its parent's propagated rule gets a clear 403.
       if (await rejectIfInheritedRule(req, res, id)) return;

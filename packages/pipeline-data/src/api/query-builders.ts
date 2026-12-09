@@ -634,18 +634,21 @@ export function buildComplianceRuleConditions(
 }
 
 /**
- * Build SQL conditions for browsing the published rules catalog.
- * Only returns system-org published rules.
+ * Build SQL conditions for browsing the published rules catalog: the SYSTEM
+ * org's published rules, nothing else.
+ *
+ * The catalog is read as sysadmin (it is cross-tenant by design), so RLS does
+ * not narrow it — the org is pinned here rather than trusted to the create
+ * endpoint, so a tenant row that somehow carried scope='published' is never
+ * served to every org.
  */
 export function buildPublishedRuleCatalogConditions(
   filter: Partial<ComplianceRuleFilter>,
 ): SQL[] {
-  const conditions: SQL[] = [];
-
-  // Only scope='published' is needed — the create endpoint already enforces
-  // that only the system org can create published rules, so filtering by orgId
-  // is redundant and breaks when the system org's DB ID differs from SYSTEM_ORG_ID.
-  conditions.push(eq(schema.complianceRule.scope, 'published' as RuleScope));
+  const conditions: SQL[] = [
+    eq(schema.complianceRule.orgId, SYSTEM_ORG_ID),
+    eq(schema.complianceRule.scope, 'published' as RuleScope),
+  ];
 
   if (filter.name !== undefined) {
     conditions.push(ilike(schema.complianceRule.name, `%${escapeLikeWildcards(normalizeStringFilter(filter.name))}%`));

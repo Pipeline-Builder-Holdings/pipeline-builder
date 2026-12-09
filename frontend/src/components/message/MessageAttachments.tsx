@@ -86,7 +86,7 @@ function AttachmentItem({ att }: { att: MessageAttachment }) {
           onClick={download}
           disabled={downloading}
           className={`shrink-0 disabled:opacity-50 ${downloadFailed ? 'text-danger' : 'text-fg-subtle hover:text-brand'}`}
-          aria-label={`Download ${att.filename}`}
+          aria-label={downloadFailed ? `Download of ${att.filename} failed — retry` : `Download ${att.filename}`}
           title={downloadFailed ? 'Download failed — click to retry' : `Download ${att.filename}`}
         >
           <Download className="w-3.5 h-3.5" />

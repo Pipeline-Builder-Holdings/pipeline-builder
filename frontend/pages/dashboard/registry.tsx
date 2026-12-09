@@ -98,7 +98,7 @@ export default function RegistryPage() {
     void router.replace({ pathname: router.pathname, query: next }, undefined, { shallow: true });
   }, [router]);
 
-  const { groups, repos, hasMore, loading, error, loadMore, refresh } = useRepositoryList();
+  const { groups, repos, hasMore, loading, error, loadMore, refresh } = useRepositoryList({ enabled: isReady && !accessDenied });
   const { tags, loading: tagsLoading, error: tagsError, refresh: refreshTags } = useImageTags(repo);
   const { kind, loading: manifestLoading, error: manifestError } = useImageDetail(repo, tag);
   const { metadata: tagMetadata, loading: enrichingMetadata } = useTagsWithMetadata(repo, tags);
@@ -130,7 +130,8 @@ export default function RegistryPage() {
 
   // Health badge: ping on mount + at the observability cadence while the tab is visible. usePolling
   // pauses when hidden and re-pings on visibility regain so the badge reflects
-  // truth shortly after the operator refocuses.
+  // truth shortly after the operator refocuses. Only for an admitted viewer:
+  // behind the AccessDenied render the ping is a registry read refused every tick.
   const unmountedRef = useUnmountedRef();
   usePolling(async () => {
     try {
@@ -139,7 +140,7 @@ export default function RegistryPage() {
     } catch {
       if (!unmountedRef.current) setHealth('error');
     }
-  }, config.observabilityRefreshMs);
+  }, config.observabilityRefreshMs, { enabled: isReady && !accessDenied });
 
   /**
    * 403 mid-session: a registry call refused (sysadmin demoted while the page

@@ -340,6 +340,82 @@ describe('EditTemplateModal', () => {
   });
 });
 
+describe('template modals — footer Cancel goes through the discard guard', () => {
+  const TEMPLATE = {
+    id: 't-1', orgId: 'org-1', createdBy: 'u1', createdAt: '2026-11-01T00:00:00Z', updatedBy: 'u2', updatedAt: '2026-11-02T00:00:00Z',
+    name: 'node-service', description: 'Node starter', keywords: ['node'], category: 'backend', visibility: 'org',
+    props: PROPS, inputs: [{ name: 'repoUrl', label: 'Repository URL', type: 'string', required: true }],
+    lifecycle: 'production', isActive: true,
+  };
+  // The list row the editor opens with carries no inputs: seeding them from the
+  // fetched record is not an edit.
+  const ROW = { ...TEMPLATE, inputs: undefined, props: undefined };
+
+  beforeEach(() => {
+    apiFn('getPipelineTemplate').mockResolvedValue({ success: true, data: { template: TEMPLATE } });
+    apiFn('updatePipelineTemplate').mockResolvedValue({ success: true, data: {} });
+  });
+
+  function renderEdit() {
+    const onClose = jest.fn<AnyFn>();
+    render(<EditTemplateModal template={ROW as never} canPublish onClose={onClose} onSaved={jest.fn<AnyFn>()} />);
+    return { onClose };
+  }
+
+  it('EditTemplateModal: Cancel on an untouched editor closes straight away', async () => {
+    const { onClose } = renderEdit();
+    expect(await screen.findByDisplayValue('repoUrl')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('EditTemplateModal: the X on an untouched editor opened from a list row closes straight away (seeding inputs from the record is not an edit)', async () => {
+    const { onClose } = renderEdit();
+    expect(await screen.findByDisplayValue('repoUrl')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('EditTemplateModal: Cancel with an unsaved edit asks first', async () => {
+    const { onClose } = renderEdit();
+    await screen.findByDisplayValue('repoUrl');
+    fireEvent.change(screen.getByLabelText('Template name'), { target: { value: 'node-svc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('EditTemplateModal: Cancel after a successful save closes without asking', async () => {
+    const { onClose } = renderEdit();
+    await screen.findByDisplayValue('repoUrl');
+    fireEvent.change(screen.getByLabelText('Template name'), { target: { value: 'node-svc' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
+    await screen.findByLabelText('Repository *');
+    fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
+    await screen.findByRole('button', { name: '+ Add Stage' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('Template updated successfully!')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Discard changes?')).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('CreateTemplateModal: Cancel untouched closes; Cancel with a typed name asks first', async () => {
+    apiFn('listAllPipelines').mockResolvedValue([]);
+    const onClose = jest.fn<AnyFn>();
+    render(<CreateTemplateModal canPublish={false} onClose={onClose} onCreated={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    onClose.mockClear();
+    fireEvent.change(screen.getByLabelText('Template name'), { target: { value: 'my-template' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
 describe('ImportTemplateModal', () => {
   function renderImport(canPublish = false) {
     const onClose = jest.fn<AnyFn>();

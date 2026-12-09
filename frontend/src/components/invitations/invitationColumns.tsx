@@ -150,7 +150,7 @@ export function buildInvitationColumns({
       cellClassName: 'text-right text-sm font-medium',
       render: (inv) => inv.status === 'pending' && canManageInvitations ? (
         <>
-          <button onClick={() => onResend(inv)} disabled={resendLoadingId === inv.id} className="action-link mr-4">
+          <button type="button" onClick={() => onResend(inv)} disabled={resendLoadingId === inv.id} aria-label={`Resend invitation to ${inv.email}`} className="action-link mr-4">
             {resendLoadingId === inv.id ? 'Sending...' : 'Resend'}
           </button>
           <button type="button" onClick={() => onRevoke(inv)} aria-label={`Revoke invitation for ${inv.email}`} className="action-link-danger">Revoke</button>

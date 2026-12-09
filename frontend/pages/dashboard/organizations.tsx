@@ -349,8 +349,9 @@ export default function OrganizationsPage() {
               // key forces a fresh mount per resource so the panel reloads its
               // list when the selector changes.
               key={trashResource}
+              // No `onRestored`: this view has no main list to refresh, and
+              // the panel reloads itself.
               resource={trashResource}
-              onRestored={() => { /* trash view has no main list to refresh; the panel reloads itself */ }}
             />
           </div>
         ) : (

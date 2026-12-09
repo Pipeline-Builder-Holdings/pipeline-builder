@@ -19,7 +19,7 @@ import { getBuildStrategy } from './build-strategy.js';
 import { BUILD_ARG_KEY_RE, BUILD_TEMP_ROOT } from './docker-build.js';
 import type { BuildType } from './docker-build.js';
 import type { PluginConfig, PluginContractFields } from './plugin-helpers.js';
-import { pluginIdentityProblem } from './plugin-identity.js';
+import { imageTagVersionProblem, pluginIdentityProblem } from './plugin-identity.js';
 import { validateSafePath } from './safe-path.js';
 import { SECRET_FILE_SCREEN } from './secret-files.js';
 import { readAndExtractZip, type ExtractionLimits } from './zip-extract.js';
@@ -167,6 +167,9 @@ export async function parsePluginZip(zipPath: string, opts: ParseZipOptions = {}
     if (pluginSpec.pluginType === 'BuildImage' && buildType !== 'prebuilt') {
       throw new ValidationError('A BuildImage plugin must be uploaded prebuilt (config.yaml buildType: prebuilt)');
     }
+    // An image plugin's version is its Docker tag (no `+build` metadata).
+    const tagProblem = buildType !== 'metadata_only' && !isApprovalStep ? imageTagVersionProblem(pluginSpec.version) : null;
+    if (tagProblem) throw new ValidationError(tagProblem);
 
     // --- Template validation: batch-check all {{ ... }} tokens ----------------
     validatePluginTemplates(pluginSpec);

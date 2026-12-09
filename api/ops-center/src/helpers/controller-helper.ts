@@ -90,7 +90,7 @@ export function ensureAuthenticated(req: Request, res: Response): req is Request
 /**
  * Verify request is authenticated and return user ID. Sends 401 if not.
  */
-export function requireAuthUserId(req: Request, res: Response): string | null {
+function requireAuthUserId(req: Request, res: Response): string | null {
   const userId = req.user?.sub;
   if (!userId) {
     sendError(res, 401, AUTH_REQUIRED);

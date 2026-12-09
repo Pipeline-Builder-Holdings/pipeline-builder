@@ -173,7 +173,7 @@ export function setSubmissionPipelineDepsForTests(d?: SubmissionPipelineDeps): v
 const gate = (id: string, ok: boolean, okMessage: string, failMessage: string): Gate => ({ id, ok, message: ok ? okMessage : failMessage });
 
 /** A secret-looking `env` default: a literal on a secret-like name, or a credential-shaped value. */
-export function secretEnvDefaults(env: Record<string, unknown> | undefined): string[] {
+function secretEnvDefaults(env: Record<string, unknown> | undefined): string[] {
   const bad: string[] = [];
   for (const [key, value] of Object.entries(env ?? {})) {
     if (typeof value !== 'string' || value.trim() === '' || /\$|\{\{/.test(value)) continue;

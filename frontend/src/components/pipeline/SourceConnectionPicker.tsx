@@ -25,7 +25,7 @@
  * afresh; one the new listing also has stays chosen.
  */
 
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import {
   githubOwnerProblem, githubTokenStoreCommand, MAX_SOURCE_CONNECTIONS, providerForHost, repositoryLocation, SOURCE_CONNECTION_PROVIDERS, type RepoVisibility,
@@ -92,7 +92,6 @@ function selectValueOf(value: SourcePick, options: AvailableSourceOptions | null
 export function SourceConnectionPicker({
   gitUrl, pipelineId, deployTarget, value, onChange, onSummaryChange, disabled = false, error, repoVisibility = 'unknown',
 }: SourceConnectionPickerProps) {
-  const uid = useId();
   const settledUrl = useDebounce(gitUrl.trim(), URL_SETTLE_MS);
   const location = useMemo(() => repositoryLocation(settledUrl), [settledUrl]);
   const runnerId = deployTarget?.runnerId;
@@ -256,8 +255,6 @@ export function SourceConnectionPicker({
     <div className="space-y-2" data-testid="source-connection-picker">
       <FormField label="Source connection *" error={showPaste ? undefined : error}>
         <Select
-          id={`${uid}-source`}
-         
           value={selectValue}
           disabled={disabled}
           onChange={(e) => select(e.target.value)}

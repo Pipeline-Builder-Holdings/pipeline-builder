@@ -47,7 +47,7 @@ const logger = createLogger('plugin-build-queue');
  * per later cycle (5m, 15m, 45m at the default). The cycle is counted from the
  * attempts already spent, `maxAttempts` per main-queue run.
  */
-export function dlqCycleDelayMs(totalAttempts: number, maxAttempts: number, baseMs: number): number {
+function dlqCycleDelayMs(totalAttempts: number, maxAttempts: number, baseMs: number): number {
   const cycle = Math.max(0, Math.ceil(totalAttempts / Math.max(1, maxAttempts)) - 1);
   return baseMs * 3 ** cycle;
 }
@@ -148,7 +148,7 @@ export function createBuildFailedHandler(sseManager: SSEManager, quotaService: Q
       // the job — and on the final attempt only because BullMQ sets
       // processedOn/finishedOn on EVERY attempt, so a per-attempt charge bills
       // a job retried to exhaustion once per attempt.
-      void chargeBuildCredits(quotaService, job, 'failed', category);
+      void chargeBuildCredits(quotaService, job, 'failed', category, error);
       const budget = totalAttemptBudget();
 
       // Permanent failure: terminal. Decrement here because the job will not

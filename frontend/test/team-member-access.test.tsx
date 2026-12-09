@@ -70,7 +70,7 @@ describe('TeamMemberAccess', () => {
     impersonateUser.mockResolvedValue({ success: true, data: { requestId: 'r1', status: 'consumed', accessToken: 'imp.jwt' } });
     render(<TeamMemberAccess teams={TEAMS} currentUserId="me" readOnly={false} />);
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'View as user' }))[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'View alice\'s account' }));
     // The team's admins are told — the prompt says so before the operator commits.
     expect(screen.getByRole('dialog')).toHaveTextContent(/team's admins will be notified/i);
     // The impersonation route accepts only a STRONG step-up (passkey/TOTP).
@@ -86,14 +86,14 @@ describe('TeamMemberAccess', () => {
     await screen.findByText('me@acme.com');
 
     // alice has one; "me" does not.
-    expect(screen.getAllByRole('button', { name: 'View as user' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^View .*'s account$/ })).toHaveLength(1);
   });
 
   it('shows the server\'s refusal instead of pretending it worked', async () => {
     impersonateUser.mockResolvedValue({ success: false, statusCode: 403, message: 'Forbidden: sysadmin or parent-organization admin only' });
     render(<TeamMemberAccess teams={TEAMS} currentUserId="me" readOnly={false} />);
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'View as user' }))[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: "View alice's account" }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm password' }));
 
     expect(await screen.findByText(/parent-organization admin only/i)).toBeInTheDocument();
@@ -102,7 +102,15 @@ describe('TeamMemberAccess', () => {
 
   it('disables viewing during read-only impersonation', async () => {
     render(<TeamMemberAccess teams={TEAMS} currentUserId="me" readOnly />);
-    expect((await screen.findAllByRole('button', { name: 'View as user' }))[0]).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByRole('button', { name: "View alice's account" })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('falls back to a listed team when the selected one disappears (deleted elsewhere)', async () => {
+    const { rerender } = render(<TeamMemberAccess teams={TEAMS} currentUserId="me" readOnly={false} />);
+    await screen.findByText('alice@acme.com');
+    rerender(<TeamMemberAccess teams={[TEAMS[1]!]} currentUserId="me" readOnly={false} />);
+    expect(await screen.findByText('dan@acme.com')).toBeInTheDocument();
+    expect(screen.queryByText('alice@acme.com')).not.toBeInTheDocument();
   });
 
   it('renders nothing when the org has no teams', () => {

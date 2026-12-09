@@ -39,6 +39,9 @@ export interface FormBuilderTabRef {
    *  Description/keywords are pipeline fields (not part of `props`), so they're
    *  preserved. Returns an error string on invalid props, else null. */
   loadFromProps: (props: unknown) => string | null;
+  /** Take the current state as the new pristine baseline (after a save that
+   *  keeps the modal open), so the saved edits stop counting as unsaved. */
+  markPristine: () => void;
 }
 
 /** Props for {@link FormBuilderTab}. */
@@ -169,6 +172,10 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
         return true;
       },
       goToStep,
+      markPristine: () => {
+        pristineRef.current = serializedState;
+        onDirtyChange?.(false);
+      },
       loadFromProps: (props: unknown): string | null => {
         if (!props || typeof props !== 'object' || Array.isArray(props)) {
           return 'JSON must be an object (the pipeline `props`).';

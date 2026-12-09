@@ -1525,6 +1525,26 @@ describe('plugin-build-queue', () => {
       expect(quota.incrementMetered).toHaveBeenCalledWith('org-1', 'cpuCredits', expect.anything(), [expect.objectContaining({ amount: expect.any(Number) })]);
     });
 
+    it('REGRESSION: never charges an unrecoverable failure the PLATFORM caused (a stalled worker, a slot-starvation timeout)', async () => {
+      const quota = { ...makeQuotaService(), incrementMetered: jest.fn<AnyFn>().mockResolvedValue(undefined) };
+      queueModule.startWorker(makeSseManager(), quota);
+      const failedHandler = mockWorkerOn.mock.calls.filter((c: any) => c[0] === 'failed')[0][1];
+      const { UnrecoverableError } = await import('bullmq');
+      const timing = { processedOn: 1_000, finishedOn: 1_000 + 120_000, attemptsMade: 1 };
+
+      // BullMQ's verdict on a job whose worker died under it (pod evicted).
+      await failedHandler(makeJob(makeJobData(), timing), new UnrecoverableError('job stalled more than allowable limit'));
+      // The org slot gate giving up: a typed 503, not tenant content.
+      await failedHandler(makeJob(makeJobData(), timing), Object.assign(new UnrecoverableError('No build slot after 1900s'), { code: 'SERVICE_UNAVAILABLE', statusCode: 503 }));
+      await flush();
+      expect(quota.incrementMetered).not.toHaveBeenCalled();
+
+      // A gate refusal is still the tenant's and still charged.
+      await failedHandler(makeJob(makeJobData(), timing), Object.assign(new UnrecoverableError('PLUGIN_VULN_GATE'), { code: 'PLUGIN_VULN_GATE', statusCode: 422 }));
+      await flush();
+      expect(quota.incrementMetered).toHaveBeenCalledTimes(1);
+    });
+
     it('handles null job gracefully', () => {
       const sse = makeSseManager();
       const quota = makeQuotaService();
@@ -2167,7 +2187,7 @@ describe('plugin-build-queue', () => {
       expect(add[1].quotaReleased).toBeUndefined();
       expect(add[1]).not.toHaveProperty('slotHandedOff');
       // Ordering: the record stops claiming the slot first, so a failed add can
-      // only strand a slot (self-heals at reset), never double-release one.
+      // only leave an unbacked mark (its terminal release checks it), never double-release one.
       const addIndex = mockQueueAdd.mock.calls.indexOf(add);
       expect(job.updateData.mock.invocationCallOrder[0]).toBeLessThan(mockQueueAdd.mock.invocationCallOrder[addIndex]!);
       expect(auditActions()).toEqual([]);
@@ -2224,6 +2244,40 @@ describe('plugin-build-queue', () => {
       mockIncrementQuota.mockClear(); // decrementQuota is aliased to it
       releasePluginQuota(makeJob({ ...requeued }) as any, makeQuotaService() as any);
       expect(mockIncrementQuota).toHaveBeenCalledTimes(1);
+    });
+
+    it('REGRESSION: a DLQ record that marked the hand-off but never landed it refunds the slot on its final failure', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      // Every processor attempt marked `slotHandedOff` and then failed the add,
+      // so no `dlq-retry:` job exists anywhere: nothing owns the slot.
+      mockQueueGetJob.mockResolvedValue(undefined);
+      const job = makeDlqJob({ slotHandedOff: true, lastError: 'registry down' }, { attemptsMade: 3, opts: { attempts: 3 } });
+      mockIncrementQuota.mockClear(); // decrementQuota is aliased to it
+
+      await getDlqFailedHandler()(job, new Error('redis down'));
+      await flush();
+
+      expect(mockQueueGetJob).toHaveBeenCalledWith('dlq-retry:dlq-job-1');
+      expect(mockIncrementQuota).toHaveBeenCalledTimes(1);
+      // The record now owns (and has released) the slot, so a later purge is a no-op.
+      expect(job.data.slotHandedOff).toBeUndefined();
+      expect(job.data.quotaReleased).toBe(true);
+      expect(terminalFailedEmits()).toEqual(['plugin.build.failed']);
+    });
+
+    it('a DLQ record whose hand-off DID land keeps its slot with the re-queued job on a final failure', async () => {
+      queueModule.startWorker(makeSseManager(), makeQuotaService());
+      mockQueueGetJob.mockImplementation(async (id: string) => (id === 'dlq-retry:dlq-job-1' ? { id } : undefined));
+      const job = makeDlqJob({ slotHandedOff: true, lastError: 'registry down' }, { attemptsMade: 3, opts: { attempts: 3 } });
+      mockIncrementQuota.mockClear();
+
+      await getDlqFailedHandler()(job, new Error('redis down'));
+      await flush();
+
+      expect(mockIncrementQuota).not.toHaveBeenCalled();
+      expect(job.data.slotHandedOff).toBe(true);
+      mockQueueGetJob.mockReset();
+      mockQueueGetJob.mockResolvedValue(undefined);
     });
 
     it('records actorId "system" when a DLQ-abandoned build carries no user (system-initiated)', async () => {

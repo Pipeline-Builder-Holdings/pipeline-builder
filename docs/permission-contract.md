@@ -69,7 +69,7 @@ Every `/plugins/ecosystem/*` row carries `system-org + ... + aal2`: only the sys
 
 The request-decision rows (`/requests/:id/approve`, `/second-approve`, `/reject`) show no `step-up(...)` because the step-up is demanded per request KIND inside the chain — yank, transfer, claim, profile change, Verified application, moderation actions. Two-person approval and separation of duties are enforced by the service and pinned by `api/plugin/test/ecosystem-moderation.test.ts`.
 
-The tenant `/plugins/publisher*` and `/plugins/publish-requests*` rows only submit requests or narrow the caller's own reach, which `api/plugin/test/ecosystem-governance.test.ts` enforces.
+The tenant `/plugins/publisher*` and `/plugins/publish-requests*` rows only submit requests or narrow the caller's own reach, which `api/plugin/test/ecosystem-governance.test.ts` enforces. `GET /plugins/publish-requests` is `any(plugins:read)`, but it lists `advisory` requests (an embargoed advisory draft's summary, severity and affected range) only to a `publishers:manage` holder — the same rule as `GET /plugins/publisher/advisories` — and filters them out for everyone else.
 
 ### Org-local install routes
 
@@ -99,7 +99,7 @@ The `/plugins/pipelines/:pipelineId/*` rows act only on a pipeline of the caller
 
 **Deploys through a runner.** Deploying a never-deployed pipeline into a runner's AWS account (`pipeline POST /pipelines/:pipelineId/deploys`) is `any(pipelines:write) + aal2 + step-up(any)`: it creates a CloudFormation stack in a customer account, so a stolen session alone must not do it. It is also limited to `DEPLOY_REQUESTS_PER_HOUR` per org (fail closed), re-runs the pipeline's compliance check, and is refused for any pipeline that already has a registry row. The deploy-targets listings (`/pipelines/:pipelineId/deploy-targets`, and `/pipelines/deploy-targets?project=…` for a pipeline not created yet — the create form's "Deploy with") are `pipelines:write` because they are the first step of that write. So are the Source connection listings (`/pipelines/source-options?gitUrl=…`, and `/pipelines/:pipelineId/source-options` for an existing pipeline), which name an account's connections and its account id through the same runner rule (an ancestor's runner only when its owner shared deploys with teams), limited to `SOURCE_OPTIONS_REQUESTS_PER_MINUTE` per org (fail closed); reading a deploy's progress is `pipelines:read`; cancel is `pipelines:write` (it only stops a build). The deploy job itself (`/pipelines/runner/deploys/:requestId/session|pipeline|plugin-lookup|progress|registry|result`) has no row: it carries no user identity — its single-use grant, then the session token that grant was traded for, valid for that one request id until the deploy deadline, is the authority (waivers pinned in `api/pipeline/test/route-coverage.test.ts`). Its plugin lookups go through `plugin POST /internal/plugins/orgs/:orgId/lookup`, `internal(pipeline)` only, with the session's org as the path parameter; widening that caller list would let another service resolve plugins as any org.
 
-**Toolchain fixes.** The nightly toolchain fixes' routes (`plugin GET /plugins/toolchain-fixes`, `POST …/:id/approve|reject`, `GET …/:id/export`) are `system-org + any(plugins:write)`, the Official patch export's gate, and approve / reject add `step-up(any)`. Approving publishes a new managed toolchain release (both halves, as system-org versions) that every org can then choose, so dropping `system-org` would let a tenant `plugins:write` holder publish the platform's toolchain; dropping `step-up` from approve would let a stolen session do it. Neither decision moves an org: org defaults stay `toolchain:manage` + step-up, the platform default `toolchain:operate` + step-up. The list and the export (the deploy/toolchain/** spec patch) are reads and never step up.
+**Toolchain fixes.** The nightly toolchain fixes' routes (`plugin GET /plugins/toolchain-fixes`, `POST …/:id/approve|reject`, `GET …/:id/export`) are `system-org + any(plugins:write)`, the Official patch export's gate; approve / reject add the Toolchain console's operator gate, `any(toolchain:operate) + aal2`, and `step-up(any)`. Approving publishes a new managed toolchain release (both halves, as system-org versions) that every org can then choose, so dropping `system-org` would let a tenant `plugins:write` holder publish the platform's toolchain; dropping `toolchain:operate` would let any system-org member (the member role holds `plugins:write`) do it; dropping `aal2` or `step-up` would let a password-only or stolen session do it. Neither decision moves an org: org defaults stay `toolchain:manage` + step-up, the platform default `toolchain:operate` + step-up. The list and the export (the deploy/toolchain/** spec patch) are reads and never step up.
 
 The rows under `/plugins/security-notifications*` decide where the org's blocked-build (N30) and rescan (N31) notices go — including an outbound webhook and an external address. Loosening the `PUT` or the `test` send below `org_settings:write` would let any member redirect security notices or aim the webhook, which is a weakening.
 
@@ -484,17 +484,17 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | POST | `/admin/impersonate/requests/:id/revoke` | `dynamic(subject,superadmin,tenant-admin,tenant-member)` |
 | platform | POST | `/admin/impersonate/:userId` | `dynamic(superadmin,system-org,tenant-admin:impersonation:open|team_access:open) + aal2 + step-up(totp,webauthn)` |
 | platform | POST | `/admin/impersonate/:userId/breakglass` | `dynamic(superadmin) + aal2 + step-up(totp,webauthn)` |
-| platform | GET | `/admin/org-idp` | `any(org_idp:write)` |
-| platform | DELETE | `/admin/org-idp/:orgId` | `any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
-| platform | GET | `/admin/org-idp/:orgId` | `any(org_idp:write)` |
-| platform | PATCH | `/admin/org-idp/:orgId` | `any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
-| platform | PUT | `/admin/org-idp/:orgId` | `any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
+| platform | GET | `/admin/org-idp` | `sysadmin + any(org_idp:write)` |
+| platform | DELETE | `/admin/org-idp/:orgId` | `sysadmin + any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
+| platform | GET | `/admin/org-idp/:orgId` | `sysadmin + any(org_idp:write)` |
+| platform | PATCH | `/admin/org-idp/:orgId` | `sysadmin + any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
+| platform | PUT | `/admin/org-idp/:orgId` | `sysadmin + any(org_idp:write) + aal2 + step-up(totp,webauthn)` |
 | platform | GET | `/admin/orgs/:orgId/k8s-namespace.yaml` | `system-org + any(platform:read) + aal2 + step-up(any)` |
-| platform | DELETE | `/admin/orgs/:orgId/kms-config` | `any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
-| platform | GET | `/admin/orgs/:orgId/kms-config` | `any(org_kms:write)` |
-| platform | PUT | `/admin/orgs/:orgId/kms-config` | `any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
-| platform | POST | `/admin/orgs/:orgId/kms-config/runner-keys/reencrypt` | `any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
-| platform | POST | `/admin/orgs/:orgId/kms-config/test` | `any(org_kms:write)` |
+| platform | DELETE | `/admin/orgs/:orgId/kms-config` | `sysadmin + any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
+| platform | GET | `/admin/orgs/:orgId/kms-config` | `sysadmin + any(org_kms:write)` |
+| platform | PUT | `/admin/orgs/:orgId/kms-config` | `sysadmin + any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
+| platform | POST | `/admin/orgs/:orgId/kms-config/runner-keys/reencrypt` | `sysadmin + any(org_kms:write) + aal2 + step-up(totp,webauthn)` |
+| platform | POST | `/admin/orgs/:orgId/kms-config/test` | `sysadmin + any(org_kms:write)` |
 | platform | GET | `/admin/cascade` | `system-org + any(platform:read) + aal2` |
 | platform | POST | `/admin/cascade/:id/redrive` | `system-org + any(orgs:manage) + aal2 + step-up(any)` |
 | platform | GET | `/admin/console-check` | `system-org + dynamic(gateway,superadmin,system-org:database_console:open|objectstore_console:open|observability_console:open) + aal2` |
@@ -664,8 +664,8 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | plugin | PUT | `/plugins/remediation-settings` | `any(org_settings:write)` |
 | plugin | PUT | `/plugins/by-name/:name/remediation-level` | `any(plugins:write)` |
 | plugin | GET | `/plugins/toolchain-fixes` | `system-org + any(plugins:write)` |
-| plugin | POST | `/plugins/toolchain-fixes/:id/approve` | `system-org + any(plugins:write) + step-up(any)` |
-| plugin | POST | `/plugins/toolchain-fixes/:id/reject` | `system-org + any(plugins:write) + step-up(any)` |
+| plugin | POST | `/plugins/toolchain-fixes/:id/approve` | `system-org + any(toolchain:operate) + any(plugins:write) + aal2 + step-up(any)` |
+| plugin | POST | `/plugins/toolchain-fixes/:id/reject` | `system-org + any(toolchain:operate) + any(plugins:write) + aal2 + step-up(any)` |
 | plugin | GET | `/plugins/toolchain-fixes/:id/export` | `system-org + any(plugins:write)` |
 | plugin | GET | `/plugins/by-name/:name/delete-preview` | `any(plugins:write)` |
 | plugin | DELETE | `/plugins/by-name/:name` | `any(plugins:write) + step-up(any)` |

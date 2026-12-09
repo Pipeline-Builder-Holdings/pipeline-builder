@@ -117,10 +117,9 @@ export default function DeploymentsPage() {
     let offset = 0;
     for (let i = 0; i < REGISTRY_MAX_PAGES; i++) {
       const regRes = await api.listPipelineDeployments({ limit: REGISTRY_PAGE, offset }, { signal });
-      if (!regRes.success || !regRes.data) {
-        if (allRows.length === 0) throw new Error('Failed to load deployments');
-        break;
-      }
+      // Any failed page fails the read: the rows drained so far are not the
+      // registry, and the drift banner / filters over them would understate it.
+      if (!regRes.success || !regRes.data) throw new Error(regRes.message || 'Failed to load deployments');
       const batch = regRes.data.registry;
       allRows.push(...batch);
       if (!regRes.data.pagination.hasMore || batch.length === 0) break;

@@ -141,7 +141,7 @@ export function ReservedNamesPanel({ can }: Props) {
               <FormField
                 label="Reserved for"
                 className="min-w-[12rem]"
-                error={publishersQ.error ? 'Publishers could not be loaded — reserve for a specific publisher once they load' : undefined}
+                error={publishersQ.error ? 'Publishers could not be loaded — retry before reserving' : undefined}
               >
                 <Select
                   value={publisherId}
@@ -157,6 +157,11 @@ export function ReservedNamesPanel({ can }: Props) {
                 <Plus className="w-4 h-4 mr-1" aria-hidden />Reserve
               </Button>
             </div>
+            {publishersQ.error && (
+              <Button variant="secondary" size="xs" onClick={() => void publishersQ.refetch()} loading={publishersQ.loading}>
+                Retry loading publishers
+              </Button>
+            )}
             {error && <ErrorAlert message={error} />}
           </form>
         )}

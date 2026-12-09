@@ -654,6 +654,8 @@ describe('stakeholder report routes', () => {
   describe('runs', () => {
     beforeEach(() => {
       store.requireDefinition.mockResolvedValue(definition());
+      // No run for the period yet: the next version is v1.
+      store.nextVersion.mockResolvedValue(1);
       store.createRun.mockResolvedValue({ run: run({ snapshot: null, status: 'drafting' }), created: true });
       store.completeRun.mockResolvedValue(run());
       mockComposeSnapshot.mockResolvedValue({ sections: [{ id: 'success_rate' }] });
@@ -846,6 +848,24 @@ describe('stakeholder report routes', () => {
         details: { period: '2026-W37', version: 1, recipients: 1, pendingRecipients: 1 },
       });
       expect(payload().recipients).toEqual({ deliverable: 1, blocked: 1 });
+    });
+
+    it('refuses to publish a version a regenerate has already superseded', async () => {
+      // v2 replaced v1; publishing v1 now would mail the numbers the lead corrected.
+      // (Redeliver already refused a superseded run; publish did not.)
+      store.requireRun.mockResolvedValue(run({ supersededBy: 'run-2' }));
+      await call('/runs/:id/publish', 'post', { params: { id: 'run-1' } });
+      expect(store.publishRun).not.toHaveBeenCalled();
+      expect(mockDeliver).not.toHaveBeenCalled();
+      expect(lastRes.status).toHaveBeenCalledWith(409);
+    });
+
+    it('still answers a retried click on a superseded version that WAS published', async () => {
+      store.requireRun.mockResolvedValue(run({ status: 'published', publishedAt: NOW, supersededBy: 'run-2' }));
+      store.publishRun.mockResolvedValue({ run: run({ status: 'published', publishedAt: NOW, supersededBy: 'run-2' }), alreadyPublished: true });
+      await call('/runs/:id/publish', 'post', { params: { id: 'run-1' } });
+      expect(payload().alreadyPublished).toBe(true);
+      expect(mockDeliver).not.toHaveBeenCalled();
     });
 
     /**
@@ -1453,6 +1473,16 @@ describe('stakeholder report routes', () => {
       store.requireRun.mockResolvedValue(run({ status: 'ready_for_review', publishedAt: null }));
       await pdf();
       expect(lastRes.status).toHaveBeenCalledWith(200);
+    });
+
+    it('refuses a run with no snapshot (failed, or still composing) instead of serving an empty report', async () => {
+      // renderReportHtml reads a null snapshot as "no sections", so this used to
+      // download a 200 PDF titled as the report with nothing in it — a failed
+      // compose passed off as a report with no numbers.
+      store.requireRun.mockResolvedValue(run({ status: 'failed', snapshot: null, failureReason: 'The report could not be computed for this period.' }));
+      await pdf();
+      expect(mockRenderPdf).not.toHaveBeenCalled();
+      expect(lastRes.status).toHaveBeenCalledWith(409);
     });
 
     it('answers 503 when the instance has no renderer, without asking it to render', async () => {

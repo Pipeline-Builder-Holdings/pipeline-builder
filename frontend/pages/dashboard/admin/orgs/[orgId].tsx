@@ -116,8 +116,9 @@ function OrgDetail({ orgId }: { orgId: string }) {
     async (signal) => (enabled ? (await api.getOrgKmsConfig(orgId, { signal })).data ?? null : null),
     [enabled, orgId],
   );
-  // Everything below fails per card: a failure renders that card's retry
-  // rather than blocking the core org detail.
+  // Everything below loads and fails per card: an in-flight read shows that
+  // card's spinner (never its "none configured" text, which is a claim about
+  // the org) and a failure its retry, rather than blocking the core org detail.
   const idpQ = useFetch(
     async (signal) => (enabled ? (await orNull(api.getOrgIdpConfig(orgId, { signal })))?.config ?? null : null),
     [enabled, orgId],
@@ -206,6 +207,8 @@ function OrgDetail({ orgId }: { orgId: string }) {
                 )}
                 {kmsQ.error ? (
                   <RetryError message="Failed to load the KMS binding" onRetry={kmsQ.refetch} />
+                ) : kmsQ.loading ? (
+                  <LoadingSpinner />
                 ) : kms?.configured ? (
                   <div className="text-sm">
                     <div className="text-fg-muted mb-1">Wrapping under operator CMK:</div>
@@ -235,6 +238,8 @@ function OrgDetail({ orgId }: { orgId: string }) {
                 </div>
                 {idpQ.error ? (
                   <RetryError message="Failed to load the SSO configuration" onRetry={idpQ.refetch} />
+                ) : idpQ.loading ? (
+                  <LoadingSpinner />
                 ) : idp ? (
                   <dl className="text-sm space-y-1.5">
                     <div>
@@ -295,6 +300,8 @@ function OrgDetail({ orgId }: { orgId: string }) {
                 </div>
                 {featuresQ.error ? (
                   <RetryError message="Failed to load feature entitlements" onRetry={featuresQ.refetch} />
+                ) : featuresQ.loading ? (
+                  <LoadingSpinner />
                 ) : features.length > 0 ? (
                   <div className="flex flex-wrap gap-1.5">
                     {features.map((f) => <Badge key={f} color="blue">{f}</Badge>)}
@@ -322,6 +329,8 @@ function OrgDetail({ orgId }: { orgId: string }) {
                 </div>
                 {quotasQ.error ? (
                   <RetryError message="Quota usage unavailable — the quota service didn't respond" onRetry={quotasQ.refetch} />
+                ) : quotasQ.loading ? (
+                  <LoadingSpinner />
                 ) : quotasQ.data ? (
                   <dl className="text-sm space-y-1.5">
                     {Object.entries(quotasQ.data.quotas).map(([type, summary]) => (

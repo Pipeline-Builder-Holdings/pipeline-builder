@@ -63,7 +63,9 @@ export function IdleSessionGuard() {
 
   const tick = useCallback(() => {
     const idle = api.getSessionIdle();
-    if (!idle || !api.isAuthenticated()) {
+    // A sign-out in flight (chosen or at the deadline) takes two round trips
+    // before the session clears: no warning meanwhile, and no second sign-out.
+    if (!idle || !api.isAuthenticated() || signingOutRef.current) {
       setRemainingMs(null);
       return;
     }
@@ -84,7 +86,6 @@ export function IdleSessionGuard() {
     if (left <= 0) {
       setRemainingMs(null);
       // Once per session: the sign-out ends it (and this guard's run with it).
-      if (signingOutRef.current) return;
       signingOutRef.current = true;
       void logoutRef.current({ reason: 'idle', idleTimeoutMinutes: idle.idleTimeoutMinutes }).catch(() => undefined);
       return;
@@ -126,6 +127,7 @@ export function IdleSessionGuard() {
   }, [tick]);
 
   const signOut = useCallback(() => {
+    signingOutRef.current = true;
     setRemainingMs(null);
     void logoutRef.current().catch(() => undefined);
   }, []);

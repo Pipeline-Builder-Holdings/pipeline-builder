@@ -44,6 +44,7 @@ import { assertNotLocked, recordFailure, type LockoutModel } from './attempt-loc
 import { config } from '../config/index.js';
 import { PasswordLoginLockout } from '../models/index.js';
 import { TOTP_LOCKED_OUT } from '../services/totp-errors.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 /** Password sign-in refused: the account's lockout is live. */
 export const PASSWORD_LOCKED_OUT = 'PASSWORD_LOCKED_OUT';
@@ -104,11 +105,6 @@ interface ReservationView {
   reservations?: { id: string; exp: Date }[];
 }
 
-/** Mongo's duplicate-key error — two first-ever reservations racing the upsert. */
-function isDuplicateKey(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 11000;
-}
-
 /**
  * Reserve ONE password check for `userId`, atomically, BEFORE the password is
  * compared. Granted only while the account is not locked and
@@ -160,7 +156,7 @@ export async function reservePasswordAttempt(userId: string): Promise<PasswordAt
   try {
     doc = await run();
   } catch (err) {
-    if (!isDuplicateKey(err)) throw err;
+    if (!isDuplicateKeyError(err)) throw err;
     doc = await run(); // the racing upsert created the record; this one updates it
   }
   if (doc?.reservations?.some((r) => r.id === reservationId)) return { userId, reservationId };

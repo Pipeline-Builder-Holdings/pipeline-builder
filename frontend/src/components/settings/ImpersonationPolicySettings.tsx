@@ -54,6 +54,18 @@ export function ImpersonationPolicySettings({ orgId, readOnly }: { orgId: string
   const [draft, setDraft] = useState<{ impersonationPolicy: ImpersonationPolicy; allowSelfApproval: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmingSave, setConfirmingSave] = useState(false);
+  // The page stays mounted across an org switch, so a new `orgId` arrives in
+  // place: drop the previous org's policy and draft at once, rather than show
+  // (and offer to save) them as this org's until — or, if its read fails,
+  // instead of — the new read.
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setPolicy(null);
+    setDraft(null);
+    setError(null);
+    setConfirmingSave(false);
+  }
 
   const read = useFetch(
     async (signal): Promise<EffectiveImpersonationPolicyDto | null> => (await api.getImpersonationPolicy(orgId, { signal })).data ?? null,

@@ -64,6 +64,7 @@ import { aaguidPermitted, resolveEffectiveAuthenticatorPolicy } from '../helpers
 import { createPendingStateStore } from '../helpers/pending-state-store.js';
 import { removeUnlessLastSignInMethod } from '../helpers/sign-in-methods.js';
 import { User, WebAuthnCredential } from '../models/index.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const rp = config.auth.webauthn;
 
@@ -331,7 +332,7 @@ export async function verifyRegistration(
       createdAt: new Date(),
     });
   } catch (err) {
-    if ((err as { code?: number }).code === 11000) throw new Error(WEBAUTHN_CREDENTIAL_EXISTS);
+    if (isDuplicateKeyError(err)) throw new Error(WEBAUTHN_CREDENTIAL_EXISTS);
     throw err;
   }
   return toSummary(created);

@@ -11,6 +11,15 @@ const logger = createLogger('shutdown');
 /** One teardown step. A throw/rejection is logged and the next step still runs. */
 export type ShutdownHook = () => void | Promise<void>;
 
+/**
+ * The drain delay for a shutdown budget of `timeoutMs`: keep serving up to 5 s
+ * after NotReady so the load balancer pulls the instance before its listener
+ * closes, but never more than half the budget, so in-flight work keeps the rest.
+ */
+export function shutdownDrainDelayMs(timeoutMs: number): number {
+  return Math.max(0, Math.min(5000, Math.floor(timeoutMs / 2)));
+}
+
 export interface GracefulShutdownOptions {
   /** The listening HTTP server to drain. */
   server: Server;
@@ -18,6 +27,14 @@ export interface GracefulShutdownOptions {
   name?: string;
   /** Force-exit (code 1) after this long. Default 15000. */
   timeoutMs?: number;
+  /**
+   * How long to keep serving after the NotReady flip, before anything closes,
+   * ms. Default 0. NotReady only stops new work once the readiness probe has
+   * seen it and the load balancer has pulled the endpoint; closing the listener
+   * at once refuses the connections still routed here during that window.
+   * Counts against `timeoutMs`.
+   */
+  drainDelayMs?: number;
   /** Run after the readiness flip, BEFORE server.close (e.g. close SSE streams so close() can finish). */
   beforeClose?: ShutdownHook[];
   /** Run after server.close has drained in-flight requests, before tracing flush + exit (stop sweeps, close datastores). */
@@ -57,7 +74,8 @@ async function runHooks(phase: string, hooks: ShutdownHook[]): Promise<void> {
  * 3. The force-exit timer is armed BEFORE awaiting anything (a hung hook can't
  *    make the pod ignore SIGTERM until SIGKILL) and unref'd (it never itself
  *    keeps the process alive).
- * 4. `beforeClose` hooks, then `server.close` (waits for in-flight requests),
+ * 4. `drainDelayMs` of normal serving while the endpoint leaves rotation, then
+ *    `beforeClose` hooks, then `server.close` (waits for in-flight requests),
  *    then `onStop` hooks, then `await shutdownTracing()` so the final spans —
  *    including those of the teardown itself — are exported, then `exit(0)`.
  */
@@ -66,6 +84,7 @@ export function installGracefulShutdown(options: GracefulShutdownOptions): Grace
     server,
     name = 'service',
     timeoutMs = 15_000,
+    drainDelayMs = 0,
     beforeClose = [],
     onStop = [],
     signals = ['SIGTERM', 'SIGINT'],
@@ -85,6 +104,8 @@ export function installGracefulShutdown(options: GracefulShutdownOptions): Grace
       process.exit(1);
     }, timeoutMs);
     forceExit.unref();
+
+    if (drainDelayMs > 0) await new Promise<void>((resolve) => { setTimeout(resolve, drainDelayMs); });
 
     await runHooks('beforeClose', beforeClose);
 

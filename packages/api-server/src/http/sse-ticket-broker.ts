@@ -190,7 +190,16 @@ export class SseTicketBroker {
       return { ok: false, reason: 'forbidden' };
     }
 
-    const issued = await this.store.issue(normalizedOrg, normalized);
+    let issued: Awaited<ReturnType<SseTicketStore['issue']>>;
+    try {
+      issued = await this.store.issue(normalizedOrg, normalized);
+    } catch (err) {
+      // The store is unreachable: the same retryable answer as an unreadable
+      // owner above, not a generic 500.
+      logger.warn('SSE ticket refused: ticket store unavailable', { error: errorMessage(err) });
+      incCounter('sse_ticket_rejected_total', { reason: 'capacity' });
+      return { ok: false, reason: 'capacity' };
+    }
     if (!issued.ok) {
       const reason = issued.reason === 'org' ? 'org-limit' : 'capacity';
       logger.warn(`SSE ticket refused (${reason}) for ${normalizedOrg}`);

@@ -19,6 +19,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 const evaluateEntityMock = jest.fn(async (..._a: unknown[]) => ({
   result: { passed: true, violations: [], warnings: [], blocked: false, rulesEvaluated: 0, rulesSkipped: 0, exemptionsApplied: [] },
   deferredFields: [] as string[],
+  unresolved: [] as string[],
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({

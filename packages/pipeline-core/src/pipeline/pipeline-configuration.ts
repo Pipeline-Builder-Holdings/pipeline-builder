@@ -9,7 +9,7 @@ import { CoreConstants } from '../config/app-config.js';
 import { replaceNonAlphanumeric } from '../core/metadata-helpers.js';
 import type { CodeBuildDefaults, NetworkConfig } from '../core/network-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
-import { TriggerType } from '../core/pipeline-types.js';
+import { MetadataKeys, TriggerType } from '../core/pipeline-types.js';
 import { pipelineScopeMetadata } from '../core/plugin-contract.js';
 
 const nonBlank = (v: string | undefined): string | undefined => (v && v.trim() ? v : undefined);
@@ -165,6 +165,15 @@ export class PipelineConfiguration {
       ?? defaultPipelineName(props.organization ?? '', props.project ?? '');
     if (pipelineName.length > MAX_PIPELINE_NAME_LENGTH) {
       errors.push(`Pipeline name "${pipelineName}" exceeds AWS maximum of ${MAX_PIPELINE_NAME_LENGTH} characters (${pipelineName.length})`);
+    }
+
+    // The name is the pipeline's identity everywhere else (the failure alarm, the
+    // artifact bucket tag, `{{ pipeline.pipelineName }}`, event correlation), so a
+    // `codepipeline:pipelinename` metadata value that renamed only the CodePipeline
+    // left all of those on the other name. It may only restate the name.
+    const metadataName = pipelineScopeMetadata(props)[MetadataKeys.PIPELINE_NAME];
+    if (metadataName !== undefined && String(metadataName).trim() !== pipelineName) {
+      errors.push(`Metadata ${MetadataKeys.PIPELINE_NAME}="${String(metadataName)}" disagrees with the pipeline name "${pipelineName}": set the pipeline's name instead`);
     }
 
     // Validate stages

@@ -18,8 +18,9 @@
  *  - REBUILDS A DAY WHEN LATE EVENTS ARRIVE. The ingest's dead-letter queue is
  *    redriven hours later, so yesterday's numbers legitimately change. The
  *    `computed_at` stamp is what makes that visible rather than mysterious. It
- *    never SHRINKS a day, though: fewer runs than the stored row means retention
- *    swept part of the day (see the upsert's WHERE).
+ *    never SHRINKS a day behind the retention sweep's back, though: fewer events
+ *    than the stored runs means retention swept part of the day (see the
+ *    update's WHERE).
  *
  * THE SETTLE DELAY lives here too: a day is only rolled up once it has been closed
  * long enough for in-flight executions to finish. Rolling up a day at 00:01 counts
@@ -28,9 +29,9 @@
 
 import { createLogger, errorMessage, startOf } from '@pipeline-builder/api-core';
 import { sql } from 'drizzle-orm';
-import { failedStatusList, nonOutcomeStatusList, notOvertaken, succeededStatusList } from './sql-helpers.js';
+import { failedStatusList, laterOvertakesE, nonOutcomeStatusList, succeededStatusList } from './sql-helpers.js';
 import { pipelineDataConfig } from '../../config.js';
-import { affectedRowCount } from '../../database/pg-result.js';
+import { resultRows } from '../../database/pg-result.js';
 import { runWithTenantContext, withTenantTx } from '../../database/tenancy.js';
 
 const logger = createLogger('daily-rollup');
@@ -88,6 +89,14 @@ export async function rebuildDay(day: Date): Promise<number> {
   // RLS_CONTEXT_MODE — which `runRollupPass` would then swallow as a warning
   // every day). The elevation lives here rather than in a caller so no scheduler
   // can forget it; there is no per-org variant to protect.
+  //
+  // OVERTAKEN ROWS ARE KEPT IN `ev`, stamped with when they were overtaken (the
+  // overtaker's ingest time), rather than filtered out. They are not outcomes,
+  // but they are what tells an outcome that MOVED from one the retention sweep
+  // DELETED. A retry that crosses midnight (FAILED at 23:50, SUCCEEDED at 00:20)
+  // moves the run's outcome to the next day, so this day's `runs` legitimately
+  // drops: the stored row counted that FAILED, because it was computed before
+  // the retry landed. See the update's WHERE.
   const result = await runWithTenantContext({ isSuperAdmin: true }, () => withTenantTx((tx) => tx.execute(sql`
     WITH ev AS (
       SELECT
@@ -96,13 +105,19 @@ export async function rebuildDay(day: Date): Promise<number> {
         COALESCE(e.stage_name, '') AS stage_name,
         e.status,
         e.failure_category,
-        e.duration_ms
+        e.duration_ms,
+        ov.overtaken_at,
+        ov.overtaken_at IS NOT NULL AS overtaken
       FROM pipeline_events e
+      CROSS JOIN LATERAL (
+        SELECT MIN(later.created_at) AS overtaken_at
+        FROM pipeline_events later
+        WHERE ${laterOvertakesE()}
+      ) ov
       WHERE e.created_at >= ${dayStart} AND e.created_at < ${dayEnd}
         AND e.pipeline_id IS NOT NULL
         AND e.event_type IN ('PIPELINE', 'STAGE')
         AND e.status NOT IN (${nonOutcomeStatusList})
-        AND ${notOvertaken}
     ),
     cats AS (
       SELECT org_id, pipeline_id, stage_name,
@@ -110,58 +125,90 @@ export async function rebuildDay(day: Date): Promise<number> {
       FROM (
         SELECT org_id, pipeline_id, stage_name, failure_category, COUNT(*)::int AS n
         FROM ev
-        WHERE failure_category IS NOT NULL
+        WHERE failure_category IS NOT NULL AND NOT overtaken
         GROUP BY 1, 2, 3, 4
       ) t
       GROUP BY 1, 2, 3
     ),
     agg AS (
       SELECT
-        org_id, pipeline_id, stage_name,
-        COUNT(*)::int AS runs,
-        COUNT(*) FILTER (WHERE status IN (${succeededStatusList}))::int AS succeeded,
-        COUNT(*) FILTER (WHERE status IN (${failedStatusList}))::int AS failed,
-        -- NULL durations are ignored by PERCENTILE_CONT, which is what we want: an
-        -- event with no duration has no timing to contribute, and treating it as
-        -- zero would drag every percentile down.
-        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms)::int AS p50_ms,
-        PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY duration_ms)::int AS p90_ms,
-        PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms)::int AS p95_ms,
-        (SUM(COALESCE(duration_ms, 0)) / 1000)::int AS build_seconds
-      FROM ev
-      GROUP BY 1, 2, 3
+        a.org_id, a.pipeline_id, a.stage_name,
+        a.runs, a.succeeded, a.failed,
+        COALESCE(c.failures_by_category, '{}'::jsonb) AS failures_by_category,
+        a.p50_ms, a.p90_ms, a.p95_ms, a.build_seconds
+      FROM (
+        SELECT
+          org_id, pipeline_id, stage_name,
+          COUNT(*) FILTER (WHERE NOT overtaken)::int AS runs,
+          COUNT(*) FILTER (WHERE NOT overtaken AND status IN (${succeededStatusList}))::int AS succeeded,
+          COUNT(*) FILTER (WHERE NOT overtaken AND status IN (${failedStatusList}))::int AS failed,
+          -- NULL durations are ignored by PERCENTILE_CONT, which is what we want: an
+          -- event with no duration has no timing to contribute, and treating it as
+          -- zero would drag every percentile down.
+          PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE NOT overtaken)::int AS p50_ms,
+          PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE NOT overtaken)::int AS p90_ms,
+          PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration_ms) FILTER (WHERE NOT overtaken)::int AS p95_ms,
+          (COALESCE(SUM(duration_ms) FILTER (WHERE NOT overtaken), 0) / 1000)::int AS build_seconds
+        FROM ev
+        GROUP BY 1, 2, 3
+      ) a
+      LEFT JOIN cats c
+        ON c.org_id = a.org_id AND c.pipeline_id = a.pipeline_id AND c.stage_name = a.stage_name
+    ),
+    upd AS (
+      UPDATE execution_daily_rollups r SET
+        runs = a.runs,
+        succeeded = a.succeeded,
+        failed = a.failed,
+        failures_by_category = a.failures_by_category,
+        p50_ms = a.p50_ms,
+        p90_ms = a.p90_ms,
+        p95_ms = a.p95_ms,
+        build_seconds = a.build_seconds,
+        computed_at = NOW()
+      FROM agg a
+      WHERE r.org_id = a.org_id AND r.day = ${dayStart}::timestamptz
+        AND r.pipeline_id = a.pipeline_id AND r.stage_name = a.stage_name
+        -- NEVER SHRINK A DAY BEHIND THE SWEEP'S BACK. Fewer outcomes than the
+        -- stored row means the retention sweep deleted part of the day (an org's
+        -- event retention can be shorter than the rebuild window, and the rollup
+        -- is the form that must outlive the events) — UNLESS the difference is
+        -- outcomes overtaken since the row was computed, which the stored row
+        -- counted and which now belong to the day their retry finished on.
+        AND a.runs + (
+          SELECT COUNT(*) FROM ev x
+          WHERE x.org_id = a.org_id AND x.pipeline_id = a.pipeline_id
+            AND x.stage_name = a.stage_name AND x.overtaken_at > r.computed_at
+        ) >= r.runs
+      RETURNING 1
+    ),
+    ins AS (
+      INSERT INTO execution_daily_rollups (
+        org_id, day, pipeline_id, stage_name,
+        runs, succeeded, failed, failures_by_category,
+        p50_ms, p90_ms, p95_ms, build_seconds, computed_at
+      )
+      SELECT
+        a.org_id, ${dayStart}::timestamptz, a.pipeline_id, a.stage_name,
+        a.runs, a.succeeded, a.failed, a.failures_by_category,
+        a.p50_ms, a.p90_ms, a.p95_ms, a.build_seconds, NOW()
+      FROM agg a
+      WHERE a.runs > 0
+        -- Every CTE reads the statement's snapshot, so a row the update touched (or
+        -- refused) is still visible here and is not inserted twice.
+        AND NOT EXISTS (
+          SELECT 1 FROM execution_daily_rollups r
+          WHERE r.org_id = a.org_id AND r.day = ${dayStart}::timestamptz
+            AND r.pipeline_id = a.pipeline_id AND r.stage_name = a.stage_name
+        )
+      -- A concurrent rebuild of the same day inserted it first: its numbers are
+      -- this statement's numbers.
+      ON CONFLICT (org_id, day, pipeline_id, stage_name) DO NOTHING
+      RETURNING 1
     )
-    INSERT INTO execution_daily_rollups (
-      org_id, day, pipeline_id, stage_name,
-      runs, succeeded, failed, failures_by_category,
-      p50_ms, p90_ms, p95_ms, build_seconds, computed_at
-    )
-    SELECT
-      a.org_id, ${dayStart}::timestamptz, a.pipeline_id, a.stage_name,
-      a.runs, a.succeeded, a.failed,
-      COALESCE(c.failures_by_category, '{}'::jsonb),
-      a.p50_ms, a.p90_ms, a.p95_ms, a.build_seconds, NOW()
-    FROM agg a
-    LEFT JOIN cats c
-      ON c.org_id = a.org_id AND c.pipeline_id = a.pipeline_id AND c.stage_name = a.stage_name
-    ON CONFLICT (org_id, day, pipeline_id, stage_name) DO UPDATE SET
-      runs = excluded.runs,
-      succeeded = excluded.succeeded,
-      failed = excluded.failed,
-      failures_by_category = excluded.failures_by_category,
-      p50_ms = excluded.p50_ms,
-      p90_ms = excluded.p90_ms,
-      p95_ms = excluded.p95_ms,
-      build_seconds = excluded.build_seconds,
-      computed_at = excluded.computed_at
-    -- NEVER SHRINK A DAY'S RUNS. New data only adds outcomes (a late event) or
-    -- swaps one for another (a retry overtaking a failure keeps the count), so a
-    -- smaller count means the retention sweep deleted part of the day: an org's
-    -- event retention can be shorter than the rebuild window, and the rollup is
-    -- the form that must outlive the events.
-    WHERE excluded.runs >= execution_daily_rollups.runs
+    SELECT ((SELECT COUNT(*) FROM upd) + (SELECT COUNT(*) FROM ins))::int AS rows
   `)));
-  const rows = affectedRowCount(result);
+  const rows = resultRows<{ rows: number }>(result)[0]?.rows ?? 0;
   logger.debug('Rolled up a day', { day: dayStart.toISOString().slice(0, 10), rows });
   return rows;
 }

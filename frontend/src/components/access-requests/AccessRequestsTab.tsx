@@ -157,6 +157,8 @@ export default function AccessRequestsTab() {
 
   const decide = async (req: ImpersonationRequestDto, approve: boolean) => {
     setBusyId(req.id);
+    // A new action supersedes the last one's failure — don't leave it on screen.
+    setError(null);
     try {
       await api.decideImpersonationRequest(req.id, approve);
       toast.success(approve ? 'Request approved' : 'Request denied');
@@ -178,6 +180,7 @@ export default function AccessRequestsTab() {
 
   const revoke = async (session: ImpersonationRequestDto) => {
     setBusyId(session.id);
+    setError(null);
     try {
       const res = await api.revokeImpersonationSession(session.id);
       if (res.success && res.data?.revokedEverywhere === false) {
@@ -202,6 +205,7 @@ export default function AccessRequestsTab() {
 
   /** Open an approved request. Step-up gated server-side: it mints the token. */
   const redeem = async (req: ImpersonationRequestDto, stepUpToken: string) => {
+    setError(null);
     try {
       const res = await api.redeemImpersonationRequest(req.id, stepUpToken);
       if (res.success && res.data?.accessToken) {
@@ -229,13 +233,13 @@ export default function AccessRequestsTab() {
       title="Access requests"
       subtitle="Who has asked to view an account, and who is viewing one now"
       actions={
-        <Button type="button" variant="secondary" onClick={load} disabled={toDecideView.loading || sessionsView.loading}>
+        <Button type="button" variant="secondary" onClick={load} disabled={toDecideView.loading || sessionsView.loading || mineView.loading}>
           <RefreshCw className="w-4 h-4 mr-1.5" /> Refresh
         </Button>
       }
     >
       <div className="space-y-6">
-        {error && <ErrorAlert message={error} />}
+        {error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
         {loadError && <RetryError message={formatError(loadError, 'Could not load access requests')} onRetry={load} />}
 
         <ReadOnlyNotice show={isReadOnly} />

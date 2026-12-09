@@ -5,7 +5,7 @@
 import type { User } from '@/types';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
 import { ADMIN_ORG_ROLES } from '@pipeline-builder/api-core/wire-vocabulary';
-import { SYSTEM_ORG_ID } from '@/lib/constants';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 
 /**
  * Check if user is a Pipeline Builder super-admin.
@@ -34,7 +34,7 @@ export function isOrgAdmin(user: User | null): boolean {
   return !!user && (ADMIN_ORG_ROLES as readonly string[]).includes(user.role) && !isSystemAdmin(user)
     // The system org is administered by sysadmins only: platform's isOrgAdmin
     // refuses its owner/admin roles, so showing them org-admin UI only 403s.
-    && user.organizationId?.trim().toLowerCase() !== SYSTEM_ORG_ID;
+    && !isSystemOrgActive(user);
 }
 
 /**

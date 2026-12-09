@@ -183,9 +183,9 @@ function ObservabilityDegradedBanner() {
 
 /**
  * Dynamic dashboard page. Fetches a DB-stored dashboard by id, renders its
- * panels in `position` order, and exposes Edit / Clone / Delete affordances
- * (write paths gated server-side; the UI shows them all and surfaces 403s as
- * toasts rather than hiding the buttons — keeps the role gating in one place).
+ * panels in `position` order, and exposes Edit / Clone / Delete affordances:
+ * Edit and Delete only where ops-center's per-dashboard rule would accept them
+ * (`canEditDashboard`), Clone locked without `dashboards:write`.
  *
  * The 5 default dashboards seeded under `org_id='system'` (Platform Overview,
  * Plugin Builds, Queue Health, Registry Activity, Audit Activity) render
@@ -217,7 +217,6 @@ export default function DashboardPage() {
   // Measure container width for the grid driver (ResizeObserver via a callback
   // ref — see useElementWidth for why a mount-only effect stuck it at 960px).
   const [gridContainerRef, gridWidth] = useElementWidth(960);
-  // Delete confirmation, shown as an in-app modal (see `del` below).
 
   const { data: dashboard, loading, error, refetch } = useFetch<DashboardWithPanels | null>(
     async (signal) => (ready ? (await api.getDashboard(id, { signal })).data?.dashboard ?? null : null),
@@ -325,7 +324,7 @@ export default function DashboardPage() {
             <Button
               variant="danger-outline"
               size="xs"
-              onClick={() => dashboard && del.open(dashboard)}
+              onClick={() => del.open(dashboard)}
               className="gap-1"
             >
               <Trash2 className="w-3.5 h-3.5" /> Delete

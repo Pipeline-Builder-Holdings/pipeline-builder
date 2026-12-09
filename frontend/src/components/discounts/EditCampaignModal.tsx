@@ -25,7 +25,6 @@ interface EditCampaignModalProps {
   onSaved: () => void;
 }
 
-
 /** ISO instant → the LOCAL `YYYY-MM-DD` an `<input type="date">` holds (the
  *  UTC slice would read as the next day for an end-of-day instant west of UTC). */
 const dateField = (iso?: string) => (iso ? localDay(new Date(iso)) : '');
@@ -155,7 +154,7 @@ export function EditCampaignModal({ campaign, onClose, onSaved }: EditCampaignMo
           <Input id={`${uid}-budget`} type="number" min="0" step="0.01" placeholder="Unlimited"
             value={budget} onChange={(e) => setBudget(e.target.value)} className="text-sm" disabled={form.loading} />
           <p className="text-xs text-fg-subtle">
-            Dollars across every code in the campaign. It cannot go below what is already committed.
+            The total across every code in the campaign. It cannot go below what is already committed.
           </p>
         </div>
 

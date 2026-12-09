@@ -137,6 +137,25 @@ async function spoolLocalEvent(event: AuditCreateInput, occurredAt: Date): Promi
 }
 
 /**
+ * Whether an append failed for a reason no retry can fix: Mongoose refused the
+ * document itself (a schema validation or a cast failure). Such an event is
+ * logged and counted as dropped rather than spooled — spooled, it would be
+ * requeued at the HEAD of the buffer on every drain pass, and enough of them
+ * would keep every recoverable event behind them from ever draining.
+ */
+function isPermanentAppendFailure(err: unknown): boolean {
+  const name = (err as { name?: unknown } | null)?.name;
+  return name === 'ValidationError' || name === 'CastError';
+}
+
+function dropUnwritable(action: string, err: unknown): void {
+  emitCounter('audit_local_dropped_total', { action });
+  logger.error('Audit event DROPPED — the store refused it as invalid; a retry cannot succeed', {
+    action, error: errorMessage(err),
+  });
+}
+
+/**
  * Durably record an audit event from platform code that has no response to
  * fail (request handlers via `audit()`, background sweeps, the authz-denial
  * sink). Fire-and-forget: returns immediately; a failed append is spooled and
@@ -157,6 +176,10 @@ export async function recordAuditEventDurably(event: AuditCreateInput): Promise<
   try {
     await appendAuditEvent(event);
   } catch (err) {
+    if (isPermanentAppendFailure(err)) {
+      dropUnwritable(event.action, err);
+      return;
+    }
     logger.warn('Audit write failed; spooling for retry', { action: event.action, error: errorMessage(err) });
     await spoolLocalEvent(event, occurredAt);
   }
@@ -165,7 +188,10 @@ export async function recordAuditEventDurably(event: AuditCreateInput): Promise<
 /** Outcome of one drain pass. */
 export interface LocalSpoolDrainResult {
   delivered: number;
+  /** Requeued for the next pass (a transient failure). */
   failed: number;
+  /** Acked WITHOUT being written: the store refused them as invalid. */
+  dropped: number;
 }
 
 /**
@@ -173,10 +199,11 @@ export interface LocalSpoolDrainResult {
  * stranded in flight by an owner whose heartbeat went stale (a crashed pod —
  * not only at boot, since the pod that crashed may never come back), then
  * re-append up to `max` spooled local events. Delivered entries are acked,
- * failures returned to the head of the spool (retried next pass). Never throws.
+ * transient failures returned to the head of the spool (retried next pass), and
+ * entries the store refuses as invalid acked and counted as dropped.
  */
 export async function drainLocalAuditSpool(max = 200): Promise<LocalSpoolDrainResult> {
-  const result: LocalSpoolDrainResult = { delivered: 0, failed: 0 };
+  const result: LocalSpoolDrainResult = { delivered: 0, failed: 0, dropped: 0 };
   const spool = getLocalSpool();
   if (!spool) return result;
   await spool.heartbeat();
@@ -186,20 +213,27 @@ export async function drainLocalAuditSpool(max = 200): Promise<LocalSpoolDrainRe
   if (batch.length === 0) return result;
   const delivered: typeof batch = [];
   const failed: typeof batch = [];
+  const dropped: typeof batch = [];
   for (const entry of batch) {
     const wire = entry.event as unknown as SpooledLocalEvent;
     try {
       await appendAuditEvent({ ...wire, ...(wire.occurredAt ? { occurredAt: new Date(wire.occurredAt) } : {}) } as AuditCreateInput);
       delivered.push(entry);
     } catch (err) {
+      if (isPermanentAppendFailure(err)) {
+        dropUnwritable(wire.action, err);
+        dropped.push(entry);
+        continue;
+      }
       logger.warn('Spooled audit re-append failed (requeued)', { action: wire.action, error: errorMessage(err) });
       failed.push(entry);
     }
   }
-  await spool.ack(delivered);
+  await spool.ack([...delivered, ...dropped]);
   await spool.requeue(failed);
   result.delivered = delivered.length;
   result.failed = failed.length;
+  result.dropped = dropped.length;
   if (result.delivered > 0) emitCounter('audit_local_redelivered_total', {}, result.delivered);
   return result;
 }

@@ -7,7 +7,7 @@
  * components so the rules are unit-testable.
  */
 
-import { localDay } from './local-day';
+import { localDay, localDayStartIso } from './local-day';
 import type { ExposureTriageBody, PipelineExposureView, PipelineSecurity } from './api/pipeline-security-types';
 import { SEVERITY_LABELS, asVulnSeverity, sortBySeverity } from './plugin-vulns';
 
@@ -31,13 +31,17 @@ export function acceptanceWindow(now: Date = new Date(), maxDays = RISK_ACCEPTAN
 
 /**
  * The ISO instant an acceptance chosen as `day` (`YYYY-MM-DD`) runs until: the
- * start of that day (UTC), clamped inside the server's window so a picker in a
- * timezone ahead of UTC can never overshoot it. Null for an invalid or past day.
+ * start of that day in the VIEWER's time zone — the picker offers local days,
+ * and UTC midnight of the local tomorrow has already passed on an evening west
+ * of UTC — clamped inside the server's window so it can never overshoot it.
+ * Null for an invalid or past day.
  */
 export function acceptedUntilIso(day: string, now: Date = new Date(), maxDays = RISK_ACCEPTANCE_MAX_DAYS): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
-  const t = Date.parse(`${day}T00:00:00Z`);
-  if (Number.isNaN(t)) return null;
+  // `localDayStartIso` hands a malformed day back unchanged; only a real one
+  // comes back as an instant.
+  const start = localDayStartIso(day);
+  if (start === day) return null;
+  const t = Date.parse(start);
   const ceiling = now.getTime() + maxDays * DAY_MS - 5 * 60_000;
   const until = Math.min(t, ceiling);
   if (until <= now.getTime()) return null;

@@ -70,10 +70,10 @@ export const SUPPORT_FLOOR_CLAIM_IN_FLIGHT_MS = 5 * 60 * 1000;
  * than this cannot be re-posted safely — the first post may have landed, and the
  * key would no longer dedupe it — so it is reported for an operator instead.
  */
-export const SUPPORT_FLOOR_REPOST_WINDOW_MS = 23 * 60 * 60 * 1000;
+const SUPPORT_FLOOR_REPOST_WINDOW_MS = 23 * 60 * 60 * 1000;
 
 /** The provider idempotency key for one subscription's floor in one period. */
-export function supportFloorChargeKey(subscriptionId: string, periodKey: string): string {
+function supportFloorChargeKey(subscriptionId: string, periodKey: string): string {
   return `support-floor-${subscriptionId}-${periodKey}`;
 }
 

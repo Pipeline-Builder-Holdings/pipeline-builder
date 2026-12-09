@@ -171,7 +171,7 @@ describe('renderRulesYaml', () => {
     expect(doc.groups).toHaveLength(1);
     expect(doc.groups[0].name).toBe('org-authored');
     expect(firstRule(yaml)).toEqual({
-      alert: 'OrgRule_org_acme_HighErrors',
+      alert: 'OrgRule_org_Dacme__HighErrors',
       expr: baseRule.expr,
       for: '5m',
       labels: { severity: 'warning', component: 'org-authored', tenancy: 'org', org_id: 'org-acme' },
@@ -183,7 +183,22 @@ describe('renderRulesYaml', () => {
     const a = { ...baseRule, orgId: 'org-acme', name: 'Same' };
     const b = { ...baseRule, orgId: 'org-other', name: 'Same' };
     const rules = YAML.parse(renderRulesYaml([a, b])).groups[0].rules;
-    expect(rules.map((r: { alert: string }) => r.alert)).toEqual(['OrgRule_org_acme_Same', 'OrgRule_org_other_Same']);
+    expect(rules.map((r: { alert: string }) => r.alert)).toEqual(['OrgRule_org_Dacme__Same', 'OrgRule_org_Dother__Same']);
+  });
+
+  it('gives distinct alert names to rule names that differ only in space, - or _', () => {
+    const names = ['a b', 'a-b', 'a_b', 'a  b', 'a__b', 'a- b'];
+    const rules = YAML.parse(renderRulesYaml(names.map((name) => ({ ...baseRule, name })))).groups[0].rules;
+    const alerts = rules.map((r: { alert: string }) => r.alert);
+    expect(new Set(alerts).size).toBe(names.length);
+    for (const a of alerts) expect(a).toMatch(/^[a-zA-Z_:][a-zA-Z0-9_:]*$/);
+  });
+
+  it('cannot collide across the org/name boundary', () => {
+    const a = { ...baseRule, orgId: 'org-a', name: 'b c' };
+    const b = { ...baseRule, orgId: 'org-a b', name: 'c' };
+    const rules = YAML.parse(renderRulesYaml([a, b])).groups[0].rules;
+    expect(rules[0].alert).not.toBe(rules[1].alert);
   });
 
   it('round-trips quotes, colons and newlines in summary / description', () => {

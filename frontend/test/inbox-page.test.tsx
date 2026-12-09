@@ -136,7 +136,7 @@ describe('InboxPage', () => {
 
     const more = await screen.findByText('30 more exemption requests pending review');
     expect(more.closest('a')).toHaveAttribute('href', '/dashboard/compliance?view=exemptions');
-    expect(getExemptions).toHaveBeenCalledWith({ status: 'pending', limit: 20, offset: 0 });
+    expect(getExemptions).toHaveBeenCalledWith({ status: 'pending', limit: 20, offset: 0 }, { signal: expect.any(AbortSignal) });
   });
 });
 
@@ -171,7 +171,7 @@ describe('InboxPage — plugin security fixes', () => {
     expect(screen.getByText('Rollout of terraform-plan 1.4.3 is paused and needs review')).toBeInTheDocument();
     expect(screen.getByText('2 pipelines were rolled back from terraform-plan 1.4.3').closest('a')?.getAttribute('href'))
       .toBe('/dashboard/plugins?tab=security&section=remediations&remediation=r3');
-    expect(listPluginRemediations).toHaveBeenCalledWith({ stage: 'awaiting_approval,needs_owner,needs_review,rolling_out', limit: 50 });
+    expect(listPluginRemediations).toHaveBeenCalledWith({ stage: 'awaiting_approval,needs_owner,needs_review,rolling_out', limit: 50 }, expect.objectContaining({ signal: expect.anything() }));
   });
 
   it('says when more remediations are pending than the preview read (nothing capped silently)', async () => {

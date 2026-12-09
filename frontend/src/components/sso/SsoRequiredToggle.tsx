@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { Switch } from '@/components/ui/Switch';
+import { useMutation } from '@/hooks/useMutation';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import type { OrgIdpConfigDto } from '@/types';
@@ -44,17 +45,21 @@ export function SsoRequiredToggle({
   const [error, setError] = useState<string | null>(null);
   const blocker = config.ssoRequired ? null : ssoRequiredBlocker(config);
 
+  // Locked while the PATCH is on the wire (the switch still shows the stored
+  // value): a second click would open another step-up and send it again.
+  const write = useMutation({
+    fn: (next: boolean, stepUpToken: string) => api.patchOwnOrgIdpConfig(orgId, { ssoRequired: next }, stepUpToken),
+    scopeKey: orgId,
+    onSuccess: (res) => { if (res.data?.config) onSaved(res.data.config); },
+    onError: (err) => setError(formatError(err, 'Could not change the single sign-on requirement')),
+  });
+
   const save = async (stepUpToken: string) => {
     const next = pending;
     setPending(null);
     if (next === null) return;
     setError(null);
-    try {
-      const res = await api.patchOwnOrgIdpConfig(orgId, { ssoRequired: next }, stepUpToken);
-      if (res.data?.config) onSaved(res.data.config);
-    } catch (err) {
-      setError(formatError(err, 'Could not change the single sign-on requirement'));
-    }
+    await write.run(next, stepUpToken);
   };
 
   return (
@@ -63,7 +68,7 @@ export function SsoRequiredToggle({
         <Switch
           id="sso-required"
           checked={config.ssoRequired}
-          disabled={readOnly || !!blocker}
+          disabled={readOnly || !!blocker || write.pending}
           onChange={(v) => setPending(v)}
           aria-label="Require single sign-on"
         />

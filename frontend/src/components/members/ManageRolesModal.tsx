@@ -6,6 +6,7 @@ import { ModalFooter } from '@/components/ui/ModalFooter';
 import { Checkbox } from '@/components/ui/Checkbox';
 import type { OrganizationMember, OrganizationRole } from '@/types';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { ErrorAlert } from '@/components/ui/ErrorAlert';
 
 interface ManageRolesModalProps {
   target: OrganizationMember | null;
@@ -81,7 +82,7 @@ export function ManageRolesModal({
           ))}
         </div>
       )}
-      {error && <p className="text-sm text-danger mt-3 whitespace-pre-line">{error}</p>}
+      <ErrorAlert message={error} className="mt-3 whitespace-pre-line" />
     </Modal>
   );
 }

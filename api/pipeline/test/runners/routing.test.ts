@@ -35,7 +35,7 @@ async function refusal(p: Promise<unknown>) {
 
 beforeEach(() => {
   mockFindById.mockReset();
-  mockFindById.mockResolvedValue({ id: PIPE });
+  mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG });
 });
 afterEach(() => { process.env = { ...ENV }; });
 
@@ -86,6 +86,27 @@ describe('routeExecution (runners are the only path)', () => {
     mockFindById.mockResolvedValue(null);
     expect(await refusal(routeExecution(input(), deps))).toMatchObject({ status: 404, code: 'NOT_FOUND' });
     expect(deps.fetchMock).not.toHaveBeenCalled();
+  });
+
+  // The read ladder also returns the system org's PUBLIC pipelines (and a team's
+  // parent's public ones): visible, but not the caller's to run or stop — the
+  // deploy and remediation routes already refuse them. No runner is asked.
+  it('a visible pipeline of ANOTHER org (system-org public sample) is 404 NOT_FOUND, no runner asked', async () => {
+    const deps = testDeps();
+    addRunner(deps);
+    mockFindById.mockResolvedValue({ id: PIPE, orgId: '000000000000000000000001' });
+    expect(await refusal(routeExecution(input(), deps))).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(await refusal(routeExecution(input({ action: 'stop', executionId: 'exec-1' }), deps))).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect(deps.fetchMock).not.toHaveBeenCalled();
+    expect(deps.store.requests.size).toBe(0);
+  });
+
+  it('the caller\'s own pipeline matches its org case-insensitively', async () => {
+    const deps = testDeps();
+    const r = addRunner(deps);
+    deps.store.registry.set(PIPE, { orgId: ORG, pipelineName: 'p', region: 'us-east-1', runnerId: r.id });
+    mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG.toUpperCase() });
+    expect(await routeExecution(input(), deps)).toMatchObject({ runnerId: r.id });
   });
 
   it('linked to an eligible healthy runner → recorded and enqueued, no probe', async () => {

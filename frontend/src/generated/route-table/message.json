@@ -1305,7 +1305,8 @@
     "features": [],
     "scopes": [],
     "audit": [
-      "support.case.assign"
+      "support.case.assign",
+      "support.case.status"
     ],
     "quota": {
       "metered": [

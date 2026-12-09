@@ -365,7 +365,7 @@ export function ServiceAccountsSection({ orgId, readOnly }: { orgId: string; rea
                       {' · no seat'}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="ghost"
                       size="xs"

@@ -156,6 +156,27 @@ describe('SourceBuilder', () => {
         expect(json).not.toContain('pipeline.vars.orgId');
       });
 
+      /**
+       * The platform's own secret path holds more than GitHub tokens — the org's
+       * full-privilege `platform` credential among them, and other orgs' secrets
+       * in a shared deploy account. An explicit reference into that path is held to
+       * the same two names the implicit default may read.
+       */
+      it.each([
+        ['secretsmanager:pipeline-builder/org-abc-123/platform'],
+        ['secretsmanager:pipeline-builder/other-org/github-token'],
+        ['arn:aws:secretsmanager:us-east-1:123456789012:secret:pipeline-builder/org-abc-123/registry-push-AbCdEf'],
+      ])('refuses an explicit token reference to a platform secret that is not this source\'s GitHub token (%s)', (token) => {
+        expect(() => synthSource({ type: 'github', options: { repo: 'acme/checkout', token: token as any } }))
+          .toThrow(/not this source's GitHub token secret/);
+      });
+
+      it('admits an explicit reference to this org\'s own GitHub token secrets', () => {
+        for (const token of ['secretsmanager:pipeline-builder/org-abc-123/github-token', 'secretsmanager:pipeline-builder/org-abc-123/github-token/acme']) {
+          expect(() => synthSource({ type: 'github', options: { repo: 'acme/checkout', token: token as any } })).not.toThrow();
+        }
+      });
+
       it('passes a SecretValue token through as a reference (no plaintext)', () => {
         const template = synthSource({
           type: 'github',

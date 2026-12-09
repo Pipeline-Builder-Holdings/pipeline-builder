@@ -20,4 +20,12 @@ describe('NewOrgWelcome', () => {
     fireEvent.click(screen.getByRole('button', { name: /^don't show again/i }));
     expect(onDismiss).toHaveBeenCalled();
   });
+
+  it('tells a screen reader which steps are already done', () => {
+    render(<NewOrgWelcome signals={{ visitedPlugins: true, pipelineCount: 0, executionCount: 0 }} onDismiss={() => {}} />);
+    // The check icon is aria-hidden and the strike-through is visual only, so
+    // the done state has to be in the link's accessible name.
+    expect(screen.getByRole('link', { name: /explore the plugin catalog.*\(done\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /create your first pipeline/i })).not.toHaveAccessibleName(/\(done\)/i);
+  });
 });

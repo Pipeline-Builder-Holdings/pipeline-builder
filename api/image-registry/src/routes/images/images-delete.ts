@@ -18,19 +18,14 @@ import {
 import { withRoute, incCounter } from '@pipeline-builder/api-server';
 import { type Request, type Response, type Router, type RequestHandler } from 'express';
 import { canWriteRepo } from './repo-access.js';
-import { denyRepoNotOwned, logger, recordRegistryAudit, RegistryMetrics } from './shared.js';
-import { deleteCosignCompanions, isCosignCompanionTag } from '../../services/cosign-tags.js';
+import { denyRepoNotOwned, invalidateRepoStorage, logger, recordRegistryAudit, RegistryMetrics } from './shared.js';
+import { deleteCosignCompanions } from '../../services/cosign-tags.js';
 import { COPY_PARALLEL_BLOBS } from '../../services/manifest-copy.js';
+import { deleteManifestIfPresent, planManifestDelete } from '../../services/manifest-delete.js';
 import { childDigests } from '../../services/manifest.js';
-import { repoOwnerOrgId, repoTenant } from '../../services/namespaces.js';
+import { repoOwnerOrgId } from '../../services/namespaces.js';
 import { pipelinesReferencingImages, type ImagePipelineReference } from '../../services/plugin-image-references.js';
-import {
-  listTags,
-  getManifest,
-  deleteManifest,
-  isNotFound,
-} from '../../services/registry-client.js';
-import { invalidateOrgStorageCache, invalidateStorageCache } from '../../services/storage-usage.js';
+import { listTags, getManifest, deleteManifest, isNotFound } from '../../services/registry-client.js';
 
 /**
  * Refuse deleting any of `digests` while a pipeline references it — 409
@@ -74,60 +69,6 @@ async function refuseIfInUse(
 }
 
 /**
- * Every digest a tag of `name` still resolves to once `digest` is deleted —
- * directly, or as a child of the tagged index it resolves to. Tags that resolve
- * to `digest` itself are left out (they go with it), and so are cosign
- * companion tags (metadata, never a parent). The liveness rule for a deleted
- * index's children: one still in this set is kept.
- */
-async function digestsLiveWithout(name: string, digest: string): Promise<Set<string>> {
-  const live = new Set<string>();
-  let tags: string[] = [];
-  try {
-    tags = (await listTags(name)).tags.filter((t) => !isCosignCompanionTag(t));
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
-  }
-  for (const tag of tags) {
-    let m;
-    try {
-      m = await getManifest(name, tag);
-    } catch (err) {
-      if (isNotFound(err)) continue;
-      throw err;
-    }
-    if (m.digest === digest) continue;
-    live.add(m.digest);
-    for (const c of childDigests(m.body)) live.add(c);
-  }
-  return live;
-}
-
-/** Delete one manifest by digest, 404-tolerant. True when this call deleted it. */
-async function deleteIfPresent(name: string, digest: string): Promise<boolean> {
-  try {
-    await deleteManifest(name, digest);
-    return true;
-  } catch (err) {
-    if (isNotFound(err)) return false;
-    throw err;
-  }
-}
-
-/**
- * The storage figures a delete in `name` made stale: its namespace rollup and
- * the owner's rollup + breakdown. An org namespace's invalidation already
- * covers its org, so the owner is invalidated separately only outside one
- * (`system/…`) — twice would re-measure the org twice.
- */
-function invalidateStorageAfterDelete(name: string): void {
-  const slash = name.indexOf('/');
-  if (slash > 0) invalidateStorageCache(name.slice(0, slash + 1));
-  const owner = repoOwnerOrgId(name);
-  if (owner && repoTenant(name) === null) invalidateOrgStorageCache(owner);
-}
-
-/**
  * Register the destructive routes (each gated on `registry:purge`):
  *  - DELETE /:name/manifests/:reference (delete one manifest by ref)
  *  - DELETE /:name (prune a whole repo — deletes all tags)
@@ -164,16 +105,23 @@ export function registerDeleteRoutes(router: Router): void {
       // Distribution requires DELETE by digest, not tag. Resolve first.
       const target = await getManifest(name, reference);
       const { digest } = target;
-      // A multi-arch INDEX: its per-arch children would be left behind as
-      // untagged manifests that nothing ever collects (the blob GC runs
-      // without --delete-untagged, and no sweep can list untagged manifests),
-      // holding their layers on disk forever. They go with it — except any a
-      // surviving tag still resolves to, directly or through its own index.
-      const ownChildren = [...new Set(childDigests(target.body))].filter((c) => c !== digest);
-      let children: string[] = [];
-      if (ownChildren.length > 0) {
-        const live = await digestsLiveWithout(name, digest);
-        children = ownChildren.filter((c) => !live.has(c));
+      // A multi-arch INDEX takes its per-arch children with it (except any a
+      // surviving tag still resolves to); a per-arch child that a surviving
+      // tagged index still lists is refused — deleting it would break that tag.
+      const { listedByLiveIndex, children, tagsOnDigest } = await planManifestDelete(name, target);
+      if (listedByLiveIndex) {
+        return sendError(res, 409,
+          `${name}@${digest} is a per-architecture image of a multi-arch tag that is still in place; delete that tag instead.`,
+          ErrorCode.CONFLICT, { reason: 'listed-by-tagged-index', digest });
+      }
+      // Distribution deletes by DIGEST, taking every tag on it. Asked for one
+      // tag, never remove others silently: the caller deletes by digest to mean
+      // all of them.
+      const otherTags = reference === digest ? [] : tagsOnDigest.filter((t) => t !== reference);
+      if (otherTags.length > 0) {
+        return sendError(res, 409,
+          `${name}:${reference} shares its image with ${otherTags.join(', ')}; deleting it would remove those tags too. Delete ${digest} to remove them all.`,
+          ErrorCode.CONFLICT, { reason: 'digest-shared-by-tags', digest, otherTags });
       }
       // A pipeline pinning a per-arch child blocks the delete as surely as one
       // pinning the index.
@@ -185,11 +133,11 @@ export function registerDeleteRoutes(router: Router): void {
       try {
         deletedCompanions = await deleteCosignCompanions(name, digest);
         for (const child of children) {
-          await deleteIfPresent(name, child);
+          await deleteManifestIfPresent(name, child);
           deletedCompanions += await deleteCosignCompanions(name, child);
         }
       } catch (err) {
-        invalidateStorageAfterDelete(name);
+        invalidateRepoStorage(name);
         recordRegistryAudit(req, userId, {
           action: 'registry.image.delete',
           ownerOrgId: repoOwnerOrgId(name),
@@ -199,7 +147,7 @@ export function registerDeleteRoutes(router: Router): void {
         });
         throw err;
       }
-      invalidateStorageAfterDelete(name);
+      invalidateRepoStorage(name);
       ctx.log('COMPLETED', 'Deleted manifest', { name, reference, digest, children: children.length, deletedCompanions });
       // The operator-facing Loki line; `recordRegistryAudit` below is its durable
       // twin — see that helper for why both exist.
@@ -280,7 +228,7 @@ export function registerDeleteRoutes(router: Router): void {
       for (const batch of [[...digests], childOnly]) {
         await runConcurrent(batch, COPY_PARALLEL_BLOBS, async (digest) => {
           // 404 → already gone (idempotent); anything else propagates.
-          if (await deleteIfPresent(name, digest)) {
+          if (await deleteManifestIfPresent(name, digest)) {
             deletedManifests++; // safe: no `await` between read and write (single-threaded)
             deletedDigests.push(digest);
           }
@@ -300,7 +248,7 @@ export function registerDeleteRoutes(router: Router): void {
       }
       throw err;
     } finally {
-      if (deletedManifests > 0) invalidateStorageAfterDelete(name);
+      if (deletedManifests > 0) invalidateRepoStorage(name);
     }
 
     ctx.log('COMPLETED', 'Pruned repository', { name, deletedManifests, tags: tags.length });

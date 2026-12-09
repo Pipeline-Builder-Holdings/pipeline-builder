@@ -15,6 +15,7 @@ import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useCursorPages } from '@/hooks/useCursorPages';
 import { useToast } from '@/components/ui/Toast';
 import api from '@/lib/api';
+import { formatError } from '@/lib/constants';
 import { responseTargetLabel } from '@/components/message/MessageList';
 import { SupportCaseNotes } from '@/components/message/SupportCaseNotes';
 import { CannedResponseManager } from '@/components/message/CannedResponseManager';
@@ -51,7 +52,7 @@ function waitLabel(seconds: number): string {
  * with only one, and then those controls refuse.
  */
 export default function SupportQueuePage() {
-  const { isReady, accessDenied } = useAuthGuard();
+  const { isReady, accessDenied, can } = useAuthGuard();
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   /** Threads ticked for a bulk action. */
@@ -62,13 +63,17 @@ export default function SupportQueuePage() {
   const queue = useCursorPages<SupportQueueRow>(async (cursor) => {
     const res = await api.getSupportQueue(cursor ? { cursor } : {});
     return { items: res.data?.cases ?? [], hasMore: !!res.data?.hasMore, nextCursor: res.data?.nextCursor };
-  }, []);
+  }, [], { enabled: isReady });
 
+  // A refused action is reported, never dropped: an unhandled rejection left
+  // the operator believing a case was taken, released or re-ranked.
   const act = async (threadId: string, fn: () => Promise<unknown>) => {
     setBusy(threadId);
     try {
       await fn();
       await queue.refetch();
+    } catch (err) {
+      toast.error(formatError(err, 'That change to the case was refused'));
     } finally {
       setBusy(null);
     }
@@ -102,6 +107,9 @@ export default function SupportQueuePage() {
       }
       setSelected(new Set());
       await queue.refetch();
+    } catch (err) {
+      // The selection is kept, so the same action can be retried.
+      toast.error(formatError(err, 'The bulk action was refused'));
     } finally {
       setBusy(null);
     }
@@ -123,10 +131,12 @@ export default function SupportQueuePage() {
             usually three items long. Without this surface the feature was
             unreachable: nothing could create a template, so the library stayed
             empty and the insert picker — which hides itself on an empty list —
-            made the whole thing invisible. */}
-        <CannedResponseManager />
+            made the whole thing invisible. Mounted only for a holder of
+            `support_content:write` (the library's own route gate), not every
+            reader of the queue. */}
+        {can('support_content:write') && <CannedResponseManager />}
 
-        {!queue.error && rows.length === 0 && (
+        {!queue.error && !queue.loading && rows.length === 0 && (
           <EmptyState
             title="Nothing waiting"
             description="No support case is currently open. Cases appear here as soon as a tenant raises one."

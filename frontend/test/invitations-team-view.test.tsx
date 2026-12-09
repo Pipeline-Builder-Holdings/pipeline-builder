@@ -97,7 +97,7 @@ describe('invitations page — team view', () => {
   it("re-sends a team's invitation, warning when no mail transport is configured", async () => {
     resendInvitation.mockResolvedValue({ success: true, data: { expiresAt: '2026-12-08T00:00:00Z', delivery: 'not-configured' } });
     await selectTeam();
-    fireEvent.click(screen.getByRole('button', { name: /^resend$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resend invitation to dev@x.io' }));
     await waitFor(() => expect(resendInvitation).toHaveBeenCalledWith('inv-team'));
     await waitFor(() => expect(pageToast.warning).toHaveBeenCalledWith(expect.stringMatching(/no email was sent/)));
   });

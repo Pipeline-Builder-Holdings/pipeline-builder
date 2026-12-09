@@ -49,4 +49,17 @@ describe('triage — DLQ replay', () => {
     expect(screen.queryByRole('button', { name: 'Replay' })).not.toBeInTheDocument();
     expect(replayDlqJob).toHaveBeenCalledTimes(1);
   });
+
+  it('tells assistive tech whether a category is expanded', async () => {
+    mockAuthGuard({ can: () => true });
+    getQueueTriage.mockResolvedValue({ success: true, data: { totalFailed: 1, groups: [{
+      category: 'timeout', count: 1, pluginNames: ['scan'],
+      samples: [{ id: 'q-1', pluginName: 'scan', version: null, error: 'slow', failedAt: null, source: 'queue' }],
+    }] } });
+    render(<TriagePage />);
+    const toggle = await screen.findByRole('button', { name: /timeout/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  });
 });

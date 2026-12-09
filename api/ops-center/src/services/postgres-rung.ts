@@ -165,7 +165,7 @@ export function currentRung(cpuLimit: string | undefined): number | null {
  * outside the ladder (-1, or past the top); the caller answers that as
  * `at-floor` / `at-ceiling`.
  */
-export function targetRung(millis: number, from: number, direction: Direction): number {
+function targetRung(millis: number, from: number, direction: Direction): number {
   const fromMillis = cpuToMillis(RUNGS[from].cpu)!;
   if (direction === 'up') return millis < fromMillis ? from : from + 1;
   return millis > fromMillis ? from : from - 1;

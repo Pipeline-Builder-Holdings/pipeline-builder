@@ -2,17 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared platform-token → secret-name resolution, used by both `store-token`
- * (which WRITES the service-account key to Secrets Manager) and `setup-events`
- * (which deploys the Lambda that READS it). Both must agree on the same secret path, so the logic
- * lives here once: derive `{SECRETS_PATH_PREFIX}/{orgId}/platform` from the JWT's
- * organizationId, logging in first if needed to obtain the token.
+ * Platform secret naming and sign-in, shared by `store-token` (which WRITES the
+ * service-account key to Secrets Manager) and `setup-events` (which deploys the
+ * Lambda that READS it). Both must agree on the same secret path, so the naming
+ * lives here once: `{SECRETS_PATH_PREFIX}/{orgId}/platform` and its scoped
+ * siblings, plus the login that obtains a PLATFORM_TOKEN when none is set.
  */
 
-import { isOpaqueApiKey } from '@pipeline-builder/api-core';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import axios from 'axios';
-import { decodeTokenPayload } from './auth-guard.js';
 import { getApiConfig } from './config-loader.js';
 import { printInfo, printSection, printSuccess, printWarning } from './output-utils.js';
 import { requestCorrelationHeaders } from './request-context.js';
@@ -67,28 +65,6 @@ export function scopeSecretLeaf(scope: string): string {
 }
 
 /**
- * Derive the platform secret path from a JWT's organizationId.
- * Pattern: `{SECRETS_PATH_PREFIX}/{orgId}/platform`.
- * @throws if the token carries no organizationId (caller should fall back to PLATFORM_SECRET_NAME).
- */
-function resolveSecretName(token: string): string {
-  // An ACCESS KEY (`pb_pat_…`) is opaque — it carries no org claim to read, by
-  // design. Say so instead of the generic decode failure, since exporting a key
-  // as PLATFORM_TOKEN is now the normal way to authenticate the CLI.
-  if (isOpaqueApiKey(token)) {
-    throw new Error(
-      'PLATFORM_TOKEN is an opaque access key, which carries no organizationId — set PLATFORM_SECRET_NAME to name the secret explicitly.',
-    );
-  }
-  const payload = decodeTokenPayload(token);
-  const orgId = payload?.organizationId;
-  if (!orgId) {
-    throw new Error('Token does not contain organizationId — cannot derive secret name. Set PLATFORM_SECRET_NAME to specify it explicitly.');
-  }
-  return secretNameForOrg(orgId);
-}
-
-/**
  * Ensure `process.env.PLATFORM_TOKEN` is set. No-op if it already is. Otherwise,
  * if login creds are available (`--identifier/--password` or `PLATFORM_IDENTIFIER`/
  * `PLATFORM_PASSWORD` env — the env path lets `provision` pass creds without
@@ -137,24 +113,4 @@ export async function ensurePlatformToken(options: PlatformSecretOptions): Promi
   }
   process.env.PLATFORM_TOKEN = loginToken;
   printSuccess('Login successful');
-}
-
-/**
- * Resolve the platform secret name: an explicit `PLATFORM_SECRET_NAME` env wins;
- * otherwise log in if needed and derive it from the platform token's org — the
- * same token `init-platform.sh` (register) mints, so writer and reader agree.
- */
-export async function resolvePlatformSecretName(options: PlatformSecretOptions): Promise<string> {
-  const explicit = cliEnv('PLATFORM_SECRET_NAME');
-  if (explicit) return explicit;
-  await ensurePlatformToken(options);
-  const token = cliEnv('PLATFORM_TOKEN');
-  if (!token) {
-    throw new Error(
-      'Cannot derive the platform secret name: no PLATFORM_TOKEN and no login creds. '
-      + 'Set PLATFORM_SECRET_NAME, or provide login creds '
-      + '(--identifier/--password or PLATFORM_IDENTIFIER/PLATFORM_PASSWORD).',
-    );
-  }
-  return resolveSecretName(token);
 }

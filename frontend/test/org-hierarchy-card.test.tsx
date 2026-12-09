@@ -42,6 +42,7 @@ const listOrganizations = jest.fn<AnyFn>();
 const moveOrganization = jest.fn<AnyFn>();
 const exportOrganization = jest.fn<AnyFn>();
 const getOrgNamespaceYaml = jest.fn<AnyFn>();
+const setOrganizationSeatLimit = jest.fn<AnyFn>();
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
@@ -49,6 +50,7 @@ jest.mock('@/lib/api', () => ({
     moveOrganization: (...a: unknown[]) => moveOrganization(...a),
     exportOrganization: (...a: unknown[]) => exportOrganization(...a),
     getOrgNamespaceYaml: (...a: unknown[]) => getOrgNamespaceYaml(...a),
+    setOrganizationSeatLimit: (...a: unknown[]) => setOrganizationSeatLimit(...a),
   },
 }));
 
@@ -72,6 +74,17 @@ beforeEach(() => {
 });
 
 describe('OrgHierarchyCard', () => {
+  it('offers no move for the system org — the platform refuses to move it', () => {
+    render(<OrgHierarchyCard org={base({ id: '000000000000000000000001', name: 'system' })} onChanged={jest.fn<AnyFn>()} />);
+    expect(screen.queryByRole('button', { name: 'Move organization' })).not.toBeInTheDocument();
+  });
+
+  it('offers no move to orgs:read alone — the move is orgs:manage', () => {
+    mockAuthGuard({ can: (p: string) => p !== 'orgs:manage', user: { id: 'me', organizationId: 'system' }, isSuperAdmin: false });
+    render(<OrgHierarchyCard org={base()} onChanged={jest.fn<AnyFn>()} />);
+    expect(screen.queryByRole('button', { name: 'Move organization' })).not.toBeInTheDocument();
+  });
+
   it('links a team\'s parent', () => {
     render(<OrgHierarchyCard org={base({ parentOrgId: 'root-1', parentOrgName: 'Acme' })} onChanged={jest.fn<AnyFn>()} />);
     expect(screen.getByRole('link', { name: 'Acme' })).toHaveAttribute('href', '/dashboard/admin/orgs/root-1');
@@ -131,6 +144,12 @@ describe('OrgHierarchyCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Verify' }));
     expect(await screen.findByText('Target organization is not on a Team or Enterprise plan')).toBeInTheDocument();
+  });
+
+  it('names every team-capable plan, Business included, in the move rules', () => {
+    render(<OrgHierarchyCard org={base({ parentOrgId: 'root-1' })} onChanged={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Move organization' }));
+    expect(screen.getByText(/top-level organization on the Team, Business or Enterprise plan/)).toBeInTheDocument();
   });
 
   it('refuses to nest a root that still has teams, and offers no top-level move for a root', () => {
@@ -218,6 +237,30 @@ describe('OrgSeatsCard — pooled at the root', () => {
     expect(screen.getByRole('link', { name: 'Acme' })).toHaveAttribute('href', '/dashboard/admin/orgs/root-1');
   });
 
+  it('offers no editor to orgs:read alone — the write is orgs:manage', () => {
+    mockAuthGuard({ can: (p: string) => p !== 'orgs:manage', user: { id: 'me', organizationId: 'system' }, isSuperAdmin: false });
+    render(<OrgSeatsCard org={base()} seatUsage={{ limit: 25, used: 7 }} onChanged={jest.fn<AnyFn>()} />);
+    expect(screen.getByText('7 / 25')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Set limit' })).not.toBeInTheDocument();
+  });
+
+  it('refuses an empty seat count instead of saving it as 0', async () => {
+    setOrganizationSeatLimit.mockResolvedValue({ success: true, data: { rootOrgId: 'org-9' } });
+    render(<OrgSeatsCard org={base()} seatUsage={{ limit: -1, used: 7 }} onChanged={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set limit' }));
+    // Unlimited → unchecked leaves the field empty; Number('') is 0.
+    fireEvent.click(screen.getByRole('checkbox', { name: /unlimited seats/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/whole number of seats/i)).toBeInTheDocument();
+    expect(setOrganizationSeatLimit).not.toHaveBeenCalled();
+  });
+
+  it('does not prefill 0 when the seat read failed', () => {
+    render(<OrgSeatsCard org={base()} seatUsage={null} onChanged={jest.fn<AnyFn>()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Set limit' }));
+    expect(screen.getByLabelText('Seats')).toHaveValue(null);
+  });
+
   it('blames the seat read, not the hierarchy, when the read fails on a root', () => {
     render(<OrgSeatsCard org={base()} seatUsage={null} onChanged={jest.fn<AnyFn>()} />);
     expect(screen.getByText(/seat service didn.t respond/i)).toBeInTheDocument();
@@ -239,6 +282,20 @@ describe('OrgOperationsCard — delete vs. live teams', () => {
     const del = screen.getByRole('button', { name: /delete organization/i });
     expect(del).toBeDisabled();
     expect(del).toHaveAttribute('title', expect.stringContaining('orgs:manage'));
+  });
+
+  it('shows the export and the namespace YAML INERT to a caller the routes refuse, naming why', () => {
+    // Export of ANOTHER org is a Super Admin's (canManageOrgScope); the YAML is
+    // system org + platform:read. A Support Agent reaching this page on
+    // orgs:read holds neither, and both used to open a step-up that then 403'd.
+    mockAuthGuard({ can: (p: string) => p === 'orgs:read', user: { id: 'me', organizationId: 'system' }, isSuperAdmin: false });
+    render(<OrgOperationsCard org={base()} />);
+    const exp = screen.getByRole('button', { name: /export data/i });
+    expect(exp).toBeDisabled();
+    expect(exp).toHaveAttribute('title', expect.stringMatching(/super admin/i));
+    const yaml = screen.getByRole('button', { name: /namespace yaml/i });
+    expect(yaml).toBeDisabled();
+    expect(yaml).toHaveAttribute('title', expect.stringContaining('platform:read'));
   });
 
   it('Export data goes through the step-up dialog and sends its token', async () => {

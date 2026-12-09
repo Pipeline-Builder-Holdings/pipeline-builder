@@ -11,8 +11,10 @@ import { ModalFooter } from '@/components/ui/ModalFooter';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { useToast } from '@/components/ui/Toast';
 import { StepUpModal } from '@/components/admin/StepUpModal';
-import { EligibleParentPicker, type ParentOrgOption } from '@/components/teams/EligibleParentPicker';
+import { EligibleParentPicker, TEAM_PLAN_NAMES, type ParentOrgOption } from '@/components/teams/EligibleParentPicker';
 import { useMutation } from '@/hooks/useMutation';
+import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { SYSTEM_ORG_ID } from '@/lib/constants';
 import type { OrganizationDetail } from '@/lib/api/domains/organizations-lifecycle';
 
 /**
@@ -24,6 +26,10 @@ export function OrgHierarchyCard({ org, onChanged }: { org: OrganizationDetail; 
   const [moving, setMoving] = useState(false);
   const teams = org.teams ?? [];
   const isTeam = !!org.parentOrgId;
+  // The move is system org + `orgs:manage` + step-up; this page is `orgs:read`
+  // (see OrgOperationsCard). The system org itself is never movable.
+  const { can } = useAuthGuard();
+  const canMove = can('orgs:manage') && org.id.toLowerCase() !== SYSTEM_ORG_ID;
 
   return (
     <Card>
@@ -32,7 +38,7 @@ export function OrgHierarchyCard({ org, onChanged }: { org: OrganizationDetail; 
           <Network className="w-5 h-5 text-fg-muted" />
           <h3 className="text-base font-semibold text-fg">Hierarchy</h3>
         </div>
-        {org.id !== 'system' && (
+        {canMove && (
           <button type="button" onClick={() => setMoving(true)} className="action-link text-sm">Move organization</button>
         )}
       </div>
@@ -145,7 +151,7 @@ function MoveOrganizationDialog({ org, onClose, onMoved }: {
         <div className="space-y-4 text-sm">
           <ErrorAlert message={error} onDismiss={() => setError(null)} />
           <ul className="list-disc pl-5 space-y-1 text-fg-muted">
-            <li>A team can move to another top-level organization on the Team or Enterprise plan, or become top-level itself.</li>
+            <li>A team can move to another top-level organization on the {TEAM_PLAN_NAMES} plan, or become top-level itself.</li>
             <li>A top-level organization can be nested only if it has no teams of its own — teams are one level deep.</li>
             <li>A team takes its new parent&apos;s tier and shares its seats, quotas and billing.</li>
             <li>A top-level organization with an active subscription can&apos;t be nested — cancel the subscription first.</li>

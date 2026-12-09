@@ -219,6 +219,12 @@ function PasswordSection({ readOnly, username, onSignedOut }: { readOnly: boolea
       form.setError(`New password must be at least ${minLength} characters`);
       return;
     }
+    // Checked here, not left to the server: its refusal would only come after
+    // the person had already completed the step-up.
+    if (!currentPassword) {
+      form.setError('Enter your current password');
+      return;
+    }
     setConfirming(true);
   };
 

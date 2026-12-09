@@ -137,9 +137,9 @@ const LOCK_KEY = leaderLockKey('plugin', 'vuln-rescan');
 /** The pending Run now (`{ requestedBy, requestedAt }`); consumed by the pass it starts. */
 export const RESCAN_REQUEST_KEY = 'plugin:vuln-rescan:requested';
 /** Set (NX, with a TTL) by an accepted Run now: at most one request per window. */
-export const RESCAN_REQUEST_THROTTLE_KEY = 'plugin:vuln-rescan:request-throttle';
+const RESCAN_REQUEST_THROTTLE_KEY = 'plugin:vuln-rescan:request-throttle';
 /** Run now is accepted at most once per this window (fleet-wide). */
-export const RESCAN_REQUEST_WINDOW_MS = 15 * 60_000;
+const RESCAN_REQUEST_WINDOW_MS = 15 * 60_000;
 const HOUR_MS = 60 * 60_000;
 
 /** `PLUGIN_RESCAN_ENABLED=false` switches the nightly rescan off (default on). */

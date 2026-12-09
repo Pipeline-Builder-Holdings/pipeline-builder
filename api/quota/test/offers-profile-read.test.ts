@@ -64,7 +64,7 @@ const { createReadQuotaRoutes } = await import('../src/routes/read-quotas.js');
 function settings(row: unknown) {
   mockSettingsFindOne.mockReturnValue({ select: () => ({ lean: async () => row, catch: () => row }) });
 }
-/** …and a read that BLOWS UP, which the route swallows into "no preference". */
+/** …and a read that BLOWS UP. */
 function settingsFailure() {
   mockSettingsFindOne.mockReturnValue({ select: () => ({ lean: () => Promise.reject(new Error('down')) }) });
 }
@@ -170,10 +170,13 @@ describe('the usage-profile read', () => {
     expect(body().profile).toMatchObject({ noticesEnabled: true, offersEnabled: false });
   });
 
-  it('treats an unreadable settings row as "never said", not as opted out', async () => {
+  it('fails the read when the settings row is unreadable, rather than reporting consent', async () => {
+    // A store failure is not "never said": answering opted-IN would defeat the
+    // caller's fail-closed consent check (billing reads a failed profile as no
+    // consent) and could email an account that opted out.
     settingsFailure();
-    await call(router(quota()));
-    expect(body().profile).toMatchObject({ noticesEnabled: true, offersEnabled: true });
+    await expect(call(router(quota()))).rejects.toThrow('down');
+    expect(mockSendSuccess).not.toHaveBeenCalled();
   });
 
   it('names the ACCOUNT ROOT for a pooled team', async () => {

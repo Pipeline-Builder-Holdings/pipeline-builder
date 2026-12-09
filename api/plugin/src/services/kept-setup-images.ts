@@ -370,7 +370,11 @@ async function promoteClaimed(row: PluginKeptSetupImage, actor: { orgId: string;
     ...(build.publish ? { publish: build.publish } : {}),
     emit,
   });
-  await withTenantTx((tx) => tx.delete(T).where(eq(T.id, row.id)));
+  // The version is stored: a row left behind is harmless (the TTL sweep keeps
+  // the image a stored version references and drops the row), so its failed
+  // delete must not answer the promotion as failed.
+  await withTenantTx((tx) => tx.delete(T).where(eq(T.id, row.id)))
+    .catch((e: unknown) => logger.warn('Kept setup image row not dropped after its promotion; the expiry sweep drops it', { id: row.id, error: errorMessage(e) }));
   recordAudit({
     action: 'plugin.setup_image.promoted',
     actorId: actor.userId,

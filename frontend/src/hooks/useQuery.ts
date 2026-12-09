@@ -46,9 +46,13 @@ export function useQuery<T>(
   const key = query?.key ?? null;
   const staleMs = query?.staleMs;
 
-  const [data, setData] = useState<T | null>(() => (key ? peekQuery<T>(key) ?? null : null));
-  const [loading, setLoading] = useState(active);
-  const [error, setError] = useState<Error | null>(null);
+  // What is shown, stamped with the key it belongs to. A render whose key
+  // differs from the stamp is a query whose effect has not run yet: it reports
+  // that key's cache (or nothing) and `loading`, never the previous key's
+  // answer — a consumer seeding a form from `data` acts on the render it sees.
+  const [shown, setShown] = useState<{ key: string | null; data: T | null; error: Error | null; loading: boolean }>(
+    () => ({ key, data: key ? peekQuery<T>(key) ?? null : null, error: null, loading: active }),
+  );
   // Bumped by refetch(); `forceRef` makes only THAT run bypass the freshness
   // window — a later re-run (key change, invalidation) is an ordinary read.
   const [forceTick, setForceTick] = useState(0);
@@ -61,42 +65,32 @@ export function useQuery<T>(
   const readEpoch = useCallback(() => getKeyEpoch(key), [key]);
   const epoch = useSyncExternalStore(subscribeQueries, readEpoch, readEpoch);
 
-  // The key the current `data`/`error` belong to.
-  const shownKeyRef = useRef(key);
-
   useEffect(() => {
-    if (!active || key === null) { setLoading(false); return; }
-    const cached = peekQuery<T>(key);
-    if (shownKeyRef.current !== key) {
-      // A DIFFERENT query. Show its cache if it has one, and otherwise nothing —
-      // never the previous key's answer, whose rows (and the stat cards computed
-      // from them) would otherwise sit on screen while the new range loads, next
-      // to its error if that request fails. Same-key
-      // re-runs (refetch, invalidation) still keep what is shown while they load.
-      shownKeyRef.current = key;
-      setData(cached ?? null);
-      setError(null);
-    } else if (cached !== undefined) {
-      setData(cached);
+    if (!active || key === null) {
+      setShown((prev) => (prev.key === key ? { ...prev, loading: false } : { key, data: null, error: null, loading: false }));
+      return;
     }
+    const cached = peekQuery<T>(key);
+    // A DIFFERENT query shows its cache if it has one, and otherwise nothing —
+    // never the previous key's answer or error. Same-key re-runs (refetch,
+    // invalidation) keep what is shown while they load.
+    setShown((prev) => (prev.key === key
+      ? { ...prev, data: cached !== undefined ? cached : prev.data, loading: true }
+      : { key, data: cached ?? null, error: null, loading: true }));
 
     const force = forceRef.current;
     forceRef.current = false;
     const controller = new AbortController();
-    setLoading(true);
     queryFetch<T>(key, (signal) => runRef.current!(signal), { signal: controller.signal, force, staleMs })
       .then((value) => {
-        setData(value);
-        setError(null);
-        setLoading(false);
+        setShown({ key, data: value, error: null, loading: false });
       })
       .catch((err) => {
         // A cancelled read is not a failure: the key changed, the component
         // unmounted, or a newer read superseded this one. Leave the last good
         // data, and let the run that replaced us own the loading flag.
         if (isAbortError(err) || controller.signal.aborted) return;
-        setError(toError(err));
-        setLoading(false);
+        setShown((prev) => ({ key, data: prev.key === key ? prev.data : null, error: toError(err), loading: false }));
       });
     return () => controller.abort();
     // `run` is read through a ref; the key is the dependency.
@@ -107,5 +101,6 @@ export function useQuery<T>(
     setForceTick((t) => t + 1);
   }, []);
 
-  return { data, loading, error, refetch };
+  if (shown.key === key) return { data: shown.data, loading: shown.loading, error: shown.error, refetch };
+  return { data: key ? peekQuery<T>(key) ?? null : null, loading: active, error: null, refetch };
 }

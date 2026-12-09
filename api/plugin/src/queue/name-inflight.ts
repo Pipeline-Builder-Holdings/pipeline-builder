@@ -22,7 +22,7 @@ import type { Job, JobType, Queue } from 'bullmq';
 import * as buildQuota from './build-quota.js';
 import * as workspace from './build-workspace.js';
 import * as connections from './connections.js';
-import { QUEUED_JOB_STATES, RUNNING_JOB_STATES } from './job-states.js';
+import { dlqHandOffLanded, QUEUED_JOB_STATES, RUNNING_JOB_STATES } from './job-states.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
 const logger = createLogger('plugin-name-inflight');
@@ -30,7 +30,7 @@ const logger = createLogger('plugin-name-inflight');
 const QUEUED: JobType[] = [...QUEUED_JOB_STATES];
 const RUNNING: JobType[] = [...RUNNING_JOB_STATES];
 /** How often a wait for running jobs looks again. */
-export const INFLIGHT_POLL_MS = 2_000;
+const INFLIGHT_POLL_MS = 2_000;
 
 /** Remediation job data (api-core `PluginRemediationJobData`) as it rides the build queue. */
 interface RemediationJobLike { kind?: unknown; orgId?: unknown; pluginName?: unknown }
@@ -73,6 +73,26 @@ export async function countInFlight(orgId: string, name: string): Promise<{ buil
 }
 
 /**
+ * The DLQ records among `jobs` marked `slotHandedOff` whose hand-off never
+ * landed ({@link dlqHandOffLanded}): they still own their slot. A lookup
+ * failure counts as landed — stranding a slot is the safe direction.
+ */
+async function unlandedHandOffs(jobs: AnyJob[]): Promise<Set<AnyJob>> {
+  const out = new Set<AnyJob>();
+  const marked = jobs.filter((j) => !isRemediation(j) && (j.data as PluginBuildJobData).slotHandedOff && !(j.data as PluginBuildJobData).quotaReleased);
+  if (marked.length === 0) return out;
+  const tiers = connections.getAllTierQueues().map((q) => q.queue);
+  for (const j of marked) {
+    try {
+      if (!await dlqHandOffLanded(j.id, tiers)) out.add(j);
+    } catch (err) {
+      logger.warn('Could not confirm a DLQ hand-off; leaving its slot with the hand-off', { jobId: j.id, error: errorMessage(err) });
+    }
+  }
+  return out;
+}
+
+/**
  * Remove every QUEUED build and remediation of `name`, releasing what each
  * build held. Returns how many of each went. A job that could not be removed
  * (it started meanwhile) is left for {@link waitForRunning}.
@@ -80,7 +100,11 @@ export async function countInFlight(orgId: string, name: string): Promise<{ buil
 export async function cancelQueued(orgId: string, name: string, quotaService: QuotaService): Promise<{ builds: number; remediations: number }> {
   let builds = 0;
   let remediations = 0;
-  for (const job of await jobsOf(QUEUED, orgId, name)) {
+  const queued = await jobsOf(QUEUED, orgId, name);
+  // Decided BEFORE anything is removed: a landed hand-off job is usually in
+  // this same batch, and once it is gone the record would look unlanded.
+  const unlanded = await unlandedHandOffs(queued);
+  for (const job of queued) {
     try {
       await job.remove();
     } catch (err) {
@@ -93,6 +117,8 @@ export async function cancelQueued(orgId: string, name: string, quotaService: Qu
     }
     builds++;
     const build = job as Job<PluginBuildJobData>;
+    // The record still owns the slot its never-landed hand-off claimed.
+    if (unlanded.has(build)) delete build.data.slotHandedOff;
     buildQuota.releasePluginQuota(build, quotaService);
     if (build.data.buildRequest) workspace.cleanupBuildArtifacts(build.data.buildRequest);
   }

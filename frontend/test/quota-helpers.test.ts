@@ -26,8 +26,10 @@ describe('pct', () => {
     expect(pct(200, 100)).toBe(100);
   });
 
-  it('should return 0 when limit is 0', () => {
-    expect(pct(50, 0)).toBe(0);
+  it('reports a 0 limit (a deliberate "none" cap) as exhausted, as the quota service does', () => {
+    // api/quota atRiskPercent: a 0 cap refuses every request, so it is 100%.
+    expect(pct(50, 0)).toBe(100);
+    expect(pct(0, 0)).toBe(100);
   });
 
   it('should return 0 when limit is negative', () => {
@@ -117,6 +119,13 @@ describe('statusInfo', () => {
     const info = statusInfo(0, 100);
     expect(info.label).toBe('Healthy');
     expect(info.color).toBe('green');
+  });
+});
+
+describe('a 0 cap', () => {
+  it('is critical, not healthy: the quota service refuses every request under it', () => {
+    expect(statusInfo(0, 0).color).toBe('red');
+    expect(overallHealth({ a: { used: 1, limit: 100 }, b: { used: 0, limit: 0 } })).toBe('critical');
   });
 });
 

@@ -6,8 +6,9 @@
  * handlers. The contract (shared with every api-server service):
  * - a second SIGTERM/SIGINT while draining is a no-op (no second server.close,
  *   no second teardown, no second exit);
- * - readiness flips to NotReady BEFORE server.close, so the load balancer stops
- *   routing new work to a process that is going away;
+ * - readiness flips to NotReady BEFORE server.close, and the listener keeps
+ *   serving for the drain delay, so the load balancer stops routing new work to
+ *   a process that is going away before its connections are refused;
  * - the platform stop steps (metrics scraper, background sweeps, Mongo) run
  *   before exit, and OpenTelemetry is flushed before exit so the final spans
  *   are exported.
@@ -60,12 +61,18 @@ describe('platform graceful shutdown', () => {
     // Dependencies "connected": the instance is serving.
     boot.setReady(true);
 
+    const signalledAt = Date.now();
     process.emit('SIGTERM');
     process.emit('SIGINT');
+    // The listener keeps serving for the drain delay after NotReady, so the load
+    // balancer pulls the instance first: min(5 s, half the 2 s budget) = 1 s.
+    await waitFor(() => boot.events.some((e) => e.startsWith('server.close')), 3_000);
+    const closedAfterMs = Date.now() - signalledAt;
     await waitFor(() => boot.events.includes('exit(0)'));
     // Give a (buggy) second run time to show itself.
     await new Promise((r) => setTimeout(r, 100));
 
+    expect(closedAfterMs).toBeGreaterThanOrEqual(950);
     expect({ ready: boot.isReady(), events: boot.events }).toEqual({
       ready: false,
       events: [

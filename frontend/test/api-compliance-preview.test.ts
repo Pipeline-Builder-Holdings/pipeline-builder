@@ -47,3 +47,16 @@ it('sends a rule tester\'s typed attributes unchanged (the Rule Editor dry run)'
   expect(init.method).toBe('POST');
   expect(JSON.parse(String(init.body))).toEqual({ attributes: attrs });
 });
+
+it('forwards the caller\'s abort signal on the scan and exemption reads, and the triggeredBy filter', async () => {
+  const request = jest.fn(async (_path: string, _init?: RequestInit) => ({ success: true }));
+  const api = complianceApi({ request } as unknown as ApiCore);
+  const { signal } = new AbortController();
+
+  await api.getScans({ triggeredBy: 'scheduled', limit: 10, offset: 0 }, { signal });
+  await api.getScan('s1', { signal });
+  await api.getExemptions({ status: 'pending' }, { signal });
+
+  expect(at(request.mock.calls, 0)[0]).toBe('/api/compliance/scans?triggeredBy=scheduled&limit=10&offset=0');
+  for (const [, init] of request.mock.calls) expect(init?.signal).toBe(signal);
+});

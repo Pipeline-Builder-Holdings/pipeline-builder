@@ -461,16 +461,19 @@ export function createSupportCaseRoutes(): Router {
       const body = (req.body ?? {}) as { title?: unknown; body?: unknown };
       const fields: { title?: string; body?: string } = {};
       if (body.title !== undefined) {
-        if (typeof body.title !== 'string' || !body.title.trim() || body.title.length > CANNED_TITLE_MAX) {
+        // Measured AFTER trimming, as create measures it.
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!title || title.length > CANNED_TITLE_MAX) {
           return sendBadRequest(res, `title must be a non-empty string of at most ${CANNED_TITLE_MAX} characters`, ErrorCode.VALIDATION_ERROR);
         }
-        fields.title = body.title.trim();
+        fields.title = title;
       }
       if (body.body !== undefined) {
-        if (typeof body.body !== 'string' || !body.body.trim() || body.body.length > CANNED_BODY_MAX) {
+        const text = typeof body.body === 'string' ? body.body.trim() : '';
+        if (!text || text.length > CANNED_BODY_MAX) {
           return sendBadRequest(res, `body must be a non-empty string of at most ${CANNED_BODY_MAX} characters`, ErrorCode.VALIDATION_ERROR);
         }
-        fields.body = body.body.trim();
+        fields.body = text;
       }
       if (fields.title === undefined && fields.body === undefined) {
         return sendBadRequest(res, 'Nothing to change', ErrorCode.VALIDATION_ERROR);
@@ -595,7 +598,8 @@ export function createSupportCaseRoutes(): Router {
     '/support/bulk',
     ...createAuthenticatedWithOrgRoute(),
     ...requireSystemOrgPermission('support_cases:write'),
-    audited('support.case.assign'),
+    // Both actions it records: `assign` writes assign rows, `close` status rows.
+    audited('support.case.assign', 'support.case.status'),
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
       const body = (req.body ?? {}) as { threadIds?: unknown; action?: unknown; assignedTo?: unknown };
       const threadIds = Array.isArray(body.threadIds)

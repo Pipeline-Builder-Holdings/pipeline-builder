@@ -15,11 +15,13 @@ import {
   DLQ_NAME,
   getBuildCfg,
   getConnectionForDb,
+  getAllTierQueues,
   getDeadLetterQueue,
   getOrgTier,
   getTierQueue,
   totalAttemptBudget,
 } from './connections.js';
+import { dlqHandOffJobId, dlqHandOffLanded } from './job-states.js';
 import { config } from '../config.js';
 import type { PluginBuildJobData } from '../helpers/plugin-helpers.js';
 
@@ -94,6 +96,29 @@ export function emitTerminalBuildFailure(job: Job<PluginBuildJobData>, causeMess
   });
 }
 
+/** {@link dlqHandOffLanded} over every tier queue, answering `true` when they cannot be read. */
+async function handOffLanded(job: Job<PluginBuildJobData>): Promise<boolean> {
+  try {
+    return await dlqHandOffLanded(job.id, getAllTierQueues().map(({ queue }) => queue));
+  } catch (err) {
+    logger.warn('Could not confirm a DLQ hand-off; leaving its slot with the hand-off', { jobId: job.id, error: errorMessage(err) });
+    return true;
+  }
+}
+
+/**
+ * Release an ABANDONED DLQ record's slot (terminal failure, eviction, purge).
+ * Same as {@link releasePluginQuota}, except a hand-off mark whose re-queued
+ * job never landed is dropped first: the record still owns the slot.
+ */
+async function releaseAbandonedDlqSlot(job: Job<PluginBuildJobData>, quotaService: QuotaService): Promise<void> {
+  if (job.data.slotHandedOff && !job.data.quotaReleased && !(await handOffLanded(job))) {
+    delete job.data.slotHandedOff;
+  }
+  // Persists the cleared mark too (it writes `job.data` back).
+  releasePluginQuota(job, quotaService);
+}
+
 let dlqWorker: Worker<PluginBuildJobData> | null = null;
 
 const DLQ_ENFORCE_SCAN_INTERVAL_MS = config.queue.dlqScanIntervalMs;
@@ -164,7 +189,7 @@ export async function enforceDlqMaxSize(quotaService: QuotaService): Promise<voi
       // Give the slot back unless the job already released it on exhaustion
       // (its terminal handler decremented + marked it) — purging is otherwise a
       // silent quota leak for any not-yet-terminal job we evict for capacity.
-      releasePluginQuota(job, quotaService);
+      await releaseAbandonedDlqSlot(job, quotaService);
       cleanupBuildArtifacts(job.data.buildRequest);
     }
     try {
@@ -207,7 +232,7 @@ export async function purgeDlq(quotaService: QuotaService): Promise<DlqPurgeResu
   for (const job of abandoned) {
     // Release each still-reserved slot before obliterating — jobs that never
     // reached a terminal handler would otherwise leak quota until period reset.
-    releasePluginQuota(job, quotaService);
+    await releaseAbandonedDlqSlot(job, quotaService);
     cleanupBuildArtifacts(job.data.buildRequest);
   }
   await q.obliterate({ force: true });
@@ -286,16 +311,17 @@ export function startDlqWorker(quotaService: QuotaService): void {
       // Ordering matters because either write can fail. Adding first left a
       // window where the retry was live but the record still claimed the slot —
       // a double-release, which frees capacity that is genuinely in use.
-      // Marking first can only strand a slot if the `add` then fails, and a
-      // stranded slot is the conservative direction: it self-heals at the quota
-      // period reset instead of over-admitting builds now.
+      // Marking first leaves a mark with nothing behind it if every `add` then
+      // fails; the record's terminal / eviction / purge release checks whether
+      // the hand-off job exists before honouring the mark
+      // (releaseAbandonedDlqSlot), so that slot still comes back.
       job.data.slotHandedOff = true;
       await job.updateData(job.data);
 
       // Deterministic job id so a re-run of this processor (BullMQ retries it on
       // any throw below) cannot enqueue the same build twice.
       await getTierQueue(tier).add(`retry-${pluginRecord.name}`, cleanData, {
-        jobId: `dlq-retry:${job.id}`,
+        jobId: dlqHandOffJobId(job.id),
       });
     },
     {
@@ -317,23 +343,22 @@ export function startDlqWorker(quotaService: QuotaService): void {
       isFinalAttempt: final,
     });
 
-    if (final) {
-      // The build context is KEPT for an operator's replay (requeue.ts): the
-      // DLQ retains this failed record (removeOnFail: false) for exactly that,
-      // and eviction / purge hand the context back. Unless it is already gone —
-      // then say so on the record, so a replay is refused up front rather than
-      // reserving a slot for a build that dies in ensureLocalBuildContext.
-      if (error instanceof BuildContextMissingError) void markBuildContextCleaned(job);
-      releasePluginQuota(job, quotaService);
-      // The build is genuinely abandoned — emit the single terminal audit
-      // event. Prefer the original build failure (lastError) over this DLQ
-      // processing error so the trail records why the BUILD died.
-      emitTerminalBuildFailure(job, job.data.lastError ?? error.message);
-      logger.warn('DLQ exhausted all retries; build abandoned (context kept for a replay)', {
-        jobId: job.id,
-        pluginName: job.data.pluginRecord.name,
-      });
-    }
+    if (!final) return;
+    // The build context is KEPT for an operator's replay (requeue.ts): the
+    // DLQ retains this failed record (removeOnFail: false) for exactly that,
+    // and eviction / purge hand the context back. Unless it is already gone —
+    // then say so on the record, so a replay is refused up front rather than
+    // reserving a slot for a build that dies in ensureLocalBuildContext.
+    if (error instanceof BuildContextMissingError) void markBuildContextCleaned(job);
+    // The build is genuinely abandoned — emit the single terminal audit
+    // event. Prefer the original build failure (lastError) over this DLQ
+    // processing error so the trail records why the BUILD died.
+    emitTerminalBuildFailure(job, job.data.lastError ?? error.message);
+    logger.warn('DLQ exhausted all retries; build abandoned (context kept for a replay)', {
+      jobId: job.id,
+      pluginName: job.data.pluginRecord.name,
+    });
+    return releaseAbandonedDlqSlot(job, quotaService);
   });
 
   // An EventEmitter with no 'error' listener throws the error: without this a

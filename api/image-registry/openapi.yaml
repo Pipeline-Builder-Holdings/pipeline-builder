@@ -196,8 +196,12 @@ paths:
       description: |
         Resolves `reference` (tag or digest) to a digest, then deletes the
         manifest. Distribution deletes by digest, so every tag pointing to
-        the same digest stops working. Emits a `registry.tag.delete` audit
-        event on success.
+        the same digest goes with it: a delete by TAG whose digest carries
+        other tags is refused (409 `CONFLICT`, `digest-shared-by-tags`) —
+        delete by digest to remove them all. A per-architecture manifest that
+        a surviving tagged multi-arch index still lists is refused too (409
+        `CONFLICT`, `listed-by-tagged-index`). Emits a `registry.tag.delete`
+        audit event on success.
 
         An image any pipeline still references is never deleted — 409
         `PLUGIN_VERSION_IN_USE` naming the pipelines, with no override; update
@@ -228,7 +232,10 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: A pipeline still references the image (`PLUGIN_VERSION_IN_USE`)
+          description: |
+            A pipeline still references the image (`PLUGIN_VERSION_IN_USE`), the
+            digest carries tags other than the one named, or a surviving tagged
+            index lists it (`CONFLICT`)
           content:
             application/json:
               schema:

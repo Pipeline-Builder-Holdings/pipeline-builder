@@ -45,13 +45,13 @@ import { config } from '../../config.js';
 const logger = createLogger('ecosystem-stats');
 
 /** The Bayesian prior: a new listing starts at 3.5 stars, worth 10 votes. */
-export const RATING_PRIOR_MEAN = 3.5;
-export const RATING_PRIOR_WEIGHT = 10;
+const RATING_PRIOR_MEAN = 3.5;
+const RATING_PRIOR_WEIGHT = 10;
 /** Review weights: verified use counts fully, unverified at half weight. */
-export const VERIFIED_WEIGHT = 1;
-export const UNVERIFIED_WEIGHT = 0.5;
+const VERIFIED_WEIGHT = 1;
+const UNVERIFIED_WEIGHT = 0.5;
 /** The adoption window (distinct orgs that ran it, success rate). */
-export const ADOPTION_WINDOW_DAYS = 30;
+const ADOPTION_WINDOW_DAYS = 30;
 
 type RatedReview = Pick<PluginReview, 'rating' | 'verifiedUse' | 'version'>;
 

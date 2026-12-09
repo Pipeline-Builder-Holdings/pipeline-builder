@@ -141,9 +141,11 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
       // Both consent switches ride on THIS read rather than a second route.
       // The consent check ANDs them for the email channel, so the caller needs both at once;
       // two routes would be two round trips per account per cycle and a window
-      // in which they disagree.
+      // in which they disagree. A failed read FAILS the request: swallowing it
+      // into "no settings row" reported an opted-out account as consenting, and
+      // the caller fails closed on an unreadable profile instead.
       const settings = await QuotaNoticeSettings.findOne({ orgId: quota.pool?.rootOrgId ?? quota.orgId })
-        .select('enabled offersEnabled').lean().catch(() => null);
+        .select('enabled offersEnabled').lean();
 
       ctx.log('COMPLETED', 'Served usage profile read', { orgId: targetOrgId });
       return sendSuccess(res, 200, {

@@ -97,3 +97,34 @@ describe('audit tokens exit codes', () => {
     expect(doc.entries[0]).not.toHaveProperty('expiresAt');
   });
 });
+
+describe('audit tokens reporting', () => {
+  /** Math.floor rounds a negative fraction AWAY from zero: 25 hours ago read "2 days ago". */
+  it('counts days since expiry toward zero', async () => {
+    listSecrets.mockResolvedValue({ secrets: [secret('platform')], truncated: false });
+    getSecretValue.mockResolvedValue(JSON.stringify({ password: KEY, expiresAt: inDays(-25 / 24) }));
+    expect(await exitCodeOf()).toBe(1);
+    expect(logged.join('\n')).toContain('EXPIRED 1 day ago');
+
+    getSecretValue.mockResolvedValue(JSON.stringify({ password: KEY, expiresAt: inDays(-0.01) }));
+    expect(await exitCodeOf()).toBe(1);
+    expect(logged.join('\n')).toContain('EXPIRED today');
+  });
+
+  /** `parseInt('7days')` is 7: a typo silently became a valid window. */
+  it('refuses a partially numeric --warn-days', async () => {
+    expect(await exitCodeOf(['--warn-days', '7days'])).toBe(2);
+    expect(listSecrets).not.toHaveBeenCalled();
+  });
+
+  /**
+   * With a PLATFORM_SECRET_NAME that has no `/`, scoped credentials are stored
+   * as `<name>-<leaf>` (siblingSecretName) and were never audited.
+   */
+  it('audits scoped credentials stored with a -<leaf> suffix', async () => {
+    listSecrets.mockResolvedValue({ secrets: [{ name: 'pbsecret-reporting-ingest', arn: 'arn:x' }], truncated: false });
+    getSecretValue.mockResolvedValue(JSON.stringify({ password: KEY, expiresAt: inDays(2) }));
+    expect(await exitCodeOf(['--prefix', 'pbsecret'])).toBe(1);
+    expect(getSecretValue).toHaveBeenCalledWith('pbsecret-reporting-ingest', expect.anything());
+  });
+});

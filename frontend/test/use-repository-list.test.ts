@@ -37,4 +37,21 @@ describe('useRepositoryList', () => {
     expect(result.current.repos.map((r) => r.name)).toEqual(['org-b/app']);
     expect(result.current.hasMore).toBe(false);
   });
+
+  it('lists nothing while disabled (a viewer behind AccessDenied), then loads once enabled', async () => {
+    listImages.mockReset();
+    listImages.mockResolvedValue({ success: true, data: { repositories: ['system/app'] } });
+    const { result, rerender } = renderHook(
+      ({ on }: { on: boolean }) => useRepositoryList({ enabled: on }),
+      { initialProps: { on: false } },
+    );
+    await act(async () => { await Promise.resolve(); });
+    expect(listImages).not.toHaveBeenCalled();
+    await act(async () => { await result.current.refresh(); });
+    expect(listImages).not.toHaveBeenCalled();
+
+    rerender({ on: true });
+    await waitFor(() => expect(result.current.repos.map((r) => r.name)).toEqual(['system/app']));
+    expect(listImages).toHaveBeenCalledTimes(1);
+  });
 });

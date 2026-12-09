@@ -22,33 +22,18 @@
  * or any per-person field.
  */
 
-import { sendSuccess, sendBadRequest, ErrorCode, parseReportInterval, requireFeature } from '@pipeline-builder/api-core';
+import { sendSuccess, requireFeature } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
-import { getDeploymentCalendar, getRunnerReliability, securityBound } from '@pipeline-builder/pipeline-data';
-import { Router, type Request, type Response } from 'express';
-import { parseReportBucket, resolveOrgAncestors } from '../helpers/report-helpers.js';
-import { resolveReportScope } from '../helpers/report-scope.js';
-import type { RetentionKind } from '../helpers/retention-cap.js';
-
-/** Bucketing, range + rollup for one Delivery read. Sends the 400 itself. */
-async function deliveryQuery(req: Request, res: Response, orgId: string, kind: RetentionKind) {
-  const interval = parseReportInterval(req.query);
-  if (typeof interval === 'object') { sendBadRequest(res, interval.error, ErrorCode.VALIDATION_ERROR); return undefined; }
-  const bucket = parseReportBucket(req.query);
-  if ('error' in bucket) { sendBadRequest(res, bucket.error, ErrorCode.VALIDATION_ERROR); return undefined; }
-  const scope = await resolveReportScope(req, orgId, kind);
-  if ('error' in scope) { sendBadRequest(res, scope.error, ErrorCode.VALIDATION_ERROR); return undefined; }
-  return {
-    scope: { orgId, ...(scope.orgIds ? { orgIds: scope.orgIds } : {}), from: securityBound(scope.range.from, bucket.tz), to: securityBound(scope.range.to, bucket.tz) },
-    bucket: { interval, tz: bucket.tz, weekStart: bucket.weekStart },
-  };
-}
+import { getDeploymentCalendar, getRunnerReliability } from '@pipeline-builder/pipeline-data';
+import { Router } from 'express';
+import { resolveOrgAncestors } from '../helpers/report-helpers.js';
+import { resolveBucketedQuery } from '../helpers/report-scope.js';
 
 export function createDeliveryReportRoutes(): Router {
   const router = Router();
 
   router.get('/runners', withRoute(async ({ req, res, orgId }) => {
-    const q = await deliveryQuery(req, res, orgId, 'event');
+    const q = await resolveBucketedQuery(req, res, orgId, 'event');
     if (!q) return;
     // Runners a parent shares with teams are listed even when idle. The JWT's
     // parent claim is the ACTIVE org's, so it is only a shortcut when that org
@@ -59,7 +44,7 @@ export function createDeliveryReportRoutes(): Router {
   }));
 
   router.get('/calendar', requireFeature('advanced_reporting'), withRoute(async ({ req, res, orgId }) => {
-    const q = await deliveryQuery(req, res, orgId, 'dora');
+    const q = await resolveBucketedQuery(req, res, orgId, 'dora');
     if (!q) return;
     sendSuccess(res, 200, { calendar: await getDeploymentCalendar(q.scope, { tz: q.bucket.tz }) });
   }));

@@ -231,6 +231,19 @@ describe('in-app channel', () => {
     expect(String(row.content)).not.toContain('org_id='); // filtered noise label
   });
 
+  it('writes the row as a system notification: read by its sender, aged out by retention', async () => {
+    // The system org "sees all" messages, so a row with an empty `readBy`
+    // counted as unread in the system org's badge for EVERY tenant alert —
+    // the sender has read its own notice (the message service's `senderReadBy`,
+    // which `/internal/notify` stamps too). And the notification age-out only
+    // recognises system-actor rows on the `notifications` channel, so a row
+    // authored as 'alert-relay' with no channel was kept forever.
+    await getNotificationChannel('in-app')!.deliver(baseMsg(), target(), signal());
+    const row = insertedRows[0];
+    expect(Object.keys(row.readBy as Record<string, string>)).toEqual(['000000000000000000000001']);
+    expect(row).toMatchObject({ channel: 'notifications', createdBy: 'system', updatedBy: 'system' });
+  });
+
   it('reports failed (not thrown) when the insert rejects', async () => {
     mockValues.mockRejectedValueOnce(new Error('db down'));
     const res = await getNotificationChannel('in-app')!.deliver(baseMsg(), target(), signal());

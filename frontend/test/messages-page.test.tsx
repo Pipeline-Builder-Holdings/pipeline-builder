@@ -123,7 +123,7 @@ describe('deleting the open message', () => {
     expect(await screen.findByTestId('thread')).toBeInTheDocument();
     mockRouter.replace.mockClear();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete message' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete message/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Delete$/ }));
 
     await waitFor(() => expect(deleteMessage).toHaveBeenCalledWith('m-old'));

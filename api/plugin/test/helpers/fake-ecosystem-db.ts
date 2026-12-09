@@ -279,6 +279,8 @@ export interface FakeEcosystemDb {
   failNextInsert: (table: string, err: unknown) => void;
   /** Make the next select from `table` throw this error. */
   failNextSelect: (table: string, err: unknown) => void;
+  /** Make the next delete from `table` throw this error. */
+  failNextDelete: (table: string, err: unknown) => void;
   /** Raw `tx.execute(sql…)` calls: the handler answers each (default: no rows). */
   execute: { handler: (query: unknown) => unknown; calls: unknown[] };
 }
@@ -287,6 +289,7 @@ export function createFakeEcosystemDb(): FakeEcosystemDb {
   const tables: Record<string, Row[]> = {};
   const failures = new Map<string, unknown>();
   const selectFailures = new Map<string, unknown>();
+  const deleteFailures = new Map<string, unknown>();
   const table = (name: string) => (tables[name] ??= []);
 
   const withDefaults = (name: string, row: NewRow): Row => {
@@ -425,6 +428,11 @@ export function createFakeEcosystemDb(): FakeEcosystemDb {
       where: (c: Cond) => {
         const apply = () => {
           const name = tableName(t);
+          const failure = deleteFailures.get(name);
+          if (failure !== undefined) {
+            deleteFailures.delete(name);
+            throw failure;
+          }
           const removed = table(name).filter((r) => matches(r, c));
           tables[name] = table(name).filter((r) => !matches(r, c));
           return removed;
@@ -494,11 +502,13 @@ export function createFakeEcosystemDb(): FakeEcosystemDb {
       for (const k of Object.keys(tables)) delete tables[k];
       failures.clear();
       selectFailures.clear();
+      deleteFailures.clear();
       execute.handler = () => ({ rows: [] });
       execute.calls.length = 0;
     },
     execute,
     failNextInsert: (name, err) => { failures.set(name, err); },
     failNextSelect: (name, err) => { selectFailures.set(name, err); },
+    failNextDelete: (name, err) => { deleteFailures.set(name, err); },
   };
 }

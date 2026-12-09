@@ -75,6 +75,7 @@ import ServiceAccount from '../models/service-account.js';
 import type { ServiceAccountData } from '../models/service-account.js';
 import { withMongoTransaction } from '../utils/mongo-tx.js';
 import type { ServiceAccountTokenContext } from './session/access-tokens.js';
+import { isDuplicateKeyError } from '../utils/mongo-errors.js';
 
 const logger = createLogger('service-account-service');
 
@@ -312,7 +313,7 @@ export async function createServiceAccount(
     });
   } catch (err) {
     // Unique (organizationId, name) — a concurrent create won the race.
-    if ((err as { code?: number }).code === 11000) throw new Error(SA_NAME_TAKEN);
+    if (isDuplicateKeyError(err)) throw new Error(SA_NAME_TAKEN);
     throw err;
   }
 

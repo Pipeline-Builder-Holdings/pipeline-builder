@@ -129,9 +129,11 @@ export async function composeRun(opts: ComposeRunOptions): Promise<RunResult> {
   if ('refusal' in resolved) return { ok: false, refusal: resolved.refusal };
   const { period } = resolved;
 
-  const version = opts.regenerate
-    ? await stakeholderReportStore.nextVersion(definition.id, period.start)
-    : 1;
+  // Without `regenerate`, the period's CURRENT (highest) version — not v1: once v2
+  // has superseded v1, handing back v1 as "reused" served (and the scheduler's
+  // auto-send published) the numbers the lead had already corrected.
+  const next = await stakeholderReportStore.nextVersion(definition.id, period.start);
+  const version = opts.regenerate ? next : Math.max(next - 1, 1);
   const { run, created } = await stakeholderReportStore.createRun({
     orgId: definition.orgId,
     definitionId: definition.id,

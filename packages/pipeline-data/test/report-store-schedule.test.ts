@@ -100,7 +100,9 @@ describe('claimDefinition', () => {
     expect(where).toContain('id');
     const set = q?.arg('set') as Record<string, unknown>;
     expect(set.nextRunAt).toBe(NEXT);
-    expect(set.lastRunAt).toBe(NOW);
+    // The claim does NOT mark periods reported: a pause verdict or a run cut short
+    // after the claim would otherwise lose every period it owed.
+    expect(set).not.toHaveProperty('lastRunAt');
   });
 
   it('never claims a definition deleted or deactivated after the scan saw it', async () => {
@@ -121,6 +123,21 @@ describe('claimDefinition', () => {
   it('runs as sysadmin, like the scan it follows', async () => {
     tx.queue([{ id: 'def-1' }]);
     await store.claimDefinition('def-1', SEEN, NEXT, NOW);
+    expect(scopes).toEqual([{ isSuperAdmin: true }]);
+  });
+});
+
+describe('recordPeriodRun', () => {
+  const END = new Date('2026-09-21T05:00:00.000Z');
+
+  /** `lastRunAt` is the last REPORTED period's end — the catch-up list counts from it. */
+  it('advances lastRunAt to the period end, never backwards, as sysadmin', async () => {
+    tx.queue([]);
+    await store.recordPeriodRun('def-1', END);
+    const q = tx.of('update')[0];
+    expect(q?.whereSql()).toContain('"id" = $');
+    const set = q?.arg('set') as Record<string, unknown>;
+    expect(renderSql(set.lastRunAt)).toMatch(/greatest\(coalesce\("report_definitions"\."last_run_at"/i);
     expect(scopes).toEqual([{ isSuperAdmin: true }]);
   });
 });

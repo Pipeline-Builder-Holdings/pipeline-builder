@@ -20,6 +20,7 @@ import { SCAN_STATUS_CONFIG as STATUS_CONFIG, resultStyle } from '@/lib/complian
 import { formatDateTime, formatTime } from '@/lib/format';
 import { formatError } from '@/lib/constants';
 import { LoadingSpinner } from '@/components/ui/Loading';
+import { RetryError } from '@/components/ui/RetryError';
 import { localDayEndIso } from '@/lib/local-day';
 import { READ_ONLY_REASON } from '@/components/ui/ReadOnlyNotice';
 
@@ -88,6 +89,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
     items: auditEntries,
     pagination: auditPagination,
     loading: auditLoading,
+    error: auditError,
     setOffset: setAuditOffset,
     setLimit: setAuditLimit,
     refetch: refetchAudit,
@@ -107,8 +109,11 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
     { scanId },
   );
 
-  const loading = scanLoading || auditLoading;
-
+  // The full-page spinner is for the FIRST read only. A re-read (after a
+  // cancel, an exemption, or paging the results) keeps what is on screen: the
+  // combined flag used to blank the whole view — and drop the scroll position —
+  // on every audit page change.
+  const initialLoading = scanLoading && !scan;
 
   // Cancel a running or queued scan (mirrors ScanManager's cancel + confirm, then refetches).
   // A scan cancel is NOT a delete (the record persists as `cancelled`), so this
@@ -171,7 +176,7 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
     void exemptM.run(exemptTarget, exemptForm);
   };
 
-  if (loading) {
+  if (initialLoading) {
     return (
       <div className="flex items-center justify-center py-12">
         <LoadingSpinner label="Loading scan" />
@@ -301,11 +306,15 @@ export default function ScanDetail({ scanId, onBack, readOnly = false, sessionRe
       {/* Entity results */}
       <div>
         <h3 className="text-sm font-semibold text-fg mb-3">Entity results ({auditPagination.total})</h3>
-        {auditEntries.length === 0 ? (
+        {auditError ? (
+          <RetryError message={formatError(auditError, 'Failed to load the entity results')} onRetry={refetchAudit} />
+        ) : auditLoading && auditEntries.length === 0 ? (
+          <div className="flex justify-center py-6"><LoadingSpinner label="Loading entity results" /></div>
+        ) : auditEntries.length === 0 ? (
           <div className="text-center py-6 text-fg-muted text-sm">No audit entries for this scan.</div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity ${auditLoading ? 'opacity-60' : ''}`} aria-busy={auditLoading || undefined}>
               <DataTable
                 data={auditEntries}
                 columns={auditColumns}

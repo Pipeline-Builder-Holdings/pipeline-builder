@@ -262,7 +262,7 @@ describe('single delete of the open message', () => {
     render(<MessagesPage />);
     fireEvent.click(await screen.findByText('third body'));
     expect(await screen.findByTestId('thread')).toHaveTextContent('My question');
-    fireEvent.click(screen.getByRole('button', { name: 'Delete message' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete message/ }));
     await confirmIn(/^Delete$/);
     await waitFor(() => expect(deleteMessage).toHaveBeenCalledWith('m-3'));
   }

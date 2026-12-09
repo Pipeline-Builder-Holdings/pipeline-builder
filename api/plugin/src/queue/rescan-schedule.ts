@@ -38,7 +38,7 @@ export const RESCAN_HEARTBEAT_MS = 60_000;
 /** A running row's heartbeat older than this belonged to a dead pod. */
 export const HEARTBEAT_STALE_MS = 10 * 60_000;
 /** A slot older than this when its pass starts is a catch-up (pods were down at the slot). */
-export const CATCH_UP_AFTER_MS = 5 * 60_000;
+const CATCH_UP_AFTER_MS = 5 * 60_000;
 /** Backoff after the 1st, 2nd and 3rd failure of a slot; hourly after that. */
 const BACKOFF_STEPS_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
 

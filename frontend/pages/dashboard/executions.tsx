@@ -199,6 +199,10 @@ export default function ExecutionsPage() {
     setSearch(''); setStatus('all'); setIncludeDescendants(false); setDateFrom(''); setDateTo('');
   };
   const pristineEmpty = !loading && !error && rows.length === 0 && !anyFilterActive;
+  // A failed read with nothing loaded has no posture to report: the headline
+  // would say "No runs yet" and the cards count zeros — an empty org, not a
+  // read that failed (the RetryError above says which).
+  const loadFailed = !!error && rows.length === 0;
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;
@@ -261,6 +265,8 @@ export default function ExecutionsPage() {
         />
       ) : (
       <>
+      {!loadFailed && (
+      <>
       {/* Posture headline — answers "how are runs doing?" at a glance */}
       <PostureHeadline
         tone={posture.tone}
@@ -312,6 +318,8 @@ export default function ExecutionsPage() {
           </div>
         </button>
       </div>
+      </>
+      )}
 
       <FilterBar
         sticky
@@ -355,6 +363,7 @@ export default function ExecutionsPage() {
         data={filtered}
         columns={columns}
         isLoading={loading}
+        loadFailed={!!error}
         emptyState={anyFilterActive ? {
           icon: Filter,
           title: 'No executions match these filters',

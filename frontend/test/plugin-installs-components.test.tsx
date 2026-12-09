@@ -507,3 +507,37 @@ describe('install change requests', () => {
     await waitFor(() => expect(api.rejectInstallChange).toHaveBeenCalledWith('i1', 'Not yet'));
   });
 });
+
+describe('ApprovalsTab reason dialogs — footer Cancel goes through the discard guard', () => {
+  it('Deny: Cancel untouched closes; Cancel with a typed reason asks first', async () => {
+    api.listPluginInstalls.mockReturnValue(ok({ installs: [installView({ status: 'pending_approval' })], policy: POLICY }));
+    api.listInstallChangeRequests.mockReturnValue(ok({ changeRequests: [] }));
+    render(<ApprovalsTab />);
+    const row = await screen.findByTestId('approval-row');
+    fireEvent.click(within(row).getByRole('button', { name: /^Deny/ }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(within(row).getByRole('button', { name: /^Deny/ }));
+    dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'unvetted' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+    expect(api.denyPluginInstall).not.toHaveBeenCalled();
+  });
+
+  it('Reject a change: Cancel with a typed reason asks first', async () => {
+    api.listPluginInstalls.mockReturnValue(ok({ installs: [], policy: POLICY }));
+    api.listInstallChangeRequests.mockReturnValue(ok({ changeRequests: [
+      { installId: 'i1', listing: 'acme/terraform-plan', from: { version: '1.2.0', versionPolicy: 'minor' }, to: { version: '2.0.0', versionPolicy: 'minor' }, requestedBy: 'u2', requestedAt: '2026-09-20T00:00:00Z', note: null },
+    ] }));
+    render(<ApprovalsTab />);
+    fireEvent.click(within(await screen.findByTestId('change-request-row')).getByRole('button', { name: /reject the change/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Not yet' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Discard changes?')).toBeInTheDocument();
+    expect(api.rejectInstallChange).not.toHaveBeenCalled();
+  });
+});

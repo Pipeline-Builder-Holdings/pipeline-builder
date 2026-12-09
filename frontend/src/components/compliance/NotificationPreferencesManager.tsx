@@ -7,7 +7,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { queries } from '@/lib/api-cache';
 import { runQuery } from '@/lib/query-cache';
-import { useToast } from '@/components/ui/Toast';
+import { RetryError } from '@/components/ui/RetryError';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -33,7 +33,6 @@ const NO_MEMBERS: OrganizationMember[] = [];
 
 export default function NotificationPreferencesManager({ readOnly = false }: NotificationPreferencesManagerProps) {
   const uid = useId();
-  const toast = useToast();
   const [hasSecret, setHasSecret] = useState(false);
 
   const [notifyOnBlock, setNotifyOnBlock] = useState(true);
@@ -57,7 +56,9 @@ export default function NotificationPreferencesManager({ readOnly = false }: Not
     setWebhookSecret('');
   }, []);
 
-  const { data: loaded, loading } = useFetch(async () => {
+  // A failed read shows Retry in place of the form: the form starts on DEFAULTS,
+  // and saving those would overwrite the org's real settings.
+  const { data: loaded, loading, error: loadError, refetch } = useFetch(async () => {
     const orgId = api.getOrganizationId();
     const [prefRes, memberRes] = await Promise.all([
       api.getComplianceNotificationPreference(),
@@ -72,7 +73,6 @@ export default function NotificationPreferencesManager({ readOnly = false }: Not
   }, [], {
     // Seed the form from the saved preference.
     onSuccess: (value) => { if (value.preference) apply(value.preference); },
-    onError: (err) => toast.error(formatError(err, 'Failed to load notification preferences')),
   });
   const members: OrganizationMember[] = loaded?.members ?? NO_MEMBERS;
 
@@ -119,6 +119,9 @@ export default function NotificationPreferencesManager({ readOnly = false }: Not
 
   if (loading) {
     return <div className="flex justify-center py-12"><LoadingSpinner label="Loading notification preferences" /></div>;
+  }
+  if (loadError) {
+    return <RetryError message={formatError(loadError, 'Failed to load notification preferences')} onRetry={() => void refetch()} />;
   }
 
   return (

@@ -197,3 +197,26 @@ describe('OrgAdminHome — organization security card', () => {
     expect(screen.queryByRole('heading', { name: 'Organization security' })).not.toBeInTheDocument();
   });
 });
+
+describe('OrgAdminHome — links land on the tab they name', () => {
+  it('opens the Teams tab from the Teams tile and the Roles tab from "Manage roles"', async () => {
+    mockAuth = { user: { organizationId: 'root' }, organizations: [org({ childOrgCount: 2 })] };
+    render(<OrgAdminHome organizationId="root" />);
+    expect(await screen.findByRole('link', { name: 'View' })).toHaveAttribute('href', '/dashboard/members?tab=teams');
+    expect(screen.getByRole('link', { name: 'Manage roles' })).toHaveAttribute('href', '/dashboard/members?tab=roles');
+  });
+});
+
+describe('OrgAdminHome — quota tiles', () => {
+  it('shows a 0 cap as 100% used, never as "unlimited"', async () => {
+    const { default: api } = jest.requireMock<{ default: { getOwnQuotas: jest.Mock<AnyFn> } }>('@/lib/api');
+    api.getOwnQuotas.mockResolvedValueOnce({
+      success: true,
+      data: { quota: { quotas: { plugins: { used: 0, limit: 0, unlimited: false, resetAt: new Date().toISOString() } } } },
+    });
+    mockAuth = { user: { organizationId: 'root' }, organizations: [org({})] };
+    render(<OrgAdminHome organizationId="root" />);
+    expect(await screen.findByText('100%')).toBeInTheDocument();
+    expect(screen.queryByText('unlimited')).not.toBeInTheDocument();
+  });
+});

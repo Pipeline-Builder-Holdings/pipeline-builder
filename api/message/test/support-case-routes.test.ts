@@ -1106,6 +1106,16 @@ describe('the canned-reply library', () => {
     }
   });
 
+  it('measures an edited title and body AFTER trimming, as create does', async () => {
+    // Padding a value that fits must not refuse it: create trims first, so an
+    // edit that judged the raw length refused what create accepts.
+    const title = `  ${'x'.repeat(200)}  `;
+    const text = `\n${'y'.repeat(5000)}\n`;
+    const out = await edit('t1', { title, body: text });
+    expect(out.status).toBe(200);
+    expect(mockUpdateCanned).toHaveBeenCalledWith('t1', { title: 'x'.repeat(200), body: 'y'.repeat(5000) }, 'user-1');
+  });
+
   it('404s a RETIRED template rather than resurrecting it', async () => {
     // From the caller's side it is simply not there to edit, and bringing one
     // back should be a deliberate new row rather than a side effect of fixing a

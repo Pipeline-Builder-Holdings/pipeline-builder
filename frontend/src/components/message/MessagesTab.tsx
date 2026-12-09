@@ -20,6 +20,7 @@ import { MessageBadge } from '@/components/message/MessageBadge';
 import { BELOW_LG, useMediaQuery } from '@/components/ui/responsive';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import type { Message } from '@/types';
 import { FILTER_NOUN, MESSAGE_QUERY_KEY, type MessageFilter } from './messages-tab-shared';
 import { InboxFilterBar } from './InboxFilterBar';
@@ -98,8 +99,13 @@ export default function MessagesTab() {
 
   const { orgNameById, resolveOrgName } = useInboxOrgNames(organizations, messages, supportAlias);
 
+  // The org directory behind compose's cross-org search is a system-org route
+  // (`GET /organizations`, `requireSystemOrgPermission('orgs:read')`): a Super
+  // Admin acting in a tenant org is refused SYSTEM_ORG_REQUIRED, so it is
+  // offered only where it can answer.
+  const canSearchOrgDirectory = isSuperAdmin && isSystemOrgActive(user);
   const { recentRecipients, handleSend, fetchMembers, searchRecipients, recipientSuggestions, uploadAttachment } = useInboxCompose({
-    messages, currentOrgId, resolveOrgName, sendMessage, isSuperAdmin, canWrite, showCompose,
+    messages, currentOrgId, resolveOrgName, sendMessage, canWrite, showCompose,
   });
 
   // Heading count: the SERVER's total for the active tab + search + filters —
@@ -329,7 +335,7 @@ export default function MessagesTab() {
         // contact form a read-only viewer gets.
         onUploadAttachment={canWrite ? uploadAttachment : undefined}
         recentRecipients={recentRecipients}
-        searchRecipients={isSuperAdmin ? searchRecipients : undefined}
+        searchRecipients={canSearchOrgDirectory ? searchRecipients : undefined}
         recipientSuggestions={recipientSuggestions}
       />
 

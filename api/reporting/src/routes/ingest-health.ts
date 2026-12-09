@@ -26,7 +26,10 @@ import { requireIngestScope } from '../middleware/require-ingest-scope.js';
  * read, and a reports page that couldn't tell a quiet week from a dead forwarder.
  */
 const healthSchema = z.object({
-  orgId: z.string().min(1).optional(),
+  // Read the way the token's org is read (api-core `normalizeOrgId`: trimmed,
+  // lower case), so the cross-org check compares like with like and the row
+  // lands under the key the org's own GET reads.
+  orgId: z.string().trim().toLowerCase().min(1).optional(),
   forwarded: z.number().int().min(0).optional(),
   dropped: z.number().int().min(0).optional(),
   lastEventAt: z.string().datetime({ offset: true }).optional(),

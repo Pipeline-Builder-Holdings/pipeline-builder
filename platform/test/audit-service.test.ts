@@ -287,3 +287,13 @@ describe('buildAuditQuery — action groups', () => {
     expect(q.action).toBeUndefined();
   });
 });
+
+describe('buildAuditQuery — org ids', () => {
+  it('matches the canonical (lower-case) spelling of an org id, however the filter spelled it', async () => {
+    const { buildAuditQuery } = await import('../src/services/audit-service.js');
+    expect(buildAuditQuery({ orgIdOrAffected: 'ABCDEF0123456789ABCDEF01' })).toEqual({
+      $or: [{ orgId: 'abcdef0123456789abcdef01' }, { affectedOrgId: 'abcdef0123456789abcdef01' }],
+    });
+    expect(buildAuditQuery({ orgId: 'ABC', affectedOrgId: 'DEF' })).toEqual({ orgId: 'abc', affectedOrgId: 'def' });
+  });
+});

@@ -11,19 +11,6 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { TAP_TARGET } from '@/components/ui/responsive';
 import type { Message, SupportCaseSummary } from '@/types';
 
-/** Props for the MessageList component. */
-/**
- * Case status, in words a customer understands.
- *
- * `awaiting_support` and `awaiting_customer` are the two that matter and the
- * two a raw value gets wrong: the stored name says who is being waited ON,
- * which reads backwards to a tenant looking at their own case. "Waiting on us"
- * / "Waiting on you" is the same fact from the reader's side.
- *
- * EXPORTED so its test can call the real thing. The sibling `isUnreadFor` in
- * this file is not, and its test mirrors a copy instead — whose own comment
- * says it "should fail" if the semantics change, which a copy cannot do.
- */
 /**
  * The first-response target a case was opened under, in words.
  *
@@ -70,7 +57,14 @@ function isSupportCaseStatus(status: string): status is SupportCaseStatus {
   return (SUPPORT_CASE_STATUSES as readonly string[]).includes(status);
 }
 
-/** The status as a reader sees it; an unrecognised one reads as `open`. */
+/**
+ * Case status, in words a customer understands; an unrecognised one reads as `open`.
+ *
+ * `awaiting_support` and `awaiting_customer` are the two that matter and the
+ * two a raw value gets wrong: the stored name says who is being waited ON,
+ * which reads backwards to a tenant looking at their own case. "Waiting on us"
+ * / "Waiting on you" is the same fact from the reader's side.
+ */
 export function caseStatusLabel(status: string): string {
   return isSupportCaseStatus(status) ? CASE_STATUS_LABELS[status] : CASE_STATUS_LABELS.open;
 }
@@ -97,6 +91,7 @@ export function caseTitle(c: SupportCaseSummary): string {
   return target ? `${head}. First-response target: ${target}` : head;
 }
 
+/** Props for the MessageList component. */
 interface MessageListProps {
   /** Array of messages to display in the inbox. */
   messages: Message[];
@@ -176,8 +171,9 @@ function getDisplayName(
 /**
  * Per-participant unread check. Returns true when the *current* org has not
  * marked this message read — independent of whether other participants have.
+ * Exported so its test exercises the real check.
  */
-function isUnreadFor(msg: Message, currentOrgId: string): boolean {
+export function isUnreadFor(msg: Message, currentOrgId: string): boolean {
   // Guard `readBy` — a message pushed via SSE/poll can arrive without it, and
   // this runs for every row on render; an unguarded deref would crash the whole
   // list (matches the `?.` used in useMessages / ThreadView).
@@ -189,7 +185,6 @@ function getAvatarLetters(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
-/** Scrollable inbox list displaying message previews with unread indicators. */
 /** The case number and status chip for a support thread — nothing for a thread with no case. */
 function CaseChip({ supportCase }: { supportCase: SupportCaseSummary | undefined }) {
   if (!supportCase) return null;
@@ -203,6 +198,7 @@ function CaseChip({ supportCase }: { supportCase: SupportCaseSummary | undefined
   );
 }
 
+/** Scrollable inbox list displaying message previews with unread indicators. */
 export function MessageList({ messages, onSelect, selectedId, currentOrgId, resolveOrgName, onDelete, canDelete, hasMore, loadingMore, onLoadMore, casesByThread, selectedIds, onToggleSelect, emptyTitle, emptyDescription }: MessageListProps) {
   if (messages.length === 0) {
     return (
@@ -350,7 +346,9 @@ export function MessageList({ messages, onSelect, selectedId, currentOrgId, reso
                 onClick={() => onDelete(msg.id)}
                 className={`absolute z-10 right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg ${TAP_TARGET} text-fg-subtle hover:text-danger hover:bg-danger-bg opacity-60 group-hover:opacity-100 focus:opacity-100 transition-all`}
                 title="Delete message"
-                aria-label="Delete message"
+                // Names its row, like the checkbox: a list of identical
+                // "Delete message" buttons can't say which one is which.
+                aria-label={`Delete message: ${msg.subject || displayName}`}
               >
                 <Trash2 className="w-4 h-4" />
               </button>

@@ -17,27 +17,6 @@ import { formatError } from '@/lib/constants';
 import type { BadgeColor } from '@/components/ui/Badge';
 import type { BillingEvent } from '@/types';
 
-interface BillingHistoryProps {
-  isSuperAdmin: boolean;
-}
-
-/** Billing history events, paged on the server. Sysadmins see the fleet-wide
- *  feed via `/admin/events` (with the org column); everyone else sees their OWN
- *  account via `/events` (billing:read) rather than a 403 off the admin route.
- *  Loaded on demand ("View events"), since most visits never open it. */
-export function BillingHistory({ isSuperAdmin }: BillingHistoryProps) {
-  const [open, setOpen] = useState(false);
-  const page = usePagination();
-
-  const { data, loading, error, refetch } = useFetch(async (signal) => {
-    if (!open) return null;
-    const query = { offset: page.offset, limit: page.limit };
-    const res = isSuperAdmin
-      ? await api.listBillingEvents(query, { signal })
-      : await api.listOwnBillingEvents(query, { signal });
-    return { events: res.data?.events ?? [], total: res.data?.total ?? 0 };
-  }, [open, isSuperAdmin, page.offset, page.limit], { keepPreviousData: true });
-
 /**
  * Human label and colour for a billing event type.
  *
@@ -66,6 +45,31 @@ const EVENT_LABELS: Record<string, { label: string; color: BadgeColor }> = {
   combo_expired: { label: 'Bundle combo expired', color: 'gray' },
 };
 
+interface BillingHistoryProps {
+  /** Read the fleet-wide feed (`/admin/events`, with the org column). That route
+   *  is `requireSystemOrgPermission('subscriptions:read')`, so pass true only when
+   *  the ACTIVE org is the system org and the viewer holds that permission. */
+  fleetWide: boolean;
+}
+
+/** Billing history events, paged on the server. A system-org operator sees the
+ *  fleet-wide feed; everyone else — a Super Admin acting in a customer org
+ *  included — sees that account's OWN events via `/events` (billing:read)
+ *  rather than a 403 off the admin route.
+ *  Loaded on demand ("View events"), since most visits never open it. */
+export function BillingHistory({ fleetWide }: BillingHistoryProps) {
+  const [open, setOpen] = useState(false);
+  const page = usePagination();
+
+  const { data, loading, error, refetch } = useFetch(async (signal) => {
+    if (!open) return null;
+    const query = { offset: page.offset, limit: page.limit };
+    const res = fleetWide
+      ? await api.listBillingEvents(query, { signal })
+      : await api.listOwnBillingEvents(query, { signal });
+    return { events: res.data?.events ?? [], total: res.data?.total ?? 0 };
+  }, [open, fleetWide, page.offset, page.limit], { keepPreviousData: true });
+
   const columns: Column<BillingEvent>[] = [
     { id: 'when', header: 'When', render: (evt) => <RelativeTime value={evt.createdAt} /> },
     {
@@ -76,7 +80,7 @@ const EVENT_LABELS: Record<string, { label: string; color: BadgeColor }> = {
         return <Badge color={known?.color ?? 'blue'}>{known?.label ?? evt.type}</Badge>;
       },
     },
-    ...(isSuperAdmin
+    ...(fleetWide
       ? [{
           id: 'org',
           header: 'Organization',

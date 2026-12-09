@@ -33,8 +33,14 @@ export function OrgOperationsCard({ org }: { org: OrganizationDetail }) {
   // Agent, Platform Operator) hold the read and not the manage, and this card
   // offered every one of them a Delete that answered 403. `can` rather than
   // `hasPermission` so a read-only impersonation is refused too.
-  const { can } = useAuthGuard();
+  const { can, isSuperAdmin } = useAuthGuard();
   const mayManage = can('orgs:manage');
+  // The other two have their own gates. The export of ANOTHER org passes
+  // platform's `canManageOrgScope` only for a Super Admin; the namespace YAML is
+  // system org + `platform:read`. Offered to anyone else, each took a step-up
+  // factor and then answered 403.
+  const mayExport = isSuperAdmin;
+  const mayYaml = can('platform:read');
   // A root with live teams cannot be deleted — the backend refuses (400) so the
   // teams aren't orphaned. Refusing here, BEFORE the step-up re-auth, turns a
   // dead end into an answer with the way out in it. Read off the org on screen
@@ -108,10 +114,22 @@ export function OrgOperationsCard({ org }: { org: OrganizationDetail }) {
       <h3 className="text-base font-semibold text-fg mb-3">Operations</h3>
       <ErrorAlert message={error} onDismiss={() => setError(null)} />
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" onClick={() => setPendingOp('yaml')} className="inline-flex items-center gap-2 text-sm">
+        <Button
+          variant="secondary"
+          onClick={() => setPendingOp('yaml')}
+          disabled={!mayYaml}
+          title={mayYaml ? undefined : 'Requires the platform:read permission'}
+          className="inline-flex items-center gap-2 text-sm disabled:opacity-60"
+        >
           <FileDown className="w-4 h-4" /> Download k8s namespace YAML
         </Button>
-        <Button variant="secondary" onClick={() => setPendingOp('export')} disabled={exporting} className="inline-flex items-center gap-2 text-sm disabled:opacity-60">
+        <Button
+          variant="secondary"
+          onClick={() => setPendingOp('export')}
+          disabled={exporting || !mayExport}
+          title={mayExport ? undefined : 'Only a Super Admin can export another organization’s data'}
+          className="inline-flex items-center gap-2 text-sm disabled:opacity-60"
+        >
           <Download className="w-4 h-4" /> {exporting ? 'Exporting…' : 'Export data'}
         </Button>
         <LinkButton href={`/dashboard/audit?affectedOrgId=${org.id}`} variant="secondary" className="text-sm">

@@ -2,14 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pipeline detail page.
- *
- * Lightweight surface that gives the recent-runs and executions tables a
- * real link target. Renders the pipeline identity (name, project,
- * organization), access/default/active badges, an inline edit + delete
- * flow, and a slim recent-runs summary derived from the execution-count
- * report (no per-pipeline executions endpoint exists yet, so the row is
- * filtered out of the org-wide aggregate).
+ * Pipeline detail page — the link target of the pipelines list, the executions
+ * table and the command palette. Overview (identity, deployment, runner link),
+ * Security and Runs (the pipeline's own execution history) tabs, plus run /
+ * cancel / edit / save-as-template / delete and the deploy + register flows.
  */
 
 import { useRef, useState } from 'react';

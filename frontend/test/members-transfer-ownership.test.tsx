@@ -143,6 +143,28 @@ describe('transfer ownership is one dialog', () => {
     expect(screen.queryByRole('button', { name: /transfer organization ownership/i })).not.toBeInTheDocument();
   });
 
+  it('is not offered to a system-org owner who is not a Super Admin (only Super Admins administer the system org)', async () => {
+    mockAuthGuard({
+      isAdmin: false,
+      user: { id: 'me', organizationId: '000000000000000000000001', role: 'owner', permissions: ['members:manage', 'org_settings:write'] },
+      can: (p: string) => p === 'members:manage' || p === 'org_settings:write',
+    });
+    render(<MembersPage />);
+    await screen.findByText('bee');
+    expect(screen.queryByRole('button', { name: /transfer organization ownership/i })).not.toBeInTheDocument();
+  });
+
+  it('is offered to a Super Admin in the system org', async () => {
+    mockAuthGuard({
+      isAdmin: true,
+      isSuperAdmin: true,
+      user: { id: 'me', organizationId: '000000000000000000000001', role: 'member', isSuperAdmin: true, permissions: ['members:manage', 'org_settings:write'] },
+      can: (p: string) => p === 'members:manage' || p === 'org_settings:write',
+    });
+    render(<MembersPage />);
+    expect(await screen.findByRole('button', { name: /transfer organization ownership to bee/i })).toBeInTheDocument();
+  });
+
   it('is not offered in a read-only session viewing an owner (`user.role` is the TARGET\'s there)', async () => {
     // `can()` is read-only-aware: the org_settings:write half answers false.
     mockAuthGuard({

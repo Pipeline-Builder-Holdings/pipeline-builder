@@ -49,8 +49,10 @@ export function listPipelines(program: Command): void {
     .option('--visibility <rung>', 'Filter by sharing rung (private/org/public)')
     .option('--is-default <boolean>', 'Filter by default status (true/false)')
     .option('--is-active <boolean>', 'Filter by active status (true/false)')
-    .option('--limit <number>', 'Maximum number of results (1-1000)', (v) => parseInt(v, 10), 50)
-    .option('--offset <number>', 'Number of results to skip', (v) => parseInt(v, 10), 0)
+    // Kept as strings: validateNumber refuses a partial parse (`10abc`), which a
+    // `parseInt` option parser had already turned into 10.
+    .option('--limit <number>', 'Maximum number of results (1-1000)', '50')
+    .option('--offset <number>', 'Number of results to skip', '0')
     .option('--sort <sort>', 'Sort format: field:direction (e.g., pipelineName:asc, createdAt:desc)')
 
     // Pipeline-specific filter options

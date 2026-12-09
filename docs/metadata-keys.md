@@ -150,6 +150,8 @@ Control pipeline-level behavior and defaults. **Wiring:** Construct prop — pas
 | `SYNTH` | `aws:cdk:pipelines:codepipeline:synth` |
 | `SYNTH_CODE_BUILD_DEFAULTS` | `aws:cdk:pipelines:codepipeline:synthcodebuilddefaults` |
 
+> **Note:** `PIPELINE_NAME` cannot rename the pipeline. A value that differs from the pipeline's own name (`pipelineName`, or the derived `<organization>-<project>-pipeline`) is refused at synth; set the pipeline's name instead.
+
 ## CodeBuild Step Configuration
 
 Customize individual build steps within a pipeline stage. **Wiring:** Construct prop — passed to `CodeBuildStepProps` via `metadataForCodeBuildStep()`. `CACHE` and `TIMEOUT` are the canonical caching/timeout keys (they replace the removed `build.cache` / `build.timeout` aliases).

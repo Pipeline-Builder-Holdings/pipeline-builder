@@ -121,6 +121,8 @@ export function PublisherAdvisoriesPanel({ canManage }: { canManage: boolean }) 
           confirmLabel="Submit request"
           listings={(listingsQ.data ?? []).map((l) => ({ id: l.id, label: l.name }))}
           listingsLoading={listingsQ.loading && !listingsQ.data}
+          listingsError={listingsQ.error && !listingsQ.loading ? formatError(listingsQ.error, 'Failed to load listings') : null}
+          onRetryListings={() => { void listingsQ.refetch(); }}
           intro={<p>The advisory is a private draft until the ecosystem team publishes it. Publishing notifies every organization that installed an affected version.</p>}
           onSubmit={async ({ listingId, advisory }) => {
             try {

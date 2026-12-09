@@ -11,7 +11,7 @@
  * operator entrypoint is `bin/setup.sh` (deploy/<target>/bin/setup.sh).
  */
 
-import { assertShellSafe, shellQuote } from '../config/cli.constants.js';
+import { assertShellSafe, shellQuoteIfNeeded } from '../config/cli.constants.js';
 import { resolveAwsRegion } from '../utils/aws-env.js';
 
 export type TargetId = 'docker' | 'minikube' | 'ec2' | 'eks';
@@ -26,6 +26,13 @@ export interface InputSpec {
   readonly description: string;
   /** Secret — never printed in the assembled command (masked as `***`). */
   readonly secret?: boolean;
+  /**
+   * Hand the value to the script through this ENVIRONMENT variable instead of
+   * `--<flag>`: a secret on the command line is readable in `ps` and
+   * /proc/<pid>/cmdline by every local user for the whole deploy. The script
+   * must read the variable (both setup.sh scripts read `GHCR_TOKEN`).
+   */
+  readonly env?: string;
   /** Boolean flag with no value (e.g. `--email`). */
   readonly boolean?: boolean;
 }
@@ -70,7 +77,7 @@ export interface TargetSpec {
 
 const DOMAIN: InputSpec = { flag: 'domain', key: 'domain', description: 'Fully-qualified domain name (ALB ACM cert + SES DKIM)' };
 const HOSTED_ZONE: InputSpec = { flag: 'hosted-zone-id', key: 'hostedZoneId', description: 'Public Route 53 hosted zone ID authoritative for the domain' };
-const GHCR_TOKEN: InputSpec = { flag: 'ghcr-token', key: 'ghcrToken', description: 'GitHub PAT with read:packages (avoids ghcr.io anonymous rate limits)', secret: true };
+const GHCR_TOKEN: InputSpec = { flag: 'ghcr-token', key: 'ghcrToken', description: 'GitHub PAT with read:packages (avoids ghcr.io anonymous rate limits)', secret: true, env: 'GHCR_TOKEN' };
 const REGION: InputSpec = { flag: 'region', key: 'region', description: 'AWS region' };
 const DEPLOY_MODE: InputSpec = { flag: 'deploy-mode', key: 'deployMode', description: 'public (internet-facing ALB) or private (internal, default)' };
 const KEY_PAIR: InputSpec = { flag: 'key-pair', key: 'keyPair', description: 'EC2 key pair in the region (break-glass serial console; routine access is SSM)' };
@@ -244,19 +251,15 @@ export function sparsePathsFor(target: TargetId, enabledLoadIds: readonly string
 }
 
 export interface AssembleResult {
-  /** The exact command to run — secrets masked as `***`. */
+  /**
+   * The exact command to run — secrets masked as `***`. When masked, inputs
+   * passed through the environment are shown as a `VAR=***` prefix.
+   */
   readonly command: string;
+  /** Environment for the script's process: inputs with an `env` (masked as `***` unless `mask: false`). */
+  readonly env: Record<string, string>;
   /** Required inputs that were not supplied. */
   readonly missing: readonly InputSpec[];
-}
-
-/**
- * Quote only when the value would otherwise be word-split or mis-parsed by the
- * shell (whitespace or embedded quotes). `assertShellSafe` already rejects the
- * dangerous metacharacters, so simple tokens stay unquoted for readability.
- */
-function maybeShellQuote(value: string): string {
-  return /[\s'"]/.test(value) ? shellQuote(value) : value;
 }
 
 /**
@@ -280,8 +283,17 @@ export function assembleCommand(
   const missing = target.required.filter((spec) => !provided(spec));
 
   const parts: string[] = [`cd ${target.dir} && bash ${target.entrypoint}`];
+  const env: Record<string, string> = {};
   for (const spec of [...target.required, ...target.optional]) {
     if (!provided(spec)) continue;
+    if (spec.env) {
+      const value = String(params[spec.key]);
+      // Not interpolated into a shell, but a token with shell metacharacters is
+      // still a typo or a paste accident — refused the same way, never echoed.
+      assertShellSafe(value, `--${spec.flag}`, { redactValue: spec.secret });
+      env[spec.env] = spec.secret && mask ? '***' : value;
+      continue;
+    }
     if (spec.boolean) {
       parts.push(`--${spec.flag}`);
       continue;
@@ -295,11 +307,12 @@ export function assembleCommand(
     // assertShellSafe still permits spaces and quotes (e.g. --email-from-name
     // "Pipeline Builder", or O'Brien), which would word-split when emitted bare;
     // quote those so the value reaches the script as a single argument.
-    const value = spec.secret && mask ? '***' : maybeShellQuote(raw);
+    const value = spec.secret && mask ? '***' : shellQuoteIfNeeded(raw);
     parts.push(`--${spec.flag} ${value}`);
   }
 
-  return { command: parts.join(' \\\n  '), missing };
+  const shownEnv = mask ? Object.keys(env).map((name) => `${name}=${env[name]} `).join('') : '';
+  return { command: shownEnv + parts.join(' \\\n  '), env, missing };
 }
 
 export interface TeardownResult {
@@ -331,7 +344,7 @@ export function teardownCommand(
   // shell metacharacters and quoted when it holds spaces/quotes (mirrors
   // assembleCommand), so it reaches the command as one argument.
   assertShellSafe(rawRegion, 'region');
-  const region = maybeShellQuote(rawRegion);
+  const region = shellQuoteIfNeeded(rawRegion);
   if (opts.stackName) assertShellSafe(opts.stackName, 'stack-name');
   if (opts.clusterName) assertShellSafe(opts.clusterName, 'cluster-name');
   if (opts.domain) assertShellSafe(opts.domain, 'domain');
@@ -342,7 +355,7 @@ export function teardownCommand(
     case 'minikube':
       return { command: 'cd deploy/local/minikube && bash bin/shutdown.sh', destructive: false };
     case 'ec2': {
-      const stack = maybeShellQuote(opts.stackName || DEFAULT_EC2_STACK);
+      const stack = shellQuoteIfNeeded(opts.stackName || DEFAULT_EC2_STACK);
       return {
         command:
           `aws cloudformation delete-stack --stack-name ${stack} --region ${region} && ` +
@@ -356,10 +369,10 @@ export function teardownCommand(
       // filesystem and, when --domain is given, the ACM cert + Route 53 alias. The
       // agent's typed-confirmation gate already ran, so pass --yes to skip the
       // script's own prompt.
-      const cluster = maybeShellQuote(opts.clusterName || DEFAULT_EKS_CLUSTER);
+      const cluster = shellQuoteIfNeeded(opts.clusterName || DEFAULT_EKS_CLUSTER);
       let command = `cd deploy/aws/eks && bash bin/shutdown.sh --cluster-name ${cluster} --region ${region}`;
-      if (opts.domain) command += ` --domain ${maybeShellQuote(opts.domain)}`;
-      if (opts.hostedZoneId) command += ` --hosted-zone-id ${maybeShellQuote(opts.hostedZoneId)}`;
+      if (opts.domain) command += ` --domain ${shellQuoteIfNeeded(opts.domain)}`;
+      if (opts.hostedZoneId) command += ` --hosted-zone-id ${shellQuoteIfNeeded(opts.hostedZoneId)}`;
       if (opts.assumeYes) command += ' --yes';
       return { command, destructive: true };
     }

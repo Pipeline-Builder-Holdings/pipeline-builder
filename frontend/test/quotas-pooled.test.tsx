@@ -88,7 +88,6 @@ describe('QuotasAdmin — operator view of a pooled team', () => {
         selectedOrgId={orgData.orgId}
         orgHealth={{}}
         atRisk={[]}
-        user={null}
         setSearchFilter={jest.fn<AnyFn>()}
         handleSelectOrg={handleSelectOrg}
         handleReset={jest.fn<AnyFn>()}

@@ -34,7 +34,7 @@ import { randomUUID } from 'node:crypto';
 
 import {
   AppError, createLogger, createScheduler, DEFAULT_LEADER_LOCK_TTL_MS, ErrorCode, errorMessage, leaderLockKey, recordAudit,
-  SYSTEM_ACTOR_ID, SYSTEM_ORG_ID,
+  SYSTEM_ACTOR_ID, SYSTEM_ORG_ID, withTimeout,
   type LockRedis, type QuotaService, type Scheduler,
 } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
@@ -54,7 +54,7 @@ import { frontendBaseUrl } from '../ecosystem/submission-config.js';
 import { enqueueEcosystemNotification } from '../ecosystem-notifications.js';
 import { prefsStore, recipientsFor } from '../plugin-security-notifications.js';
 import { pluginService } from '../plugin-service.js';
-import { reclaimPlan } from '../storage-reclaim.js';
+import { imageMarginalBytes } from '../storage-reclaim.js';
 
 const logger = createLogger('plugin-tidy');
 
@@ -141,13 +141,18 @@ async function tidyOrgIds(): Promise<string[]> {
   return rows.map((r) => r.org_id);
 }
 
-/** Image marginal bytes per `name@version`, or null when image-registry cannot answer. */
-async function imageBytes(orgId: string): Promise<Map<string, number> | null> {
+/**
+ * Image marginal bytes per `name@version`, or null when image-registry cannot
+ * answer within `timeoutMs`. Bounded on both sides — the registry client's own
+ * timeout and a deadline here — because the preview is an HTTP request: an
+ * unbounded wait (the reclaim client allows 60s) ran past the server's request
+ * deadline and the whole preview was answered 503 instead of "unmeasured".
+ */
+async function imageBytes(orgId: string, timeoutMs: number): Promise<Map<string, number> | null> {
   try {
-    const plan = await reclaimPlan(orgId);
-    if (!plan) return null;
-    return new Map(plan.candidates.filter((c) => c.pluginName && c.version).map((c) => [`${c.pluginName}@${c.version}`, c.marginalBytes]));
-  } catch {
+    return await withTimeout(imageMarginalBytes(orgId, timeoutMs), timeoutMs, 'tidy preview storage measurement');
+  } catch (err) {
+    logger.warn('Tidy preview answered without image bytes', { orgId, error: errorMessage(err) });
     return null;
   }
 }
@@ -395,11 +400,11 @@ async function actOnOrg(orgId: string, settings: TidySettings, now: Date, planne
 }
 
 /** One org: plan, and (unless a dry run) act. */
-async function tidyOrg(orgId: string, now: Date, opts: { dryRun: boolean; measure: boolean; quotaService?: QuotaService }): Promise<TidyOrgReport> {
+async function tidyOrg(orgId: string, now: Date, opts: { dryRun: boolean; measureTimeoutMs?: number; quotaService?: QuotaService }): Promise<TidyOrgReport> {
   const org = orgId.toLowerCase();
   return runWithTenantContext({ orgId: org, isSuperAdmin: true }, async () => {
     const settings = await readTidySettings(org);
-    const bytes = opts.measure && settings.autoTidy !== 'off' ? await imageBytes(org) : null;
+    const bytes = opts.measureTimeoutMs !== undefined && settings.autoTidy !== 'off' ? await imageBytes(org, opts.measureTimeoutMs) : null;
     const { planned, nextDigestAt } = await planOrg(org, settings, now, bytes);
     const batchId = opts.dryRun ? undefined : await actOnOrg(org, settings, now, planned, opts.quotaService);
     const report = buildReport(org, settings, now, opts.dryRun, planned, nextDigestAt, bytes !== null);
@@ -407,9 +412,16 @@ async function tidyOrg(orgId: string, now: Date, opts: { dryRun: boolean; measur
   });
 }
 
+/**
+ * How long the preview waits for image-registry's figures before answering
+ * unmeasured: well inside the server's 25s request deadline, leaving the rest
+ * for the org's own reads.
+ */
+export const TIDY_PREVIEW_MEASURE_TIMEOUT_MS = 8_000;
+
 /** The preview: one org's dry run, with the bytes tidying would free. Works whatever the operator switch says. */
-export async function tidyPreview(orgId: string, opts: { now?: Date } = {}): Promise<TidyOrgReport> {
-  return tidyOrg(orgId, opts.now ?? new Date(), { dryRun: true, measure: true });
+export async function tidyPreview(orgId: string, opts: { now?: Date; measureTimeoutMs?: number } = {}): Promise<TidyOrgReport> {
+  return tidyOrg(orgId, opts.now ?? new Date(), { dryRun: true, measureTimeoutMs: opts.measureTimeoutMs ?? TIDY_PREVIEW_MEASURE_TIMEOUT_MS });
 }
 
 /**
@@ -431,7 +443,7 @@ export async function runTidyPass(opts: { dryRun: boolean; now?: Date; orgIds?: 
   for (const orgId of orgIds) {
     if (opts.signal?.aborted) break;
     try {
-      result.orgs.push(await tidyOrg(orgId, now, { dryRun: opts.dryRun, measure: false, quotaService: opts.quotaService }));
+      result.orgs.push(await tidyOrg(orgId, now, { dryRun: opts.dryRun, quotaService: opts.quotaService }));
     } catch (err) {
       incCounter(TIDY_FAILED_COUNTER, { stage: 'select' });
       logger.warn('Tidy pass skipped an org', { orgId, error: errorMessage(err) });

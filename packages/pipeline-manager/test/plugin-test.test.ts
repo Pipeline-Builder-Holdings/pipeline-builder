@@ -73,7 +73,7 @@ describe('planPluginTest', () => {
     }, { metadata: { stage: 'dev' }, env: { A: 'flag' } }, {});
     expect(plan.env).toEqual({ A: 'flag', STAGE: 'dev', B: 'meta', stage: 'dev' });
     expect(plan.buildScript).toContain('echo world');
-    expect(plan.installScript.split('\n').slice(0, 2)).toEqual(['set -e', 'export WORKDIR=${WORKDIR:-./}; cd ${WORKDIR}']);
+    expect(plan.installScript.split('\n').slice(0, 2)).toEqual(['set -e', 'export WORKDIR="${WORKDIR:-./}"; cd "${WORKDIR}"']);
     expect(plan.timeoutMs).toBe(300_000);
     expect(plan.smokeTest).toBeUndefined();
   });

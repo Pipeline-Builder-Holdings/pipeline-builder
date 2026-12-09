@@ -4,6 +4,7 @@
 import { SYSTEM_ACTOR_ID, createLogger, errorMessage, SYSTEM_ORG_ID, recordAudit } from '@pipeline-builder/api-core';
 import { incCounter, setGauge } from '@pipeline-builder/api-server';
 import { cosignCompanionSubject, cosignCompanionTags, isCosignCompanionTag } from './cosign-tags.js';
+import { deleteManifestIfPresent } from './manifest-delete.js';
 import { childDigests, INDEX_MEDIA_TYPES, isIndex } from './manifest.js';
 import { inPublicNamespace, inQuarantineNamespace, inRegistryMetaNamespace, orgNamespace, QUARANTINE_PREFIX, repoOwnerOrgId, repoTenant } from './namespaces.js';
 import { pluginImageReferences } from './plugin-image-references.js';
@@ -142,6 +143,33 @@ interface FreshRepoState {
   inUse: ReadonlySet<string> | null;
 }
 
+/** A digest the registry could hold (`sha256:<64 hex>` / `sha512:<128 hex>`); anything else is never probed. */
+const STORABLE_DIGEST_RE = /^sha256:[0-9a-f]{64}$|^sha512:[0-9a-f]{128}$/;
+
+/**
+ * `inUse` plus the children of every in-use INDEX stored in `repo` by digest
+ * only. A pipeline pins an image by digest, and once that image's tag has moved
+ * on no tag walk reaches the index any more — so nothing else would say the
+ * per-arch manifests it lists are still needed. `tagged` digests are skipped:
+ * the tag walk already protects what a tagged index lists. Throws when a
+ * manifest cannot be read (the caller then deletes nothing).
+ */
+async function withPinnedIndexChildren(repo: string, inUse: ReadonlySet<string>, tagged: { has(d: string): boolean }): Promise<ReadonlySet<string>> {
+  const out = new Set(inUse);
+  for (const d of inUse) {
+    if (tagged.has(d) || !STORABLE_DIGEST_RE.test(d)) continue;
+    let m;
+    try {
+      m = await getManifest(repo, d);
+    } catch (err) {
+      if (isNotFound(err)) continue;
+      throw err;
+    }
+    for (const c of childDigests(m.body)) out.add(c);
+  }
+  return out;
+}
+
 async function reverifyRepo(repo: string): Promise<FreshRepoState> {
   const { tags } = await listTags(repo);
   const tagDigest = new Map<string, string>();
@@ -174,6 +202,7 @@ async function reverifyRepo(repo: string): Promise<FreshRepoState> {
       logger.warn('GC: in-use references unavailable at re-verification; deleting nothing in this repo', { repo, error: errorMessage(err) });
     }
   }
+  if (inUse) inUse = await withPinnedIndexChildren(repo, inUse, tagsByDigest);
   return { tagDigest, tagsByDigest, indexParents, inUse };
 }
 
@@ -366,7 +395,7 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       perRepo.push({ repo, scanned, deleted: repoDeleted });
       continue;
     }
-    const inUse = await inUseFor(repo);
+    const orgInUse = await inUseFor(repo);
 
     // PASS 1 — resolve every IMAGE tag to its manifest and build the reference
     // maps we need BEFORE deleting anything (deletes are by-digest and destroy
@@ -416,6 +445,18 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       }
     }
 
+    // The org's in-use set plus what this repo's digest-pinned indexes list —
+    // probed only once something here is otherwise deletable, since it costs a
+    // manifest read per in-use digest. null = unreadable (delete nothing).
+    let inUseHere: Promise<ReadonlySet<string> | null> | undefined;
+    const readInUse = (): Promise<ReadonlySet<string> | null> => (inUseHere ??= orgInUse === null
+      ? Promise.resolve(null)
+      : withPinnedIndexChildren(repo, orgInUse, byDigest).catch((err: unknown) => {
+        gcFailure('references');
+        logger.warn('GC: a digest-pinned in-use manifest could not be read; deleting nothing in this repo this pass', { repo, error: errorMessage(err) });
+        return null;
+      }));
+
     // PASS 2 — decide, one decision per UNIQUE digest. Nothing is deleted
     // here: the deletes run after a re-verification (below).
     const doomed: ManifestInfo[] = [];
@@ -434,17 +475,19 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
       // RETENTION SAFEGUARDS (see runRegistryGc doc): never age-delete a
       // digest that is pinned by a floating tag, shared by multiple tags,
       // or referenced by a live index. Build time being old is NOT enough.
-      const hasProtectedTag = info.tags.some((t) => protectedTags.has(t.toLowerCase()));
-      const isMultiTagged = info.tags.length > 1;
       const isIndexChild = referencedByLiveIndex.has(info.digest);
-      // Referenced by a plugin row or a pipeline — or the references could
-      // not be read (fail safe).
-      const referenced = inUse === null || inUse.has(info.digest);
-      if (hasProtectedTag || isMultiTagged || isIndexChild || referenced) {
-        incCounter('gc_skipped_protected_total', {
-          reason: hasProtectedTag ? 'floating_tag' : isMultiTagged ? 'multi_tagged' : isIndexChild ? 'index_child'
-            : inUse === null ? 'references_unavailable' : 'in_use',
-        });
+      let retained: string | null = info.tags.some((t) => protectedTags.has(t.toLowerCase())) ? 'floating_tag'
+        : info.tags.length > 1 ? 'multi_tagged'
+          : isIndexChild ? 'index_child' : null;
+      if (retained === null) {
+        // Referenced by a plugin row or a pipeline (or listed by an index one
+        // pins) — or the references could not be read (fail safe).
+        const inUse = await readInUse();
+        if (inUse === null) retained = 'references_unavailable';
+        else if (inUse.has(info.digest)) retained = 'in_use';
+      }
+      if (retained !== null) {
+        incCounter('gc_skipped_protected_total', { reason: retained });
         logger.debug('GC: retained protected digest', {
           repo, digest: info.digest, tags: info.tags, isIndexChild,
         });
@@ -459,10 +502,12 @@ export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
     // Orphaned companions: the subject digest is not tagged here, not a live
     // index's child and not in use. Skipped entirely while the in-use set is
     // unreadable (fail safe).
-    const orphanCompanions = inUse === null ? [] : companionTags.filter((tag) => {
+    const orphanCandidates = companionTags.filter((tag) => {
       const subject = cosignCompanionSubject(tag);
-      return subject !== null && !byDigest.has(subject) && !referencedByLiveIndex.has(subject) && !inUse.has(subject);
+      return subject !== null && !byDigest.has(subject) && !referencedByLiveIndex.has(subject);
     });
+    const inUseForOrphans = orphanCandidates.length > 0 ? await readInUse() : null;
+    const orphanCompanions = inUseForOrphans === null ? [] : orphanCandidates.filter((tag) => !inUseForOrphans.has(cosignCompanionSubject(tag)!));
     if (dryRun) {
       // What a real run would remove with the candidates: their companions
       // (present now) plus the orphans. Nothing is deleted.
@@ -696,12 +741,7 @@ async function deleteRepositoryManifests(repository: string): Promise<Quarantine
   // Indexes first, then their children: a child is only unreferenced once its
   // index is gone (Distribution tolerates either order; this keeps it tidy).
   for (const digest of [...digests, ...[...children].filter((d) => !digests.has(d))]) {
-    try {
-      await deleteManifest(repository, digest);
-      deleted++;
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
+    if (await deleteManifestIfPresent(repository, digest)) deleted++;
   }
   return { repository, deleted };
 }

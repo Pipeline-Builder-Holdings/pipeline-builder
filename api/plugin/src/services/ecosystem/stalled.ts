@@ -37,10 +37,10 @@ import { submissions } from './submissions-store.js';
 const logger = createLogger('ecosystem-stalled');
 
 /** How long a claim may sit before it counts as stuck — far beyond any real publish. */
-export const STALL_GRACE_MS = 60 * 60_000;
+const STALL_GRACE_MS = 60 * 60_000;
 
 /** Counter: abandoned submissions handed back (`kind` is `submission`). */
-export const STALLED_RECOVERED_COUNTER = 'ecosystem_stalled_publishes_recovered_total';
+const STALLED_RECOVERED_COUNTER = 'ecosystem_stalled_publishes_recovered_total';
 /** Gauge: abandoned claims present now, by `kind`. */
 export const STALLED_GAUGE = 'ecosystem_stalled_publishes';
 

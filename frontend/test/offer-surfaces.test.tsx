@@ -271,7 +271,23 @@ describe('F6 — the basket, applied as one change', () => {
         onApplied={jest.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /nothing to add/i })).toBeInTheDocument();
+    // Disabled: an empty basket is a certain refusal from the route.
+    expect(screen.getByRole('button', { name: /nothing to add/i })).toBeDisabled();
     expect(screen.getByText(/none of the suggested add-ons are available/i)).toBeInTheDocument();
+  });
+
+  it('titles the dialog by what is in the basket, not a fixed "three limits"', () => {
+    render(
+      <OfferBasketModal
+        offer={offer({ offerType: 'compose', targetBundles: [{ bundleId: 'pipeline_pack', quantity: 1 }] })}
+        subscriptionId="sub1"
+        bundles={[PACK]}
+        interval="monthly"
+        onClose={jest.fn()}
+        onApplied={jest.fn()}
+      />,
+    );
+    expect(screen.queryByText(/all three limits/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Add Pipeline Pack' })).toBeInTheDocument();
   });
 });

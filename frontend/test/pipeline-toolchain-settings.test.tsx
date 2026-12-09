@@ -39,6 +39,7 @@ jest.mock('@/components/admin/StepUpModal', () => ({
 }));
 
 jest.mock('@/hooks/useOrgHierarchy', () => require('./helpers/pageMocks').orgHierarchyModule());
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 const getToolchainOrgDefault = jest.fn<AnyFn>();
 const getToolchainEligible = jest.fn<AnyFn>();
 const getToolchainOrgDefaultHistory = jest.fn<AnyFn>();

@@ -250,8 +250,6 @@ export default function BillingAdminPage() {
     done(res);
   };
 
-
-
   const columns: Column<Subscription>[] = useMemo(() => [
     {
       id: 'org',
@@ -423,6 +421,8 @@ export default function BillingAdminPage() {
               data={list.data}
               columns={columns}
               isLoading={list.isLoading}
+              loadFailed={!!list.error}
+              onRetry={list.refresh}
               emptyState={{ icon: CreditCard, title: 'No subscriptions', description: 'No subscriptions match this filter.' }}
               getRowKey={(s) => s.id}
               defaultSortColumn="org"

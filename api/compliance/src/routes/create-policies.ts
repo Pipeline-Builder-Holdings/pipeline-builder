@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { sendSuccess, sendBadRequest, sendError, ErrorCode, audited, isSystemAdmin, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
+import { sendSuccess, sendBadRequest, sendError, ErrorCode, audited, isSystemAdmin, isSystemOrgId, requirePermission, validateBody, actorId, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -27,10 +27,11 @@ export function createCreatePolicyRoutes(): Router {
 
     const { rules: ruleNames, ...body } = validation.value;
 
-    // Template policies are operator-curated content that ships to every
-    // org; only sysadmins may create them.
-    if (body.isTemplate && !isSystemAdmin(req)) {
-      return sendError(res, 403, 'Only sysadmins can create template policies', ErrorCode.INSUFFICIENT_PERMISSIONS);
+    // Template policies are operator-curated content that ships to every org:
+    // only a sysadmin may create one, and only IN the system org, where every
+    // org's policy visibility looks for templates.
+    if (body.isTemplate && (!isSystemAdmin(req) || !isSystemOrgId(orgId))) {
+      return sendError(res, 403, 'Only sysadmins can create template policies, in the system org', ErrorCode.INSUFFICIENT_PERMISSIONS);
     }
 
     // Policy insert + rule linking are atomic (one transaction) — see createWithRules.

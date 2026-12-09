@@ -315,11 +315,11 @@ export default function RuleList({ onEdit, onCreateNew, onViewHistory }: RuleLis
         <div className="flex items-center justify-center py-12">
           <LoadingSpinner label="Loading rules" />
         </div>
-      ) : rules.length === 0 ? (
+      ) : rules.length === 0 ? (loadError ? null : (
         <TextEmptyState>
           {filtersActive ? 'No rules match your filters.' : 'No compliance rules found. Create one to get started.'}
         </TextEmptyState>
-      ) : (
+      )) : (
         <div>
           <div className="overflow-x-auto">
             <DataTable

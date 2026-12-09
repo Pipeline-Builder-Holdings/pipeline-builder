@@ -131,6 +131,25 @@ describe('useQuery — changing the key', () => {
     expect(result.current.data).toBe('rows-b');
   });
 
+  it('never renders the previous key\'s data or settled state, not even for the one render before its effect', async () => {
+    // A consumer that seeds a form or fires an effect from `data` acts on the
+    // render it sees: the old key's answer (with `loading: false`) must not be it.
+    const a: Query<string> = { key: 'entity-a', run: () => Promise.resolve('a'), staleMs: 10_000 };
+    const b: Query<string> = { key: 'entity-b', run: () => new Promise<string>(() => {}), staleMs: 10_000 };
+    const seen: Array<{ key: string; data: string | null; loading: boolean }> = [];
+    const { result, rerender } = renderHook(({ q }) => {
+      const r = useQuery(q);
+      seen.push({ key: q.key, data: r.data, loading: r.loading });
+      return r;
+    }, { initialProps: { q: a } });
+    await waitFor(() => expect(result.current.data).toBe('a'));
+
+    seen.length = 0;
+    rerender({ q: b });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const r of seen) expect(r).toEqual({ key: 'entity-b', data: null, loading: true });
+  });
+
   it('does not show the previous key\'s error on the new key', async () => {
     const failing: Query<string> = { key: 'bad', run: () => Promise.reject(new Error('boom')), staleMs: 10_000 };
     const pending: Query<string> = { key: 'next', run: () => new Promise<string>(() => {}), staleMs: 10_000 };

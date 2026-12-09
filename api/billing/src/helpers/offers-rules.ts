@@ -34,7 +34,7 @@ export interface ProfileLike {
  * Share of held seats that, sitting idle, marks an account as DISENGAGING.
  * Idle = held − active − just-joined (onboarding is not disengagement).
  */
-export const DISENGAGED_SEAT_SHARE = 0.5;
+const DISENGAGED_SEAT_SHARE = 0.5;
 
 /**
  * Is this account quietly disengaging — most of its held seats unused?

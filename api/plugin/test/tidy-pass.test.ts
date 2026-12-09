@@ -41,8 +41,8 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
     ? [{ pipelineId: randomUUID(), pipelineName: 'web', orgId: A, source: 'declared', pipelineDeleted: false, steps: ['build/lint'] }]
     : [])),
 }));
-const mockReclaimPlan = jest.fn<AnyFn>(async () => null);
-jest.unstable_mockModule('../src/services/storage-reclaim.js', () => ({ reclaimPlan: mockReclaimPlan }));
+const mockImageBytes = jest.fn<AnyFn>(async () => null);
+jest.unstable_mockModule('../src/services/storage-reclaim.js', () => ({ imageMarginalBytes: mockImageBytes }));
 
 const { runTidyPass, tidyPreview, createTidyScheduler } = await import('../src/services/tidy/pass.js');
 const { keepVersion, recordPluginUse, setNeverTidy, resetUseThrottleForTests } = await import('../src/services/tidy/usage.js');
@@ -447,7 +447,7 @@ describe('the preview', () => {
   });
 
   it('is per org, and adds the bytes tidying frees when image-registry measures them', async () => {
-    mockReclaimPlan.mockResolvedValueOnce({ candidates: [{ pluginName: 'lint', version: '1.0.0', marginalBytes: 1000 }, { pluginName: 'lint', version: '0.7.0', marginalBytes: 24 }] } as never);
+    mockImageBytes.mockResolvedValueOnce(new Map([['lint@1.0.0', 1000], ['lint@0.7.0', 24]]));
     await raw.query('UPDATE plugins SET source_kind = $1, source_key = $2, source_sha256 = $3, source_size_bytes = 76 WHERE id = $4', ['zip', 'k', 'a'.repeat(64), ids['1.0.0']]);
     const preview = await tidyPreview(A, { now: T0 });
     expect(entryOf(preview, ids['1.0.0']!).bytes).toBe(1076);
@@ -455,4 +455,14 @@ describe('the preview', () => {
     expect(preview.storage).toEqual({ measured: true });
     expect((await tidyPreview(C, { now: T0 })).versions).toEqual([]);
   });
+
+  it('answers unmeasured, not never, when image-registry hangs (the request deadline would 503 it)', async () => {
+    mockImageBytes.mockImplementationOnce(() => new Promise(() => undefined));
+    const started = Date.now();
+    const preview = await tidyPreview(A, { now: T0, measureTimeoutMs: 50 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(preview.storage).toEqual({ measured: false });
+    expect(preview.totals.bytesFreed).toBeNull();
+    expect(preview.totals.warn).toBe(2);
+  }, 5_000);
 });

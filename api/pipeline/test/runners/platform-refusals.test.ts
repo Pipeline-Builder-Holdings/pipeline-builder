@@ -41,7 +41,7 @@ async function queuedStart(deps: Deps, over: Parameters<typeof runnerRow>[0] = {
 
 beforeEach(() => {
   mockFindById.mockReset();
-  mockFindById.mockResolvedValue({ id: PIPE });
+  mockFindById.mockResolvedValue({ id: PIPE, orgId: ORG });
 });
 
 describe('delivery-time platform refusals', () => {

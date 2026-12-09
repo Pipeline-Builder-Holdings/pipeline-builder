@@ -10,6 +10,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import api from '@/lib/api';
+import { formatError } from '@/lib/constants';
 import { formatDate } from '@/lib/format';
 import type { OrgMfaPolicy } from '@/types';
 import { ORG_MFA_SETTINGS_HREF, ORG_SSO_SETTINGS_HREF } from './SecurityPostureStrip';
@@ -53,9 +54,12 @@ export function OrgSecurityCard({ orgId, canReadIdp }: OrgSecurityCardProps) {
     async (signal) => (await api.getMfaPolicy(orgId, { signal })).data ?? null,
     [orgId],
   );
+  // Gated with `enabled`, not a fetcher that returns null: a viewer who can't
+  // read the IdP config would otherwise still pay a full async round trip.
   const idp = useFetch(
-    async (signal) => (readIdp ? { config: (await api.getOwnOrgIdpConfig(orgId, { signal })).data?.config ?? null } : null),
-    [readIdp, orgId],
+    async (signal) => ({ config: (await api.getOwnOrgIdpConfig(orgId, { signal })).data?.config ?? null }),
+    [orgId],
+    { enabled: readIdp },
   );
 
   const policy = mfa.data;
@@ -72,7 +76,7 @@ export function OrgSecurityCard({ orgId, canReadIdp }: OrgSecurityCardProps) {
       </div>
 
       {mfa.error ? (
-        <RetryError message={mfa.error.message || 'Failed to load the two-factor policy'} onRetry={mfa.refetch} />
+        <RetryError message={formatError(mfa.error, 'Failed to load the two-factor policy')} onRetry={mfa.refetch} />
       ) : mfa.loading && !policy ? (
         <LoadingSpinner size="sm" />
       ) : policy ? (

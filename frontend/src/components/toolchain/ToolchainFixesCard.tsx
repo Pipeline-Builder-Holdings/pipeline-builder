@@ -56,13 +56,15 @@ type Pending = { fix: ToolchainFixDto; action: 'approve' | 'reject' } | null;
  * workflow. Approving moves nobody: orgs switch through their own toolchain
  * default.
  *
- * Gate: system org + `plugins:write` (the routes'); without it the card reads
- * nothing and says what is needed.
+ * Gate: reading is system org + `plugins:write`; without it the card reads
+ * nothing and says what is needed. Approve / reject additionally need
+ * `toolchain:operate` (the server also requires an aal2 session) and a
+ * writable session.
  */
 export function ToolchainFixesCard({ allowed, canWrite, onPublished }: {
   /** The viewer holds plugins:write in the system org (the routes' gate). */
   allowed: boolean;
-  /** …and the session is writable (approve / reject). */
+  /** …and the viewer holds toolchain:operate in a writable session (approve / reject). */
   canWrite: boolean;
   /** A release was published: the Releases panel refreshes. */
   onPublished: () => Promise<unknown> | void;

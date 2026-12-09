@@ -193,7 +193,9 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
   const isDefaultChanged = !!fullPlugin && isDefault !== fullPlugin.isDefault;
   // A misplaced backdrop click must not discard edits silently — including a
   // lone owner reassignment.
-  const dirty = seeded && (changedCatalogFields.length > 0 || ownerChanged || visibilityChanged || isActiveChanged || isDefaultChanged || levelChanged);
+  // Not after a successful save: the edits are saved, and the modal is only
+  // waiting out its close window.
+  const dirty = seeded && !success && (changedCatalogFields.length > 0 || ownerChanged || visibilityChanged || isActiveChanged || isDefaultChanged || levelChanged);
 
   const setText = (field: PluginCatalogField, value: string) => {
     setTexts((prev) => ({ ...prev, [field]: value }));
@@ -266,9 +268,11 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
     await saveM.run(expectedUpdatedAt ? { ...data, expectedUpdatedAt } : data);
   };
 
-  const footer = (
+  // A function footer: Modal hands it the guarded close, so Cancel asks before
+  // discarding unsaved edits exactly as Escape / the backdrop / the X do.
+  const footer = (requestClose: () => void) => (
     <div className="flex justify-end space-x-3">
-      <Button variant="secondary" onClick={onClose} disabled={saving}>
+      <Button variant="secondary" onClick={requestClose} disabled={saving}>
         Cancel
       </Button>
       <Button onClick={() => void saveAllM.run()} disabled={readOnly || loadingRecord}>

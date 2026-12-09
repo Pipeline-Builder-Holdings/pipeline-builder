@@ -143,6 +143,20 @@ describe('IdleSessionGuard', () => {
     expect(logout).toHaveBeenCalledWith();
   });
 
+  it('while a chosen sign-out is in flight the warning stays closed and the deadline does not sign out again', async () => {
+    // The sign-out makes two round trips before the session clears; the
+    // guard's tick keeps running meanwhile.
+    logout.mockImplementationOnce(() => new Promise(() => undefined));
+    render(<IdleSessionGuard />);
+    await advance(13 * MINUTE);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await advance(1000);
+    expect(dialog()).not.toBeInTheDocument();
+    await advance(2 * MINUTE);
+    expect(dialog()).not.toBeInTheDocument();
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
   it('at the deadline it signs out for inactivity (every tab, via the API client), naming the timeout', async () => {
     render(<IdleSessionGuard />);
     await advance(15 * MINUTE);

@@ -83,7 +83,7 @@ router.post('/code', deviceStartLimiter, audited('device.authorize.start'), star
 
 /** POST /auth/device/token - The waiting device's poll. Pre-auth: the 256-bit
  *  device code IS the credential, exactly as the key is on /auth/token/exchange. */
-router.post('/token', devicePollIpLimiter, devicePollCodeLimiter, audited('device.authorize.expire'), deviceToken);
+router.post('/token', devicePollIpLimiter, devicePollCodeLimiter, audited('device.authorize.expire', 'user.login'), deviceToken);
 
 /** GET /auth/device/authorize - What the signed-in user is being asked to approve. */
 router.get('/authorize', requireAuth, deviceApprovalLimiter, getDeviceRequest);

@@ -79,6 +79,26 @@ function meterImpersonation(kind: ImpersonationKind, outcome: ImpersonationOutco
   }
 }
 
+/**
+ * The org a session pins to when the caller names none: the target's active org
+ * — but only one they hold a LIVE membership row in. `lastActiveOrgId` can name
+ * a team a parent admin merely ENTERED on inherited authority (switch-org), or an
+ * org they have since been removed from; pinning there would let another admin of
+ * that parent, whose ancestor authority covers the team, view a peer admin
+ * without consent, and would consult (and notify) an org the person is not in.
+ * Otherwise: their earliest live membership, or undefined when there is none.
+ */
+async function defaultSessionOrg(targetUserId: string, target: { lastActiveOrgId?: unknown }): Promise<string | undefined> {
+  const lastActive = target.lastActiveOrgId;
+  const lastActiveIsMember = lastActive != null && !!await UserOrganization.findOne({
+    userId: targetUserId, organizationId: toOrgId(String(lastActive)), isActive: true,
+  }).select('_id').lean();
+  if (lastActiveIsMember) return String(lastActive);
+  const first = await UserOrganization.findOne({ userId: targetUserId, isActive: true })
+    .sort({ joinedAt: 1 }).select('organizationId').lean();
+  return first?.organizationId != null ? String(first.organizationId) : undefined;
+}
+
 export const impersonateUser = withController('Impersonate user', async (req, res) => {
   // NOT gated on sysadmin here: an ancestor-org admin may also impersonate
   // within their own subtree. Authority is resolved below, once the target's
@@ -137,23 +157,7 @@ export const impersonateUser = withController('Impersonate user', async (req, re
     }
     sessionOrgIdStr = requestedOrgId;
   } else {
-    // The target's active org — but only one they hold a live membership row
-    // in, the same bar a named org must clear. `lastActiveOrgId` can name a team
-    // a parent admin merely ENTERED on inherited authority (switch-org); pinning
-    // there would let another admin of that parent, whose ancestor authority
-    // covers the team, view a peer admin without consent. Otherwise: their
-    // earliest live membership.
-    const lastActive = (target as { lastActiveOrgId?: unknown }).lastActiveOrgId;
-    const lastActiveIsMember = lastActive != null && !!await UserOrganization.findOne({
-      userId: targetUserId, organizationId: toOrgId(String(lastActive)), isActive: true,
-    }).select('_id').lean();
-    if (lastActiveIsMember) {
-      sessionOrgIdStr = String(lastActive);
-    } else {
-      const first = await UserOrganization.findOne({ userId: targetUserId, isActive: true })
-        .sort({ joinedAt: 1 }).select('organizationId').lean();
-      sessionOrgIdStr = first?.organizationId != null ? String(first.organizationId) : undefined;
-    }
+    sessionOrgIdStr = await defaultSessionOrg(targetUserId, target);
   }
 
   // Authority is resolved against the PINNED org, so the check and the token's
@@ -616,7 +620,7 @@ export const redeemImpersonationRequest = withController('Redeem impersonation r
 });
 
 /** Minimum justification length — a one-word reason is not a justification. */
-export const BREAKGLASS_JUSTIFICATION_MIN = 20;
+const BREAKGLASS_JUSTIFICATION_MIN = 20;
 
 /**
  * POST /admin/impersonate/:userId/breakglass — EMERGENCY access over an org's
@@ -667,8 +671,9 @@ export const breakglassImpersonation = withController('Break-glass impersonation
     return sendError(res, 400, 'Cannot impersonate another sysadmin');
   }
 
-  const sessionOrgId = (target as { lastActiveOrgId?: unknown }).lastActiveOrgId;
-  const orgId = sessionOrgId != null ? String(sessionOrgId) : undefined;
+  // Pinned exactly as an ordinary request with no named org is: the policy that
+  // decides four-eyes and the admins who are told must be the target's own org.
+  const orgId = await defaultSessionOrg(targetUserId, target);
   if (!orgId) {
     return sendError(res, 400, 'Cannot impersonate a user with no organization', 'IMPERSONATION_NO_ORG');
   }

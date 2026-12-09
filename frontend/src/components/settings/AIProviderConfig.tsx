@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { RetryError } from '@/components/ui/RetryError';
 import { Sparkles } from 'lucide-react';
@@ -57,6 +58,24 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
     { type: 'add' } | { type: 'update'; id: string } | { type: 'remove'; id: string } | { type: 'toggle'; enabled: boolean } | null
   >(null);
 
+  // The config is the ACTIVE org's (the token's), and the settings page stays
+  // mounted across an org switch: re-read it then, and drop the previous org's
+  // providers, switch and drafts at once rather than show them as this org's.
+  const orgId = useAuth().user?.organizationId;
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setProviders({});
+    setAiEnabled(null);
+    setSuccess(null);
+    setError(null);
+    setSelectedProvider('');
+    setNewApiKey('');
+    setEditingProvider(null);
+    setEditApiKey('');
+    setPendingOp(null);
+  }
+
   // The stored config seeds `providers`; each write then replaces it with the
   // write's answer. 404 = the user has no org yet — an empty config, not an error.
   const read = useFetch(async (signal) => {
@@ -67,7 +86,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
       if (err instanceof ApiError && err.statusCode === 404) return { providers: {}, aiEnabled: true };
       throw err;
     }
-  }, []);
+  }, [orgId]);
   useEffect(() => {
     if (!read.data) return;
     setProviders(read.data.providers);
@@ -251,6 +270,7 @@ export function AIProviderConfig({ canEdit }: AIProviderConfigProps) {
                         value={editApiKey}
                         onChange={(e) => setEditApiKey(e.target.value)}
                         placeholder="Enter new API key"
+                        aria-label={`New API key for ${displayName(id)}`}
                         className="text-sm flex-1"
                         disabled={isItemLoading}
                       />

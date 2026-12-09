@@ -42,8 +42,6 @@ export default function DiscountsPage() {
   // Discount open in the detail drawer — `?id=` so it's deep-linkable.
   const [detailId, setDetailId] = useDetailParam();
   const toast = useToast();
-  // Org picker for "Apply to org" — mirrors the Users page rather than a raw
-  // org-id text field, so operators pick from names instead of pasting ids.
 
   // When the billing-discounts feature is off the admin endpoints return 404.
   // We catch that in the fetcher and render a dedicated empty state rather than

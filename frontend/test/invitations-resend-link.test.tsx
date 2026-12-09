@@ -49,7 +49,7 @@ describe('invitations — resend hands back the new link when no email went out'
   it('shows the one-time link returned by a resend that sent no email', async () => {
     resendInvitation.mockResolvedValue({ success: true, data: { expiresAt: '2026-12-08T00:00:00Z', delivery: 'not-configured', acceptUrl: ACCEPT_URL } });
     render(<InvitationsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /^resend$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend invitation to dev@x.io' }));
     const link = await screen.findByRole('textbox', { name: /invitation link for dev@x\.io/i });
     expect(link).toHaveValue(ACCEPT_URL);
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
@@ -58,15 +58,15 @@ describe('invitations — resend hands back the new link when no email went out'
   it('shows no link when the resend email went out', async () => {
     resendInvitation.mockResolvedValue({ success: true, data: { expiresAt: '2026-12-08T00:00:00Z', delivery: 'sent' } });
     render(<InvitationsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /^resend$/i }));
-    await screen.findByRole('button', { name: /^resend$/i });
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend invitation to dev@x.io' }));
+    await screen.findByRole('button', { name: 'Resend invitation to dev@x.io' });
     expect(screen.queryByRole('textbox', { name: /invitation link for/i })).not.toBeInTheDocument();
   });
 
   it('does not claim "resent" when the email failed — warns and shows the link instead', async () => {
     resendInvitation.mockResolvedValue({ success: true, data: { expiresAt: '2026-12-08T00:00:00Z', delivery: 'failed', acceptUrl: ACCEPT_URL } });
     render(<InvitationsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /^resend$/i }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend invitation to dev@x.io' }));
     const link = await screen.findByRole('textbox', { name: /invitation link for dev@x\.io/i });
     expect(link).toHaveValue(ACCEPT_URL);
     expect(pageToast.success).not.toHaveBeenCalled();

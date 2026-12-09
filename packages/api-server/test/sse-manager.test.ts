@@ -8,7 +8,7 @@ import { apiCoreMock } from './helpers/mock-api-core.js';
 jest.unstable_mockModule('uuid', () => ({
   v7: () => 'mock-uuid-v7',
 }));
-const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record<string, unknown>;
+const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   ...actualApiCore,
   createLogger: () => ({
@@ -302,6 +302,25 @@ describe('SSEManager', () => {
     });
   });
 
+  /**
+   * `shutdown()` closed every stream but kept accepting new ones: a `/logs`
+   * request (readiness-bypassed) arriving on a kept-alive socket opened a stream
+   * nothing would close, and `server.close` then waited out the force timer.
+   */
+  describe('after shutdown', () => {
+    it('refuses new clients', () => {
+      manager.shutdown();
+      expect(manager.addClient('req-late', mockSseRes())).toBe(false);
+    });
+
+    it('answers a new stream 503 before consuming its ticket', async () => {
+      manager.shutdown();
+      const res: any = { status: jest.fn(() => res), end: jest.fn() };
+      await manager.middleware()({ params: { requestId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' }, query: { ticket: 't' } }, res);
+      expect(res.status).toHaveBeenCalledWith(503);
+    });
+  });
+
   describe('createTicket / consumeTicket', () => {
     // Two distinct, format-valid stream subjects the ticket can be bound to.
     const REQ_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
@@ -318,6 +337,23 @@ describe('SSEManager', () => {
       expect(await manager.consumeTicket(ticket, REQ_A)).toEqual({ orgId: 'org-a' });
       // Replay of the same value fails — it was consumed.
       expect(await manager.consumeTicket(ticket, REQ_A)).toBeNull();
+    });
+
+    /**
+     * The ownership lookup's failure was already a `capacity` refusal (503 +
+     * Retry-After); a failing MINT after it escaped as a generic 500.
+     */
+    it('refuses as capacity, not a throw, when the store cannot mint', async () => {
+      const store = actualApiCore.createMemorySseTicketStore({ ttlMs: 30_000, maxTotal: 100, maxPerOrg: 100 });
+      const m = new SSEManager({ ticketStore: store, cleanupIntervalMs: 0 });
+      await m.bindStreamOwner(REQ_A, 'org-a');
+      store.issue = async () => { throw new Error('redis down'); };
+      try {
+        await expect(m.createTicket('org-a', REQ_A)).resolves.toEqual({ ok: false, reason: 'capacity' });
+      } finally {
+        m.shutdown();
+        store.stop();
+      }
     });
 
     it('rejects consuming a ticket for a subject it was not minted for', async () => {

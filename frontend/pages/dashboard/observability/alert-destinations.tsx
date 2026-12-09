@@ -214,7 +214,7 @@ export default function AlertDestinationsPage() {
       {error && <RetryError message={formatError(error, 'Failed to load alert destinations')} onRetry={refetch} className="mb-4" />}
 
       {viewingAll ? (
-        /* ───── Sysadmin cross-tenant view (read-only, grouped by org) ───── */
+        /* ───── Sysadmin cross-tenant view (read-only, sorted by org) ───── */
         <>
           <div className="filter-bar flex flex-wrap items-center gap-2 mb-4">
             <FilterInput
@@ -257,7 +257,14 @@ export default function AlertDestinationsPage() {
             isLoading={loading}
             animated={false}
             getRowKey={(d) => d.id}
-            emptyState={{ icon: Bell, title: 'No destinations configured yet', description: 'Click “Add destination” above to start receiving alerts in Slack.' }}
+            emptyState={{
+              icon: Bell,
+              title: 'No destinations configured yet',
+              // Only a writer has the Add destination button to point at.
+              description: canWrite
+                ? 'Click “Add destination” above to start receiving this org’s alerts.'
+                : 'This org’s alerts aren’t delivered anywhere yet. Someone with observability:write can add a destination.',
+            }}
           />
         </div>
       )}

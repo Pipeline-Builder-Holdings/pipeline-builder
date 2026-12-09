@@ -3,7 +3,7 @@
 
 import { Command } from 'commander';
 import pico from 'picocolors';
-import { assertShellSafe } from '../config/cli.constants.js';
+import { assertShellSafe, shellQuoteIfNeeded } from '../config/cli.constants.js';
 import { auditLog } from '../utils/audit-log.js';
 import { resolveAwsRegion } from '../utils/aws-env.js';
 import { executeCdkShellCommand } from '../utils/cdk-utils.js';
@@ -59,19 +59,19 @@ export function buildBootstrapCommand(options: {
   ];
 
   if (options.profile) {
-    parts.push(`--profile=${options.profile}`);
+    parts.push(`--profile=${shellQuoteIfNeeded(options.profile)}`);
   }
 
   if (options.qualifier) {
-    parts.push(`--qualifier=${options.qualifier}`);
+    parts.push(`--qualifier=${shellQuoteIfNeeded(options.qualifier)}`);
   }
 
   if (options.trust) {
-    parts.push(`--trust=${options.trust}`);
+    parts.push(`--trust=${shellQuoteIfNeeded(options.trust)}`);
   }
 
   if (options.cloudformationExecutionPolicies) {
-    parts.push(`--cloudformation-execution-policies=${options.cloudformationExecutionPolicies}`);
+    parts.push(`--cloudformation-execution-policies=${shellQuoteIfNeeded(options.cloudformationExecutionPolicies)}`);
   }
 
   return parts.join(' ');

@@ -76,7 +76,7 @@ const MOVED_REPO_LOCATION = /^https:\/\/api\.github\.com\/repositories\/(\d{1,20
  * @param location - The redirect's `Location` header
  * @param token - The token the analysis read with (a private repo's new name needs it)
  */
-export async function currentGitHubRepoUrl(location: string | undefined, token?: string): Promise<string | undefined> {
+async function currentGitHubRepoUrl(location: string | undefined, token?: string): Promise<string | undefined> {
   const id = location ? MOVED_REPO_LOCATION.exec(location)?.[1] : undefined;
   if (!id) return undefined;
   const headers: Record<string, string> = { 'Accept': 'application/vnd.github+json', 'User-Agent': 'pipeline-builder' };

@@ -39,7 +39,7 @@ import { compliancePreflight, queuePluginBuild } from '../helpers/build-submissi
 import { BUILD_TEMP_ROOT } from '../helpers/docker-build.js';
 import { enforceNameShadowingPolicy } from '../helpers/name-shadowing-gate.js';
 import { createBuildJobData } from '../helpers/plugin-helpers.js';
-import { pluginIdentityProblem } from '../helpers/plugin-identity.js';
+import { imageTagVersionProblem, pluginIdentityProblem } from '../helpers/plugin-identity.js';
 import { isPluginNameLocked, pluginNameLockedError } from '../helpers/plugin-name-lock.js';
 import { validateBuildArgs } from '../helpers/plugin-spec.js';
 import { admitBuildOnCredits } from '../queue/build-credits.js';
@@ -96,7 +96,8 @@ export function createDeployGeneratedPluginRoutes( quotaService: QuotaService,
 
       // The same name/version grammar the ZIP upload enforces: both become the
       // registry repository and tag of the image this route builds.
-      const identityProblem = pluginIdentityProblem({ name, version }, 'plugin');
+      // An AI-generated plugin always builds an image, so its version is a Docker tag too.
+      const identityProblem = pluginIdentityProblem({ name, version }, 'plugin') ?? imageTagVersionProblem(version, 'plugin');
       if (identityProblem) return sendBadRequest(res, identityProblem, ErrorCode.VALIDATION_ERROR);
 
       const visibility = resolveVisibility(req, rawAccess, 'plugins:publish', 'org');

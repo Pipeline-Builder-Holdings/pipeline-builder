@@ -322,6 +322,16 @@ describe('resource consumption', () => {
     expect(r.totalBuildSeconds).toBe(1000);
     expect(r.pipelines[0]).toMatchObject({ pipelineId: PIPE_B, project: 'api', buildSeconds: 900, sharePct: 90 });
   });
+
+  /** The list is capped; the TOTAL is the whole org's, so the shares do not add up to 100% of a top-N. */
+  it('totals every pipeline, not only the ones the list shows', async () => {
+    await seedRollup({ pipelineId: PIPE_A, buildSeconds: 100 });
+    await seedRollup({ pipelineId: PIPE_B, buildSeconds: 900 });
+    const r = await asOrg(() => getResourceConsumption(SCOPE, 1));
+    expect(r.pipelines).toHaveLength(1);
+    expect(r.totalBuildSeconds).toBe(1000);
+    expect(r.pipelines[0]).toMatchObject({ pipelineId: PIPE_B, sharePct: 90 });
+  });
 });
 
 // ── Promotion view ──────────────────────────────────────────────────────────
@@ -403,6 +413,16 @@ describe('outdated plugins', () => {
     expect(r).toMatchObject({ behindPipelines: 1, majorBehind: 1 });
   });
 
+  /** The rows are capped; the headline counts are not. */
+  it('counts every behind pipeline and major gap, past the row cap', async () => {
+    await seedResolution({ step_name: 'a', version_gap: 'major' });
+    await seedResolution({ step_name: 'b', version_gap: 'major' });
+    await seedResolution({ pipeline_id: PIPE_B, step_name: 'c', version_gap: 'minor' });
+    const r = await asOrg(() => getOutdatedPlugins(SCOPE, 1));
+    expect(r.rows).toHaveLength(1);
+    expect(r).toMatchObject({ behindPipelines: 2, majorBehind: 2 });
+  });
+
   it('omits the publisher prefix for an own-org plugin', async () => {
     await seedResolution({ plugin_publisher: null, plugin_name: 'local-tool' });
     expect((await outdated()).rows[0]?.plugin).toBe('local-tool');
@@ -458,6 +478,15 @@ describe('plugin vulnerabilities', () => {
     expect(r.rows[0]).toMatchObject({ critical: 3, source: 'deployed', version: '1.1.0', plugin: 'acme/trivy' });
     expect(r.rows[1]).toMatchObject({ high: 9, source: 'declared' });
     expect(r).toMatchObject({ exposedPipelines: 1, criticalPipelines: 1 });
+  });
+
+  /** The rows are capped; the headline counts are not. */
+  it('counts every exposed and critical pipeline, past the row cap', async () => {
+    await seedVuln({ plugin_version: '1.0.0', critical_count: 3 });
+    await seedVuln({ pipeline_id: PIPE_B, plugin_version: '1.1.0', critical_count: 1 });
+    const r = await asOrg(() => getPluginVulnerabilities(SCOPE, 1));
+    expect(r.rows).toHaveLength(1);
+    expect(r).toMatchObject({ exposedPipelines: 2, criticalPipelines: 2 });
   });
 
   it('excludes a fixed exposure', async () => {

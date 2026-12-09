@@ -134,9 +134,9 @@ export function SystemOrgRoleRoster({
         <RetryError message={formatError(rolesQ.error, `Failed to load the ${roleName} role`)} onRetry={rolesQ.refetch} />
       ) : !role ? (
         <Callout variant="warning" title="Role not found">
-          The system organization has no built-in &ldquo;{roleName}&rdquo; role. It is seeded when the system
-          organization is created, and the startup backfill creates it on a deployment installed before it
-          existed — restart the platform if this persists.
+          The system organization has no built-in &ldquo;{roleName}&rdquo; role. Built-in roles are seeded when the
+          system organization is created and cannot be renamed or deleted, so this console and the platform
+          disagree on its name — check that both run the same release.
         </Callout>
       ) : (
         <div className="space-y-4">

@@ -28,6 +28,10 @@ import type { Plugin, Visibility } from '@/types';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useMutation } from '@/hooks/useMutation';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
+import { useAuth } from '@/hooks/useAuth';
+import { isSystemAdmin } from '@/lib/auth-helpers';
+import { canModify } from '@/lib/resource-helpers';
+import { isManagedToolchainVersion } from './plugin-lifecycle';
 
 /** Props for the WizardPluginTab component. */
 interface WizardPluginTabProps {
@@ -100,6 +104,7 @@ function envToText(env?: Record<string, string>): string {
  */
 export default function WizardPluginTab({ canPublish, disabled, onCreated, onClose, onBuildingChange }: WizardPluginTabProps) {
   const [mode, setMode] = useState<Mode>('create');
+  const { user } = useAuth();
 
   // Shared spec fields.
   const [name, setName] = useState('');
@@ -189,7 +194,8 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
     // only by uploading a new version, and the API refuses those keys.
     fn: async (id: string) => {
       const response = await api.updatePlugin(id, {
-        description: description.trim() || undefined,
+        // Cleared is `null`: an omitted field is "leave it", so the old text stayed.
+        description: description.trim() || null,
         keywords: keywords.trim() ? keywords.split(',').map((k) => k.trim()).filter(Boolean) : [],
         visibility: access,
         isActive,
@@ -349,7 +355,14 @@ export default function WizardPluginTab({ canPublish, disabled, onCreated, onClo
     await saveM.run(selectedId);
   };
 
+  // Only versions this viewer may edit: the list also carries the system
+  // catalog and a parent org's plugins (every write route answers not-found
+  // for those), rows the visibility rung keeps from them, and the managed
+  // toolchain (edited only in the Toolchain console).
+  const writable = (p: Plugin) => !isManagedToolchainVersion(p)
+    && canModify(p, { isSuperAdmin: isSystemAdmin(user), canPublish, userId: user?.id, orgId: user?.organizationId });
   const filtered = plugins.filter((p) => {
+    if (!writable(p)) return false;
     if (!filter.trim()) return true;
     const q = filter.trim().toLowerCase();
     return p.name.toLowerCase().includes(q)

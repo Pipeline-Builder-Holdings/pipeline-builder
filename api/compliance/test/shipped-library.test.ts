@@ -17,6 +17,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, it, expect } from '@jest/globals';
 import { RULE_FIELDS, RULE_OPERATORS, RULE_TARGETS, ruleFieldError } from '@pipeline-builder/api-core';
+import { evaluateOperator } from '../src/engine/rule-operators.js';
 import { STEP_FACTS_KEY, STEP_FACT_FIELDS } from '../src/helpers/pipeline-step-facts.js';
 
 const LIBRARY = new URL('../../../deploy/compliance/', import.meta.url);
@@ -72,6 +73,22 @@ describe('deploy/compliance rule library', () => {
     for (const { field, operator } of reads) {
       expect(ruleFieldError(target, field)).toBeNull();
       expect(RULE_OPERATORS).toContain(operator);
+    }
+  });
+
+  // `exists` passes a present-but-empty value (`description: ''`, `computeType: ''`,
+  // `source: {}`), so a shipped "must have X" rule built on it gave false
+  // assurance. A presence check in the library is `notEmpty`, which fails them.
+  it.each(rules.map(({ rule }) => [rule.name, rule] as const))('%s fails an empty value on every presence check', (_name, rule) => {
+    const reads = [
+      ...(rule.field ? [{ field: rule.field, operator: rule.operator }] : []),
+      ...(rule.conditions ?? []),
+    ];
+    for (const { field, operator } of reads) {
+      if (operator !== 'exists' && operator !== 'notEmpty') continue;
+      for (const empty of ['', '   ', {}, []]) {
+        expect({ field, operator, empty, satisfied: evaluateOperator(operator as Parameters<typeof evaluateOperator>[0], empty, undefined) }).toEqual({ field, operator, empty, satisfied: false });
+      }
     }
   });
 

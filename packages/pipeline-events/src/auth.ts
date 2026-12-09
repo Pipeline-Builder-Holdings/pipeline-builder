@@ -41,6 +41,12 @@ let cachedTokenExpiresAt = 0;
  * exchange per key, so N callers must not make N exchanges.
  */
 let inflight: Promise<string> | null = null;
+/**
+ * Bumped by every invalidation. An exchange caches its token only if no
+ * invalidation happened while it ran: one still in flight when a 401 declared
+ * the credential dead would otherwise cache that dead credential's token.
+ */
+let generation = 0;
 
 /**
  * Trade the stored key for a short-lived platform token, cached per warm
@@ -60,6 +66,7 @@ export async function getAuthToken(): Promise<string> {
 
 /** One exchange of the stored key for a token; caches the result. */
 async function exchangeKey(): Promise<string> {
+  const startedAt = generation;
   const baseUrl = loadEventsConfig().platformBaseUrl;
   if (!baseUrl) throw new Error('PLATFORM_BASE_URL environment variable is required');
   const key = await credential.getKey();
@@ -95,8 +102,10 @@ async function exchangeKey(): Promise<string> {
   if (!accessToken) throw new Error('Access-key exchange returned no access token');
 
   const ttlMs = (typeof body.data?.expiresIn === 'number' && body.data.expiresIn > 0 ? body.data.expiresIn : 300) * 1000;
-  cachedToken = accessToken;
-  cachedTokenExpiresAt = Date.now() + ttlMs * TOKEN_REFRESH_FRACTION;
+  if (startedAt === generation) {
+    cachedToken = accessToken;
+    cachedTokenExpiresAt = Date.now() + ttlMs * TOKEN_REFRESH_FRACTION;
+  }
   log.info('Exchanged the stored service-account key for a platform token');
   return accessToken;
 }
@@ -109,6 +118,7 @@ async function exchangeKey(): Promise<string> {
  * a new container, so it is kept.
  */
 export function invalidateCredential(): void {
+  generation += 1;
   inflight = null;
   cachedToken = null;
   cachedTokenExpiresAt = 0;

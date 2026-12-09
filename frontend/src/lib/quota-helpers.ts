@@ -1,17 +1,21 @@
-import { formatBytes, fmtNum } from '@/lib/format';
-import { quotaRender } from '@pipeline-builder/api-core/quota-catalog';
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatBytes, fmtNum } from '@/lib/format';
+import { quotaRender } from '@pipeline-builder/api-core/quota-catalog';
 import { QUOTA_CRITICAL_THRESHOLD, QUOTA_WARNING_THRESHOLD } from './constants';
 
 /**
  * Usage as a whole percentage, capped at 100. 100 means AT OR OVER the limit
  * and nothing else: rounding alone turned 995/1000 into 100, and the banner
  * keyed on 100 told the org new requests "will be rejected" with 5 left.
+ *
+ * A 0 limit is a deliberate "none" cap that refuses every request, so it is
+ * 100 (the quota service's `atRiskPercent` agrees); a negative one (`-1`,
+ * unlimited) is 0.
  */
 export function pct(used: number, limit: number): number {
-  if (limit <= 0) return 0;
+  if (limit < 0) return 0;
   if (used >= limit) return 100;
   return Math.min(99, Math.round((used / limit) * 100));
 }

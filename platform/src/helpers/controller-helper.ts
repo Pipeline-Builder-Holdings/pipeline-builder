@@ -344,8 +344,9 @@ export async function canAdministerOrg(req: Request, targetOrgId: string): Promi
  * the fine-grained permission carried in the JWT is the authority, so a custom
  * Role delegating e.g. `members:manage`/`roles:manage` to a non-admin is honored
  * (delegation works instead of being silently 403'd deeper in). It still confines
- * the write to the caller's own scope: a platform super admin (any org), the
- * caller's active org, or a DESCENDANT team of the active org (a parent-org
+ * the write to the caller's own scope: a platform super admin (any org — and the
+ * only callers who may write to the system org), the caller's active org, or a
+ * DESCENDANT team of the active org (a parent-org
  * caller manages its teams). The same-org and sysadmin cases short-circuit before
  * any DB lookup, so flat-org deployments do no extra work.
  *
@@ -356,6 +357,11 @@ export async function canAdministerOrg(req: Request, targetOrgId: string): Promi
  */
 export async function canManageOrgScope(req: Request, targetOrgId: string): Promise<boolean> {
   if (isSystemAdmin(req)) return true;
+  // The system org is administered by super admins ONLY (see `isOrgAdmin`). A
+  // permission delegated inside it — the seeded Admin Role included — confers
+  // no write over it: without this, a non-super-admin system-org member holding
+  // `members:manage` passed the same-org check below.
+  if (isSystemOrgId(targetOrgId)) return false;
   const activeOrgId = req.user?.organizationId;
   if (!activeOrgId) return false;
   if (isSameOrg(activeOrgId, targetOrgId)) return true;

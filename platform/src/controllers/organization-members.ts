@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, ErrorCode, paginationMeta, sendError, sendSuccess, isServicePrincipal, getParam, isSystemAdmin, listPage } from '@pipeline-builder/api-core';
+import { createLogger, ErrorCode, paginationMeta, sendError, sendSuccess, isServicePrincipal, getParam, isSystemAdmin, isSystemOrgId, listPage } from '@pipeline-builder/api-core';
 import { isOrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 import { audit } from '../helpers/audit.js';
 import { canAccessOrg, ensureAuthenticated, forbid, getAdminContext, requireOrgScope, withController, roleAssignmentActor } from '../helpers/controller-helper.js';
@@ -256,6 +256,11 @@ export const transferOrganizationOwnership = withController('Transfer ownership'
   if (!body) return;
 
   const isSuperAdmin = isSystemAdmin(req);
+  // Only superadmins administer the system org: being its owner must not be a
+  // way to hand the platform's own tenant to someone else.
+  if (!isSuperAdmin && isSystemOrgId(id)) {
+    return forbid(req, res, 'system-admin', 'Forbidden: Only a system admin can transfer ownership of the system organization');
+  }
   const isOrgOwner = await orgMembersService.isOrgOwner(id, req.user!.sub);
   if (!isSuperAdmin && !isOrgOwner) {
     return forbid(req, res, 'org-owner', 'Forbidden: Only system admin or organization owner can transfer ownership');
