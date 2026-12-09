@@ -27,6 +27,7 @@ import { yamlDocs } from '../src/index.js';
 interface Spec { installCommands: string[]; commands: string[] }
 const [spec] = yamlDocs<Spec>('deploy/plugins/artifact/docker-build/plugin-spec.yaml');
 const loginBlock = spec.installCommands.find((c) => c.includes('REGISTRY_TYPE') && c.includes('docker login'));
+const buildBlock = spec.commands.find((c) => c.includes('docker build'));
 const pushBlock = spec.commands.find((c) => c.includes('docker push'));
 
 let bin: string;
@@ -37,10 +38,11 @@ beforeEach(() => {
   bin = join(dir, 'bin');
   calls = join(dir, 'calls.log');
   spawnSync('mkdir', ['-p', bin]);
-  // Stub docker / aws: record argv (and swallow stdin), succeed.
+  // Stub docker / aws: record argv, succeed. `aws secretsmanager` answers
+  // $STUB_SECRET (the registry-push secret's SecretString).
   for (const tool of ['docker', 'aws']) {
     const path = join(bin, tool);
-    writeFileSync(path, `#!/bin/sh\ncat >/dev/null 2>&1 </dev/null\necho "${tool} $*" >> "${calls}"\n`);
+    writeFileSync(path, `#!/bin/sh\necho "${tool} $*" >> "${calls}"\ncase "$*" in *secretsmanager*) printf '%s' "$STUB_SECRET" ;; esac\n`);
     chmodSync(path, 0o755);
   }
 });
@@ -101,6 +103,65 @@ describe('registry login', () => {
     const r = run(loginBlock, { REGISTRY_TYPE: type });
     expect(r.status).toBe(0);
     expect(r.calls).not.toContain('docker login');
+  });
+});
+
+const PLATFORM_ENV = {
+  PB_IMAGE_REGISTRY: 'registry.example.com',
+  PB_IMAGE_NAMESPACE: 'system',
+  PB_REGISTRY_SECRET_NAME: 'pipeline-builder/000000000000000000000001/registry-push',
+};
+const PUSH_SECRET = JSON.stringify({ username: '000000000000000000000001', password: 'x'.repeat(24) });
+
+describe('the platform image registry (the default)', () => {
+  it('is the default REGISTRY_TYPE', () => {
+    expect((yamlDocs<{ env: Record<string, string> }>('deploy/plugins/artifact/docker-build/plugin-spec.yaml')[0]).env.REGISTRY_TYPE).toBe('platform');
+  });
+
+  it('logs in with the org\'s registry-push secret', () => {
+    const r = run(loginBlock, { REGISTRY_TYPE: 'platform', ...PLATFORM_ENV, STUB_SECRET: PUSH_SECRET });
+    expect(r.status).toBe(0);
+    expect(r.calls).toContain(`aws secretsmanager get-secret-value --secret-id ${PLATFORM_ENV.PB_REGISTRY_SECRET_NAME}`);
+    expect(r.calls).toContain('docker login --username 000000000000000000000001 --password-stdin registry.example.com');
+  });
+
+  it('fails the step outside a platform-synthesized pipeline (no registry env)', () => {
+    const r = run(loginBlock, { REGISTRY_TYPE: 'platform', STUB_SECRET: PUSH_SECRET });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/PB_IMAGE_REGISTRY/);
+  });
+
+  it('fails the step, naming the fix, when the registry-push secret is not stored', () => {
+    const r = run(loginBlock, { REGISTRY_TYPE: 'Platform', ...PLATFORM_ENV, STUB_SECRET: '{}' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/store-token --scope registry:push/);
+    expect(r.calls).not.toContain('docker login');
+  });
+
+  const built = (env: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'docker-build-build-'));
+    spawnSync('mkdir', ['-p', join(dir, 'docker-output')]);
+    const r = run(buildBlock, { DOCKERFILE_PATH: 'Dockerfile', DOCKER_CONTEXT: '.', IMAGE_TAG: 'latest', ...env }, dir);
+    const name = existsSync(join(dir, 'docker-output', 'image-name.txt')) ? readFileSync(join(dir, 'docker-output', 'image-name.txt'), 'utf8').trim() : '';
+    return { ...r, name };
+  };
+
+  it('names the image <registry>/<namespace>/apps/<IMAGE_NAME>', () => {
+    const r = built({ REGISTRY_TYPE: 'platform', ...PLATFORM_ENV, IMAGE_NAME: 'abhishek3100/python-helloworld' });
+    expect(r.status).toBe(0);
+    expect(r.name).toBe('registry.example.com/system/apps/abhishek3100/python-helloworld:latest');
+  });
+
+  it('refuses an IMAGE_NAME that names its own registry', () => {
+    const r = built({ REGISTRY_TYPE: 'platform', ...PLATFORM_ENV, IMAGE_NAME: 'docker.io/acme/app' });
+    expect(r.status).not.toBe(0);
+    expect(r.out).toMatch(/repository path/);
+    expect(r.calls).not.toContain('docker build');
+  });
+
+  it('leaves other registries\' IMAGE_NAME as given', () => {
+    const r = built({ REGISTRY_TYPE: 'dockerhub', IMAGE_NAME: 'acme/app' });
+    expect(r.name).toBe('acme/app:latest');
   });
 });
 

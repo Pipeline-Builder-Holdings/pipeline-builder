@@ -1,5 +1,5 @@
 name: docker-build
-description: Docker image build and push plugin supporting ECR, DockerHub, and custom registries with multi-stage builds, caching and a trivy scan of the built image using AWS CDK CodeBuildStep
+description: Docker image build and push plugin supporting the platform image registry, ECR, DockerHub, and custom registries with multi-stage builds, caching and a trivy scan of the built image using AWS CDK CodeBuildStep
 keywords:
   - container
   - docker
@@ -39,6 +39,23 @@ installCommands:
     set -e
     RT=$(printf '%s' "${REGISTRY_TYPE}" | tr '[:upper:]' '[:lower:]' | tr -d '_ -')
     case "${RT}" in
+      platform)
+        # The platform's own image registry. The synth names its external host,
+        # the org's namespace and the org's registry-push secret in every build.
+        if [ -z "${PB_IMAGE_REGISTRY}" ] || [ -z "${PB_IMAGE_NAMESPACE}" ] || [ -z "${PB_REGISTRY_SECRET_NAME}" ]; then
+          echo "ERROR: REGISTRY_TYPE=platform needs PB_IMAGE_REGISTRY, PB_IMAGE_NAMESPACE and PB_REGISTRY_SECRET_NAME, which a pipeline synthesized by the platform sets"
+          exit 1
+        fi
+        CREDS=$(aws secretsmanager get-secret-value --secret-id "${PB_REGISTRY_SECRET_NAME}" --query SecretString --output text)
+        REG_USER=$(printf '%s' "${CREDS}" | jq -r '.username // empty')
+        REG_PASS=$(printf '%s' "${CREDS}" | jq -r '.password // empty')
+        if [ -z "${REG_USER}" ] || [ -z "${REG_PASS}" ]; then
+          echo "ERROR: ${PB_REGISTRY_SECRET_NAME} has no username/password. Store it with: pipeline-manager infra store-token --scope registry:push"
+          exit 1
+        fi
+        echo "Logging into the platform image registry (${PB_IMAGE_REGISTRY})..."
+        printf '%s' "${REG_PASS}" | docker login --username "${REG_USER}" --password-stdin "${PB_IMAGE_REGISTRY}"
+        ;;
       ecr)
         # A full ECR image name already names its registry.
         ECR_HOST="${ECR_REGISTRY:-$(printf '%s' "${IMAGE_NAME}" | grep -oE '^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com' || true)}"
@@ -70,7 +87,7 @@ installCommands:
         echo "Skipping registry login (build-only mode)"
         ;;
       *)
-        echo "ERROR: unknown REGISTRY_TYPE \"${REGISTRY_TYPE}\" (use one of: ecr, dockerhub, custom, none)"
+        echo "ERROR: unknown REGISTRY_TYPE \"${REGISTRY_TYPE}\" (use one of: platform, ecr, dockerhub, custom, none)"
         exit 1
         ;;
     esac
@@ -95,11 +112,25 @@ commands:
       CACHE_ARG="--cache-from ${DOCKER_CACHE_FROM}"
     fi
     # Determine image name
-    if [ -n "${IMAGE_NAME}" ]; then
-      FULL_IMAGE="${IMAGE_NAME}:${IMAGE_TAG}"
-    else
+    if [ -z "${IMAGE_NAME}" ]; then
       echo "ERROR: IMAGE_NAME must be set (e.g., my-app or 123456789012.dkr.ecr.us-east-1.amazonaws.com/my-app)"
       exit 1
+    fi
+    RT=$(printf '%s' "${REGISTRY_TYPE}" | tr '[:upper:]' '[:lower:]' | tr -d '_ -')
+    if [ "${RT}" = "platform" ]; then
+      # The registry and namespace are the platform's: IMAGE_NAME is only the
+      # repository path, kept under apps/ so it never shares a repository with
+      # one of the org's plugin images.
+      # A first component with a dot (or `localhost`) is a registry host to docker.
+      FIRST="${IMAGE_NAME%%/*}"
+      if ! printf '%s' "${IMAGE_NAME}" | grep -qE '^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$' \
+        || { [ "${FIRST}" != "${IMAGE_NAME}" ] && { case "${FIRST}" in *.*|localhost) true ;; *) false ;; esac; }; }; then
+        echo "ERROR: with REGISTRY_TYPE=platform, IMAGE_NAME is a repository path such as my-app or team/my-app (lowercase, no registry host)"
+        exit 1
+      fi
+      FULL_IMAGE="${PB_IMAGE_REGISTRY}/${PB_IMAGE_NAMESPACE}/apps/${IMAGE_NAME}:${IMAGE_TAG}"
+    else
+      FULL_IMAGE="${IMAGE_NAME}:${IMAGE_TAG}"
     fi
     echo "Building image: ${FULL_IMAGE}"
     docker build \
@@ -177,7 +208,7 @@ env:
   DOCKER_BUILD_ARGS: ""
   DOCKER_TARGET: ""
   DOCKER_CACHE_FROM: ""
-  REGISTRY_TYPE: ecr
+  REGISTRY_TYPE: platform
   IMAGE_NAME: ""
   IMAGE_TAG: latest
   ECR_REGISTRY: ""
@@ -207,7 +238,7 @@ network:
     - "ghcr.io"
     - "pkg-containers.githubusercontent.com"
 changelog: |
-  1.1.5: REGISTRY_TYPE is read loosely (DOCKER_HUB means dockerhub, NONE means none). An unknown type, or a pushing type without its credentials, now fails the step before the build instead of warning and failing at docker push. ECR takes its registry from a full ECR IMAGE_NAME when ECR_REGISTRY is unset.
+  1.1.5: REGISTRY_TYPE=platform, now the default, pushes to the platform's own image registry (<org namespace>/apps/<IMAGE_NAME>) with the org's registry-push credential. REGISTRY_TYPE is read loosely (DOCKER_HUB means dockerhub, NONE means none). An unknown type, or a pushing type without its credentials, fails the step before the build instead of warning and failing at docker push. ECR takes its registry from a full ECR IMAGE_NAME when ECR_REGISTRY is unset.
   1.1.4: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (AWS CLI 2.43.1; trivy 0.77.0 built from source).
   1.1.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates, AWS CLI 2.42.4).
   1.1.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh; AWS CLI 2.41.1).
