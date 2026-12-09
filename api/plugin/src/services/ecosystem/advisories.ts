@@ -406,6 +406,12 @@ export interface RescanFinding { id: string; severity: 'critical' | 'high'; pack
  * left out, and nothing is opened when none are left. N20 to the publisher's
  * managers and the moderators. Never throws (the rescan goes on).
  *
+ * The same vulnerable package usually ships in several listed versions, and the
+ * rescan visits them one by one. An id an OPEN rescan draft on the listing
+ * already names (for another version) widens that draft's range to this version
+ * (`1.0.3 || 1.0.4`) instead of opening a second draft and a second N20 for the
+ * same CVEs; only the ids no open draft names make a new one.
+ *
  * A YANKED version gets one too: yanking stops new installs, not the installs
  * already pinned to it — the rescan tells those orgs (N31), and the advisory is
  * how their resolutions get warned or refused (`blockOnAdvisory`) until they move.
@@ -421,10 +427,13 @@ export async function openRescanDraft(input: {
     const publisher = await publishers.byId(listing.publisherId);
     if (!publisher || publisher.suspendedAt) return null;
 
-    const covered = new Set((await advisoryStore.list({ listingId: listing.id }))
+    const existing = await advisoryStore.list({ listingId: listing.id });
+    const covered = new Set(existing
       .filter((a) => advisoryRangeCovers(a.affectedRange, lv.version))
       .flatMap((a) => a.cveIds ?? []));
-    const fresh = input.findings.filter((f) => VULN_ID.test(f.id) && !covered.has(normalizeVulnId(f.id)));
+    const uncovered = input.findings.filter((f) => VULN_ID.test(f.id) && !covered.has(normalizeVulnId(f.id)));
+    const widened = await widenOpenRescanDrafts(existing, lv.version, uncovered);
+    const fresh = uncovered.filter((f) => !widened.has(normalizeVulnId(f.id)));
     const ids = parseVulnIds([...new Set(fresh.map((f) => f.id))].slice(0, ADVISORY_MAX_IDS));
     if (ids.length === 0) {
       incCounter('ecosystem_advisory_rescan_deduplicated_total', {});
@@ -468,6 +477,32 @@ export async function openRescanDraft(input: {
     logger.error('Could not open the rescan advisory draft', { listingVersionId: input.listingVersion.id, error: errorMessage(err) });
     return null;
   }
+}
+
+/**
+ * Widen each OPEN rescan draft on the listing that already names one of
+ * `findings`' ids (for another version) to cover `version` too, noting the
+ * version in its details. Returns the ids now covered that way. A draft whose
+ * widened range would be unusable or too long is left alone (its ids then make
+ * a new draft). The `draft` state is the optimistic lock: a draft a moderator
+ * published or discarded meanwhile is not touched.
+ */
+async function widenOpenRescanDrafts(existing: readonly Advisory[], version: string, findings: readonly RescanFinding[]): Promise<Set<string>> {
+  const wanted = new Set(findings.map((f) => normalizeVulnId(f.id)));
+  const done = new Set<string>();
+  for (const draft of existing) {
+    if (draft.state !== 'draft' || draft.source !== 'cve_rescan' || advisoryRangeCovers(draft.affectedRange, version)) continue;
+    const shared = (draft.cveIds ?? []).filter((id) => wanted.has(id) && !done.has(id));
+    if (shared.length === 0) continue;
+    const affectedRange = `${draft.affectedRange} || ${version}`;
+    if (advisoryRangeProblem(affectedRange)) continue;
+    const detailsMd = `${draft.detailsMd ?? ''}\n\nThe rescan found ${shared.length === 1 ? 'this vulnerability' : `${shared.length} of these vulnerabilities`} in ${version} too (${shared.slice(0, 3).join(', ')}${shared.length > 3 ? ', …' : ''}).`;
+    const updated = await advisoryStore.transition(draft.id, 'draft', { affectedRange, detailsMd, detailsHtml: renderUntrustedMarkdown(detailsMd) });
+    if (!updated) continue;
+    incCounter('ecosystem_advisory_rescan_widened_total', {});
+    for (const id of shared) done.add(id);
+  }
+  return done;
 }
 
 /** A review report flagged as a security issue, as the advisory path receives it. */
