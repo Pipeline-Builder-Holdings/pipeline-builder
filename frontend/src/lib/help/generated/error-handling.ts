@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: fd4d5138dec1def93c24f09c51bb4e85e81ce015b6996f1ccb0ea6d6da350aa8
+// SOURCE-SHA256: 76d6b883c68979f605d85e749f6eed134c2c6d2c71f58ecc96cebd86eb02d331
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -700,6 +700,40 @@ export const errorHandlingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "A pipeline saved before this rule, or a CDK props file that never went through the API, still deploys: synth runs the step as fail and prints a pipeline-builder:failure-behavior-pinned warning naming the step."
+        },
+        {
+          "type": "text",
+          "content": "To ship past a failing scan, exempt the step for a short time instead (/pipelines/:id/step-exemptions, see Security plugins):"
+        },
+        {
+          "type": "table",
+          "headers": [
+            "code",
+            "Status",
+            "When"
+          ],
+          "rows": [
+            [
+              "STEP_EXEMPTION_NOT_ALLOWED",
+              "400",
+              "The step isn't in the pipeline, or its plugin isn't a security plugin (only those always fail)"
+            ],
+            [
+              "STEP_EXEMPTION_EXISTS",
+              "409",
+              "The step already has a pending or approved exemption. Revoke it, or wait for it to be decided or to expire"
+            ],
+            [
+              "STEP_EXEMPTION_SELF_APPROVE",
+              "403",
+              "The requester tried to approve their own exemption. A second person with compliance:write must approve, unless the requester is an admin and the sole member of a single-seat account with no teams and no pending invitation. Also when that can't be confirmed right now (it fails closed). Recorded as a failed approval"
+            ],
+            [
+              "STEP_EXEMPTION_NOT_PENDING",
+              "409",
+              "The exemption was already decided, revoked, or its time ran out"
+            ]
+          ]
         }
       ]
     },

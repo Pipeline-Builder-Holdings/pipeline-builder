@@ -151,6 +151,10 @@ answer before any credential exists:
 | `GET` | `/pipelines/admin/runners` | System org + `orgs:read` (MFA session): the **Runner fleet** page — every non-revoked connector of every org. Query: `outdated=true\|false`, `upgrade=running\|failed` (an upgrade requested or running / the latest upgrade failed), `health=healthy\|unreachable`, `limit` (1-200, default 50), `offset` (default 0); filters AND together; a bad value is 400 `VALIDATION_ERROR`. **200** `{ runners, total, limit, offset, summary }`: each row `{ id, orgId, orgName, label, version, latestVersion, outdated, capabilities, health, status, lastDeliveryAt, awsHomeRegion, upgrade: { status, targetVersion, errorCode, finishedAt } \| null }`, `latestVersion` / `outdated` measured against each owning org's OWN target; `total` counts the filtered rows; `summary` `{ total, outdated, upgrading, failedUpgrades, unreachable }` covers the whole fleet whatever the filter. Never a Function URL or an AWS account id |
 | `GET` | `/pipelines/:id/security-reports` | The latest scanner report per (tool, stage), their summed counts and `latestAt`; each report carries its own `createdAt`, so a slot the pipeline stopped refreshing is visible |
 | `DELETE` | `/pipelines/:id/security-reports?tool=<tool>[&stage=<stage>]` | Remove ONE report slot — a scanner the pipeline dropped or a stage it renamed, whose last counts would otherwise feed the scorecard forever (`pipelines:write`; audited `pipeline.security_report.delete`; 404 when the slot is empty; an omitted `stage` names the stage-less slot) |
+| `GET` | `/pipelines/:id/step-exemptions[?active=true]` | The pipeline's scan-step exemptions (the break-glass for a failing security step), newest first, each with its `status` (`pending`, `approved`, `rejected`, `revoked`, `expired`) and `active`. `?active=true` answers only the approved, unexpired ones as synth applies them (`stepKey`, `plugin`, `expiresAt`, `requestedBy`, `approvedBy`, `approval`) (`pipelines:read`) |
+| `POST` | `/pipelines/:id/step-exemptions` | Ask to exempt ONE security step: `{ stepKey, reason, days }` (`stepKey` is `<stageName>/<alias ?? name>`, reason 10–2000 characters, days 1–14). 400 `STEP_EXEMPTION_NOT_ALLOWED` for a step not in the pipeline or not a security step; 409 `STEP_EXEMPTION_EXISTS` when the step already has a pending or approved one (`pipelines:write`) |
+| `PUT` | `/pipelines/:id/step-exemptions/:exemptionId/review` | Approve or reject a pending request: `{ decision: 'approved' \| 'rejected', rejectionReason? }`. Two-person rule: the requester can't approve their own (403 `STEP_EXEMPTION_SELF_APPROVE`) unless they are an admin and the sole member of a single-seat account with no teams and no pending invitation (`approval: 'sole_member'`); the requester may always reject (withdraw) theirs. 409 `STEP_EXEMPTION_NOT_PENDING` once decided, revoked or lapsed (`compliance:write`, aal2, step-up) |
+| `DELETE` | `/pipelines/:id/step-exemptions/:exemptionId` | Revoke a pending or approved exemption; the step blocks again from the next run (`pipelines:write`) |
 | `GET` | `/pipelines/scorecard` | `reports:read` + `advanced_reporting`. Org maturity roll-up over a PAGE of the org's own pipelines (system samples and a parent's shared pipelines are not graded), most recently updated first. `?offset=` (default 0), `?limit=` (1..`ORG_SCORECARD_MAX_PIPELINES`, default that cap), `?project=`, `?pipelineName=`, and the scoring window `?from=`/`?to=`/`?tz=` (default the trailing 30 days). `rollup.pagination` = `{ offset, limit, total, hasMore, nextOffset }`; the aggregate stats cover the page. A computed page is reused per viewer for `ORG_SCORECARD_CACHE_SECONDS` (default 300 s) (`computedAt` says when) |
 
 ### Plugin Service
@@ -604,7 +608,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Pipeline Service — every route
 
-89 routes, from `frontend/src/generated/route-table/pipeline.json`.
+93 routes, from `frontend/src/generated/route-table/pipeline.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -633,6 +637,10 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `DELETE` | `/pipelines/:id/security-reports` | `pipelines:write` | `apiCalls` | `pipeline.security_report.delete` |
 | `GET` | `/pipelines/:id/security-reports` | `pipelines:read` | `apiCalls` | — |
 | `POST` | `/pipelines/:id/security-reports` | `pipelines:write`; scope `reporting:ingest` | `apiCalls` | `pipeline.security_report.upload` |
+| `GET` | `/pipelines/:id/step-exemptions` | `pipelines:read` | `apiCalls` | — |
+| `POST` | `/pipelines/:id/step-exemptions` | `pipelines:write` | `apiCalls` | `pipeline.step_exemption.request` |
+| `DELETE` | `/pipelines/:id/step-exemptions/:exemptionId` | `pipelines:write` | `apiCalls` | `pipeline.step_exemption.revoke` |
+| `PUT` | `/pipelines/:id/step-exemptions/:exemptionId/review` | `compliance:write`; MFA session (aal2); step-up | `apiCalls` | `pipeline.step_exemption.approve`, `pipeline.step_exemption.reject` |
 | `GET` | `/pipelines/:pipelineId/deploy-targets` | `pipelines:write` | `apiCalls` | — |
 | `POST` | `/pipelines/:pipelineId/deploys` | `pipelines:write`; MFA session (aal2); step-up | `apiCalls` | `pipeline.deploy.request` |
 | `GET` | `/pipelines/:pipelineId/deploys/:requestId` | `pipelines:read` | `apiCalls` | — |

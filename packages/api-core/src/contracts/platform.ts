@@ -14,6 +14,8 @@
  *  - `/internal/ai/*` — an org's AI switch, providers and decrypted key.
  *  - `/internal/kms-config/:orgId` — an org's per-org KMS config (pipeline's
  *    runner-signing-key encryption).
+ *  - `/internal/approvals/:orgId/context` — seat and team counts behind the
+ *    sole-member approval rule (pipeline's scan-step exemptions).
  *  - `/internal/ops/*` — the identity facts ops-center needs (an org's
  *    account root for feature quotas, and the audit-activity aggregations its
  *    dashboards render over platform's Mongo audit trail).
@@ -592,6 +594,24 @@ export const PLATFORM_INTERNAL = {
     auth: SERVICE_TOKEN,
     params: z.object({ orgId: orgIdParam }),
     response: z.object({ kmsConfig: PerOrgKmsConfigSchema.nullable() }),
+  }),
+  /**
+   * Who could approve an org's scan-step exemption besides its requester: the
+   * account's seat limit and the seats in use (distinct active members across
+   * the account's org and teams, plus pending invitations), and how many teams
+   * it has. The pipeline service allows a self-approval only for a sole member
+   * of a single-seat account (`seatLimit` 1, `seatsUsed` 1, no teams). Counts,
+   * never identities. 404 for an unknown org.
+   */
+  orgApprovalContext: defineInternalEndpoint({
+    id: 'platform.orgApprovalContext',
+    service: 'platform',
+    method: 'GET',
+    path: '/internal/approvals/:orgId/context',
+    callers: ['pipeline'],
+    auth: SERVICE_TOKEN,
+    params: z.object({ orgId: orgIdParam }),
+    response: z.object({ seatLimit: z.number().int(), seatsUsed: count, teams: count }),
   }),
   /**
    * The ACCOUNT ROOT of an org (the top of its team ancestry; a flat org is its

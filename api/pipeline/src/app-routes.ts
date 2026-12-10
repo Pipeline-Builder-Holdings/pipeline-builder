@@ -27,6 +27,7 @@ import { createRunnerLinkRoutes } from './routes/runner-link-routes.js';
 import { createInternalRunnerKeyRoutes, createRunnerJwksRoutes, createRunnerRoutes } from './routes/runner-routes.js';
 import { createScorecardRoutes } from './routes/scorecard-routes.js';
 import { createSecurityReportRoutes } from './routes/security-report-routes.js';
+import { createStepExemptionRoutes } from './routes/step-exemption-routes.js';
 import { createUpdatePipelineRoutes } from './routes/update-pipeline.js';
 import { createValidatePipelineRoutes } from './routes/validate-pipeline.js';
 
@@ -120,6 +121,7 @@ export function mountRoutes(app: Express, { quotaService }: PipelineRouteDeps): 
   //      so it must not fall into the shared pipelines:write chain below).
   app.use('/pipelines', createPluginUpgradeRoutes());
   app.use('/pipelines', createSecurityReportRoutes());
+  app.use('/pipelines', createStepExemptionRoutes());
   //    - remediation upgrades: `/:id/remediation-upgrades` (pipelines:read) and its
   //      apply / dismiss (pipelines:write), each self-guarded; claimed before `/:id`.
   app.use('/pipelines', createRemediationUpgradeRoutes());

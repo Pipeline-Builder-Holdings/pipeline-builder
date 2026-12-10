@@ -259,6 +259,29 @@ spec:
         - operation:
             paths: ["/internal/kms-config/*"]
 ---
+# GET /internal/approvals/:orgId/context — the seat and team counts behind the
+# sole-member approval rule for scan-step exemptions (counts only). Only
+# pipeline: it checks them when someone approves their own exemption request.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: platform-internal-approvals
+  namespace: pipeline-builder
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: platform
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/pipeline-builder/sa/pipeline
+      to:
+        - operation:
+            paths: ["/internal/approvals/*"]
+---
 # GET /internal/support/entitlement/:orgId — may this org open a support case,
 # and at what level? The message service owns the support thread, so it owns the
 # moment a case is opened, but it cannot decide entitlement on its own:

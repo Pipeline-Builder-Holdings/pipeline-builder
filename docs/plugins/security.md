@@ -40,6 +40,17 @@ flowchart LR
     bandit & gosec & govulncheck & brakeman & bundler-audit & cargo-audit & dotnet-security-scan & npm-audit --> Reports
 ```
 
+## Getting past a failing scan
+
+A failed scan stops the pipeline, and `failureBehavior: warn` is refused on a security step. When a team must ship anyway (a fix is coming from upstream, a finding is a false positive), it exempts the **one step**, for a short time, with a second person's approval:
+
+1. **Request** — `POST /api/pipelines/:id/step-exemptions` with `{ "stepKey": "Security/npm-audit", "reason": "…", "days": 7 }` (`pipelines:write`). The step must be a security step of that pipeline; `days` is at most 14; the reason is required.
+2. **Approve** — a *different* person with `compliance:write` approves it (`PUT …/step-exemptions/:exemptionId/review`, `{ "decision": "approved" }`, after a passkey step-up). The requester can't approve their own. The one exception: an admin who is the **sole member of a single-seat account** (no teams, no pending invitation) may, because no second approver can exist there; that approval is recorded as `sole_member`.
+3. **Effect** — from the pipeline's next run until the expiry, synth runs that step as non-blocking: the scan still runs and uploads its report, but its failure no longer stops the pipeline. The synth output names the step, who approved it and until when (`pipeline-builder:step-exempted`).
+4. **End** — it lapses on its own at the expiry, or anyone with `pipelines:write` revokes it earlier (`DELETE …/step-exemptions/:exemptionId`); either way the step blocks again from the next run.
+
+Every request, approval, rejection and revoke is in the audit log (`pipeline.step_exemption.*`). What it can't do: tell whether two accounts belong to two people — one person holding two accounts satisfies the two-person rule on a multi-seat account; the audit log names both accounts. An exemption covers the whole step, so a NEW finding in that step during the window also passes: keep it short.
+
 ## Open Source
 
 | Plugin | Type | Compute | Secrets | Key Env Vars |

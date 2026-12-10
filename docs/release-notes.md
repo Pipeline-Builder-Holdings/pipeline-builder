@@ -38,6 +38,8 @@ Check these before you roll the release out, and watch the last one straight aft
 
 4. **Remove `warn` / `ignore` from security steps in saved pipelines and templates.** From this release a pipeline or template that sets `failureBehavior: warn` or `ignore` on a `security` plugin's step can't be saved (`FAILURE_BEHAVIOR_NOT_ALLOWED`); that includes automatic plugin upgrades and remediation of that pipeline. Pipelines already deployed keep running unchanged (the step already ran as `fail`; synth now prints a warning). Before deploying, find them with **Check** on each pipeline, or `POST /pipelines/validate`, and remove the setting. The sample templates and the 27 security plugins that declared `warn` are fixed in this release (each plugin is a new patch version).
 
+5. **Create the `pipeline_step_exemptions` table on an existing database.** A fresh install gets it from `postgres-init.sql`; an existing one needs that file's `pipeline_step_exemptions` block applied (the `CREATE TABLE`, its three indexes, the table added to the own-org row-level-security policy and `FORCE ROW LEVEL SECURITY`). Until it exists, the exemption routes answer 500 and synth reads no exemptions, so every security step blocks as before.
+
 ## December 2026: a security step always stops the pipeline
 
 ### What changed
@@ -47,11 +49,12 @@ Check these before you roll the release out, and watch the last one straight aft
 - A plugin version's category can't be edited into or out of `security` (`409 PLUGIN_CATEGORY_LOCKED`); upload a new version.
 - The 27 security plugins that declared `failureBehavior: warn` are new patch versions declaring `fail`. What runs is unchanged.
 - The sample templates no longer set `warn` on their scan steps, and pin the new versions.
+- **Scan-step exemptions** (the break-glass): `GET/POST /pipelines/:id/step-exemptions`, `PUT …/:exemptionId/review` and `DELETE …/:exemptionId`, audited as `pipeline.step_exemption.*`. Synth reads the active ones; if it can't, every security step blocks as usual. The dashboard screen for them comes in a later release; until then use the API or the CLI.
 
 ### What you will see
 
 - A pipeline whose scan fails is red, as before. What changed is that a setting promising otherwise is refused when you save it, rather than silently ignored when the pipeline runs.
-- There is no way yet to let a pipeline pass past one specific finding of a scan step (risk acceptance covers plugin image vulnerabilities only). Fix the finding, or set the scan's own threshold where the plugin has one (for example `npm-audit`'s `AUDIT_LEVEL` metadata).
+- To ship past a failing scan, **exempt the step**: one security step of one pipeline, for at most 14 days, with a reason, approved by a second person with `compliance:write` (the sole member of a single-seat account may approve their own). The scan keeps running and reporting; its failure stops blocking from the next run until the exemption expires or is revoked. See [Getting past a failing scan](plugins/security.md#getting-past-a-failing-scan).
 
 ## December 2026: upgrade account connectors from the dashboard
 

@@ -762,6 +762,14 @@ export const REMOTE_AUDIT_ACTIONS = [
   // A member removed one (tool, stage) report slot of a pipeline — a dropped
   // scanner or renamed stage (`details`: tool, stage, the counts it carried).
   'pipeline.security_report.delete',
+  // Scan-step exemptions — the break-glass for a failing security step
+  // (`targetType` pipeline_step_exemption; `details`: pipelineId, stepKey,
+  // plugin, expiresAt, requester, and on approve `approval` two_person or
+  // sole_member with the seat counts — never the reason text).
+  'pipeline.step_exemption.request',
+  'pipeline.step_exemption.approve',
+  'pipeline.step_exemption.reject',
+  'pipeline.step_exemption.revoke',
   // ---- ops-center (the operations control plane split out of platform;
   // these were platform actions until the move, recorded with the same names) ----
   // Dashboards (ops-center controllers/dashboards.ts)
