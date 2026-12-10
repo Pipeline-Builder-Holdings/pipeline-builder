@@ -43,7 +43,7 @@ export { parsePlatformBaseUrl } from './config/infrastructure-config.js';
 export { ComputeType, PluginType, type MetaDataType, type Visibility, MetadataKeys, type MetadataKey } from './core/pipeline-types.js';
 export * from './core/role-types.js';
 export * from './core/security-group-types.js';
-export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, wrapCommandsForFailureBehavior, STEP_BOOTSTRAP_CMD } from './core/metadata-helpers.js';
+export { replaceNonAlphanumeric, extractMetadataEnv, resolveFailureBehavior, failureBehaviorPinned, wrapCommandsForFailureBehavior, STEP_BOOTSTRAP_CMD } from './core/metadata-helpers.js';
 export {
   BUILD_IMAGE_MANIFEST_ACTION,
   BUILD_IMAGE_MANIFEST_STAGE,

@@ -72,7 +72,7 @@ const StageStepSchema = StepCustomizationSchema.extend({
   metadata: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
   position: z.enum(['pre', 'post']).optional().describe('Step position: "pre" (before deploy) or "post" (after deploy)'),
   timeout: z.number().optional().describe('CodeBuild timeout in minutes'),
-  failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).optional().describe('What happens when this step fails: fail (stop), warn (log and continue), ignore (silent continue)'),
+  failureBehavior: z.enum(PLUGIN_FAILURE_BEHAVIORS).optional().describe('What happens when this step fails: fail (stop), warn (log and continue), ignore (silent continue). Never set on a security-category plugin: it always stops the pipeline'),
   // No `inputArtifact`: the pipeline reads it as an artifact KEY (stage, stage
   // alias, plugin, plugin alias and the plugin's output directory), which the
   // model cannot know — a step name there failed the synth.

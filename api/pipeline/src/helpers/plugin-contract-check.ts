@@ -35,7 +35,7 @@
  */
 
 import {
-  assessVersionVulns, createLogger, errorMessage, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
+  assessVersionVulns, createLogger, errorMessage, failureBehaviorProblem, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
   pluginRunsOwnImage, toolchainReleasePin,
   type ManagedToolchainPlugin, type PluginType, type VulnConsumptionPolicy, type VulnSeverity,
 } from '@pipeline-builder/api-core';
@@ -46,6 +46,7 @@ import {
   pluginLookupFilter,
   type ContractIssue,
   type ContractScopeProps,
+  type PluginStepRef,
 } from '@pipeline-builder/pipeline-core';
 import {
   acceptanceKey,
@@ -84,6 +85,8 @@ export interface ResolvedContractPlugin {
   publisher: string | null;
   name: string;
   version: string;
+  /** The version's category: a fail-only one refuses a step's `warn` / `ignore`. */
+  category?: string | null;
   requiredMetadata: string[];
   requiredVars: string[];
   metadataTypes: Record<string, 'string' | 'number' | 'bool' | 'json'>;
@@ -148,7 +151,7 @@ export interface StepContractViolation {
   /** Supplied keys whose value doesn't match the declared type. */
   invalid: Array<{ key: string; expected: string; message: string }>;
   /** Why the step's plugin can't resolve at all (not installed, blocked, yanked …). */
-  refusal?: { code: ResolutionRefusal['code'] | 'VALIDATION_ERROR' | 'TOOLCHAIN_PIN_VIA_RELEASE'; reason: string; message: string };
+  refusal?: { code: ResolutionRefusal['code'] | 'VALIDATION_ERROR' | 'TOOLCHAIN_PIN_VIA_RELEASE' | 'FAILURE_BEHAVIOR_NOT_ALLOWED'; reason: string; message: string };
 }
 
 /** The step fields a step-level report names. */
@@ -191,6 +194,20 @@ function buildImageStepViolation(step: StepIdentity, version: string): StepContr
   });
 }
 
+/**
+ * A step declaring `warn` / `ignore` on a plugin whose category always fails
+ * (api-core `failureBehaviorProblem`), or null. Refused rather than pinned at
+ * synth, so the saved pipeline says what it will do.
+ */
+function failureBehaviorViolation(step: PluginStepRef, plugin: ResolvedContractPlugin): StepContractViolation | null {
+  const message = failureBehaviorProblem(plugin.category, step.failureBehavior);
+  if (!message) return null;
+  return {
+    ...stepRefusal(step, plugin.version, { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message }),
+    plugin: qualifiedName(plugin),
+  };
+}
+
 /** What a step's reference resolves to: a plugin, a refusal, or nothing at all. */
 export type ContractResolution = { plugin: ResolvedContractPlugin } | { refusal: ResolutionRefusal } | null;
 
@@ -213,6 +230,7 @@ async function resolveManagedContractPlugin(name: ManagedToolchainPlugin, filter
       publisher: null,
       name: row.name,
       version: row.version,
+      category: row.category,
       requiredMetadata: (row.requiredMetadata ?? []) as string[],
       requiredVars: (row.requiredVars ?? []) as string[],
       metadataTypes: (row.metadataTypes ?? {}) as ResolvedContractPlugin['metadataTypes'],
@@ -262,6 +280,7 @@ async function resolveOwnRow(filter: Partial<PluginFilter>, orgId: string, paren
       orgId: schema.plugin.orgId,
       name: schema.plugin.name,
       version: schema.plugin.version,
+      category: schema.plugin.category,
       requiredMetadata: schema.plugin.requiredMetadata,
       requiredVars: schema.plugin.requiredVars,
       metadataTypes: schema.plugin.metadataTypes,
@@ -339,6 +358,7 @@ export async function resolveContractPlugin(
       publisher: res.publisher.handle,
       name: res.listing.name,
       version: res.version.version,
+      category: record.category as string | null,
       requiredMetadata: record.requiredMetadata as string[],
       requiredVars: record.requiredVars as string[],
       metadataTypes: record.metadataTypes as ResolvedContractPlugin['metadataTypes'],
@@ -526,6 +546,8 @@ export async function checkPluginContracts(
       continue;
     }
     resolvedSteps.push({ path: step.path, step: step.label, plugin: resolution.plugin });
+    const behavior = failureBehaviorViolation(step, resolution.plugin);
+    if (behavior) violations.push(behavior);
     const issues = checkPluginContract(resolution.plugin, scope);
     if (issues.length > 0) violations.push(toViolation(step.path, step.label, resolution.plugin, issues));
   }
@@ -534,6 +556,19 @@ export async function checkPluginContracts(
     ? [{ step, plugin: plugin.publisher ? `${plugin.publisher}/${plugin.name}` : plugin.name, secrets: plugin.requiredSecrets! }]
     : []));
   return { violations, vulnerabilities, unresolved, secretNeeds };
+}
+
+/**
+ * Only the failure-behavior refusals of {@link checkPluginContracts}, for a
+ * pipeline TEMPLATE save: a template is checked for the rule every pipeline it
+ * makes must meet, but not for the contract keys its inputs fill in later.
+ * Resolves nothing when no step declares `warn` / `ignore`.
+ */
+export async function checkStepFailureBehaviors(props: unknown, orgId: string, parentOrgId?: string): Promise<StepContractViolation[]> {
+  const declared = collectPluginSteps(props).some((s) => s.failureBehavior !== undefined && s.failureBehavior !== 'fail');
+  if (!declared) return [];
+  const { violations } = await checkPluginContracts(props, orgId, parentOrgId);
+  return violations.filter((v) => v.refusal?.code === 'FAILURE_BEHAVIOR_NOT_ALLOWED');
 }
 
 /** One-line-per-step summary for the 400 message. */

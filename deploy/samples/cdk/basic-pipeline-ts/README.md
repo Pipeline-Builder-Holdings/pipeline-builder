@@ -11,7 +11,7 @@ The simplest possible `PipelineBuilder` usage in TypeScript. Creates a self-muta
 - Defining `global` metadata for pipeline-wide CDK settings
 - Creating multiple stages with `pre` and `post` positioned steps
 - Using `filter` on plugin references for version and access control
-- Setting per-step `timeout`, `failureBehavior`, and `commands`
+- Setting per-step `timeout` and `commands` (the Snyk step sets no `failureBehavior`: a security step always stops the pipeline when it fails)
 - Overriding compute type via `aws:cdk:codebuild:buildenvironment:computetype`
 
 ## Key Imports

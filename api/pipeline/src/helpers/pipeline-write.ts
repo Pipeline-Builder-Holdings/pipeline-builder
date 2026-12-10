@@ -105,10 +105,12 @@ export async function validatePipelineWrite(
   if (pin) return { rejection: pin };
   const { refusals, warnings, unresolved } = await checkPipelinePlugins(body.props, orgId, parentOrgId, pipelineId);
   if (refusals.length > 0) {
+    // Only failure-behavior refusals: say exactly that (same code as a template save).
+    const onlyBehavior = refusals.every((r) => r.refusal?.code === 'FAILURE_BEHAVIOR_NOT_ALLOWED');
     return {
       rejection: {
         status: 400,
-        code: ErrorCode.TEMPLATE_CONTRACT_VIOLATION,
+        code: onlyBehavior ? ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED : ErrorCode.TEMPLATE_CONTRACT_VIOLATION,
         message: formatContractViolations(refusals),
         details: { steps: refusals },
       },

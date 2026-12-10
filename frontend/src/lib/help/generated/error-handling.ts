@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 891499e354f7affd5e8c0d18dddf38b2abc11e75a7b196b4307f955c5243ac7b
+// SOURCE-SHA256: fd4d5138dec1def93c24f09c51bb4e85e81ce015b6996f1ccb0ea6d6da350aa8
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -668,6 +668,38 @@ export const errorHandlingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Pipeline create and update report the install codes per step in a single 400: every qualified plugin reference (one with publisher) that isn't installed, is blocked by policy or can't resolve is listed with its reason. See Plugin Installing."
+        },
+        {
+          "type": "text",
+          "content": "Failure behavior of security steps"
+        },
+        {
+          "type": "text",
+          "content": "A security plugin always stops the pipeline when its scan fails. The platform refuses a setting it would not honor rather than overriding it quietly."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "code",
+            "Status",
+            "When"
+          ],
+          "rows": [
+            [
+              "FAILURE_BEHAVIOR_NOT_ALLOWED",
+              "400",
+              "failureBehavior: warn or ignore on a step whose plugin's category is security, on a pipeline create, update, bulk or Check, or a pipeline template create or update; details.steps[] names each step (its refusal.code is the same). Also a plugin upload or plugin validate whose spec sets warn or ignore on a security plugin. Remove failureBehavior from the step. Instantiating a template reports it as an error plugin warning instead"
+            ],
+            [
+              "PLUGIN_CATEGORY_LOCKED",
+              "409",
+              "PUT /plugins/:id (or a bulk update, per row) would move an existing version's category into or out of security, which would change how every pipeline using that version fails. details: from, to. Upload a new version with the category you want"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "content": "A pipeline saved before this rule, or a CDK props file that never went through the API, still deploys: synth runs the step as fail and prints a pipeline-builder:failure-behavior-pinned warning naming the step."
         }
       ]
     },

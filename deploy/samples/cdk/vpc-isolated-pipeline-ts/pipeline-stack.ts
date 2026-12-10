@@ -165,7 +165,6 @@ export class VpcIsolatedPipelineStack extends Stack {
                 metadata: { TRIVY_SEVERITY: 'HIGH,CRITICAL' },
               },
               position: 'post',
-              failureBehavior: 'warn',
               commands: ['trivy image --severity HIGH,CRITICAL acmecorp/internal-api:latest'],
             },
           ],

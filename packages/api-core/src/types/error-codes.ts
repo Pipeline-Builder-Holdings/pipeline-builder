@@ -142,6 +142,10 @@ export enum ErrorCode {
   TOOLCHAIN_RELEASE_NOT_ELIGIBLE = 'TOOLCHAIN_RELEASE_NOT_ELIGIBLE',
   /** A managed `cdk-synth` step carries its own version; pin the release instead. */
   TOOLCHAIN_PIN_VIA_RELEASE = 'TOOLCHAIN_PIN_VIA_RELEASE',
+  /** `warn` / `ignore` on a step or plugin whose category always fails (`FAIL_ONLY_PLUGIN_CATEGORIES`). */
+  FAILURE_BEHAVIOR_NOT_ALLOWED = 'FAILURE_BEHAVIOR_NOT_ALLOWED',
+  /** An edit would move an existing version's category into or out of `FAIL_ONLY_PLUGIN_CATEGORIES`. */
+  PLUGIN_CATEGORY_LOCKED = 'PLUGIN_CATEGORY_LOCKED',
   /** Yanking the platform default with no live previous default to restore. */
   TOOLCHAIN_DEFAULT_REQUIRED = 'TOOLCHAIN_DEFAULT_REQUIRED',
   /** `expectedCurrentDefault` did not match the current platform default. */
@@ -404,6 +408,8 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.TOOLCHAIN_USE_CONSOLE]: 400,
   [ErrorCode.TOOLCHAIN_RELEASE_NOT_ELIGIBLE]: 400,
   [ErrorCode.TOOLCHAIN_PIN_VIA_RELEASE]: 400,
+  [ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED]: 400,
+  [ErrorCode.PLUGIN_CATEGORY_LOCKED]: 409,
   [ErrorCode.TOOLCHAIN_NO_DEFAULT]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_CHANGED]: 409,

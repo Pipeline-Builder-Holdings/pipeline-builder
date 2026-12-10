@@ -609,6 +609,38 @@ describe('PUT /plugins/bulk/update — deactivation notice parity with single up
 // Single update marks every edited catalog field's provenance `user`
 // (catalogEditColumns); bulk used to write the value and leave the provenance
 // claiming it was derived, so a later re-derive could overwrite the edit.
+describe('PUT /plugins/bulk/update — category lock (same rule as single update)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockVersionImmutability.mockResolvedValue(null);
+  });
+
+  const admin = { sub: 'u-1', isSuperAdmin: true };
+
+  it('skips a row whose category would move into or out of security with a per-item 409', async () => {
+    mockFindByIds.mockResolvedValue([
+      { id: P1, orgId: 'org-1', visibility: 'org', category: 'security' },
+      { id: P2, orgId: 'org-1', visibility: 'org', category: 'testing' },
+    ]);
+    mockUpdateMany.mockResolvedValue([{ id: P2 }]);
+    const { res, json } = makeRes();
+    await getUpdateHandler()({ user: admin, body: { ids: [P1, P2], data: { category: 'quality' } } }, res);
+
+    expect(mockUpdateMany).toHaveBeenCalledWith({ id: [P2] }, expect.anything(), 'org-1', 'u-1', expect.anything());
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({
+      data: { updated: 1, skipped: [{ id: P1, reason: 'category_locked', statusCode: 409, code: 'PLUGIN_CATEGORY_LOCKED' }] },
+    }));
+  });
+
+  it('leaves rows alone when no category is sent', async () => {
+    mockFindByIds.mockResolvedValue([{ id: P1, orgId: 'org-1', visibility: 'org', category: 'security' }]);
+    mockUpdateMany.mockResolvedValue([{ id: P1 }]);
+    const { res, json } = makeRes();
+    await getUpdateHandler()({ user: admin, body: { ids: [P1], data: { isActive: false } } }, res);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ data: { updated: 1, skipped: [] } }));
+  });
+});
+
 describe('PUT /plugins/bulk/update — metadataSources provenance parity with single update', () => {
   beforeEach(() => {
     jest.clearAllMocks();

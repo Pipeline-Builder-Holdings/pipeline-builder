@@ -798,6 +798,36 @@ describe('ai-generation-service', () => {
       ]);
     });
 
+    it('removes warn / ignore from a security step, with a visible note; keeps warn elsewhere', async () => {
+      streamReturning({
+        ...mockAIOutput,
+        stages: [{
+          stageName: 'Checks',
+          steps: [
+            { plugin: { name: 'npm-audit' }, failureBehavior: 'warn' },
+            { plugin: { name: 'eslint' }, failureBehavior: 'warn' },
+            { plugin: { name: 'git-secrets' }, failureBehavior: 'fail' },
+          ],
+        }],
+      });
+      const p0 = baseRequest.plugins[0]!;
+      const result = await generatePipelineConfig({
+        ...baseRequest,
+        plugins: [
+          ...baseRequest.plugins,
+          { ...p0, name: 'npm-audit', category: 'security' },
+          { ...p0, name: 'eslint', category: 'quality' },
+          { ...p0, name: 'git-secrets', category: 'security' },
+        ],
+      }, CALL);
+      const steps = (result.props as any).stages[0].steps;
+      expect(steps[0]).not.toHaveProperty('failureBehavior');
+      expect(steps[1].failureBehavior).toBe('warn');
+      expect(steps[2].failureBehavior).toBe('fail');
+      expect(result.validationWarnings).toContain('Step "npm-audit": failureBehavior "warn" removed — a security step always stops the pipeline when it fails');
+      expect(systemText(mockStreamText.mock.calls[0][0])).toContain('never set failureBehavior on a security step');
+    });
+
     // The synth step is the pipeline's own CDK synthesis. A model that put the
     // APP's build plugin there (seen live: "python" with filter.version) got it
     // renamed to cdk-synth with the version kept — saving then refused the draft

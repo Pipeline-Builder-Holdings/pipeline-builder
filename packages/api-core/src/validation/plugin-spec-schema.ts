@@ -19,7 +19,7 @@ import {
 } from './plugin-catalog-metadata.js';
 import {
   PLUGIN_CHANGELOG_MAX_BYTES, PLUGIN_COMPUTE_TYPES, PLUGIN_FAILURE_BEHAVIORS, PLUGIN_TYPES, TOOLCHAIN_METADATA_PREFIX,
-  isManagedToolchainPlugin,
+  failureBehaviorProblem, isManagedToolchainPlugin,
 } from '../types/plugin-catalog.js';
 import { isReservedSecretName } from '../types/reserved-secrets.js';
 
@@ -200,6 +200,11 @@ export const PluginSpecSchema = z.object({
   sourceDigest: z.string().regex(PLUGIN_SOURCE_DIGEST_PATTERN, { message: 'must be a sha256 hex digest' }).optional(),
 }).strict().superRefine((spec, ctx) => {
   for (const issue of buildImageSpecProblems(spec)) ctx.addIssue({ code: 'custom', path: [issue.path], message: issue.message });
+  // A security plugin's default failureBehavior is what every step that doesn't
+  // set its own runs with: refused here (upload, `plugin validate`, publish)
+  // rather than pinned silently at synth.
+  const behavior = failureBehaviorProblem(spec.category, spec.failureBehavior);
+  if (behavior) ctx.addIssue({ code: 'custom', path: ['failureBehavior'], message: behavior });
 });
 export type PluginSpecInput = z.infer<typeof PluginSpecSchema>;
 

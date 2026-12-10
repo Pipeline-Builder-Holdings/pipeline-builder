@@ -18,7 +18,7 @@ Practical workflows for developers building pipelines, with copy-paste blocks fo
 - **A pipeline becomes a short list of selections** instead of hand-written CodeBuild, IAM and Docker plumbing.
 - **Five ways in, one result.** Dashboard, AI prompt, CLI, REST API and CDK construct all produce the same native AWS resources.
 - **Pin your plugin versions with a `filter`.** It is what makes a pipeline reproducible.
-- **`failureBehavior: warn`** is how you add an advisory check without blocking the build.
+- **`failureBehavior: warn`** is how you add an advisory check without blocking the build — on any step except a security plugin, which always stops the pipeline when its scan fails (`warn`/`ignore` there is refused with `FAILURE_BEHAVIOR_NOT_ALLOWED`).
 - **Compute is per step.** Override it for the heavy stages rather than sizing the whole pipeline up.
 - **The catalog blocks below are meant to be copied**, then trimmed — every one is a working stage.
 
@@ -476,6 +476,8 @@ The webhook URL is the plugin's required `SLACK_WEBHOOK_URL` secret — create i
 // Ignore failures silently
 { "plugin": { "name": "spotbugs" }, "failureBehavior": "ignore" }
 ```
+
+`warn` and `ignore` are for non-security checks such as `spotbugs` (a `quality` plugin). A `security` plugin (`npm-audit`, `trivy`, `git-secrets`, …) always stops the pipeline when its scan fails: a step that sets `warn` or `ignore` on one is refused with `400 FAILURE_BEHAVIOR_NOT_ALLOWED`, naming the step.
 
 ### Custom Compute Size
 

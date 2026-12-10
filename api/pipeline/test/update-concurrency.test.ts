@@ -57,7 +57,11 @@ jest.unstable_mockModule('../src/helpers/pipeline-update-compliance.js', () => (
   isComplianceRelevantUpdate: () => false,
   checkPipelineUpdateCompliance: async () => ({ status: 'ok' }),
 }));
-jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({ recordPipelineResolution: async () => undefined }));
+jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
+  recordPipelineResolution: async () => undefined,
+  checkStepFailureBehaviors: async () => [],
+  formatContractViolations: () => '',
+}));
 jest.unstable_mockModule('../src/helpers/plugin-save-check.js', () => ({ checkPipelinePlugins: async () => ({ refusals: [], warnings: [] }) }));
 
 const { ConcurrencyConflictError } = await import('@pipeline-builder/api-core');

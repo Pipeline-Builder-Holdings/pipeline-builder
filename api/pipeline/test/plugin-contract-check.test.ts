@@ -48,7 +48,7 @@ jest.unstable_mockModule('@pipeline-builder/pipeline-data', () => stubModule('@p
   },
 }));
 
-const { checkPluginContracts, formatContractViolations, recordPipelineResolution, requiredSecretNames, resolveContractPlugin, setContractListingSourceForTests } =
+const { checkPluginContracts, checkStepFailureBehaviors, formatContractViolations, recordPipelineResolution, requiredSecretNames, resolveContractPlugin, setContractListingSourceForTests } =
   await import('../src/helpers/plugin-contract-check.js');
 
 /** The refusing half of the save-time check. */
@@ -149,6 +149,19 @@ describe('listed plugins', () => {
     results = [[]];
     const violations = await contractViolations({ stages: [{ stageName: 'd', steps: [{ plugin: { name: 'helm-deploy' } }] }] }, 'org-a');
     expect(violations).toEqual([expect.objectContaining({ plugin: 'pipeline-builder/helm-deploy', version: '1.0.0', missing: ['vars.cluster'] })]);
+  });
+
+  it('refuses warn on an Official listing whose category is security', async () => {
+    setContractListingSourceForTests(listingSource({
+      publishers: [official],
+      listings: [{ id: 'l-n', publisherId: 'pub-o', name: 'npm-audit', state: 'listed', category: 'security' }],
+      versions: [version('l-n', '1.0.5', { requiredVars: [], category: 'security' })],
+    }));
+    results = [[]];
+    const violations = await contractViolations({ stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' }, failureBehavior: 'warn' }] }] }, 'org-a');
+    expect(violations).toEqual([expect.objectContaining({
+      plugin: 'pipeline-builder/npm-audit', version: '1.0.5', refusal: expect.objectContaining({ code: 'FAILURE_BEHAVIOR_NOT_ALLOWED' }),
+    })]);
   });
 
   it('resolves a publisher reference only through its install, and reports a refusal per step', async () => {
@@ -431,6 +444,50 @@ describe('managed cdk-synth', () => {
     await recordPipelineResolution('pipe-1', 'org-a', undefined, { toolchain: { release: '1.3.0' }, synth: { plugin: { name: 'cdk-synth' } } });
     expect(mockManagedHalf).toHaveBeenCalledWith({ orgId: 'org-a' }, 'cdk-synth', { releasePin: '1.3.0' });
     expect(mockReplaceResolution).toHaveBeenCalledWith('pipe-1', [expect.objectContaining({ pluginName: 'cdk-synth', resolvedVersion: '1.3.0' })]);
+  });
+});
+
+describe('failureBehavior on a security step', () => {
+  const props = (failureBehavior?: string) => ({
+    stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' }, ...(failureBehavior ? { failureBehavior } : {}) }] }],
+  });
+
+  it.each(['warn', 'ignore'])('refuses %s, naming the step and the fix', async (b) => {
+    results = [[plugin({ name: 'npm-audit', version: '1.0.5', category: 'security' })]];
+    const violations = await contractViolations(props(b), 'org-a');
+    expect(violations).toEqual([expect.objectContaining({
+      path: 'stages[0].steps[0]',
+      step: 'Security/npm-audit',
+      plugin: 'npm-audit',
+      version: '1.0.5',
+      refusal: expect.objectContaining({ code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category' }),
+    })]);
+    expect(formatContractViolations(violations)).toContain('Security/npm-audit (npm-audit): failureBehavior "' + b + '" is not allowed on a security plugin');
+  });
+
+  it('accepts fail, no failureBehavior, and warn on a non-security plugin', async () => {
+    results = [[plugin({ name: 'npm-audit', category: 'security' })]];
+    await expect(contractViolations(props('fail'), 'org-a')).resolves.toEqual([]);
+    results = [[plugin({ name: 'npm-audit', category: 'security' })]];
+    await expect(contractViolations(props(), 'org-a')).resolves.toEqual([]);
+    captured.length = 0;
+    results = [[plugin({ name: 'npm-audit', category: 'quality' })]];
+    await expect(contractViolations(props('warn'), 'org-a')).resolves.toEqual([]);
+  });
+
+  describe('checkStepFailureBehaviors (template saves)', () => {
+    it('resolves nothing when no step declares warn / ignore', async () => {
+      await expect(checkStepFailureBehaviors(props(), 'org-a')).resolves.toEqual([]);
+      await expect(checkStepFailureBehaviors(props('fail'), 'org-a')).resolves.toEqual([]);
+      expect(captured).toHaveLength(0);
+    });
+
+    it('returns only the failure-behavior refusals, not unmet contract keys', async () => {
+      results = [[plugin({ name: 'npm-audit', category: 'security', requiredVars: ['TEAM'] })]];
+      const violations = await checkStepFailureBehaviors(props('warn'), 'org-a');
+      expect(violations).toHaveLength(1);
+      expect(violations[0]!.refusal?.code).toBe('FAILURE_BEHAVIOR_NOT_ALLOWED');
+    });
   });
 });
 

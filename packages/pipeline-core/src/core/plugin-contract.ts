@@ -192,6 +192,8 @@ export interface PluginStepRef {
   readonly publisher?: string;
   readonly alias?: string;
   readonly filter?: Readonly<Record<string, unknown>>;
+  /** The STEP's own `failureBehavior` as written (stage steps only; the synth step has none). */
+  readonly failureBehavior?: unknown;
 }
 
 function toRef(raw: unknown, path: string, label: (name: string, alias?: string, publisher?: string) => string): PluginStepRef | null {
@@ -239,7 +241,8 @@ export function collectPluginSteps(props: unknown): PluginStepRef[] {
     steps.forEach((step, j) => {
       const ref = toRef(asRecord(step).plugin, `stages[${i}].steps[${j}]`,
         (name, alias, publisher) => pluginStepLabel(stageName, { name, alias, publisher }));
-      if (ref) out.push(ref);
+      const failureBehavior = asRecord(step).failureBehavior;
+      if (ref) out.push(failureBehavior !== undefined ? { ...ref, failureBehavior } : ref);
     });
   });
   return out;

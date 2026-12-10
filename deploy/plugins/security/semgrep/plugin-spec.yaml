@@ -6,11 +6,11 @@ keywords:
   - custom-rules
   - vulnerability
 category: security
-version: 1.0.4
+version: 1.0.5
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
-failureBehavior: warn
+failureBehavior: fail
 secrets:
   - name: SEMGREP_APP_TOKEN
     required: false
@@ -64,6 +64,7 @@ network:
     - "semgrep.dev"
     - "metrics.semgrep.dev"
 changelog: |
+  1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-11-25 — Semgrep 1.187.0; mcp raised to 1.30.0 (clears GHSA-qx49-fqc8-xw99, High). Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.3: Pin refresh 2026-11-18 — Semgrep 1.186.0.
   1.0.2: Pin refresh 2026-11-13 — Semgrep 1.185.0.

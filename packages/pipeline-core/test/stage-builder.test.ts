@@ -12,6 +12,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { App, Stack } from 'aws-cdk-lib';
+import { Annotations, Match } from 'aws-cdk-lib/assertions';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { StageOptions } from '../src/pipeline/step-types.js';
 
@@ -24,9 +25,6 @@ const createCodeBuildStepMock = jest.fn(
 jest.unstable_mockModule('../src/core/pipeline-helpers.js', () => ({
   createCodeBuildStep: createCodeBuildStepMock,
   merge: (...sources: Array<Record<string, unknown>>) => Object.assign({}, ...sources),
-  // Real-equivalent: scan/security categories pin to 'fail', else the authored value.
-  resolveFailureBehavior: (category?: string, authored?: string) =>
-    (category && /scan|security|sast|dast|vuln|secret/i.test(category) ? 'fail' : (authored ?? 'fail')),
   // Referenced by infrastructure-config (pulled in transitively via app-config).
   getComputeType: () => 'BUILD_GENERAL1_SMALL',
 }));
@@ -188,6 +186,27 @@ describe('StageBuilder.addStage', () => {
     expect(first.failureBehavior).toBe('ignore');
     expect(second.timeout).toBe(5);
     expect(second.failureBehavior).toBe('fail');
+  });
+
+  it('runs a security step declared warn/ignore as fail, and says so in the synth output', () => {
+    const { builder, pipeline } = makeBuilder({
+      pluginResolver: (ref: any) => mockPlugin({ name: ref.name, category: ref.name === 'scan' ? 'security' : 'testing', failureBehavior: 'fail' }),
+    });
+
+    builder.addStage(pipeline as any, {
+      stageName: 'Security',
+      steps: [
+        { plugin: { name: 'scan' }, failureBehavior: 'warn' },
+        { plugin: { name: 'unit' }, failureBehavior: 'warn' }, // not a security plugin: kept
+      ],
+    });
+
+    const [scan, unit] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
+    expect(scan.failureBehavior).toBe('fail');
+    expect(unit.failureBehavior).toBe('warn');
+    const warnings = Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('failureBehavior'));
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings[0].entry.data)).toContain('Security/scan');
   });
 
   describe('artifact guards', () => {

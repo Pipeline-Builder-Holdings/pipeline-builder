@@ -146,6 +146,22 @@ describe('collectPluginSteps / pluginLookupFilter', () => {
     ]);
   });
 
+  it('carries a stage step\'s own failureBehavior (the save-time rule reads it)', () => {
+    const props = {
+      stages: [{
+        stageName: 'Security',
+        steps: [
+          { plugin: { name: 'npm-audit' }, failureBehavior: 'warn' },
+          { plugin: { name: 'trivy' } },
+        ],
+      }],
+    };
+    expect(collectPluginSteps(props)).toEqual([
+      { path: 'stages[0].steps[0]', label: 'Security/npm-audit', name: 'npm-audit', failureBehavior: 'warn' },
+      { path: 'stages[0].steps[1]', label: 'Security/trivy', name: 'trivy' },
+    ]);
+  });
+
   it('labels a step the one way every per-step record keys on', () => {
     expect(pluginStepLabel(null, { name: 'cdk-synth', alias: 'x' })).toBe('synth');
     expect(pluginStepLabel('Build', { name: 'trivy', alias: 'scan' })).toBe('Build/scan');

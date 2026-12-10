@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  audited, getParam, ErrorCode, isSystemAdmin, requireVisibilityWriteAccess, resolveVisibility, sendBadRequest, sendError, sendSuccess,
+  isFailOnlyCategory, audited, getParam, ErrorCode, isSystemAdmin, requireVisibilityWriteAccess, resolveVisibility, sendBadRequest, sendError, sendSuccess,
   userHasPermission, validateBody, PluginUpdateSchema, pickDefined, sendEntityNotFound, actorId,
   PLUGIN_CATALOG_FIELDS, contractKeysMessage, findContractKeys, type MetadataSources, type PluginCatalogField,
   proposable, recordAudit, withProposalProvenance,
@@ -158,6 +158,17 @@ export function createUpdatePluginRoutes(): Router {
           : 'This plugin version is referenced by a publish request; its catalog details and visibility are frozen with it.',
         ErrorCode.PLUGIN_VERSION_FROZEN);
       }
+    }
+
+    // A version's category decides whether its steps may be warn / ignore
+    // (FAIL_ONLY_PLUGIN_CATEGORIES): moving it into or out of that list would change
+    // how every pipeline already running it fails. That takes a new version.
+    if (Object.prototype.hasOwnProperty.call(body, 'category')
+      && isFailOnlyCategory(existing.category) !== isFailOnlyCategory(body.category ?? null)) {
+      return sendError(res, 409,
+        `This version's category can't change from "${existing.category ?? 'unknown'}" to "${body.category ?? 'unknown'}": `
+        + 'a security plugin always stops the pipeline when it fails, so the change would alter how pipelines that use this version run. Upload a new version with the category you want.',
+        ErrorCode.PLUGIN_CATEGORY_LOCKED, { from: existing.category ?? null, to: body.category ?? null });
     }
 
     // A yanked version's lifecycle is the yank's; it is not editable here.

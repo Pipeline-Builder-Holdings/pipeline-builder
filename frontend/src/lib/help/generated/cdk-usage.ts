@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d2c05ec9da93b105cd7358e32e86cd6921e04bee534c152e51975907f9e48815
+// SOURCE-SHA256: d8f81e9b8eda23711be0b4b353f898de054859a1ae567b8e42ac7b646e897349
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -344,7 +344,7 @@ export const cdkUsageTopic: HelpTopic = {
               "`'fail' \\",
               "'warn' \\",
               "'ignore'`",
-              "Override plugin default"
+              "Override plugin default. A security plugin always runs as 'fail': synth prints a pipeline-builder:failure-behavior-pinned warning for warn/ignore, and the pipeline API refuses it"
             ],
             [
               "metadata",

@@ -291,6 +291,30 @@ describe('POST /pipelines (create)', () => {
     expect(mockCreateAsDefault).not.toHaveBeenCalled();
   });
 
+  it('answers 400 FAILURE_BEHAVIOR_NOT_ALLOWED when every refusal is a security step set to warn / ignore', async () => {
+    const steps = [{
+      path: 'stages[0].steps[0]',
+      step: 'Security/npm-audit',
+      plugin: 'npm-audit',
+      version: '1.0.5',
+      missing: [],
+      invalid: [],
+      refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'failureBehavior "warn" is not allowed on a security plugin' },
+    }];
+    mockFindContractViolations.mockResolvedValueOnce(steps);
+    const res = mockRes();
+    await handler(mockReq({ body: { project: 'my-project', organization: 'my-org', props: { synth: { plugin: { name: 'cdk-synth' } } } } }), res);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', steps }));
+    expect(mockCreateAsDefault).not.toHaveBeenCalled();
+
+    // Mixed with another refusal: the general contract code, every step listed.
+    mockFindContractViolations.mockResolvedValueOnce([...steps, { path: 'synth', step: 'synth', plugin: 'cdk-synth', version: '1.0.0', missing: ['vars.branch'], invalid: [] }]);
+    const mixed = mockRes();
+    await handler(mockReq({ body: { project: 'my-project', organization: 'my-org', props: { synth: { plugin: { name: 'cdk-synth' } } } } }), mixed);
+    expect(mixed.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'TEMPLATE_CONTRACT_VIOLATION' }));
+  });
+
   it('passes a team caller\'s parent org to the contract resolution', async () => {
     mockCreateAsDefault.mockResolvedValue({ id: 'uuid-1', visibility: 'org' });
     const props = { synth: { plugin: { name: 'cdk-synth' } } };

@@ -123,7 +123,6 @@ export class BasicPipelineStack extends Stack {
                 metadata: { SNYK_SEVERITY_THRESHOLD: 'high' },
               },
               position: 'pre',
-              failureBehavior: 'warn',
               commands: ['npm install -g snyk', 'snyk test --severity-threshold=high'],
             },
             {

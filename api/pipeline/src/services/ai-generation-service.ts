@@ -14,7 +14,7 @@ import {
   tokenUsage,
 } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
-import { createLogger, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
+import { createLogger, failureBehaviorProblem, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { PipelineGenerationSchema } from './generation-schema.js';
 import type { PluginSummary } from './plugin-catalog.js';
@@ -40,7 +40,7 @@ export class AIEmptyOutputError extends Error {
  * recorded on every `pipeline.ai.generate` audit row and returned with each
  * result, so a change in output quality can be traced to the prompt that made it.
  */
-export const PIPELINE_PROMPT_VERSION = 'pipeline-generate@6';
+export const PIPELINE_PROMPT_VERSION = 'pipeline-generate@7';
 
 /**
  * Sampling temperature for a structured config draft: low, so the same request
@@ -194,7 +194,7 @@ The plugins you may use are listed in the "Available Plugins" section that follo
 7. Only include fields the user explicitly or implicitly requested. Omit optional fields with no value.
 8. If the user mentions environment variables, include them in the env field of the relevant step.
 9. If the user does not specify a pipeline name, omit it (the system will auto-generate one).
-10. Choose the most appropriate plugin based on description, keywords, category, and env vars. The list is ordered best-first: when several plugins fit equally, prefer trust "own", then "official", then "verified", then the higher health score; avoid PAUSED or UNMAINTAINED plugins unless the user asks for them by name. Prefer plugins with a clean vulnerability scan: avoid UNSCANNED and STALE SCAN plugins whenever a plugin without either tag fits the step. A plugin tagged NEEDS SECRET runs only once that secret is stored in the AWS account the pipeline deploys to: use one only when the user asks for that tool, or when no plugin without the tag fits the step. Prefer plugins whose keywords match the user's technology stack. Use category to select appropriate plugins for each pipeline stage purpose (e.g., "testing" plugins for test stages, "security" for scan stages). Use failureBehavior on steps when the user indicates a step is optional or should not block the pipeline. Use "defaults.network" only when the user gives a VPC ID: {type: "subnetIds", options: {vpcId, subnetIds}} when they also give subnet IDs, else {type: "vpcId", options: {vpcId}}; never invent an ID. Use "codecommit" source type when the user references an AWS CodeCommit repository.
+10. Choose the most appropriate plugin based on description, keywords, category, and env vars. The list is ordered best-first: when several plugins fit equally, prefer trust "own", then "official", then "verified", then the higher health score; avoid PAUSED or UNMAINTAINED plugins unless the user asks for them by name. Prefer plugins with a clean vulnerability scan: avoid UNSCANNED and STALE SCAN plugins whenever a plugin without either tag fits the step. A plugin tagged NEEDS SECRET runs only once that secret is stored in the AWS account the pipeline deploys to: use one only when the user asks for that tool, or when no plugin without the tag fits the step. Prefer plugins whose keywords match the user's technology stack. Use category to select appropriate plugins for each pipeline stage purpose (e.g., "testing" plugins for test stages, "security" for scan stages). Use failureBehavior on steps when the user indicates a step is optional or should not block the pipeline, except on a plugin whose category is "security": a failed scan always stops the pipeline, so never set failureBehavior on a security step. Use "defaults.network" only when the user gives a VPC ID: {type: "subnetIds", options: {vpcId, subnetIds}} when they also give subnet IDs, else {type: "vpcId", options: {vpcId}}; never invent an ID. Use "codecommit" source type when the user references an AWS CodeCommit repository.
 11. When the user needs Docker in builds (e.g., building Docker images, running containers), include Docker metadata in the global field:
    - "aws:cdk:pipelines:codepipeline:dockerenabledforsynth": true
    - "aws:cdk:codebuild:buildenvironment:privileged": true
@@ -284,10 +284,21 @@ function validateGeneratedPlugins(
   }
 
   // Check stage step plugins and enforce filter.isDefault
-  const stages = props.stages as Array<{ steps?: Array<{ plugin?: { name?: string; publisher?: string; filter?: Record<string, unknown> } }> }> | undefined;
+  const stages = props.stages as Array<{ steps?: Array<{ plugin?: { name?: string; publisher?: string; filter?: Record<string, unknown> }; failureBehavior?: unknown }> }> | undefined;
+  const categoryOf = new Map(availablePlugins.map((p) => [refKey(p.name, p.publisher), p.category]));
   if (stages) {
     for (const stage of stages) {
       for (const step of stage.steps ?? []) {
+        // A security step can't be warn / ignore (saving refuses
+        // FAILURE_BEHAVIOR_NOT_ALLOWED): drop it from the draft and say so.
+        const stepName = step.plugin?.name;
+        if (stepName && step.failureBehavior !== undefined) {
+          const label = `${step.plugin?.publisher ? `${step.plugin.publisher}/` : ''}${stepName}`;
+          if (failureBehaviorProblem(categoryOf.get(refKey(stepName, step.plugin?.publisher || undefined)), step.failureBehavior)) {
+            warnings.push(`Step "${label}": failureBehavior "${String(step.failureBehavior)}" removed — a security step always stops the pipeline when it fails`);
+            delete step.failureBehavior;
+          }
+        }
         const name = step.plugin?.name;
         const publisher = step.plugin?.publisher || undefined;
         if (name && !pluginRefs.has(refKey(name, publisher))) {

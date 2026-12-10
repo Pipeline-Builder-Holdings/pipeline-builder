@@ -203,6 +203,7 @@ jest.unstable_mockModule('../src/services/plugin-lookup-service.js', () => ({
 jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
   checkPluginContracts: jest.fn(async () => ({ violations: [], vulnerabilities: [] })),
   formatContractViolations: jest.fn(() => 'contract'),
+  checkStepFailureBehaviors: jest.fn(async () => []),
   recordPipelineResolution: jest.fn(async () => undefined),
   resolveContractPlugin: jest.fn(async () => null),
 }));

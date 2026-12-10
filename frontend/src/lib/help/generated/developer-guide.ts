@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5b1487f8b58093e8b2eefed315bc906f69033531c7eccb18698816dd584c23fa
+// SOURCE-SHA256: 4e0ff3686a2a0a5d89f84c7ab3c78f2f47d0a7989f5a1ad71900cca73e7438e6
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -32,7 +32,7 @@ export const developerGuideTopic: HelpTopic = {
             "A pipeline becomes a short list of selections instead of hand-written CodeBuild, IAM and Docker plumbing.",
             "Five ways in, one result. Dashboard, AI prompt, CLI, REST API and CDK construct all produce the same native AWS resources.",
             "Pin your plugin versions with a filter. It is what makes a pipeline reproducible.",
-            "failureBehavior: warn is how you add an advisory check without blocking the build.",
+            "failureBehavior: warn is how you add an advisory check without blocking the build — on any step except a security plugin, which always stops the pipeline when its scan fails (warn/ignore there is refused with FAILURE_BEHAVIOR_NOT_ALLOWED).",
             "Compute is per step. Override it for the heavy stages rather than sizing the whole pipeline up.",
             "The catalog blocks below are meant to be copied, then trimmed — every one is a working stage."
           ]
@@ -339,6 +339,10 @@ export const developerGuideTopic: HelpTopic = {
           "type": "code",
           "content": "// Fail the pipeline (default)\n{ \"plugin\": { \"name\": \"spotbugs\" } }\n\n// Log warning, continue pipeline\n{ \"plugin\": { \"name\": \"spotbugs\" }, \"failureBehavior\": \"warn\" }\n\n// Ignore failures silently\n{ \"plugin\": { \"name\": \"spotbugs\" }, \"failureBehavior\": \"ignore\" }",
           "language": "json"
+        },
+        {
+          "type": "text",
+          "content": "warn and ignore are for non-security checks such as spotbugs (a quality plugin). A security plugin (npm-audit, trivy, git-secrets, …) always stops the pipeline when its scan fails: a step that sets warn or ignore on one is refused with 400 FAILURE_BEHAVIOR_NOT_ALLOWED, naming the step."
         },
         {
           "type": "text",

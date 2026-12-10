@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 82830099eaad6504683752b3e814ecb48ff2260ba9dcfe12f8cb5fe51eb47ed2
+// SOURCE-SHA256: 66803b3dfd78e7ff8f6c45c60e2249b68bc161c5cde952a9bcc4041b605379ee
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -58,6 +58,43 @@ export const releaseNotesTopic: HelpTopic = {
             "AI draft outcomes (accepted or discarded) and AI call counts;",
             "runner accepted_at, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.",
             "After deploying, watch for the first successful storage snapshot. The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap cannot push images (the gate fails closed). Confirm that registry_storage_snapshot_last_success_timestamp_seconds appears and advances, and that RegistryStorageSnapshotStale does not fire. See Deploy Operations for the snapshot's signals."
+          ]
+        },
+        {
+          "type": "list",
+          "items": [
+            "Remove warn / ignore from security steps in saved pipelines and templates. From this release a pipeline or template that sets failureBehavior: warn or ignore on a security plugin's step can't be saved (FAILURE_BEHAVIOR_NOT_ALLOWED); that includes automatic plugin upgrades and remediation of that pipeline. Pipelines already deployed keep running unchanged (the step already ran as fail; synth now prints a warning). Before deploying, find them with Check on each pipeline, or POST /pipelines/validate, and remove the setting. The sample templates and the 27 security plugins that declared warn are fixed in this release (each plugin is a new patch version)."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "december-2026-a-security-step-always-stops-the-pipeline",
+      "title": "December 2026: a security step always stops the pipeline",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "What changed"
+        },
+        {
+          "type": "list",
+          "items": [
+            "A security plugin's step always fails the pipeline when its scan fails, and the platform now says so instead of overriding quietly. failureBehavior: warn or ignore on such a step is refused with 400 FAILURE_BEHAVIOR_NOT_ALLOWED on pipeline create, update, bulk and Check, on template create and update, on plugin upload and plugin validate; template instantiate reports it as a warning. See Error Handling.",
+            "AI drafts never set it: a model's warn on a security step is removed with a visible note.",
+            "A plugin version's category can't be edited into or out of security (409 PLUGIN_CATEGORY_LOCKED); upload a new version.",
+            "The 27 security plugins that declared failureBehavior: warn are new patch versions declaring fail. What runs is unchanged.",
+            "The sample templates no longer set warn on their scan steps, and pin the new versions."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What you will see"
+        },
+        {
+          "type": "list",
+          "items": [
+            "A pipeline whose scan fails is red, as before. What changed is that a setting promising otherwise is refused when you save it, rather than silently ignored when the pipeline runs.",
+            "There is no way yet to let a pipeline pass past one specific finding of a scan step (risk acceptance covers plugin image vulnerabilities only). Fix the finding, or set the scan's own threshold where the plugin has one (for example npm-audit's AUDIT_LEVEL metadata)."
           ]
         }
       ]

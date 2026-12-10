@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7c420424ce4f1838c2cb1062a9dd15f785c9248b416d853a3b96b151a3514540
+// SOURCE-SHA256: cb30b5a9dd3cce9edf66011a8038a4243bed77ddbf5b3c59fb15c95e6c190e51
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -297,7 +297,7 @@ export const samplesTopic: HelpTopic = {
           "type": "list",
           "items": [
             "Plugin filters — every plugin reference includes a filter (version, visibility, isActive, isDefault) so the resolved plugin version is explicit and reproducible.",
-            "Failure behavior — advisory checks such as dependency audits use failureBehavior: \"warn\" so they report findings without failing the build.",
+            "Failure behavior — security steps (dependency audits, secret scans) set no failureBehavior: a failed scan always stops the pipeline, and warn or ignore on one is refused (FAILURE_BEHAVIOR_NOT_ALLOWED). warn is for advisory non-security checks such as linters.",
             "Step positioning — primary steps use \"pre\", supplementary steps use \"post\".",
             "Compute sizing — heavier steps override the default compute to MEDIUM or LARGE via the aws:cdk:codebuild:buildenvironment:computetype metadata key."
           ]

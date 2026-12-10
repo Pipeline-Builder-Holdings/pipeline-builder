@@ -179,7 +179,6 @@ export class CustomIamRolesPipelineStack extends Stack {
                 },
               },
               position: 'post',
-              failureBehavior: 'warn',
               commands: ['trivy fs --severity HIGH,CRITICAL .'],
             },
           ],

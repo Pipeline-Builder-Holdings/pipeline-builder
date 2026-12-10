@@ -192,7 +192,6 @@ export class SecretsManagementPipelineStack extends Stack {
                 metadata: { IMAGE: 'acmecorp/payment-gateway:latest' },
               },
               position: 'post',
-              failureBehavior: 'warn',
               commands: ['trivy image --severity HIGH,CRITICAL acmecorp/payment-gateway:latest'],
             },
           ],

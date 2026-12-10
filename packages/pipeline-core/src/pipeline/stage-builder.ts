@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Annotations } from 'aws-cdk-lib';
 import type { ComputeType as CdkComputeType, IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { CodePipeline, type FileSet } from 'aws-cdk-lib/pipelines';
 import { Construct } from 'constructs';
@@ -11,7 +12,7 @@ import type { StepManifestRecorder } from './step-manifest-recorder.js';
 import type { StageOptions } from './step-types.js';
 import { type ArtifactManager } from '../core/artifact-manager.js';
 import { UniqueId } from '../core/id-generator.js';
-import { merge, resolveFailureBehavior } from '../core/metadata-helpers.js';
+import { failureBehaviorPinned, merge, resolveFailureBehavior } from '../core/metadata-helpers.js';
 import { createCodeBuildStep } from '../core/pipeline-helpers.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import { assertPluginContract, contractScopeFromTemplateScope, pluginArtifactAlias, pluginStepIdAlias, pluginStepLabel } from '../core/plugin-contract.js';
@@ -215,6 +216,18 @@ export class StageBuilder {
       }
     }
 
+    const authoredFailureBehavior = stepConfig.failureBehavior ?? plugin.failureBehavior;
+    if (failureBehaviorPinned(plugin.category, authoredFailureBehavior)) {
+      // The API refuses this (FAILURE_BEHAVIOR_NOT_ALLOWED); it got here from a
+      // local props file or a save from before the rule. Run it as 'fail' and say
+      // so in the synth output — failing the synth would break a pipeline that is
+      // already deployed at its next self-update.
+      Annotations.of(this.scope).addWarningV2(
+        'pipeline-builder:failure-behavior-pinned',
+        `Step "${stepKey}" (${plugin.name}) declares failureBehavior "${authoredFailureBehavior}", but ${plugin.category} steps always fail the pipeline: it runs as "fail". Remove failureBehavior from the step.`,
+      );
+    }
+
     const step = createCodeBuildStep({
       id: this.uniqueId.generate(`stage:${stageAlias}:${stepIdAlias}`),
       uniqueId: this.uniqueId,
@@ -235,8 +248,8 @@ export class StageBuilder {
       postCommands: stepConfig.postCommands,
       env: stepConfig.env,
       timeout: stepConfig.timeout ?? plugin.timeout ?? undefined,
-      // A scan/security-category plugin can never be downgraded from 'fail' — see resolveFailureBehavior.
-      failureBehavior: resolveFailureBehavior(plugin.category, stepConfig.failureBehavior ?? plugin.failureBehavior),
+      // A fail-only-category plugin always runs as 'fail' — see resolveFailureBehavior.
+      failureBehavior: resolveFailureBehavior(plugin.category, authoredFailureBehavior),
       orgId: this.orgId,
       defaultBuildImage: this.defaultBuildImage,
       pipelineScope: this.pipelineScope,

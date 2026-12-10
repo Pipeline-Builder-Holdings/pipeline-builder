@@ -41,6 +41,7 @@ import { instantiateTemplateProps } from '../helpers/instantiate-template.js';
 import { organizationMismatch, pipelineOrganizationOf } from '../helpers/pipeline-organization.js';
 import { validatePipelineTemplates } from '../helpers/pipeline-template-validator.js';
 import { pipelineSourceRefusal } from '../helpers/pipeline-write.js';
+import { checkStepFailureBehaviors, formatContractViolations } from '../helpers/plugin-contract-check.js';
 import { checkPipelinePlugins, type PluginWarning } from '../helpers/plugin-save-check.js';
 import { withoutToolchainPin } from '../helpers/template-props.js';
 import { pipelineTemplateService } from '../services/pipeline-template-service.js';
@@ -245,6 +246,13 @@ export function createPipelineTemplateRoutes(): Router {
       return sendBadRequest(res, `Template references undeclared vars: ${missing.join(', ')}. Add them to inputs[] or give the placeholder a default.`, ErrorCode.TEMPLATE_VALIDATION_FAILED);
     }
 
+    // A step the pipelines it makes could never save (warn / ignore on a
+    // security plugin) is refused on the template itself.
+    const behaviors = await checkStepFailureBehaviors(body.props, orgId, req.user?.parentOrganizationId);
+    if (behaviors.length > 0) {
+      return sendError(res, 400, formatContractViolations(behaviors), ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, { steps: behaviors });
+    }
+
     // Reject a same-org name collision rather than silently upserting (which would
     // overwrite the existing body AND reassign its ownership to the re-creator).
     // Checked ORG-WIDE and visibility-blind, because the `(name, org_id)` unique
@@ -324,6 +332,10 @@ export function createPipelineTemplateRoutes(): Router {
         validatePipelineTemplates({ props: body.props }, { template: true });
       } catch (err) {
         return sendBadRequest(res, errorMessage(err), ErrorCode.TEMPLATE_VALIDATION_FAILED);
+      }
+      const behaviors = await checkStepFailureBehaviors(body.props, orgId, req.user?.parentOrganizationId);
+      if (behaviors.length > 0) {
+        return sendError(res, 400, formatContractViolations(behaviors), ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, { steps: behaviors });
       }
     }
     // Declared-vars are checked on the template AS IT WILL BE whenever either

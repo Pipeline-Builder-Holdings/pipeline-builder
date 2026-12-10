@@ -6,11 +6,11 @@ keywords:
   - enterprise
   - vulnerability
 category: security
-version: 1.0.2
+version: 1.0.3
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
-failureBehavior: warn
+failureBehavior: fail
 secrets:
   - name: VERACODE_API_ID
     required: true
@@ -86,6 +86,7 @@ network:
     - "analysiscenter.veracode.com"
     - "*.veracode.com"
 changelog: |
+  1.0.3: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.2: Pin refresh 2026-11-25 — Veracode CLI 2.57.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.1: Pin refresh 2026-11-18 — Veracode CLI 2.56.0, Pipeline Scan 26.11.0.
   1.0.0: Initial Official catalog release. Runs as the non-root `plugin` user (uid 1000); every download pinned and digest-verified.
