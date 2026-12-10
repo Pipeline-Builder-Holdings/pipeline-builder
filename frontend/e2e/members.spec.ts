@@ -66,7 +66,7 @@ test.describe('invitations', () => {
     await expect(panel.getByRole('row', { name: /gale@example\.test/ })).toBeVisible();
 
     // Invite: two addresses (one duplicated, one upper-cased) as an admin, email only.
-    await page.getByRole('button', { name: 'Send Invitation' }).click();
+    await page.getByRole('button', { name: 'Send Invitation', exact: true }).click();
     const compose = page.getByRole('dialog', { name: 'Send invitations' });
     await compose.getByLabel('Email(s)').fill('Ivy@Example.test, jo@example.test\nivy@example.test');
     await expect(compose.getByText('Will send to 2 addresses.')).toBeVisible();

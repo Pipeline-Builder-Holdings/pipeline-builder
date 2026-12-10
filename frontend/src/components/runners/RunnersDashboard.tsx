@@ -306,7 +306,8 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
   const controlOf = (r: Row) => runnerUpgradeControl(r, now);
   const candidates = upgradeAllCandidates(own, now);
   const unhealthy = live.filter((r) => r.status === 'active' && r.health === 'unreachable');
-  const showInstall = installOpen ?? liveOwn.length === 0;
+  // Open by default only once the list says there is no connector of its own (not while it loads).
+  const showInstall = installOpen ?? (!!dto && liveOwn.length === 0);
   const showSettings = settingsOpen ?? !!dto?.signingKey?.unreadable;
   const focusMissing = !!focusId && !!dto && !findConnector(all, focusId);
   const summary = {
@@ -445,11 +446,11 @@ export function RunnersDashboard({ readOnly, parentOrgName, focusId }: {
               Upgrade all ({candidates.length})
             </Button>
           )}
-          <Button type="button" size="sm" variant="secondary" aria-expanded={showInstall} aria-controls="connector-install" onClick={() => setInstallOpen(!showInstall)}>
+          <Button type="button" size="sm" variant="secondary" aria-expanded={showInstall} aria-controls={showInstall ? 'connector-install' : undefined} onClick={() => setInstallOpen(!showInstall)}>
             Install a connector
           </Button>
           {dto?.signingKey && (
-            <Button type="button" size="sm" variant="secondary" aria-expanded={showSettings} aria-controls="connector-settings" onClick={() => setSettingsOpen(!showSettings)}>
+            <Button type="button" size="sm" variant="secondary" aria-expanded={showSettings} aria-controls={showSettings ? 'connector-settings' : undefined} onClick={() => setSettingsOpen(!showSettings)}>
               Connector settings
             </Button>
           )}
