@@ -219,7 +219,7 @@ export async function verifyRunRequest(
   if (!isNonEmptyString(c.requestedBy)) throw new SignatureError('missing requestedBy');
 
   const action = c.action as RunnerAction;
-  if (!opts.runnerId) throw new SignatureError('runner has no RUNNER_ID');
+  if (!opts.runnerId) throw new SignatureError('connector has no RUNNER_ID');
   if (c.aud !== opts.runnerId) throw new SignatureError('wrong aud');
 
   const isSourceAction = (SOURCE_ACTIONS as readonly string[]).includes(action);

@@ -187,7 +187,7 @@ describe('the registry records the names ACTUALLY deployed', () => {
     });
     expect(msg).toMatch(/x-web-pipeline/);
     expect(msg).toMatch(/acme-web-pipeline/);
-    expect(msg).toMatch(/runners/);
+    expect(msg).toMatch(/account connectors can't operate it/);
     expect(identityMismatchWarning({ success: true, data: { identityMismatch: null } })).toBeUndefined();
     expect(identityMismatchWarning(undefined)).toBeUndefined();
   });

@@ -218,8 +218,8 @@ Command groups:
   pipeline  Create, inspect, and deploy pipelines (create, list, get, register, deregister, delete, synth, deploy, run, stop)
   plugin    Author, validate, and publish plugins (new, validate, test, publish, upload, get, list, deprecate, yank, verify)
   template  Instantiate golden-path pipeline templates and validate {{ ... }} syntax (instantiate, validate)
-  infra     Set up and operate platform infrastructure (bootstrap, setup-account, remove-account, redrive-events, store-token, provision)
-  runner    Your organization's pipeline runners (signing-key status, generate, rotate, finish)
+  infra     Set up and operate platform infrastructure (bootstrap, setup-account, remove-account, upgrade-check, redrive-events, store-token, store-github-token, provision)
+  runner    Your organization's account connectors (signing-key status, generate, rotate, finish)
   audit     Operator audits, cron-friendly (tokens, stacks)
   org       Organization data operations (export)
   security-report  Upload SARIF / trivy / grype reports produced inside a pipeline (upload)
@@ -318,9 +318,9 @@ function registerTaskNamespaces(): void {
   storeGithubToken(infra); // infra store-github-token — the org's GitHub token as pipeline-builder/<orgId>/github-token
   provision(infra); // infra provision — AI-assisted deploy/teardown of the platform
 
-  // runner — the org's pipeline runners (install one with infra setup-account: one per AWS account per org)
-  const runner = program.command('runner').description('Your organization\'s pipeline runners (install one per AWS account with infra setup-account)');
-  runnerSigningKey(runner); // runner signing-key — status / generate / rotate / finish of the org's runner signing key
+  // runner — the org's account connectors (install one with infra setup-account: one per AWS account per org)
+  const runner = program.command('runner').description('Your organization\'s account connectors (install one per AWS account with infra setup-account)');
+  runnerSigningKey(runner); // runner signing-key — status / generate / rotate / finish of the org's connector signing key
 
   // audit — operator audits (cron-friendly: exit 1 on findings)
   const audit = program.command('audit').description('Operator audits (cron-friendly: exit 1 on findings)');

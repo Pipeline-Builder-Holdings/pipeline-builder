@@ -8,8 +8,9 @@
  *  - a section shows only when the viewer can see at least one of its cards,
  *    and the default is the first visible one;
  *  - switching writes `?section=` (shallow) and leaving the tab drops it;
- *  - every deep link into a card (`#email-domains`, `#pipeline-runners`,
- *    `#plugin-security`, and the hrefs built for them) opens its section;
+ *  - every deep link into a card (`#email-domains`, `#plugin-security`, and
+ *    the hrefs built for them) opens its section (the old `#pipeline-runners`
+ *    redirects to Account connectors: settings-pipeline-runners-gating);
  *  - the per-card permission conditions are unchanged — the union of what the
  *    sections show is exactly what the single long tab used to show.
  */
@@ -19,7 +20,6 @@ import type { AnyFn } from './helpers/mock-fn';
 import { render, screen, waitFor, within, fireEvent, cleanup } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { DOMAIN_SETTINGS_ANCHOR, DOMAIN_SETTINGS_HREF } from '../src/components/sso/VerifiedDomainPicker';
-import { PIPELINE_RUNNERS_ANCHOR, PIPELINE_RUNNERS_HREF } from '../src/lib/pipeline-runners';
 import { ORG_MFA_SETTINGS_HREF } from '../src/components/security/SecurityPostureStrip';
 import { PLUGIN_SECURITY_ANCHOR, orgSettingsHref } from '../src/lib/org-settings-sections';
 
@@ -37,7 +37,7 @@ jest.mock('@/components/settings/PasswordPolicySettings', () => ({ PasswordPolic
 jest.mock('@/components/settings/AuthenticatorPolicySettings', () => ({ AuthenticatorPolicySettings: () => <div>card:authenticators</div> }));
 jest.mock('@/components/settings/SessionPolicySettings', () => ({ SessionPolicySettings: () => <div>card:session</div> }));
 jest.mock('@/components/settings/PluginSecurityNotificationSettings', () => ({ PluginSecurityNotificationSettings: () => <div>card:plugin-security</div> }));
-jest.mock('@/components/settings/PipelineRunnersSettings', () => ({ PipelineRunnersSettings: () => <div id="pipeline-runners">card:runners</div> }));
+jest.mock('@/components/settings/ConnectorsSummary', () => ({ ConnectorsSummary: () => <div>card:connectors</div> }));
 jest.mock('@/components/settings/PipelineToolchainSettings', () => ({ PipelineToolchainSettings: () => <div>card:toolchain</div> }));
 jest.mock('@/components/settings/AIProviderConfig', () => ({ AIProviderConfig: () => <div>card:ai</div> }));
 jest.mock('@/components/settings/OrgDataExport', () => ({ OrgDataExport: () => <div>card:export</div> }));
@@ -59,7 +59,7 @@ import SettingsPage from '../pages/dashboard/settings';
 const scrollIntoView = jest.fn<AnyFn>();
 beforeAll(() => { (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = scrollIntoView; });
 
-const ALL_CARDS = ['identity', 'domains', 'support', 'mfa', 'password', 'authenticators', 'session', 'impersonation', 'runners', 'toolchain', 'plugin-security', 'ai', 'export'];
+const ALL_CARDS = ['identity', 'domains', 'support', 'mfa', 'password', 'authenticators', 'session', 'impersonation', 'connectors', 'toolchain', 'plugin-security', 'ai', 'export'];
 
 function as(permissions: string[]) {
   mockAuthGuard({
@@ -102,7 +102,7 @@ describe('Settings → Organization sections', () => {
     as(ADMIN);
     const expected: Record<string, string[]> = {
       security: ['mfa', 'password', 'authenticators', 'session', 'impersonation'],
-      pipelines: ['runners', 'toolchain', 'plugin-security'],
+      pipelines: ['connectors', 'toolchain', 'plugin-security'],
       ai: ['ai'],
       data: ['export'],
     };
@@ -208,7 +208,7 @@ describe('Settings → Organization sections', () => {
     const slug = await screen.findByDisplayValue('acme');
     expect(slug).toHaveAttribute('readonly');
     expect(screen.getByText(/can't be changed after the organization is created/)).toBeInTheDocument();
-    expect(screen.getByText(/runner pipeline-name prefixes/)).toBeInTheDocument();
+    expect(screen.getByText(/connector pipeline-name prefixes/)).toBeInTheDocument();
   });
 
   it('gives each section a one-line description', () => {
@@ -222,14 +222,12 @@ describe('Settings → Organization sections', () => {
 describe('deep links into the Organization sections', () => {
   it('builds every href with its section', () => {
     expect(DOMAIN_SETTINGS_HREF).toBe(`/dashboard/settings?tab=organization&section=general#${DOMAIN_SETTINGS_ANCHOR}`);
-    expect(PIPELINE_RUNNERS_HREF).toBe(`/dashboard/settings?tab=organization&section=pipelines#${PIPELINE_RUNNERS_ANCHOR}`);
     expect(ORG_MFA_SETTINGS_HREF).toBe('/dashboard/settings?tab=organization&section=security');
     expect(orgSettingsHref('pipelines', PLUGIN_SECURITY_ANCHOR)).toBe('/dashboard/settings?tab=organization&section=pipelines#plugin-security');
   });
 
   it.each([
     [DOMAIN_SETTINGS_ANCHOR, 'General', 'domains'],
-    [PIPELINE_RUNNERS_ANCHOR, 'Pipelines', 'runners'],
     [PLUGIN_SECURITY_ANCHOR, 'Pipelines', 'plugin-security'],
   ])('#%s alone opens the %s section and scrolls to the card', async (anchor, section, card) => {
     as(ADMIN);
@@ -243,7 +241,6 @@ describe('deep links into the Organization sections', () => {
 
   it.each([
     ['general', DOMAIN_SETTINGS_ANCHOR, 'General'],
-    ['pipelines', PIPELINE_RUNNERS_ANCHOR, 'Pipelines'],
     ['pipelines', PLUGIN_SECURITY_ANCHOR, 'Pipelines'],
     ['security', '', 'Security'],
   ])('?section=%s#%s opens %s', (section, anchor, label) => {

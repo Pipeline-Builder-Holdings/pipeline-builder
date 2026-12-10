@@ -96,7 +96,7 @@ export const PIPELINE_UPGRADE_STATE_CATALOG = {
   rolled_back: { label: 'Rolled back', color: 'red', section: 'history' },
   rollback_blocked: { label: 'Rollback blocked', color: 'red', section: 'history' },
   skipped_opt_out: { label: 'Skipped (opted out)', color: 'gray', section: 'closed' },
-  skipped_runner: { label: 'Skipped (runner unhealthy)', color: 'gray', section: 'wave' },
+  skipped_runner: { label: 'Skipped (connector unhealthy)', color: 'gray', section: 'wave' },
   dismissed: { label: 'Dismissed', color: 'gray', section: 'closed' },
   superseded: { label: 'Superseded', color: 'gray', section: 'closed' },
   waiting_change_request: { label: 'Waiting for a change request', color: 'yellow', section: 'wave' },

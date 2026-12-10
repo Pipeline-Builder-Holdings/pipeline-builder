@@ -2005,6 +2005,12 @@ export const RUNNER_UPGRADES_PER_HOUR = 3;
 /** How often the dashboard re-reads an upgrade while it is requested or running. */
 export const RUNNER_UPGRADE_UI_POLL_MS = 5_000;
 /**
+ * The most connectors one Upgrade all (`POST /pipelines/runners/upgrades`) may
+ * name: an org's whole fleet (the pipeline service registers at most 20 per
+ * org). Each still spends one of the org's {@link RUNNER_UPGRADES_PER_HOUR}.
+ */
+export const RUNNER_BULK_UPGRADE_MAX = 20;
+/**
  * A release is offered for one-click upgrade this long after it was published
  * (the stack's SelfUpgradeMinReleaseAgeHours default; the platform cannot see
  * a per-stack override, so it always uses this, and the job enforces the
@@ -2256,6 +2262,20 @@ export interface RunnerUpgradeDto {
 /** The 202 of `POST /pipelines/runners/:id/upgrade`. `reused`: the runner's in-flight upgrade was returned instead of a new one. */
 export interface QueuedRunnerUpgradeDto extends RunnerUpgradeDto {
   reused: boolean;
+}
+
+/**
+ * One connector's answer in Upgrade all: its queued upgrade, or the refusal
+ * the single-connector route would have answered (`code`, the server's
+ * `message`, and the code's `details`).
+ */
+export type BulkRunnerUpgradeResultDto =
+  | { runnerId: string; ok: true; upgrade: QueuedRunnerUpgradeDto }
+  | { runnerId: string; ok: false; code: string; message: string; details?: Record<string, unknown> };
+
+/** The 200 of `POST /pipelines/runners/upgrades`: one result per requested connector, in request order. */
+export interface BulkRunnerUpgradeDto {
+  results: BulkRunnerUpgradeResultDto[];
 }
 
 /** A parent org's runner shared with this team (signed with the parent's effective key). */

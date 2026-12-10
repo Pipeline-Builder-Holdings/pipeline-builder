@@ -57,7 +57,7 @@ describe('plugin remediation copy', () => {
 
   it('catalogs every pipeline upgrade state once, and shows an unknown one as sent, in no section', () => {
     expect(Object.keys(PIPELINE_UPGRADE_STATE_CATALOG).sort()).toEqual([...PIPELINE_REMEDIATION_UPGRADE_STATES].sort());
-    expect(pipelineUpgradeState('skipped_runner')).toEqual({ label: 'Skipped (runner unhealthy)', color: 'gray', section: 'wave' });
+    expect(pipelineUpgradeState('skipped_runner')).toEqual({ label: 'Skipped (connector unhealthy)', color: 'gray', section: 'wave' });
     expect(pipelineUpgradeState('rollback_blocked').section).toBe('history');
     expect(pipelineUpgradeState('waiting_change_request')).toEqual({ label: 'Waiting for a change request', color: 'yellow', section: 'wave' });
     expect(pipelineUpgradeState('moved_pending_redeploy')).toEqual({ label: 'Moved, redeploy pending', color: 'yellow', section: 'wave' });

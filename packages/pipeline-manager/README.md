@@ -23,8 +23,8 @@ pipeline-manager auth login --url https://platform.example.com
 # One-time per AWS account/region: deploy the CDK toolkit stack pipelines deploy into
 pipeline-manager infra bootstrap --account 123456789012 --region us-east-1
 
-# One-time per AWS account: install its connector (the pipeline runner that
-# deploys from the platform, CodePipeline event reporting and key renewal)
+# One-time per AWS account: install its account connector (the request handler
+# the platform deploys through, CodePipeline event reporting and key renewal)
 pipeline-manager infra setup-account --region us-east-1 --deploy
 
 # Register a pipeline definition (props.json from `template instantiate`, or your own)
@@ -123,7 +123,7 @@ Commands are grouped by task: `pipeline-manager <group> <verb>`. `pipeline-manag
 | Command | Purpose |
 | --- | --- |
 | `infra bootstrap` | Deploy the AWS CDK toolkit stack in the target account/region (`--account`, `--qualifier`, `--trust` for cross-account) — needed once before the first `pipeline deploy` there |
-| `infra setup-account` | Install or update this AWS account's **connector** — one stack per account and organization: the pipeline runner the platform deploys and inspects through (`--deploy` lets it deploy pipelines), EventBridge → SQS → Lambda reporting of CodePipeline events, and daily renewal of the stored keys. `--no-runner` / `--no-reporting` leave a part out; `--regions` adds forwarders that send other regions' events to the home region; `--name` sets the connector's name; `--default` makes it the organization's default connector. Safe to re-run |
+| `infra setup-account` | Install or update this AWS account's **account connector** — one stack per account and organization: the request handler the platform deploys and inspects through (`--deploy` lets it deploy pipelines), EventBridge → SQS → Lambda reporting of CodePipeline events, and daily renewal of the stored keys. `--no-runner` / `--no-reporting` leave a part out; `--regions` adds forwarders that send other regions' events to the home region; `--name` sets the connector's name; `--default` makes it the organization's default connector. Safe to re-run |
 | `infra remove-account` | Revoke the account's connector on the platform and its reporting key, delete its forwarder and home stacks, and list what is kept |
 | `infra redrive-events` | Move dead-lettered CodePipeline events back onto the ingestion queue (manual fallback for the Lambda's own redrive) |
 | `infra store-token` | Provision an org service-account key and store it in AWS Secrets Manager for CDK synth steps; `--scope reporting:ingest` / `registry:push` / `pipeline_registry:write` stores a single-purpose key instead. Renewal is the connector's (`setup-account`) |
@@ -143,7 +143,7 @@ These report drift and exit non-zero when there are findings. Designed to run on
 
 | Command | Purpose |
 | --- | --- |
-| `runner signing-key` | Your organization's runner signing key: status, generate, rotate, finish |
+| `runner signing-key` | Your organization's connector signing key: status, generate, rotate, finish |
 | `toolchain export` | Write the pipeline toolchain release your org resolves to (or `--release <V>`) as JSON: both images' repositories and signed digests, the release and its tool versions — the input to `pipeline deploy --local-spec --toolchain-file` |
 | `org export` | Export an organization's data as JSON for GDPR portability (sysadmins any org; org admins their own) |
 | `report list` / `create` / `run` / `publish` / `link` / `pdf` / `transfer` | Stakeholder reports: save a scheduled report, compose a period (or backfill past ones), publish it, mint a read-only link, download the PDF, hand it to a new owner |

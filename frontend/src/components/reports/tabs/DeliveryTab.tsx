@@ -80,10 +80,10 @@ function CalendarUpsell() {
 /** Run latency and runner reliability (free). */
 export function RunnerPanel({ loading, data }: { loading: boolean; data: RunnerReliabilityReport | null }) {
   if (loading && !data) return <><StatCardSkeleton count={4} /><SectionCardSkeleton /></>;
-  if (!data) return <ReportEmpty text="No runner data yet" />;
+  if (!data) return <ReportEmpty text="No connector data yet" />;
   const { totals, trend, latency, topFailureCodes, runners } = data;
   const runnerRows = runners.map((r) => ({
-    runner: r.label ?? 'Unshared runner',
+    runner: r.label ?? 'Unshared connector',
     ownership: r.ownership,
     health: r.health ?? '',
     requests: r.requests,
@@ -96,9 +96,9 @@ export function RunnerPanel({ loading, data }: { loading: boolean; data: RunnerR
     lastDeliveryAt: r.lastDeliveryAt ?? '',
   }));
   return (
-    <section aria-label="Run latency and runner reliability">
+    <section aria-label="Run latency and connector reliability">
       <div className="flex items-center justify-between">
-        <SectionHeading>Run latency and runner reliability</SectionHeading>
+        <SectionHeading>Run latency and connector reliability</SectionHeading>
         <div className="flex gap-1">
           <ExportCSVButton data={trend.map((t) => ({ ...t, period: periodLabel(t.period) }))} filename="run-requests-by-outcome" />
           <ExportCSVButton data={topFailureCodes.map((c) => ({ ...c }))} filename="runner-failure-codes" />
@@ -113,7 +113,7 @@ export function RunnerPanel({ loading, data }: { loading: boolean; data: RunnerR
             <StatCard variant="detailed" label="Run requests" value={totals.requests} sub={`${totals.started} started · ${totals.pending} pending`} />
             <StatCard variant="detailed" label="Failure rate" value={pct(totals.failureRatePct)} sub={`${totals.failed} failed · ${totals.expired} expired · ${totals.refused} refused`} />
             <StatCard variant="detailed" label="Median time to start" value={fmtWait(latency.medianSeconds)} sub={`p90 ${fmtWait(latency.p90Seconds)} · n = ${latency.n}`} />
-            <StatCard variant="detailed" label="Runners" value={runners.length} sub={`${runners.filter((r) => r.health === 'unreachable').length} unreachable`} />
+            <StatCard variant="detailed" label="Connectors" value={runners.length} sub={`${runners.filter((r) => r.health === 'unreachable').length} unreachable`} />
           </div>
           <Card className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
@@ -126,8 +126,8 @@ export function RunnerPanel({ loading, data }: { loading: boolean; data: RunnerR
               </tbody>
             </table>
             <p className="mt-2 text-xs text-fg-muted">
-              Start and stop requests only (deploys through a runner and discovery probes are not runs). Time to start runs from the request to the
-              start of the execution the runner reported.
+              Start and stop requests only (deploys through a connector and discovery probes are not runs). Time to start runs from the request to the
+              start of the execution the connector reported.
             </p>
           </Card>
           <Card className="mt-4 overflow-x-auto">
@@ -142,14 +142,14 @@ export function RunnerPanel({ loading, data }: { loading: boolean; data: RunnerR
             )}
           </Card>
           <Card className="mt-4 overflow-x-auto">
-            {runners.length === 0 ? <ReportEmpty text="No runners" /> : (
+            {runners.length === 0 ? <ReportEmpty text="No connectors" /> : (
               <table className="w-full text-sm">
-                <caption className="text-left font-medium text-fg">Runners</caption>
-                <thead><tr className="text-left text-fg-muted"><th>Runner</th><th>Owner</th><th>Health</th><th>Requests</th><th>Failure rate</th><th>Expired</th><th>Last delivery</th></tr></thead>
+                <caption className="text-left font-medium text-fg">Connectors</caption>
+                <thead><tr className="text-left text-fg-muted"><th>Connector</th><th>Owner</th><th>Health</th><th>Requests</th><th>Failure rate</th><th>Expired</th><th>Last delivery</th></tr></thead>
                 <tbody>
                   {runners.map((r) => (
                     <tr key={r.runnerId}>
-                      <td>{r.label ?? <span className="text-fg-muted">Unshared runner</span>}</td>
+                      <td>{r.label ?? <span className="text-fg-muted">Unshared connector</span>}</td>
                       <td>{r.ownership === 'own' ? 'This organization' : 'Shared by parent'}</td>
                       <td className={r.health === 'unreachable' ? 'text-danger' : undefined}>{r.health ?? '—'}</td>
                       <td>{r.requests}</td>

@@ -208,10 +208,10 @@ describe('planAccount', () => {
     expect(() => basePlan({ region: 'us-east' })).toThrow(/not an AWS region/);
   });
 
-  it('--no-runner and --no-reporting leave nothing; runner-only flags need the runner', () => {
+  it('--no-runner and --no-reporting leave nothing; runner-only flags need the request handler', () => {
     expect(() => basePlan({ runner: false, reporting: false })).toThrow(/leave nothing/);
     for (const flag of [{ apiGateway: true, allowIp: ['1.2.3.4/32'] }, { deploy: true }, { name: 'x' }, { generateKey: true }, { account: 'x' }, { default: true }]) {
-      expect(() => basePlan({ runner: false, ...flag })).toThrow(/needs the runner/);
+      expect(() => basePlan({ runner: false, ...flag })).toThrow(/needs the request handler/);
     }
     expect(() => basePlan({ dora: true, reporting: false })).toThrow(/--dora needs reporting/);
   });
@@ -226,7 +226,7 @@ describe('planAccount', () => {
 
   it('the dry run names the stack, the reporting pattern, the forwarders and the steps', () => {
     const d = describePlan(basePlan({ regions: 'us-east-1,eu-west-2' }), SHA) as any;
-    expect(d.stackName).toBe('pipeline-builder-runner-<runnerId>');
+    expect(d.stackName).toBe('pipeline-builder-runner-<connectorId>');
     expect(d.reporting.forwarders).toEqual(['eu-west-2']);
     expect(d.reporting.eventPattern.detail).toEqual({ pipeline: [{ prefix: 'acme-' }] });
     expect(d.steps.join('\n')).toMatch(/reporting-ingest secret[\s\S]*CDK bootstrap bucket[\s\S]*register a pending connector[\s\S]*set the stack policy[\s\S]*forwarder/);
@@ -553,7 +553,7 @@ describe('signing key', () => {
   it('no key and no new registration (an update): refused before deploying, pointing to --generate-key and the dashboard', async () => {
     const f = fakeDeps({ signingKey: NO_KEY, stacks: [stack('run-1')], own: [{ id: 'run-1', label: 'default', status: 'active', functionUrl: ENDPOINT }] });
     await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(NO_ORG_KEY_MESSAGE);
-    expect(NO_ORG_KEY_MESSAGE).toMatch(/--generate-key.*Settings → Organization → Pipelines → Pipeline runners/s);
+    expect(NO_ORG_KEY_MESSAGE).toMatch(/--generate-key.*Organization → Account connectors/s);
     expect(f.calls).not.toContain('deployStack');
   });
 
@@ -675,7 +675,7 @@ describe('platform refusals', () => {
 
   it('422 RUNNER_PING_FAILED on the PATCH → the runner stays pending; check its logs and re-run', async () => {
     const f = fakeDeps({ patchError: refused(422, { message: 'no pong', error: { code: 'RUNNER_PING_FAILED' } }) });
-    await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/RUNNER_PING_FAILED.*stays pending.*pipeline-builder-runner-<runnerId>.*re-run setup-account/s);
+    await expect(setupAccountFlow(basePlan(), f.deps)).rejects.toThrow(/RUNNER_PING_FAILED.*stays pending.*pipeline-builder-runner-<connectorId>.*re-run setup-account/s);
     expect((f.detail.deployStack as any[])).toHaveLength(1);
   });
 
@@ -720,7 +720,7 @@ describe('the CLI', () => {
       pipelinePrefixes: ['acme-'],
       name: 'Prod — US East',
       entryPoint: 'function-url',
-      stackName: 'pipeline-builder-runner-<runnerId>',
+      stackName: 'pipeline-builder-runner-<connectorId>',
     });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(cpCalls).toEqual([]);
@@ -785,7 +785,7 @@ describe('setup-account --self-upgrade', () => {
     expect(basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: 720 }).selfUpgrade).toEqual({ minReleaseAgeHours: 720 });
     expect(() => basePlan({ selfUpgrade: true, selfUpgradeMinReleaseAge: 721 })).toThrow(/--self-upgrade-min-release-age "721" must be a whole number, 0-720/);
     expect(() => basePlan({ selfUpgradeMinReleaseAge: 12 })).toThrow(/--self-upgrade-min-release-age applies only with --self-upgrade/);
-    expect(() => basePlan({ runner: false, selfUpgrade: true })).toThrow(/--self-upgrade needs the runner/);
+    expect(() => basePlan({ runner: false, selfUpgrade: true })).toThrow(/--self-upgrade needs the request handler/);
     expect(basePlan().selfUpgrade).toBeUndefined();
   });
 
@@ -802,7 +802,7 @@ describe('setup-account --self-upgrade', () => {
     const d = describePlan(basePlan({ selfUpgrade: true })) as any;
     expect(d.selfUpgrade).toMatchObject({ enabled: true, project: 'pipeline-builder-runner-upgrade-<connectorId>', minReleaseAgeHours: 24, protected: [...SELF_UPGRADE_PROTECTED] });
     const steps = d.steps.join('\n');
-    expect(steps).toMatch(/upload the upgrade job script[\s\S]*set the stack policy, then deploy[\s\S]*upload the runner[\s\S]*lock the stack policy/);
+    expect(steps).toMatch(/upload the upgrade job script[\s\S]*set the stack policy, then deploy[\s\S]*upload the request handler[\s\S]*lock the stack policy/);
     expect((describePlan(basePlan()) as any).selfUpgrade).toBe(false);
   });
 

@@ -65,7 +65,7 @@ function TeamsLine({ k }: { k: RunnerSigningKeyDto }) {
     <p data-testid="key-dialog-teams">
       This also changes the key for {k.inheritingTeams} {k.inheritingTeams === 1 ? 'team' : 'teams'} that
       {k.inheritingTeams === 1 ? ' inherits' : ' inherit'} it{names.length > 0 ? `: ${names.join(', ')}` : ''}
-      {k.inheritingRunners > 0 ? ` (${k.inheritingRunners} ${k.inheritingRunners === 1 ? 'runner' : 'runners'} in all)` : ''}.
+      {k.inheritingRunners > 0 ? ` (${k.inheritingRunners} ${k.inheritingRunners === 1 ? 'connector' : 'connectors'} in all)` : ''}.
     </p>
   );
 }
@@ -83,14 +83,14 @@ const KEY_WRITES: { [K in KeyWriteKind]: KeyWriteSpec<K> } = {
   'key-generate': {
     send: (_p, t) => api.generateRunnerSigningKey(t),
     title: () => 'Generate a signing key?',
-    action: 'Generate this organization\'s runner signing key',
-    details: () => <p>Your runners will verify requests with a key only this organization uses. Nothing changes in your AWS account.</p>,
+    action: 'Generate this organization\'s connector signing key',
+    details: () => <p>Your connectors will verify requests with a key only this organization uses. Nothing changes in your AWS account.</p>,
     toast: () => 'Signing key generated',
   },
   'key-rotate': {
     send: (_p, t) => api.rotateRunnerSigningKey(t),
     title: () => 'Rotate the signing key?',
-    action: 'Rotate this organization\'s runner signing key',
+    action: 'Rotate this organization\'s connector signing key',
     details: (p) => (
       <>
         <p>A new key is published now and starts signing in 10 minutes. The old key stays valid for 1 hour after that.</p>
@@ -102,21 +102,21 @@ const KEY_WRITES: { [K in KeyWriteKind]: KeyWriteSpec<K> } = {
   'key-cancel': {
     send: (_p, t) => api.cancelRunnerSigningKeyRotation(t),
     title: () => 'Cancel the rotation?',
-    action: 'Cancel the runner signing key rotation',
+    action: 'Cancel the connector signing key rotation',
     details: () => <p>The new key is withdrawn before it signs anything. The current key keeps signing.</p>,
     toast: () => 'Rotation cancelled',
   },
   'key-finish': {
     send: (_p, t) => api.finishRunnerSigningKeyRotation(t),
     title: () => 'Remove the old key now?',
-    action: 'Finish the runner signing key rotation',
-    details: () => <p>The old key leaves your runners&apos; public keys now. Requests are already signed with the new key.</p>,
+    action: 'Finish the connector signing key rotation',
+    details: () => <p>The old key leaves your connectors&apos; public keys now. Requests are already signed with the new key.</p>,
     toast: () => 'Rotation finished — the old key is removed',
   },
   'key-revoke': {
     send: (p, t) => api.revokeRunnerSigningKey(p.confirm.trim(), t),
     title: () => 'Revoke the signing key?',
-    action: 'Revoke this organization\'s runner signing key',
+    action: 'Revoke this organization\'s connector signing key',
     details: () => (
       <p>
         The active key is retired at once and a new key signs from now on. Requests already signed with this key will be
@@ -128,13 +128,13 @@ const KEY_WRITES: { [K in KeyWriteKind]: KeyWriteSpec<K> } = {
   'key-mode': {
     send: (p, t) => api.setRunnerSigningKeyMode(p.mode, t),
     title: (p) => (p.mode === 'own' ? 'Use our own signing key?' : 'Inherit the parent\'s signing key?'),
-    action: 'Change this organization\'s runner key mode',
+    action: 'Change this organization\'s connector key mode',
     details: (p, parent) => (p.mode === 'own'
       ? (
         <>
           <p>
-            This organization gets its own key. It is published for your runners now and starts signing in 10 minutes;
-            {' '}{parentName(p.key, parent)}&apos;s keys leave your runners&apos; public keys 1 hour later.
+            This organization gets its own key. It is published for your connectors now and starts signing in 10 minutes;
+            {' '}{parentName(p.key, parent)}&apos;s keys leave your connectors&apos; public keys 1 hour later.
           </p>
           <p>Runners {parentName(p.key, parent)} shares with you keep using its key.</p>
         </>
@@ -142,7 +142,7 @@ const KEY_WRITES: { [K in KeyWriteKind]: KeyWriteSpec<K> } = {
       : (
         <>
           <p>
-            {parentName(p.key, parent)}&apos;s keys are published for your runners now and start signing in 10 minutes.
+            {parentName(p.key, parent)}&apos;s keys are published for your connectors now and start signing in 10 minutes.
             Your own keys are retired 1 hour later.
           </p>
           <TeamsLine k={p.key} />
@@ -246,7 +246,7 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
   if (k.unreadable) {
     return frame(
       <Callout variant="danger" title="Your signing key can't be read.">
-        <p data-testid="key-unreadable">Runs through your runners are paused until your platform operator fixes it.</p>
+        <p data-testid="key-unreadable">Runs through your connectors are paused until your platform operator fixes it.</p>
       </Callout>,
     );
   }
@@ -277,7 +277,7 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
         {from.rotation === 'pending' && <p className="text-xs text-fg-muted" data-testid="key-inherited-rotation">{from.orgName} is rotating its key: a new key starts signing soon.</p>}
         {from.rotation === 'overlap' && <p className="text-xs text-fg-muted" data-testid="key-inherited-rotation">{from.orgName} rotated its key; the old one is removed within the hour.</p>}
         {transition}
-        <p className="text-xs text-fg-muted">Rotations by {from.orgName} reach this organization&apos;s runners with no step here.</p>
+        <p className="text-xs text-fg-muted">Rotations by {from.orgName} reach this organization&apos;s connectors with no step here.</p>
         {act && !k.isRootOrg && (
           <div>
             <Button type="button" size="xs" variant="secondary" disabled={locked || !!k.transition}
@@ -302,8 +302,8 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
       <>
         <p className="text-sm text-fg-muted" data-testid="key-none">
           {hasRunners
-            ? 'This organization has no signing key yet, so its runners cannot be sent requests.'
-            : 'A signing key is created when you register your first runner.'}
+            ? 'This organization has no signing key yet, so its connectors cannot be sent requests.'
+            : 'A signing key is created when you register your first connector.'}
         </p>
         {transition}
         {act && (
@@ -353,7 +353,7 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
           )}
           {k.rotation === 'overlap' && retiring && (
             <Button type="button" size="xs" variant="secondary" disabled={locked || !finishReady}
-              disabledReason={finishReady ? undefined : `Available at ${localTime(retiring.retireAfter)}, once runners no longer need the old key.`}
+              disabledReason={finishReady ? undefined : `Available at ${localTime(retiring.retireAfter)}, once connectors no longer need the old key.`}
               onClick={() => onWrite({ kind: 'key-finish', key: k })}>
               Finish now
             </Button>
@@ -376,7 +376,7 @@ export function RunnerSigningKeyCard({ signingKey: k, readOnly, locked, hasRunne
           <div className="space-y-2 text-xs">
             <p className="text-fg-muted">
               Suspect the key leaked? Revoke it: a new key signs at once
-              {k.inheritingRunners > 0 ? `, for the ${k.inheritingRunners} ${k.inheritingRunners === 1 ? 'runner' : 'runners'} that verify with it` : ''}.
+              {k.inheritingRunners > 0 ? `, for the ${k.inheritingRunners} ${k.inheritingRunners === 1 ? 'connector' : 'connectors'} that verify with it` : ''}.
             </p>
             <Button type="button" size="xs" variant="danger-outline" disabled={locked} onClick={() => onWrite({ kind: 'key-revoke', key: k, confirm: '' })}>
               Revoke key

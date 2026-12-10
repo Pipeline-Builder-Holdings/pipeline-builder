@@ -61,26 +61,26 @@ describe('OrgSetupStep — AWS event-metrics gating', () => {
   });
 });
 
-describe('OrgSetupStep — install a pipeline runner (before the first run)', () => {
-  it('on an AWS target, offers the step with the CLI command, the one-runner-per-account rule and a link to Settings → Pipeline runners', () => {
+describe('OrgSetupStep — install an account connector (before the first run)', () => {
+  it('on an AWS target, offers the step with the CLI command, the one-connector-per-account rule and a link to Account connectors', () => {
     mockDeployTarget = 'aws-ec2';
     render(<OrgSetupStep onDone={noop} />);
     const step = screen.getByTestId('setup-install-runner');
-    expect(step).toHaveTextContent(/Install a pipeline runner/);
+    expect(step).toHaveTextContent(/Install an account connector/);
     expect(step).toHaveTextContent(/before your first run/);
     expect(step).not.toHaveTextContent(/optional/);
     expect(step).toHaveTextContent('pipeline-manager infra setup-account --region us-east-1');
-    expect(screen.getByTestId('setup-account-one-per-account')).toHaveTextContent(/one runner per AWS account/i);
-    expect(screen.getByRole('link', { name: /Pipeline runners/ })).toHaveAttribute('href', '/dashboard/settings?tab=organization&section=pipelines#pipeline-runners');
+    expect(screen.getByTestId('setup-account-one-per-account')).toHaveTextContent(/one connector per AWS account/i);
+    expect(screen.getByRole('link', { name: /Account connectors/ })).toHaveAttribute('href', '/dashboard/runners');
     // Listed in the overview too.
-    expect(screen.getAllByText(/Install a pipeline runner/).length).toBe(2);
+    expect(screen.getAllByText(/Install an account connector/).length).toBe(2);
   });
 
   it('is absent on a non-AWS target', () => {
     mockDeployTarget = 'local';
     render(<OrgSetupStep onDone={noop} />);
     expect(screen.queryByTestId('setup-install-runner')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Install a pipeline runner/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Install an account connector/)).not.toBeInTheDocument();
   });
 
   it('needs no feature: runners are a core capability for every org', () => {

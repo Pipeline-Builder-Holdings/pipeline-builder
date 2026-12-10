@@ -48,7 +48,7 @@ export function upgradeConfigFromEnv(env: Record<string, string | undefined>, ru
   if (env.UPGRADE_ENABLED?.trim() !== 'true') return { enabled: false };
   const projectName = env.UPGRADE_PROJECT_NAME?.trim();
   if (!projectName) throw new Error('UPGRADE_PROJECT_NAME environment variable is required when UPGRADE_ENABLED=true');
-  if (runnerId && projectName !== upgradeProjectName(runnerId)) throw new Error('UPGRADE_PROJECT_NAME is not this runner\'s upgrade project');
+  if (runnerId && projectName !== upgradeProjectName(runnerId)) throw new Error('UPGRADE_PROJECT_NAME is not this connector\'s upgrade project');
   return { enabled: true, projectName };
 }
 

@@ -424,7 +424,7 @@ describe('the stored-token read and the "Deploy with" runner', () => {
     await screen.findByRole('radio', { name: /stored GitHub token/ });
     generateAgain();
     await waitFor(() => expect(apiFn('streamPipelineFromUrl')).toHaveBeenCalledTimes(2));
-    expect(await screen.findByTestId('stored-token-choose-runner')).toHaveTextContent(/Several pipeline runners can read it/);
+    expect(await screen.findByTestId('stored-token-choose-runner')).toHaveTextContent(/Several account connectors can read it/);
     expect(screen.getByRole('radio', { name: /stored GitHub token/ })).toBeChecked();
     apiFn('streamPipelineFromUrl').mockImplementation(() => stream([notAccessible as never]));
     view.rerender(<GitUrlTab initialUrl="https://github.com/acme/web" autoGenerate deployTarget={target} />);

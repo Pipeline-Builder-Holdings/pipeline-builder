@@ -45,7 +45,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 
 - **Access control / visibility (private vs org vs public)** — [Permissions](permissions.md#the-model), [CDK: IAM Roles](cdk-usage.md#iam-roles)
 - **Access key (`pb_pat_…`, the CLI/automation credential)** — [Onboarding: Create an access key](onboarding.md#step-4--create-an-access-key), [Authentication: Access keys](authentication.md#access-keys-opaque-verified-by-exchange), [Pipeline Manager: auth](pipeline-manager.md#auth--infrastructure)
-- **Account connector (`setup-account` / `remove-account`, runner + reporting + key renewal per AWS account)** — [AWS: Cross-account pipeline runner](aws-deployment.md#cross-account-pipeline-runner), [AWS: Set up the account connector](aws-deployment.md#3-set-up-the-account-connector-reporting), [Onboarding: Install a pipeline runner](onboarding.md#step-6b--install-a-pipeline-runner-before-your-first-run), [CLI: Run pipelines through a runner](pipeline-manager.md#run-pipelines-through-a-runner)
+- **Account connector (`setup-account` / `remove-account`, request handler + reporting + key renewal per AWS account; the Account connectors page)** — [AWS: Cross-account connector](aws-deployment.md#cross-account-connector), [AWS: Set up the account connector](aws-deployment.md#3-set-up-the-account-connector-reporting), [Onboarding: Install an account connector](onboarding.md#step-6b--install-an-account-connector-before-your-first-run), [CLI: Run pipelines through a connector](pipeline-manager.md#run-pipelines-through-a-connector)
 - **Admin consoles (pgAdmin, Mongo Express, Grafana, Kiali, RustFS)** — [Env vars: Admin consoles](environment-variables.md#admin-consoles-infrastructure), [Deploy Operations: Operator consoles](deploy-operations.md#operator-consoles-all-five)
 - **AI pipeline generation (prompt → pipeline)** — [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt), [API: AI Generation](api-reference.md#ai-generation), [AI Plugins](plugins/ai.md)
 - **Ambient mesh** — see **Service mesh** → [Service Mesh](service-mesh.md#why-ambient-not-sidecars)
@@ -92,7 +92,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 ## D
 
 - **Databases (Postgres, Mongo, Redis config)** — [Env vars: Databases](environment-variables.md#databases)
-- **Deploy from the dashboard (Create and deploy, Deploy with, runner deploys, "Deploying needs MFA")** — [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt), [AWS: Deploying a pipeline through a runner](aws-deployment.md#deploying-a-pipeline-through-a-runner), [Onboarding: Install a pipeline runner](onboarding.md#step-6b--install-a-pipeline-runner-before-your-first-run)
+- **Deploy from the dashboard (Create and deploy, Deploy with, connector deploys, "Deploying needs MFA")** — [Developer Guide: AI Prompt](developer-guide.md#2-ai-prompt), [AWS: Deploying a pipeline through a connector](aws-deployment.md#deploying-a-pipeline-through-a-connector), [Onboarding: Install an account connector](onboarding.md#step-6b--install-an-account-connector-before-your-first-run)
 - **Deploy plugins (cloud, k8s, serverless)** — [Deploy Plugins](plugins/deploy.md)
 - **Deployment modes (public vs private)** — [AWS Deployment: Deployment modes](aws-deployment.md#deployment-modes-public-vs-private)
 - **Deploy operations runbook** — [Deploy Operations](deploy-operations.md)
@@ -194,7 +194,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 - **Permission contract (route → permission table)** — [Permission Contract](permission-contract.md), [Review rule](permission-contract.md#review-rule), [Testing: The permission contract](testing.md#the-permission-contract)
 - **Pipeline creation (5 ways)** — [Developer Guide: Five Ways](developer-guide.md#five-ways-to-create-a-pipeline), [Docs: Creating Pipelines](README.md#creating-pipelines)
 - **Pipeline naming (`organization` identity, `project`, CodePipeline and stack names, frozen once deployed)** — [Developer Guide: Pipeline naming](developer-guide.md#pipeline-naming), [Pipeline stack names](pipeline-manager.md#pipeline-stack-names)
-- **Pipeline runner** — see *Account connector*; [AWS: Linking pipelines to runners](aws-deployment.md#linking-pipelines-to-runners), [Runner metrics and alerts](aws-deployment.md#runner-metrics-and-alerts)
+- **Pipeline runner** (the account connector's former name) — see *Account connector*; [AWS: Linking pipelines to connectors](aws-deployment.md#linking-pipelines-to-connectors), [Connector metrics and alerts](aws-deployment.md#connector-metrics-and-alerts)
 - **Plugins (catalog, categories, structure)** — [Plugin Catalog](plugins/README.md), [Categories](plugins/README.md#categories), by type: [AI](plugins/ai.md) · [Artifact](plugins/artifact.md) · [Deploy](plugins/deploy.md) · [Infrastructure](plugins/infrastructure.md) · [Language](plugins/language.md) · [Monitoring](plugins/monitoring.md) · [Notification](plugins/notification.md) · [Quality](plugins/quality.md) · [Security](plugins/security.md) · [Testing](plugins/testing.md)
 - **Plugin ecosystem — publishing (publishers, listings, publish requests, trust tiers, Verified)** — [Plugin Publishing](plugin-publishing.md), [Plugins: Publishing to the ecosystem](plugins/README.md#publishing-to-the-ecosystem), [Architecture: Publishing](architecture-flow.md#flow-1b-publishing-to-the-plugin-ecosystem), [Runbook: Ecosystem moderation](runbooks/ecosystem-moderation.md)
 - **Plugin installs / consumption policy / trust tiers / version policies** — [Installing Plugins](plugin-installing.md), [Installs](plugin-installing.md#installs), [Consumption policy](plugin-installing.md#consumption-policy), [Trust tiers](plugin-installing.md#trust-tiers), [Resolution order](plugin-installing.md#resolution-order)
@@ -224,7 +224,7 @@ Nothing here is configured — this page is a lookup surface. The maintenance ru
 - **Reporting (execution & plugin reports)** — [AWS Deployment: Report API](aws-deployment.md#report-api-endpoints), [API: Reporting Endpoints](api-reference.md#reporting-endpoints)
 - **Roles — RBAC (org permissions)** — [Roles & Permissions](permissions.md); **Roles — IAM (AWS)** — [CDK: IAM Roles](cdk-usage.md#iam-roles)
 - **Rule schema (operators, computed fields)** — [Compliance: Rule Schema](compliance.md#rule-schema)
-- **Runner signing keys (per org, Ed25519)** — [Secret rotation: Runner signing keys](runbooks/secret-rotation.md#runner-signing-keys-per-org-ed25519)
+- **Connector signing keys (per org, Ed25519)** — [Secret rotation: Connector signing keys](runbooks/secret-rotation.md#connector-signing-keys-per-org-ed25519)
 
 ## S
 

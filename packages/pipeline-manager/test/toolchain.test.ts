@@ -260,12 +260,12 @@ describe('pipeline deploy --local-spec', () => {
     expect(logged.join('\n')).toMatch(/identity was edited/);
   });
 
-  it('deploys an edited spec with --allow-identity-change, warning that runners cannot operate it', async () => {
+  it('deploys an edited spec with --allow-identity-change, warning that account connectors cannot operate it', async () => {
     const edited = writeSpec('edited2.json', { ...SPEC, props: { ...SPEC.props, project: 'shop2' }, identity: pipelineExportIdentity(SPEC) });
     const err = await runDeployCommand(['--local-spec', edited, '--toolchain-file', await toolchainPath(), '--allow-identity-change']);
     expect(err).toBeUndefined();
     expect(mockRunDeploy).toHaveBeenCalledTimes(1);
-    expect(logged.join('\n')).toMatch(/Pipeline runners will not be able to operate it/);
+    expect(logged.join('\n')).toMatch(/Account connectors will not be able to operate it/);
   });
 
   it('refuses a hand-written spec with no identity block, naming the export command', async () => {

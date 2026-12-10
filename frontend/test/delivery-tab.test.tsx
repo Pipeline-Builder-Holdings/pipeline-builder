@@ -81,24 +81,24 @@ describe('calendarDays', () => {
 });
 
 describe('RunnerPanel', () => {
-  it('renders outcomes, latency, failure codes and per-runner rows, with CSV per table', () => {
+  it('renders outcomes, latency, failure codes and per-connector rows, with CSV per table', () => {
     render(<RunnerPanel loading={false} data={RUNNERS} />);
     expect(screen.getByText('Run requests')).toBeInTheDocument();
     expect(screen.getAllByText('50%').length).toBeGreaterThan(0);
     expect(screen.getByText('60s')).toBeInTheDocument();
     expect(screen.getByText('p90 84s · n = 3')).toBeInTheDocument();
     expect(screen.getByText('RUNNER_PERMISSION_DENIED')).toBeInTheDocument();
-    const runners = screen.getByRole('table', { name: /runners/i });
+    const runners = screen.getByRole('table', { name: /connectors/i });
     expect(within(runners).getByText('own-runner')).toBeInTheDocument();
     expect(within(runners).getByText('unreachable')).toBeInTheDocument();
     // A parent's runner that is no longer shared stays unnamed.
-    expect(within(runners).getByText('Unshared runner')).toBeInTheDocument();
+    expect(within(runners).getByText('Unshared connector')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /csv/i })).toHaveLength(3);
   });
 
-  it('says deploys through a runner and discovery probes are not counted as runs', () => {
+  it('says deploys through a connector and discovery probes are not counted as runs', () => {
     render(<RunnerPanel loading={false} data={RUNNERS} />);
-    expect(screen.getByText(/Start and stop requests only \(deploys through a runner and discovery probes are not runs\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Start and stop requests only \(deploys through a connector and discovery probes are not runs\)/)).toBeInTheDocument();
   });
 
   it('shows a seconds-scale time to start in seconds, not rounded up to a minute', () => {

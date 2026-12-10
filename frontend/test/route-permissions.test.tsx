@@ -840,13 +840,22 @@ const CONTROLS: Control[] = [
     },
   },
   {
-    control: 'Pipeline runners and the signing key: rename, share with teams, test, revoke; generate, rotate, cancel, finish, revoke the key, switch key mode (Settings → Organization → Pipelines)',
-    file: 'pages/dashboard/settings.tsx',
-    // settings.tsx mounts the panel for org_settings:write holders, with no
-    // feature gate: runners are the only execution path, for every org. The
-    // Signing key card's writes go through the panel's one step-up dialog.
-    gateFiles: ['src/components/settings/PipelineRunnersSettings.tsx', 'src/components/settings/RunnerSigningKeyCard.tsx'],
-    permissions: ['org_settings:write'],
+    control: 'Account connectors and the signing key: rename, share with teams, test, confirm a new account, make or clear the default, revoke; generate, rotate, cancel, finish, revoke the key, switch key mode (Account connectors)',
+    file: 'pages/dashboard/runners.tsx',
+    // The page's read gate IS `org_settings:write` (nav → page-access), with
+    // no feature gate: connectors are the only execution path, for every org.
+    // Every connector write and the Signing key card's (Connector settings)
+    // go through the dashboard's one step-up dialog. Settings → Organization →
+    // Pipelines only reads the list for its one-line summary, behind the same
+    // `org_settings:write` check.
+    gateFiles: [
+      'src/components/runners/RunnersDashboard.tsx', 'src/components/runners/ConnectorDetails.tsx',
+      'src/components/runners/connector-writes.tsx', 'src/components/settings/RunnerSigningKeyCard.tsx',
+      'src/components/settings/ConnectorsSummary.tsx',
+    ],
+    permissions: [],
+    pagePermissions: ['org_settings:write'],
+    page: '/dashboard/runners',
     stepUp: true,
     minAssurance: 2,
     routes: [
@@ -866,27 +875,35 @@ const CONTROLS: Control[] = [
       'pipeline PUT /pipelines/runners/signing-key/mode',
     ],
     behaviour: {
-      mount: page('../pages/dashboard/settings'),
-      router: { query: { tab: 'organization', section: 'pipelines' }, pathname: '/dashboard/settings' },
+      mount: page('../pages/dashboard/runners'),
+      // `?connector=r1` opens its row, where Rename is.
+      router: { query: { connector: 'r1' }, pathname: '/dashboard/runners' },
       api: {
         getPipelineRunners: {
           available: true, unavailableReason: null, platformEgressIps: null,
-          own: [{ id: 'r1', orgId: 'org-1', label: 'prod', functionUrl: 'https://abc.lambda-url.us-east-1.on.aws/', shareWithTeams: true, version: '1.0.0', regions: ['us-east-1'], health: 'healthy', status: 'active', lastDeliveryAt: null, createdAt: '2026-11-19T00:00:00Z', jwksUrl: 'https://pb.test/api/pipelines/runner/runners/r1/jwks.json', pipelineCount: 0 }],
+          own: [{
+            id: 'r1', orgId: 'org-1', label: 'prod', functionUrl: 'https://abc.lambda-url.us-east-1.on.aws/', shareWithTeams: true, version: '1.0.0', regions: ['us-east-1'],
+            health: 'healthy', status: 'active', lastDeliveryAt: null, createdAt: '2026-11-19T00:00:00Z', jwksUrl: 'https://pb.test/api/pipelines/runner/runners/r1/jwks.json',
+            pipelineCount: 0, capabilities: [], shareDeploysWithTeams: false, pipelinePrefixes: [], enableDeploy: null,
+            awsAccountId: '111111111111', awsHomeRegion: 'us-east-1', accountMismatchId: null, homeRegionMismatch: null, reporting: null, isDefault: false,
+            latestVersion: null, updateAvailable: false, upgradeAvailableAt: null, upgrade: null, upgradeInstructions: null,
+          }],
           inherited: [],
           signingKey: null,
+          defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null,
         },
       },
       find: button(/^rename$/i),
     },
   },
   {
-    control: 'Upgrade an account connector (Account connectors)',
+    control: 'Upgrade an account connector, one or all at once (Account connectors)',
     file: 'pages/dashboard/runners.tsx',
     // The page's read gate IS `org_settings:write` (nav → page-access); the
     // dashboard only lists, and every own connector's Upgrade lives on that
     // page behind its one step-up dialog. The progress poll (GET …/upgrade)
     // rides the same gate.
-    gateFiles: ['src/components/runners/RunnersDashboard.tsx', 'src/components/runners/RunnerUpgradeAction.tsx'],
+    gateFiles: ['src/components/runners/RunnersDashboard.tsx', 'src/components/runners/RunnerUpgradeAction.tsx', 'src/components/runners/connector-writes.tsx'],
     permissions: [],
     pagePermissions: ['org_settings:write'],
     page: '/dashboard/runners',
@@ -895,6 +912,7 @@ const CONTROLS: Control[] = [
     routes: [
       'pipeline POST /pipelines/runners/:id/upgrade',
       'pipeline GET /pipelines/runners/:id/upgrade',
+      'pipeline POST /pipelines/runners/upgrades',
     ],
     behaviour: {
       mount: page('../pages/dashboard/runners'),
@@ -951,7 +969,7 @@ const CONTROLS: Control[] = [
     },
   },
   {
-    control: 'Find runner again (pipeline page, Deployment card)',
+    control: 'Find connector again (pipeline page, Deployment card)',
     file: 'pages/dashboard/pipelines/[id].tsx',
     gateFiles: ['src/components/pipeline/RunnerLinkStatus.tsx'],
     // Shown only to a viewer who may write the pipeline (canWritePipeline →
@@ -968,7 +986,7 @@ const CONTROLS: Control[] = [
         listPipelineDeployments: { registry: [{ pipelineId: 'p1', region: 'us-east-1', stackName: 's', lastDeployed: '2026-11-19T00:00:00Z' }], pagination: { hasMore: false } },
         getPipelineRunnerLink: { pipelineId: 'p1', status: 'unlinked', runner: null, checkedAt: null, detail: null, deliveriesPaused: false },
       },
-      find: button(/^find runner again$/i),
+      find: button(/^find connector again$/i),
     },
   },
   {

@@ -3,9 +3,9 @@
 
 /**
  * `runner signing-key status|generate|rotate|finish` — the organization's
- * runner signing key from the command line, for scripts and for orgs that keep
- * settings as code. The same routes the Signing key card in Settings →
- * Organization → Pipeline runners calls:
+ * connector signing key from the command line, for scripts and for orgs that keep
+ * settings as code. The same routes the Signing key card under Connector
+ * settings on Organization → Account connectors calls:
  *
  *   status    GET  /api/pipelines/runners                 (its `signingKey`)
  *   generate  POST /api/pipelines/runners/signing-key     (first key, created active)
@@ -33,7 +33,7 @@ import { STEP_UP_HEADER, type StepUpProvider } from '../utils/service-account.js
 
 const RUNNERS_ROUTE = '/api/pipelines/runners';
 const SIGNING_KEY_ROUTE = `${RUNNERS_ROUTE}/signing-key`;
-const PANEL = 'Settings → Organization → Pipelines → Pipeline runners';
+const PANEL = 'Organization → Account connectors (Connector settings)';
 
 export const SIGNING_KEY_ACTIONS = ['status', 'generate', 'rotate', 'finish'] as const;
 export type SigningKeyAction = (typeof SIGNING_KEY_ACTIONS)[number];
@@ -59,15 +59,15 @@ export interface SigningKeyDeps {
 /** What to do about each refusal the key routes answer with. */
 const KEY_REFUSALS = {
   RUNNER_KEY_EXISTS: 'Your organization already has a signing key. Rotate it instead: pipeline-manager runner signing-key rotate.',
-  RUNNER_KEY_MISSING: 'Your organization has no runner signing key yet. Create one: pipeline-manager runner signing-key generate.',
+  RUNNER_KEY_MISSING: 'Your organization has no connector signing key yet. Create one: pipeline-manager runner signing-key generate.',
   RUNNER_KEY_TRANSITION_IN_PROGRESS: 'A key rotation or key-mode change is already in progress. Wait for it to finish (up to about 75 minutes), '
     + 'or run "pipeline-manager runner signing-key finish" once the old key may be removed.',
   RUNNER_KEY_NO_ROTATION: 'There is no rotation to finish. Check the current state: pipeline-manager runner signing-key status.',
-  RUNNER_KEY_RETIRE_TOO_EARLY: 'The old key can\'t be removed yet: runners may still be using it. '
+  RUNNER_KEY_RETIRE_TOO_EARLY: 'The old key can\'t be removed yet: connectors may still be using it. '
     + 'Finish is allowed once the time "pipeline-manager runner signing-key status" shows under Retiring has passed.',
   RUNNER_KEY_INHERITED: `This organization uses its parent's signing key. Switch to your own key (Use our own key) under ${PANEL} before changing it, `
     + 'or ask the parent organization\'s admins.',
-  RUNNER_KEY_UNREADABLE: 'Your signing key can\'t be read. Runs through your runners are paused until your platform operator fixes it.',
+  RUNNER_KEY_UNREADABLE: 'Your signing key can\'t be read. Runs through your connectors are paused until your platform operator fixes it.',
 } as const satisfies Partial<Record<RunnerErrorCode, string>>;
 
 /** Turn a key-route refusal into what to do; anything else is rethrown as-is. */
@@ -139,13 +139,13 @@ export function signingKeyLines(dto: RunnerSigningKeyDto): Record<string, string
   if (dto.retiring) out.Retiring = `${dto.retiring.kid} (removed at ${dto.retiring.retireAfter ?? 'unknown'}; finish allowed after that)`;
   out.Rotation = dto.rotation;
   if (dto.transition) out.Transition = `${dto.transition.kind} (switches ${dto.transition.switchAt}, completes ${dto.transition.until})`;
-  if (dto.inheritingTeams > 0) out['Used By'] = `${dto.inheritingTeams} team(s), ${dto.inheritingRunners} runner(s)`;
-  if (dto.unreadable) out.Unreadable = 'yes: runs through your runners are paused until your platform operator fixes it';
+  if (dto.inheritingTeams > 0) out['Used By'] = `${dto.inheritingTeams} team(s), ${dto.inheritingRunners} connector(s)`;
+  if (dto.unreadable) out.Unreadable = 'yes: runs through your connectors are paused until your platform operator fixes it';
   return out;
 }
 
 const DONE: Readonly<Record<Exclude<SigningKeyAction, 'status'>, string>> = {
-  generate: 'Signing key generated. Your runners verify requests with a key only this organization uses.',
+  generate: 'Signing key generated. Your connectors verify requests with a key only this organization uses.',
   rotate: 'Rotation started: the new key is published now and starts signing in about 10 minutes. The old key stays valid for 1 hour after that.',
   finish: 'Rotation finished: the old key is retired.',
 };
@@ -159,7 +159,7 @@ function signingKeyCommand(parent: Command, action: SigningKeyAction, descriptio
       .option('--no-browser', 'With browser step-up: print the approval URL instead of opening a browser');
   }
   withSslOptions(cmd).action(async (options) => {
-    const executionId = printCommandHeader(`Runner Signing Key: ${action}`, undefined, { quiet: options.json });
+    const executionId = printCommandHeader(`Connector Signing Key: ${action}`, undefined, { quiet: options.json });
     if (options.json) setMachineOutput(true);
     try {
       printSslWarning(options.verifySsl);
@@ -170,11 +170,11 @@ function signingKeyCommand(parent: Command, action: SigningKeyAction, descriptio
           requested: options.stepUp,
           password,
           interactive: !!process.stdin.isTTY && !options.json,
-          gated: 'Changing your organization\'s runner signing key is',
-          noPasswordHint: 'or, for an account with no password, run it in a terminal or use the Pipeline runners page.',
+          gated: 'Changing your organization\'s connector signing key is',
+          noPasswordHint: 'or, for an account with no password, run it in a terminal or use the Account connectors page.',
         }),
         client,
-        { password, verifySsl: options.verifySsl, browser: options.browser, purpose: `${action} your organization's runner signing key` },
+        { password, verifySsl: options.verifySsl, browser: options.browser, purpose: `${action} your organization's connector signing key` },
       )();
       const dto = await runSigningKeyAction(action, { platform: client, stepUp });
       if (action !== 'status') auditLog('runner-signing-key', { executionId, action, kid: dto.next?.kid ?? dto.active?.kid ?? null });
@@ -183,7 +183,7 @@ function signingKeyCommand(parent: Command, action: SigningKeyAction, descriptio
         return;
       }
       console.log('');
-      printSection('Runner Signing Key');
+      printSection('Connector Signing Key');
       printKeyValue(signingKeyLines(dto));
       if (dto.unreadable) printWarning('Your signing key can\'t be read. Contact your platform operator.');
       if (action !== 'status') printSuccess(DONE[action]);
@@ -195,16 +195,17 @@ function signingKeyCommand(parent: Command, action: SigningKeyAction, descriptio
 
 /** Help shared by the group. */
 const SIGNING_KEY_HELP = `
-The platform signs every request to your runners with your organization's own Ed25519
-key; each runner verifies it against its own key set
-(<platform>/api/pipelines/runner/runners/<runnerId>/jwks.json). The private key never
+The platform signs every request to your account connectors with your organization's own
+Ed25519 key; each connector verifies it against its own key set
+(<platform>/api/pipelines/runner/runners/<connectorId>/jwks.json). The private key never
 leaves the platform: these commands only see key ids and dates.
 
-A top-level organization's key is created with its first runner. Rotate publishes a new
+A top-level organization's key is created with its first connector. Rotate publishes a new
 key that starts signing about 10 minutes later; the old one stays published for 1 hour
 after that, then "finish" (or the platform's sweep) retires it. A sub-organization that
 inherits its parent's key changes it from the parent. Cancelling a rotation, emergency
-revoke and switching between your own and an inherited key are on ${PANEL}.
+revoke and switching between your own and an inherited key are on
+${PANEL}.
 `;
 
 /**
@@ -218,7 +219,7 @@ revoke and switching between your own and an inherited key are on ${PANEL}.
  * ```
  */
 export function runnerSigningKey(runner: Command): void {
-  const group = runner.command('signing-key').description('Your organization\'s runner signing key (status, generate, rotate, finish)')
+  const group = runner.command('signing-key').description('Your organization\'s connector signing key (status, generate, rotate, finish)')
     .addHelpText('after', SIGNING_KEY_HELP);
   signingKeyCommand(group, 'status', 'Show the signing key: active, next and retiring key ids and dates, mode and rotation state');
   signingKeyCommand(group, 'generate', 'Generate your organization\'s first signing key (step-up)');

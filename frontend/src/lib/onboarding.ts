@@ -6,7 +6,6 @@
  * and dismiss-flag handling — all kept side-effect-free for unit testing.
  */
 
-import { orgSettingsHref } from '@/lib/org-settings-sections';
 
 const DISMISS_KEY_PREFIX = 'pb-onboarding-dismissed';
 const VISITED_PLUGINS_KEY_PREFIX = 'pb-onboarding-visited-plugins';
@@ -62,9 +61,8 @@ export function isFreshAccount(
   return true;
 }
 
-/** Settings → Organization → Pipelines → Pipeline runners (the anchor is kept
- *  here, not imported, so this module stays free of the runner copy). */
-const PIPELINE_RUNNERS_SETTINGS_HREF = orgSettingsHref('pipelines', 'pipeline-runners');
+/** Account connectors (kept here, not imported, so this module stays free of the connector copy). */
+const ACCOUNT_CONNECTORS_HREF = '/dashboard/runners';
 
 /** Compute the current step state. Every pipeline runs through a runner, so
  *  "Install a runner" comes before "Run your first pipeline". */
@@ -86,9 +84,9 @@ export function buildSteps(signals: OnboardingSignals): OnboardingStep[] {
     },
     {
       id: 'install-runner',
-      title: 'Install a runner',
-      description: 'Every pipeline runs through a runner in its AWS account — one runner per account for your organization.',
-      href: PIPELINE_RUNNERS_SETTINGS_HREF,
+      title: 'Install a connector',
+      description: 'Every pipeline runs through a connector in its AWS account — one connector per account for your organization.',
+      href: ACCOUNT_CONNECTORS_HREF,
       done: (signals.runnerCount ?? 0) > 0 || signals.executionCount > 0,
     },
     {

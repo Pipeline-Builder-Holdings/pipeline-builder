@@ -20,7 +20,6 @@ import type { BadgeColor } from '@/components/ui/Badge';
 import type { PipelineRunner } from '@/lib/api/domains/pipelines';
 import { ApiError, MfaRequiredError } from '@/lib/api/errors';
 import { formatError } from '@/lib/constants';
-import { orgSettingsHref } from '@/lib/org-settings-sections';
 
 /**
  * The one-runner-per-account rule, as every install surface states it. One
@@ -28,14 +27,11 @@ import { orgSettingsHref } from '@/lib/org-settings-sections';
  * same account; another org may install its own there.
  */
 export const ONE_RUNNER_PER_ACCOUNT_COPY =
-  'Install one runner per AWS account for this organization: one runner covers every region it allows. Another organization may install its own runner in the same account, but a shared AWS account is a shared trust boundary — anyone with AWS access there can reach both organizations\' pipelines.';
+  'Install one connector per AWS account for this organization: one connector covers every region it allows. Another organization may install its own connector in the same account, but a shared AWS account is a shared trust boundary — anyone with AWS access there can reach both organizations\' pipelines.';
 
-/** Anchor of the Pipeline runners card on Settings → Organization → Pipelines. */
+/** The fragment of the connectors card Settings → Organization → Pipelines
+ *  used to hold: the settings page sends it to Account connectors. */
 export const PIPELINE_RUNNERS_ANCHOR = 'pipeline-runners';
-
-/** Settings → Organization → Pipelines → Pipeline runners. The fragment alone
- *  also opens the tab and the section (registered in the settings page's `hashTabs`). */
-export const PIPELINE_RUNNERS_HREF = orgSettingsHref('pipelines', PIPELINE_RUNNERS_ANCHOR);
 
 /** The query a pipeline's page opens its editor on the source with (`?edit=source`). */
 export const EDIT_SOURCE_QUERY = { edit: 'source' } as const;
@@ -120,32 +116,32 @@ type GenericCopyCode = 'DUPLICATE';
 const COPY = {
   NO_RUNNER: {
     // The expected first-run state: every run goes through a runner.
-    title: 'This pipeline needs a runner.',
-    body: 'Install a runner in the pipeline\'s AWS account (one per account per organization), then run it again.',
+    title: 'This pipeline needs a connector.',
+    body: 'Install a connector in the pipeline\'s AWS account (one per account per organization), then run it again.',
     link: 'install',
   },
   RUNNER_UNREACHABLE: {
-    title: 'The pipeline runner is unreachable.',
-    body: 'The platform could not deliver to it several times in a row, so requests are paused. Check the runner stack in your AWS account, then test the runner.',
+    title: 'The account connector is unreachable.',
+    body: 'The platform could not deliver to it several times in a row, so requests are paused. Check the connector stack in your AWS account, then test the connector.',
     link: 'test',
   },
   RUNNER_NOT_ELIGIBLE: {
-    title: 'This run was not sent: its runner no longer serves this pipeline.',
-    body: 'The runner was un-shared from this team, or the team moved, after the run was queued. Run it again to find a runner that serves it now.',
+    title: 'This run was not sent: its connector no longer serves this pipeline.',
+    body: 'The connector was un-shared from this team, or the team moved, after the run was queued. Run it again to find a connector that serves it now.',
     link: 'runners',
   },
   PIPELINE_NOT_FOUND_IN_RUNNERS: {
-    title: 'None of your pipeline runners found this pipeline.',
-    body: 'Each runner looked for a pipeline tagged with this pipeline\'s id in its allowed regions. Check the runner covers the account and region it was deployed to.',
+    title: 'None of your account connectors found this pipeline.',
+    body: 'Each connector looked for a pipeline tagged with this pipeline\'s id in its allowed regions. Check the connector covers the account and region it was deployed to.',
     link: 'runners',
   },
   AMBIGUOUS_RUNNER: {
-    title: 'More than one pipeline runner found this pipeline.',
-    body: 'The platform will not guess which to use. Each organization should have one runner per AWS account: remove the extra runner, or narrow a runner\'s regions or pipeline prefix.',
+    title: 'More than one account connector found this pipeline.',
+    body: 'The platform will not guess which to use. Each organization should have one connector per AWS account: remove the extra connector, or narrow a connector\'s regions or pipeline prefix.',
     link: 'runners',
   },
   AMBIGUOUS_PIPELINE: {
-    title: 'Two pipelines in the runner\'s AWS account claim to be this one.',
+    title: 'Two pipelines in the connector\'s AWS account claim to be this one.',
     body: 'They carry the same pb.pipeline-id tag — a duplicate deployment. Remove the duplicate, then try again.',
     link: null,
   },
@@ -155,43 +151,43 @@ const COPY = {
     link: null,
   },
   PIPELINE_IDENTITY_MISMATCH: {
-    title: 'The pipeline the runner found is not this pipeline.',
+    title: 'The pipeline the connector found is not this pipeline.',
     body: 'Its pb.pipeline-id tag names another pipeline, so the link was cleared. Redeploy this pipeline with pipeline-manager pipeline deploy, then try again.',
     link: null,
   },
   RUNNER_REFUSED: {
-    title: 'The pipeline runner refused the request.',
-    body: 'The pipeline is outside the runner\'s allowed regions or pipeline prefixes — settings only its AWS account can change. If this pipeline should be covered, re-run pipeline-manager infra setup-account there with --regions / --allowed-prefixes that include it.',
+    title: 'The account connector refused the request.',
+    body: 'The pipeline is outside the connector\'s allowed regions or pipeline prefixes — settings only its AWS account can change. If this pipeline should be covered, re-run pipeline-manager infra setup-account there with --regions / --allowed-prefixes that include it.',
     link: 'runners',
   },
   SIGNATURE_INVALID: {
-    title: 'The pipeline runner rejected the platform\'s signature.',
-    body: 'Either the runner cannot fetch its organization\'s current public keys (its JWKS URL), or its clock is off. Platform operators have been alerted; test the runner once it is fixed.',
+    title: 'The account connector rejected the platform\'s signature.',
+    body: 'Either the connector cannot fetch its organization\'s current public keys (its JWKS URL), or its clock is off. Platform operators have been alerted; test the connector once it is fixed.',
     link: 'test',
   },
   RUNNER_PERMISSION_DENIED: {
-    title: 'The runner\'s AWS role was not allowed to act on this pipeline.',
-    body: 'Redeploy the runner stack (pipeline-manager infra setup-account), or restore its role if it was edited.',
+    title: 'The connector\'s AWS role was not allowed to act on this pipeline.',
+    body: 'Redeploy the connector stack (pipeline-manager infra setup-account), or restore its role if it was edited.',
     link: 'runners',
   },
   RUN_REQUEST_EXPIRED: {
-    title: 'The request was not delivered to the pipeline runner within 10 minutes, so it expired.',
-    body: 'Nothing was started or stopped. The runner may be down or unreachable — test it, then try again.',
+    title: 'The request was not delivered to the account connector within 10 minutes, so it expired.',
+    body: 'Nothing was started or stopped. The connector may be down or unreachable — test it, then try again.',
     link: 'runners',
   },
   RUNNER_PENDING: {
-    title: 'The pipeline runner\'s setup is not finished.',
-    body: 'Finish pipeline-manager infra setup-account (it registers the runner and waits for its first answer), then try again.',
+    title: 'The account connector\'s setup is not finished.',
+    body: 'Finish pipeline-manager infra setup-account (it registers the connector and waits for its first answer), then try again.',
     link: 'runners',
   },
   RUNNER_REVOKED: {
-    title: 'The pipeline runner was revoked.',
-    body: 'Install a new runner in that AWS account, then try again.',
+    title: 'The account connector was revoked.',
+    body: 'Install a new connector in that AWS account, then try again.',
     link: 'install',
   },
   RUNNER_LIMIT: {
-    title: 'Your organization has reached its pipeline runner limit.',
-    body: 'Revoke a runner you no longer use before registering another.',
+    title: 'Your organization has reached its account connector limit.',
+    body: 'Revoke a connector you no longer use before registering another.',
     link: 'runners',
   },
   RUNNER_LABEL_TAKEN: {
@@ -201,12 +197,12 @@ const COPY = {
   },
   RUNNER_ACCOUNT_CHANGED: {
     title: 'This account connector now answers from a different AWS account or home region.',
-    body: 'Nothing is delivered to it until an organization admin confirms the change under Pipeline runners (Confirm account) — or revokes it if the move was not yours.',
+    body: 'Nothing is delivered to it until an organization admin confirms the change on Account connectors (Confirm new account) — or revokes it if the move was not yours.',
     link: 'runners',
   },
   RUNNER_IDENTITY_MISMATCH: {
     title: 'The reply did not come from the account connector the request was sent to.',
-    body: 'Its echoed connector id, request id or region did not match, so the reply was refused. Re-run pipeline-manager infra setup-account in that account; if it persists, check the connector\'s endpoint under Pipeline runners.',
+    body: 'Its echoed connector id, request id or region did not match, so the reply was refused. Re-run pipeline-manager infra setup-account in that account; if it persists, check the connector\'s endpoint on Account connectors.',
     link: 'runners',
   },
   RUN_REQUEST_RATE_LIMITED: {
@@ -215,54 +211,54 @@ const COPY = {
     link: null,
   },
   RUNNER_PING_FAILED: {
-    title: 'The pipeline runner did not answer the platform\'s ping.',
-    body: 'Check the runner stack is deployed and its Function URL is reachable, then test it again.',
+    title: 'The account connector did not answer the platform\'s ping.',
+    body: 'Check the connector stack is deployed and its Function URL is reachable, then test it again.',
     link: 'test',
   },
   TOO_MANY_PENDING: {
-    title: 'Too many requests are already waiting for this pipeline runner.',
+    title: 'Too many requests are already waiting for this account connector.',
     body: 'Wait for them to finish or expire, then try again.',
     link: 'runners',
   },
   PIPELINE_NOT_FOUND: {
     // A LINKED runner's answer: the platform clears the link and re-discovers
     // once on its own, so this surfaces only when that could not help.
-    title: 'The pipeline runner could not find this pipeline in its AWS account.',
-    body: 'No pipeline in its allowed regions carries this pipeline\'s pb.pipeline-id tag — it may have been deleted, or moved to another account or region. Redeploy it with pipeline-manager pipeline deploy, or check the runner\'s regions, then try again.',
+    title: 'The account connector could not find this pipeline in its AWS account.',
+    body: 'No pipeline in its allowed regions carries this pipeline\'s pb.pipeline-id tag — it may have been deleted, or moved to another account or region. Redeploy it with pipeline-manager pipeline deploy, or check the connector\'s regions, then try again.',
     link: 'runners',
   },
   NOT_YET_VISIBLE: {
     // Retried for a minute before it is recorded.
-    title: 'The pipeline runner cannot see this pipeline yet.',
-    body: 'AWS has not finished indexing a freshly deployed pipeline\'s tags, and the runner waited a minute for it. Nothing was started or stopped. Wait a few minutes, then try again.',
+    title: 'The account connector cannot see this pipeline yet.',
+    body: 'AWS has not finished indexing a freshly deployed pipeline\'s tags, and the connector waited a minute for it. Nothing was started or stopped. Wait a few minutes, then try again.',
     link: null,
   },
   RUNNER_ERROR: {
     // A runner answer the platform could not use (an unknown code, a malformed
     // success). Do NOT say nothing happened: a malformed success may have run.
-    title: 'The pipeline runner gave an answer the platform could not use.',
-    body: 'Check the Runs tab before trying again. The runner may be out of date — re-run pipeline-manager infra setup-account to update it — or failing; its Lambda\'s logs in your AWS account say why.',
+    title: 'The account connector gave an answer the platform could not use.',
+    body: 'Check the Runs tab before trying again. The connector may be out of date — re-run pipeline-manager infra setup-account to update it — or failing; its Lambda\'s logs in your AWS account say why.',
     link: 'test',
   },
   NO_MATCH: {
-    title: 'The pipeline runner did not find this pipeline.',
-    body: 'No pipeline in its allowed regions carries this pipeline\'s pb.pipeline-id tag. Redeploy the pipeline, or check the runner\'s regions.',
+    title: 'The account connector did not find this pipeline.',
+    body: 'No pipeline in its allowed regions carries this pipeline\'s pb.pipeline-id tag. Redeploy the pipeline, or check the connector\'s regions.',
     link: 'runners',
   },
   RUNNERS_UNAVAILABLE: {
     // The platform pause toggle is on, or secret encryption is not set up.
     title: 'Pipeline runs are paused on this platform.',
-    body: 'Your platform operator has paused all runner traffic, or has not finished setting runners up. Nothing is started or stopped until they turn it back on. pipeline-manager pipeline run with your own AWS credentials still works.',
+    body: 'Your platform operator has paused all connector traffic, or has not finished setting connectors up. Nothing is started or stopped until they turn it back on. pipeline-manager pipeline run with your own AWS credentials still works.',
     link: null,
   },
   RUNNER_KEY_UNREADABLE: {
     title: 'Your signing key can\'t be read.',
-    body: 'Runs through your runners are paused until your platform operator fixes it.',
+    body: 'Runs through your connectors are paused until your platform operator fixes it.',
     link: 'runners',
   },
   RUNNER_KEY_MISSING: {
-    title: 'Your organization has no runner signing key yet.',
-    body: 'A key is created when you register your first runner, or generate one in Settings → Pipeline runners.',
+    title: 'Your organization has no connector signing key yet.',
+    body: 'A key is created when you register your first connector, or generate one in Account connectors.',
     link: 'runners',
   },
   RUNNER_KEY_EXISTS: {
@@ -282,7 +278,7 @@ const COPY = {
   },
   RUNNER_KEY_RETIRE_TOO_EARLY: {
     title: 'The old key can\'t be removed yet.',
-    body: 'Runners may still be using it. Finish now is available once the time shown on the card has passed.',
+    body: 'Connectors may still be using it. Finish now is available once the time shown on the card has passed.',
     link: 'runners',
   },
   RUNNER_KEY_INHERITED: {
@@ -302,37 +298,37 @@ const COPY = {
   },
   // -- Deploying a pipeline through a runner (the pipeline service's answers to POST …/deploys) --
   RUNNER_DEPLOY_UNSUPPORTED: {
-    title: 'This pipeline runner cannot deploy pipelines.',
+    title: 'This account connector cannot deploy pipelines.',
     body: `Its stack was set up without deploys, or its bundle is too old to speak them. Update it with ${DEPLOY_SETUP_COMMAND} in its AWS account, then try again.`,
     link: 'runners',
   },
   DEPLOY_RUNNER_REQUIRED: {
-    title: 'Choose a pipeline runner to deploy through.',
-    body: 'More than one runner can deploy this pipeline, and the platform will not pick one for you. Choose one from the list, then deploy.',
+    title: 'Choose an account connector to deploy through.',
+    body: 'More than one connector can deploy this pipeline, and the platform will not pick one for you. Choose one from the list, then deploy.',
     link: null,
   },
   RUNNER_NOT_DEPLOYABLE: {
-    title: 'That pipeline runner cannot deploy this pipeline.',
-    body: 'It is not enabled for deploys, needs an update, is not answering, or its regions or pipeline prefixes do not cover this pipeline (its owner widens them by re-running pipeline-manager infra setup-account with --regions / --allowed-prefixes). Choose another runner; the deploy panel says what each one needs.',
+    title: 'That account connector cannot deploy this pipeline.',
+    body: 'It is not enabled for deploys, needs an update, is not answering, or its regions or pipeline prefixes do not cover this pipeline (its owner widens them by re-running pipeline-manager infra setup-account with --regions / --allowed-prefixes). Choose another connector; the deploy panel says what each one needs.',
     link: 'runners',
   },
   ALREADY_DEPLOYED: {
     title: 'This pipeline is already deployed.',
-    body: 'Deploys through a runner are for a pipeline that was never deployed. Start it with Run pipeline, or redeploy changes with pipeline-manager pipeline deploy.',
+    body: 'Deploys through a connector are for a pipeline that was never deployed. Start it with Run pipeline, or redeploy changes with pipeline-manager pipeline deploy.',
     link: null,
   },
   DEPLOY_IN_PROGRESS: {
     title: 'This pipeline is already being deployed.',
-    body: 'Another deploy of it is running (through another runner, or from another tab). Follow that one, or wait for it to finish before starting another.',
+    body: 'Another deploy of it is running (through another connector, or from another tab). Follow that one, or wait for it to finish before starting another.',
     link: null,
   },
   DEPLOY_REGION_NOT_ALLOWED: {
-    title: 'The runner cannot deploy into that region.',
-    body: 'A runner deploys only into the regions its stack allows. Choose one of its regions, or widen its region allowlist by re-running pipeline-manager infra setup-account.',
+    title: 'The connector cannot deploy into that region.',
+    body: 'A connector deploys only into the regions its stack allows. Choose one of its regions, or widen its region allowlist by re-running pipeline-manager infra setup-account.',
     link: 'runners',
   },
   TOOLCHAIN_TOO_OLD_FOR_DEPLOY: {
-    title: 'This pipeline\'s toolchain is too old to deploy through a runner.',
+    title: 'This pipeline\'s toolchain is too old to deploy through a connector.',
     body: 'Its pinned toolchain release ships a deploy image the platform cannot drive. Upgrade the pipeline\'s toolchain to the current release (Edit pipeline → Toolchain), then deploy again.',
     link: null,
   },
@@ -343,12 +339,12 @@ const COPY = {
   },
   DEPLOY_RATE_LIMITED: {
     title: 'Too many deploys this hour.',
-    body: 'Your organization has started as many deploys through runners as the platform allows in an hour. Wait a while, then try again; pipeline-manager pipeline deploy with your own AWS credentials still works.',
+    body: 'Your organization has started as many deploys through connectors as the platform allows in an hour. Wait a while, then try again; pipeline-manager pipeline deploy with your own AWS credentials still works.',
     link: null,
   },
   TOO_MANY_DEPLOYS: {
-    title: 'The pipeline runner is busy with other deploys.',
-    body: 'It already runs as many deploys at once as the platform allows. Wait for one of them to finish, or choose another runner, then try again.',
+    title: 'The account connector is busy with other deploys.',
+    body: 'It already runs as many deploys at once as the platform allows. Wait for one of them to finish, or choose another connector, then try again.',
     link: null,
   },
   DEPLOY_GRANT_INVALID: {
@@ -358,33 +354,33 @@ const COPY = {
   },
   // -- A runner's answers to a deploy --
   DEPLOY_NOT_ENABLED: {
-    title: 'Deploys are not enabled on this pipeline runner.',
+    title: 'Deploys are not enabled on this account connector.',
     body: `Its stack was set up without --deploy. Re-run ${DEPLOY_SETUP_COMMAND} in its AWS account to turn deploys on, then try again.`,
     link: 'runners',
   },
   PIPELINE_ALREADY_DEPLOYED: {
-    title: 'This pipeline already exists in the runner\'s AWS account.',
-    body: 'The runner found a pipeline tagged with this pipeline\'s id, so nothing was deployed. The platform links the pipeline to that runner; reload to see it.',
+    title: 'This pipeline already exists in the connector\'s AWS account.',
+    body: 'The connector found a pipeline tagged with this pipeline\'s id, so nothing was deployed. The platform links the pipeline to that connector; reload to see it.',
     link: null,
   },
   DEPLOY_BUSY: {
-    title: 'The runner\'s deploy project is at its concurrent build limit.',
+    title: 'The connector\'s deploy project is at its concurrent build limit.',
     body: 'Other deploys are running in that account. The platform delivers the deploy again on its own; if it expires, try again once they finish.',
     link: null,
   },
   DEPLOY_BUILD_NOT_FOUND: {
-    title: 'The runner could not find this deploy\'s build.',
+    title: 'The connector could not find this deploy\'s build.',
     body: 'Its deploy project has no build for this request — it may have been deleted in the account. Reload to see the deploy\'s recorded result, then deploy again if needed.',
     link: null,
   },
   // -- The runner's source checks (the pre-deploy check of the pipeline's source) --
   SOURCE_REGION_NOT_ALLOWED: {
-    title: 'This pipeline runner does not allow that region.',
-    body: 'Choose one of the runner\'s allowed regions, or re-run pipeline-manager infra setup-account with that region added.',
+    title: 'This account connector does not allow that region.',
+    body: 'Choose one of the connector\'s allowed regions, or re-run pipeline-manager infra setup-account with that region added.',
     link: 'runners',
   },
   SOURCE_CONNECTION_NOT_FOUND: {
-    title: 'The pipeline\'s source connection does not exist in the runner\'s AWS account.',
+    title: 'The pipeline\'s source connection does not exist in the connector\'s AWS account.',
     body: 'It may have been deleted, or created in another account. Choose a connection from the list, or create one in the AWS console and paste its ARN.',
     link: 'source',
   },
@@ -410,21 +406,21 @@ const COPY = {
   },
   GITHUB_TOKEN_MISSING: {
     title: 'No GitHub token is stored for this pipeline\'s source.',
-    body: 'Store one in the runner\'s account with pipeline-manager infra store-github-token (add --owner <owner> for one GitHub owner only), or choose a CodeConnections connection instead.',
+    body: 'Store one in the connector\'s account with pipeline-manager infra store-github-token (add --owner <owner> for one GitHub owner only), or choose a CodeConnections connection instead.',
     link: 'source',
   },
   INSPECT_BUILD_NOT_FOUND: {
-    title: 'The pipeline runner has no record of that repository read.',
+    title: 'The account connector has no record of that repository read.',
     body: 'Generate again to read the repository through the connection afresh.',
     link: null,
   },
   INSPECT_REGION_UNSUPPORTED: {
-    title: 'That connection is outside the pipeline runner\'s own region.',
-    body: 'A repository is read through a connection in the region the runner\'s stack is in. Choose a connection in that region.',
+    title: 'That connection is outside the account connector\'s own region.',
+    body: 'A repository is read through a connection in the region the connector\'s stack is in. Choose a connection in that region.',
     link: null,
   },
   INSPECT_BUSY: {
-    title: 'The pipeline runner is already reading other repositories.',
+    title: 'The account connector is already reading other repositories.',
     body: 'Try again in a minute.',
     link: null,
   },
@@ -514,8 +510,8 @@ const CODES_WITH_COPY: ReadonlySet<string> = new Set(Object.keys(RUNNER_ERROR_CO
 export const RUNNERS_UNAVAILABLE_COPY = {
   paused: COPY.RUNNERS_UNAVAILABLE,
   encryption_not_configured: {
-    title: 'Pipeline runners are not set up on this platform.',
-    body: 'Secret encryption for runner signing keys is not configured — ask your platform operator. pipeline-manager pipeline run with your own AWS credentials still works.',
+    title: 'Account connectors are not set up on this platform.',
+    body: 'Secret encryption for connector signing keys is not configured — ask your platform operator. pipeline-manager pipeline run with your own AWS credentials still works.',
     link: null,
   },
   key_service: {
@@ -536,7 +532,7 @@ export function runnerErrorCopy(code: string | null | undefined, reason?: unknow
   const known = code && Object.hasOwn(RUNNER_ERROR_COPY, code) ? RUNNER_ERROR_COPY[code] : undefined;
   if (known) return known;
   return {
-    title: 'The pipeline runner could not complete the request.',
+    title: 'The account connector could not complete the request.',
     body: code ? `It answered ${code}.` : 'It gave no reason.',
     link: 'runners',
   };
@@ -571,27 +567,27 @@ export function runnerWriteErrorMessage(e: unknown, fallback: string): string {
  */
 const DELIVERY_FAILURE_COPY: Readonly<Record<RunnerDeliveryFailureClass, { title: string; body: string }>> = {
   timeout: {
-    title: 'The runner did not answer in time.',
-    body: 'Its Lambda may be throttled, cold-starting slowly or stuck. Check the runner stack in your AWS account, then test again.',
+    title: 'The connector did not answer in time.',
+    body: 'Its Lambda may be throttled, cold-starting slowly or stuck. Check the connector stack in your AWS account, then test again.',
   },
   conn_refused: {
-    title: 'The platform could not connect to the runner\'s URL.',
-    body: 'Check the runner stack is deployed and its Function URL (or API Gateway) is reachable — an IP allowlist must include the platform\'s addresses.',
+    title: 'The platform could not connect to the connector\'s URL.',
+    body: 'Check the connector stack is deployed and its Function URL (or API Gateway) is reachable — an IP allowlist must include the platform\'s addresses.',
   },
   dns_nxdomain: {
-    title: 'The runner\'s URL no longer exists.',
+    title: 'The connector\'s URL no longer exists.',
     body: 'Its Function URL or API Gateway was deleted. Re-run pipeline-manager infra setup-account to redeploy it.',
   },
   aws_403_url_gone: {
-    title: 'AWS refused the request before it reached the runner.',
+    title: 'AWS refused the request before it reached the connector.',
     body: 'The Function URL was deleted or its auth type changed, or an API Gateway allowlist blocks the platform. Re-run pipeline-manager infra setup-account.',
   },
   http_5xx: {
-    title: 'The runner failed while answering.',
+    title: 'The connector failed while answering.',
     body: 'Its Lambda\'s logs in your AWS account say why. Fix it, then test again.',
   },
   http_429: {
-    title: 'The runner is throttled.',
+    title: 'The connector is throttled.',
     body: 'AWS is rate-limiting its Lambda. Wait a minute, then test again.',
   },
 };
@@ -657,10 +653,101 @@ export function runnerLabelProblem(label: string, taken: readonly string[] = [])
   return null;
 }
 
-// -- Connector upgrades (Account connectors, /dashboard/runners) --------------
+// -- Account connectors (/dashboard/runners) ----------------------------------
 
-/** Account connectors: every connector's version and its upgrade. */
+/** Account connectors: THE place a connector is viewed and managed. */
 export const ACCOUNT_CONNECTORS_HREF = '/dashboard/runners';
+
+/** The query naming the connector Account connectors opens and scrolls to: its id, or its name. */
+export const CONNECTOR_QUERY = 'connector';
+
+/** Account connectors, opened on one connector by its id (or its name, where only that is known); the page itself without one. */
+export function connectorHref(idOrName: string | null | undefined): string {
+  return idOrName ? `${ACCOUNT_CONNECTORS_HREF}?${CONNECTOR_QUERY}=${encodeURIComponent(idOrName)}` : ACCOUNT_CONNECTORS_HREF;
+}
+
+/** The connector statuses, worst first (the order IS the rank). */
+const CONNECTOR_STATUS_ORDER = [
+  'account-changed', 'unreachable', 'reporting-failing', 'deploys-off', 'setup-not-finished', 'healthy', 'revoked',
+] as const;
+type ConnectorStatusKind = (typeof CONNECTOR_STATUS_ORDER)[number];
+
+export interface ConnectorStatus {
+  kind: ConnectorStatusKind;
+  label: string;
+  color: BadgeColor;
+  /** Lower is worse: sorting ascending puts problems first. */
+  rank: number;
+  /** A problem someone should act on (every status but Healthy and Revoked). */
+  needsAttention: boolean;
+}
+
+const STATUS_STYLE: Readonly<Record<Exclude<ConnectorStatusKind, 'reporting-failing'>, { label: string; color: BadgeColor }>> = {
+  'account-changed': { label: 'Account changed', color: 'red' },
+  unreachable: { label: 'Unreachable', color: 'red' },
+  'deploys-off': { label: 'Deploys off', color: 'yellow' },
+  'setup-not-finished': { label: 'Setup not finished', color: 'yellow' },
+  healthy: { label: 'Healthy', color: 'green' },
+  revoked: { label: 'Revoked', color: 'gray' },
+};
+
+/**
+ * A connector's ONE status, the worst that holds: Account changed (it answers
+ * from another AWS account or home region), Unreachable, Reporting failing · N
+ * (failed EventBridge events waiting), Deploys off (its stack can be switched
+ * to deploys), Setup not finished, Healthy. A revoked one reads Revoked.
+ */
+export function connectorStatus(
+  r: Pick<PipelineRunner, 'status' | 'health' | 'accountMismatchId' | 'homeRegionMismatch' | 'reporting' | 'enableDeploy'>,
+): ConnectorStatus {
+  let kind: ConnectorStatusKind;
+  if (r.status === 'revoked') kind = 'revoked';
+  else if (r.accountMismatchId || r.homeRegionMismatch) kind = 'account-changed';
+  else if (r.status === 'active' && r.health === 'unreachable') kind = 'unreachable';
+  else if ((r.reporting?.failedEvents ?? 0) > 0) kind = 'reporting-failing';
+  else if (r.enableDeploy) kind = 'deploys-off';
+  else if (r.status === 'pending') kind = 'setup-not-finished';
+  else kind = 'healthy';
+  const style = kind === 'reporting-failing'
+    ? { label: `Reporting failing · ${r.reporting?.failedEvents ?? 0}`, color: 'yellow' as const }
+    : STATUS_STYLE[kind];
+  return { kind, ...style, rank: CONNECTOR_STATUS_ORDER.indexOf(kind), needsAttention: kind !== 'healthy' && kind !== 'revoked' };
+}
+
+/** Account connectors' filters. */
+export const CONNECTOR_FILTERS = [
+  { value: 'all', label: 'All' },
+  { value: 'attention', label: 'Needs attention' },
+  { value: 'update', label: 'Update available' },
+  { value: 'shared', label: 'Shared with this team' },
+] as const;
+export type ConnectorFilter = (typeof CONNECTOR_FILTERS)[number]['value'];
+
+/**
+ * Whether a connector is listed under `filter`. A revoked one is listed (greyed)
+ * only under All with `showRevoked`: it needs no attention and has nothing to
+ * upgrade. `fromOrgId` marks a parent's connector shared with this team.
+ */
+export function connectorMatchesFilter(
+  r: Pick<PipelineRunner, 'status' | 'health' | 'accountMismatchId' | 'homeRegionMismatch' | 'reporting' | 'enableDeploy' | 'updateAvailable'> & { fromOrgId?: string },
+  filter: ConnectorFilter,
+  showRevoked: boolean,
+): boolean {
+  if (r.status === 'revoked') return showRevoked && filter === 'all';
+  switch (filter) {
+    case 'attention': return connectorStatus(r).needsAttention;
+    case 'update': return r.updateAvailable;
+    case 'shared': return !!r.fromOrgId;
+    default: return true;
+  }
+}
+
+/** The own connectors one click can upgrade now (Upgrade all offers them all at once). */
+export function upgradeAllCandidates<R extends PipelineRunner>(own: readonly R[], nowMs: number): R[] {
+  return own.filter((r) => runnerUpgradeControl(r, nowMs).kind === 'upgrade');
+}
+
+// -- Connector upgrades --------------------------------------------------------
 
 /** A failed upgrade's copy: api-core's headline and verdicts, plus what to do. */
 export interface RunnerUpgradeErrorCopy {
@@ -707,7 +794,7 @@ export function runnerUpgradeErrorCopy(code: string | null | undefined): RunnerU
   const body = isRunnerUpgradeErrorCode(code) ? UPGRADE_JOB_ERROR_BODY[code]
     : known && code.startsWith('UPGRADE_') ? known.body
       : meta.needsOperator ? RERUN_SETUP
-        : 'Nothing was changed. Check the connector answers (Test it in its settings), then try again.';
+        : 'Nothing was changed. Check the connector answers (Test it in its details on Account connectors), then try again.';
   return { title: meta.title, body, retryable: meta.retryable, needsOperator: meta.needsOperator };
 }
 
@@ -782,9 +869,9 @@ export function runnerUpgradeControl(r: PipelineRunner, nowMs: number): RunnerUp
   if (!r.updateAvailable) return { kind: 'up-to-date' };
   const failure = r.upgrade?.status === 'failed' && r.upgrade.targetVersion === r.latestVersion ? r.upgrade : null;
   if (r.accountMismatchId || r.homeRegionMismatch) {
-    return { kind: 'blocked', reason: 'It answers from another AWS account or region: Confirm account in its settings first.', failure };
+    return { kind: 'blocked', reason: 'It answers from another AWS account or region: Confirm the new account in its details first.', failure };
   }
-  if (r.health === 'unreachable') return { kind: 'blocked', reason: 'It is not answering: Test it in its settings once it is fixed.', failure };
+  if (r.health === 'unreachable') return { kind: 'blocked', reason: 'It is not answering: Test it in its details once it is fixed.', failure };
   if (!(r.capabilities ?? []).includes(UPGRADE_CAPABILITY)) return { kind: 'instructions', failure };
   if (failure && !runnerUpgradeFailure(failure.errorCode)?.retryable) return { kind: 'instructions', failure };
   const at = r.upgradeAvailableAt ? Date.parse(r.upgradeAvailableAt) : NaN;

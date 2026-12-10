@@ -130,7 +130,7 @@ describe('pipeline detail registration banner', () => {
 
     // The dialog opens on this page, on this pipeline, and asks about its only runner.
     fireEvent.click(screen.getByRole('button', { name: 'Register deployment' }));
-    expect(await screen.findByText(/with the pipeline runner/)).toHaveTextContent('Register web-pipeline with the pipeline runner default?');
+    expect(await screen.findByText(/with the account connector/)).toHaveTextContent('Register web-pipeline with the account connector default?');
     expect(screen.queryByLabelText('Pipeline')).not.toBeInTheDocument();
   });
 

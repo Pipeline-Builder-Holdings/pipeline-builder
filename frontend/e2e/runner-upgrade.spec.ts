@@ -8,9 +8,12 @@
  *    succeeds and the version reads "Up to date";
  *  - the other controls: "available from" for a too-new release, the manual
  *    command without self-upgrade, a failed upgrade's copy with its command,
- *    and a parent's shared connector read-only;
+ *    and a parent's shared connector with no upgrade of its own;
  *  - a refused upgrade reads its code's copy;
- *  - the settings card's "Update available" badge leads here;
+ *  - Upgrade all: one step-up, one request for every one-click upgrade, each
+ *    followed, a refused one listed with its reason;
+ *  - `?connector=<id>` opens that connector's row; the old settings anchor
+ *    redirects here, and the settings summary line links here;
  *  - at 390 px the page does not scroll sideways (the table does, inside its
  *    card), the actions stay reachable and a detail row fits the screen.
  */
@@ -89,9 +92,11 @@ test('each connector gets the control that fits it', async ({ page }) => {
   await expect(failure).toContainText('The new stack template changes resources an upgrade may not change.');
   await expect(failure).toContainText('--self-upgrade');
 
-  // A parent's: read-only.
+  // A parent's: upgraded by its owner; its row's only button opens its details.
   await expect(ROW(page, 'shared').getByText('Managed by Parent')).toBeVisible();
-  await expect(ROW(page, 'shared').getByRole('button')).toHaveCount(0);
+  await expect(ROW(page, 'shared').getByText('Upgraded by its owner')).toBeVisible();
+  await expect(ROW(page, 'shared').getByRole('button')).toHaveCount(1);
+  await expect(ROW(page, 'shared').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
   expect(api.pageErrors).toEqual([]);
 });
 
@@ -109,13 +114,55 @@ test('a refused upgrade says why', async ({ page }) => {
   expect(api.pageErrors).toEqual([]);
 });
 
-test('the settings card badges an outdated connector and leads to Account connectors', async ({ page }) => {
+test('Upgrade all: one step-up starts every one-click upgrade, and lists the one refused', async ({ page }) => {
   const api = await signedInPage(page);
-  stubConnectors(api);
-  await page.goto('/dashboard/settings?tab=organization&section=pipelines');
-  await page.getByRole('link', { name: 'Update available: 6.5.25' }).click();
+  api.on('POST /api/auth/refresh', ok({ accessToken: fakeJwt({ aal: 2 }), expiresIn: 3600 }));
+  const qa = connector({ id: '9a9a9a9a-0000-4000-8000-000000000006', label: 'qa' });
+  const edge = connector({ id: '9a9a9a9a-0000-4000-8000-000000000007', label: 'edge' });
+  const srv = stubConnectors(api, { own: [CONNECTORS.prod, qa, edge, CONNECTORS.legacy] });
+  api.on('POST /api/pipelines/runners/upgrades', () => {
+    srv.upgrades.set(RUNNER_PROD, upgrade({ status: 'running', stage: 'verifying' }));
+    srv.upgrades.set(qa.id, upgrade({ requestId: 'up-2', status: 'running', stage: 'verifying' }));
+    return ok({ results: [
+      { runnerId: RUNNER_PROD, ok: true, upgrade: { ...upgrade(), reused: false } },
+      { runnerId: qa.id, ok: true, upgrade: { ...upgrade({ requestId: 'up-2' }), reused: false } },
+      { runnerId: edge.id, ok: false, code: 'RUNNER_UPGRADE_RATE_LIMITED', message: 'At most 3 upgrades per hour.' },
+    ] });
+  });
+  await page.goto('/dashboard/runners');
+  await page.getByRole('button', { name: 'Upgrade all (3)' }).click();
+  const stepUp = page.getByRole('dialog', { name: 'Upgrade 3 connectors?' });
+  await expect(stepUp.getByTestId('upgrade-all-list').getByRole('listitem')).toHaveCount(3);
+  await stepUp.getByPlaceholder('Password').fill('correct horse battery');
+  await stepUp.getByRole('button', { name: 'Confirm' }).click();
+
+  await expect.poll(() => api.calls('POST /api/pipelines/runners/upgrades').length).toBe(1);
+  const call = api.call('POST /api/pipelines/runners/upgrades');
+  expect(call.headers['x-step-up-token']).toBe('su-upgrade');
+  expect([...(call.json as { runnerIds: string[] }).runnerIds].sort()).toEqual([RUNNER_PROD, qa.id, edge.id].sort());
+  await expect(page.getByTestId(`runner-upgrade-progress-${RUNNER_PROD}`)).toBeVisible();
+  await expect(page.getByTestId(`runner-upgrade-progress-${qa.id}`)).toBeVisible();
+  const failures = page.getByTestId('upgrade-all-failures');
+  await expect(failures).toContainText('A connector could not start upgrading');
+  await expect(failures.getByRole('listitem')).toHaveText([/^edge: /]);
+  expect(api.pageErrors).toEqual([]);
+});
+
+test('?connector= opens that connector, the old settings anchor redirects here, and the settings line links here', async ({ page }) => {
+  const api = await signedInPage(page);
+  stubConnectors(api, { own: [CONNECTORS.prod, CONNECTORS.legacy] });
+  await page.goto(`/dashboard/runners?connector=${CONNECTORS.legacy.id}`);
+  await expect(page.getByTestId(`runner-${CONNECTORS.legacy.id}`)).toBeVisible();
+  await expect(page.getByTestId(`runner-${RUNNER_PROD}`)).toHaveCount(0);
+
+  await page.goto('/dashboard/settings?tab=organization&section=pipelines#pipeline-runners');
   await expect(page).toHaveURL(/\/dashboard\/runners$/);
   await expect(page.getByRole('heading', { name: 'Account connectors' })).toBeVisible();
+
+  await page.goto('/dashboard/settings?tab=organization&section=pipelines');
+  await expect(page.getByTestId('connectors-summary')).toContainText('2 connectors');
+  await page.getByRole('link', { name: 'Manage connectors →' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/runners$/);
   expect(api.pageErrors).toEqual([]);
 });
 

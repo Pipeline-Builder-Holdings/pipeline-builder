@@ -143,26 +143,26 @@ export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReas
   let blocked: string | null = null;
   if (!draft) {
     blocked = 'The configuration needs a project first';
-    body = <p className="text-xs text-fg-subtle">Once the configuration has a project, this shows which pipeline runner deploys it.</p>;
+    body = <p className="text-xs text-fg-subtle">Once the configuration has a project, this shows which account connector deploys it.</p>;
   } else if (targets.error && !t) {
-    blocked = "Couldn't check which pipeline runners can deploy it";
-    body = <RetryError message={formatError(targets.error, 'Could not check which pipeline runners can deploy it')} onRetry={targets.refetch} />;
+    blocked = "Couldn't check which account connectors can deploy it";
+    body = <RetryError message={formatError(targets.error, 'Could not check which account connectors can deploy it')} onRetry={targets.refetch} />;
   } else if (!current || !t) {
-    blocked = 'Checking which pipeline runners can deploy it…';
-    body = <InlineLoading className="text-xs text-fg-muted">Checking which pipeline runners can deploy it…</InlineLoading>;
+    blocked = 'Checking which account connectors can deploy it…';
+    body = <InlineLoading className="text-xs text-fg-muted">Checking which account connectors can deploy it…</InlineLoading>;
   } else if (!t.available) {
     const c = RUNNERS_UNAVAILABLE_COPY[t.unavailableReason ?? 'paused'];
     blocked = c.title.replace(/\.$/, '');
     body = <Callout variant="warning" title={c.title}>{c.body}</Callout>;
   } else if (deployable.length === 0) {
-    blocked = 'No runner can deploy it yet';
+    blocked = 'No connector can deploy it yet';
     body = (
-      <NoDeployableRunner targets={t} onRecheck={targets.refetch} title="No runner can deploy yet.">
-        <p className="mt-2">Create only saves it; deploy it from its page once a runner can.</p>
+      <NoDeployableRunner targets={t} onRecheck={targets.refetch} title="No connector can deploy yet.">
+        <p className="mt-2">Create only saves it; deploy it from its page once a connector can.</p>
       </NoDeployableRunner>
     );
   } else {
-    if (!choiceKey) blocked = 'Choose a pipeline runner under "Deploy with"';
+    if (!choiceKey) blocked = 'Choose an account connector under "Deploy with"';
     body = (
       <div className="flex flex-wrap gap-3">
         {deployable.length === 1 ? (
@@ -170,10 +170,10 @@ export function DeployWithField({ draft, onChange, onRunnerChange, onBlockedReas
             {deployTargetLabel(deployable[0]!, region ?? deployable[0]!.regions[0] ?? '')}
           </p>
         ) : (
-          <FormField label="Pipeline runner">
+          <FormField label="Account connector">
             <Select value={runnerId ?? ''} disabled={disabled}
               onChange={(e) => setPicked(e.target.value || null)}>
-              <option value="">Choose a runner…</option>
+              <option value="">Choose a connector…</option>
               {t.runners.map((r) => (
                 <option key={r.id} value={r.id} disabled={!r.deployable}>
                   {targetLabel(r)}

@@ -158,7 +158,7 @@ const isAccessDenied = (err: unknown): boolean => ACCESS_DENIED.has(errName(err)
 function readJobEnv(env: Record<string, string | undefined>): JobEnv {
   const need = (name: string): string => {
     const v = env[name]?.trim();
-    if (!v) throw new JobFailure('DEPLOY_JOB_ERROR', `The deploy job's ${name} is not set — this command runs only inside the runner's deploy project`);
+    if (!v) throw new JobFailure('DEPLOY_JOB_ERROR', `The deploy job's ${name} is not set — this command runs only inside the connector's deploy project`);
     return v;
   };
   const mode = need(DEPLOY_JOB_ENV.mode);
@@ -266,7 +266,7 @@ async function authenticate(job: JobEnv, input: DeployJobInput, deps: DeployJobD
   try {
     grant = await deps.decryptGrant(job.ciphertext, deployGrantEncryptionContext(job.runnerId, job.requestId));
   } catch (err) {
-    if (isAccessDenied(err)) throw new JobFailure('DEPLOY_PERMISSION_DENIED', 'The grant key refused this build\'s role (kms:Decrypt) — redeploy the runner stack');
+    if (isAccessDenied(err)) throw new JobFailure('DEPLOY_PERMISSION_DENIED', 'The grant key refused this build\'s role (kms:Decrypt) — redeploy the connector stack');
     throw new JobFailure('DEPLOY_GRANT_REJECTED', 'The deploy grant could not be unwrapped');
   } finally {
     // No later step — and no child process (cdk) — ever sees the ciphertext.
@@ -408,7 +408,7 @@ async function deploy(
   }
   if (dockerImageAssetCount(assemblyDir) > 0) {
     throw new JobFailure('DEPLOY_NEEDS_PRIVILEGED',
-      'The synthesized stack has Docker image assets, which the runner\'s unprivileged deploy build cannot build. Deploy it with `pipeline-manager pipeline deploy` instead.');
+      'The synthesized stack has Docker image assets, which the connector\'s unprivileged deploy build cannot build. Deploy it with `pipeline-manager pipeline deploy` instead.');
   }
   const missing: string[] = [];
   for (const name of templateSecretNames(stack.template)) {
@@ -597,7 +597,7 @@ export function realDeployJobDeps(platformBaseUrl: string): DeployJobDeps {
 export function deployJobCommand(pipeline: Command): void {
   pipeline
     .command('deploy-job', { hidden: true })
-    .description('The runner\'s deploy job (runs only inside the runner stack\'s deploy CodeBuild project)')
+    .description('The account connector\'s deploy job (runs only inside the connector stack\'s deploy CodeBuild project)')
     .option('--result-file <path>', 'Where to write PB_DEPLOY_RESULT / PB_DEPLOY_STAGE for the buildspec to export', '/tmp/pb-deploy-result.env')
     .option('--output <dir>', 'Where the cloud assembly is synthesized', 'cdk.out')
     .option('--protocol', 'Print the deploy-job protocol this CLI speaks and exit', false)

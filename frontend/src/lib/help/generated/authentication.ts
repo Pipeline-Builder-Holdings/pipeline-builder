@@ -1,6 +1,6 @@
 // GENERATED FROM docs/authentication.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 27e27c36d02af3b7fa72880e0814afdaa1da4c13a0f577c895c0c21938dc9dea
+// SOURCE-SHA256: 254b15e7f24b28185deeba30feb48e2f34842da38756956dc492af8059ad4831
 // SPDX-License-Identifier: Apache-2.0
 import { Lock } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2851,13 +2851,13 @@ export const authenticationTopic: HelpTopic = {
               "403"
             ],
             [
-              "Pipeline runners and the runner signing key",
+              "Account connectors and the connector signing key",
               "POST/PATCH/DELETE /pipelines/runners…, …/:id/test, …/:id/confirm-account, PUT/DELETE /pipelines/runners/default, /pipelines/runners/signing-key… (generate, rotate, cancel, finish, revoke, mode)",
               "Always, + step-up",
               "403"
             ],
             [
-              "Deploy a pipeline through a runner; refresh its runner link",
+              "Deploy a pipeline through a connector; refresh its connector link",
               "POST /pipelines/:pipelineId/deploys, POST /pipelines/:pipelineId/runner-link/refresh",
               "Always, + step-up",
               "403"

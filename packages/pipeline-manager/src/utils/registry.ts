@@ -210,7 +210,7 @@ export function identityMismatchWarning(response: unknown): string | undefined {
   const mismatch = asRecord(data?.identityMismatch) as IdentityMismatch | undefined;
   if (!mismatch) return undefined;
   const fmt = (n?: { pipelineName?: string; stackName?: string }) => `${n?.pipelineName ?? '?'} (stack ${n?.stackName ?? '?'})`;
-  return `Deployed as ${fmt(mismatch.actual)}, expected ${fmt(mismatch.expected)}: pipeline runners can't operate it. `
+  return `Deployed as ${fmt(mismatch.actual)}, expected ${fmt(mismatch.expected)}: account connectors can't operate it. `
     + 'Recreate it under your org\'s identity, or deploy it again from the platform.';
 }
 

@@ -20,7 +20,7 @@ import { DEFAULT_CLI_NPM_PACKAGE, DEFAULT_CLI_NPM_URL } from '@/lib/constants';
 import type { TierKey } from '@/lib/tiers';
 import { isAwsTarget } from '@/lib/deploy-target';
 import { ACCESS_KEYS_HREF } from '@/lib/security-links';
-import { ONE_RUNNER_PER_ACCOUNT_COPY, PIPELINE_RUNNERS_HREF, setupAccountCommand } from '@/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, ONE_RUNNER_PER_ACCOUNT_COPY, setupAccountCommand } from '@/lib/pipeline-runners';
 import { CLI_MIN_NODE, DEFAULT_SETUP_REGION, isAwsRegion, setupCommands } from '@/lib/setup-guide';
 import { useFeatures } from '@/hooks/useFeatures';
 import type { User } from '@/types';
@@ -106,7 +106,7 @@ export function OrgSetupStep({
           <li className="flex items-center gap-2"><Package className="w-4 h-4 text-brand shrink-0" /> Install the pipeline-manager CLI</li>
           {showEvents && <li className="flex items-center gap-2"><Terminal className="w-4 h-4 text-brand shrink-0" /> Store a service token</li>}
           {showEvents && <li className="flex items-center gap-2"><BarChart3 className="w-4 h-4 text-brand shrink-0" /> Set up pipeline event metrics <span className="text-xs">(optional{', '}with or without DORA)</span></li>}
-          {showRunner && <li className="flex items-center gap-2"><Server className="w-4 h-4 text-brand shrink-0" /> Install a pipeline runner <span className="text-xs">(before your first run)</span></li>}
+          {showRunner && <li className="flex items-center gap-2"><Server className="w-4 h-4 text-brand shrink-0" /> Install an account connector <span className="text-xs">(before your first run)</span></li>}
         </ol>
       </div>
 
@@ -185,17 +185,17 @@ export function OrgSetupStep({
       {showRunner && (
         <div className="space-y-2" data-testid="setup-install-runner">
           <div className="text-sm font-semibold">
-            3 · Install a pipeline runner <span className="font-normal text-fg-muted">(before your first run)</span>
+            3 · Install an account connector <span className="font-normal text-fg-muted">(before your first run)</span>
           </div>
           <p className="text-xs text-fg-muted">
-            Every pipeline runs through a runner in the AWS account it deploys to: install one there before you run
+            Every pipeline runs through a connector in the AWS account it deploys to: install one there before you run
             your first pipeline. It is a small Lambda that starts and stops your pipelines with its own role — the
             platform gets no access to your account.
           </p>
           <p className="text-xs text-fg-muted" data-testid="setup-account-one-per-account">{ONE_RUNNER_PER_ACCOUNT_COPY}</p>
           <HelpCodeBlock content={setupAccountCommand({ region: regionValid ? region : DEFAULT_SETUP_REGION })} language="bash" />
-          <LinkButton href={PIPELINE_RUNNERS_HREF} variant="secondary" size="sm">
-            <Server className="w-4 h-4 mr-1.5" /> Pipeline runners
+          <LinkButton href={ACCOUNT_CONNECTORS_HREF} variant="secondary" size="sm">
+            <Server className="w-4 h-4 mr-1.5" /> Account connectors
           </LinkButton>
         </div>
       )}

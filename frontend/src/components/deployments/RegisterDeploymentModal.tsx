@@ -42,7 +42,7 @@ interface Registered { row: PipelineDeployment; runnerLink: RunnerLinkStatus | n
  * pipeline stays linked to another one says so — the server keeps that link.
  */
 export function linkOutcome(link: Pick<RunnerLinkDto, 'status' | 'runner' | 'detail'>, picked: Pick<RegisterRunner, 'id' | 'label'> | null): LinkOutcome {
-  const pickedName = picked?.label ?? 'No pipeline runner';
+  const pickedName = picked?.label ?? 'No account connector';
   if (link.status === 'linked' && link.runner) {
     if (picked && link.runner.id !== picked.id) {
       return {
@@ -65,7 +65,7 @@ export function linkOutcome(link: Pick<RunnerLinkDto, 'status' | 'runner' | 'det
   return {
     variant: 'warning',
     title: `Registered, but ${pickedName} did not find this pipeline in its AWS account.`,
-    body: 'Its reports start with its first pipeline event. Check that it was deployed into that runner\'s account; Run looks for its runner again on the next run.',
+    body: 'Its reports start with its first pipeline event. Check that it was deployed into that connector\'s account; Run looks for its connector again on the next run.',
   };
 }
 
@@ -146,7 +146,7 @@ export function RegisterDeploymentModal({
       return;
     }
     if (needsPick) {
-      setErr('Choose the pipeline runner to register this pipeline with.');
+      setErr('Choose the account connector to register this pipeline with.');
       return;
     }
     await register.run(selected, runner);
@@ -177,7 +177,7 @@ export function RegisterDeploymentModal({
       <div className="space-y-4 text-sm">
         {onLinked && (
           <p className="text-fg-muted">
-            This pipeline isn&apos;t registered, so its runs aren&apos;t recorded. Register it with a pipeline runner; it runs once that runner finds it.
+            This pipeline isn&apos;t registered, so its runs aren&apos;t recorded. Register it with an account connector; it runs once that connector finds it.
           </p>
         )}
         {lockPipeline && selected ? (
@@ -210,7 +210,7 @@ export function RegisterDeploymentModal({
           <Callout variant="warning" title="This pipeline is not deployed yet.">
             <p>
               Registering does not deploy it, and once it is registered the dashboard treats it as deployed: it can no
-              longer be deployed through a pipeline runner from here. Register it only if it was deployed another way
+              longer be deployed through an account connector from here. Register it only if it was deployed another way
               (CDK, CI).
             </p>
             <p className="mt-2">
@@ -257,7 +257,7 @@ export function RegisterDeploymentModal({
         </div>
         <p className="text-xs text-fg-muted">
           The stack and CodePipeline names are derived from the pipeline&apos;s project and organization — the names it
-          deploys as — so there is nothing to type. Registering maps this pipeline&apos;s stable id to its deployment so execution events report against it, and links it to the chosen runner once that runner finds it in its AWS account. Re-registering the same pipeline updates the existing record.
+          deploys as — so there is nothing to type. Registering maps this pipeline&apos;s stable id to its deployment so execution events report against it, and links it to the chosen connector once that connector finds it in its AWS account. Re-registering the same pipeline updates the existing record.
         </p>
         {err && (
           <ErrorAlert message={err} />
@@ -272,8 +272,8 @@ function RegisteredStep({ pipelineId, registered, onClose, onLinked }: { pipelin
   const { runnerLink, picked, identityMismatch } = registered;
   const [outcome, setOutcome] = useState<LinkOutcome | null>(() => {
     if (runnerLink === 'checking') return null;
-    if (runnerLink === 'linked') return { variant: 'success', title: picked ? `Registered and linked to ${picked.label}.` : 'Registered; it was already linked to its runner.' };
-    return { variant: 'info', title: 'Registered.', body: 'No pipeline runner was asked to link it now; one links it when it finds the pipeline.' };
+    if (runnerLink === 'linked') return { variant: 'success', title: picked ? `Registered and linked to ${picked.label}.` : 'Registered; it was already linked to its connector.' };
+    return { variant: 'info', title: 'Registered.', body: 'No account connector was asked to link it now; one links it when it finds the pipeline.' };
   });
 
   useEffect(() => {
@@ -281,7 +281,7 @@ function RegisteredStep({ pipelineId, registered, onClose, onLinked }: { pipelin
     const ctrl = new AbortController();
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const giveUp = () => setOutcome({ variant: 'info', title: 'Registered. The runner is still looking for it.', body: 'The pipeline page shows the outcome.' });
+    const giveUp = () => setOutcome({ variant: 'info', title: 'Registered. The connector is still looking for it.', body: 'The pipeline page shows the outcome.' });
     const poll = async () => {
       tries += 1;
       try {
@@ -332,7 +332,7 @@ function RegisteredStep({ pipelineId, registered, onClose, onLinked }: { pipelin
         ) : (
           <p className="flex items-center gap-2 text-fg" role="status">
             <LoadingSpinner size="sm" label={null} />
-            Registered. Checking whether {picked ? picked.label : 'a pipeline runner'} finds it in its AWS account…
+            Registered. Checking whether {picked ? picked.label : 'an account connector'} finds it in its AWS account…
           </p>
         )}
       </div>

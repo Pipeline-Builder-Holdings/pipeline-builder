@@ -16,7 +16,7 @@ import { RetryError } from '@/components/ui/RetryError';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
-import { PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY } from '@/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, RUNNERS_UNAVAILABLE_COPY } from '@/lib/pipeline-runners';
 import type { RegisterRunnersDto } from '@/lib/api/domains/pipelines';
 import { soleEntry } from '@/lib/arrays';
 
@@ -70,7 +70,7 @@ export function useRunnerChoice(pipelineId: string): RunnerChoiceState {
   return {
     facts,
     loading: !!pipelineId && info.loading && !facts,
-    error: info.error && !facts ? formatError(info.error, 'Could not load the pipeline runners') : null,
+    error: info.error && !facts ? formatError(info.error, 'Could not load the account connectors') : null,
     refetch: info.refetch,
     runners,
     usable,
@@ -85,21 +85,21 @@ export function useRunnerChoice(pipelineId: string): RunnerChoiceState {
 const CHOICE_COPY = {
   register: {
     verb: 'Register',
-    choose: 'Choose the pipeline runner to register this pipeline with.',
-    readFailed: 'You can still register it without a runner; one links it when it finds the pipeline.',
-    unavailable: 'No pipeline runner can link it right now, so it registers without one; a runner links it once runners are back.',
-    none: 'Your organization has no pipeline runner, so it registers without one.',
-    onlyDown: (label: string) => `It registers without a runner; ${label} links it once it answers again.`,
-    allDown: 'Every runner is unreachable: it registers without one, and a runner links it once it answers again.',
+    choose: 'Choose the account connector to register this pipeline with.',
+    readFailed: 'You can still register it without a connector; one links it when it finds the pipeline.',
+    unavailable: 'No account connector can link it right now, so it registers without one; a connector links it once connectors are back.',
+    none: 'Your organization has no account connector, so it registers without one.',
+    onlyDown: (label: string) => `It registers without a connector; ${label} links it once it answers again.`,
+    allDown: 'Every connector is unreachable: it registers without one, and a connector links it once it answers again.',
   },
   run: {
     verb: 'Run',
-    choose: 'No pipeline runner is linked to this pipeline. Choose the one to run it with; it is linked once it finds the pipeline.',
-    readFailed: 'You can still run it: every pipeline runner is asked to find it.',
-    unavailable: 'Runs are paused until runners are back.',
-    none: 'Your organization has no pipeline runner to run it with.',
+    choose: 'No account connector is linked to this pipeline. Choose the one to run it with; it is linked once it finds the pipeline.',
+    readFailed: 'You can still run it: every account connector is asked to find it.',
+    unavailable: 'Runs are paused until connectors are back.',
+    none: 'Your organization has no account connector to run it with.',
     onlyDown: (label: string) => `Runs through ${label} are paused until it answers again.`,
-    allDown: 'Every runner is unreachable: runs are paused until one answers again.',
+    allDown: 'Every connector is unreachable: runs are paused until one answers again.',
   },
 } as const;
 
@@ -115,7 +115,7 @@ export function RunnerChoice({ mode, uid, state, pipelineLabel, disabled }: {
   const copy = CHOICE_COPY[mode];
   const { facts, loading, error, refetch, runners, usable, runner, pick } = state;
   if (loading) {
-    return <InlineLoading className="text-fg-muted">Finding pipeline runners…</InlineLoading>;
+    return <InlineLoading className="text-fg-muted">Finding account connectors…</InlineLoading>;
   }
   if (error) {
     return (
@@ -138,7 +138,7 @@ export function RunnerChoice({ mode, uid, state, pipelineLabel, disabled }: {
     return (
       <p className="text-xs text-fg-muted">
         {copy.none}{' '}
-        <Link href={PIPELINE_RUNNERS_HREF} className="action-link">Set up a pipeline runner</Link>
+        <Link href={ACCOUNT_CONNECTORS_HREF} className="action-link">Install an account connector</Link>
       </p>
     );
   }
@@ -146,20 +146,20 @@ export function RunnerChoice({ mode, uid, state, pipelineLabel, disabled }: {
   if (only) {
     if (only.health !== 'healthy') {
       return (
-        <Callout variant="warning" title={`The pipeline runner ${runnerName(only)} is unreachable.`}>
+        <Callout variant="warning" title={`The account connector ${runnerName(only)} is unreachable.`}>
           <p>{copy.onlyDown(only.label)}</p>
         </Callout>
       );
     }
     return (
       <p className="text-fg">
-        {copy.verb} <strong>{pipelineLabel}</strong> with the pipeline runner <strong>{runnerName(only)}</strong>?
+        {copy.verb} <strong>{pipelineLabel}</strong> with the account connector <strong>{runnerName(only)}</strong>?
       </p>
     );
   }
   return (
     <fieldset className="space-y-2">
-      <legend className="label">Pipeline runner</legend>
+      <legend className="label">Account connector</legend>
       <p className="text-xs text-fg-muted">{copy.choose}</p>
       {runners.map((r) => {
         const down = r.health !== 'healthy';

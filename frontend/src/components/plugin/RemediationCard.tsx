@@ -242,7 +242,7 @@ export function RemediationCard({ remediation, canWrite, isSystemOrg = false, on
           {counts.rolledBack > 0 && ` · ${counts.rolledBack} rolled back`}
           {counts.failed > 0 && ` · ${counts.failed} failed`}
           {counts.skippedOptOut > 0 && ` · ${counts.skippedOptOut} opted out`}
-          {counts.skippedRunner > 0 && ` · ${counts.skippedRunner} skipped (runner unhealthy)`}
+          {counts.skippedRunner > 0 && ` · ${counts.skippedRunner} skipped (connector unhealthy)`}
           {(counts.waitingChangeRequest ?? 0) > 0 && ` · ${counts.waitingChangeRequest} waiting on another change request`}
           {(counts.movedPendingRedeploy ?? 0) > 0 && ` · ${counts.movedPendingRedeploy} moved, redeploy pending`}
         </p>

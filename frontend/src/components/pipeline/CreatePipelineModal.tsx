@@ -364,7 +364,7 @@ export default function CreatePipelineModal({
   const sourceMismatch = sourceSummary?.mismatch ?? null;
   const deployReason = checkBlocks
     ? 'Fix the problems the Check found first'
-    : !deployChoice ? (deployBlocked ?? 'Choose a pipeline runner under "Deploy with"')
+    : !deployChoice ? (deployBlocked ?? 'Choose an account connector under "Deploy with"')
       : sourceMismatch;
   const summary = atReview && deployChoice
     ? deploySummary({ runnerLabel: deployChoice.runnerLabel, region: deployChoice.region, secondary: deployChoice.runnerSecondary, source: sourceSummary })

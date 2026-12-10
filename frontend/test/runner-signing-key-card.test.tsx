@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Settings → Organization → Pipeline runners → Signing key card.
+ * Account connectors → Connector settings → Signing key card.
  *
  *  - Every state in the plan's table: no runners yet (Generate), active
  *    (Rotate, over-age badge), rotation pending (Cancel), overlap (Finish now
  *    only once the old key's time has passed), read-only viewers (status lines,
  *    no actions), inherit mode ("Inherited from …", Use our own key), own mode
  *    in a team (Inherit from …), "Used by N teams", unreadable (no actions).
- *  - Each action opens the panel's ONE step-up dialog with its copy and sends
+ *  - It lives in the page's Connector settings section, closed until opened
+ *    (open from the start when the key can't be read).
+ *  - Each action opens the page's ONE step-up dialog with its copy and sends
  *    the token; revoke also needs the last 6 characters of the key id typed.
  *  - A rotation or switch in progress refetches every 60 s.
  *  - A key write refused by the per-org limit says so.
@@ -20,13 +22,15 @@ import { describe, it, expect, jest, beforeEach, afterEach } from '@jest/globals
 import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import type { RunnerSigningKeyDto, RunnerSigningKeySummary } from '@pipeline-builder/api-core/pipeline-runners';
-import { PipelineRunnersSettings, KEY_WRITE_RATE_LIMIT_COPY } from '../src/components/settings/PipelineRunnersSettings';
+import { RunnersDashboard } from '../src/components/runners/RunnersDashboard';
+import { KEY_WRITE_RATE_LIMIT_COPY } from '../src/components/runners/connector-writes';
 import { RunnerSigningKeyCard, SIGNING_KEY_REFETCH_MS } from '../src/components/settings/RunnerSigningKeyCard';
 import { ApiError } from '../src/lib/api/errors';
 import type { PipelineRunner, PipelineRunnersDto } from '../src/lib/api/domains/pipelines';
 import { pageToast } from './helpers/pageMocks';
 
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 jest.mock('@/components/admin/StepUpModal', () => ({
   __esModule: true,
   StepUpModal: ({ onConfirmed, onClose, details, title, confirmDisabledReason }: {
@@ -91,25 +95,40 @@ beforeEach(() => {
     api.finishRunnerSigningKeyRotation, api.revokeRunnerSigningKey, api.setRunnerSigningKeyMode]) fn.mockResolvedValue(ok(key()));
 });
 
-const card = () => screen.findByTestId('runner-signing-key');
+/** The signing key card, opening Connector settings when it is closed. */
+const card = async () => {
+  const open = await screen.findByRole('button', { name: 'Connector settings' });
+  if (open.getAttribute('aria-expanded') !== 'true') fireEvent.click(open);
+  return screen.getByTestId('runner-signing-key');
+};
 const dialog = () => screen.getByTestId('stepup-modal');
 const confirmStepUp = () => fireEvent.click(within(dialog()).getByRole('button', { name: 'Confirm step-up' }));
-const renderPanel = (props: { readOnly?: boolean; parentOrgName?: string } = {}) => render(<PipelineRunnersSettings orgId="org-1" {...props} />);
+const renderPanel = (props: { readOnly?: boolean; parentOrgName?: string } = {}) => render(<RunnersDashboard readOnly={false} {...props} />);
 
 describe('Signing key card — states', () => {
-  it('sits at the top of the panel, above the runner list', async () => {
+  it('lives in Connector settings on the page, closed until opened, above the connector list', async () => {
     renderPanel();
+    const open = await screen.findByRole('button', { name: 'Connector settings' });
+    expect(open).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('runner-signing-key')).not.toBeInTheDocument();
     const c = await card();
-    const all = [...document.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid'));
-    expect(all.indexOf('runner-signing-key')).toBeLessThan(all.indexOf('runner-r1'));
-    expect(c).toBeInTheDocument();
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+    const order = [...document.querySelectorAll('[data-testid]')].map((el) => el.getAttribute('data-testid'));
+    expect(order.indexOf('runner-signing-key')).toBeLessThan(order.indexOf('runner-name-r1'));
   });
 
-  it('no runners yet: says the first runner creates the key, and offers Generate key', async () => {
+  it('opens by itself when the key cannot be read', async () => {
+    api.getPipelineRunners.mockResolvedValue(ok(dto(key({ unreadable: true }))));
+    renderPanel();
+    expect(await screen.findByTestId('runner-signing-key')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connector settings' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('no runners yet: says the first connector creates the key, and offers Generate key', async () => {
     api.getPipelineRunners.mockResolvedValue(ok(dto(key({ active: null }), { own: [] })));
     renderPanel();
     const c = await card();
-    expect(within(c).getByTestId('key-none')).toHaveTextContent('A signing key is created when you register your first runner.');
+    expect(within(c).getByTestId('key-none')).toHaveTextContent('A signing key is created when you register your first connector.');
     expect(within(c).getByRole('button', { name: 'Generate key' })).toBeInTheDocument();
     expect(within(c).queryByRole('button', { name: 'Rotate key' })).not.toBeInTheDocument();
   });
@@ -220,24 +239,25 @@ describe('Signing key card — states', () => {
     renderPanel();
     const c = await card();
     expect(c).toHaveTextContent("Your signing key can't be read.");
-    expect(within(c).getByTestId('key-unreadable')).toHaveTextContent('Runs through your runners are paused until your platform operator fixes it.');
+    expect(within(c).getByTestId('key-unreadable')).toHaveTextContent('Runs through your connectors are paused until your platform operator fixes it.');
     expect(within(c).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('renders nothing while runners are unavailable (no signingKey)', async () => {
+  it('is not offered while connectors are unavailable (no signingKey)', async () => {
     api.getPipelineRunners.mockResolvedValue(ok(dto(null, { available: false, unavailableReason: 'paused' })));
-    const { container } = renderPanel();
-    await waitFor(() => expect(api.getPipelineRunners).toHaveBeenCalled());
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    renderPanel();
+    expect(await screen.findByTestId('runners-unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connector settings' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('runner-signing-key')).not.toBeInTheDocument();
   });
 });
 
-describe('Signing key card — writes, each through the panel\'s step-up dialog', () => {
+describe('Signing key card — writes, each through the page\'s step-up dialog', () => {
   it('Generate: the dialog copy, then POST with the token, a toast and a re-read', async () => {
     api.getPipelineRunners.mockResolvedValue(ok(dto(key({ active: null }), { own: [] })));
     renderPanel();
     fireEvent.click(within(await card()).getByRole('button', { name: 'Generate key' }));
-    expect(dialog()).toHaveTextContent('Your runners will verify requests with a key only this organization uses. Nothing changes in your AWS account.');
+    expect(dialog()).toHaveTextContent('Your connectors will verify requests with a key only this organization uses. Nothing changes in your AWS account.');
     expect(api.generateRunnerSigningKey).not.toHaveBeenCalled();
     confirmStepUp();
     await waitFor(() => expect(api.generateRunnerSigningKey).toHaveBeenCalledWith('tok'));
@@ -250,7 +270,7 @@ describe('Signing key card — writes, each through the panel\'s step-up dialog'
     renderPanel();
     fireEvent.click(within(await card()).getByRole('button', { name: 'Rotate key' }));
     expect(dialog()).toHaveTextContent('A new key is published now and starts signing in 10 minutes. The old key stays valid for 1 hour after that.');
-    expect(within(dialog()).getByTestId('key-dialog-teams')).toHaveTextContent('2 teams that inherit it: Payments, Search (5 runners in all)');
+    expect(within(dialog()).getByTestId('key-dialog-teams')).toHaveTextContent('2 teams that inherit it: Payments, Search (5 connectors in all)');
     confirmStepUp();
     await waitFor(() => expect(api.rotateRunnerSigningKey).toHaveBeenCalledWith('tok'));
   });
@@ -306,7 +326,7 @@ describe('Signing key card — writes, each through the panel\'s step-up dialog'
     api.getPipelineRunners.mockResolvedValue(ok(dto(key({ isRootOrg: false }))));
     renderPanel({ parentOrgName: 'Acme Corp' });
     fireEvent.click(within(await card()).getByRole('button', { name: 'Inherit from Acme Corp' }));
-    expect(dialog()).toHaveTextContent("Acme Corp's keys are published for your runners now");
+    expect(dialog()).toHaveTextContent("Acme Corp's keys are published for your connectors now");
     confirmStepUp();
     await waitFor(() => expect(api.setRunnerSigningKeyMode).toHaveBeenCalledWith('inherit', 'tok'));
   });

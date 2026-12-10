@@ -71,7 +71,7 @@ test('a purge refused because the stack would stay deployed is explained, and th
 
   const result = page.getByTestId('pipeline-purge-result');
   await expect(result).toContainText('Not purged: acme-api-pipeline (eu-west-1) is still deployed.');
-  await expect(result).toContainText('No pipeline runner is linked to it');
+  await expect(result).toContainText('No account connector is linked to it');
   await expect(row(page, 'acme-api-pipeline')).toHaveCount(1);
   await expect(page.getByText('Showing 3 deleted pipelines')).toBeVisible();
   expect(api.pageErrors).toEqual([]);

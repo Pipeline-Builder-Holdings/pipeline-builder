@@ -2,17 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Settings → Organization mounts the Pipeline runners panel only for holders of
- * `org_settings:write` (never even reading it otherwise), and its fragment
- * (`#pipeline-runners`, the pipeline page's link) opens the Organization tab
- * on its Pipelines section.
- * Runners are a core capability: no feature flag gates the panel, and it
- * renders nothing only while runners are unavailable on the deployment.
+ * Settings → Organization → Pipelines shows the org's account connectors in
+ * ONE line linking to Account connectors (the only place a connector is
+ * managed), only for holders of `org_settings:write` (never even reading them
+ * otherwise). The old card's fragment (`#pipeline-runners`) redirects to
+ * Account connectors. No feature flag gates it; it renders nothing only while
+ * connectors are unavailable on the deployment.
  */
 
 import { describe, it, expect, jest, beforeEach, afterEach, beforeAll } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard } from './helpers/pageMocks';
 import { PIPELINE_RUNNERS_ANCHOR } from '../src/lib/pipeline-runners';
 
@@ -29,9 +29,9 @@ jest.mock('@/components/settings/SupportContactSettings', () => ({ SupportContac
 jest.mock('@/components/settings/PluginSecurityNotificationSettings', () => ({ PluginSecurityNotificationSettings: () => null }));
 jest.mock('@/components/settings/OrgDataExport', () => ({ OrgDataExport: () => null }));
 jest.mock('@/components/settings/AIProviderConfig', () => ({ AIProviderConfig: () => null }));
-jest.mock('@/components/settings/PipelineToolchainSettings', () => ({ PipelineToolchainSettings: () => null }));
+jest.mock('@/components/settings/PipelineToolchainSettings', () => ({ PipelineToolchainSettings: () => <div>card:toolchain</div> }));
 jest.mock('@/components/admin/StepUpModal', () => ({ StepUpModal: () => null }));
-// No org features at all: the panel must not depend on any.
+// No org features at all: the summary must not depend on any.
 let mockFeatures = new Set<string>();
 jest.mock('@/hooks/useFeatures', () => ({
   __esModule: true,
@@ -53,34 +53,53 @@ jest.mock('@/lib/api', () => ({
 }));
 
 let query: Record<string, string> = {};
-jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => ({ isReady: true, query, pathname: '/dashboard/settings', replace: jest.fn<AnyFn>(), push: jest.fn<AnyFn>() })));
+const replace = jest.fn<AnyFn>(async () => true);
+jest.mock('next/router', () => require('./helpers/pageMocks').routerModule(() => ({ isReady: true, query, pathname: '/dashboard/settings', replace, push: jest.fn<AnyFn>() })));
 
 import SettingsPage from '../pages/dashboard/settings';
 
 beforeAll(() => { (Element.prototype as unknown as { scrollIntoView: unknown }).scrollIntoView = jest.fn(); });
 
 const admin = () => mockAuthGuard({
-  user: { id: 'u1', organizationId: 'org-1', username: 'admin', email: 'a@acme.com', isEmailVerified: true, permissions: ['org_settings:write'] },
-  can: (p: string) => p === 'org_settings:write',
+  user: { id: 'u1', organizationId: 'org-1', username: 'admin', email: 'a@acme.com', isEmailVerified: true, permissions: ['org_settings:write', 'pipelines:read'] },
+  can: (p: string) => p === 'org_settings:write' || p === 'pipelines:read',
+});
+const connector = (over: Record<string, unknown> = {}) => ({
+  id: 'r1', label: 'QA', status: 'active', health: 'healthy', isDefault: false, accountMismatchId: null, homeRegionMismatch: null, reporting: null, enableDeploy: null, ...over,
+});
+const list = (own: unknown[], inherited: unknown[] = []) => ({
+  success: true, data: { available: true, unavailableReason: null, platformEgressIps: null, own, inherited, signingKey: null, defaultRunnerId: null, defaultExplicit: false, latestRunnerVersion: null },
 });
 
 beforeEach(() => {
   jest.clearAllMocks();
-  query = {};
+  query = { tab: 'organization', section: 'pipelines' };
   mockFeatures = new Set();
   window.location.hash = '';
-  getPipelineRunners.mockResolvedValue({ success: true, data: { available: true, unavailableReason: null, platformEgressIps: null, own: [], inherited: [], signingKey: null } });
+  getPipelineRunners.mockResolvedValue(list([connector({ isDefault: true })]));
 });
 afterEach(() => { window.location.hash = ''; });
 
-describe('Settings → Organization → Pipeline runners', () => {
-  it('is shown to org_settings:write holders, and #pipeline-runners opens the tab', async () => {
+describe('Settings → Organization → Pipelines: the connectors summary', () => {
+  it('is one line — count, default, and a link to Account connectors — beside the toolchain card', async () => {
     admin();
-    window.location.hash = `#${PIPELINE_RUNNERS_ANCHOR}`;
-    const { container } = render(<SettingsPage />);
-    expect(await screen.findByText('Pipeline runners')).toBeInTheDocument();
-    expect(container.querySelector(`#${PIPELINE_RUNNERS_ANCHOR}`)).not.toBeNull();
-    expect(getPipelineRunners).toHaveBeenCalled();
+    render(<SettingsPage />);
+    const line = await screen.findByTestId('connectors-summary');
+    expect(line).toHaveTextContent('1 connector · default QA · Manage connectors →');
+    expect(within(line).getByRole('link', { name: 'Manage connectors →' })).toHaveAttribute('href', '/dashboard/runners');
+    expect(screen.getByText('card:toolchain')).toBeInTheDocument();
+    // None of the old card's controls are here any more.
+    expect(screen.queryByRole('button', { name: /Rename|Revoke|Test|Install/ })).not.toBeInTheDocument();
+  });
+
+  it('counts own and shared live connectors, and the ones needing attention; revoked ones do not count', async () => {
+    admin();
+    getPipelineRunners.mockResolvedValue(list(
+      [connector(), connector({ id: 'r2', label: 'Down', health: 'unreachable' }), connector({ id: 'r3', status: 'revoked' })],
+      [connector({ id: 'p1', label: 'Parent prod', isDefault: true, fromOrgId: 'o', fromOrgName: 'Acme' })],
+    ));
+    render(<SettingsPage />);
+    expect(await screen.findByTestId('connectors-summary')).toHaveTextContent('3 connectors · default Parent prod · 1 needs attention · Manage connectors →');
   });
 
   it('is hidden — and never read — without org_settings:write', async () => {
@@ -88,28 +107,45 @@ describe('Settings → Organization → Pipeline runners', () => {
       user: { id: 'u2', organizationId: 'org-1', username: 'dev', email: 'd@acme.com', isEmailVerified: true, permissions: ['pipelines:read'] },
       can: (p: string) => p === 'pipelines:read',
     });
-    query = { tab: 'organization', section: 'pipelines' };
     render(<SettingsPage />);
-    await waitFor(() => expect(screen.queryByText('Pipeline runners')).not.toBeInTheDocument());
+    await screen.findByText('card:toolchain');
+    expect(screen.queryByTestId('connectors-summary')).not.toBeInTheDocument();
     expect(getPipelineRunners).not.toHaveBeenCalled();
   });
 
-  it('is shown to an admin whose org has no features at all (no cross_account_runners gate)', async () => {
+  it('is shown to an admin whose org has no features at all', async () => {
     admin();
     mockFeatures = new Set();
-    query = { tab: 'organization', section: 'pipelines' };
-    const { container } = render(<SettingsPage />);
-    expect(await screen.findByText('Pipeline runners')).toBeInTheDocument();
-    expect(container.querySelector(`#${PIPELINE_RUNNERS_ANCHOR}`)).not.toBeNull();
-    expect(getPipelineRunners).toHaveBeenCalled();
+    render(<SettingsPage />);
+    expect(await screen.findByTestId('connectors-summary')).toBeInTheDocument();
   });
 
-  it('renders nothing while runners are unavailable (paused)', async () => {
+  it('renders nothing while connectors are unavailable (paused)', async () => {
     admin();
-    query = { tab: 'organization', section: 'pipelines' };
     getPipelineRunners.mockResolvedValue({ success: true, data: { available: false, unavailableReason: 'paused', platformEgressIps: null, own: [], inherited: [], signingKey: null } });
     render(<SettingsPage />);
     await waitFor(() => expect(getPipelineRunners).toHaveBeenCalled());
-    expect(screen.queryByText('Pipeline runners')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('connectors-summary')).not.toBeInTheDocument();
+  });
+});
+
+describe('the old Pipeline runners link', () => {
+  it.each([
+    ['the fragment alone', {}],
+    ['the full old href', { tab: 'organization', section: 'pipelines' }],
+  ])('%s redirects to Account connectors', async (_name, q) => {
+    admin();
+    query = q;
+    window.location.hash = `#${PIPELINE_RUNNERS_ANCHOR}`;
+    render(<SettingsPage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard/runners'));
+  });
+
+  it('no other fragment redirects', async () => {
+    admin();
+    window.location.hash = '#plugin-security';
+    render(<SettingsPage />);
+    await screen.findByText('card:toolchain');
+    expect(replace).not.toHaveBeenCalledWith('/dashboard/runners');
   });
 });

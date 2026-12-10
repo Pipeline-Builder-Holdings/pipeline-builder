@@ -94,7 +94,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const RUNNERS_ROUTE = '/api/pipelines/runners';
 const SIGNING_KEY_ROUTE = `${RUNNERS_ROUTE}/signing-key`;
-const RUNNERS_PANEL = 'Settings → Organization → Pipelines → Pipeline runners';
+const RUNNERS_PANEL = 'Organization → Account connectors';
 
 // ─── Plan (pure, offline) ────────────────────────────────────────────────────
 
@@ -246,7 +246,7 @@ export function planAccount(input: AccountPlanInput): AccountPlan {
       ['--default', input.default || undefined], ['--self-upgrade', input.selfUpgrade || undefined],
     ];
     const s = stray.find(([, v]) => v !== undefined);
-    if (s) throw new ValidationError(`${s[0]} needs the runner (it applies to a registered connector; drop --no-runner)`, 'runner');
+    if (s) throw new ValidationError(`${s[0]} needs the request handler (it applies to a registered connector; drop --no-runner)`, 'runner');
   }
   if (apiGateway && allowIps.length === 0) throw new ValidationError('--api-gateway needs at least one --allow-ip <cidr> (the platform\'s egress IPs)', 'allow-ip');
   if (!apiGateway && allowIps.length > 0) throw new ValidationError('--allow-ip applies only with --api-gateway', 'allow-ip');
@@ -371,8 +371,8 @@ export function prefixesFromPipelineNames(names: string[]): string[] {
 }
 
 /** The stack name and JWKS path before the runner id is known (dry run, help). */
-const STACK_NAME_PATTERN = runnerStackName('<runnerId>');
-const JWKS_PATH_PATTERN = runnerJwksPath('RUNNER_ID').replace('RUNNER_ID', '<runnerId>');
+const STACK_NAME_PATTERN = runnerStackName('<connectorId>');
+const JWKS_PATH_PATTERN = runnerJwksPath('RUNNER_ID').replace('RUNNER_ID', '<connectorId>');
 
 /** Where the account scan looks, as the dry run says it. */
 const scanScope = (plan: AccountPlan): string =>
@@ -394,12 +394,12 @@ export function describePlan(plan: AccountPlan, bundleSha256?: string): Record<s
     ...(plan.reporting ? [`check the organization's reporting-ingest secret (pipeline-builder/<orgId>/reporting-ingest) in ${plan.region}: refused without it`] : []),
     `find the CDK bootstrap bucket in ${plan.region} to upload the template to${plan.bootstrap ? ' (bootstrap the region if it has none)' : ''}`,
     ...(plan.runner ? [
-      ...(plan.generateKey ? ['generate the organization\'s runner signing key if it has none (step-up)'] : []),
+      ...(plan.generateKey ? ['generate the organization\'s connector signing key if it has none (step-up)'] : []),
       'register a pending connector with the platform (step-up), or find this organization\'s connector in the account',
     ] : []),
     ...(plan.selfUpgrade ? [`upload the upgrade job script (${UPGRADE_JOB_BUNDLE}, pinned by its sha256) to the template bucket`] : []),
     `set the stack policy, then deploy stack ${stackName}`,
-    ...[plan.runner ? 'the runner' : null, plan.reporting ? 'the events handler' : null, 'the key renewal (when a credential exists)']
+    ...[plan.runner ? 'the request handler' : null, plan.reporting ? 'the events handler' : null, 'the key renewal (when a credential exists)']
       .filter((x): x is string => x !== null).map((x) => `upload ${x}`),
     ...(plan.selfUpgrade ? [`lock the stack policy: no update of ${SELF_UPGRADE_PROTECTED.join(', ')} until a person re-runs setup-account`] : []),
     ...forwarderRegions(plan).map((r) => `deploy the reporting forwarder ${forwarderStackName('<suffix>')} in ${r}`),
@@ -446,7 +446,7 @@ function describeSelfUpgrade(su: SelfUpgradePlan): Record<string, unknown> {
     minReleaseAgeHours: su.minReleaseAgeHours,
     protected: [...SELF_UPGRADE_PROTECTED],
     jobScript: `s3://<template bucket>/${upgradeJobKey('<connectorId>', '<sha256>')}`,
-    trigger: 'an org admin\'s Upgrade click (step-up) on the platform: the runner starts the project; it installs only a newer, signed, provenance-attested release',
+    trigger: 'an org admin\'s Upgrade click (step-up) on the platform: the connector starts the project; it installs only a newer, signed, provenance-attested release',
   };
 }
 
@@ -466,7 +466,7 @@ function describeDeploy(plan: AccountPlan, d: RunnerDeployPlan): Record<string, 
       'ssm:GetParameter': plan.regions.map((r) => `arn:\${AWS::Partition}:ssm:${r}:\${AWS::AccountId}:parameter/cdk-bootstrap/${d.qualifier}/version`),
       'secretsmanager:DescribeSecret': plan.regions.map((r) => `arn:\${AWS::Partition}:secretsmanager:${r}:\${AWS::AccountId}:secret:pipeline-builder/*`),
       'secretsmanager:GetSecretValue': `arn:\${AWS::Partition}:secretsmanager:${plan.region}:\${AWS::AccountId}:secret:pipeline-builder/<orgId>/registry-push-??????`,
-      'kms:Decrypt': 'the grant key only, under {runnerId, purpose: deploy-grant, requestId} — each ciphertext for its own request only (the runner role may only Encrypt)',
+      'kms:Decrypt': 'the grant key only, under {runnerId, purpose: deploy-grant, requestId} — each ciphertext for its own request only (the request handler\'s role may only Encrypt)',
     },
   };
 }
@@ -579,8 +579,8 @@ async function stepUpHeaders(deps: AccountDeps): Promise<Record<string, string>>
 
 /** Why the platform cannot take runners right now (`available: false` / 409 RUNNERS_UNAVAILABLE), by reason. */
 const RUNNERS_UNAVAILABLE_MESSAGES = {
-  paused: 'Pipeline runs through runners are paused on this platform by its operator. Try again once they are resumed.',
-  encryption_not_configured: 'Runners are unavailable: this platform has no secret encryption configured for runner signing keys — ask your platform operator.',
+  paused: 'Pipeline runs through account connectors are paused on this platform by its operator. Try again once they are resumed.',
+  encryption_not_configured: 'Account connectors are unavailable: this platform has no secret encryption configured for connector signing keys — ask your platform operator.',
   key_service: 'Runs can\'t be signed right now because the key service is unreachable. Queued runs retry automatically.',
 } as const satisfies Record<RunnersUnavailableReason, string>;
 
@@ -588,7 +588,7 @@ const RUNNERS_UNAVAILABLE_MESSAGES = {
 export function runnersUnavailableMessage(reason?: RunnersUnavailableReason | null): string {
   return reason && Object.hasOwn(RUNNERS_UNAVAILABLE_MESSAGES, reason)
     ? RUNNERS_UNAVAILABLE_MESSAGES[reason]
-    : 'Runners are unavailable on this platform right now — ask your platform operator.';
+    : 'Account connectors are unavailable on this platform right now — ask your platform operator.';
 }
 
 /** A 409 RUNNERS_UNAVAILABLE refusal's `details.reason`, when the server sent one. */
@@ -598,23 +598,23 @@ export function refusalUnavailableReason(err: unknown): RunnersUnavailableReason
 }
 
 /** The org has no effective signing key and none will be created by this run. */
-export const NO_ORG_KEY_MESSAGE = 'Your organization has no runner signing key yet, so the platform cannot sign requests to a runner. '
-  + `Re-run with --generate-key, or generate one under ${RUNNERS_PANEL} (Signing key), then run setup-account again.`;
+export const NO_ORG_KEY_MESSAGE = 'Your organization has no connector signing key yet, so the platform cannot sign requests to a connector. '
+  + `Re-run with --generate-key, or generate one under ${RUNNERS_PANEL} (Connector settings → Signing key), then run setup-account again.`;
 
-export const KEY_UNREADABLE_MESSAGE = 'Your organization\'s runner signing key can\'t be read, so runs through your runners are paused until your platform operator fixes it (RUNNER_KEY_UNREADABLE).';
+export const KEY_UNREADABLE_MESSAGE = 'Your organization\'s connector signing key can\'t be read, so runs through your connectors are paused until your platform operator fixes it (RUNNER_KEY_UNREADABLE).';
 
 /** A team that inherits its key from a parent with no key: only that parent (or switching to its own key) can fix it. */
 export function inheritedNoKeyMessage(parentName: string | undefined): string {
-  return `Your organization uses the runner signing key of ${parentName ? `"${parentName}"` : 'its parent organization'}, which has no key yet. `
-    + `Ask that organization's admins to generate one, or switch to your own key (Use our own key) under ${RUNNERS_PANEL}.`;
+  return `Your organization uses the connector signing key of ${parentName ? `"${parentName}"` : 'its parent organization'}, which has no key yet. `
+    + `Ask that organization's admins to generate one, or switch to your own key (Use our own key) under ${RUNNERS_PANEL} (Connector settings).`;
 }
 
 /** What the operator should do about each runner-specific refusal setup-account can meet. */
 const RUNNER_REFUSALS = {
-  RUNNER_PING_FAILED: 'The platform could not get a pong from the runner at its endpoint (RUNNER_PING_FAILED). The stack is deployed and the runner stays pending: '
-    + 'check the runner\'s CloudWatch logs (/aws/lambda/pipeline-builder-runner-<runnerId>) — a wrong PLATFORM_BASE_URL or RUNNER_ID, or an endpoint the platform cannot reach, shows there — '
-    + 'then re-run setup-account to retry. The platform removes a runner still pending after 24 h.',
-  RUNNER_PENDING: 'The runner is still pending: its endpoint has not answered the platform\'s ping yet. Re-run setup-account to send the endpoint again.',
+  RUNNER_PING_FAILED: 'The platform could not get a pong from the connector at its endpoint (RUNNER_PING_FAILED). The stack is deployed and the connector stays pending: '
+    + 'check the connector\'s CloudWatch logs (/aws/lambda/pipeline-builder-runner-<connectorId>) — a wrong PLATFORM_BASE_URL or RUNNER_ID, or an endpoint the platform cannot reach, shows there — '
+    + 'then re-run setup-account to retry. The platform removes a connector still pending after 24 h.',
+  RUNNER_PENDING: 'The connector is still pending: its endpoint has not answered the platform\'s ping yet. Re-run setup-account to send the endpoint again.',
   RUNNER_KEY_MISSING: NO_ORG_KEY_MESSAGE,
   RUNNER_KEY_UNREADABLE: KEY_UNREADABLE_MESSAGE,
   RUNNER_KEY_INHERITED: inheritedNoKeyMessage(undefined),
@@ -766,7 +766,7 @@ export async function accountRunnerStacks(plan: AccountPlan, deps: AccountDeps):
     enabled = await deps.enabledRegions(plan.region);
   } catch (err) {
     throw new ValidationError(
-      'Could not list this AWS account\'s enabled regions (ec2:DescribeRegions), so the one-runner-per-account check cannot cover the account: '
+      'Could not list this AWS account\'s enabled regions (ec2:DescribeRegions), so the one-connector-per-account check cannot cover the account: '
       + `${err instanceof Error ? err.message : String(err)}. Grant ec2:DescribeRegions to these credentials, then re-run.`, 'region');
   }
   const regions = [...new Set([...plan.scanRegions, ...enabled])];
@@ -791,9 +791,9 @@ export async function scanRegionStacks(
     if (res.status === 'fulfilled') { out.push(...res.value); return; }
     const why = res.reason instanceof Error ? res.reason.message : String(res.reason);
     if (required.includes(region)) {
-      throw new ValidationError(`Could not list the runner stacks in ${region}: ${why}`, 'region');
+      throw new ValidationError(`Could not list the connector stacks in ${region}: ${why}`, 'region');
     }
-    warn(`Could not list the runner stacks in ${region} (${why}); the one-runner-per-account check skipped that region.`);
+    warn(`Could not list the connector stacks in ${region} (${why}); the one-connector-per-account check skipped that region.`);
   });
   return out;
 }
@@ -1049,7 +1049,7 @@ async function checkDeploySetup(plan: AccountPlan, d: RunnerDeployPlan, deps: Ac
   const bad = Object.entries(bootstrap).filter(([, s]) => s === 'missing' || s === 'outdated');
   if (bad.length > 0) {
     const what = bad.map(([r, s]) => `${r} (${s === 'missing' ? `no CDK bootstrap with qualifier ${d.qualifier}` : `bootstrap older than version ${MIN_CDK_BOOTSTRAP_VERSION}`}): ${cdkBootstrapCommand(r, d.qualifier)}`).join('; ');
-    const msg = `Deploys through this runner need a current CDK bootstrap in every region it deploys to. Not ready: ${what}. (Or re-run with --bootstrap.)`;
+    const msg = `Deploys through this connector need a current CDK bootstrap in every region it deploys to. Not ready: ${what}. (Or re-run with --bootstrap.)`;
     if (d.requireBootstrap) throw new ValidationError(msg, 'require-bootstrap');
     deps.warn(`${msg} Deploys into those regions fail with CDK_NOT_BOOTSTRAPPED / CDK_BOOTSTRAP_OUTDATED until then.`);
   }
@@ -1544,8 +1544,8 @@ function describeSigningKey(k: SigningKeyStatus): string {
   if (k.origin === 'generated') return `${k.kid ?? '(created)'} (generated now)`;
   if (k.origin === 'with-first-runner') {
     return k.inheritedFrom
-      ? `created by the platform with this runner, for ${k.inheritedFrom} (the key this organization inherits)`
-      : 'created by the platform with this runner';
+      ? `created by the platform with this connector, for ${k.inheritedFrom} (the key this organization inherits)`
+      : 'created by the platform with this connector';
   }
   return k.kid ?? '(none)';
 }
@@ -1586,12 +1586,12 @@ function printResult(r: AccountResult, json: boolean): void {
         : 'off (--self-upgrade turns it on)',
     } : {}),
   });
-  if (r.test && !r.test.ok) printWarning(`The test ping failed — check the runner's CloudWatch logs, then retest under ${RUNNERS_PANEL}.`);
+  if (r.test && !r.test.ok) printWarning(`The test ping failed — check the connector's CloudWatch logs, then retest under ${RUNNERS_PANEL}.`);
   if (removed) {
     printInfo('Kept on purpose:', Object.fromEntries((r.retained ?? []).map((x, i) => [String(i + 1), x])));
     printSuccess('Account connector removed.');
   } else {
-    if (r.jwksUrl) printInfo(`The runner verifies every request against its own key set: ${r.jwksUrl}. See the signing key with "pipeline-manager runner signing-key status".`);
+    if (r.jwksUrl) printInfo(`The connector verifies every request against its own key set: ${r.jwksUrl}. See the signing key with "pipeline-manager runner signing-key status".`);
     printSuccess(`Account connector ${r.action}. Remove it with: pipeline-manager infra remove-account --region ${r.region}${r.runner === false ? ' --no-runner' : ''}`);
   }
 }
@@ -1599,8 +1599,8 @@ function printResult(r: AccountResult, json: boolean): void {
 /** The rule, after the options in `setup-account --help`. */
 export const SETUP_ACCOUNT_HELP = `
 One account connector per AWS account per organization:
-  setup-account installs (or updates) ONE stack holding the runner, EventBridge reporting
-  and key renewal for this AWS account. One connector covers every region it lists in
+  setup-account installs (or updates) ONE stack holding the request handler, EventBridge
+  reporting and key renewal for this AWS account. One connector covers every region it lists in
   --regions (the home region holds the stack; each other region gets a small reporting
   forwarder), so update it (same --region) rather than adding another. The account's
   connector stacks (${STACK_NAME_PATTERN}) are listed in EVERY enabled region
@@ -1626,7 +1626,7 @@ Template:
 Self-upgrade (--self-upgrade):
   Adds an upgrade CodeBuild project (pipeline-builder-runner-upgrade-<connectorId>), its role and log
   group, and a permissions boundary over every connector role. An org admin's Upgrade click on the
-  dashboard makes the runner start it; it installs only a newer, stable, signed release with npm
+  dashboard makes the connector start it; it installs only a newer, stable, signed release with npm
   provenance from the Pipeline Builder release workflow, at least --self-upgrade-min-release-age hours
   old (default 24), keeping this stack's parameters. The job script is uploaded to the template bucket
   and pinned by its sha256; the stack policy is then LOCKED so no upgrade can change that machinery —
@@ -1634,7 +1634,7 @@ Self-upgrade (--self-upgrade):
   pipeline-manager infra upgrade-check --account <id or name>.
 
 Signing key:
-  The platform signs every request with your organization's runner signing key, verified
+  The platform signs every request with your organization's connector signing key, verified
   against <platform>${JWKS_PATH_PATTERN}. An organization without one gets it
   with its first connector; --generate-key (step-up) creates your own key first.
 `;
@@ -1647,7 +1647,7 @@ function withConnectorOptions(cmd: Command): Command {
     .option('--region <region>', 'The connector\'s home region: its stack, reporting queue and template bucket (default: AWS_REGION / the profile\'s region)')
     .option('--regions <csv>', 'Regions the connector acts in and reports from (default: the home region)')
     .option('--account <id or name>', 'The connector to update or remove, by id or name (default: this organization\'s connector in the account)')
-    .option('--no-runner', 'No runner: reporting (and key renewal) only')
+    .option('--no-runner', 'No request handler: reporting (and key renewal) only')
     .option('-p, --password <password>', 'Password for the step-up the connector writes require (prefer PLATFORM_PASSWORD)')
     .option('--step-up <method>', 'auto, password, totp or browser', 'auto')
     .option('--no-browser', 'With browser step-up: print the approval URL instead of opening a browser')
@@ -1754,16 +1754,16 @@ async function runConnector(kind: keyof typeof READY_COMMANDS, options: Record<s
 export function setupAccount(program: Command): void {
   withConnectorOptions(program
     .command('setup-account')
-    .description('Install or update this AWS account\'s connector: the runner, EventBridge reporting and key renewal, in one stack')
+    .description('Install or update this AWS account\'s account connector: the request handler, EventBridge reporting and key renewal, in one stack')
     .option('--name <name>', 'The connector\'s name, free text (a new connector: "<account id> · <home region>"); renames an existing one')
     .option('--allowed-prefixes <csv>', "CodePipeline name prefixes the connector acts on and reports (default: your org's identity + '-', from its registered pipelines' derived names; '*' = all, needs --yes)")
-    .option('--no-reporting', 'No EventBridge reporting (runs started through the runner show as started, without progress)')
+    .option('--no-reporting', 'No EventBridge reporting (runs started through the connector show as started, without progress)')
     .option('--dora', 'Reporting: resolve commit timestamps in-account for DORA lead time (advanced_reporting add-on)', false)
-    .option('--api-gateway', 'Front the runner with an API Gateway restricted to --allow-ip instead of a Function URL', false)
+    .option('--api-gateway', 'Front the connector with an API Gateway restricted to --allow-ip instead of a Function URL', false)
     .option('--allow-ip <cidr...>', 'With --api-gateway: the platform egress CIDRs the API admits')
     .option('--waf-rate-limit <n>', `With --api-gateway: requests per 5 minutes one source IP may send before WAF blocks it (default ${DEFAULT_WAF_RATE_LIMIT})`)
     .option('--no-waf', 'With --api-gateway: do not attach the WAF rate limit (no WAFv2 web ACL)')
-    .option('--generate-key', 'If your organization has no runner signing key yet, generate one (step-up) instead of stopping', false)
+    .option('--generate-key', 'If your organization has no connector signing key yet, generate one (step-up) instead of stopping', false)
     .option('--default', 'Make this connector your organization\'s default (step-up): deploys, the Source connection list and repository reads use it when nobody chooses one', false)
     .option('--permissions-boundary <arn>', 'An IAM permissions boundary for EVERY role in the connector\'s stacks')
     .option('--bootstrap', 'cdk bootstrap (these credentials) the home region when it has no template bucket, and with --deploy each allowlisted region that needs it', false)

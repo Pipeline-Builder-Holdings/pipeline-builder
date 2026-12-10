@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * DeployPipelinePanel — deploying a never-deployed pipeline through a pipeline
- * runner (GET …/deploy-targets, POST …/deploys behind step-up, then
+ * DeployPipelinePanel — deploying a never-deployed pipeline through an account
+ * connector (GET …/deploy-targets, POST …/deploys behind step-up, then
  * GET …/deploys/:requestId until it settles):
  *  - none deployable: why (each eligible runner's reason) + the setup command
- *    and a link to Settings → Pipeline runners;
+ *    and a link to Account connectors;
  *  - exactly one: pre-selected, one button "Deploy to <label> (<region>)" and
  *    the step-up dialog;
  *  - several: a dropdown of the runners, the non-deployable ones disabled with
  *    their reason, "shared by <org>", and a region select when the runner
  *    allows several;
  *  - progress: stage steps and Cancel; failure: the code's copy, next steps,
- *    the build's log location, Retry / Change runner when retryable;
+ *    the build's log location, Retry / Change connector when retryable;
  *  - resume: the latest deploy on mount, the targets' activeRequestId, and a
  *    DEPLOY_IN_PROGRESS refusal's requestId.
  */
@@ -23,7 +23,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { DEPLOY_SETUP_COMMAND } from '@pipeline-builder/api-core/pipeline-runners';
 import { ApiError, MfaRequiredError, StepUpRequiredError } from '../src/lib/api/errors';
-import { PIPELINE_RUNNERS_HREF } from '../src/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF } from '../src/lib/pipeline-runners';
 import { DEPLOY_ERROR_COPY } from '../src/lib/pipeline-deploys';
 import { at } from './helpers/at';
 import { ENABLE_DEPLOY_RECHECK_LIMIT_MS, ENABLE_DEPLOY_RECHECK_MS } from '../src/components/pipeline/EnableDeploysInAws';
@@ -105,11 +105,11 @@ describe('below MFA', () => {
     render(<DeployPipelinePanel pipelineId="p1" />);
     expect(await screen.findByText(/Deploying needs MFA/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /set it up/i })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /pipeline runner/i })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /account connector/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Deploy to/ })).not.toBeInTheDocument();
   });
 
-  it('a failed deploy offers no Retry below MFA — the explanation and Change runner stay', async () => {
+  it('a failed deploy offers no Retry below MFA — the explanation and Change connector stay', async () => {
     mockAal = 1;
     api.getDeployTargets.mockResolvedValue(targets([runner()], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
     api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'failed', stage: 'deploying', errorCode: 'DEPLOY_TIMED_OUT', failureClass: 'timeout', retryable: true }) });
@@ -129,13 +129,13 @@ describe('below MFA', () => {
 });
 
 describe('no deployable runner', () => {
-  it('no runner at all: says why, shows the setup command and links to the runners settings', async () => {
+  it('no runner at all: says why, shows the setup command and links to Account connectors', async () => {
     api.getDeployTargets.mockResolvedValue(targets([]));
     render(<DeployPipelinePanel pipelineId="p1" />);
-    expect(await screen.findByText(/No pipeline runner can deploy this pipeline/)).toBeInTheDocument();
-    expect(screen.getByText(/has no pipeline runner/i)).toBeInTheDocument();
+    expect(await screen.findByText(/No account connector can deploy this pipeline/)).toBeInTheDocument();
+    expect(screen.getByText(/has no account connector/i)).toBeInTheDocument();
     expect(screen.getByText(DEPLOY_SETUP_COMMAND)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /pipeline runners/i })).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(screen.getByRole('link', { name: 'Manage account connectors' })).toHaveAttribute('href', ACCOUNT_CONNECTORS_HREF);
     expect(screen.queryByRole('button', { name: /^Deploy/ })).not.toBeInTheDocument();
   });
 
@@ -151,7 +151,7 @@ describe('no deployable runner', () => {
     expect(why).toHaveTextContent(/staging/);
     expect(why).toHaveTextContent(/allowlist does not cover/i);
     // One runner has deploys off, so the setup command still helps.
-    expect(screen.getByText(/Turn deploys on for a runner/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn deploys on for a connector/)).toBeInTheDocument();
   });
 
   it('only a prefix mismatch on an own runner (a runner admin): no "turn deploys on" command; the exact widening command, the account to run it in, and why it is a CLI step', async () => {
@@ -169,7 +169,7 @@ describe('no deployable runner', () => {
     // The other way: a name the allowlist already covers (the organization itself is fixed).
     expect(fix).toHaveTextContent(/rename the pipeline/i);
     expect(fix).toHaveTextContent('acme-shop');
-    expect(screen.queryByText(/Turn deploys on for a runner/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Turn deploys on for a connector/)).not.toBeInTheDocument();
   });
 
   it('a parent\'s runner with a prefix mismatch: its owner must widen it — no command', async () => {
@@ -205,7 +205,7 @@ describe('exactly one deployable runner', () => {
     api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'offline', deployable: false, reason: 'unhealthy' })], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
     render(<DeployPipelinePanel pipelineId="p1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Deploy to prod (us-east-1)' }));
-    expect(screen.queryByRole('combobox', { name: /pipeline runner/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /account connector/i })).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
     await waitFor(() => expect(api.startPipelineDeploy).toHaveBeenCalledWith('p1', { runnerId: 'r1', region: 'us-east-1' }, 'tok'));
     expect(await screen.findByTestId('deploy-progress')).toHaveTextContent(/prod/);
@@ -231,7 +231,7 @@ describe('several runners', () => {
       runner({ id: 'r3', label: 'old', deployable: false, reason: 'unhealthy' }),
     ]));
     render(<DeployPipelinePanel pipelineId="p1" />);
-    const select = await screen.findByRole('combobox', { name: /pipeline runner/i });
+    const select = await screen.findByRole('combobox', { name: /account connector/i });
     const options = within(select).getAllByRole('option') as HTMLOptionElement[];
     const old = options.find((o) => o.textContent?.includes('old'));
     expect(old?.disabled).toBe(true);
@@ -251,7 +251,7 @@ describe('several runners', () => {
       runner({ id: 'r2', label: 'dr', awsAccountId: '222222222222', awsHomeRegion: 'us-west-2' }),
     ]));
     render(<DeployPipelinePanel pipelineId="p1" />);
-    const select = await screen.findByRole('combobox', { name: /pipeline runner/i });
+    const select = await screen.findByRole('combobox', { name: /account connector/i });
     const texts = (within(select).getAllByRole('option') as HTMLOptionElement[]).map((o) => o.textContent);
     expect(texts).toContain('prod — 111111111111 · us-east-1');
     expect(texts).toContain('dr — 222222222222 · us-west-2');
@@ -296,7 +296,7 @@ describe('progress, cancel, failure, resume', () => {
     await waitFor(() => expect(api.cancelPipelineDeploy).toHaveBeenCalledWith('p1', 'd1'));
   });
 
-  it('a retryable failure: its copy, next steps, where the logs are, Retry and Change runner', async () => {
+  it('a retryable failure: its copy, next steps, where the logs are, Retry and Change connector', async () => {
     api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })]));
     api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({
       status: 'failed', stage: 'deploying', errorCode: 'CFN_DEPLOY_FAILED', failureClass: 'cloudformation', retryable: true,
@@ -308,18 +308,18 @@ describe('progress, cancel, failure, resume', () => {
     expect(failure).toHaveTextContent(at(DEPLOY_ERROR_COPY.CFN_DEPLOY_FAILED.nextSteps, 0));
     expect(failure).toHaveTextContent('/aws/codebuild/pipeline-builder-runner-deploy-r1');
     expect(failure).toHaveTextContent('pipeline-builder-runner-deploy-r1:abc');
-    expect(failure).toHaveTextContent(/CloudWatch in the runner's AWS account/);
+    expect(failure).toHaveTextContent(/CloudWatch in the connector's AWS account/);
     fireEvent.click(screen.getByRole('button', { name: /^Retry/ }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
     await waitFor(() => expect(api.startPipelineDeploy).toHaveBeenCalledWith('p1', { runnerId: 'r1', region: 'us-east-1' }, 'tok'));
   });
 
-  it('Change runner returns to the runner choice', async () => {
+  it('Change connector returns to the connector choice', async () => {
     api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })]));
     api.getLatestPipelineDeploy.mockResolvedValue({ success: true, data: deploy({ status: 'failed', errorCode: 'DEPLOY_TIMED_OUT', failureClass: 'timeout', retryable: true }) });
     render(<DeployPipelinePanel pipelineId="p1" />);
-    fireEvent.click(await screen.findByRole('button', { name: /Change runner/ }));
-    expect(await screen.findByRole('combobox', { name: /pipeline runner/i })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Change connector/ }));
+    expect(await screen.findByRole('combobox', { name: /account connector/i })).toBeInTheDocument();
   });
 
   it.each(['SOURCE_CONNECTION_WRONG_ACCOUNT', 'SOURCE_CONNECTION_NOT_AVAILABLE', 'GITHUB_TOKEN_MISSING'])('a %s failure links to the pipeline\'s source, not the runners', async (errorCode) => {
@@ -328,13 +328,13 @@ describe('progress, cancel, failure, resume', () => {
     render(<DeployPipelinePanel pipelineId="p1" />);
     const failure = await screen.findByTestId('deploy-failure');
     expect(within(failure).getByRole('link', { name: 'Change the source connection' })).toHaveAttribute('href', '/dashboard/pipelines/p1?edit=source');
-    expect(within(failure).queryByRole('link', { name: 'Pipeline runners settings' })).not.toBeInTheDocument();
+    expect(within(failure).queryByRole('link', { name: 'Open the connector in Account connectors' })).not.toBeInTheDocument();
   });
 
   it('a preselect (the create form\'s "Deploy with") outranks the server\'s preferred runner and region — when it can still deploy', async () => {
     api.getDeployTargets.mockResolvedValue(targets([runner({ regions: ['us-east-1', 'eu-west-1'] }), runner({ id: 'r2', label: 'dr', regions: ['us-west-2', 'eu-west-1'] })], { preferred: { runnerId: 'r1', region: 'us-east-1', via: 'org_default' } }));
     render(<DeployPipelinePanel pipelineId="p1" preselect={{ runnerId: 'r2', region: 'eu-west-1' }} />);
-    expect(await screen.findByRole('combobox', { name: /pipeline runner/i })).toHaveValue('r2');
+    expect(await screen.findByRole('combobox', { name: /account connector/i })).toHaveValue('r2');
     expect(screen.getByRole('combobox', { name: /region/i })).toHaveValue('eu-west-1');
     expect(api.startPipelineDeploy).not.toHaveBeenCalled();
   });
@@ -343,7 +343,7 @@ describe('progress, cancel, failure, resume', () => {
     api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr', deployable: false, reason: 'unhealthy' })], { preferred: { runnerId: 'r1', region: null, via: 'only_usable' } }));
     render(<DeployPipelinePanel pipelineId="p1" preselect={{ runnerId: 'r2', region: 'us-east-1' }} />);
     expect(await screen.findByRole('button', { name: /^Deploy/ })).toBeEnabled();
-    expect(screen.queryByRole('combobox', { name: /pipeline runner/i })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /account connector/i })).toBeNull();
   });
 
   it('a non-retryable failure offers no Retry', async () => {
@@ -445,7 +445,7 @@ describe('the Deployed callout: DORA lead time for a GitHub repository', () => {
 });
 
 describe('round 7 regressions', () => {
-  it('Change runner after a resumed active deploy fails does not re-follow the targets\' stale activeRequestId', async () => {
+  it('Change connector after a resumed active deploy fails does not re-follow the targets\' stale activeRequestId', async () => {
     jest.useFakeTimers();
     api.getDeployTargets
       .mockResolvedValueOnce(targets([runner(), runner({ id: 'r2', label: 'dr' })], { activeRequestId: 'd1' }))
@@ -456,10 +456,10 @@ describe('round 7 regressions', () => {
     await act(async () => { await jest.advanceTimersByTimeAsync(2500); });
     expect(screen.getByTestId('deploy-failure')).toBeInTheDocument();
     const reads = api.getPipelineDeploy.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: /Change runner/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Change connector/ }));
     await act(async () => { await jest.advanceTimersByTimeAsync(5000); });
     expect(screen.queryByTestId('deploy-failure')).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /pipeline runner/i })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /account connector/i })).toBeInTheDocument();
     expect(api.getPipelineDeploy.mock.calls.length).toBe(reads);
   });
 
@@ -505,7 +505,7 @@ describe('round 7 regressions', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Deploy to prod (us-east-1)' }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
     expect(await screen.findByText(/Deploy blocked by compliance rules/)).toBeInTheDocument();
-    expect(screen.queryByText(/pipeline runner could not complete/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/account connector could not complete/)).not.toBeInTheDocument();
   });
 
   it('a failed cancel says the cancel failed, and its error does not carry into the next deploy', async () => {
@@ -756,7 +756,7 @@ describe('turning deploys on without the CLI', () => {
     render(<DeployPipelinePanel pipelineId="p1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Check prod again' }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByText('Confirm step-up'));
-    expect(await screen.findByTestId('runner-check-failed')).toHaveTextContent('The pipeline runner was revoked.');
+    expect(await screen.findByTestId('runner-check-failed')).toHaveTextContent('The account connector was revoked.');
   });
 
   it('"Check again" refused for MFA: the shell\'s dialog says so — no second error here', async () => {
@@ -829,7 +829,7 @@ describe('the default and the deployability report', () => {
   it('several deployable: the caller\'s last-used runner is pre-selected', async () => {
     api.getDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r2', region: null, via: 'last_used' } }));
     render(<DeployPipelinePanel pipelineId="p1" />);
-    expect(await screen.findByRole('combobox', { name: /pipeline runner/i })).toHaveValue('r2');
+    expect(await screen.findByRole('combobox', { name: /account connector/i })).toHaveValue('r2');
     expect(screen.getByRole('button', { name: 'Deploy to dr (us-east-1)' })).toBeInTheDocument();
   });
 
@@ -839,7 +839,7 @@ describe('the default and the deployability report', () => {
       { preferred: { runnerId: 'r2', region: 'eu-west-1', via: 'org_default' } },
     ));
     render(<DeployPipelinePanel pipelineId="p1" />);
-    const select = await screen.findByRole('combobox', { name: /pipeline runner/i });
+    const select = await screen.findByRole('combobox', { name: /account connector/i });
     expect(select).toHaveValue('r2');
     expect(within(select).getByRole('option', { name: 'dr (default)' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: /region/i })).toHaveValue('eu-west-1');

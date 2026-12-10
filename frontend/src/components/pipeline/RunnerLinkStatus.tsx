@@ -14,7 +14,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { usePolling } from '@/hooks/usePolling';
 import api from '@/lib/api';
 import { ApiError } from '@/lib/api/errors';
-import { PIPELINE_RUNNERS_HREF, runnerErrorCopy } from '@/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, connectorHref, runnerErrorCopy } from '@/lib/pipeline-runners';
 
 /** How often the page re-reads the link while a Find runner again probe runs. */
 const RUNNER_LINK_CHECK_POLL_MS = 3_000;
@@ -62,7 +62,7 @@ export function useRunnerLink(pipelineId: string) {
 
   const refresh = useCallback(async (stepUpToken: string) => {
     const r = await api.refreshPipelineRunnerLink(pipelineId, stepUpToken);
-    if (!r.success) throw new Error(r.message || 'Could not look for the runner again');
+    if (!r.success) throw new Error(r.message || 'Could not look for the connector again');
     setCheckingSince(Date.now());
     if (r.data) setOverride(r.data);
   }, [pipelineId]);
@@ -80,7 +80,7 @@ function andList(labels: string[]): string {
 const NOT_LINKED_YET = (
   <>
     <div>Not linked yet</div>
-    <div className="text-xs text-fg-muted">The first run finds its runner by the pipeline&apos;s pb.pipeline-id tag.</div>
+    <div className="text-xs text-fg-muted">The first run finds its connector by the pipeline&apos;s pb.pipeline-id tag.</div>
   </>
 );
 
@@ -111,8 +111,8 @@ const LINK_STATUS_VIEWS = {
         <div className="text-danger">Not found</div>
         <div className="text-xs text-fg-muted">
           {checked.length > 0
-            ? <>Runners checked: {checked.join(', ')}.</>
-            : <>No runner to check. <Link href={PIPELINE_RUNNERS_HREF} className="underline">Install a runner</Link>.</>}
+            ? <>Connectors checked: {checked.join(', ')}.</>
+            : <>No connector to check. <Link href={ACCOUNT_CONNECTORS_HREF} className="underline">Install a connector</Link>.</>}
         </div>
       </>
     );
@@ -121,7 +121,7 @@ const LINK_STATUS_VIEWS = {
     const matched = link.detail?.matched?.filter(Boolean) ?? [];
     return (
       <>
-        <div className="text-danger">Two runners matched{matched.length > 0 ? `: ${andList(matched)}` : ''}</div>
+        <div className="text-danger">Two connectors matched{matched.length > 0 ? `: ${andList(matched)}` : ''}</div>
         <div className="text-xs text-fg-muted">{runnerErrorCopy('AMBIGUOUS_RUNNER').body}</div>
       </>
     );
@@ -130,7 +130,7 @@ const LINK_STATUS_VIEWS = {
     ? (
       <>
         <div>Check not finished</div>
-        <div className="text-xs text-fg-muted" data-testid="runner-link-stalled">The last check did not finish. Try Find runner again.</div>
+        <div className="text-xs text-fg-muted" data-testid="runner-link-stalled">The last check did not finish. Try Find connector again.</div>
       </>
     )
     : <div className="inline-flex items-center gap-1.5"><LoadingSpinner size="sm" label={null} /> Checking…</div>),
@@ -163,7 +163,7 @@ export function RunnerLinkRow({ link, stalled = false, canRefresh, onFindAgain }
         {canRefresh && (
           <Button type="button" size="xs" variant="ghost" className={`inline-flex items-center gap-1 ${TAP_TARGET}`} disabled={checking}
             onClick={onFindAgain}>
-            <RefreshCw className="w-3.5 h-3.5" /> Find runner again
+            <RefreshCw className="w-3.5 h-3.5" /> Find connector again
           </Button>
         )}
       </dd>
@@ -187,7 +187,7 @@ export function RunnerLinkBanners({ link, canTest, onTest }: { link: RunnerLinkD
           className="mb-4"
           message={(
             <span data-testid="runner-paused-banner">
-              <strong>Pipeline runs are paused on this platform.</strong> Your platform operator has paused all runner
+              <strong>Pipeline runs are paused on this platform.</strong> Your platform operator has paused all connector
               traffic, so Run and Stop are refused until it is turned back on.
             </span>
           )}
@@ -198,12 +198,12 @@ export function RunnerLinkBanners({ link, canTest, onTest }: { link: RunnerLinkD
           className="mb-4"
           message={(
             <span data-testid="runner-unhealthy-banner">
-              <strong>The runner {runner.label} is not answering.</strong>{' '}
+              <strong>The connector {runner.label} is not answering.</strong>{' '}
               Last successful contact: {runner.lastDeliveryAt ? <RelativeTime value={runner.lastDeliveryAt} /> : 'never'}.
               {' '}This pipeline cannot run until it answers again.{' '}
               {canTest && runner.isOwn
                 ? <Button type="button" size="xs" variant="secondary" onClick={onTest}>Test</Button>
-                : <Link href={PIPELINE_RUNNERS_HREF} className="underline">Settings → Pipeline runners</Link>}
+                : <Link href={connectorHref(runner.id)} className="underline">Open it in Account connectors</Link>}
             </span>
           )}
         />

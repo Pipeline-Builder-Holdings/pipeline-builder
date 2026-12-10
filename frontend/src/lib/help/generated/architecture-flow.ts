@@ -1,6 +1,6 @@
 // GENERATED FROM docs/architecture-flow.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: cca5e373e16418c2b40fc4af8e88dc4dff4e1dc5da7d25044970dfa5faac6707
+// SOURCE-SHA256: feaeda8b29c25ea452048b97f650cd064fa133d05c9dfe90d0cf3086295f1b06
 // SPDX-License-Identifier: Apache-2.0
 import { Workflow } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -302,7 +302,7 @@ export const architectureFlowTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Deploying from the dashboard runs the same synthesis inside the target account. The pipeline service sends a signed deploy request to the account's account connector (installed with pipeline-manager infra setup-account --deploy); its runner Lambda verifies the signature and starts the connector's CodeBuild deploy project, which runs pipeline-manager pipeline deploy-job in the pipeline's cdk-synth image: the same plugin lookup, synth and cdk deploy, with credentials that never leave the account. Every reply echoes the connector id, the request id, the AWS account and the home region, and the platform refuses one that doesn't match the connector it signed for."
+          "content": "Deploying from the dashboard runs the same synthesis inside the target account. The pipeline service sends a signed deploy request to the account's account connector (installed with pipeline-manager infra setup-account --deploy); its Lambda verifies the signature and starts the connector's CodeBuild deploy project, which runs pipeline-manager pipeline deploy-job in the pipeline's cdk-synth image: the same plugin lookup, synth and cdk deploy, with credentials that never leave the account. Every reply echoes the connector id, the request id, the AWS account and the home region, and the platform refuses one that doesn't match the connector it signed for."
         },
         {
           "type": "text",
@@ -392,12 +392,12 @@ export const architectureFlowTopic: HelpTopic = {
             ],
             [
               "pipeline-manager",
-              "CLI for cdk synth/deploy; also the account connector's stack templates and its runner, events and key-renewal Lambdas",
+              "CLI for cdk synth/deploy; also the account connector's stack templates and its request-handling, events and key-renewal Lambdas",
               "packages/pipeline-manager/"
             ],
             [
               "Account connector",
-              "One stack per AWS account and org: the runner the platform deploys, runs and inspects through, EventBridge reporting, key renewal",
+              "One stack per AWS account and org: the Lambda the platform deploys, runs and inspects through, EventBridge reporting, key renewal",
               "packages/pipeline-manager/src/templates/account-stack.json"
             ],
             [

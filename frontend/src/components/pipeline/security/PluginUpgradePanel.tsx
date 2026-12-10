@@ -258,7 +258,7 @@ export function PluginUpgradePanel({ pipelineId, canWrite, onApplied }: {
                 )}
                 {outcome.redeploy && 'requestId' in outcome.redeploy && (
                   <p className="text-sm text-fg-muted" data-testid="upgrade-redeploy-queued">
-                    Redeploy queued for runner <strong>{outcome.redeploy.runnerLabel}</strong> — follow it on the{' '}
+                    Redeploy queued for connector <strong>{outcome.redeploy.runnerLabel}</strong> — follow it on the{' '}
                     <Link href={`/dashboard/pipelines/${pipelineId}?tab=runs`} className="action-link">Runs tab</Link>.
                   </p>
                 )}

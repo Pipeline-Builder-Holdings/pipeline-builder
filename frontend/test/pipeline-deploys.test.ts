@@ -104,9 +104,9 @@ describe('helpers', () => {
     expect(deployTargetLabel({ label: 'prod', isOwn: false, ownerOrgName: 'Acme' }, 'eu-west-1')).toBe('prod (eu-west-1), shared by Acme');
   });
 
-  it('the log hint names the project, the log group and the build, and the runner\'s account', () => {
+  it('the log hint names the project, the log group and the build, and the connector\'s account', () => {
     const g = logHintGuidance({ project: 'pipeline-builder-runner-deploy-r1', logGroup: '/aws/codebuild/pipeline-builder-runner-deploy-r1', buildId: 'pipeline-builder-runner-deploy-r1:abc' });
-    expect(g).toMatch(/CloudWatch in the runner's AWS account/);
+    expect(g).toMatch(/CloudWatch in the connector's AWS account/);
   });
 });
 
@@ -128,13 +128,13 @@ describe('purge copy', () => {
     for (const r of STACK_RETAINED_REASONS) expect(STACK_RETAINED_REASON_COPY[r].length).toBeGreaterThan(10);
   });
 
-  it('runner_upgrading: the stack stays because its runner is being upgraded', () => {
+  it('runner_upgrading: the stack stays because its connector is being upgraded', () => {
     expect(STACK_RETAINED_REASON_COPY.runner_upgrading).toMatch(/being upgraded/i);
     const c = purgeResultCopy({ undeploy: null, stackRetained: { stackName: 'web-stack', region: 'us-east-1', reason: 'runner_upgrading' } });
     expect(c?.text).toMatch(/being upgraded/);
     expect(c?.text).toMatch(/web-stack \(us-east-1\) stays in your AWS account/);
     const refused = purgeRefusedCopy({ stackName: 'web-stack', region: 'us-east-1', stackRetainedReason: 'runner_upgrading' });
-    expect(refused).toMatch(/^Not purged: web-stack \(us-east-1\) is still deployed\. Its runner is being upgraded/);
+    expect(refused).toMatch(/^Not purged: web-stack \(us-east-1\) is still deployed\. Its connector is being upgraded/);
     expect(refused).toMatch(/purge again once it finishes/);
   });
 
@@ -147,7 +147,7 @@ describe('purge copy', () => {
   });
 
   it('DEPLOY_IN_PROGRESS: the refusal copy and the deploy to cancel', () => {
-    expect(purgeDeployInProgressCopy('DEPLOY_IN_PROGRESS', { requestId: 'd1' })).toEqual({ text: expect.stringMatching(/being deployed through a pipeline runner/), requestId: 'd1' });
+    expect(purgeDeployInProgressCopy('DEPLOY_IN_PROGRESS', { requestId: 'd1' })).toEqual({ text: expect.stringMatching(/being deployed through an account connector/), requestId: 'd1' });
     expect(purgeDeployInProgressCopy('DEPLOY_IN_PROGRESS', {})).toBeNull();
     expect(purgeDeployInProgressCopy('CONFLICT', { requestId: 'd1' })).toBeNull();
   });

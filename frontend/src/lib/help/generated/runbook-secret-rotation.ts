@@ -1,6 +1,6 @@
 // GENERATED FROM docs/runbooks/secret-rotation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9a70dc0195bb33253c393ea2b0c5c57c127063e26e3b0d428984676ab2aef7a1
+// SOURCE-SHA256: 49b9644572a85dbd9ec5b0bcbf9d1ab5b5dc6f380a880de12bb1562fcc8a0cd4
 // SPDX-License-Identifier: Apache-2.0
 import { KeyRound } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -188,7 +188,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
             ],
             [
               "SECRET_ENCRYPTION_KEY (+ _PREVIOUS)",
-              "platform, pipeline (per-org runner signing keys) and plugin (security-notification secrets, submitter emails)",
+              "platform, pipeline (per-org connector signing keys) and plugin (security-notification secrets, submitter emails)",
               ".env; k8s app-secrets Secret"
             ],
             [
@@ -592,7 +592,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
       "blocks": [
         {
           "type": "text",
-          "content": "The AES-256-GCM master key behind every encrypted-at-rest secret. Platform, pipeline and plugin hold it (pipeline for the per-org runner signing keys, plugin for its own security-notification and ecosystem-submission secrets). Eight stores are migrated by the re-encryption tool, and they do not all migrate the same way:"
+          "content": "The AES-256-GCM master key behind every encrypted-at-rest secret. Platform, pipeline and plugin hold it (pipeline for the per-org connector signing keys, plugin for its own security-notification and ecosystem-submission secrets). Eight stores are migrated by the re-encryption tool, and they do not all migrate the same way:"
         },
         {
           "type": "table",
@@ -624,8 +624,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
             ],
             [
               "pipeline_runner_signing_keys.private_key_enc (Postgres)",
-              "every org's runner signing keys",
-              "the pipeline re-encrypt job, which scripts/reencrypt-secrets.js calls — see Runner signing keys"
+              "every org's connector signing keys",
+              "the pipeline re-encrypt job, which scripts/reencrypt-secrets.js calls — see Connector signing keys"
             ],
             [
               "plugin_security_notification_prefs.webhook_secret (Postgres)",
@@ -646,7 +646,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The tool covers all eight: the first four itself, the runner keys through the pipeline service, and the three plugin columns through the plugin service (POST /internal/plugins/secrets/reencrypt, platform service token only). Two stores are not per-org — UserTotp is salted per USER (user:<userId>) and the SAML SP keys per DEPLOYMENT (saml-sp-keys) — so the tool walks them separately and reports a count for each store; verify those counts (steps 4 and 5) before clearing SECRET_ENCRYPTION_KEY_PREVIOUS."
+          "content": "The tool covers all eight: the first four itself, the connector keys through the pipeline service, and the three plugin columns through the plugin service (POST /internal/plugins/secrets/reencrypt, platform service token only). Two stores are not per-org — UserTotp is salted per USER (user:<userId>) and the SAML SP keys per DEPLOYMENT (saml-sp-keys) — so the tool walks them separately and reports a count for each store; verify those counts (steps 4 and 5) before clearing SECRET_ENCRYPTION_KEY_PREVIOUS."
         },
         {
           "type": "text",
@@ -692,7 +692,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "the same key material and per-org KMS setting: bash # k8s targets kubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js # docker docker compose exec platform node scripts/reencrypt-secrets.js  It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's runner-signing-key re-encrypt and the plugin service's secret re-encrypt (a failure of either also makes it exit 1). It takes no arguments and refuses any, and records the run as one admin.secrets.reencrypt audit event. It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
+          "content": "the same key material and per-org KMS setting: bash # k8s targets kubectl -n pipeline-builder exec deploy/platform -- node scripts/reencrypt-secrets.js # docker docker compose exec platform node scripts/reencrypt-secrets.js  It walks every org, every IdP config, every authenticator enrolment and the SAML SP keys, decrypts each through the fallback and rewrites under the current key, then calls the pipeline service's connector-signing-key re-encrypt and the plugin service's secret re-encrypt (a failure of either also makes it exit 1). It takes no arguments and refuses any, and records the run as one admin.secrets.reencrypt audit event. It exits non-zero and lists each row it could not decrypt — such a row's secret was written under a key you no longer have and must be re-entered by the org admin (AI keys: Settings → AI providers; SSO: Admin → org → IdP). Re-run until it reports failures: 0."
         },
         {
           "type": "list",
@@ -764,7 +764,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Per-org KMS. Orgs with SECRET_ENCRYPTION_PER_ORG_KMS config are wrapped under their own CMK, not this master, and their blobs carry a kid; the shared previous key is never applied to them. Rotating an org's CMK is a separate flow (PUT /api/admin/orgs/:orgId/kms-config, which re-encrypts that org inline, including its runner signing keys through the pipeline re-encrypt job; a runner-key failure answers 500 — see the recovery below). Clearing it is the same migration: DELETE /api/admin/orgs/:orgId/kms-config falls the org back to the shared master, and since the org's platform secrets were wrapped under a key derived from its CMK — which the shared provider cannot open — the DELETE re-encrypts them under the shared provider exactly as a PUT does, runner signing keys included. Both mutations behave identically on failure. If a stored platform secret can't be decrypted under the current provider the PUT/DELETE refuses with 409 and changes nothing. Repair that row, or retry with ?reencrypt=false: that skips only the platform (MongoDB) secret re-encrypt, so the org's existing AI provider keys and SSO client secret become unreadable and must be re-entered. The runner signing key re-wrap still runs (it does not depend on the platform pass), and a failure there still answers 500. A failure mid-flight — the config already saved, the re-encrypt partly done — answers 500 and is audited as a failure: the change is NOT rolled back, so re-enter the affected secrets through their admin endpoints. If the message names the runner signing keys, the outgoing config is recorded on the org: once the cause is fixed (pipeline service reachable, CMK grant restored), use Retry runner-key re-wrap in the org's KMS config dialog (System admin org page → Per-org KMS, which shows the pending re-wrap), or call POST /api/admin/orgs/:orgId/kms-config/runner-keys/reencrypt (system admin, MFA session, step-up by passkey or authenticator code). It re-wraps the org's runner keys reading them under the current config, then the recorded outgoing one, then the shared provider; it is safe to repeat, answers 409 when nothing is pending, and clears the record on success. Re-sending the same PUT, or reencrypt-runner-keys --org, cannot do this: neither knows the outgoing config. From the moment a change saves until its runner-key re-wrap succeeds (in the same request, or later through the retry route), further PUT/DELETE of the org's KMS config are refused with 409 CONFLICT."
+          "content": "Per-org KMS. Orgs with SECRET_ENCRYPTION_PER_ORG_KMS config are wrapped under their own CMK, not this master, and their blobs carry a kid; the shared previous key is never applied to them. Rotating an org's CMK is a separate flow (PUT /api/admin/orgs/:orgId/kms-config, which re-encrypts that org inline, including its connector signing keys through the pipeline re-encrypt job; a connector-key failure answers 500 — see the recovery below). Clearing it is the same migration: DELETE /api/admin/orgs/:orgId/kms-config falls the org back to the shared master, and since the org's platform secrets were wrapped under a key derived from its CMK — which the shared provider cannot open — the DELETE re-encrypts them under the shared provider exactly as a PUT does, connector signing keys included. Both mutations behave identically on failure. If a stored platform secret can't be decrypted under the current provider the PUT/DELETE refuses with 409 and changes nothing. Repair that row, or retry with ?reencrypt=false: that skips only the platform (MongoDB) secret re-encrypt, so the org's existing AI provider keys and SSO client secret become unreadable and must be re-entered. The connector signing key re-wrap still runs (it does not depend on the platform pass), and a failure there still answers 500. A failure mid-flight — the config already saved, the re-encrypt partly done — answers 500 and is audited as a failure: the change is NOT rolled back, so re-enter the affected secrets through their admin endpoints. If the message names the connector signing keys, the outgoing config is recorded on the org: once the cause is fixed (pipeline service reachable, CMK grant restored), use Retry runner-key re-wrap in the org's KMS config dialog (System admin org page → Per-org KMS, which shows the pending re-wrap), or call POST /api/admin/orgs/:orgId/kms-config/runner-keys/reencrypt (system admin, MFA session, step-up by passkey or authenticator code). It re-wraps the org's connector keys reading them under the current config, then the recorded outgoing one, then the shared provider; it is safe to repeat, answers 409 when nothing is pending, and clears the record on success. Re-sending the same PUT, or reencrypt-runner-keys --org, cannot do this: neither knows the outgoing config. From the moment a change saves until its connector-key re-wrap succeeds (in the same request, or later through the retry route), further PUT/DELETE of the org's KMS config are refused with 409 CONFLICT."
         },
         {
           "type": "text",
@@ -1278,12 +1278,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
       ]
     },
     {
-      "id": "runner-signing-keys-per-org-ed25519",
-      "title": "Runner signing keys (per org, Ed25519)",
+      "id": "connector-signing-keys-per-org-ed25519",
+      "title": "Connector signing keys (per org, Ed25519)",
       "blocks": [
         {
           "type": "text",
-          "content": "Every organization has its own Ed25519 runner signing key. The pipeline service signs each run request it sends to a pipeline runner (a Lambda in the customer's own AWS account) with the key of the org that OWNS the runner: a compact JWS, alg: EdDSA, typ: pb-run+jwt, valid for 600 seconds. A leaked or rotated key therefore affects that org's runners only. There is no deployment-wide key, no key file, no Secret and no env setting for it."
+          "content": "Every organization has its own Ed25519 connector signing key. The pipeline service signs each run request it sends to an account connector (a Lambda in the customer's own AWS account) with the key of the org that OWNS the connector: a compact JWS, alg: EdDSA, typ: pb-run+jwt, valid for 600 seconds. A leaked or rotated key therefore affects that org's connectors only. There is no deployment-wide key, no key file, no Secret and no env setting for it."
         },
         {
           "type": "list",
@@ -1298,12 +1298,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Where runners read them. Each runner fetches"
+            "Where connectors read them. Each connector fetches"
           ]
         },
         {
           "type": "text",
-          "content": "GET /api/pipelines/runner/runners/<runnerId>/jwks.json (public, no token, max-age=60, rate-limited per runner id), built from its own RUNNER_ID. It publishes the next, active and retiring keys of the runner owner's effective key org. A runner caches it for 10 minutes and re-fetches on an unknown kid at most once a minute. An unknown, revoked or malformed runner id gets 404, which the runner treats as \"no keys\" and refuses everything."
+          "content": "GET /api/pipelines/runner/runners/<runnerId>/jwks.json (public, no token, max-age=60, rate-limited per connector id), built from its own RUNNER_ID. It publishes the next, active and retiring keys of the connector owner's effective key org. A connector caches it for 10 minutes and re-fetches on an unknown kid at most once a minute. An unknown, revoked or malformed connector id gets 404, which the connector treats as \"no keys\" and refuses everything."
         },
         {
           "type": "list",
@@ -1313,7 +1313,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "either inherits its nearest own-mode ancestor's key (the default) or switches to its own. Runners a parent shares with its teams always use the parent's key. A parent's rotation therefore covers every team that inherits from it; its dialogs name those teams."
+          "content": "either inherits its nearest own-mode ancestor's key (the default) or switches to its own. Connectors a parent shares with its teams always use the parent's key. A parent's rotation therefore covers every team that inherits from it; its dialogs name those teams."
         },
         {
           "type": "list",
@@ -1327,7 +1327,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The first key is created active when the first runner is registered under an effective key org that has none (or from the card, or --generate-key, before that). For a root org that is its own first runner. A team switching to its own key gets its key at the switch (below), so it never has none. When a registration (POST /pipelines/runners) comes from a team that inherits, the API creates the inherited-from org's key, audited as pipeline.runner.key.generate on that org by the system actor, with details.auto: true and details.onBehalfOfOrgId the team; the team's user is not recorded as its creator. setup-account is stricter: it refuses an inheriting team whose parent has no key before it registers anything, and tells it to ask the parent's admins or switch to its own key. An org with no effective key gets 409 RUNNER_KEY_MISSING; nothing falls back to a shared key."
+          "content": "The first key is created active when the first connector is registered under an effective key org that has none (or from the card, or --generate-key, before that). For a root org that is its own first connector. A team switching to its own key gets its key at the switch (below), so it never has none. When a registration (POST /pipelines/runners) comes from a team that inherits, the API creates the inherited-from org's key, audited as pipeline.runner.key.generate on that org by the system actor, with details.auto: true and details.onBehalfOfOrgId the team; the team's user is not recorded as its creator. setup-account is stricter: it refuses an inheriting team whose parent has no key before it registers anything, and tells it to ask the parent's admins or switch to its own key. An org with no effective key gets 409 RUNNER_KEY_MISSING; nothing falls back to a shared key."
         },
         {
           "type": "text",
@@ -1340,7 +1340,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The key that signs is chosen from the runner row's owning org, never from the request: its effective key org is the org itself in own mode (every top-level org), else its nearest own-mode ancestor. Every replica caches the decrypted signer per owning org and drops it on a runner-keys:invalidate pub/sub message, re-checking the org's key version every 60 seconds in case a message was missed. The runner sweep (every 15 seconds, one replica at a time under a leader lock) promotes and retires keys, so each step lands up to 15 seconds after its time. The pause stops runs, not key changes: key writes and the sweep keep running while it is on."
+          "content": "The key that signs is chosen from the connector row's owning org, never from the request: its effective key org is the org itself in own mode (every top-level org), else its nearest own-mode ancestor. Every replica caches the decrypted signer per owning org and drops it on a runner-keys:invalidate pub/sub message, re-checking the org's key version every 60 seconds in case a message was missed. The connector sweep (every 15 seconds, one replica at a time under a leader lock) promotes and retires keys, so each step lands up to 15 seconds after its time. The pause stops runs, not key changes: key writes and the sweep keep running while it is on."
         },
         {
           "type": "text",
@@ -1348,7 +1348,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Org admins do this themselves, in Settings → Organization → Pipelines → Pipeline runners → Signing key, or with pipeline-manager runner signing-key rotate. Every key write needs org_settings:write, an MFA-grade session and a step-up, and is limited to 5 per org per hour. The limit fails closed: while its Redis store is unreachable key writes answer 503 rather than go unlimited. Key writes work while Pause all pipeline runs is on (the pause stops deliveries, not key changes), so an admin can rotate or revoke during an incident. The server enforces the timing, not the operator."
+          "content": "Org admins do this themselves, on the Account connectors page under Connector settings → Signing key, or with pipeline-manager runner signing-key rotate. Every key write needs org_settings:write, an MFA-grade session and a step-up, and is limited to 5 per org per hour. The limit fails closed: while its Redis store is unreachable key writes answer 503 rather than go unlimited. Key writes work while Pause all pipeline runs is on (the pause stops deliveries, not key changes), so an admin can rotate or revoke during an incident. The server enforces the timing, not the operator."
         },
         {
           "type": "list",
@@ -1358,12 +1358,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "activates_at = now + 10 minutes, which covers the runner's 10-minute JWKS cache and the route's 60-second cache. Cancel it (Cancel rotation, or DELETE …/signing-key/rotate) any time before it activates."
+          "content": "activates_at = now + 10 minutes, which covers the connector's 10-minute JWKS cache and the route's 60-second cache. Cancel it (Cancel rotation, or DELETE …/signing-key/rotate) any time before it activates."
         },
         {
           "type": "list",
           "items": [
-            "Promote (automatic). The runner sweep, every 15 seconds under its"
+            "Promote (automatic). The connector sweep, every 15 seconds under its"
           ]
         },
         {
@@ -1386,7 +1386,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Verify — the runner's JWKS lists the old and new key between steps 1 and 3 and only the new one after; Test on the runner card answers pong throughout; deploy/bin/runner-smoke.sh checks the per-runner JWKS end to end."
+          "content": "Verify — the connector's JWKS lists the old and new key between steps 1 and 3 and only the new one after; Test in the connector's row on the Account connectors page answers pong throughout; deploy/bin/runner-smoke.sh checks the per-connector JWKS end to end."
         },
         {
           "type": "text",
@@ -1412,12 +1412,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "to the parent's keys; it signs after 10 minutes, and the parent's keys leave the team's runners' JWKS 1 hour later."
+          "content": "to the parent's keys; it signs after 10 minutes, and the parent's keys leave the team's connectors' JWKS 1 hour later."
         },
         {
           "type": "list",
           "items": [
-            "Own → inherit. The parent's keys are published for the team's runners for"
+            "Own → inherit. The parent's keys are published for the team's connectors for"
           ]
         },
         {
@@ -1446,7 +1446,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "characters of the key id) retires the active key at once and promotes the next key, or creates a new active one. Every replica drops the cached key at once through Redis pub/sub (runner-keys:invalidate), with a 60-second version poll as the backstop, and signs every later delivery with the new key. A runner keeps trusting the revoked key until it next fetches its JWKS: on the first request signed with the new (unknown) key id, or at the latest when its 10-minute cache expires. That refetch happens at most once a minute, so a request reaching a runner within a minute of its previous fetch fails with SIGNATURE_INVALID, which is not retried (and a health ping refused that way marks the runner unhealthy until the next ping succeeds)."
+          "content": "characters of the key id) retires the active key at once and promotes the next key, or creates a new active one. Every replica drops the cached key at once through Redis pub/sub (runner-keys:invalidate), with a 60-second version poll as the backstop, and signs every later delivery with the new key. A connector keeps trusting the revoked key until it next fetches its JWKS: on the first request signed with the new (unknown) key id, or at the latest when its 10-minute cache expires. That refetch happens at most once a minute, so a request reaching a connector within a minute of its previous fetch fails with SIGNATURE_INVALID, which is not retried (and a health ping refused that way marks the connector unhealthy until the next ping succeeds)."
         },
         {
           "type": "list",
@@ -1466,7 +1466,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "(PUT /api/pipelines/admin/runner-deliveries, audited) stops all runner traffic without a restart. Runners are the only execution path, so this pauses every pipeline run on the deployment: nothing is signed or delivered, runs answer 409 RUNNERS_UNAVAILABLE (details.reason: paused), and pipeline pages show a banner. A run request is good for only 10 minutes, so nothing queued before the pause is delivered late. Use it while you revoke the affected orgs' keys, then turn it off."
+          "content": "(PUT /api/pipelines/admin/runner-deliveries, audited) stops all connector traffic without a restart. Connectors are the only execution path, so this pauses every pipeline run on the deployment: nothing is signed or delivered, runs answer 409 RUNNERS_UNAVAILABLE (details.reason: paused), and pipeline pages show a banner. A run request is good for only 10 minutes, so nothing queued before the pause is delivered late. Use it while you revoke the affected orgs' keys, then turn it off."
         },
         {
           "type": "text",
@@ -1474,7 +1474,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The runner keys are wrapped under the same secret encryption as platform's stores, so a SECRET_ENCRYPTION_KEY rotation or an org's per-org KMS change must re-wrap them too. Platform's Mongo re-encrypt does not reach Postgres, so the pipeline service has its own job, POST /pipelines/internal/runner-signing-keys/reencrypt (platform service token only)."
+          "content": "The connector keys are wrapped under the same secret encryption as platform's stores, so a SECRET_ENCRYPTION_KEY rotation or an org's per-org KMS change must re-wrap them too. Platform's Mongo re-encrypt does not reach Postgres, so the pipeline service has its own job, POST /pipelines/internal/runner-signing-keys/reencrypt (platform service token only)."
         },
         {
           "type": "list",
@@ -1484,7 +1484,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "scripts/reencrypt-secrets.js (step 3 of the SECRET_ENCRYPTION_KEY steps) calls it after its own re-encrypt, and so do the org KMS config PUT/DELETE /api/admin/orgs/:orgId/kms-config mutations. A runner-key failure fails them: the script exits 1 and the PUT/DELETE answer 500. Fix it and re-run before clearing SECRET_ENCRYPTION_KEY_PREVIOUS or the old KMS grant."
+          "content": "scripts/reencrypt-secrets.js (step 3 of the SECRET_ENCRYPTION_KEY steps) calls it after its own re-encrypt, and so do the org KMS config PUT/DELETE /api/admin/orgs/:orgId/kms-config mutations. A connector-key failure fails them: the script exits 1 and the PUT/DELETE answer 500. Fix it and re-run before clearing SECRET_ENCRYPTION_KEY_PREVIOUS or the old KMS grant."
         },
         {
           "type": "list",
@@ -1506,16 +1506,16 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "If an org's effective key can't be decrypted (a master changed without the re-encrypt job, a rotated or disabled per-org KMS key, a lost kms:Decrypt grant), that org's runner registrations, endpoint changes, tests and deliveries fail closed with 409 RUNNER_KEY_UNREADABLE (a delivery fails the run request) and its card tells its admins to contact you. Key writes never read the old key, so a revoke still works (step 3); they fail the same way only when the new key can't be encrypted either. Other orgs are unaffected. pipeline_runner_signing_keys_unreadable goes above zero and RunnerSigningKeyUnreadable (critical) fires."
+          "content": "If an org's effective key can't be decrypted (a master changed without the re-encrypt job, a rotated or disabled per-org KMS key, a lost kms:Decrypt grant), that org's connector registrations, endpoint changes, tests and deliveries fail closed with 409 RUNNER_KEY_UNREADABLE (a delivery fails the run request) and the signing key card under Connector settings on the Account connectors page tells its admins to contact you. Key writes never read the old key, so a revoke still works (step 3); they fail the same way only when the new key can't be encrypted either. Other orgs are unaffected. pipeline_runner_signing_keys_unreadable goes above zero and RunnerSigningKeyUnreadable (critical) fires."
         },
         {
           "type": "text",
-          "content": "A transient key-service failure is not an unreadable key: when platform can't answer the org's per-org KMS config lookup, or KMS itself is unreachable, throttled or answers 5xx, runner writes, key writes and runs answer 409 RUNNERS_UNAVAILABLE with details.reason: key_service (\"Runs can't be signed right now because the key service is unreachable. Queued runs retry automatically.\" — never the operator-pause message, which only the pause toggle gives, as details.reason: paused), queued runs stay queued (and expire after their 10 minutes if it lasts), and neither the gauge nor the operator notice fires. Only a real decrypt failure of the stored ciphertext (a wrong master, a tampered or wrong-org blob, or KMS refusing the ciphertext or the grant) is RUNNER_KEY_UNREADABLE."
+          "content": "A transient key-service failure is not an unreadable key: when platform can't answer the org's per-org KMS config lookup, or KMS itself is unreachable, throttled or answers 5xx, connector writes, key writes and runs answer 409 RUNNERS_UNAVAILABLE with details.reason: key_service (\"Runs can't be signed right now because the key service is unreachable. Queued runs retry automatically.\" — never the operator-pause message, which only the pause toggle gives, as details.reason: paused), queued runs stay queued (and expire after their 10 minutes if it lasts), and neither the gauge nor the operator notice fires. Only a real decrypt failure of the stored ciphertext (a wrong master, a tampered or wrong-org blob, or KMS refusing the ciphertext or the grant) is RUNNER_KEY_UNREADABLE."
         },
         {
           "type": "list",
           "items": [
-            "Find the org: ops-center → Runner signing keys, filter unreadable.",
+            "Find the org: ops-center → Connector signing keys, filter unreadable.",
             "If the old master or KMS key still exists, put it back as"
           ]
         },
@@ -1531,7 +1531,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "created active; the org's runners pick it up from their JWKS, so nothing changes in the customer's account."
+          "content": "created active; the org's connectors pick it up from their JWKS, so nothing changes in the customer's account."
         },
         {
           "type": "text",
@@ -1539,7 +1539,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A deploy through a runner uses two platform credentials, neither of which is rotated, because neither lives long enough to need it:"
+          "content": "A deploy through a connector uses two platform credentials, neither of which is rotated, because neither lives long enough to need it:"
         },
         {
           "type": "table",
@@ -1552,7 +1552,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
             [
               "Deploy grant (pb_dg_…, 32 random bytes)",
               "Single use, and expires after the deploy project's queue timeout (30 min) plus a 15-minute provisioning margin, never less than the 10-minute delivery lifetime.",
-              "Minted when the deploy is queued; the platform stores its sha256 and a copy encrypted with the org's secret key (for re-signing on redelivery), wiped at the exchange or at any terminal status. It rides inside the signed request; the runner Lambda KMS-encrypts it (key DeployGrantKey in the runner stack, context {runnerId, purpose: deploy-grant, requestId}, so it decrypts only for its own request) before StartBuild, so the account only ever sees ciphertext. The job decrypts it, exchanges it and scrubs it from its environment."
+              "Minted when the deploy is queued; the platform stores its sha256 and a copy encrypted with the org's secret key (for re-signing on redelivery), wiped at the exchange or at any terminal status. It rides inside the signed request; the connector Lambda KMS-encrypts it (key DeployGrantKey in the connector stack, context {runnerId, purpose: deploy-grant, requestId}, so it decrypts only for its own request) before StartBuild, so the account only ever sees ciphertext. The job decrypts it, exchanges it and scrubs it from its environment."
             ],
             [
               "Deploy session (pb_ds_…)",
@@ -1572,7 +1572,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Find the deploy: the pipeline.deploy.grant_reuse audit event names the pipeline, request and runner (system actor)."
+            "Find the deploy: the pipeline.deploy.grant_reuse audit event names the pipeline, request and connector (system actor)."
           ]
         },
         {
@@ -1592,7 +1592,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "In the runner's account, treat the replay as a sign that something other than the job decrypted the grant:"
+            "In the connector's account, treat the replay as a sign that something other than the job decrypted the grant:"
           ]
         },
         {
@@ -1602,12 +1602,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "If the account is suspect, turn deploys off for that runner (re-run pipeline-manager infra setup-account without"
+            "If the account is suspect, turn deploys off for that connector (re-run pipeline-manager infra setup-account without"
           ]
         },
         {
           "type": "text",
-          "content": "--deploy) or revoke it from Settings → Organization → Pipelines → Pipeline runners, and review the stacks its deploys created (pb.pipeline-id tags)."
+          "content": "--deploy) or revoke it on the Account connectors page, and review the stacks its deploys created (pb.pipeline-id tags)."
         },
         {
           "type": "list",
@@ -1621,11 +1621,11 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Accepted runner URL hosts"
+          "content": "Accepted connector URL hosts"
         },
         {
           "type": "text",
-          "content": "A runner's URL must be https:// with no user-info, no port and no fragment, and its host must match one of:"
+          "content": "A connector's URL must be https:// with no user-info, no port and no fragment, and its host must match one of:"
         },
         {
           "type": "table",
@@ -1650,7 +1650,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Anything else is refused at registration (and the address is SSRF-checked at delivery), so a runner cannot be pointed at an in-cluster or arbitrary host."
+          "content": "Anything else is refused at registration (and the address is SSRF-checked at delivery), so a connector cannot be pointed at an in-cluster or arbitrary host."
         }
       ]
     },

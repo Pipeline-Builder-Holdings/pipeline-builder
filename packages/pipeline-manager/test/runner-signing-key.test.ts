@@ -86,7 +86,7 @@ describe('runSigningKeyAction', () => {
     ['RUNNER_KEY_NO_ROTATION', /no rotation to finish/],
     ['RUNNER_KEY_RETIRE_TOO_EARLY', /can't be removed yet/],
     ['RUNNER_KEY_INHERITED', /parent's signing key/],
-    ['RUNNER_KEY_MISSING', /signing-key generate/],
+    ['RUNNER_KEY_MISSING', /no connector signing key yet.*signing-key generate/s],
     ['RUNNER_KEY_UNREADABLE', /can't be read/],
   ])('%s is explained', async (code, msg) => {
     const f = fake({ error: refused(409, { error: { code } }) });

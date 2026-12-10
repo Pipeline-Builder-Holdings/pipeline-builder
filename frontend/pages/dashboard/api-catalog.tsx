@@ -83,6 +83,7 @@ export default function ApiCatalogPage() {
               isLoading={false}
               animated={false}
               getRowKey={(svc) => svc.name}
+              scrollRegionLabel="Services"
               emptyState={{ icon: Code, title: 'No services', description: 'No gateway services are configured.' }}
             />
           </div>

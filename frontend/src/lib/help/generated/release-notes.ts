@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 95bd44ddab159b7edb83e1fd74cf4c74b93b10d012d302c5659120a266381359
+// SOURCE-SHA256: 82830099eaad6504683752b3e814ecb48ff2260ba9dcfe12f8cb5fe51eb47ed2
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -28,7 +28,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Upgrade account connectors from the dashboard (December 2026): a new Account connectors page shows each connector's version against your organization's toolchain release, and a connector set up with --self-upgrade upgrades itself in its own AWS account after an admin clicks Upgrade. Operators get a Runner fleet view.",
+            "Upgrade account connectors from the dashboard (December 2026): a new Account connectors page shows each connector's version against your organization's toolchain release, and a connector set up with --self-upgrade upgrades itself in its own AWS account after an admin clicks Upgrade, or several at once with Upgrade all. The page is now the one place to view and manage connectors, and \"pipeline runner\" is now called \"connector\" throughout. Operators get a Runner fleet view.",
             "Create and deploy from the dashboard (December 2026): a pipeline generated from a Git URL or a prompt picks its source connection from the deploy account, is checked before it is created, and deploys through a pipeline runner without the CLI.",
             "Reporting accuracy (November 2026): several dashboard numbers are now counted more strictly, so some will move. Published stakeholder reports do not change.",
             "New on Pipelines → Failures: your own error patterns by category, flaky stages, and failures grouped per pipeline.",
@@ -51,7 +51,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Every org that runs pipelines needs an active 7.0.0 runner, the system org included. Runners are the only way the platform starts and stops pipelines. An org without an active runner at version 7.0.0 or later in the pipeline's account cannot run: Run answers NO_RUNNER and the run fails. Check Settings → Organization → Pipelines → Pipeline runners in each org (system org too) and install or upgrade a runner before deploying. MIN_RUNNER_VERSION (Environment Variables) is the oldest version the dispatcher accepts.",
+            "Every org that runs pipelines needs an active 7.0.0 account connector, the system org included. Connectors are the only way the platform starts and stops pipelines. An org without an active connector at version 7.0.0 or later in the pipeline's account cannot run: Run answers NO_RUNNER and the run fails. Check the Account connectors page in each org (system org too) and install or upgrade a connector before deploying. MIN_RUNNER_VERSION (Environment Variables) is the oldest version the dispatcher accepts.",
             "Some data starts with this release. These are collected only from the moment this release is deployed, so charts and reports that use them are empty or partial for periods before it. Nothing is backfilled:",
             "approval categories;",
             "CodeBuild queue and provisioning phases;",
@@ -82,7 +82,10 @@ export const releaseNotesTopic: HelpTopic = {
             "Dry run. pipeline-manager infra upgrade-check --account <id or name> runs every check of an upgrade with your own AWS credentials and prints the CloudFormation change summary, changing nothing.",
             "Upgrading by hand is guided. A connector without self-upgrade, or an upgrade that needs a person, shows the exact setup-account command to run, with the connector's settings filled in.",
             "Runner fleet (operators). Runner fleet (system org, orgs:read) lists every organization's connectors against that organization's own target, with filters for outdated, upgrading, failed upgrades and unreachable connectors. It never shows a Function URL or an AWS account id.",
-            "Connectors report their built-in version. The connector's functions report the version compiled into their code; the stack no longer sets RUNNER_VERSION."
+            "Connectors report their built-in version. The connector's functions report the version compiled into their code; the stack no longer sets RUNNER_VERSION.",
+            "One place to view and manage connectors. Account connectors now holds everything that was under Settings → Organization → Pipelines → Pipeline runners, which shows only a one-line summary (N connectors · default X · Manage connectors →). Each row expands to the connector's details and actions; a ranked Status column (Account changed, Unreachable, Reporting failing, Deploys off, Setup not finished, Healthy) sorts problems first; filters for Needs attention, Update available and Shared with this team, and Show revoked; a page-wide banner when a connector is not answering; Connector settings (the signing key) and Install a connector open on the page; /dashboard/runners?connector=<id> opens one connector's row, and pipeline-page errors and the deploy panel link to it; while a connector upgrades, its changes are locked, with the reason shown. See The Account connectors page.",
+            "Upgrade all. With two or more of your own connectors upgradable with one click, Upgrade all upgrades them behind one step-up through the new POST /pipelines/runners/upgrades route, which answers with a result per connector (its upgrade, or why it could not start) and audits each connector's pipeline.runner.upgrade.request with a shared batchId. See Upgrading from the dashboard.",
+            "\"Pipeline runner\" is now \"connector\". The dashboard and the docs call it an account connector, or connector. API fields (runnerId, …), error codes (NO_RUNNER, …), routes (/pipelines/runners/…), environment variables and CLI names are unchanged."
           ]
         },
         {
@@ -92,7 +95,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Account connectors in the organization section of the sidebar, and Update available on a connector that is behind under Settings → Organization → Pipelines → Pipeline runners.",
+            "Account connectors in the organization section of the sidebar, with Update available on a connector that is behind, and Upgrade all when two or more can be upgraded.",
             "One-click upgrade available from <time> for a release younger than 24 hours.",
             "A notification when an upgrade finishes, with the failure's title and, when someone must act in AWS, the command to run.",
             "While a connector is upgrading, deploys through it answer 409 RUNNER_UPGRADING; runs and stops keep working.",
@@ -123,7 +126,7 @@ export const releaseNotesTopic: HelpTopic = {
             "Private repositories can be read. Generate from a Git URL reads a private repository with a token you paste for that one read, the stored GitHub token (inside your account, through a runner) or a CodeConnections connection, or generates from the URL alone.",
             "A Check before you create. The review checks the draft as you edit it (source, plugin contracts, compliance rules, quota, an existing pipeline for the project) and says what would refuse the create. You can remove any generated step or stage, with Undo.",
             "Create only, or Create and deploy. Create only is the main action; Create and deploy deploys through the runner shown under Deploy with. Deploying needs a two-factor session: on a password-only sign-in the dialog says Deploying needs MFA with a link to set it up. A runner that can't deploy yet offers Enable deploys in AWS. See Deploying a pipeline through a runner.",
-            "A default connector. An organization can name one account connector as its default (Make default on Pipeline runners, or pipeline-manager infra setup-account --default); deploys, the source connection list and repository reads use it when nobody chooses one. See The default connector.",
+            "A default connector. An organization can name one account connector as its default (Make default on Account connectors, or pipeline-manager infra setup-account --default); deploys, the source connection list and repository reads use it when nobody chooses one. See The default connector.",
             "Pipeline names come from your organization. A pipeline's organization is your org's slug and is set for you; a different one is refused (400 PIPELINE_ORGANIZATION_MISMATCH). Once a pipeline is deployed, nothing that would rename its CodePipeline or stack can change (409 PIPELINE_IDENTITY_FROZEN). See Pipeline naming.",
             "Generated drafts pass the create. The generator no longer writes an IAM role (the pipeline uses the role its synth creates; a refine keeps one you set), writes a network only when you give a VPC ID and then in the typed { type, options } form, and never writes a step's inputArtifact. Anything it has to drop is listed as a warning in the review.",
             "Passkeys no longer hang. Passkey sign-in no longer waits forever with no prompt, and Create passkey no longer spins on Safari. See Passkey sign-in troubleshooting."
@@ -138,7 +141,7 @@ export const releaseNotesTopic: HelpTopic = {
           "items": [
             "The create dialog's tabs are Git URL, From prompt, Upload and Wizard, and its footer reads ⋯ More · Cancel · Create only ▾.",
             "A line above the footer naming the account, region, runner and connection the pipeline will deploy through.",
-            "Make default on each connector under Settings → Organization → Pipelines → Pipeline runners."
+            "Make default on each connector on the Account connectors page."
           ]
         }
       ]

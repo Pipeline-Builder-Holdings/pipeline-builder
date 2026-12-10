@@ -1,6 +1,6 @@
 // GENERATED FROM docs/observability-logs.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 84ffd996ec773dc7985b78fe3e938b9e98827d5cf30c5eda3a97c61177a17091
+// SOURCE-SHA256: 0b2a40e7c76a885afadf7170f6fd639a966cf6013deb42b1083b04df3461d908
 // SPDX-License-Identifier: Apache-2.0
 import { FileSearch } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -73,7 +73,7 @@ export const observabilityLogsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A line routes to one organization's tenant, and that organization sees every field on it. So a line written while handling one organization's request that names a different organization — a system administrator acting on an organization, a parent organization on its team, a connector owner sharing a runner — would show the other organization's ids, and the acting user, to whichever tenant it landed in."
+          "content": "A line routes to one organization's tenant, and that organization sees every field on it. So a line written while handling one organization's request that names a different organization — a system administrator acting on an organization, a parent organization on its team, a connector owner sharing a connector — would show the other organization's ids, and the acting user, to whichever tenant it landed in."
         },
         {
           "type": "text",

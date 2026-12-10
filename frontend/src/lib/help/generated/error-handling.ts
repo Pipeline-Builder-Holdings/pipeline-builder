@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f51f06f5759769c75ee0efd328c5b1ddc266923bc778f9d5767a7b6aa2dbbbab
+// SOURCE-SHA256: 891499e354f7affd5e8c0d18dddf38b2abc11e75a7b196b4307f955c5243ac7b
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -47,7 +47,7 @@ export const errorHandlingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and pipeline runner — and Plugin Installing are the reference you want."
+          "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and account connector — and Plugin Installing are the reference you want."
         }
       ]
     },
@@ -197,7 +197,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "PIPELINE_IDENTITY_FROZEN",
               "409",
-              "A write would change the CodePipeline or stack name of a pipeline already registered as deployed, or being deployed through a pipeline runner — a second stack would be deployed and the first orphaned. details.current, details.next, details.lock (registered \\",
+              "A write would change the CodePipeline or stack name of a pipeline already registered as deployed, or being deployed through an account connector — a second stack would be deployed and the first orphaned. details.current, details.next, details.lock (registered \\",
               "deploying)"
             ],
             [
@@ -243,7 +243,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "REPOSITORY_NOT_ACCESSIBLE",
               "400",
-              "A from-URL generation or analysis (/pipelines/generate/from-url[/stream], /pipelines/analyze/from-url) where the Git provider answered 401, 403 or 404 for the repository (a used-up request limit — 429, or GitHub's 403 with x-ratelimit-remaining: 0 — is REPOSITORY_RATE_LIMITED instead): it is private (no token, or a token that cannot read it) or does not exist. On the stream it is the error event's code. On github.com, read without repoRead, details.storedToken says whether the org's stored GitHub token could read it through a pipeline runner ({ available: true }, or { available: false, reason })"
+              "A from-URL generation or analysis (/pipelines/generate/from-url[/stream], /pipelines/analyze/from-url) where the Git provider answered 401, 403 or 404 for the repository (a used-up request limit — 429, or GitHub's 403 with x-ratelimit-remaining: 0 — is REPOSITORY_RATE_LIMITED instead): it is private (no token, or a token that cannot read it) or does not exist. On the stream it is the error event's code. On github.com, read without repoRead, details.storedToken says whether the org's stored GitHub token could read it through an account connector ({ available: true }, or { available: false, reason })"
             ],
             [
               "REPOSITORY_MOVED",
@@ -258,12 +258,12 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "REPOSITORY_STORED_TOKEN_UNAVAILABLE",
               "409",
-              "A from-URL generation or analysis asked to read with the org's stored GitHub token (repoRead: 'stored_token') that can't: details.reason is no_runner, runner_choice_required (several pipeline runners could, and none was named or is the one last deployed through), runner_unreachable, team_deploys_not_shared (no pipeline runner can read with it), or token_missing (no github-token secret for the owner or the org in the runner's region). Before the stream starts it is the HTTP answer, after it the error event's code"
+              "A from-URL generation or analysis asked to read with the org's stored GitHub token (repoRead: 'stored_token') that can't: details.reason is no_runner, runner_choice_required (several account connectors could, and none was named or is the one last deployed through), runner_unreachable, team_deploys_not_shared (no account connector can read with it), or token_missing (no github-token secret for the owner or the org in the connector's region). Before the stream starts it is the HTTP answer, after it the error event's code"
             ],
             [
               "REPOSITORY_CONNECTION_READ_FAILED",
               "409",
-              "A from-URL generation or analysis asked to read the repository through a CodeConnections connection (repoRead: 'connection') and it didn't happen: details.reason is no_runner, runner_choice_required, runner_unreachable, team_deploys_not_shared, connection_unusable (the runner refused the connection — details.refusal names how: SOURCE_CONNECTION_NOT_FOUND, _NOT_AVAILABLE, _WRONG_ACCOUNT, _WRONG_REGION, _WRONG_PROVIDER), region_unsupported (the connection isn't in the runner stack's own region), busy (the inspect project is at its build limit), clone_failed (the connection couldn't clone it — its app isn't installed on the owner, or the branch isn't there), inspection_failed or timed_out. Before the stream starts it is the HTTP answer, after it the error event's code"
+              "A from-URL generation or analysis asked to read the repository through a CodeConnections connection (repoRead: 'connection') and it didn't happen: details.reason is no_runner, runner_choice_required, runner_unreachable, team_deploys_not_shared, connection_unusable (the connector refused the connection — details.refusal names how: SOURCE_CONNECTION_NOT_FOUND, _NOT_AVAILABLE, _WRONG_ACCOUNT, _WRONG_REGION, _WRONG_PROVIDER), region_unsupported (the connection isn't in the connector stack's own region), busy (the inspect project is at its build limit), clone_failed (the connection couldn't clone it — its app isn't installed on the owner, or the branch isn't there), inspection_failed or timed_out. Before the stream starts it is the HTTP answer, after it the error event's code"
             ]
           ]
         }
@@ -971,12 +971,12 @@ export const errorHandlingTopic: HelpTopic = {
       ]
     },
     {
-      "id": "pipeline-runner-codes",
-      "title": "Pipeline runner codes",
+      "id": "account-connector-codes",
+      "title": "Account connector codes",
       "blocks": [
         {
           "type": "text",
-          "content": "Requests that go through a pipeline runner (the cross-account connector — see AWS deployment → Cross-account pipeline runner) use their own catalog, RUNNER_ERRORS in packages/api-core/src/types/pipeline-runners.ts, which fixes each code's status. None is retried by the platform except where noted."
+          "content": "Requests that go through an account connector (see AWS deployment → Cross-account connector) use their own catalog, RUNNER_ERRORS in packages/api-core/src/types/pipeline-runners.ts, which fixes each code's status. None is retried by the platform except where noted."
         },
         {
           "type": "text",
@@ -993,37 +993,37 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "RUNNERS_UNAVAILABLE",
               "409",
-              "Runner deliveries can't happen at all right now. details.reason: paused, encryption_not_configured or key_service"
+              "Connector deliveries can't happen at all right now. details.reason: paused, encryption_not_configured or key_service"
             ],
             [
               "NO_RUNNER, RUNNER_UNREACHABLE, AMBIGUOUS_RUNNER",
               "409",
-              "No runner can take the request, the runner it needs is unreachable, or more than one runner found the pipeline (an org has at most one runner per AWS account)"
+              "No connector can take the request, the connector it needs is unreachable, or more than one connector found the pipeline (an org has at most one connector per AWS account)"
             ],
             [
               "PIPELINE_NOT_FOUND_IN_RUNNERS",
               "404",
-              "No runner found the pipeline by its pb.pipeline-id tag"
+              "No connector found the pipeline by its pb.pipeline-id tag"
             ],
             [
               "RUNNER_PING_FAILED",
               "422",
-              "The runner did not answer the signed ping"
+              "The connector did not answer the signed ping"
             ],
             [
               "RUNNER_REVOKED, RUNNER_PENDING, RUNNER_LIMIT, RUNNER_LABEL_TAKEN, RUNNER_ACCOUNT_CHANGED",
               "409",
-              "The runner was revoked, has no Function URL yet, the org is at its limit of 20 runners, another runner already has the label, or the runner answered from another AWS account than it was pinned to (an admin must confirm it)"
+              "The connector was revoked, has no Function URL yet, the org is at its limit of 20 connectors, another connector already has the label, or the connector answered from another AWS account than it was pinned to (an admin must confirm it)"
             ],
             [
               "RUN_REQUEST_RATE_LIMITED, TOO_MANY_PENDING",
               "429",
-              "Too many runs requested for this pipeline in a short time, or the org already has too many runs waiting for a runner"
+              "Too many runs requested for this pipeline in a short time, or the org already has too many runs waiting for a connector"
             ],
             [
               "RUNNER_KEY_UNREADABLE, RUNNER_KEY_MISSING, RUNNER_KEY_EXISTS, RUNNER_KEY_TRANSITION_IN_PROGRESS, RUNNER_KEY_NO_ROTATION, RUNNER_KEY_RETIRE_TOO_EARLY, RUNNER_KEY_INHERITED, RUNNER_KEY_MODE_ROOT_ORG",
               "409",
-              "The org's runner signing key can't be used or changed as asked (see Secret rotation)"
+              "The org's connector signing key can't be used or changed as asked (see Secret rotation)"
             ],
             [
               "RUNNER_KEY_CONFIRMATION_MISMATCH",
@@ -1033,12 +1033,12 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "RUNNER_DEPLOY_UNSUPPORTED, DEPLOY_RUNNER_REQUIRED, RUNNER_NOT_DEPLOYABLE, ALREADY_DEPLOYED, DEPLOY_IN_PROGRESS, DEPLOY_REGION_NOT_ALLOWED, TOOLCHAIN_TOO_OLD_FOR_DEPLOY, DEPLOY_NOT_CANCELLABLE",
               "409",
-              "A deploy through a runner can't start or be cancelled. details carries the specifics (runners, reason, requestId, regions, toolchainRelease)"
+              "A deploy through a connector can't start or be cancelled. details carries the specifics (runners, reason, requestId, regions, toolchainRelease)"
             ],
             [
               "DEPLOY_RATE_LIMITED, TOO_MANY_DEPLOYS",
               "429",
-              "DEPLOY_REQUESTS_PER_HOUR for the org, or MAX_ACTIVE_DEPLOYS_PER_RUNNER on the runner"
+              "DEPLOY_REQUESTS_PER_HOUR for the org, or MAX_ACTIVE_DEPLOYS_PER_RUNNER on the connector"
             ],
             [
               "DEPLOY_GRANT_INVALID",
@@ -1064,7 +1064,7 @@ export const errorHandlingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A runner's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). To the self-upgrade actions (recorded on the upgrade as its errorCode): UPGRADE_NOT_ENABLED (403), UPGRADE_BUILD_NOT_FOUND (404), UPGRADE_IN_PROGRESS, UPGRADE_VERSION_REFUSED (409). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request, and UPGRADE_TIMED_OUT and UPGRADE_VERSION_NOT_REPORTED on an upgrade, by itself; they are never an HTTP answer. The upgrade job's own result codes (UPGRADE_INTEGRITY_FAILED, UPGRADE_PROVENANCE_FAILED, UPGRADE_JOB_ERROR, …) are a separate catalog, RUNNER_UPGRADE_ERRORS, never an HTTP answer either: see Result codes."
+          "content": "A connector's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). To the self-upgrade actions (recorded on the upgrade as its errorCode): UPGRADE_NOT_ENABLED (403), UPGRADE_BUILD_NOT_FOUND (404), UPGRADE_IN_PROGRESS, UPGRADE_VERSION_REFUSED (409). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request, and UPGRADE_TIMED_OUT and UPGRADE_VERSION_NOT_REPORTED on an upgrade, by itself; they are never an HTTP answer. The upgrade job's own result codes (UPGRADE_INTEGRITY_FAILED, UPGRADE_PROVENANCE_FAILED, UPGRADE_JOB_ERROR, …) are a separate catalog, RUNNER_UPGRADE_ERRORS, never an HTTP answer either: see Result codes."
         }
       ]
     },

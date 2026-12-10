@@ -3,7 +3,7 @@
 
 import type {
   DeletedPipelineDeploymentDto, DeployRequestDto, DeployStartBody, DeployTargetsDto, NewPipelineDeployTargetsDto, QueuedDeployDto,
-  PipelineRunnerDto, PipelineRunnersListDto, QueuedRunnerUpgradeDto, QueuedRunRequestDto, RegisterRunnersDto, RunnerDeliveriesDto,
+  BulkRunnerUpgradeDto, PipelineRunnerDto, PipelineRunnersListDto, QueuedRunnerUpgradeDto, QueuedRunRequestDto, RegisterRunnersDto, RunnerDeliveriesDto,
   RunnerFleetDto, RunnerFleetQuery, RunnerLinkStatus, RunnerUpgradeDto,
   RunnerKeyMode, RunnerKeyRotationState, RunnerKeyStatusRow, RunnerLinkDto, RunnerSigningKeyDto,
   RunRequestAction, RunRequestStatus,
@@ -710,6 +710,20 @@ export function pipelinesApi(core: ApiCore) {
       return core.request<ApiResponse<QueuedRunnerUpgradeDto>>(`/api/pipelines/runners/${encodeURIComponent(runnerId)}/upgrade`, {
         method: 'POST',
         body: JSON.stringify({}),
+        headers: core.stepUpHeader(stepUpToken),
+      });
+    },
+    /**
+     * Upgrade all: request the upgrade of each connector in `runnerIds`, in
+     * order, behind ONE step-up (a step-up token is single-use, so the
+     * per-connector route would need a dialog each). 200 with one result per
+     * connector — its queued upgrade, or the refusal the single route would
+     * answer (RUNNER_UPGRADE_RATE_LIMITED once the org's hourly upgrades run out).
+     */
+    upgradePipelineRunners: async (runnerIds: string[], stepUpToken?: string) => {
+      return core.request<ApiResponse<BulkRunnerUpgradeDto>>('/api/pipelines/runners/upgrades', {
+        method: 'POST',
+        body: JSON.stringify({ runnerIds }),
         headers: core.stepUpHeader(stepUpToken),
       });
     },

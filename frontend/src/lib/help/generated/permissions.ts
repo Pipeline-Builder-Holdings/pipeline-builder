@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 916ce04437d024f745a700a6d176197f909a86cfeeff7db3a79b9ee539737053
+// SOURCE-SHA256: 8fcbaa13bca31977f078350a1b81eddb160de2b131ca45561d245d872aa773cd
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -338,7 +338,7 @@ export const permissionsTopic: HelpTopic = {
             [
               "Org settings",
               "org_settings:write",
-              "General org settings + AI provider config; team lifecycle for a parent admin (delete a team, list and restore recently-deleted teams, export); the org's plugin security notifications (PUT /plugins/security-notifications — recipients, rescan digest, webhook URL/secret, external address; POST /plugins/security-notifications/test; audited plugin.security_notifications.update / .test). Reading those settings needs only plugins:read (secret and address never returned). Also the org's pipeline runners and runner signing key (/pipelines/runners…: register, update, test, revoke, self-upgrade (POST /pipelines/runners/:id/upgrade, also limited to 3 per org per hour); generate, rotate, cancel, finish, revoke, key mode), whose writes add an MFA-grade session and step-up; reading a connector's latest upgrade (GET /pipelines/runners/:id/upgrade) and the Account connectors page (/dashboard/runners) need org_settings:write alone; see secret rotation"
+              "General org settings + AI provider config; team lifecycle for a parent admin (delete a team, list and restore recently-deleted teams, export); the org's plugin security notifications (PUT /plugins/security-notifications — recipients, rescan digest, webhook URL/secret, external address; POST /plugins/security-notifications/test; audited plugin.security_notifications.update / .test). Reading those settings needs only plugins:read (secret and address never returned). Also the org's account connectors and connector signing key (/pipelines/runners…: register, update, test, revoke, self-upgrade (POST /pipelines/runners/:id/upgrade, also limited to 3 per org per hour) and Upgrade all (POST /pipelines/runners/upgrades: up to 20 of the org's own connectors behind one step-up, each counted against that limit); generate, rotate, cancel, finish, revoke, key mode), whose writes add an MFA-grade session and step-up; reading a connector's latest upgrade (GET /pipelines/runners/:id/upgrade) and the Account connectors page (/dashboard/runners, the only place connectors are viewed and managed; a read-only session sees it all and changes nothing) need org_settings:write alone; see secret rotation"
             ],
             [
               "SSO / IdP",
@@ -964,7 +964,7 @@ export const permissionsTopic: HelpTopic = {
               "Access-key creation and opening a machine credential (person only)"
             ],
             [
-              "Pipeline runner and runner-signing-key writes, including a connector self-upgrade (org_settings:write, + step-up); deploying a pipeline through a runner and refreshing its runner link (pipelines:write, + step-up)",
+              "Account connector and connector-signing-key writes on the Account connectors page, including a connector self-upgrade and Upgrade all (one step-up for the batch) (org_settings:write, + step-up); deploying a pipeline through a connector and refreshing its connector link (pipelines:write, + step-up)",
               ""
             ],
             [

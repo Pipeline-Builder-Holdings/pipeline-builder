@@ -278,7 +278,7 @@ describe('runner dispatch tunables — docker compose', () => {
 
 describe('runner signing keys runbook', () => {
   const runbook = read('docs/runbooks/secret-rotation.md');
-  const start = runbook.indexOf('## Runner signing keys (per org, Ed25519)');
+  const start = runbook.indexOf('## Connector signing keys (per org, Ed25519)');
   const section = runbook.slice(start, runbook.indexOf('\n## ', start + 1));
 
   it('documents the per-org rotation the server drives, with its windows', () => {
@@ -586,12 +586,12 @@ printf '%s' "$code"
 
   it('is documented in the runner section', () => {
     const doc = read('docs/aws-deployment.md');
-    const start = doc.indexOf('## Cross-account pipeline runner');
+    const start = doc.indexOf('## Cross-account connector');
     const section = doc.slice(start, doc.indexOf('\n## ', start + 1));
     expect(section).toContain('deploy/bin/runner-smoke.sh');
     expect(section).toContain('--teardown');
     // Runners are the only execution path, one per AWS account per org.
-    expect(section).toContain('#### One runner per AWS account per organization');
+    expect(section).toContain('#### One connector per AWS account per organization');
     expect(section).toContain('shared trust boundary');
     expect(section).toContain('`pipeline-builder-runner-<runnerId>`');
   });

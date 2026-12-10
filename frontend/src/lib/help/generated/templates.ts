@@ -1,6 +1,6 @@
 // GENERATED FROM docs/templates.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 61a5e6ffe2c327c087c6e4fe2192afca58f70ce723e71ae10caed64d84bd2e32
+// SOURCE-SHA256: c66eec594b2e6749140f4dbb11f440fd5199554f47c8ef5abbaec77696b3b2e3
 // SPDX-License-Identifier: Apache-2.0
 import { Braces } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -171,7 +171,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Per-owner tokens. A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: pipeline-manager infra store-github-token --region <region> --owner <github-owner> writes pipeline-builder/<orgId>/github-token/<owner> (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default pipeline-builder/<orgId>/github-token. The runner deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy. Other source fields (repo, branch, etc.) are not resolved at synth; in a template they are filled in at instantiate (see Golden pipeline templates)."
+          "content": "Per-owner tokens. A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: pipeline-manager infra store-github-token --region <region> --owner <github-owner> writes pipeline-builder/<orgId>/github-token/<owner> (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default pipeline-builder/<orgId>/github-token. The connector deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy. Other source fields (repo, branch, etc.) are not resolved at synth; in a template they are filled in at instantiate (see Golden pipeline templates)."
         },
         {
           "type": "text",
