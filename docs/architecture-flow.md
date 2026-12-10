@@ -340,7 +340,7 @@ a process with any one variable over 128 KiB.
 
 **Deploying from the dashboard** runs the same synthesis inside the target account. The pipeline
 service sends a signed deploy request to the account's **account connector** (installed with
-`pipeline-manager infra setup-account --deploy`); its runner Lambda verifies the signature and starts
+`pipeline-manager infra setup-account --deploy`); its Lambda verifies the signature and starts
 the connector's CodeBuild deploy project, which runs `pipeline-manager pipeline deploy-job` in the
 pipeline's `cdk-synth` image: the same plugin lookup, synth and `cdk deploy`, with credentials that
 never leave the account. Every reply echoes the connector id, the request id, the AWS account and the
@@ -438,8 +438,8 @@ flowchart LR
 | **Image Registry** | Registry bearer-token minting, image management/GC | `api/image-registry/src/` |
 | **pipeline-core** | CDK constructs, plugin lookup | `packages/pipeline-core/src/pipeline/` |
 | **pipeline-data** | DB schemas (Drizzle ORM) | `packages/pipeline-data/src/database/` |
-| **pipeline-manager** | CLI for cdk synth/deploy; also the account connector's stack templates and its runner, events and key-renewal Lambdas | `packages/pipeline-manager/` |
-| **Account connector** | One stack per AWS account and org: the runner the platform deploys, runs and inspects through, EventBridge reporting, key renewal | `packages/pipeline-manager/src/templates/account-stack.json` |
+| **pipeline-manager** | CLI for cdk synth/deploy; also the account connector's stack templates and its request-handling, events and key-renewal Lambdas | `packages/pipeline-manager/` |
+| **Account connector** | One stack per AWS account and org: the Lambda the platform deploys, runs and inspects through, EventBridge reporting, key renewal | `packages/pipeline-manager/src/templates/account-stack.json` |
 | **buildkitd sidecar** | Rootless BuildKit daemon for plugin builds | K8s native sidecar / compose service |
 | **Registry** | Docker image storage | Docker Registry v2 |
 

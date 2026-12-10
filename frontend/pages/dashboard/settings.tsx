@@ -1,4 +1,5 @@
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/router';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { formatError } from '@/lib/constants';
 import { CheckCircle, MailWarning, User, Building2, Trash2, Clock } from 'lucide-react';
@@ -22,7 +23,6 @@ import { AccountDeletionDetails, deletionBlockedReason } from '@/components/sett
 import type { AccountDeletionPlan } from '@/lib/api/domains/auth';
 import { DOMAIN_SETTINGS_ANCHOR } from '@/components/sso/VerifiedDomainPicker';
 import { OrgSettingsPagesCard } from '@/components/settings/OrgSettingsPagesCard';
-import { PIPELINE_RUNNERS_ANCHOR } from '@/lib/pipeline-runners';
 import { ORG_SETTINGS_SECTIONS, PLUGIN_SECURITY_ANCHOR, type OrgSettingsSectionId } from '@/lib/org-settings-sections';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -35,6 +35,7 @@ import { useUrlTab } from '@/hooks/useUrlTab';
 import { SESSIONS_HREF } from '@/lib/security-links';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { ORG_SLUG_FIXED_HINT } from '@/lib/org-slug';
+import { ACCOUNT_CONNECTORS_HREF, PIPELINE_RUNNERS_ANCHOR } from '@/lib/pipeline-runners';
 
 // Inactive tabs and on-demand dialogs load as their own chunks, on first render.
 const DomainJoinSettings = dynamic(() => import('@/components/settings/DomainJoinSettings').then((mod) => mod.DomainJoinSettings), { loading: PanelLoading });
@@ -44,7 +45,7 @@ const PasswordPolicySettings = dynamic(() => import('@/components/settings/Passw
 const AuthenticatorPolicySettings = dynamic(() => import('@/components/settings/AuthenticatorPolicySettings').then((mod) => mod.AuthenticatorPolicySettings), { loading: PanelLoading });
 const SessionPolicySettings = dynamic(() => import('@/components/settings/SessionPolicySettings').then((mod) => mod.SessionPolicySettings), { loading: PanelLoading });
 const ImpersonationPolicySettings = dynamic(() => import('@/components/settings/ImpersonationPolicySettings').then((mod) => mod.ImpersonationPolicySettings), { loading: PanelLoading });
-const PipelineRunnersSettings = dynamic(() => import('@/components/settings/PipelineRunnersSettings').then((mod) => mod.PipelineRunnersSettings), { loading: PanelLoading });
+const ConnectorsSummary = dynamic(() => import('@/components/settings/ConnectorsSummary').then((mod) => mod.ConnectorsSummary), { loading: PanelLoading });
 const PipelineToolchainSettings = dynamic(() => import('@/components/settings/PipelineToolchainSettings').then((mod) => mod.PipelineToolchainSettings), { loading: PanelLoading });
 const PluginSecurityNotificationSettings = dynamic(() => import('@/components/settings/PluginSecurityNotificationSettings').then((mod) => mod.PluginSecurityNotificationSettings), { loading: PanelLoading });
 const AIProviderConfig = dynamic(() => import('@/components/settings/AIProviderConfig').then((mod) => mod.AIProviderConfig), { loading: PanelLoading });
@@ -66,17 +67,18 @@ const SETTINGS_TAB_IDS = SETTINGS_TABS.map((t) => t.id) as readonly string[];
 /** Card anchors on the Organization tab → the section that renders them. */
 const ANCHOR_SECTIONS: Readonly<Record<string, OrgSettingsSectionId>> = {
   [DOMAIN_SETTINGS_ANCHOR]: 'general',
-  [PIPELINE_RUNNERS_ANCHOR]: 'pipelines',
   [PLUGIN_SECURITY_ANCHOR]: 'pipelines',
 };
 
 /** User and organization settings page. Manages profile info, org identity and
  *  policy, AI provider API keys, and account deletion. */
 export default function SettingsPage() {
-  const { user, organizations, isReady, refreshUser, can, isSuperAdmin, isAdmin, isReadOnly } = useAuthGuard();
-  // The active org's parent name (teams only): names the parent on the runner
-  // signing-key card ("Inherit from …"), which the key DTO only carries in inherit mode.
-  const parentOrgName = organizations?.find((o) => o.id === user?.organizationId)?.parentOrgName;
+  const { user, isReady, refreshUser, can, isSuperAdmin, isAdmin, isReadOnly } = useAuthGuard();
+  // The connectors card moved to Account connectors: its old fragment goes there.
+  const router = useRouter();
+  useEffect(() => {
+    if (window.location.hash === `#${PIPELINE_RUNNERS_ANCHOR}`) void router.replace(ACCOUNT_CONNECTORS_HREF);
+  }, [router]);
   // READ visibility for the org cards: the raw permission, which a read-only
   // impersonation still holds. `can()` stays the gate for WRITES (each card
   // takes `readOnly`). See the note on the Organization tab below.
@@ -110,8 +112,7 @@ export default function SettingsPage() {
   // Tab state lives in `?tab=` (and the Organization section in `?section=`) so
   // the view is shareable, refresh-safe and back/forward-friendly. `useUrlTab`
   // owns the hydrate + shallow write-back. A card's anchor (`#email-domains`,
-  // the SSO wizard's "verify a domain"; `#pipeline-runners`, the pipeline
-  // page's runner errors; `#plugin-security`) is registered at BOTH levels, so
+  // the SSO wizard's "verify a domain"; `#plugin-security`) is registered at BOTH levels, so
   // the fragment alone opens the tab and the section that render it, and
   // `useUrlTab` scrolls once the card has actually rendered.
   const [activeTab, changeTab] = useUrlTab<SettingsTab>(
@@ -420,15 +421,12 @@ export default function SettingsPage() {
 
             {activeSection === 'pipelines' && (
               <>
-                {/* Pipeline runners: the Lambdas in customer AWS accounts that every
-                    pipeline run goes through, and the org's runner signing key.
-                    Always shown to org admins (same capability as the other org
-                    settings); every write is step-up gated and MFA-grade
-                    server-side. Renders nothing only while runners are unavailable
-                    (paused, or secret encryption not set up). The pipeline page's
-                    Re-run / Stop errors deep link here (PIPELINE_RUNNERS_ANCHOR). */}
+                {/* Account connectors, in one line linking to the page that manages
+                    them (Account connectors is the only place a connector is viewed
+                    and managed). Same gate as that page; renders nothing while
+                    connectors are unavailable (paused, or secret encryption not set up). */}
                 {canSeeOrgSettings && user.organizationId && (
-                  <PipelineRunnersSettings orgId={user.organizationId} readOnly={isReadOnly} parentOrgName={parentOrgName} />
+                  <ConnectorsSummary orgId={user.organizationId} />
                 )}
 
                 {/* Pipeline toolchain: which managed build-image + cdk-synth release

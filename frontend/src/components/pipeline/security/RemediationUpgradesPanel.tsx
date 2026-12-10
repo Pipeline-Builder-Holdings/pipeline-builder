@@ -259,7 +259,7 @@ export function RemediationUpgradesPanel({ pipelineId, canWrite, kevSteps = [], 
               </ul>
               {skippedRunner > 0 && (
                 <p className="text-xs text-warning-strong">
-                  Skipped {skippedRunner} time{skippedRunner === 1 ? '' : 's'} because the runner was unhealthy; retried in a later wave.
+                  Skipped {skippedRunner} time{skippedRunner === 1 ? '' : 's'} because the connector was unhealthy; retried in a later wave.
                 </p>
               )}
             </div>

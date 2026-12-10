@@ -96,15 +96,15 @@ describe('DeployWithField', () => {
     expect(await screen.findByTestId('default-runner-skipped')).toHaveTextContent(/dr, your default connector, can.t deploy it/i);
   });
 
-  it('no deployable runner: the deploy panel\'s explanation, with the setup command', async () => {
+  it('no deployable connector: the deploy panel\'s explanation, with the setup command', async () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([]));
     render(<DeployWithField draft={{ project: 'web' }} onChange={jest.fn<AnyFn>()} />);
-    expect(await screen.findByText('No runner can deploy yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No connector can deploy yet.')).toBeInTheDocument();
     expect(screen.getByText(DEPLOY_SETUP_COMMAND)).toBeInTheDocument();
     expect(screen.getByText(/Create only saves it/)).toBeInTheDocument();
   });
 
-  it('reports why there is no choice yet (MFA, no runner), and null once there is one', async () => {
+  it('reports why there is no choice yet (MFA, no connector), and null once there is one', async () => {
     aal = 1;
     const reasons = jest.fn<AnyFn>();
     const { unmount } = render(<DeployWithField draft={{ project: 'web' }} onChange={jest.fn<AnyFn>()} onBlockedReason={reasons} />);
@@ -115,7 +115,7 @@ describe('DeployWithField', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([]));
     reasons.mockClear();
     const second = render(<DeployWithField draft={{ project: 'web' }} onChange={jest.fn<AnyFn>()} onBlockedReason={reasons} />);
-    await waitFor(() => expect(reasons).toHaveBeenLastCalledWith('No runner can deploy it yet'));
+    await waitFor(() => expect(reasons).toHaveBeenLastCalledWith('No connector can deploy it yet'));
     second.unmount();
 
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner()]));

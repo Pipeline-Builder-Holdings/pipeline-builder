@@ -20,13 +20,13 @@ export function RunRequestStatus({ request: r }: { request: TrackedRunRequest })
             <LoadingSpinner size="sm" label={null} />
             {r.phase === 'running' ? (
               <span className="min-w-0 break-words">
-                Execution {r.executionId ? <code className="text-xs break-all">{r.executionId}</code> : null} (via runner <strong>{r.runnerLabel}</strong>):{' '}
+                Execution {r.executionId ? <code className="text-xs break-all">{r.executionId}</code> : null} (via connector <strong>{r.runnerLabel}</strong>):{' '}
                 <span data-testid="run-request-execution-status">{r.executionStatus}</span>
               </span>
             ) : (
               <span>
-                {r.action === 'start' ? 'Re-run' : 'Stop'}: Queued for runner <strong>{r.runnerLabel}</strong>
-                {r.status === 'delivering' ? ' — delivering to the runner…' : '…'}
+                {r.action === 'start' ? 'Re-run' : 'Stop'}: Queued for connector <strong>{r.runnerLabel}</strong>
+                {r.status === 'delivering' ? ' — delivering to the connector…' : '…'}
               </span>
             )}
           </span>

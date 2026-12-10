@@ -34,10 +34,10 @@ test('pick a runner, follow the deploy through its stages, and cancel it', async
 
   await page.goto(`/dashboard/pipelines/${PIPELINE_ID}`);
   const panel = page.getByTestId('deploy-pipeline-panel');
-  await expect(panel.getByRole('heading', { name: 'Deploy through a pipeline runner' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Deploy through an account connector' })).toBeVisible();
 
   // Several deployable runners: nothing is pre-picked; the outdated one is offered disabled.
-  const runner = panel.getByLabel('Pipeline runner');
+  const runner = panel.getByLabel('Account connector');
   await expect(runner.locator('option', { hasText: 'offline' })).toBeDisabled();
   await expect(panel.getByRole('button', { name: /^Deploy to/ })).toHaveCount(0);
   await runner.selectOption({ label: 'prod' });
@@ -61,7 +61,7 @@ test('pick a runner, follow the deploy through its stages, and cancel it', async
   await expect(progress.getByRole('listitem').filter({ hasText: 'Fetching the pipeline' })).not.toHaveAttribute('aria-current', 'step');
 
   await progress.getByRole('button', { name: 'Cancel deploy' }).click();
-  await expect(progress.getByText('Cancel requested: the runner is stopping the build.')).toBeVisible();
+  await expect(progress.getByText('Cancel requested: the connector is stopping the build.')).toBeVisible();
   await expect(progress.getByRole('button', { name: 'Cancel deploy' })).toBeDisabled();
   expect(api.calls(`POST ${srv.path}/deploys/rq-d1/cancel`)).toHaveLength(1);
 
@@ -69,7 +69,7 @@ test('pick a runner, follow the deploy through its stages, and cancel it', async
   const ended = panel.getByTestId('deploy-failure');
   await expect(ended.getByText('The deploy was cancelled.')).toBeVisible();
   await expect(ended.getByRole('button', { name: 'Retry on prod' })).toBeVisible();
-  await expect(ended.getByRole('button', { name: 'Change runner' })).toBeVisible();
+  await expect(ended.getByRole('button', { name: 'Change connector' })).toBeVisible();
   expect(api.pageErrors).toEqual([]);
 });
 

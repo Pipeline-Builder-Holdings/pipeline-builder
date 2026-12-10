@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 2785b5a7a983574e6d8bfb3268e4c99752785517a3e16c3ff2c138299589de92
+// SOURCE-SHA256: 758d8df6439522cc957e5e626ce6518a291eeccccf0702cc15e888ebbaba3b77
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -35,7 +35,7 @@ export const envVariablesTopic: HelpTopic = {
             "Per-tier overrides follow a pattern: PLAN_TIER_<TIER>_<LIMIT>, BILLING_PLAN_<TIER>_MONTHLY, JWT_EXPIRES_IN_*.",
             "Secrets belong in a sealed secret or SSM, not in a ConfigMap. The k8s targets build app-env from the whole .env, so anything you put there is mounted.",
             "Some values must match something outside the app — EMAIL_FROM against the SES IAM condition, SES_REGION against the identity's region.",
-            "A malformed or out-of-range value refuses to start, it is never silently replaced by the default. The api services check every variable read by the time they start listening and exit naming each bad one. Every service — platform included — reads every one of its knobs at boot for that check, including those it otherwise reads per request, per sweep or on first use: its own settings (a read-every-setting / readEvery…Setting function called before it listens) and those of the shared packages it uses (api-core, api-server, pipeline-core, pipeline-data, ai-core — read by api-server's startServer, or by the service's own read-all). So a bad value refuses the boot even for a knob that is first used long after start-up; the pipeline service's runner settings (see Scaling & multi-replica) included. (Only a value changed in a running process's environment, which no deployment does, could still be read after the check: it logs Invalid environment variable … once and uses the default.) A few settings fall back instead, and their rows say so. The CLI, the Lambdas and the CDK app refuse immediately; the frontend fails next build for a bad NEXT_PUBLIC_* value and checks its server-side values when the server starts. Booleans accept true/false, 1/0, yes/no and on/off (any case); an unset or blank variable takes its default."
+            "A malformed or out-of-range value refuses to start, it is never silently replaced by the default. The api services check every variable read by the time they start listening and exit naming each bad one. Every service — platform included — reads every one of its knobs at boot for that check, including those it otherwise reads per request, per sweep or on first use: its own settings (a read-every-setting / readEvery…Setting function called before it listens) and those of the shared packages it uses (api-core, api-server, pipeline-core, pipeline-data, ai-core — read by api-server's startServer, or by the service's own read-all). So a bad value refuses the boot even for a knob that is first used long after start-up; the pipeline service's connector settings (see Scaling & multi-replica) included. (Only a value changed in a running process's environment, which no deployment does, could still be read after the check: it logs Invalid environment variable … once and uses the default.) A few settings fall back instead, and their rows say so. The CLI, the Lambdas and the CDK app refuse immediately; the frontend fails next build for a bad NEXT_PUBLIC_* value and checks its server-side values when the server starts. Booleans accept true/false, 1/0, yes/no and on/off (any case); an unset or blank variable takes its default."
           ]
         }
       ]
@@ -534,7 +534,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "RUNNER_KEY_REENCRYPT_TIMEOUT_MS",
               "120000",
-              "Timeout (ms, at least 1000) for platform's call asking the pipeline service to re-encrypt an org's runner signing keys after its KMS configuration changes. At most 2147483647; a larger value refuses startup."
+              "Timeout (ms, at least 1000) for platform's call asking the pipeline service to re-encrypt an org's connector signing keys after its KMS configuration changes. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_SECRET_REENCRYPT_TIMEOUT_MS",
@@ -1449,7 +1449,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "SOFT_DELETE_RETENTION_DAYS",
               "30",
-              "How long a soft-deleted pipeline/plugin/template stays restorable before the purge sweep hard-deletes it. The sweep keeps a pipeline that is still registered as deployed, or has a deploy through a runner in flight, until it is purged by hand (so its stack is never orphaned). Minimum 0."
+              "How long a soft-deleted pipeline/plugin/template stays restorable before the purge sweep hard-deletes it. The sweep keeps a pipeline that is still registered as deployed, or has a deploy through a connector in flight, until it is purged by hand (so its stack is never orphaned). Minimum 0."
             ],
             [
               "SOFT_DELETE_PURGE_ENABLED",
@@ -2236,12 +2236,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "PLUGIN_REMEDIATION_RUNNER_RETRY_MS",
               "3600000",
-              "How often (ms, at least 60000) a move skipped because its runner was unhealthy is retried. Pipeline service. At most 2147483647; a larger value refuses startup."
+              "How often (ms, at least 60000) a move skipped because its connector was unhealthy is retried. Pipeline service. At most 2147483647; a larger value refuses startup."
             ],
             [
               "PLUGIN_REMEDIATION_RUNNER_RETRY_MAX_AGE_MS",
               "604800000",
-              "How long (ms, at least 3600000) unhealthy-runner skips are retried before the move ends failed (7 days). Pipeline service"
+              "How long (ms, at least 3600000) unhealthy-connector skips are retried before the move ends failed (7 days). Pipeline service"
             ],
             [
               "PLUGIN_REMEDIATION_REDEPLOY_RETRY_MS",
@@ -4251,7 +4251,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "LAST_EVENT_PARAMETER",
               "set by the account connector",
-              "The SSM parameter the events Lambda stamps (at most once per EVENT_LAST_STAMP_INTERVAL_MS, default a minute) with the time it last delivered events to the platform; the runner's health ping reports it as the connector's reporting health. Set by the account connector's stack (setup-account); unset = no stamp. Must be an SSM parameter path (/…); anything else stops the Lambda"
+              "The SSM parameter the events Lambda stamps (at most once per EVENT_LAST_STAMP_INTERVAL_MS, default a minute) with the time it last delivered events to the platform; the connector's health ping reports it as the connector's reporting health. Set by the account connector's stack (setup-account); unset = no stamp. Must be an SSM parameter path (/…); anything else stops the Lambda"
             ],
             [
               "SCM_FETCH_TIMEOUT_MS",
@@ -4574,12 +4574,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "RUNNER_DISPATCH_CONCURRENCY",
               "16",
-              "How many run requests one pipeline replica delivers to runners in parallel (the runner-dispatch queue's worker concurrency). Requests for the same pipeline are still delivered one at a time."
+              "How many run requests one pipeline replica delivers to connectors in parallel (the runner-dispatch queue's worker concurrency). Requests for the same pipeline are still delivered one at a time."
             ],
             [
               "RUNNER_PLATFORM_EGRESS_IPS",
               "—",
-              "Comma-separated public egress IPs (or CIDRs) this platform sends run requests from, shown in the runner install instructions for an API Gateway runner's IP allowlist (--allow-ip). Empty = not shown."
+              "Comma-separated public egress IPs (or CIDRs) this platform sends run requests from, shown in the connector install instructions for an API Gateway connector's IP allowlist (--allow-ip). Empty = not shown."
             ],
             [
               "RUNNER_REQUEST_RETENTION_DAYS",
@@ -4604,32 +4604,32 @@ export const envVariablesTopic: HelpTopic = {
             [
               "MAX_IN_FLIGHT_PER_RUNNER",
               "8",
-              "Deliveries in flight to one runner at a time (minimum 1)."
+              "Deliveries in flight to one connector at a time (minimum 1)."
             ],
             [
               "RUNNER_HEALTH_PING_INTERVAL_SECONDS",
               "60",
-              "How often the sweep sends a signed ping to every active runner (minimum 10)."
+              "How often the sweep sends a signed ping to every active connector (minimum 10)."
             ],
             [
               "RUNNER_UNHEALTHY_AFTER_PINGS",
               "2",
-              "Consecutive failed pings that mark a runner unhealthy (minimum 1). A SIGNATURE_INVALID or RUNNER_REFUSED reply marks it at once. Going unhealthy sends an org notice, shows banners and raises pipeline_runners_unhealthy (alert RunnerUnreachable)."
+              "Consecutive failed pings that mark a connector unhealthy (minimum 1). A SIGNATURE_INVALID or RUNNER_REFUSED reply marks it at once. Going unhealthy sends an org notice, shows banners and raises pipeline_runners_unhealthy (alert RunnerUnreachable)."
             ],
             [
               "RUNNER_KEY_MAX_AGE_DAYS",
               "365",
-              "Age at which an org's active runner signing key earns an org notice and a \"consider rotating\" badge on the Signing key card; a second notice follows 30 days later (minimum 1). Rotation stays manual. Counted in pipeline_runner_signing_keys_over_age."
+              "Age at which an org's active connector signing key earns an org notice and a \"consider rotating\" badge on the Signing key card; a second notice follows 30 days later (minimum 1). Rotation stays manual. Counted in pipeline_runner_signing_keys_over_age."
             ],
             [
               "DEPLOY_REQUESTS_PER_HOUR",
               "20",
-              "Deploys through a runner an org may start per hour (minimum 1). Above it the caller gets 429 DEPLOY_RATE_LIMITED."
+              "Deploys through a connector an org may start per hour (minimum 1). Above it the caller gets 429 DEPLOY_RATE_LIMITED."
             ],
             [
               "MAX_ACTIVE_DEPLOYS_PER_RUNNER",
               "2",
-              "Active (queued, delivering or deploying) deploys one runner may hold (minimum 1). Above it the caller gets 429 TOO_MANY_DEPLOYS. The runner's CodeBuild ConcurrentBuildLimit (DeployConcurrency) is the backstop."
+              "Active (queued, delivering or deploying) deploys one connector may hold (minimum 1). Above it the caller gets 429 TOO_MANY_DEPLOYS. The connector's CodeBuild ConcurrentBuildLimit (DeployConcurrency) is the backstop."
             ],
             [
               "RUNNER_DEPLOY_DEADLINE_MINUTES",
@@ -4639,17 +4639,17 @@ export const envVariablesTopic: HelpTopic = {
             [
               "RUNNER_DEPLOY_STATUS_POLL_SECONDS",
               "30",
-              "How often the sweep sends each deploying request's runner a signed deploy_status read of its build (minimum 10). The final status of a deploy comes from this poll."
+              "How often the sweep sends each deploying request's connector a signed deploy_status read of its build (minimum 10). The final status of a deploy comes from this poll."
             ],
             [
               "SOURCE_OPTIONS_REQUESTS_PER_MINUTE",
               "30",
-              "Source connection listings (GET /pipelines/source-options, a signed list_sources to the runner) an org may start per minute (minimum 1). A cached listing doesn't count; one asked for with fresh=true (which skips the cache) does. Above it the picker answers rate_limited and falls back to pasting a connection ARN."
+              "Source connection listings (GET /pipelines/source-options, a signed list_sources to the connector) an org may start per minute (minimum 1). A cached listing doesn't count; one asked for with fresh=true (which skips the cache) does. Above it the picker answers rate_limited and falls back to pasting a connection ARN."
             ],
             [
               "SOURCE_OPTIONS_CACHE_SECONDS",
               "60",
-              "How long one runner + region + repository listing is reused before the runner is asked again (minimum 5). A listing asked for with fresh=true skips the cached one (so a connection whose handshake was just finished in the AWS console shows AVAILABLE at once) and is cached in its place."
+              "How long one connector + region + repository listing is reused before the connector is asked again (minimum 5). A listing asked for with fresh=true skips the cached one (so a connection whose handshake was just finished in the AWS console shows AVAILABLE at once) and is cached in its place."
             ]
           ]
         },
@@ -4659,11 +4659,11 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Runner signing keys need no deploy setting. Each org's Ed25519 key is generated by the pipeline service (with a top-level org's first runner, when a team switches to its own key, or from Settings → Organization → Pipelines → Pipeline runners), stored in Postgres encrypted under SECRET_ENCRYPTION_KEY — or the org's own KMS key with SECRET_ENCRYPTION_PER_ORG_KMS=true, resolved through platform's GET /internal/kms-config/:orgId — and never leaves the service. Each runner reads its public keys from GET /api/pipelines/runner/runners/<runnerId>/jwks.json. The pipeline service therefore needs SECRET_ENCRYPTION_KEY (and any KMS secret-encryption settings) exactly as platform does; every target hands them to it. Runners are on for every org and are the only execution path. See secret rotation."
+          "content": "Connector signing keys need no deploy setting. Each org's Ed25519 key is generated by the pipeline service (with a top-level org's first connector, when a team switches to its own key, or from Connector settings on the Account connectors page), stored in Postgres encrypted under SECRET_ENCRYPTION_KEY — or the org's own KMS key with SECRET_ENCRYPTION_PER_ORG_KMS=true, resolved through platform's GET /internal/kms-config/:orgId — and never leaves the service. Each connector reads its public keys from GET /api/pipelines/runner/runners/<runnerId>/jwks.json. The pipeline service therefore needs SECRET_ENCRYPTION_KEY (and any KMS secret-encryption settings) exactly as platform does; every target hands them to it. Connectors are on for every org and are the only execution path. See secret rotation."
         },
         {
           "type": "text",
-          "content": "Connector self-upgrades need no deploy setting either. There are no new environment variables: the version a connector is offered (\"latest\") is the pipelineManager version of its owning organization's effective managed toolchain release, when that is a stable x.y.z, so it follows the toolchain release each organization is on. The limits are fixed in api-core (packages/api-core/src/types/pipeline-runners.ts): 3 upgrade requests per org per hour, a status read every 20 seconds, a 45-minute deadline, and a release offered 24 hours after it was published. A connector's own minimum release age is its stack parameter (setup-account --self-upgrade-min-release-age). See Self-upgrade."
+          "content": "Connector self-upgrades need no deploy setting either. There are no new environment variables: the version a connector is offered (\"latest\") is the pipelineManager version of its owning organization's effective managed toolchain release, when that is a stable x.y.z, so it follows the toolchain release each organization is on. The limits are fixed in api-core (packages/api-core/src/types/pipeline-runners.ts): 3 upgrade requests per org per hour, at most 20 connectors in one Upgrade all, a status read every 20 seconds, a 45-minute deadline, and a release offered 24 hours after it was published. A connector's own minimum release age is its stack parameter (setup-account --self-upgrade-min-release-age). See Self-upgrade."
         },
         {
           "type": "table",

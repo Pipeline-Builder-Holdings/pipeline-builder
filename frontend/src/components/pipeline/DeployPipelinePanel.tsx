@@ -28,7 +28,7 @@ import {
   DEPLOY_PANEL_ANCHOR, DEPLOY_STATUS_LABEL, DEPLOY_TARGET_REASON_COPY, DORA_HELP_HREF, deployedTriggerCopy, deployFailureCopy, deployStageSteps,
   defaultSkippedCopy, deployTargetLabel, isActiveDeployStatus, preselectTarget, targetLabel, isEndedDeployStatus, logHintGuidance, pipelineRunsHref,
 } from '@/lib/pipeline-deploys';
-import { PIPELINE_RUNNERS_HREF, RUNNERS_UNAVAILABLE_COPY, pipelineSourceEditHref, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
+import { RUNNERS_UNAVAILABLE_COPY, connectorHref, pipelineSourceEditHref, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
 
 type TargetRunner = DeployTargetsDto['runners'][number];
 
@@ -209,7 +209,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
     if (deploy || !t.available || t.alreadyDeployed || t.activeRequestId) return;
     const r = deployable.find((x) => x.id === autoStart.runnerId);
     if (!r || !r.regions.includes(autoStart.region)) {
-      setAutoStartLost(t.runners.find((x) => x.id === autoStart.runnerId)?.label ?? autoStart.label ?? 'The runner you chose');
+      setAutoStartLost(t.runners.find((x) => x.id === autoStart.runnerId)?.label ?? autoStart.label ?? 'The connector you chose');
       return;
     }
     setPicked(r.id);
@@ -282,7 +282,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
 
   let body: ReactNode;
   if (targets.error && !t) {
-    body = <RetryError message={formatError(targets.error, 'Could not load the pipeline runners that can deploy this pipeline')} onRetry={targets.refetch} />;
+    body = <RetryError message={formatError(targets.error, 'Could not load the account connectors that can deploy this pipeline')} onRetry={targets.refetch} />;
   } else if (!t || !tracker.resumed || (!deploy && tracker.following)) {
     // The latest deploy, or one the server named, is still being read.
     body = <LoadingSpinner size="sm" />;
@@ -299,7 +299,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
           <Callout variant="warning">{lostMessage(tracker.lost)}</Callout>
         )}
         {cancelError && <Callout variant="danger">{cancelError}</Callout>}
-        {cancelAccepted && <p className="text-sm text-fg-muted" role="status">Cancel requested: the runner is stopping the build.</p>}
+        {cancelAccepted && <p className="text-sm text-fg-muted" role="status">Cancel requested: the connector is stopping the build.</p>}
         <Button type="button" size="sm" variant="danger-outline" className={`max-sm:w-full ${TAP_TARGET}`} disabled={cancelDeploy.pending || cancelAccepted} onClick={() => void cancelDeploy.run(deploy)}>
           Cancel deploy
         </Button>
@@ -318,7 +318,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
           <ul className="list-disc ml-5 mt-1">
             {copy.nextSteps.map((s) => <li key={s}>{s}</li>)}
           </ul>
-          {copy.link === 'runners' && <p className="mt-1"><Link href={PIPELINE_RUNNERS_HREF} className="action-link">Pipeline runners settings</Link></p>}
+          {copy.link === 'runners' && <p className="mt-1"><Link href={connectorHref(deploy.runnerId)} className="action-link">Open the connector in Account connectors</Link></p>}
           {copy.link === 'source' && <p className="mt-1"><Link href={pipelineSourceEditHref(pipelineId)} className="action-link">Change the source connection</Link></p>}
           {deploy.logHint && (
             <p className="mt-2 text-xs" data-testid="deploy-log-hint">{logHintGuidance(deploy.logHint)}</p>
@@ -334,7 +334,7 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
             </Button>
           )}
           <Button type="button" size="sm" variant="secondary" className={`max-sm:flex-1 ${TAP_TARGET}`} onClick={changeRunner}>
-            {retryable ? 'Change runner' : 'Deploy again once fixed'}
+            {retryable ? 'Change connector' : 'Deploy again once fixed'}
           </Button>
         </div>
       </div>
@@ -360,13 +360,13 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
           <Callout variant="warning"><span data-testid="deploy-autostart-fallback">{autoStartLost} can no longer deploy it — choose another.</span></Callout>
         )}
         <p className="text-sm text-fg-muted">
-          A pipeline runner deploys the pipeline into its own AWS account with that account&apos;s CDK bootstrap roles, then registers it.
+          An account connector deploys the pipeline into its own AWS account with that account&apos;s CDK bootstrap roles, then registers it.
         </p>
         {t.defaultSkipped && <p className="text-xs text-fg-subtle" data-testid="default-runner-skipped">{defaultSkippedCopy(t.defaultSkipped)}</p>}
         {deployable.length > 1 && (
-          <FormField label="Pipeline runner">
+          <FormField label="Account connector">
             <Select value={runnerId ?? ''} onChange={(e) => { setPicked(e.target.value || null); setPickedRegion(null); }}>
-              <option value="">Choose a runner…</option>
+              <option value="">Choose a connector…</option>
               {t.runners.map((r) => (
                 <option key={r.id} value={r.id} disabled={!r.deployable}>
                   {targetLabel(r)}
@@ -402,17 +402,17 @@ export function DeployPipelinePanel({ pipelineId, onDeployed, onDeployability, o
 
   return (
     <div id={DEPLOY_PANEL_ANCHOR} tabIndex={-1} className={['space-y-2 scroll-mt-6 outline-none', className].filter(Boolean).join(' ')} data-testid="deploy-pipeline-panel">
-      <h2 className="text-sm font-semibold text-fg">Deploy through a pipeline runner</h2>
+      <h2 className="text-sm font-semibold text-fg">Deploy through an account connector</h2>
       {/* A followed deploy that could not be read even once: there is nothing else to show it on. */}
       {!deploy && tracker.lost != null && <Callout variant="warning">{lostMessage(tracker.lost)}</Callout>}
       {body}
       {confirm && (
         <StepUpModal
           title={`Deploy to ${confirm.label}?`}
-          action={`Deploy this pipeline through the pipeline runner ${confirm.label}`}
+          action={`Deploy this pipeline through the account connector ${confirm.label}`}
           details={(
             <p>
-              The runner&apos;s deploy job synthesizes this pipeline and deploys it into the runner&apos;s AWS account
+              The connector&apos;s deploy job synthesizes this pipeline and deploys it into the connector&apos;s AWS account
               ({confirm.region}) with that account&apos;s CDK bootstrap roles, then registers it here.
             </p>
           )}

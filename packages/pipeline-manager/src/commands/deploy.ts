@@ -41,7 +41,7 @@ export function deploy(program: Command): void {
         .option('-i, --id <id>', 'Pipeline ID (fetches config from the platform)')
         .option('--local-spec <path>', 'Path to a local pipeline.json — deploys without contacting the platform (no auth, no compliance, no plugin lookup). Requires --toolchain-file')
         .option('--toolchain-file <path>', 'With --local-spec: the toolchain release to build on, as written by `pipeline-manager toolchain export`')
-        .option('--allow-identity-change', 'With --local-spec: deploy a spec whose project/organization no longer match its exported identity block (or that has none) — pipeline runners will not be able to operate it', false)
+        .option('--allow-identity-change', 'With --local-spec: deploy a spec whose project/organization no longer match its exported identity block (or that has none) — account connectors will not be able to operate it', false)
         .option('--remediation-upgrades <election>', `With --id: set it on the pipeline before deploying. ${REMEDIATION_UPGRADES_OPTION_HELP}`))
         .option('--require-approval <approval>', 'Deploy approval level: never|any-change|broadening. Defaults to `broadening`: a deploy that widens IAM stops for confirmation. Pass `never` for unattended runs.', 'broadening')
         .option('--output <dir>', 'CDK output directory', 'cdk.out')

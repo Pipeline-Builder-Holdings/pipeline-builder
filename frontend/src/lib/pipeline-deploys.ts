@@ -50,14 +50,14 @@ export const DEPLOY_ERROR_COPY = {
   },
   DEPLOY_GRANT_EXPIRED: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_GRANT_EXPIRED.title,
-    body: 'Its build waited in the runner\'s CodeBuild queue longer than the grant lives (the queue timeout plus a margin), so nothing was deployed.',
-    nextSteps: ['Retry the deploy.', 'If builds queue for long in that account, wait for them to finish or raise the runner\'s DeployConcurrency.'],
+    body: 'Its build waited in the connector\'s CodeBuild queue longer than the grant lives (the queue timeout plus a margin), so nothing was deployed.',
+    nextSteps: ['Retry the deploy.', 'If builds queue for long in that account, wait for them to finish or raise the connector\'s DeployConcurrency.'],
     link: 'runners',
   },
   PIPELINE_FETCH_FAILED: {
     title: RUNNER_DEPLOY_ERRORS.PIPELINE_FETCH_FAILED.title,
     body: 'The build reached the platform but its read of the pipeline failed. Nothing was deployed.',
-    nextSteps: ['Retry the deploy.', 'If it keeps failing, check that the runner\'s account can reach the platform\'s URL.'],
+    nextSteps: ['Retry the deploy.', 'If it keeps failing, check that the connector\'s account can reach the platform\'s URL.'],
     link: null,
   },
   PLUGIN_RESOLUTION_FAILED: {
@@ -74,19 +74,19 @@ export const DEPLOY_ERROR_COPY = {
   },
   STACK_OWNED_BY_OTHER_PIPELINE: {
     title: RUNNER_DEPLOY_ERRORS.STACK_OWNED_BY_OTHER_PIPELINE.title,
-    body: 'The runner\'s account has a CloudFormation stack of that name tagged for another pipeline (or not tagged at all). The job never deletes or overwrites it.',
+    body: 'The connector\'s account has a CloudFormation stack of that name tagged for another pipeline (or not tagged at all). The job never deletes or overwrites it.',
     nextSteps: ['Rename this pipeline, or remove the other stack in CloudFormation if it is no longer used, then deploy again.'],
     link: null,
   },
   CDK_NOT_BOOTSTRAPPED: {
     title: RUNNER_DEPLOY_ERRORS.CDK_NOT_BOOTSTRAPPED.title,
     body: 'Deploys run through the account\'s CDK bootstrap roles, and that region has none. The deploy job never bootstraps an account itself.',
-    nextSteps: [`Run ${BOOTSTRAP_COMMAND} (add --qualifier <q> if the account uses a non-default qualifier) with credentials for the runner's AWS account, or re-run setup-account with --bootstrap, then retry.`],
+    nextSteps: [`Run ${BOOTSTRAP_COMMAND} (add --qualifier <q> if the account uses a non-default qualifier) with credentials for the connector's AWS account, or re-run setup-account with --bootstrap, then retry.`],
     link: null,
   },
   CDK_BOOTSTRAP_OUTDATED: {
     title: RUNNER_DEPLOY_ERRORS.CDK_BOOTSTRAP_OUTDATED.title,
-    body: 'The bootstrap in that region is older than CDK bootstrap version 21, which deploys through a runner need.',
+    body: 'The bootstrap in that region is older than CDK bootstrap version 21, which deploys through a connector need.',
     nextSteps: [`Run ${BOOTSTRAP_COMMAND} again (add --qualifier <q> if the account uses a non-default qualifier) to update it, then retry.`],
     link: null,
   },
@@ -98,7 +98,7 @@ export const DEPLOY_ERROR_COPY = {
   },
   DEPLOY_PERMISSION_DENIED: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_PERMISSION_DENIED.title,
-    body: 'A CDK bootstrap role (or the runner\'s permissions boundary) did not allow a call the deploy made. The bootstrap execution policy is what limits a deploy.',
+    body: 'A CDK bootstrap role (or the connector\'s permissions boundary) did not allow a call the deploy made. The bootstrap execution policy is what limits a deploy.',
     nextSteps: ['Read the build\'s log for the refused action, widen the bootstrap execution policy or the boundary if the pipeline really needs it, then retry.'],
     link: null,
   },
@@ -117,7 +117,7 @@ export const DEPLOY_ERROR_COPY = {
   DEPLOY_IMAGE_PULL_FAILED: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_IMAGE_PULL_FAILED.title,
     body: 'CodeBuild could not pull the pipeline\'s cdk-synth image from the platform registry.',
-    nextSteps: [`Store the registry credential with ${REGISTRY_TOKEN_COMMAND} in the runner's account and region, then retry.`],
+    nextSteps: [`Store the registry credential with ${REGISTRY_TOKEN_COMMAND} in the connector's account and region, then retry.`],
     link: 'runners',
   },
   DEPLOY_JOB_PROTOCOL_MISMATCH: {
@@ -128,14 +128,14 @@ export const DEPLOY_ERROR_COPY = {
   },
   DEPLOY_NEEDS_PRIVILEGED: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_NEEDS_PRIVILEGED.title,
-    body: 'The runner\'s deploy build runs unprivileged (no Docker daemon). Pipelines built by Pipeline Builder never contain Docker image assets, so the job checked the synthesized assembly and stopped before deploying anything.',
+    body: 'The connector\'s deploy build runs unprivileged (no Docker daemon). Pipelines built by Pipeline Builder never contain Docker image assets, so the job checked the synthesized assembly and stopped before deploying anything.',
     nextSteps: ['Deploy this pipeline with pipeline-manager pipeline deploy --id <pipelineId> from a machine with Docker and AWS credentials for the account.'],
     link: null,
   },
   DEPLOY_TIMED_OUT: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_TIMED_OUT.title,
     body: 'It ran past its deadline (or CodeBuild\'s own timeout), so the platform stopped it.',
-    nextSteps: ['Check the build\'s log for where it stalled, then retry. A long deploy may need a higher DeployTimeoutMinutes on the runner.'],
+    nextSteps: ['Check the build\'s log for where it stalled, then retry. A long deploy may need a higher DeployTimeoutMinutes on the connector.'],
     link: null,
   },
   DEPLOY_CANCELLED: {
@@ -147,22 +147,22 @@ export const DEPLOY_ERROR_COPY = {
   DEPLOY_JOB_ERROR: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_JOB_ERROR.title,
     body: 'Something inside the job failed that it could not classify.',
-    nextSteps: ['Read the build\'s log in the runner\'s AWS account, then retry.'],
+    nextSteps: ['Read the build\'s log in the connector\'s AWS account, then retry.'],
     link: null,
   },
 } satisfies Record<RunnerDeployErrorCode, DeployFailureCopy>;
 
 /** A short name (api-core's, which the deploy notification reads too) and the general next step per failure class (the fallback, and the step under a runner code). */
 export const DEPLOY_FAILURE_CLASS_COPY: Readonly<Record<DeployFailureClass, { label: string; nextStep: string }>> = {
-  account_setup: { label: DEPLOY_FAILURE_CLASS_LABELS.account_setup, nextStep: 'Fix the setup in the runner\'s AWS account, then retry.' },
+  account_setup: { label: DEPLOY_FAILURE_CLASS_LABELS.account_setup, nextStep: 'Fix the setup in the connector\'s AWS account, then retry.' },
   definition: { label: DEPLOY_FAILURE_CLASS_LABELS.definition, nextStep: 'Edit the pipeline to fix its definition, then deploy again.' },
-  aws_permission: { label: DEPLOY_FAILURE_CLASS_LABELS.aws_permission, nextStep: 'Check the CDK bootstrap roles and the runner\'s permissions boundary, then retry.' },
+  aws_permission: { label: DEPLOY_FAILURE_CLASS_LABELS.aws_permission, nextStep: 'Check the CDK bootstrap roles and the connector\'s permissions boundary, then retry.' },
   cloudformation: { label: DEPLOY_FAILURE_CLASS_LABELS.cloudformation, nextStep: 'Open the stack\'s events in CloudFormation for the failed resource, then retry.' },
-  image: { label: DEPLOY_FAILURE_CLASS_LABELS.image, nextStep: 'Check the runner\'s deploy project can pull the platform\'s cdk-synth image, then retry.' },
+  image: { label: DEPLOY_FAILURE_CLASS_LABELS.image, nextStep: 'Check the connector\'s deploy project can pull the platform\'s cdk-synth image, then retry.' },
   platform: { label: DEPLOY_FAILURE_CLASS_LABELS.platform, nextStep: 'Retry the deploy; if it keeps failing, tell your platform operator.' },
   timeout: { label: DEPLOY_FAILURE_CLASS_LABELS.timeout, nextStep: 'Check the build\'s log for where it stalled, then retry.' },
   cancelled: { label: DEPLOY_FAILURE_CLASS_LABELS.cancelled, nextStep: 'Deploy again when you are ready.' },
-  unknown: { label: DEPLOY_FAILURE_CLASS_LABELS.unknown, nextStep: 'Read the build\'s log in the runner\'s AWS account, then retry.' },
+  unknown: { label: DEPLOY_FAILURE_CLASS_LABELS.unknown, nextStep: 'Read the build\'s log in the connector\'s AWS account, then retry.' },
 };
 
 /** What each stage of the deploy job reads as. */
@@ -182,8 +182,8 @@ export const DEPLOY_STAGE_LABEL: Readonly<Record<DeployStage, string>> = {
 
 /** What each deploy request status reads as. */
 export const DEPLOY_STATUS_LABEL: Readonly<Record<DeployRequestStatus, string>> = {
-  queued: 'Queued for the runner',
-  delivering: 'Delivering to the runner',
+  queued: 'Queued for the connector',
+  delivering: 'Delivering to the connector',
   deploying: 'Deploying',
   deployed: 'Deployed',
   failed: 'Failed',
@@ -265,7 +265,7 @@ export function deployFailureCopy(code: string | null | undefined, failureClass:
   // RUN_REQUEST_EXPIRED is a runner catalog code too, read with deploy-specific copy.
   if (code && isRunnerErrorCode(code)) {
     const c = code === 'RUN_REQUEST_EXPIRED'
-      ? { title: DEPLOY_EXPIRED_TITLE, body: 'Nothing was deployed. The runner may be down or unreachable.', link: 'runners' as const }
+      ? { title: DEPLOY_EXPIRED_TITLE, body: 'Nothing was deployed. The connector may be down or unreachable.', link: 'runners' as const }
       : runnerErrorCopy(code);
     return { title: c.title, body: c.body, nextSteps: [cls?.nextStep ?? 'Fix it, then retry.'], link: c.link };
   }
@@ -341,7 +341,7 @@ export function deployTargetLabel(r: { label: string; isOwn: boolean; ownerOrgNa
 
 /** Where a failed deploy's build logs are: in the RUNNER's account, never shown here. */
 export function logHintGuidance(hint: DeployLogHint): string {
-  return `Open CloudWatch in the runner's AWS account: log group ${hint.logGroup}${hint.buildId ? `, build ${hint.buildId}` : ''} (CodeBuild project ${hint.project}).`;
+  return `Open CloudWatch in the connector's AWS account: log group ${hint.logGroup}${hint.buildId ? `, build ${hint.buildId}` : ''} (CodeBuild project ${hint.project}).`;
 }
 
 /** Why a purge leaves a pipeline's stack in the account (the purge's `stackRetained.reason`, a refusal's `details.stackRetainedReason`). */
@@ -349,13 +349,13 @@ export type { StackRetainedReason };
 
 /** The server's reasons, plus `runner_unavailable` (the UI's: a deploy-enabled runner that is not active right now). */
 export const STACK_RETAINED_REASON_COPY: Readonly<Record<StackRetainedReason | 'runner_unavailable', string>> = {
-  no_runner: 'No pipeline runner is linked to it',
-  runner_unavailable: 'Its runner cannot take the removal right now (it is not active)',
-  runner_not_deploy_capable: 'Its runner cannot remove it (deploys are not enabled on it)',
-  toolchain_too_old: 'Its toolchain is too old for the runner\'s undeploy job',
+  no_runner: 'No account connector is linked to it',
+  runner_unavailable: 'Its connector cannot take the removal right now (it is not active)',
+  runner_not_deploy_capable: 'Its connector cannot remove it (deploys are not enabled on it)',
+  toolchain_too_old: 'Its toolchain is too old for the connector\'s undeploy job',
   no_stack: 'The platform has no stack name and region recorded for it',
-  undeploy_not_queued: 'Its runner was due to delete it, but that removal could not be queued when the pipeline was purged',
-  runner_upgrading: 'Its runner is being upgraded right now and cannot take the removal until that finishes',
+  undeploy_not_queued: 'Its connector was due to delete it, but that removal could not be queued when the pipeline was purged',
+  runner_upgrading: 'Its connector is being upgraded right now and cannot take the removal until that finishes',
 };
 
 const REMOVE_IT = 'remove it with cdk destroy or in the CloudFormation console';
@@ -386,8 +386,8 @@ export function stackRemovalNotice(purge: boolean, stack: 'unknown' | {
   const lead = purge ? '' : 'Deleting keeps the deployed stack running. ';
   if (stack === 'unknown') {
     return purge
-      ? `If this pipeline is deployed and its runner has deploys enabled, purging asks that runner to delete the stack (only a stack tagged for this pipeline); otherwise the stack stays in your AWS account — ${REMOVE_IT}.`
-      : `${lead}If its runner has deploys enabled, purging it from Recently deleted asks that runner to delete the stack (only a stack tagged for this pipeline); otherwise the stack stays in your AWS account — ${REMOVE_IT}.`;
+      ? `If this pipeline is deployed and its connector has deploys enabled, purging asks that connector to delete the stack (only a stack tagged for this pipeline); otherwise the stack stays in your AWS account — ${REMOVE_IT}.`
+      : `${lead}If its connector has deploys enabled, purging it from Recently deleted asks that connector to delete the stack (only a stack tagged for this pipeline); otherwise the stack stays in your AWS account — ${REMOVE_IT}.`;
   }
   const name = stackName(stack);
   if (stack.removedOnPurge && stack.runnerLabel) {
@@ -409,7 +409,7 @@ export function purgeResultCopy(result: {
   }
   if (result?.stackRetained) {
     const r = result.stackRetained;
-    const why = reasonText(r.reason) ?? 'No runner could remove it';
+    const why = reasonText(r.reason) ?? 'No connector could remove it';
     return { tone: 'warning', text: `${stackName(r)} stays in your AWS account: ${why.charAt(0).toLowerCase()}${why.slice(1)}. ${REMOVE_IT.charAt(0).toUpperCase()}${REMOVE_IT.slice(1)}.` };
   }
   return null;
@@ -420,9 +420,9 @@ export function purgeRefusedCopy(details: Record<string, unknown> | undefined): 
   if (!details || !('stackRetainedReason' in details || 'stackName' in details)) return null;
   const name = stackName({ stackName: typeof details.stackName === 'string' ? details.stackName : null, region: typeof details.region === 'string' ? details.region : null });
   if (details.stackRetainedReason === 'runner_upgrading') {
-    return `Not purged: ${name} is still deployed. ${STACK_RETAINED_REASON_COPY.runner_upgrading}: purge again once it finishes and the runner deletes the stack, or ${REMOVE_IT}, deregister it on the Deployments page, then purge again.`;
+    return `Not purged: ${name} is still deployed. ${STACK_RETAINED_REASON_COPY.runner_upgrading}: purge again once it finishes and the connector deletes the stack, or ${REMOVE_IT}, deregister it on the Deployments page, then purge again.`;
   }
-  const why = reasonText(typeof details.stackRetainedReason === 'string' ? details.stackRetainedReason : null) ?? 'No runner can remove it';
+  const why = reasonText(typeof details.stackRetainedReason === 'string' ? details.stackRetainedReason : null) ?? 'No connector can remove it';
   return `Not purged: ${name} is still deployed. ${why}, so ${REMOVE_IT}, deregister it on the Deployments page, then purge again.`;
 }
 
@@ -434,7 +434,7 @@ export function purgeRefusedCopy(details: Record<string, unknown> | undefined): 
 export function purgeDeployInProgressCopy(code: string | undefined, details: Record<string, unknown> | undefined): { text: string; requestId: string } | null {
   if (code !== 'DEPLOY_IN_PROGRESS' || typeof details?.requestId !== 'string' || !details.requestId) return null;
   return {
-    text: 'Not purged: this pipeline is being deployed through a pipeline runner right now. Cancel the deploy (or wait for it to finish), then purge it again.',
+    text: 'Not purged: this pipeline is being deployed through an account connector right now. Cancel the deploy (or wait for it to finish), then purge it again.',
     requestId: details.requestId,
   };
 }
@@ -452,7 +452,7 @@ export function keptPastPurgeCopy(
 ): string | null {
   const due = purgeAfter ? Date.parse(purgeAfter) : NaN;
   if (!Number.isFinite(due) || due > now) return null;
-  if (deployment === null) return 'Kept: a deploy through a runner is in flight. Purge it once the deploy has finished.';
+  if (deployment === null) return 'Kept: a deploy through a connector is in flight. Purge it once the deploy has finished.';
   if (deployment === undefined) return 'Kept past its purge date: it may still be deployed. Purge it by hand.';
   return deployment.stackRemovedOnPurge
     ? 'Kept: still deployed. Purge it to remove the stack.'

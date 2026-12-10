@@ -66,7 +66,7 @@ export function register(program: Command): void {
     .command('register')
     .description('Register a deployed pipeline ARN with the platform (retry path for failed registrations)')
     .option('-i, --id <id>', 'Pipeline ID to register (re-derives ARN from STS)')
-    .option('--runner <runner>', 'Pipeline runner (id or label) to link it through; requires --id'))
+    .option('--runner <runner>', 'Account connector (id or name) to link it through; requires --id'))
     .option('--no-drain', 'Skip draining pending intents from prior failed deploys'))
     .action(async (options) => {
       const executionId = printCommandHeader('Register Pipeline');
@@ -76,7 +76,7 @@ export function register(program: Command): void {
       let registeredCount = 0;
 
       try {
-        if (options.runner && !options.id) throw new Error('--runner needs --id: it names the runner for that one pipeline.');
+        if (options.runner && !options.id) throw new Error('--runner needs --id: it names the connector for that one pipeline.');
         const client = createAuthenticatedClient(options);
         const pipelineUrl = client.getConfig().api.pipelineUrl;
 
@@ -135,7 +135,7 @@ export function register(program: Command): void {
           if (options.runner) {
             const runner = await resolveRegisterRunner(client, pipelineUrl, pipeline.id, options.runner);
             payload.runnerId = runner.id;
-            printInfo('Registering with pipeline runner', { runner: runner.label, runnerId: runner.id });
+            printInfo('Registering with account connector', { connector: runner.label, connectorId: runner.id });
           }
 
           // Clear any stale intent for this pipelineId before retrying so we
@@ -189,7 +189,7 @@ async function postRegistration(
     const runnerLink = unwrapData<{ runnerLink?: string | null }>(res)?.runnerLink;
     printInfo('Registered', { pipelineId, ...(runnerLink ? { runnerLink } : {}) });
     if (runnerLink === 'checking') {
-      printInfo('A pipeline runner is looking for it in its AWS account; `pipeline get` or the pipeline page shows whether it was linked');
+      printInfo('An account connector is looking for it in its AWS account; `pipeline get` or the pipeline page shows whether it was linked');
     }
     const mismatch = identityMismatchWarning(res);
     if (mismatch) printWarning(mismatch);

@@ -10,5 +10,5 @@
  */
 export const ORG_SLUG_FIXED_HINT =
   "The slug can't be changed after the organization is created: it names the organization's pipelines, their stacks "
-  + "and its runner pipeline-name prefixes (a team's pipelines are named <root slug>-<team slug>). "
+  + "and its connector pipeline-name prefixes (a team's pipelines are named <root slug>-<team slug>). "
   + 'Slugs are lowercase letters and digits, no hyphens.';

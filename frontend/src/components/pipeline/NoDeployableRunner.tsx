@@ -14,7 +14,7 @@ import api from '@/lib/api';
 import type { PipelineRunnerTestResult } from '@/lib/api/domains/pipelines';
 import { continueAfterStepUp, stepUpReplayFailed } from '@/lib/api/errors';
 import { DEPLOY_SETUP_COMMAND, DEPLOY_TARGET_REASON_COPY } from '@/lib/pipeline-deploys';
-import { PIPELINE_RUNNERS_HREF, runnerTestFailureCopy, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, runnerTestFailureCopy, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
 
 type WidenFix = Extract<PrefixAllowlistFixDto, { kind: 'widen' }>;
 
@@ -32,9 +32,9 @@ function prefixMismatchCopy(r: DeployTargetRunnerDto): string {
   if (!r.isOwn) return ` — only its owner, ${r.ownerOrgName ?? 'the organization that shares it'}, can widen it`;
   const fix = r.prefixFix;
   if (fix?.kind === 'other_organization') {
-    return ` — this pipeline's name carries another organization's identity (${fix.pipelineOrganization}), and this runner belongs to ${fix.runnerOrganization} `
+    return ` — this pipeline's name carries another organization's identity (${fix.pipelineOrganization}), and this connector belongs to ${fix.runnerOrganization} `
       + `and can't be widened to another organization's pipelines. Rename the pipeline (an empty name gets ${fix.runnerOrganization}'s derived one), `
-      + `or deploy it through a runner of ${fix.pipelineOrganization}`;
+      + `or deploy it through a connector of ${fix.pipelineOrganization}`;
   }
   if (fix?.kind === 'widen') return ' — widen it with the command below';
   // No fix: the caller is not a runner admin — or is, and the server could not
@@ -63,7 +63,7 @@ function WidenPrefixes({ runnerId, runnerLabel, fix }: { runnerId: string; runne
       <p>
         To let <strong>{runnerLabel}</strong> deploy this pipeline, add <code className="break-all">{fix.addPrefix}</code> to its allowlist: run this
         with credentials for {fix.awsAccountId ? <>AWS account <code>{fix.awsAccountId}</code></> : 'its AWS account'} ({fix.region}).
-        It is a CLI step because it also updates the runner&apos;s IAM permissions and event forwarding in your AWS account.
+        It is a CLI step because it also updates the connector&apos;s IAM permissions and event forwarding in your AWS account.
       </p>
       <CodeBlock code={fix.command} language="bash" />
       {current.length > 0 && (
@@ -85,7 +85,7 @@ function WidenPrefixes({ runnerId, runnerLabel, fix }: { runnerId: string; runne
  * in AWS" is opened it re-reads the targets (`onRecheck`) until one can (then
  * the caller replaces it) or the wait times out ("Check now").
  */
-export function NoDeployableRunner({ targets, onRecheck, title = 'No pipeline runner can deploy this pipeline.', children }: {
+export function NoDeployableRunner({ targets, onRecheck, title = 'No account connector can deploy this pipeline.', children }: {
   targets: Pick<DeployTargetsBaseDto, 'runners' | 'setupCommand'>;
   /** Re-read the targets. */
   onRecheck: () => unknown;
@@ -140,7 +140,7 @@ export function NoDeployableRunner({ targets, onRecheck, title = 'No pipeline ru
   return (
     <Callout variant="warning" title={title}>
       {targets.runners.length === 0 ? (
-        <p>Your organization has no pipeline runner that serves this pipeline. A runner in your AWS account deploys pipelines into that account once deploys are enabled on it.</p>
+        <p>Your organization has no account connector that serves this pipeline. A connector in your AWS account deploys pipelines into that account once deploys are enabled on it.</p>
       ) : (
         <ul className="list-disc ml-5 space-y-0.5" data-testid="deploy-no-runner-reasons">
           {targets.runners.map((r) => (
@@ -180,7 +180,7 @@ export function NoDeployableRunner({ targets, onRecheck, title = 'No pipeline ru
                 {check.answered && `${check.label} answered the test. `}
                 {recheck.stopped
                   ? <>Stopped checking after 30 minutes. <button type="button" className="action-link" onClick={recheck.checkNow}>Check now</button></>
-                  : 'Checking every 30 seconds until a runner can deploy it (a stack update takes a few minutes).'}
+                  : 'Checking every 30 seconds until a connector can deploy it (a stack update takes a few minutes).'}
               </p>
             )}
           </div>
@@ -189,20 +189,20 @@ export function NoDeployableRunner({ targets, onRecheck, title = 'No pipeline ru
       {checking && (
         <StepUpModal
           title={`Check ${checking.label} again?`}
-          action={`Send a test request to the pipeline runner ${checking.label}`}
-          details={<p>The platform sends the runner a signed ping now and stores what it reports (its allowed pipelines, regions and whether deploys are on), then checks again.</p>}
+          action={`Send a test request to the account connector ${checking.label}`}
+          details={<p>The platform sends the connector a signed ping now and stores what it reports (its allowed pipelines, regions and whether deploys are on), then checks again.</p>}
           onConfirmed={(stepUpToken) => runCheck(checking, stepUpToken)}
           onClose={() => setChecking(null)}
         />
       )}
       {setupHelps && (
         <>
-          <p className="mt-2">{enableable.length > 0 ? 'Or turn deploys on' : 'Turn deploys on for a runner'} by re-running its setup in the runner&apos;s AWS account:</p>
+          <p className="mt-2">{enableable.length > 0 ? 'Or turn deploys on' : 'Turn deploys on for a connector'} by re-running its setup in the connector&apos;s AWS account:</p>
           <CodeBlock code={targets.setupCommand || DEPLOY_SETUP_COMMAND} language="bash" />
         </>
       )}
       {children}
-      <p className="mt-1"><Link href={PIPELINE_RUNNERS_HREF} className="action-link">Manage pipeline runners</Link></p>
+      <p className="mt-1"><Link href={ACCOUNT_CONNECTORS_HREF} className="action-link">Manage account connectors</Link></p>
     </Callout>
   );
 }

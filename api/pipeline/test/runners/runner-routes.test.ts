@@ -608,6 +608,70 @@ describe('connector self-upgrade', () => {
     const r = await call('patch', '/runners/:id', { params: { id: r0.id }, body: { label: 'renamed' } });
     expect(r.body.data.runner).toMatchObject({ label: 'renamed', latestVersion: '1.1.0', updateAvailable: true });
   });
+
+  describe('POST /runners/upgrades (Upgrade all: one step-up, each connector its own result)', () => {
+    const upgrading = async (id: string) => {
+      const { upgradeProjectName } = await import('@pipeline-builder/api-core/pipeline-runners');
+      return reply(200, { outcome: 'upgrading', buildId: `${upgradeProjectName(id)}:0f8fad5b-d9cb-469f-a165-70867728950e` });
+    };
+
+    it('requests each connector\'s upgrade in order, answering 200 with one result each; each is audited with a shared batchId', async () => {
+      const r0 = await upgradable();
+      const r1 = runnerRow({ label: 'second', capabilities: ['upgrade:1'], version: '1.0.0', awsHomeRegion: 'us-east-1' }); deps.store.runners.set(r1.id, r1);
+      const current = runnerRow({ label: 'current', capabilities: ['upgrade:1'], version: '1.1.0' }); deps.store.runners.set(current.id, current);
+      deps.fetchMock.mockResolvedValueOnce(await upgrading(r0.id)).mockResolvedValueOnce(await upgrading(r1.id));
+      const r = await call('post', '/runners/upgrades', { body: { runnerIds: [r0.id, r1.id, current.id] } });
+      expect(r.statusCode).toBe(200);
+      expect(r.body.data.results).toEqual([
+        { runnerId: r0.id, ok: true, upgrade: expect.objectContaining({ status: 'running', fromVersion: '1.0.0', targetVersion: '1.1.0', reused: false }) },
+        { runnerId: r1.id, ok: true, upgrade: expect.objectContaining({ status: 'running', targetVersion: '1.1.0', reused: false }) },
+        { runnerId: current.id, ok: false, code: 'RUNNER_UP_TO_DATE', message: expect.stringContaining('current'), details: expect.objectContaining({ targetVersion: '1.1.0' }) },
+      ]);
+      const audits = mockAudit.mock.calls.map(([e]) => e).filter((e) => e.action === 'pipeline.runner.upgrade.request');
+      expect(audits.map((e) => [e.targetId, e.outcome ?? 'success'])).toEqual([[r0.id, 'success'], [r1.id, 'success'], [current.id, 'failure']]);
+      const batchIds = new Set(audits.map((e) => (e.details as { batchId: string }).batchId));
+      expect(batchIds.size).toBe(1);
+      expect([...batchIds][0]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(audits[0]).toMatchObject({ actorId: 'user-1', orgId: ORG, targetType: 'pipeline_runner', details: { fromVersion: '1.0.0', targetVersion: '1.1.0', reused: false, bulk: true } });
+      expect(audits[2]).toMatchObject({ details: { reason: 'RUNNER_UP_TO_DATE', bulk: true } });
+      expect(JSON.stringify([bodies, mockAudit.mock.calls])).not.toContain(URL_A);
+    });
+
+    it('past the org\'s hourly upgrade limit the rest are refused RUNNER_UPGRADE_RATE_LIMITED, each on its own', async () => {
+      await upgradable();
+      for (let i = 0; i < 3; i += 1) {
+        const r = runnerRow({ label: `c${i}`, capabilities: ['upgrade:1'], version: '1.0.0' }); deps.store.runners.set(r.id, r);
+      }
+      const ids = [...deps.store.runners.keys()];
+      for (const id of ids) deps.fetchMock.mockResolvedValueOnce(await upgrading(id));
+      const r = await call('post', '/runners/upgrades', { body: { runnerIds: ids } });
+      expect(r.statusCode).toBe(200);
+      expect(r.body.data.results.map((x: { ok: boolean; code?: string }) => (x.ok ? 'ok' : x.code))).toEqual(['ok', 'ok', 'ok', 'RUNNER_UPGRADE_RATE_LIMITED']);
+    });
+
+    it('another org\'s connector is refused NOT_FOUND in its own result; the others still start', async () => {
+      const r0 = await upgradable();
+      const foreign = runnerRow({ orgId: PARENT, capabilities: ['upgrade:1'] }); deps.store.runners.set(foreign.id, foreign);
+      deps.fetchMock.mockResolvedValueOnce(await upgrading(r0.id));
+      const r = await call('post', '/runners/upgrades', { body: { runnerIds: [foreign.id, r0.id] } });
+      expect(r.body.data.results.map((x: { runnerId: string; ok: boolean; code?: string }) => [x.runnerId, x.ok ? 'ok' : x.code])).toEqual([[foreign.id, 'NOT_FOUND'], [r0.id, 'ok']]);
+    });
+
+    it.each([
+      ['no list', {}],
+      ['an empty list', { runnerIds: [] }],
+      ['a malformed id', { runnerIds: ['nope'] }],
+      ['a repeated id', { runnerIds: ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000001'] }],
+      ['too many ids', { runnerIds: Array.from({ length: 21 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`) }],
+      ['an unknown field', { runnerIds: ['00000000-0000-4000-8000-000000000001'], force: true }],
+    ])('400 VALIDATION_ERROR for %s, before anything is requested', async (_name, body) => {
+      await upgradable();
+      const r = await call('post', '/runners/upgrades', { body });
+      expect([r.statusCode, r.body.code]).toEqual([400, 'VALIDATION_ERROR']);
+      expect(deps.fetchMock).not.toHaveBeenCalled();
+      expect(mockAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'pipeline.runner.upgrade.request' }));
+    });
+  });
 });
 
 describe('GET /pipelines/admin/runners (operators)', () => {

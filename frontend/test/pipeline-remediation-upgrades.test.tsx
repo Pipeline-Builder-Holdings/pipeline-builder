@@ -145,7 +145,7 @@ describe('remediation proposals, waves and rollbacks', () => {
     const waves = await screen.findByTestId('remediation-waves');
     expect(waves).toHaveTextContent('Canary wave');
     expect(waves).toHaveTextContent('Batch 1');
-    expect(waves).toHaveTextContent('runner was unhealthy');
+    expect(waves).toHaveTextContent('connector was unhealthy');
     const history = screen.getByTestId('remediation-rollbacks');
     expect(history).toHaveTextContent('moved back to 1.4.2');
     expect(history).toHaveTextContent('no longer live');

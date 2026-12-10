@@ -43,10 +43,10 @@ describe('deploy --local-spec identity check', () => {
     expect(() => checkLocalSpecIdentity({ ...exported, id: 'other-id' }, false)).toThrow(/pipeline id/i);
   });
 
-  it('with --allow-identity-change deploys an edited spec, warning that runners cannot operate it', () => {
+  it('with --allow-identity-change deploys an edited spec, warning that account connectors cannot operate it', () => {
     const edited = { ...exported, props: { ...exported.props, project: 'web2' } };
     const { warnings } = checkLocalSpecIdentity(edited, true);
-    expect(warnings.join(' ')).toMatch(/pipeline runners/i);
+    expect(warnings.join(' ')).toMatch(/account connectors will not be able to operate it/i);
   });
 
   it('refuses a spec with no identity block, saying how to export one', () => {

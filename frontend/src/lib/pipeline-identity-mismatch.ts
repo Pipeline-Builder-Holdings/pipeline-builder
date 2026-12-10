@@ -12,6 +12,6 @@ export function identityMismatchText(m: RegistryIdentityMismatch): string {
   const stack = m.actual.stackName !== m.expected.stackName
     ? ` (stack ${m.actual.stackName}, expected ${m.expected.stackName})`
     : '';
-  return `Deployed as ${m.actual.pipelineName}, expected ${m.expected.pipelineName}${stack}: pipeline runners can't operate it. `
+  return `Deployed as ${m.actual.pipelineName}, expected ${m.expected.pipelineName}${stack}: account connectors can't operate it. `
     + 'Recreate it under your org\'s identity, or deploy it again from the platform.';
 }

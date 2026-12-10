@@ -4,7 +4,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { RelativeTime } from '@/components/ui/RelativeTime';
-import { PIPELINE_RUNNERS_HREF, isRunnerError, pipelineSourceEditHref, runnerErrorCopy } from '@/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, connectorHref, isRunnerError, pipelineSourceEditHref, runnerErrorCopy } from '@/lib/pipeline-runners';
 
 /** What the banner may add beyond the code: the runner's label and its last
  *  successful delivery, and (discovery) the labels of the runners that were asked. */
@@ -18,11 +18,11 @@ export interface RunnerErrorContext {
   pipelineId?: string | null;
 }
 
-/** The runners-panel links' text (a `source` link goes to the pipeline's own editor instead). */
+/** The Account connectors links' text (a `source` link goes to the pipeline's own editor instead). */
 const LINK_TEXT = {
-  install: 'Install a pipeline runner in Settings → Pipeline runners',
-  test: 'Test the runner in Settings → Pipeline runners',
-  runners: 'Settings → Pipeline runners',
+  install: 'Install an account connector',
+  test: 'Test the connector in Account connectors',
+  runners: 'Account connectors',
 } as const;
 
 /**
@@ -39,8 +39,8 @@ export function runnerErrorBanner(code: string | null | undefined, ctx: RunnerEr
   return (
     <span data-testid="runner-error" data-code={code ?? ''}>
       <strong>{copy.title}</strong>{' '}
-      {label && <>Runner: <strong>{label}</strong>{when && <> (last delivered <RelativeTime value={when} />)</>}. </>}
-      {checked.length > 0 && <>Runners checked: {checked.join(', ')}. </>}
+      {label && <>Connector: <strong>{label}</strong>{when && <> (last delivered <RelativeTime value={when} />)</>}. </>}
+      {checked.length > 0 && <>Connectors checked: {checked.join(', ')}. </>}
       {copy.body}
       {copy.link === 'source' && ctx.pipelineId && (
         <>
@@ -51,7 +51,8 @@ export function runnerErrorBanner(code: string | null | undefined, ctx: RunnerEr
       {copy.link && copy.link !== 'source' && (
         <>
           {' '}
-          <Link href={PIPELINE_RUNNERS_HREF} className="underline">{LINK_TEXT[copy.link]}</Link>.
+          {/* About one connector (named): its row; installing, or none named: the page. */}
+          <Link href={copy.link !== 'install' && label ? connectorHref(label) : ACCOUNT_CONNECTORS_HREF} className="underline">{LINK_TEXT[copy.link]}</Link>.
         </>
       )}
       {code && <span className="ml-1 text-xs">({code})</span>}

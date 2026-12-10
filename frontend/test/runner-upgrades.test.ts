@@ -181,7 +181,7 @@ describe('runnerUpgradeControl', () => {
 
   it('a connector that is not answering, or answers from another account, cannot be upgraded yet', () => {
     expect(runnerUpgradeControl(runner({ health: 'unreachable' }), NOW)).toMatchObject({ kind: 'blocked', reason: expect.stringMatching(/not answering/) });
-    expect(runnerUpgradeControl(runner({ accountMismatchId: '222222222222' }), NOW)).toMatchObject({ kind: 'blocked', reason: expect.stringMatching(/Confirm account/) });
+    expect(runnerUpgradeControl(runner({ accountMismatchId: '222222222222' }), NOW)).toMatchObject({ kind: 'blocked', reason: expect.stringMatching(/Confirm the new account/) });
   });
 
   it('carries the failure of the latest upgrade to the current target', () => {

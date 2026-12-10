@@ -38,7 +38,7 @@ It is for two audiences: developers debugging their own pipelines and plugins, a
 
 ### Lines about another organization
 
-A line routes to **one** organization's tenant, and that organization sees every field on it. So a line written while handling one organization's request that names a *different* organization — a system administrator acting on an organization, a parent organization on its team, a connector owner sharing a runner — would show the other organization's ids, and the acting user, to whichever tenant it landed in.
+A line routes to **one** organization's tenant, and that organization sees every field on it. So a line written while handling one organization's request that names a *different* organization — a system administrator acting on an organization, a parent organization on its team, a connector owner sharing a connector — would show the other organization's ids, and the acting user, to whichever tenant it landed in.
 
 The logger decides this centrally, not each call site:
 

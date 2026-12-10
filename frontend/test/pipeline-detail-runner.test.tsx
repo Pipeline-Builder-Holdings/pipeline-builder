@@ -4,7 +4,7 @@
 /**
  * Pipeline detail page × pipeline runners.
  *  - Re-run / Stop answered `202 { requestId, status: 'queued', runnerLabel }`:
- *    "Queued for runner <label>", then GET …/run-requests/:id with backoff until
+ *    "Queued for connector <label>", then GET …/run-requests/:id with backoff until
  *    a terminal state → a success toast, or the error code's banner (linking to
  *    Settings → Pipeline runners where that is the fix). Polling stops on
  *    unmount, and a request still pending past its expiry reads as expired.
@@ -13,7 +13,7 @@
  *  - Every run goes through a runner: there is no `{ executionId }` answer and
  *    no feature gate.
  *  - The Deployment card's "Runs via" is the runner link status (Linked / Not
- *    linked yet / Not found / Two runners matched / Checking) with Find runner
+ *    linked yet / Not found / Two connectors matched / Checking) with Find connector
  *    again behind step-up; the page shows pause and unhealthy-runner banners.
  */
 
@@ -22,7 +22,7 @@ import type { AnyFn } from './helpers/mock-fn';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { mockAuthGuard, pageToast } from './helpers/pageMocks';
 import { ApiError, MfaRequiredError } from '../src/lib/api/errors';
-import { PIPELINE_RUNNERS_HREF, RUNNER_ERROR_COPY, pipelineSourceEditHref } from '../src/lib/pipeline-runners';
+import { ACCOUNT_CONNECTORS_HREF, RUNNER_ERROR_COPY, connectorHref, pipelineSourceEditHref } from '../src/lib/pipeline-runners';
 import { RUN_REQUEST_POLL } from '../src/hooks/useRunRequestTracker';
 import { runnerErrorBanner, runnerErrorMessage } from '../src/components/pipeline/RunnerError';
 import { RUNNER_LINK_CHECK_STALE_MS } from '../src/components/pipeline/RunnerLinkStatus';
@@ -141,15 +141,15 @@ async function stop() {
   return utils;
 }
 
-describe('Re-run through a pipeline runner', () => {
-  it('queued → started: "Queued for runner <label>", polls the request, then toasts the execution id', async () => {
+describe('Re-run through an account connector', () => {
+  it('queued → started: "Queued for connector <label>", polls the request, then toasts the execution id', async () => {
     api.getRunRequest
       .mockResolvedValueOnce(rr({ status: 'queued' }))
       .mockResolvedValueOnce(rr({ status: 'delivering' }))
       .mockResolvedValueOnce(rr({ status: 'started', executionId: 'e-9' }));
     await rerun();
     const status = await screen.findByTestId('run-request-status');
-    expect(status).toHaveTextContent('Queued for runner Production');
+    expect(status).toHaveTextContent('Queued for connector Production');
     // Re-run is held while its request is in flight.
     expect(screen.getByRole('button', { name: /Re-run/ })).toBeDisabled();
     expect(pageToast.success).not.toHaveBeenCalled();
@@ -159,7 +159,7 @@ describe('Re-run through a pipeline runner', () => {
     expect(api.getRunRequest).toHaveBeenCalledWith('p1', 'rq1', expect.anything());
     await advance(RUN_REQUEST_POLL.initialMs * RUN_REQUEST_POLL.factor);
     expect(api.getRunRequest).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId('run-request-status')).toHaveTextContent(/delivering to the runner/);
+    expect(screen.getByTestId('run-request-status')).toHaveTextContent(/delivering to the connector/);
     await advance(RUN_REQUEST_POLL.maxMs);
     await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Started execution e-9'));
     expect(screen.queryByTestId('run-request-status')).not.toBeInTheDocument();
@@ -224,7 +224,7 @@ describe('Re-run through a pipeline runner', () => {
   it('a 202 already "delivering" says so', async () => {
     api.triggerPipelineExecution.mockResolvedValue({ success: true, data: { ...QUEUED, status: 'delivering' } });
     await rerun();
-    expect(await screen.findByTestId('run-request-status')).toHaveTextContent(/delivering to the runner/);
+    expect(await screen.findByTestId('run-request-status')).toHaveTextContent(/delivering to the connector/);
   });
 
   it('backs off between reads (1 s, then ×1.5, capped)', async () => {
@@ -250,11 +250,13 @@ describe('Re-run through a pipeline runner', () => {
     expect(banner).toHaveAttribute('data-code', code);
     expect(banner).toHaveTextContent(copy.title);
     expect(banner).toHaveTextContent(copy.body);
-    expect(banner).toHaveTextContent('Runner: Production');
+    expect(banner).toHaveTextContent('Connector: Production');
     const link = within(banner).queryByRole('link');
-    // A source failure is fixed on the pipeline itself (its editor, on the source); the rest on the runners panel.
+    // A source failure is fixed on the pipeline itself (its editor, on the source); installing on Account
+    // connectors; the rest on the named connector's row there.
     if (copy.link === 'source') expect(link).toHaveAttribute('href', pipelineSourceEditHref('p1'));
-    else if (copy.link) expect(link).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    else if (copy.link === 'install') expect(link).toHaveAttribute('href', ACCOUNT_CONNECTORS_HREF);
+    else if (copy.link) expect(link).toHaveAttribute('href', connectorHref('Production'));
     else expect(link).toBeNull();
     expect(screen.queryByTestId('run-request-status')).not.toBeInTheDocument();
     expect(pageToast.success).not.toHaveBeenCalled();
@@ -313,7 +315,7 @@ describe('Re-run through a pipeline runner', () => {
     render(<>{runnerErrorBanner('SOMETHING_NEW', { runnerLabel: 'Production' })}</>);
     const banner = screen.getByTestId('runner-error');
     expect(banner).toHaveTextContent('SOMETHING_NEW');
-    expect(within(banner).getByRole('link')).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(banner).getByRole('link')).toHaveAttribute('href', '/dashboard/runners?connector=Production');
   });
 
   it('expired: the request-expired copy', async () => {
@@ -324,7 +326,7 @@ describe('Re-run through a pipeline runner', () => {
     const banner = await screen.findByTestId('runner-error');
     expect(banner).toHaveAttribute('data-code', 'RUN_REQUEST_EXPIRED');
     expect(banner).toHaveTextContent(key(RUNNER_ERROR_COPY, 'RUN_REQUEST_EXPIRED').title);
-    expect(banner).toHaveTextContent(/not delivered to the pipeline runner within 10 minutes/);
+    expect(banner).toHaveTextContent(/not delivered to the account connector within 10 minutes/);
   });
 
   it('a request still pending well past its expiry reads as expired (and stops polling)', async () => {
@@ -378,9 +380,9 @@ describe('Re-run through a pipeline runner', () => {
     api.triggerPipelineExecution.mockRejectedValue(new ApiError('No runner', 409, 'NO_RUNNER'));
     await rerun();
     const banner = await screen.findByTestId('runner-error');
-    expect(banner).toHaveTextContent('This pipeline needs a runner.');
+    expect(banner).toHaveTextContent('This pipeline needs a connector.');
     expect(banner).toHaveTextContent('one per account per organization');
-    expect(within(banner).getByRole('link', { name: /Install a pipeline runner/ })).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(banner).getByRole('link', { name: /Install an account connector/ })).toHaveAttribute('href', ACCOUNT_CONNECTORS_HREF);
     expect(api.getRunRequest).not.toHaveBeenCalled();
   });
 
@@ -388,15 +390,15 @@ describe('Re-run through a pipeline runner', () => {
     api.triggerPipelineExecution.mockRejectedValue(new ApiError('unreachable', 409, 'RUNNER_UNREACHABLE', { runnerLabel: 'Production', lastDeliveryAt: '2026-11-17T00:00:00Z' }));
     await rerun();
     const banner = await screen.findByTestId('runner-error');
-    expect(banner).toHaveTextContent('Runner: Production');
+    expect(banner).toHaveTextContent('Connector: Production');
     expect(banner).toHaveTextContent(/last delivered/);
-    expect(within(banner).getByRole('link', { name: /Test the runner/ })).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(banner).getByRole('link', { name: /Test the connector/ })).toHaveAttribute('href', connectorHref('Production'));
   });
 
   it('404 PIPELINE_NOT_FOUND_IN_RUNNERS lists the runners checked', async () => {
     api.triggerPipelineExecution.mockRejectedValue(new ApiError('nf', 404, 'PIPELINE_NOT_FOUND_IN_RUNNERS', { runnersChecked: ['Production', 'Staging'] }));
     await rerun();
-    expect(await screen.findByTestId('runner-error')).toHaveTextContent('Runners checked: Production, Staging.');
+    expect(await screen.findByTestId('runner-error')).toHaveTextContent('Connectors checked: Production, Staging.');
   });
 
   it('409 RUNNER_KEY_UNREADABLE: the unreadable-key copy, linking to the Signing key card\'s panel', async () => {
@@ -404,8 +406,8 @@ describe('Re-run through a pipeline runner', () => {
     await rerun();
     const banner = await screen.findByTestId('runner-error');
     expect(banner).toHaveTextContent("Your signing key can't be read.");
-    expect(banner).toHaveTextContent('Runs through your runners are paused until your platform operator fixes it.');
-    expect(within(banner).getByRole('link')).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(banner).toHaveTextContent('Runs through your connectors are paused until your platform operator fixes it.');
+    expect(within(banner).getByRole('link')).toHaveAttribute('href', ACCOUNT_CONNECTORS_HREF);
   });
 
   it('there is no RUNNERS_NOT_ENABLED copy any more (no feature gate)', () => {
@@ -421,11 +423,11 @@ describe('Re-run through a pipeline runner', () => {
 
 });
 
-describe('Stop through a pipeline runner', () => {
-  it('queued → stopped: "Queued for runner", then "Execution canceled"', async () => {
+describe('Stop through an account connector', () => {
+  it('queued → stopped: "Queued for connector", then "Execution canceled"', async () => {
     api.getRunRequest.mockResolvedValue(rr({ action: 'stop', status: 'stopped' }));
     await stop();
-    expect(await screen.findByTestId('run-request-status')).toHaveTextContent('Stop: Queued for runner Production');
+    expect(await screen.findByTestId('run-request-status')).toHaveTextContent('Stop: Queued for connector Production');
     expect(pageToast.success).not.toHaveBeenCalled();
     await advance(RUN_REQUEST_POLL.initialMs);
     await waitFor(() => expect(pageToast.success).toHaveBeenCalledWith('Execution canceled'));
@@ -500,23 +502,23 @@ describe('Deployment card — runner link', () => {
     render(<PipelineDetailPage />);
     const status = await screen.findByTestId('runner-link-status');
     expect(status).toHaveTextContent('Not found');
-    expect(status).toHaveTextContent('Runners checked: Production, Staging.');
+    expect(status).toHaveTextContent('Connectors checked: Production, Staging.');
     expect(screen.getByTestId('runner-link-kept')).toHaveTextContent('Still linked to Production.');
   });
 
-  it('Not found with no runner at all links to Install a runner', async () => {
+  it('Not found with no connector at all links to Install a connector', async () => {
     api.getPipelineRunnerLink.mockResolvedValue(linkDto({ status: 'not_found', runner: null, detail: { runnersChecked: [], matched: [], errorCode: 'NO_RUNNER' } }));
     render(<PipelineDetailPage />);
     const status = await screen.findByTestId('runner-link-status');
-    expect(within(status).getByRole('link', { name: 'Install a runner' })).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(status).getByRole('link', { name: 'Install a connector' })).toHaveAttribute('href', ACCOUNT_CONNECTORS_HREF);
   });
 
-  it('Two runners matched: names both, and the one-runner-per-account rule', async () => {
+  it('Two connectors matched: names both, and the one-connector-per-account rule', async () => {
     api.getPipelineRunnerLink.mockResolvedValue(linkDto({ status: 'ambiguous', runner: null, detail: { runnersChecked: ['Production', 'Old prod'], matched: ['Production', 'Old prod'], errorCode: 'AMBIGUOUS_RUNNER' } }));
     render(<PipelineDetailPage />);
     const status = await screen.findByTestId('runner-link-status');
-    expect(status).toHaveTextContent('Two runners matched: Production and Old prod');
-    expect(status).toHaveTextContent(/one runner per AWS account/);
+    expect(status).toHaveTextContent('Two connectors matched: Production and Old prod');
+    expect(status).toHaveTextContent(/one connector per AWS account/);
   });
 
   it('a pipeline that is not registered (404) shows no link row', async () => {
@@ -526,62 +528,62 @@ describe('Deployment card — runner link', () => {
     expect(screen.queryByTestId('runner-link')).not.toBeInTheDocument();
   });
 
-  it('Find runner again: step-up, then Checking, then the new link once the probe settles', async () => {
+  it('Find connector again: step-up, then Checking, then the new link once the probe settles', async () => {
     render(<PipelineDetailPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Find runner again/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Find connector again/ }));
     expect(api.refreshPipelineRunnerLink).not.toHaveBeenCalled(); // not before the step-up
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByRole('button', { name: 'Confirm step-up' }));
     await waitFor(() => expect(api.refreshPipelineRunnerLink).toHaveBeenCalledWith('p1', 'tok'));
     const status = await screen.findByTestId('runner-link-status');
     await waitFor(() => expect(screen.getByTestId('runner-link-status')).toHaveAttribute('data-status', 'checking'));
     expect(status).toHaveTextContent('Checking');
-    expect(screen.getByRole('button', { name: /Find runner again/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Find connector again/ })).toBeDisabled();
     api.getPipelineRunnerLink.mockResolvedValue(linkDto({ runner: { id: 'r2', label: 'New prod', health: 'healthy', lastDeliveryAt: null, ownerOrgName: null, isOwn: true } }));
     await advance(3_000);
     await waitFor(() => expect(screen.getByTestId('deployment-runner')).toHaveTextContent('New prod'));
   });
 
-  it('a check that never settles stops polling and offers Find runner again (no permanent lock)', async () => {
+  it('a check that never settles stops polling and offers Find connector again (no permanent lock)', async () => {
     api.getPipelineRunnerLink.mockResolvedValue(linkDto({ status: 'checking' }));
     render(<PipelineDetailPage />);
     await waitFor(() => expect(screen.getByTestId('runner-link-status')).toHaveAttribute('data-status', 'checking'));
-    expect(screen.getByRole('button', { name: /Find runner again/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Find connector again/ })).toBeDisabled();
     await advance(RUNNER_LINK_CHECK_STALE_MS + 3_000);
     await waitFor(() => expect(screen.getByTestId('runner-link-status')).toHaveTextContent('The last check did not finish'));
-    expect(screen.getByRole('button', { name: /Find runner again/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Find connector again/ })).toBeEnabled();
     const reads = api.getPipelineRunnerLink.mock.calls.length;
     await advance(30_000);
     expect(api.getPipelineRunnerLink.mock.calls.length).toBe(reads);
     // A new refresh starts a fresh check (spinner again, polling again).
-    fireEvent.click(screen.getByRole('button', { name: /Find runner again/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Find connector again/ }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByRole('button', { name: 'Confirm step-up' }));
     await waitFor(() => expect(api.refreshPipelineRunnerLink).toHaveBeenCalledWith('p1', 'tok'));
     await waitFor(() => expect(screen.getByTestId('runner-link-status')).toHaveTextContent('Checking'));
-    expect(screen.getByRole('button', { name: /Find runner again/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Find connector again/ })).toBeDisabled();
   });
 
-  it('Find runner again from a single-factor session: the shell\'s MFA dialog only, no second error on the page', async () => {
+  it('Find connector again from a single-factor session: the shell\'s MFA dialog only, no second error on the page', async () => {
     api.refreshPipelineRunnerLink.mockRejectedValue(new MfaRequiredError('Two-factor authentication is required', 'MFA_REQUIRED'));
     render(<PipelineDetailPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Find runner again/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Find connector again/ }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByRole('button', { name: 'Confirm step-up' }));
     await waitFor(() => expect(api.refreshPipelineRunnerLink).toHaveBeenCalledWith('p1', 'tok'));
     await advance(0);
     expect(screen.queryByText('Two-factor authentication is required')).not.toBeInTheDocument();
   });
 
-  it('Find runner again: cancelling the step-up sends nothing', async () => {
+  it('Find connector again: cancelling the step-up sends nothing', async () => {
     render(<PipelineDetailPage />);
-    fireEvent.click(await screen.findByRole('button', { name: /Find runner again/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Find connector again/ }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByRole('button', { name: 'Cancel step-up' }));
     expect(api.refreshPipelineRunnerLink).not.toHaveBeenCalled();
   });
 
-  it('Find runner again is not offered to a viewer who cannot write the pipeline', async () => {
+  it('Find connector again is not offered to a viewer who cannot write the pipeline', async () => {
     mockAuthGuard({ user: { id: 'u2', organizationId: 'org-1' }, can: (p: string) => p === 'pipelines:read' });
     render(<PipelineDetailPage />);
     await screen.findByTestId('runner-link-status');
-    expect(screen.queryByRole('button', { name: /Find runner again/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Find connector again/ })).not.toBeInTheDocument();
   });
 });
 
@@ -596,7 +598,7 @@ describe('runner banners', () => {
     api.getPipelineRunnerLink.mockResolvedValue(linkDto({ runner: { id: 'r1', label: 'Production', health: 'unreachable', lastDeliveryAt: '2026-11-17T00:00:00Z', ownerOrgName: null, isOwn: true } }));
     render(<PipelineDetailPage />);
     const banner = await screen.findByTestId('runner-unhealthy-banner');
-    expect(banner).toHaveTextContent('The runner Production is not answering.');
+    expect(banner).toHaveTextContent('The connector Production is not answering.');
     expect(banner).toHaveTextContent('Last successful contact');
     fireEvent.click(within(banner).getByRole('button', { name: 'Test' }));
     fireEvent.click(within(screen.getByTestId('stepup-modal')).getByRole('button', { name: 'Confirm step-up' }));
@@ -609,7 +611,7 @@ describe('runner banners', () => {
     render(<PipelineDetailPage />);
     const banner = await screen.findByTestId('runner-unhealthy-banner');
     expect(within(banner).queryByRole('button', { name: 'Test' })).not.toBeInTheDocument();
-    expect(within(banner).getByRole('link')).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(banner).getByRole('link', { name: 'Open it in Account connectors' })).toHaveAttribute('href', connectorHref('r9'));
   });
 
   it('an unhealthy runner this org does not own (owner name unknown) offers no Test: isOwn decides, not ownerOrgName', async () => {
@@ -617,7 +619,7 @@ describe('runner banners', () => {
     render(<PipelineDetailPage />);
     const banner = await screen.findByTestId('runner-unhealthy-banner');
     expect(within(banner).queryByRole('button', { name: 'Test' })).not.toBeInTheDocument();
-    expect(within(banner).getByRole('link')).toHaveAttribute('href', PIPELINE_RUNNERS_HREF);
+    expect(within(banner).getByRole('link', { name: 'Open it in Account connectors' })).toHaveAttribute('href', connectorHref('r9'));
   });
 
   it('no banners while the runner answers and runs are not paused', async () => {
@@ -717,7 +719,7 @@ describe('Run pipeline by registration and runner link', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Register and run' });
     expect(api.triggerPipelineExecution).not.toHaveBeenCalled();
-    expect(await within(dialog).findByText(/with the pipeline runner/)).toHaveTextContent('Register acme-web with the pipeline runner default?');
+    expect(await within(dialog).findByText(/with the account connector/)).toHaveTextContent('Register acme-web with the account connector default?');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Register with default and run' }));
     await waitFor(() => expect(api.registerPipelineDeployment).toHaveBeenCalledWith(expect.objectContaining({ pipelineId: 'p1', runnerId: 'r1' })));
 
@@ -767,7 +769,7 @@ describe('Run pipeline by registration and runner link', () => {
     render(<PipelineDetailPage />);
     fireEvent.click(await screen.findByRole('button', { name: /Re-run/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Run pipeline' });
-    expect(await within(dialog).findByText(/with the pipeline runner/)).toHaveTextContent('Run acme-web with the pipeline runner default?');
+    expect(await within(dialog).findByText(/with the account connector/)).toHaveTextContent('Run acme-web with the account connector default?');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Run with default' }));
     await waitFor(() => expect(api.triggerPipelineExecution).toHaveBeenCalledWith('p1', { runnerId: 'r1' }));
   });

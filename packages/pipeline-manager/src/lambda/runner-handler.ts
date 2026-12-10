@@ -656,7 +656,7 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
       claims = await verifyRunRequest(jws, { jwks, runnerId: config.runnerId, now: deps.now });
     } catch (err) {
       if (err instanceof SignatureError) {
-        deps.log('WARN', 'Rejected a request that is not validly signed for this runner', { reason: err.message });
+        deps.log('WARN', 'Rejected a request that is not validly signed for this connector', { reason: err.message });
         return { result: fail('SIGNATURE_INVALID') };
       }
       if (err instanceof JwksUnavailableError) {
@@ -696,7 +696,7 @@ export function createRunner(config: RunnerConfig, deps: RunnerDeps): Runner {
       result = await act(claims, opts.account);
     } catch (err) {
       if (isAccessDenied(err)) {
-        deps.log('ERROR', 'The runner role was refused by AWS — redeploy the runner stack or fix its role', { ...logCtx, error: errName(err) });
+        deps.log('ERROR', 'The connector\'s role (RunnerRole) was refused by AWS — redeploy the connector stack or fix its role', { ...logCtx, error: errName(err) });
         result = fail('RUNNER_PERMISSION_DENIED');
       } else {
         deps.log('ERROR', 'Request failed', { ...logCtx, error: errName(err) || 'Error' });
@@ -770,7 +770,7 @@ export const handler = async (event: unknown, context?: { awsRequestId?: string;
     try {
       config = configFromEnv();
     } catch (err) {
-      defaultLog('ERROR', 'Runner misconfigured', { error: err instanceof Error ? err.message : String(err) });
+      defaultLog('ERROR', 'Connector misconfigured', { error: err instanceof Error ? err.message : String(err) });
       return { statusCode: 500, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ errorCode: 'RUNNER_ERROR' }) };
     }
     instance = createRunner(config, defaultDeps());

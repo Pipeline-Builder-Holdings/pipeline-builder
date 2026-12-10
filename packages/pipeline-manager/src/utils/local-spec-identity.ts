@@ -61,7 +61,7 @@ function parseIdentity(raw: unknown): PipelineExportIdentity | undefined {
   return { pipelineId: str(r.pipelineId), pipelineName: str(r.pipelineName), stackName: str(r.stackName) };
 }
 
-const RUNNERS_CANNOT = 'Pipeline runners will not be able to operate it: they act on the names the platform derives from the pipeline\'s record.';
+const RUNNERS_CANNOT = 'Account connectors will not be able to operate it: they act on the names the platform derives from the pipeline\'s record.';
 
 /**
  * Check a local spec against its recorded identity. Returns the warnings to

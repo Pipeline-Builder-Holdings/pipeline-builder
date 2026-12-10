@@ -1,6 +1,6 @@
 // GENERATED FROM docs/cdk-usage.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8c869b1c25c38adfbdbce5d3d7bcb572c901f81852eab21579692434a5de46b3
+// SOURCE-SHA256: d2c05ec9da93b105cd7358e32e86cd6921e04bee534c152e51975907f9e48815
 // SPDX-License-Identifier: Apache-2.0
 import { Boxes } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -236,11 +236,11 @@ export const cdkUsageTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). A token given explicitly must be a Secrets Manager reference (a SecretValue, a secret ARN or secretsmanager:<name>); a raw plaintext token is refused unless allowPlainTextToken: true, which bakes it into the template. Store the org secret once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The runner deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
+          "content": "Without a token, a GitHub source authenticates with the org's Secrets Manager secret pipeline-builder/<orgId>/github-token (the PipelineBuilder orgId prop; DORA lead time reads the same secret). A token given explicitly must be a Secrets Manager reference (a SecretValue, a secret ARN or secretsmanager:<name>); a raw plaintext token is refused unless allowPlainTextToken: true, which bakes it into the template. Store the org secret once per account/region with pipeline-manager infra store-github-token --region <region> — it reads the token from stdin or a hidden prompt, checks it with GitHub and never echoes it. A synth with no orgId refuses a token-less GitHub source; there is no fallback to CDK's bare github-token secret. The connector deploy job checks the secret is there before CloudFormation runs (ACCOUNT_SECRETS_MISSING, naming this command)."
         },
         {
           "type": "text",
-          "content": "Per-owner tokens. A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: pipeline-manager infra store-github-token --region <region> --owner <github-owner> writes pipeline-builder/<orgId>/github-token/<owner> (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default pipeline-builder/<orgId>/github-token. The runner deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy."
+          "content": "Per-owner tokens. A fine-grained GitHub token is issued for one owner (user or organization), so an org whose repositories span owners can store one per owner: pipeline-manager infra store-github-token --region <region> --owner <github-owner> writes pipeline-builder/<orgId>/github-token/<owner> (owner lowercased). A token-less GitHub source and DORA lead time use the repository owner's secret when it exists, else the org default pipeline-builder/<orgId>/github-token. The connector deploy makes that choice and the deployed pipeline references the chosen secret, so an owner secret added later takes effect on the pipeline's next deploy."
         },
         {
           "type": "text",

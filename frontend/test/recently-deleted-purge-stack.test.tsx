@@ -67,7 +67,7 @@ describe('RecentlyDeletedPanel — a pipeline purge names what happens to its st
     const note = await screen.findByTestId('pipeline-stack-notice');
     expect(note).toHaveTextContent(/web-stack \(us-east-1\) stays in your AWS account/);
     expect(note).toHaveTextContent(/cdk destroy/);
-    expect(note).not.toHaveTextContent(/If its runner/);
+    expect(note).not.toHaveTextContent(/If its connector/);
   });
 
   it('never deployed: no stack notice', async () => {
@@ -78,7 +78,7 @@ describe('RecentlyDeletedPanel — a pipeline purge names what happens to its st
   it('deployment unknown (an older answer): both outcomes, stated plainly', async () => {
     await openPurge(undefined);
     const note = await screen.findByTestId('pipeline-stack-notice');
-    expect(note).toHaveTextContent(/If this pipeline is deployed and its runner has deploys enabled/);
+    expect(note).toHaveTextContent(/If this pipeline is deployed and its connector has deploys enabled/);
   });
 
   it('after the purge: the undeploy requested through the runner', async () => {
@@ -105,7 +105,7 @@ describe('RecentlyDeletedPanel — a pipeline purge names what happens to its st
     fireEvent.click(screen.getByText('confirm-step-up'));
     const result = await screen.findByTestId('pipeline-purge-result');
     await waitFor(() => expect(result).toHaveTextContent(/Not purged/));
-    expect(result).toHaveTextContent(/No pipeline runner is linked to it/);
+    expect(result).toHaveTextContent(/No account connector is linked to it/);
     expect(result).toHaveTextContent(/cdk destroy/);
   });
 
@@ -142,7 +142,7 @@ describe('RecentlyDeletedPanel — a purge replayed after the global step-up dia
   });
 });
 
-describe('RecentlyDeletedPanel — a purge refused while a runner deploy is in flight', () => {
+describe('RecentlyDeletedPanel — a purge refused while a connector deploy is in flight', () => {
   const inProgress = () => new ApiError('This pipeline is being deployed through a pipeline runner.', 409, 'DEPLOY_IN_PROGRESS', { requestId: 'dep-1' });
 
   it('says a deploy is running, and Cancel the deploy cancels it by its requestId', async () => {
@@ -151,7 +151,7 @@ describe('RecentlyDeletedPanel — a purge refused while a runner deploy is in f
     await openPurge(DEPLOYED_CAPABLE);
     fireEvent.click(screen.getByText('confirm-step-up'));
     const result = await screen.findByTestId('pipeline-purge-result');
-    expect(result).toHaveTextContent(/being deployed through a pipeline runner/);
+    expect(result).toHaveTextContent(/being deployed through an account connector/);
     fireEvent.click(screen.getByRole('button', { name: /Cancel the deploy/ }));
     await waitFor(() => expect(cancelPipelineDeploy).toHaveBeenCalledWith('p1', 'dep-1'));
     expect(await screen.findByText(/Cancel requested/)).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe('RecentlyDeletedPanel — a purge refused while a runner deploy is in f
     await openPurge(DEPLOYED_CAPABLE);
     fireEvent.click(screen.getByText('confirm-step-up'));
     const result = await screen.findByTestId('pipeline-purge-result');
-    expect(result).toHaveTextContent(/being deployed through a pipeline runner/);
+    expect(result).toHaveTextContent(/being deployed through an account connector/);
     expect(screen.getByRole('button', { name: /Cancel the deploy/ })).toBeInTheDocument();
   });
 });
@@ -204,7 +204,7 @@ describe('RecentlyDeletedPanel — a pipeline tombstone the retention sweep keep
 
   it('a never-registered pipeline kept past its date is held by a deploy in flight', async () => {
     const cell = await renderRow(null, PAST);
-    expect(cell).toHaveTextContent(/Kept: a deploy through a runner is in flight/);
+    expect(cell).toHaveTextContent(/Kept: a deploy through a connector is in flight/);
   });
 
   it('a purge date still ahead is shown as the date', async () => {

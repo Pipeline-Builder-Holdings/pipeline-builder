@@ -102,8 +102,8 @@ export function PipelineRegistrationBanner({ pipelineId, registered, hasEvents, 
       message={(
         <>
           <strong>Not deployed yet.</strong> Runs, reports and DORA metrics start after the first deploy. Deploy it
-          through a pipeline runner with deploys enabled, or with <code>{deployCommand(pipelineId)}</code>. Run pipeline only starts a pipeline that is already deployed
-          (through your pipeline runner); it does not deploy one. Deployed it another way (CDK, CI)? It registers
+          through an account connector with deploys enabled, or with <code>{deployCommand(pipelineId)}</code>. Run pipeline only starts a pipeline that is already deployed
+          (through your account connector); it does not deploy one. Deployed it another way (CDK, CI)? It registers
           itself on its first pipeline event, or use{' '}
           {registerAction}.
         </>
@@ -143,9 +143,9 @@ export function DeployNextStep({ pipelineId, autoStart, preselect, onDeployed, o
   const lead = phase === 'deployed'
     ? 'The pipeline is saved and deployed.'
     : phase === 'failed'
-      ? 'The pipeline stays saved — retry the deploy or pick another runner here, or later from its page.'
+      ? 'The pipeline stays saved — retry the deploy or pick another connector here, or later from its page.'
       : deploying
-        ? 'The pipeline is saved. Confirm it\'s you to start the deploy; it registers for reporting once it finishes. If the deploy fails, the pipeline stays saved — retry it or pick another runner here, or later from its page.'
+        ? 'The pipeline is saved. Confirm it\'s you to start the deploy; it registers for reporting once it finishes. If the deploy fails, the pipeline stays saved — retry it or pick another connector here, or later from its page.'
         : 'The pipeline is saved but not deployed: nothing runs, and its runs, reports and DORA metrics stay empty until it is.';
   return (
     <section aria-label={heading === 'Next step: deploy it' ? 'Next step: deploy' : heading} className={['rounded-xl border border-default p-4 space-y-3 min-w-0', className].filter(Boolean).join(' ')}>

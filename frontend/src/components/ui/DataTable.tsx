@@ -81,6 +81,8 @@ export interface DataTableProps<T> {
    * sideways, so it reads on a phone.
    */
   renderExpanded?: (item: T, index: number) => ReactNode;
+  /** Extra classes for a row (and its detail row), e.g. a greyed-out inactive item. */
+  rowClassName?: (item: T, index: number) => string | undefined;
 }
 
 interface SortState {
@@ -134,6 +136,7 @@ export function DataTable<T>({
   onRetry,
   scrollRegionLabel,
   renderExpanded,
+  rowClassName,
 }: DataTableProps<T>) {
   const [sort, setSort] = useState<SortState>({
     columnId: defaultSortColumn ?? null,
@@ -374,7 +377,8 @@ export function DataTable<T>({
                 : {};
               // A CSS entrance (`.reveal`, globals.css): each row fades up once,
               // when it mounts, staggered by its position.
-              const rowClass = `data-table-row${onRowClick ? ' cursor-pointer' : ''}${animated ? ' reveal' : ''}`;
+              const extraClass = rowClassName?.(item, i);
+              const rowClass = `data-table-row${onRowClick ? ' cursor-pointer' : ''}${animated ? ' reveal' : ''}${extraClass ? ` ${extraClass}` : ''}`;
 
               const expanded = renderExpanded?.(item, i);
               return (
@@ -391,7 +395,7 @@ export function DataTable<T>({
                     ))}
                   </tr>
                   {expanded != null && expanded !== false && (
-                    <tr className="data-table-expanded">
+                    <tr className={`data-table-expanded${extraClass ? ` ${extraClass}` : ''}`}>
                       <td colSpan={visibleColumns.length} className="!whitespace-normal bg-surface-muted/40">
                         <div className="sticky left-0 max-w-[calc(100vw-3rem)] sm:max-w-none">{expanded}</div>
                       </td>

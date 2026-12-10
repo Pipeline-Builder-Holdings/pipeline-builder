@@ -113,6 +113,18 @@ describe('command registration', () => {
       .toEqual(['create', 'link', 'list', 'pdf', 'publish', 'run', 'transfer']);
   });
 
+  /**
+   * The product calls a pipeline runner an account connector: no help text says
+   * "runner" as a word for one. The command, flag and resource names keep it
+   * (`runner signing-key`, `--no-runner`, `--runner <runner>`,
+   * `pipeline-builder-runner-…`, the platform's routes) — those are matched by scripts.
+   */
+  it.each([[] as string[], ...paths(program)].map((p) => [p.join(' ') || '(root)', p] as const))('`%s --help` calls it a connector', async (_label, path) => {
+    await parse([...path, '--help']);
+    const prose = helpOut.replace(/\S*\/\S*/g, ''); // paths and routes (…/runner/runners/…) are names
+    expect(prose).not.toMatch(/\b(pipeline runners?|runner signing key|the runner|a runner|runners|runner's)\b/i);
+  });
+
   it('the root help lists the command groups and exit codes', async () => {
     await parse(['--help']);
     expect(helpOut).toContain('Command groups:');

@@ -28,11 +28,11 @@ export function RunnerStepUpDialogs({ open, runnerLink, reportActionError, setAc
     <>
       {open === 'find' && (
         <StepUpModal
-          title="Find this pipeline's runner again?"
-          action="Look for this pipeline's runner again"
+          title="Find this pipeline's connector again?"
+          action="Look for this pipeline's connector again"
           details={(
             <p>
-              The platform asks your organization&apos;s runners which one holds this pipeline (by its pb.pipeline-id tag).
+              The platform asks your organization&apos;s connectors which one holds this pipeline (by its pb.pipeline-id tag).
               A single match replaces the link; anything else keeps the current link and records what was found.
             </p>
           )}
@@ -40,7 +40,7 @@ export function RunnerStepUpDialogs({ open, runnerLink, reportActionError, setAc
             try {
               await runnerLink.refresh(stepUpToken);
             } catch (e) {
-              reportActionError(e, formatError(e, 'Could not look for the runner again'));
+              reportActionError(e, formatError(e, 'Could not look for the connector again'));
             }
           }}
           onClose={onClose}
@@ -50,8 +50,8 @@ export function RunnerStepUpDialogs({ open, runnerLink, reportActionError, setAc
       {open === 'test' && runnerLink.link?.runner && (
         <StepUpModal
           title={`Test ${runnerLink.link.runner.label}?`}
-          action={`Send a test request to the pipeline runner ${runnerLink.link.runner.label}`}
-          details={<p>The platform sends the runner a signed ping now. If it answers, paused deliveries resume.</p>}
+          action={`Send a test request to the account connector ${runnerLink.link.runner.label}`}
+          details={<p>The platform sends the connector a signed ping now. If it answers, paused deliveries resume.</p>}
           onConfirmed={async (stepUpToken) => {
             const runner = runnerLink.link?.runner;
             if (!runner) return;
@@ -61,7 +61,7 @@ export function RunnerStepUpDialogs({ open, runnerLink, reportActionError, setAc
               else setActionError(`Test failed: ${runnerTestFailureCopy(r.data?.errorCode)}`);
               void runnerLink.refetch();
             } catch (e) {
-              reportActionError(e, formatError(e, 'Could not test the runner'));
+              reportActionError(e, formatError(e, 'Could not test the connector'));
             }
           }}
           onClose={onClose}

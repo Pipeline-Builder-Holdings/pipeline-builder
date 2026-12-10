@@ -98,7 +98,7 @@ export function pastedArnMismatch(arn: string, runnerAccountId: string | null, r
   const parts = connectionArnParts(arn);
   if (!parts || !runnerAccountId || !region) return null;
   if (parts.accountId !== runnerAccountId) {
-    return `This connection is in account ${parts.accountId}, but the runner deploys to account ${runnerAccountId} — a pipeline can only use a connection in its own account.`;
+    return `This connection is in account ${parts.accountId}, but the connector deploys to account ${runnerAccountId} — a pipeline can only use a connection in its own account.`;
   }
   if (parts.region !== region) {
     return `This connection is in ${parts.region}, but the pipeline deploys to ${region} — use a connection in ${region}.`;
@@ -108,10 +108,10 @@ export function pastedArnMismatch(arn: string, runnerAccountId: string | null, r
 
 /** Why the picker can't list connections, as the line above the paste field says it. */
 export const SOURCE_OPTIONS_UNAVAILABLE_COPY: Readonly<Record<SourceOptionsUnavailableReason, string>> = {
-  no_runner: 'No pipeline runner can list your connections yet — paste a connection ARN.',
-  runner_choice_required: 'Several pipeline runners can list connections — choose one under "Deploy with", or paste a connection ARN.',
-  runner_unreachable: "The pipeline runner can't be reached right now, so your connections can't be listed — paste a connection ARN.",
-  team_deploys_not_shared: "The runner's owner hasn't shared deploys with your team, so its connections can't be listed — paste a connection ARN.",
+  no_runner: 'No account connector can list your connections yet — paste a connection ARN.',
+  runner_choice_required: 'Several account connectors can list connections — choose one under "Deploy with", or paste a connection ARN.',
+  runner_unreachable: "The account connector can't be reached right now, so your connections can't be listed — paste a connection ARN.",
+  team_deploys_not_shared: "The connector's owner hasn't shared deploys with your team, so its connections can't be listed — paste a connection ARN.",
   rate_limited: 'Too many connection lookups just now — paste a connection ARN, or try again in a minute.',
 };
 

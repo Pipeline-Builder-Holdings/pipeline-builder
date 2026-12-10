@@ -5,12 +5,12 @@
  * Create and deploy (CreatePipelineModal, every entry point that opens it):
  *  - the review resolves "Deploy with" for the draft's name: one deployable
  *    runner → shown read-only; several → a dropdown defaulting to the
- *    person's last-used runner; none → "No runner can deploy yet" with Enable
+ *    person's last-used runner; none → "No connector can deploy yet" with Enable
  *    deploys in AWS (and no Create and deploy);
  *  - "Create and deploy" creates the row, then the deploy panel opens its ONE
  *    step-up for that runner and region (autoStart); "Create only" is the
  *    plain create, the deploy left as the next step.
- * The panel's own behaviour (step-up, progress, Retry / Change runner, skip
+ * The panel's own behaviour (step-up, progress, Retry / Change connector, skip
  * when registered or running) is pinned in deploy-pipeline-panel.test.tsx.
  */
 
@@ -129,7 +129,7 @@ describe('"Deploy with" on the review', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r2', region: null, via: 'last_used' } }));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r2');
+    expect(await within(deployWith()).findByRole('combobox', { name: 'Account connector' })).toHaveValue('r2');
     await waitFor(() => expect(deployEnabled()).toBe(true));
   });
 
@@ -137,14 +137,14 @@ describe('"Deploy with" on the review', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })]));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    const select = await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' });
+    const select = await within(deployWith()).findByRole('combobox', { name: 'Account connector' });
     expect(select).toHaveValue('');
     expect(deployItem()).toHaveAttribute('aria-disabled', 'true');
     fireEvent.change(select, { target: { value: 'r1' } });
     await waitFor(() => expect(deployEnabled()).toBe(true));
   });
 
-  it('none: "No runner can deploy yet" with Enable deploys in AWS, and only Create only', async () => {
+  it('none: "No connector can deploy yet" with Enable deploys in AWS, and only Create only', async () => {
     const enableDeploy = {
       consoleUrl: 'https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1#/stacks/update/template?stackId=x',
       stackName: 'x', region: 'us-east-1', parameters: { EnableDeploy: 'true' }, registrySecretName: 's', bootstrapRegions: ['us-east-1'],
@@ -152,7 +152,7 @@ describe('"Deploy with" on the review', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'deploy_not_enabled', enableDeploy })]));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    expect(await within(deployWith()).findByText('No runner can deploy yet.')).toBeInTheDocument();
+    expect(await within(deployWith()).findByText('No connector can deploy yet.')).toBeInTheDocument();
     expect(within(deployWith()).getByRole('link', { name: /Enable deploys in AWS for prod/ })).toHaveAttribute('href', enableDeploy.consoleUrl);
     expect(deployItem()).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: 'Create only' })).toBeEnabled();
@@ -258,10 +258,10 @@ describe('"Deploy with" per tab', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner(), runner({ id: 'r2', label: 'dr' })], { preferred: { runnerId: 'r1', region: null, via: 'last_used' } }));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' }), { target: { value: 'r2' } });
+    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Account connector' }), { target: { value: 'r2' } });
     fireEvent.click(screen.getByRole('tab', { name: 'From prompt' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Upload' }));
-    expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r2');
+    expect(await within(deployWith()).findByRole('combobox', { name: 'Account connector' })).toHaveValue('r2');
   });
 
   it('a pick does not outlive the dialog: reopened, the server\'s preference stands again', async () => {
@@ -269,11 +269,11 @@ describe('"Deploy with" per tab', () => {
     const props = { onClose: () => undefined, onSubmit: jest.fn<AnyFn>(), createLoading: false, createError: null, createSuccess: null, canPublish: false } as const;
     const { rerender } = render(<CreatePipelineModal isOpen {...props} />);
     await uploadDraft();
-    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' }), { target: { value: 'r2' } });
+    fireEvent.change(await within(deployWith()).findByRole('combobox', { name: 'Account connector' }), { target: { value: 'r2' } });
     rerender(<CreatePipelineModal isOpen={false} {...props} />);
     rerender(<CreatePipelineModal isOpen {...props} />);
     await uploadDraft();
-    expect(await within(deployWith()).findByRole('combobox', { name: 'Pipeline runner' })).toHaveValue('r1');
+    expect(await within(deployWith()).findByRole('combobox', { name: 'Account connector' })).toHaveValue('r1');
   });
 
   it('hands a tab the same report callbacks every render (its effects depend on them)', async () => {
@@ -370,7 +370,7 @@ describe('the deploy summary above Create and deploy', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'unhealthy' })]));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    await screen.findByText(/No runner can deploy yet/);
+    await screen.findByText(/No connector can deploy yet/);
     expect(screen.queryByTestId('deploy-summary')).not.toBeInTheDocument();
   });
 });
@@ -440,10 +440,10 @@ describe('the create split button and the More menu', () => {
     api.getNewPipelineDeployTargets.mockResolvedValue(targets([runner({ deployable: false, reason: 'unhealthy' })]));
     render(<Harness onSubmit={jest.fn<AnyFn>()} />);
     await uploadDraft();
-    await screen.findByText('No runner can deploy yet.');
+    await screen.findByText('No connector can deploy yet.');
     const item = deployItem();
     expect(item).toHaveAttribute('aria-disabled', 'true');
-    expect(item).toHaveAccessibleDescription('No runner can deploy it yet');
+    expect(item).toHaveAccessibleDescription('No connector can deploy it yet');
     fireEvent.click(item);
     expect(screen.getByRole('button', { name: 'Create only' })).toBeEnabled();
   });

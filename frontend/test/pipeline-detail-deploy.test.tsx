@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Pipeline detail page × deploying through a pipeline runner.
+ * Pipeline detail page × deploying through an account connector.
  *  - A never-deployed pipeline (registration.registered false, no events) the
  *    viewer may edit shows the deploy panel under the "Not deployed yet"
  *    banner (whose CLI command stays); a deployed one, a deployed-but-
@@ -151,10 +151,10 @@ describe('deploying a never-deployed pipeline from its page', () => {
 });
 
 describe('a registration recorded under other names', () => {
-  it('warns that runners cannot operate it, naming the deployed and expected pipeline and stack names', async () => {
+  it('warns that connectors cannot operate it, naming the deployed and expected pipeline and stack names', async () => {
     api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline, registration: { ...DEPLOYED, identityMismatch: { expected: { pipelineName: 'acme-web-pipeline', stackName: 'web-acme' }, actual: { pipelineName: 'neubig-web-pipeline', stackName: 'web-neubig' } } } } });
     render(<PipelineDetailPage />);
-    const warning = await screen.findByText(/pipeline runners can't operate it/);
+    const warning = await screen.findByText(/account connectors can't operate it/);
     const box = warning.closest('[role="alert"], div') as HTMLElement;
     expect(box).toHaveTextContent('Deployed as neubig-web-pipeline, expected acme-web-pipeline');
     expect(box).toHaveTextContent('stack web-neubig, expected web-acme');
@@ -165,7 +165,7 @@ describe('a registration recorded under other names', () => {
     api.getPipelineById.mockResolvedValue({ success: true, data: { pipeline, registration: { ...DEPLOYED, identityMismatch: null } } });
     render(<PipelineDetailPage />);
     await screen.findAllByText('acme-web');
-    expect(screen.queryByText(/pipeline runners can't operate it/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/account connectors can't operate it/)).not.toBeInTheDocument();
   });
 });
 
@@ -183,7 +183,7 @@ describe('deleting a deployed pipeline says what happens to its stack', () => {
     await waitFor(() => expect(note).toHaveTextContent(/Production cannot remove it/));
     expect(note).toHaveTextContent(/stays in your AWS account/);
     expect(note).toHaveTextContent(/cdk destroy/);
-    expect(note).not.toHaveTextContent(/If its runner/);
+    expect(note).not.toHaveTextContent(/If its connector/);
   });
 
   it('its runner has deploys enabled: purging it later removes the stack through that runner (read from the link, for any viewer)', async () => {
@@ -196,11 +196,11 @@ describe('deleting a deployed pipeline says what happens to its stack', () => {
     expect(api.getPipelineRunners).not.toHaveBeenCalled();
   });
 
-  it('no runner linked: purging leaves the stack in the account', async () => {
+  it('no connector linked: purging leaves the stack in the account', async () => {
     api.getPipelineRunnerLink.mockResolvedValue({ success: true, data: { ...link, status: 'unlinked', runner: null } });
     const dialog = await openDelete();
     const note = await within(dialog).findByTestId('pipeline-stack-notice');
-    await waitFor(() => expect(note).toHaveTextContent(/No pipeline runner is linked to it/));
+    await waitFor(() => expect(note).toHaveTextContent(/No account connector is linked to it/));
     expect(note).toHaveTextContent(/stays in your AWS account/);
   });
 
@@ -208,7 +208,7 @@ describe('deleting a deployed pipeline says what happens to its stack', () => {
     api.getPipelineRunnerLink.mockRejectedValue(new Error('down'));
     const dialog = await openDelete();
     const note = await within(dialog).findByTestId('pipeline-stack-notice');
-    expect(note).toHaveTextContent(/If its runner has deploys enabled/);
+    expect(note).toHaveTextContent(/If its connector has deploys enabled/);
     expect(note).toHaveTextContent(/stays in your AWS account/);
   });
 

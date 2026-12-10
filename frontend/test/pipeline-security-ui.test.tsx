@@ -319,8 +319,8 @@ describe('PluginUpgradePanel', () => {
     await waitFor(() => expect(api.applyPluginUpgrades).toHaveBeenCalledWith({ pipelineIds: ['p1'], widen: false, steps: ['build/scan'], redeploy: true }));
     const result = await screen.findByTestId('upgrade-result');
     expect(result).toHaveTextContent('^1.5.2');
-    // The redeploy is a queued run request (the one response shape): it names the runner and links to the Runs tab.
-    expect(within(result).getByTestId('upgrade-redeploy-queued')).toHaveTextContent('Redeploy queued for runner Production');
+    // The redeploy is a queued run request (the one response shape): it names the connector and links to the Runs tab.
+    expect(within(result).getByTestId('upgrade-redeploy-queued')).toHaveTextContent('Redeploy queued for connector Production');
     expect(within(result).getByRole('link', { name: 'Runs tab' })).toHaveAttribute('href', '/dashboard/pipelines/p1?tab=runs');
     expect(within(result).getByText('Removable')).toBeInTheDocument();
     expect(onApplied).toHaveBeenCalled();

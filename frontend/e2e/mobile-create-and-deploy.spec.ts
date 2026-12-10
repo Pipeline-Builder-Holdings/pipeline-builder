@@ -57,7 +57,7 @@ test('at 390 px: the step-up, the deploy progress with Cancel, and a failed depl
   await expect(failure).toBeVisible({ timeout: 30_000 });
   await fitsWidth(failure, WIDTH);
   await fitsWidth(created.getByRole('button', { name: 'Retry on prod' }), WIDTH);
-  await fitsWidth(created.getByRole('button', { name: 'Change runner' }), WIDTH);
+  await fitsWidth(created.getByRole('button', { name: 'Change connector' }), WIDTH);
   await fitsWidth(created.getByRole('button', { name: 'Done' }), WIDTH);
   await noHorizontalScroll(page, created, WIDTH);
   expect(api.pageErrors).toEqual([]);

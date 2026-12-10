@@ -78,7 +78,7 @@ export function PipelineNamesModal({ initialProject, organization, onConfirm, on
       >
         <p className="text-fg-muted">
           The generated configuration has no project name. Registering, deploying and running the pipeline through a
-          pipeline runner need one, so check it before the pipeline is created.
+          account connector need one, so check it before the pipeline is created.
         </p>
         <FormField label="Project name" id={`${uid}-project`} error={error ?? undefined}>
           <Input

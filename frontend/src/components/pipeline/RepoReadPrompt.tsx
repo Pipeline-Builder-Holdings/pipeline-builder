@@ -32,10 +32,10 @@ export interface StoredTokenChoice {
  * (`runner_choice_required` keeps the choice: see `chooseRunnerCopy`.)
  */
 const STORED_TOKEN_UNAVAILABLE_COPY: Readonly<Record<Exclude<SourceOptionsUnavailableReason, 'runner_choice_required'> | 'token_missing', string>> = {
-  no_runner: 'No pipeline runner can read with the stored GitHub token yet.',
-  runner_unreachable: "The pipeline runner that reads with the stored GitHub token can't be reached right now.",
-  team_deploys_not_shared: "The pipeline runner that holds the stored GitHub token isn't shared with your team.",
-  rate_limited: 'Too many runner lookups right now — paste a token, or try again in a minute.',
+  no_runner: 'No account connector can read with the stored GitHub token yet.',
+  runner_unreachable: "The account connector that reads with the stored GitHub token can't be reached right now.",
+  team_deploys_not_shared: "The account connector that holds the stored GitHub token isn't shared with your team.",
+  rate_limited: 'Too many connector lookups right now — paste a token, or try again in a minute.',
   token_missing: 'No GitHub token is stored for your organization yet.',
 };
 
@@ -120,8 +120,8 @@ export function RepoReadPrompt({
   // and lists them only once a draft exists, so before one it says how to get there.
   const chooseRunner = offerStored && storedToken?.reason === 'runner_choice_required'
     ? (runnerChosen
-      ? 'Several pipeline runners can read it — Generate again to read through the one chosen under "Deploy with".'
-      : 'Several pipeline runners can read it — choose one under "Deploy with", then Generate again. "Deploy with" lists them once there is a draft: generate without inspecting first if there is none yet.')
+      ? 'Several account connectors can read it — Generate again to read through the one chosen under "Deploy with".'
+      : 'Several account connectors can read it — choose one under "Deploy with", then Generate again. "Deploy with" lists them once there is a draft: generate without inspecting first if there is none yet.')
     : null;
   // Why the stored token isn't a choice (only where it would have been one).
   const unavailable = storedToken && !storedTokenOffered(storedToken) && storedToken.reason
@@ -154,7 +154,7 @@ export function RepoReadPrompt({
           >
             {connections!.map((c) => <option key={c.arn} value={c.arn}>{c.name} ({SOURCE_CONNECTION_PROVIDERS[c.providerType].label})</option>)}
           </Select>
-          <p className="text-xs text-fg-subtle mt-1">A pipeline runner clones it in your AWS account with this connection; it also becomes the pipeline&apos;s source.</p>
+          <p className="text-xs text-fg-subtle mt-1">An account connector clones it in your AWS account with this connection; it also becomes the pipeline&apos;s source.</p>
         </div>
       )}
       {connectionProblem && (

@@ -80,7 +80,7 @@ Key-by-key:
 |---|---|---|
 | **user-token signing key** (ES256) | **platform only** | `deploy/*/certs/token-signing/token-signing.key` → k8s `token-signing-key` Secret; or AWS KMS under `TOKEN_SIGNING_KMS_KEY_ID` |
 | **per-service signing keys** (ES256) — internal service tokens | each service holds ONLY its own | `deploy/*/certs/service-keys/<svc>.key` → k8s `service-key-<svc>` Secret; public halves in `bundle.json` → `service-key-bundle` |
-| `SECRET_ENCRYPTION_KEY` (+ `_PREVIOUS`) | platform, pipeline (per-org runner signing keys) and plugin (security-notification secrets, submitter emails) | `.env`; k8s `app-secrets` Secret |
+| `SECRET_ENCRYPTION_KEY` (+ `_PREVIOUS`) | platform, pipeline (per-org connector signing keys) and plugin (security-notification secrets, submitter emails) | `.env`; k8s `app-secrets` Secret |
 | `ALERT_WEBHOOK_INSTANCE_TOKEN` (+ `_PREVIOUS`) | ops-center (verifier) + Alertmanager (sender) | `.env`; k8s `alertmanager-relay` Secret; ops-center's `ALERT_WEBHOOK_INSTANCES` JSON |
 | image-registry signing key | image-registry (signs) + the Docker registry (verifies) | `deploy/*/certs/image-registry-jwt.{key,crt}` (docker); k8s `registry-token-secret` |
 | **plugin-signing key** (cosign, EC P-256) — plugin images + SBOM attestations | **image-registry only** (signs); plugin holds the PUBLIC key (verifies) | `deploy/*/certs/plugin-signing/plugin-signing.key` → k8s `plugin-signing-key` Secret, or AWS KMS under `PLUGIN_SIGNING_KMS_KEY_ID`; public half `plugin-signing.pub` → `plugin-signing-public-key` |
@@ -334,7 +334,7 @@ dropped key refused, wrong-signer refused),
 ## `SECRET_ENCRYPTION_KEY`
 
 The AES-256-GCM master key behind every encrypted-at-rest secret. Platform,
-pipeline and plugin hold it (pipeline for the per-org runner signing keys,
+pipeline and plugin hold it (pipeline for the per-org connector signing keys,
 plugin for its own security-notification and ecosystem-submission secrets).
 **Eight** stores are migrated by the re-encryption tool, and they do not all
 migrate the same way:
@@ -345,12 +345,12 @@ migrate the same way:
 | `OrgIdpConfig.clientSecretEncrypted` | per-org SSO (OIDC) client secrets | `scripts/reencrypt-secrets.js` |
 | `UserTotp.secret` | each account's authenticator-app secret | `scripts/reencrypt-secrets.js` |
 | `saml_sp_keys.privateKeyEncrypted` | this deployment's SAML SP signing / encryption / test-marker keys | `scripts/reencrypt-secrets.js` |
-| `pipeline_runner_signing_keys.private_key_enc` (Postgres) | every org's runner signing keys | the pipeline re-encrypt job, which `scripts/reencrypt-secrets.js` calls — see [Runner signing keys](#master-key-rotation-and-the-re-encrypt-job) |
+| `pipeline_runner_signing_keys.private_key_enc` (Postgres) | every org's connector signing keys | the pipeline re-encrypt job, which `scripts/reencrypt-secrets.js` calls — see [Connector signing keys](#master-key-rotation-and-the-re-encrypt-job) |
 | `plugin_security_notification_prefs.webhook_secret` (Postgres) | an org's plugin-security webhook signing secret | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
 | `plugin_security_notification_prefs.external_email_enc` (Postgres) | an org's external security-notice address | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
 | `plugin_submissions.email_enc` (Postgres) | anonymous submitters' emails, for their transactional notices | the plugin re-encrypt job, which `scripts/reencrypt-secrets.js` calls |
 
-The tool covers **all eight**: the first four itself, the runner keys through
+The tool covers **all eight**: the first four itself, the connector keys through
 the pipeline service, and the three plugin columns through the plugin service
 (`POST /internal/plugins/secrets/reencrypt`, platform service token only). Two
 stores are not per-org — `UserTotp` is salted per USER (`user:<userId>`) and the
@@ -406,7 +406,7 @@ either `_PREVIOUS` form.
    ```
    It walks every org, every IdP config, every authenticator enrolment and the
    SAML SP keys, decrypts each through the fallback and rewrites under the
-   current key, then calls the pipeline service's runner-signing-key re-encrypt
+   current key, then calls the pipeline service's connector-signing-key re-encrypt
    and the plugin service's secret re-encrypt (a failure of either also makes
    it exit 1). It takes no arguments and refuses any, and records the run as
    one `admin.secrets.reencrypt` audit event. It exits **non-zero** and lists each row it
@@ -462,33 +462,33 @@ step 3 gates on `failures: 0` and why steps 4 and 5 are decided before it.
 under their own CMK, not this master, and their blobs carry a `kid`; the shared
 previous key is never applied to them. Rotating an org's CMK is a separate flow
 (`PUT /api/admin/orgs/:orgId/kms-config`, which re-encrypts that org inline,
-including its runner signing keys through the pipeline re-encrypt job; a
-runner-key failure answers 500 — see the recovery below). **Clearing it is the same migration:**
+including its connector signing keys through the pipeline re-encrypt job; a
+connector-key failure answers 500 — see the recovery below). **Clearing it is the same migration:**
 `DELETE /api/admin/orgs/:orgId/kms-config` falls the org back to the shared
 master, and since the org's platform secrets were wrapped under a key derived
 from its CMK — which the shared provider cannot open — the `DELETE` re-encrypts
-them under the shared provider exactly as a `PUT` does, runner signing keys
+them under the shared provider exactly as a `PUT` does, connector signing keys
 included. Both mutations behave identically on failure. If a stored platform
 secret can't be decrypted under the current provider the `PUT`/`DELETE` refuses
 with 409 and changes nothing. Repair that row, or retry with
 `?reencrypt=false`: that skips **only** the platform (MongoDB) secret
 re-encrypt, so the org's existing AI provider keys and SSO client secret become
-unreadable and must be re-entered. The runner signing key re-wrap still runs (it
+unreadable and must be re-entered. The connector signing key re-wrap still runs (it
 does not depend on the platform pass), and a failure there still answers 500. A
 failure **mid-flight** — the config already saved, the re-encrypt partly done —
 answers 500 and is audited as a failure: the change is NOT rolled back, so
 re-enter the affected secrets through their admin endpoints. If the message
-names the runner signing keys, the outgoing config is recorded on the org: once
+names the connector signing keys, the outgoing config is recorded on the org: once
 the cause is fixed (pipeline service reachable, CMK grant restored), use
 **Retry runner-key re-wrap** in the org's KMS config dialog (System admin org
 page → Per-org KMS, which shows the pending re-wrap), or call
 `POST /api/admin/orgs/:orgId/kms-config/runner-keys/reencrypt` (system admin,
 MFA session, step-up by passkey or authenticator code). It re-wraps the org's
-runner keys reading them under the current config, then the recorded outgoing
+connector keys reading them under the current config, then the recorded outgoing
 one, then the shared provider; it is safe to repeat, answers 409 when nothing is
 pending, and clears the record on success. Re-sending the same `PUT`, or
 `reencrypt-runner-keys --org`, cannot do this: neither knows the outgoing config.
-From the moment a change saves until its runner-key re-wrap succeeds (in the
+From the moment a change saves until its connector-key re-wrap succeeds (in the
 same request, or later through the retry route), further `PUT`/`DELETE` of the
 org's KMS config are refused with 409 CONFLICT.
 
@@ -930,13 +930,13 @@ re-run setup.
 
 ---
 
-## Runner signing keys (per org, Ed25519)
+## Connector signing keys (per org, Ed25519)
 
-Every organization has its own Ed25519 runner signing key. The pipeline service
-signs each run request it sends to a pipeline runner (a Lambda in the
-customer's own AWS account) with the key of the org that OWNS the runner: a
+Every organization has its own Ed25519 connector signing key. The pipeline service
+signs each run request it sends to an account connector (a Lambda in the
+customer's own AWS account) with the key of the org that OWNS the connector: a
 compact JWS, `alg: EdDSA`, `typ: pb-run+jwt`, valid for 600 seconds. A leaked
-or rotated key therefore affects that org's runners only. There is no
+or rotated key therefore affects that org's connectors only. There is no
 deployment-wide key, no key file, no Secret and no env setting for it.
 
 - **Where keys live.** One row per key in `pipeline_runner_signing_keys`. The
@@ -948,16 +948,16 @@ deployment-wide key, no key file, no Secret and no env setting for it.
   `GET /internal/kms-config/:orgId`). No route, log, audit entry or metric ever
   carries the private key, its ciphertext or the PEM: only key ids (RFC 7638
   thumbprints) and dates leave the service.
-- **Where runners read them.** Each runner fetches
+- **Where connectors read them.** Each connector fetches
   `GET /api/pipelines/runner/runners/<runnerId>/jwks.json` (public, no token,
-  `max-age=60`, rate-limited per runner id), built from its own `RUNNER_ID`. It
-  publishes the `next`, `active` and `retiring` keys of the runner owner's
-  effective key org. A runner caches it for 10 minutes and re-fetches on an
-  unknown `kid` at most once a minute. An unknown, revoked or malformed runner
-  id gets 404, which the runner treats as "no keys" and refuses everything.
+  `max-age=60`, rate-limited per connector id), built from its own `RUNNER_ID`. It
+  publishes the `next`, `active` and `retiring` keys of the connector owner's
+  effective key org. A connector caches it for 10 minutes and re-fetches on an
+  unknown `kid` at most once a minute. An unknown, revoked or malformed connector
+  id gets 404, which the connector treats as "no keys" and refuses everything.
 - **Who owns the key.** A root org always uses its own key. A sub-organization
   either **inherits** its nearest own-mode ancestor's key (the default) or
-  switches to its **own**. Runners a parent shares with its teams always use
+  switches to its **own**. Connectors a parent shares with its teams always use
   the parent's key. A parent's rotation therefore covers every team that
   inherits from it; its dialogs name those teams.
 - **States.** `next` (published, not signing yet) → `active` (signs) →
@@ -965,9 +965,9 @@ deployment-wide key, no key file, no Secret and no env setting for it.
   for audit with its private key wiped). At most one of each published state per
   org, enforced by partial unique indexes.
 
-The first key is created **active** when the first runner is registered under
+The first key is created **active** when the first connector is registered under
 an effective key org that has none (or from the card, or `--generate-key`,
-before that). For a root org that is its own first runner. A team switching to
+before that). For a root org that is its own first connector. A team switching to
 its own key gets its key at the switch (below), so it never has none. When a
 registration (`POST /pipelines/runners`) comes from a team that inherits, the
 API creates the **inherited-from org's** key, audited as
@@ -1004,19 +1004,19 @@ flowchart TD
     Lifecycle -.-> DB
 ```
 
-The key that signs is chosen from the runner row's owning org, never from the
+The key that signs is chosen from the connector row's owning org, never from the
 request: its effective key org is the org itself in own mode (every top-level
 org), else its nearest own-mode ancestor. Every replica caches the decrypted
 signer per owning org and drops it on a `runner-keys:invalidate` pub/sub
 message, re-checking the org's key version every 60 seconds in case a message
-was missed. The runner sweep (every 15 seconds, one replica at a time under a
+was missed. The connector sweep (every 15 seconds, one replica at a time under a
 leader lock) promotes and retires keys, so each step lands up to 15 seconds
 after its time. The pause stops runs, not key changes: key writes and the sweep keep
 running while it is on.
 
 ### Rotate an org's key (org admins)
 
-Org admins do this themselves, in **Settings → Organization → Pipelines → Pipeline runners →
+Org admins do this themselves, on the **Account connectors** page under **Connector settings →
 Signing key**, or with `pipeline-manager runner signing-key rotate`. Every key
 write needs `org_settings:write`, an MFA-grade session and a step-up, and is
 limited to 5 per org per hour. The limit fails closed: while its Redis store is
@@ -1026,10 +1026,10 @@ changes), so an admin can rotate or revoke during an incident. The server
 enforces the timing, not the operator.
 
 1. **Rotate.** A new `next` key is published at once with
-   `activates_at = now + 10 minutes`, which covers the runner's 10-minute JWKS
+   `activates_at = now + 10 minutes`, which covers the connector's 10-minute JWKS
    cache and the route's 60-second cache. Cancel it (Cancel rotation, or
    `DELETE …/signing-key/rotate`) any time before it activates.
-2. **Promote** (automatic). The runner sweep, every 15 seconds under its
+2. **Promote** (automatic). The connector sweep, every 15 seconds under its
    leader lock, makes the new key `active` and the old one `retiring` with
    `retire_after = now + 1 hour`, at most 15 seconds after `activates_at`.
 3. **Finish** (automatic, or **Finish now**). The sweep retires the old key once
@@ -1043,9 +1043,9 @@ to admins of every inheriting team (retire, cancel and finish send none), and
 the steps write `pipeline.runner.key.rotate`, `.promote` and `.retire` audit
 entries carrying key ids only.
 
-**Verify** — the runner's JWKS lists the old and new key between steps 1 and 3
-and only the new one after; **Test** on the runner card answers `pong`
-throughout; `deploy/bin/runner-smoke.sh` checks the per-runner JWKS end to end.
+**Verify** — the connector's JWKS lists the old and new key between steps 1 and 3
+and only the new one after; **Test** in the connector's row on the Account connectors page answers `pong`
+throughout; `deploy/bin/runner-smoke.sh` checks the per-connector JWKS end to end.
 
 **Rollback** — cancel before step 2. After promotion, rotate again.
 
@@ -1062,8 +1062,8 @@ from …** on the card) is refused for a root org (409
 
 - **Inherit → own.** The team's first key is created `next` and published next
   to the parent's keys; it signs after 10 minutes, and the parent's keys leave
-  the team's runners' JWKS 1 hour later.
-- **Own → inherit.** The parent's keys are published for the team's runners for
+  the team's connectors' JWKS 1 hour later.
+- **Own → inherit.** The parent's keys are published for the team's connectors for
   10 minutes, then signing switches to the parent; the team's keys go
   `retiring` and are retired after 1 hour.
 - **Ancestry change** (a team moved under another parent, or its parent
@@ -1076,12 +1076,12 @@ from …** on the card) is refused for a root org (409
   `next` key, or creates a new active one. Every replica drops the cached key
   at once through Redis pub/sub (`runner-keys:invalidate`), with a 60-second
   version poll as the backstop, and signs every later delivery with the new
-  key. A runner keeps trusting the revoked key until it next fetches its JWKS:
+  key. A connector keeps trusting the revoked key until it next fetches its JWKS:
   on the first request signed with the new (unknown) key id, or at the latest
   when its 10-minute cache expires. That refetch happens at most once a minute,
-  so a request reaching a runner within a minute of its previous fetch fails
+  so a request reaching a connector within a minute of its previous fetch fails
   with `SIGNATURE_INVALID`, which is not retried (and a health ping refused that
-  way marks the runner unhealthy until the next ping succeeds).
+  way marks the connector unhealthy until the next ping succeeds).
 - **One org, by an operator.** `POST /api/pipelines/admin/orgs/<orgId>/runner-signing-key/revoke`
   (system org, `orgs:manage`, MFA-grade, step-up; audited as
   `pipeline.runner.key.system_revoke` naming the operator) does the same for
@@ -1092,8 +1092,8 @@ from …** on the card) is refused for a root org (409
   org in inherit mode (409 `RUNNER_KEY_INHERITED`). The ops-center **Runner signing keys** page lists every org's mode,
   active key id, age, rotation state and whether its key is unreadable.
 - **Every org at once.** The system-org **Pause all pipeline runs** toggle
-  (`PUT /api/pipelines/admin/runner-deliveries`, audited) stops all runner
-  traffic without a restart. Runners are the only execution path, so this
+  (`PUT /api/pipelines/admin/runner-deliveries`, audited) stops all connector
+  traffic without a restart. Connectors are the only execution path, so this
   pauses every pipeline run on the deployment: nothing is signed or delivered,
   runs answer 409 `RUNNERS_UNAVAILABLE` (`details.reason: paused`), and pipeline pages show a banner. A
   run request is good for only 10 minutes, so nothing queued before the pause
@@ -1102,7 +1102,7 @@ from …** on the card) is refused for a root org (409
 
 ### Master-key rotation and the re-encrypt job
 
-The runner keys are wrapped under the same secret encryption as platform's
+The connector keys are wrapped under the same secret encryption as platform's
 stores, so a [`SECRET_ENCRYPTION_KEY`](#secret_encryption_key) rotation or an
 org's per-org KMS change must re-wrap them too. Platform's Mongo re-encrypt does
 not reach Postgres, so the pipeline service has its own job,
@@ -1113,7 +1113,7 @@ token only).
   `scripts/reencrypt-secrets.js` (step 3 of the
   [`SECRET_ENCRYPTION_KEY`](#secret_encryption_key) steps) calls it after its
   own re-encrypt, and so do the org KMS config `PUT`/`DELETE
-  /api/admin/orgs/:orgId/kms-config` mutations. A runner-key failure fails
+  /api/admin/orgs/:orgId/kms-config` mutations. A connector-key failure fails
   them: the script exits 1 and the `PUT`/`DELETE` answer 500. Fix it and
   re-run before clearing `SECRET_ENCRYPTION_KEY_PREVIOUS` or the old KMS grant.
 - **To run it by hand**, inside a pipeline container (so it has the same key
@@ -1154,9 +1154,10 @@ master-key rotation.
 
 If an org's effective key can't be decrypted (a master changed without the
 re-encrypt job, a rotated or disabled per-org KMS key, a lost `kms:Decrypt`
-grant), that org's runner registrations, endpoint changes, tests and
+grant), that org's connector registrations, endpoint changes, tests and
 deliveries fail closed with 409 `RUNNER_KEY_UNREADABLE` (a delivery fails the
-run request) and its card tells its admins to contact you. Key writes never
+run request) and the signing key card under **Connector settings** on the
+Account connectors page tells its admins to contact you. Key writes never
 read the old key, so a revoke still works (step 3); they fail the same way only
 when the new key can't be encrypted either. Other
 orgs are unaffected. `pipeline_runner_signing_keys_unreadable` goes above zero
@@ -1164,7 +1165,7 @@ and `RunnerSigningKeyUnreadable` (critical) fires.
 
 A **transient** key-service failure is not an unreadable key: when platform
 can't answer the org's per-org KMS config lookup, or KMS itself is unreachable,
-throttled or answers 5xx, runner writes, key writes and runs answer 409
+throttled or answers 5xx, connector writes, key writes and runs answer 409
 `RUNNERS_UNAVAILABLE` with `details.reason: key_service` ("Runs can't be
 signed right now because the key service is unreachable. Queued runs retry
 automatically." — never the operator-pause message, which only the pause toggle
@@ -1174,22 +1175,22 @@ a real decrypt failure of the stored ciphertext (a wrong master, a tampered or
 wrong-org blob, or KMS refusing the ciphertext or the grant) is
 `RUNNER_KEY_UNREADABLE`.
 
-1. Find the org: ops-center → **Runner signing keys**, filter *unreadable*.
+1. Find the org: ops-center → **Connector signing keys**, filter *unreadable*.
 2. If the old master or KMS key still exists, put it back as
    `SECRET_ENCRYPTION_KEY_PREVIOUS` (or restore the org's KMS grant), restart
    pipeline and run the re-encrypt job until `failures` is empty.
 3. If it is gone, revoke the org's key from the system org. A fresh key is
-   created active; the org's runners pick it up from their JWKS, so nothing
+   created active; the org's connectors pick it up from their JWKS, so nothing
    changes in the customer's account.
 
 ### Deploy grants and sessions
 
-A [deploy through a runner](../aws-deployment.md#deploying-a-pipeline-through-a-runner) uses two
+A [deploy through a connector](../aws-deployment.md#deploying-a-pipeline-through-a-connector) uses two
 platform credentials, neither of which is rotated, because neither lives long enough to need it:
 
 | Credential | Lifetime | Where it is |
 |---|---|---|
-| Deploy grant (`pb_dg_…`, 32 random bytes) | **Single use**, and expires after the deploy project's queue timeout (30 min) plus a 15-minute provisioning margin, never less than the 10-minute delivery lifetime. | Minted when the deploy is queued; the platform stores its sha256 and a copy encrypted with the org's secret key (for re-signing on redelivery), wiped at the exchange or at any terminal status. It rides inside the signed request; the runner Lambda KMS-encrypts it (key `DeployGrantKey` in the runner stack, context `{runnerId, purpose: deploy-grant, requestId}`, so it decrypts only for its own request) before `StartBuild`, so the account only ever sees ciphertext. The job decrypts it, exchanges it and scrubs it from its environment. |
+| Deploy grant (`pb_dg_…`, 32 random bytes) | **Single use**, and expires after the deploy project's queue timeout (30 min) plus a 15-minute provisioning margin, never less than the 10-minute delivery lifetime. | Minted when the deploy is queued; the platform stores its sha256 and a copy encrypted with the org's secret key (for re-signing on redelivery), wiped at the exchange or at any terminal status. It rides inside the signed request; the connector Lambda KMS-encrypts it (key `DeployGrantKey` in the connector stack, context `{runnerId, purpose: deploy-grant, requestId}`, so it decrypts only for its own request) before `StartBuild`, so the account only ever sees ciphertext. The job decrypts it, exchanges it and scrubs it from its environment. |
 | Deploy session (`pb_ds_…`) | Until the deploy's deadline (`RUNNER_DEPLOY_DEADLINE_MINUTES`), and **revoked at any terminal status** (its hash is nulled). | Returned once by the exchange (`Cache-Control: no-store`, body only). It reaches only that deploy's facade under `/api/pipelines/runner/deploys/:requestId/…` (the path id must match). |
 
 Nothing to rotate: a leaked grant is useless once exchanged or expired, and a leaked session dies with its deploy.
@@ -1198,23 +1199,23 @@ An exchange after expiry is refused as `DEPLOY_GRANT_EXPIRED` (`reason="expired"
 **Responding to `RunnerDeployGrantReuse`** (critical: a grant was presented again after its exchange,
 `pipeline_runner_deploy_grant_rejections_total{reason="reused"}`):
 
-1. Find the deploy: the `pipeline.deploy.grant_reuse` audit event names the pipeline, request and runner (system actor).
+1. Find the deploy: the `pipeline.deploy.grant_reuse` audit event names the pipeline, request and connector (system actor).
    The original exchange already succeeded, so the deploy itself ran under its own session.
 2. Cancel the deploy if it is still running (pipeline page → **Cancel deploy**, or `POST /pipelines/:id/deploys/:requestId/cancel`):
    that revokes its session. A finished deploy's session is already revoked.
-3. In the runner's account, treat the replay as a sign that something other than the job decrypted the grant:
+3. In the connector's account, treat the replay as a sign that something other than the job decrypted the grant:
    check CloudTrail for `kms:Decrypt` on `DeployGrantKey` by any principal other than the stack's DeployRole
    (the key policy allows only it), for edits to the key policy, the DeployRole or the DeployProject, and for
    `StartBuild` calls not made by the RunnerRole.
-4. If the account is suspect, turn deploys off for that runner (re-run `pipeline-manager infra setup-account` without
-   `--deploy`) or revoke it from **Settings → Organization → Pipelines → Pipeline runners**, and review the
+4. If the account is suspect, turn deploys off for that connector (re-run `pipeline-manager infra setup-account` without
+   `--deploy`) or revoke it on the **Account connectors** page, and review the
    stacks its deploys created (`pb.pipeline-id` tags).
 5. A job that ran twice (a CodeBuild retry) also triggers it: its second exchange is refused and it fails
    `DEPLOY_GRANT_REJECTED` without deploying. Confirm with the build history of `pipeline-builder-runner-deploy-<runnerId>`.
 
-### Accepted runner URL hosts
+### Accepted connector URL hosts
 
-A runner's URL must be `https://` with no user-info, no port and no fragment, and
+A connector's URL must be `https://` with no user-info, no port and no fragment, and
 its host must match one of:
 
 | Kind | Host pattern |
@@ -1224,7 +1225,7 @@ its host must match one of:
 | API Gateway (China regions) | `<id>.execute-api.<region>.amazonaws.com.cn` |
 
 Anything else is refused at registration (and the address is SSRF-checked at
-delivery), so a runner cannot be pointed at an in-cluster or arbitrary host.
+delivery), so a connector cannot be pointed at an in-cluster or arbitrary host.
 
 ---
 

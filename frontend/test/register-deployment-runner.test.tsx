@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Register deployment dialog names the pipeline runner the pipeline is
+ * The Register deployment dialog names the account connector the pipeline is
  * registered with: with only one runner (e.g. `default`) it asks to register
  * with that one; with several it lists them (an unreachable one can't be
  * picked) and asks which; with none it says why and registers without one. A
@@ -63,7 +63,7 @@ describe('the deployed names', () => {
   it('has no stack name field and sends only the id, region and runner — the server derives the names', async () => {
     getRegisterRunners.mockResolvedValue(facts([runner('run-default', 'default')]));
     const { onRegistered } = open();
-    await screen.findByText(/with the pipeline runner/);
+    await screen.findByText(/with the account connector/);
     expect(screen.queryByLabelText(/Stack name/)).not.toBeInTheDocument();
     expect(screen.getByText(/derived from the pipeline's project and organization/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Register with default' }));
@@ -84,7 +84,7 @@ describe('a registration under other names', () => {
     });
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Register with default' }));
-    const warning = await screen.findByText(/pipeline runners can't operate it/);
+    const warning = await screen.findByText(/account connectors can't operate it/);
     expect(warning.closest('div')).toHaveTextContent('Deployed as system-axum-pipeline, expected acme-axum-pipeline');
     // Same stack name: not repeated.
     expect(warning.closest('div')).not.toHaveTextContent('stack axum-acme');
@@ -96,7 +96,7 @@ describe('choosing the runner', () => {
     getRegisterRunners.mockResolvedValue(facts([runner('run-default', 'default')]));
     const { onRegistered } = open();
 
-    expect(await screen.findByText(/with the pipeline runner/)).toHaveTextContent('Register axum-pipeline with the pipeline runner default?');
+    expect(await screen.findByText(/with the account connector/)).toHaveTextContent('Register axum-pipeline with the account connector default?');
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Register with default' }));
 
@@ -168,17 +168,17 @@ describe('why there is no runner', () => {
     expect(registerPipelineDeployment.mock.calls[0]![0]).not.toHaveProperty('runnerId');
   });
 
-  it('no runner at all: says so and links to runner setup', async () => {
+  it('no connector at all: says so and links to Account connectors', async () => {
     getRegisterRunners.mockResolvedValue(facts([]));
     open();
-    expect(await screen.findByText(/Your organization has no pipeline runner/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Set up a pipeline runner' })).toBeInTheDocument();
+    expect(await screen.findByText(/Your organization has no account connector/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Install an account connector' })).toHaveAttribute('href', '/dashboard/runners');
   });
 
   it('the only runner is unreachable: says so, and registers without it', async () => {
     getRegisterRunners.mockResolvedValue(facts([runner('run-default', 'default', { health: 'unreachable' })]));
     open();
-    expect(await screen.findByText('The pipeline runner default is unreachable.')).toBeInTheDocument();
+    expect(await screen.findByText('The account connector default is unreachable.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Register' }));
     await waitFor(() => expect(registerPipelineDeployment).toHaveBeenCalled());
     expect(registerPipelineDeployment.mock.calls[0]![0]).not.toHaveProperty('runnerId');
@@ -253,7 +253,7 @@ describe('the link outcome', () => {
     for (let i = 0; i <= LINK_POLL_TRIES; i++) {
       await act(async () => { await jest.advanceTimersByTimeAsync(LINK_POLL_MS); });
     }
-    expect(await screen.findByText('Registered. The runner is still looking for it.')).toBeInTheDocument();
+    expect(await screen.findByText('Registered. The connector is still looking for it.')).toBeInTheDocument();
     expect(getPipelineRunnerLink).toHaveBeenCalledTimes(LINK_POLL_TRIES);
   });
 

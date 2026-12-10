@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-installing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 898f69961b56e8f84c750a1659b606f4798306ab881198d635e80f6ec56dcd39
+// SOURCE-SHA256: bf698d940d8567a473181608b9e513a29a31e3f424a80163a22ec41f29b446fa
 // SPDX-License-Identifier: Apache-2.0
 import { PackagePlus } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -511,11 +511,11 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Every redeploy goes through your organization's runner. A pipeline whose runner is unhealthy is skipped, retried in a later wave (at most hourly), and counted separately. \"Its runner\" is the runner the pipeline is linked to or, when it isn't linked yet, every runner it could be routed to (your organization's own, then the ones your parent organizations share). After 7 days of unhealthy-runner skips the pipeline ends as Move failed (runner_unhealthy_expired)."
+          "content": "Every redeploy goes through your organization's connector. A pipeline whose connector is unhealthy is skipped, retried in a later wave (at most hourly), and counted separately. \"Its connector\" is the connector the pipeline is linked to or, when it isn't linked yet, every connector it could be routed to (your organization's own, then the ones your parent organizations share). After 7 days of unhealthy-connector skips the pipeline ends as Move failed (runner_unhealthy_expired)."
         },
         {
           "type": "text",
-          "content": "A move whose redeploy did not start (a run was already starting in the duplicate window, or the runner refused it) shows Moved, redeploy pending (moved_pending_redeploy). Its wave doesn't count as finished, and the rollout isn't reported done, until a retried redeploy starts. The redeploy is retried every 10 minutes, up to 6 attempts in all, then the pipeline ends as Move failed (redeploy_retries_exhausted). Its config stays on the fix; run it to deploy. The rollout summary counts these (movedPendingRedeploy) and the waiting ones (waitingChangeRequest)."
+          "content": "A move whose redeploy did not start (a run was already starting in the duplicate window, or the connector refused it) shows Moved, redeploy pending (moved_pending_redeploy). Its wave doesn't count as finished, and the rollout isn't reported done, until a retried redeploy starts. The redeploy is retried every 10 minutes, up to 6 attempts in all, then the pipeline ends as Move failed (redeploy_retries_exhausted). Its config stays on the fix; run it to deploy. The rollout summary counts these (movedPendingRedeploy) and the waiting ones (waitingChangeRequest)."
         },
         {
           "type": "text",

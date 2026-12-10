@@ -169,10 +169,10 @@ describe('RepoReadPrompt', () => {
   it('says why the stored token can\'t read it, for every reason the server gives', () => {
     const cases: Array<[string, RegExp]> = [
       ['token_missing', /^No GitHub token is stored for your organization yet/],
-      ['no_runner', /^No pipeline runner can read with the stored GitHub token yet/],
-      ['runner_unreachable', /^The pipeline runner that reads with the stored GitHub token can't be reached right now/],
-      ['team_deploys_not_shared', /^The pipeline runner that holds the stored GitHub token isn't shared with your team/],
-      ['rate_limited', /^Too many runner lookups right now/],
+      ['no_runner', /^No account connector can read with the stored GitHub token yet/],
+      ['runner_unreachable', /^The account connector that reads with the stored GitHub token can't be reached right now/],
+      ['team_deploys_not_shared', /^The account connector that holds the stored GitHub token isn't shared with your team/],
+      ['rate_limited', /^Too many connector lookups right now/],
     ];
     for (const [reason, copy] of cases) {
       const { unmount } = render(<RepoReadPrompt {...base} mode="token" storedToken={{ available: false, reason }} />);

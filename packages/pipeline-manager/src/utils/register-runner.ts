@@ -21,21 +21,21 @@ function runnerName(r: RegisterRunner): string {
  */
 export function pickRegisterRunner(facts: Pick<RegisterRunnersDto, 'available' | 'unavailableReason' | 'runners'>, wanted: string): RegisterRunner {
   if (!facts.available) {
-    throw new Error(`No pipeline runner can link it right now (${facts.unavailableReason ?? 'paused'}). Register it without --runner; a runner links it once runners are back.`);
+    throw new Error(`No connector can link it right now (${facts.unavailableReason ?? 'paused'}). Register it without --runner; a connector links it once connectors are back.`);
   }
   const key = wanted.trim().toLowerCase();
   const byId = facts.runners.find((r) => r.id.toLowerCase() === key);
   const matches = byId ? [byId] : facts.runners.filter((r) => r.label.toLowerCase() === key);
   if (matches.length === 0) {
     const known = facts.runners.map(runnerName);
-    throw new Error(`No pipeline runner "${wanted}" can register this pipeline. ${known.length ? `Choose one of: ${known.join(', ')}.` : 'Your organization has no pipeline runner.'}`);
+    throw new Error(`No account connector "${wanted}" can register this pipeline. ${known.length ? `Choose one of: ${known.join(', ')}.` : 'Your organization has no account connector.'}`);
   }
   if (matches.length > 1) {
-    throw new Error(`"${wanted}" names more than one pipeline runner (${matches.map((r) => `${runnerName(r)}: ${r.id}`).join('; ')}). Pass its id.`);
+    throw new Error(`"${wanted}" names more than one connector (${matches.map((r) => `${runnerName(r)}: ${r.id}`).join('; ')}). Pass its id.`);
   }
   const runner = matches[0]!;
   if (runner.health !== 'healthy') {
-    throw new Error(`The pipeline runner ${runnerName(runner)} is unreachable. Register it without --runner, or once the runner answers again.`);
+    throw new Error(`The connector ${runnerName(runner)} is unreachable. Register it without --runner, or once the connector answers again.`);
   }
   return runner;
 }

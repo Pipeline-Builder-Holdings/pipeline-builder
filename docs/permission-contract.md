@@ -451,6 +451,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | POST | `/pipelines/runners/:id/test` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/runners/:id/upgrade` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | GET | `/pipelines/runners/:id/upgrade` | `any(org_settings:write)` |
+| pipeline | POST | `/pipelines/runners/upgrades` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/runners/signing-key` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/runners/signing-key/rotate` | `any(org_settings:write) + aal2 + step-up(any)` |
 | pipeline | DELETE | `/pipelines/runners/signing-key/rotate` | `any(org_settings:write) + aal2 + step-up(any)` |

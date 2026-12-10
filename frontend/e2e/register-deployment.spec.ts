@@ -40,7 +40,7 @@ test('register a deployed pipeline with its only runner, and see it linked', asy
   await page.getByRole('button', { name: 'Register deployment' }).click();
 
   const dialog = page.getByRole('dialog', { name: 'Register deployment' });
-  await expect(dialog.getByText('Register system-axum_rust-pipeline with the pipeline runner default?')).toBeVisible();
+  await expect(dialog.getByText('Register system-axum_rust-pipeline with the account connector default?')).toBeVisible();
   await expect(dialog.getByLabel(/Region/)).toHaveValue('us-east-1');
   await expect(dialog.getByLabel(/Stack name/)).toHaveCount(0);
   await expect(dialog.getByText(/derived from the pipeline's project and organization/)).toBeVisible();

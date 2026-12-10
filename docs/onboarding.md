@@ -97,7 +97,7 @@ additional organization.
 | 4 | Create an access key | — you do this | `auth pat` |
 | 5 | Store the service-account keys *(AWS)* | ✅ `--with-events` | `infra store-token` (×4: platform, `registry:push`, `pipeline_registry:write`, `reporting:ingest`) |
 | 6 | Set up event reporting *(AWS)* | ✅ `--with-events` | `infra setup-account` |
-| 6b | Install a pipeline runner *(before your first Run; one per AWS account)* | — run in that account | `infra setup-account` |
+| 6b | Install an account connector *(before your first Run; one per AWS account)* | — run in that account | `infra setup-account` |
 | 7 | Create your first pipeline | — you do this | Dashboard / CLI / CDK |
 
 Steps 5–6 apply to the AWS targets (EC2/EKS), where pipelines run on CodePipeline
@@ -310,22 +310,22 @@ Full detail: [Deploy EventBridge Reporting Infrastructure](aws-deployment.md#3-s
 
 ---
 
-## Step 6b — Install a pipeline runner *(before your first Run)*
+## Step 6b — Install an account connector *(before your first Run)*
 
-**Install a runner before you run your first pipeline.** Runners are the only
+**Install a connector before you run your first pipeline.** Connectors are the only
 way the platform starts and stops pipelines: it never has pipelines in its own
 AWS account and holds no CodePipeline access, so Run on a pipeline whose
-account has no runner answers `NO_RUNNER` and links back here. `provision` does
-not install one, because the runner lives in the account your pipelines deploy
+account has no connector answers `NO_RUNNER` and links back here. `provision` does
+not install one, because the connector lives in the account your pipelines deploy
 to, with that account's credentials.
 
-A runner is a small Lambda in **your** account. The platform queues run
-requests and pushes them, signed, to the runner's Function URL; the runner finds
+A connector is a small Lambda in **your** account. The platform queues run
+requests and pushes them, signed, to the connector's Function URL; the connector finds
 the pipeline by its `pb.pipeline-id` tag and starts or stops it with its own
 role. The platform holds no AWS access to the account, no account number, and
-the runner holds no platform credential. **One runner per AWS account per
+the connector holds no platform credential. **One connector per AWS account per
 organization** covers every region it lists; `setup-account` refuses a second one
-of your org in an account and warns when another org's runner is already there
+of your org in an account and warns when another org's connector is already there
 (a shared AWS account is a shared trust boundary: give each org distinct
 `--allowed-prefixes` values). Run this once per AWS account, with
 credentials for that account (an org admin with `org_settings:write`; it asks
@@ -337,34 +337,49 @@ pipeline-manager auth login
 pipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --name "Prod — US East"
 ```
 
-It registers the runner with the platform, deploys its stack and runs a test.
-Your organization's first runner also creates its **runner signing key**: every
-run request is signed with it, and only your org's runners trust it. View and
-rotate it on the **Signing key** card, or with
+It registers the connector with the platform, deploys its stack and runs a test.
+Your organization's first connector also creates its **connector signing key**: every
+run request is signed with it, and only your org's connectors trust it. View and
+rotate it on the **Signing key** card (**Connector settings** on the
+**Account connectors** page), or with
 `pipeline-manager runner signing-key status|rotate|finish`. A team uses its
-parent's shared runners and key with no setup; a team's first runner creates
-its top-level organization's key if that organization has none yet. Manage runners under **Settings → Organization → Pipelines → Pipeline runners**;
-remove one with `pipeline-manager infra remove-account`.
+parent's shared connectors and key with no setup; a team's first connector creates
+its top-level organization's key if that organization has none yet. Remove one
+with `pipeline-manager infra remove-account`.
+
+**Manage connectors on the Account connectors page** (`/dashboard/runners`,
+**Account connectors** under Organization in the sidebar; `org_settings:write`).
+It is the only place a connector is viewed and managed, and every change asks
+for a step-up. **Install a connector** there shows the same command with your
+region and name filled in (and the platform's egress addresses, for
+`--api-gateway`); with no connector yet, the empty page offers it. Each row has
+one **Status**, worst first (Account changed, Unreachable, Reporting failing,
+Deploys off, Setup not finished, Healthy), and expands to the connector's
+details and actions: **Test**, **Make default**, **Rename**, **Revoke**, sharing
+with teams, **Enable deploys in AWS** and **Upgrade**. **Connector settings**
+opens the signing key card. Settings → Organization → Pipelines shows only a
+one-line summary that links here. Full detail:
+[The Account connectors page](aws-deployment.md#the-account-connectors-page).
 
 **Let the dashboard deploy new pipelines (optional).** Add `--deploy` to
 `setup-account` (after `infra store-token --scope registry:push --region <stack-region>`
-and `infra bootstrap` in each allowlisted region, or pass `--bootstrap`) and the runner can also deploy a
+and `infra bootstrap` in each allowlisted region, or pass `--bootstrap`) and the connector can also deploy a
 never-deployed pipeline into its account: the create form's **Create and deploy**
-(its **Deploy with** shows the runner) and a new pipeline's page then offer
-**Deploy to *runner* (*region*)** behind a step-up, with no AWS credentials on
+(its **Deploy with** shows the connector) and a new pipeline's page then offer
+**Deploy to *connector* (*region*)** behind a step-up, with no AWS credentials on
 your machine. Deploying needs a two-factor session (sign in with a passkey or an
-authenticator app), and you get an inbox notification when the deploy finishes. No CLI at hand? A runner without deploys shows **Enable deploys in
+authenticator app), and you get an inbox notification when the deploy finishes. No CLI at hand? A connector without deploys shows **Enable deploys in
 AWS**, which opens its stack's Update page in the CloudFormation console with
 `EnableDeploy=true` and the checklist to finish first. What a deploy may
 create is limited by the account's CDK bootstrap execution policy. Full detail:
-[Deploying a pipeline through a runner](aws-deployment.md#deploying-a-pipeline-through-a-runner).
+[Deploying a pipeline through a connector](aws-deployment.md#deploying-a-pipeline-through-a-connector).
 
 Prefer no
 inbound endpoint? Use `pipeline-manager pipeline run --id <pipelineId>` (and
 `pipeline stop`) with your own AWS credentials instead. Full detail:
-[Cross-account pipeline runner](aws-deployment.md#cross-account-pipeline-runner).
+[Cross-account connector](aws-deployment.md#cross-account-connector).
 
-> Runners are available to every org; there is no feature to request and
+> Connectors are available to every org; there is no feature to request and
 > nothing for the platform operator to configure.
 
 ---
@@ -378,13 +393,13 @@ Five ways in — pick whichever fits ([Developer Guide → Five Ways](developer-
 - **CLI** — `pipeline-manager pipeline create` then `pipeline synth` / `pipeline deploy` (needs [local deploy prerequisites](pipeline-manager.md#prerequisites-for-local-pipeline-deploys)).
 
 A pipeline created in the dashboard is a config until it is deployed. With a
-deploy-enabled runner (Step 6b) the create flow deploys it for you; otherwise
+deploy-enabled connector (Step 6b) the create flow deploys it for you; otherwise
 deploy it with `pipeline-manager pipeline deploy --id <pipelineId>`. A pipeline
 generated from a Git URL (or from a prompt naming a GitHub repository) reads the
 repository through an **AWS CodeConnections connection** or, on github.com, the
 stored GitHub token: create a connection for your Git provider in the AWS console
 (Developer Tools → Settings → Connections) before you start. The review's
-**Source connection** lists the connections the **Deploy with** runner's account
+**Source connection** lists the connections the **Deploy with** connector's account
 has for the repository's host; one still pending or in error links to its AWS
 console page, and **Check again** picks it up once it is available. You can also
 paste a connection ARN. Deploying from the dashboard needs a two-factor session:
@@ -410,7 +425,7 @@ loaded as a starting point — remember each GitHub-source sample needs the org'
 - **Catalog loaded** — plugins, compliance rules, and samples appear (from `provision --with-all` or `init-platform.sh`).
 - **Org is active** — it appears on the Organizations page; you're the owner.
 - **Token stored** *(AWS)* — `pipeline-manager audit tokens` shows the platform token, not expiring soon.
-- **Events flowing** *(AWS)* — after a pipeline runs, the **Reports** page shows executions, and the connector's reporting line on the **Pipeline runners** page shows a recent last event with 0 failed.
+- **Events flowing** *(AWS)* — after a pipeline runs, the **Reports** page shows executions, and the connector's reporting line on the **Account connectors** page shows a recent last event with 0 failed.
 
 ## Next steps
 

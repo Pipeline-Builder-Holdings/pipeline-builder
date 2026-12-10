@@ -27,18 +27,18 @@ describe('pickRegisterRunner', () => {
   it('names the runners it could have picked when none matches', () => {
     expect(() => pickRegisterRunner(facts([runner(DEFAULT, 'default'), runner(PROD, 'shared', { isOwn: false, ownerOrgName: 'Parent' })]), 'nope'))
       .toThrow('Choose one of: default, shared (shared by Parent).');
-    expect(() => pickRegisterRunner(facts([]), 'default')).toThrow('Your organization has no pipeline runner.');
+    expect(() => pickRegisterRunner(facts([]), 'default')).toThrow('Your organization has no account connector.');
   });
 
   it('asks for the id when a label names more than one runner', () => {
     const f = facts([runner(DEFAULT, 'default'), runner(PROD, 'default', { isOwn: false, ownerOrgName: 'Parent' })]);
-    expect(() => pickRegisterRunner(f, 'default')).toThrow(/names more than one pipeline runner.*Pass its id/);
+    expect(() => pickRegisterRunner(f, 'default')).toThrow(/names more than one connector.*Pass its id/);
     expect(pickRegisterRunner(f, PROD).id).toBe(PROD);
   });
 
   it('refuses an unreachable runner, and any runner while runners are unavailable', () => {
-    expect(() => pickRegisterRunner(facts([runner(DEFAULT, 'default', { health: 'unreachable' })]), 'default')).toThrow(/is unreachable/);
-    expect(() => pickRegisterRunner(facts([runner(DEFAULT, 'default')], false), 'default')).toThrow(/No pipeline runner can link it right now \(paused\)/);
+    expect(() => pickRegisterRunner(facts([runner(DEFAULT, 'default', { health: 'unreachable' })]), 'default')).toThrow(/The connector .* is unreachable/);
+    expect(() => pickRegisterRunner(facts([runner(DEFAULT, 'default')], false), 'default')).toThrow(/No connector can link it right now \(paused\)/);
   });
 });
 

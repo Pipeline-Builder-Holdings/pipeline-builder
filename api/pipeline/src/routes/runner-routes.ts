@@ -19,6 +19,11 @@
  *          queued upgrade (QueuedRunnerUpgradeDto: the upgrade's fields and `reused`, true when one was already in
  *          flight; no version list — `GET /pipelines/runners` carries `latestRunnerVersion`). RUNNER_UPGRADES_PER_HOUR per org (in the service, so a
  *          reused or refused request spends no slot; 429 RUNNER_UPGRADE_RATE_LIMITED). Audited request / refusal.
+ * - POST   /pipelines/runners/upgrades                Upgrade all: { runnerIds } (1..RUNNER_BULK_UPGRADE_MAX, unique) requested in
+ *          order behind ONE step-up (a step-up token is single-use, so one per connector would mean a dialog each) → 200
+ *          { results } (BulkRunnerUpgradeDto), one per connector: its queued upgrade, or the refusal the route above would
+ *          answer (the hourly limit included, so a batch past it is refused per connector). Each audited
+ *          pipeline.runner.upgrade.request with { bulk: true, batchId }.
  * - GET    /pipelines/runners/:id/upgrade             its latest upgrade, or null (no step-up).
  * - PUT    /pipelines/runners/default                 make { runnerId } the org's default connector (own, or a parent's
  *          shared for deploys); DELETE clears it. Audited old → new.
@@ -69,6 +74,7 @@ import {
   validateBody,
 } from '@pipeline-builder/api-core';
 import {
+  RUNNER_BULK_UPGRADE_MAX,
   RUNNER_FLEET_DEFAULT_LIMIT,
   RUNNER_FLEET_MAX_LIMIT,
   RUNNER_FLEET_UPGRADE_FILTERS,
@@ -83,6 +89,7 @@ import {
   normalizeRunnerLabel,
   runnerLabelError,
   runnerErrorStatus,
+  type BulkRunnerUpgradeResultDto,
   type RunnerDeliveriesDto,
   type RunnersUnavailableReason,
 } from '@pipeline-builder/api-core/pipeline-runners';
@@ -137,6 +144,12 @@ const UpdateSchema = z.object({
 }).strict();
 
 const DefaultSchema = z.object({ runnerId: z.string().regex(UUID, 'runnerId must be a runner id') }).strict();
+const BulkUpgradeSchema = z.object({
+  runnerIds: z.array(z.string().regex(UUID, 'runnerIds must be runner ids'))
+    .min(1, 'runnerIds must name at least one connector')
+    .max(RUNNER_BULK_UPGRADE_MAX, `runnerIds may name at most ${RUNNER_BULK_UPGRADE_MAX} connectors`)
+    .refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length, 'runnerIds must not repeat a connector'),
+}).strict();
 const RevokeKeySchema = z.object({ confirm: z.string().trim().min(1, 'confirm is required').max(64) }).strict();
 const ModeSchema = z.object({ mode: z.enum(RUNNER_KEY_MODES) }).strict();
 const SystemRevokeSchema = z.object({ reason: z.string().trim().max(500).optional() }).strict();
@@ -530,6 +543,45 @@ export function createRunnerRoutes(): Router {
       if (sendRunnerError(res, err)) return;
       throw err;
     }
+  }));
+
+  router.post('/runners/upgrades', ...write, audited('pipeline.runner.upgrade.request'), withRoute(async ({ req, res, ctx, orgId, userId }) => {
+    const body = validateBody(req, BulkUpgradeSchema);
+    if (!body.ok) return sendBadRequest(res, body.error, ErrorCode.VALIDATION_ERROR);
+    const deps = runnerDeps();
+    // No usable signing key refuses the whole request, as the single route does: no upgrade could be signed.
+    try {
+      await requireUsableKey(deps, orgId);
+    } catch (err) {
+      if (sendRunnerError(res, err)) return;
+      throw err;
+    }
+    const batchId = deps.newId();
+    const audit = (runnerId: string, outcome: 'success' | 'failure', details: Record<string, unknown>) => recordAudit({
+      action: 'pipeline.runner.upgrade.request',
+      actorId: actorId({ userId }),
+      orgId,
+      targetType: 'pipeline_runner',
+      targetId: runnerId,
+      ...(outcome === 'failure' ? { outcome } : {}),
+      details: { ...details, bulk: true, batchId },
+    });
+    // In order, one at a time: each spends one of the org's hourly upgrades, so
+    // the order the person saw is the order the limit is spent in.
+    const results: BulkRunnerUpgradeResultDto[] = [];
+    for (const runnerId of body.value.runnerIds) {
+      try {
+        const { upgrade, reused } = await requestRunnerUpgrade(deps, orgId, userId, runnerId);
+        audit(runnerId, 'success', { fromVersion: upgrade.fromVersion ?? null, targetVersion: upgrade.targetVersion, requestId: upgrade.id, reused });
+        results.push({ runnerId, ok: true, upgrade: queuedUpgradeDto(upgrade, reused) });
+      } catch (err) {
+        if (!(err instanceof RunnerRouteError)) throw err;
+        audit(runnerId, 'failure', { reason: err.code });
+        results.push({ runnerId, ok: false, code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) });
+      }
+    }
+    ctx.log('COMPLETED', 'Requested account connector upgrades', { batchId, requested: results.length, started: results.filter((r) => r.ok).length });
+    return sendSuccess(res, 200, { results });
   }));
 
   router.get('/runners/:id/upgrade', ...admin, withRoute(async ({ req, res, orgId }) => {
