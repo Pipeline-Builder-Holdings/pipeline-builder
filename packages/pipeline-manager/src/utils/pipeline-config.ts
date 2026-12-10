@@ -6,9 +6,10 @@
  * commands fetch, plugin-resolve, registry-bake, and template-preview identically.
  */
 
+import type { ActiveStepExemption } from '@pipeline-builder/api-core';
 import type { LookupToolchain, LookupWarning } from '@pipeline-builder/pipeline-core';
 import type { PlatformReadClient } from './api-client.js';
-import { printInfo } from './output-utils.js';
+import { printInfo, printWarning } from './output-utils.js';
 import { resolvePluginsForProps } from './plugin-resolver.js';
 import { bakePlatformRegistry } from './registry.js';
 import { extractSingleResponse } from './response-utils.js';
@@ -64,8 +65,41 @@ export async function fetchPipelineProps(client: PlatformReadClient, pipelineId:
   propsWithIds.resolvedBootstrap = resolvedBootstrap;
   printInfo('Toolchain release', { release: resolvedBootstrap.toolchain.releaseVersion, via: resolvedBootstrap.toolchain.resolvedVia });
 
+  const stepExemptions = await fetchActiveStepExemptions(client, String(propsWithIds.pipelineId));
+  if (stepExemptions.length > 0) {
+    propsWithIds.stepExemptions = stepExemptions;
+    for (const e of stepExemptions) {
+      printWarning(`Step "${e.stepKey}" (${e.plugin}) is EXEMPT until ${e.expiresAt}: its scan runs, but a failure will not stop this pipeline`, {
+        exemption: e.id, requestedBy: e.requestedBy, approvedBy: e.approvedBy, approval: e.approval,
+      });
+    }
+  }
+
   bakePlatformRegistry(propsWithIds, config.api.baseUrl);
   return { pipeline, propsWithIds, baseUrl: config.api.baseUrl, pluginWarnings };
+}
+
+/**
+ * The pipeline's approved, unexpired scan-step exemptions
+ * (`GET /pipelines/:id/step-exemptions?active=true`). FAILS CLOSED: any error
+ * (platform unreachable, an older platform without the route, a malformed
+ * answer) means no exemptions, so every security step blocks as usual — the
+ * synth is never stopped by it, and never more permissive because of it.
+ */
+export async function fetchActiveStepExemptions(client: PlatformReadClient, pipelineId: string): Promise<ActiveStepExemption[]> {
+  try {
+    const config = client.getConfig();
+    const response = await client.get<{ data?: { exemptions?: unknown } }>(`${config.api.pipelineUrl}/${encodeURIComponent(pipelineId)}/step-exemptions?active=true`);
+    const list = (response as { data?: { exemptions?: unknown } })?.data?.exemptions;
+    if (!Array.isArray(list)) return [];
+    return list.filter((e): e is ActiveStepExemption => !!e && typeof e === 'object'
+      && typeof (e as ActiveStepExemption).stepKey === 'string'
+      && typeof (e as ActiveStepExemption).expiresAt === 'string'
+      && Date.parse((e as ActiveStepExemption).expiresAt) > Date.now());
+  } catch (err) {
+    printWarning('Could not read scan-step exemptions; every security step blocks as usual', { error: (err as Error).message });
+    return [];
+  }
 }
 
 /**

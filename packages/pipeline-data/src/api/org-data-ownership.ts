@@ -85,6 +85,7 @@ export const ORG_DATA_OWNERSHIP: Readonly<Record<OrgDataOwner, OrgDataSlice>> = 
       // pipeline's own artifact-scan reports (findings name the org's code).
       t(schema.pipelineStepLookup, 'pipeline_step_lookups'),
       t(schema.pipelineSecurityReport, 'pipeline_security_reports'),
+      t(schema.pipelineStepExemption, 'pipeline_step_exemptions'),
       t(schema.pipelinePluginResolution, 'pipeline_plugin_resolution'),
       // A connector's self-upgrades (before its runner row: FK).
       t(schema.pipelineRunnerUpgrade, 'pipeline_runner_upgrades'),

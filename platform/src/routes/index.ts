@@ -16,6 +16,7 @@ export { default as ecosystemInternalRoutes, ECOSYSTEM_INTERNAL_MOUNT } from './
 export { default as reportingInternalRoutes, REPORTING_INTERNAL_MOUNT } from './reporting-internal.js';
 export { default as aiInternalRoutes, AI_INTERNAL_MOUNT } from './ai-internal.js';
 export { default as kmsConfigInternalRoutes, KMS_CONFIG_INTERNAL_MOUNT } from './kms-config-internal.js';
+export { default as approvalsInternalRoutes, APPROVALS_INTERNAL_MOUNT } from './approvals-internal.js';
 export { default as supportInternalRoutes, SUPPORT_INTERNAL_MOUNT } from './support-internal.js';
 export { default as offersInternalRoutes, OFFERS_INTERNAL_MOUNT } from './offers-internal.js';
 export { default as opsInternalRoutes, OPS_INTERNAL_MOUNT } from './ops-internal.js';

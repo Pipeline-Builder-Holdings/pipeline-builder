@@ -42,6 +42,10 @@ The service listens on port `3000`. The API gateway (nginx) routes `/api/pipelin
 | POST | `/pipelines/:id/plugin-upgrades/preview` | Steps needing a plugin upgrade (`pipelines:read`; writes nothing) |
 | POST | `/pipelines/plugin-upgrades/apply` | Apply plugin upgrades across up to 50 pipelines (optional redeploy) |
 | POST | `/pipelines/:id/security-reports` | Upload a scan report (`reporting:ingest`-scoped key or `pipelines:write`) |
+| GET | `/pipelines/:id/step-exemptions` | Scan-step exemptions; `?active=true` is what synth applies (`pipelines:read`) |
+| POST | `/pipelines/:id/step-exemptions` | Ask to exempt one security step for ≤ 14 days (`pipelines:write`) |
+| PUT | `/pipelines/:id/step-exemptions/:exemptionId/review` | Approve / reject; two-person rule (`compliance:write`, step-up) |
+| DELETE | `/pipelines/:id/step-exemptions/:exemptionId` | Revoke (`pipelines:write`) |
 | GET | `/pipelines/:id/security-reports` | Latest report per (tool, stage) |
 | DELETE | `/pipelines/:id/security-reports` | Remove one (tool, stage) report slot |
 | GET | `/pipelines/:id/scorecard` | Per-pipeline maturity scorecard (`advanced_reporting` gate) |

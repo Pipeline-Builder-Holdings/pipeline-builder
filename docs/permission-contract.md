@@ -419,6 +419,10 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | DELETE | `/pipelines/:id/security-reports` | `any(pipelines:write)` |
 | pipeline | GET | `/pipelines/:id/security-reports` | `any(pipelines:read)` |
 | pipeline | POST | `/pipelines/:id/security-reports` | `any(pipelines:write) + scope(reporting:ingest)` |
+| pipeline | GET | `/pipelines/:id/step-exemptions` | `any(pipelines:read)` |
+| pipeline | POST | `/pipelines/:id/step-exemptions` | `any(pipelines:write)` |
+| pipeline | DELETE | `/pipelines/:id/step-exemptions/:exemptionId` | `any(pipelines:write)` |
+| pipeline | PUT | `/pipelines/:id/step-exemptions/:exemptionId/review` | `any(compliance:write) + aal2 + step-up(any)` |
 | pipeline | POST | `/pipelines/:id/purge` | `any(pipelines:write) + step-up(any)` |
 | pipeline | POST | `/pipelines/:id/restore` | `any(pipelines:write) + step-up(any)` |
 | pipeline | GET | `/pipelines/:id/scorecard` | `any(pipelines:read) + feature(advanced_reporting)` |
@@ -517,6 +521,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | GET | `/internal/ecosystem/approvers` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/ecosystem/publisher-eligibility/:orgId` | `service-principal + internal(plugin)` |
 | platform | GET | `/internal/kms-config/:orgId` | `service-principal + internal(pipeline)` |
+| platform | GET | `/internal/approvals/:orgId/context` | `service-principal + internal(pipeline)` |
 | platform | POST | `/internal/notify-email` | `service-principal + internal(billing,compliance,ops-center,plugin,quota,reporting)` |
 | platform | GET | `/internal/reporting/access-posture/:orgId` | `service-principal + internal(reporting)` |
 | platform | GET | `/internal/offers/seat-activity/:orgId` | `service-principal + internal(billing)` |

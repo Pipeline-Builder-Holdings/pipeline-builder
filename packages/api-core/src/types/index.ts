@@ -311,3 +311,15 @@ export {
 export * from './pipeline-naming.js';
 export * from './oidc-subject.js';
 export * from './pipeline-source.js';
+export {
+  STEP_EXEMPTION_STATUSES,
+  type StepExemptionStatus,
+  STEP_EXEMPTION_APPROVALS,
+  type StepExemptionApproval,
+  STEP_EXEMPTION_MAX_DAYS,
+  STEP_EXEMPTION_REASON_MIN,
+  STEP_EXEMPTION_REASON_MAX,
+  type OrgApprovalContext,
+  soleMemberApprovalProblem,
+  type ActiveStepExemption,
+} from './step-exemptions.js';

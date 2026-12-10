@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger } from '@pipeline-builder/api-core';
+import { createLogger, type ActiveStepExemption } from '@pipeline-builder/api-core';
 import { PIPELINE_ID_TAG } from '@pipeline-builder/api-core/pipeline-runners';
 import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -206,6 +206,15 @@ export interface BuilderProps {
    * who construct PipelineBuilder directly normally leave this unset.
    */
   readonly resolvedPlugins?: Record<string, ResolvedPlugin>;
+
+  /**
+   * The pipeline's approved, unexpired scan-step exemptions (api-core
+   * `ActiveStepExemption`), fetched by `pipeline-manager pipeline synth` from
+   * `GET /pipelines/:id/step-exemptions?active=true`. Each named security step
+   * runs as non-blocking and the synth says so; absent or empty ⇒ every
+   * security step fails the pipeline as usual.
+   */
+  readonly stepExemptions?: readonly ActiveStepExemption[];
 
   /**
    * The toolchain release this pipeline runs on, pinned by the pipeline's own
@@ -459,6 +468,7 @@ export class PipelineBuilder extends Construct {
           defaultBuildImage,
           pipelineScope,
           stepManifest,
+          ...(props.stepExemptions && props.stepExemptions.length > 0 ? { stepExemptions: props.stepExemptions } : {}),
           ...(runtimeVulnCheck && platformSecretName && { runtimeVulnCheck: { platformSecretName } }),
         });
         stageBuilder.addStages(this.pipeline, props.stages);

@@ -219,6 +219,15 @@ A security plugin always stops the pipeline when its scan fails. The platform re
 
 A pipeline saved before this rule, or a CDK props file that never went through the API, still deploys: synth runs the step as `fail` and prints a `pipeline-builder:failure-behavior-pinned` warning naming the step.
 
+To ship past a failing scan, exempt the step for a short time instead (`/pipelines/:id/step-exemptions`, see [Security plugins](plugins/security.md#getting-past-a-failing-scan)):
+
+| `code` | Status | When |
+|--------|:------:|------|
+| `STEP_EXEMPTION_NOT_ALLOWED` | 400 | The step isn't in the pipeline, or its plugin isn't a `security` plugin (only those always fail) |
+| `STEP_EXEMPTION_EXISTS` | 409 | The step already has a pending or approved exemption. Revoke it, or wait for it to be decided or to expire |
+| `STEP_EXEMPTION_SELF_APPROVE` | 403 | The requester tried to approve their own exemption. A second person with `compliance:write` must approve, unless the requester is an admin and the sole member of a single-seat account with no teams and no pending invitation. Also when that can't be confirmed right now (it fails closed). Recorded as a failed approval |
+| `STEP_EXEMPTION_NOT_PENDING` | 409 | The exemption was already decided, revoked, or its time ran out |
+
 ## Authentication and session codes
 
 The four `TOKEN_*` codes are the only 401s a client answers with a token refresh and a retry. Every other 401 and 403 below needs something else from the person, so a client must not sign them out or loop on a refresh.

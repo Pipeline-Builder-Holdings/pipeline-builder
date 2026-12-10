@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFailOnlyCategory, type ActiveStepExemption } from '@pipeline-builder/api-core';
 import { Annotations } from 'aws-cdk-lib';
 import type { ComputeType as CdkComputeType, IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { CodePipeline, type FileSet } from 'aws-cdk-lib/pipelines';
@@ -62,6 +63,12 @@ export interface StageBuilderProps {
    * Carries the org platform secret the verify step authenticates with.
    */
   readonly runtimeVulnCheck?: { readonly platformSecretName: string };
+
+  /**
+   * Approved, unexpired scan-step exemptions (PipelineBuilderProps.stepExemptions):
+   * each named security step runs as non-blocking (`warn`) and the synth says so.
+   */
+  readonly stepExemptions?: readonly ActiveStepExemption[];
 }
 
 /**
@@ -100,9 +107,11 @@ export class StageBuilder {
   private readonly pipelineScope: Record<string, unknown>;
   private readonly stepManifest?: StepManifestRecorder;
   private readonly runtimeVulnCheck?: { readonly platformSecretName: string };
+  private readonly stepExemptions: ReadonlyMap<string, ActiveStepExemption>;
 
   constructor(props: StageBuilderProps) {
     this.scope = props.scope;
+    this.stepExemptions = new Map((props.stepExemptions ?? []).map((e) => [e.stepKey, e]));
     this.pluginLookup = props.pluginLookup;
     this.uniqueId = props.uniqueId;
     this.globalMetadata = props.globalMetadata;
@@ -217,7 +226,16 @@ export class StageBuilder {
     }
 
     const authoredFailureBehavior = stepConfig.failureBehavior ?? plugin.failureBehavior;
-    if (failureBehaviorPinned(plugin.category, authoredFailureBehavior)) {
+    const exemption = this.activeExemption(stepKey, plugin.category);
+    if (exemption) {
+      // The break-glass: an approved, unexpired exemption of this security step.
+      // It runs and reports as usual, but its failure no longer stops the pipeline.
+      Annotations.of(this.scope).addWarningV2(
+        'pipeline-builder:step-exempted',
+        `Step "${stepKey}" (${plugin.name}) is EXEMPT until ${exemption.expiresAt}: its scan runs, but a failure does not stop the pipeline `
+        + `(exemption ${exemption.id}, requested by ${exemption.requestedBy}, approved by ${exemption.approvedBy}${exemption.approval === 'sole_member' ? ' as the sole member' : ''}).`,
+      );
+    } else if (failureBehaviorPinned(plugin.category, authoredFailureBehavior)) {
       // The API refuses this (FAILURE_BEHAVIOR_NOT_ALLOWED); it got here from a
       // local props file or a save from before the rule. Run it as 'fail' and say
       // so in the synth output — failing the synth would break a pipeline that is
@@ -249,7 +267,7 @@ export class StageBuilder {
       env: stepConfig.env,
       timeout: stepConfig.timeout ?? plugin.timeout ?? undefined,
       // A fail-only-category plugin always runs as 'fail' — see resolveFailureBehavior.
-      failureBehavior: resolveFailureBehavior(plugin.category, authoredFailureBehavior),
+      failureBehavior: exemption ? 'warn' : resolveFailureBehavior(plugin.category, authoredFailureBehavior),
       orgId: this.orgId,
       defaultBuildImage: this.defaultBuildImage,
       pipelineScope: this.pipelineScope,
@@ -259,6 +277,17 @@ export class StageBuilder {
       checked.push({ stepKey, imageDigest: plugin.imageDigest });
     }
     return step;
+  }
+
+  /**
+   * The approved exemption for `stepKey`, when it is still unexpired at synth
+   * time and the step's plugin is one that always fails (only a security step
+   * can be exempted; the API refuses any other).
+   */
+  private activeExemption(stepKey: string, category: string | undefined): ActiveStepExemption | undefined {
+    const e = this.stepExemptions.get(stepKey);
+    if (!e || !isFailOnlyCategory(category)) return undefined;
+    return Date.parse(e.expiresAt) > Date.now() ? e : undefined;
   }
 
   /**
