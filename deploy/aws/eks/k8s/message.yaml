@@ -45,7 +45,7 @@ spec:
       labels:
         app: message
         app.kubernetes.io/component: backend
-        version: "6.4.0"
+        version: "6.4.1"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -89,7 +89,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: message
-          image: ghcr.io/mwashburn160/message:6.4.0@sha256:f9f3874add161e1743cb04bb374a25a56dba271a79658a34523402781dea2bbf
+          image: ghcr.io/mwashburn160/message:6.4.1@sha256:d7f99c5219cc034db2793910ca9a875d8e1dc993903d43473011ddb47ab8669c
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
