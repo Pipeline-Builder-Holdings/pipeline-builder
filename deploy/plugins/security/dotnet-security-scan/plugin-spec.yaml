@@ -6,11 +6,11 @@ keywords:
   - vulnerability
   - cve
 category: security
-version: 1.0.4
+version: 1.0.5
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 15
-failureBehavior: warn
+failureBehavior: fail
 secrets: []
 primaryOutputDirectory: security-reports
 dockerfile: Dockerfile
@@ -57,6 +57,7 @@ network:
   egress:
     - "api.nuget.org"
 changelog: |
+  1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Scan the repo's .sln (or each non-test .csproj) instead of "." — security-scan only accepts a project or solution path and aborted with "Project file not found" (exit 134) on every run.
   1.0.3: Pin refresh 2026-11-25 — security-scan 5.6.7 now rolls forward onto the .NET 10 runtime (it targets net6.0 and aborted on every run with "You must install or update .NET"). Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh).

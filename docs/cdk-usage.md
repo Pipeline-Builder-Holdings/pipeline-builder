@@ -243,7 +243,7 @@ stages: [
 | `env` | `Record<string, string>` | Environment variables |
 | `timeout` | `number` | Max execution time in minutes |
 | `position` | `'pre' \| 'post'` | Before or after stage deployment (default: `'pre'`) |
-| `failureBehavior` | `'fail' \| 'warn' \| 'ignore'` | Override plugin default |
+| `failureBehavior` | `'fail' \| 'warn' \| 'ignore'` | Override plugin default. A `security` plugin always runs as `'fail'`: synth prints a `pipeline-builder:failure-behavior-pinned` warning for `warn`/`ignore`, and the pipeline API refuses it |
 | `metadata` | `MetaDataType` | Step-level metadata |
 | `network` | `NetworkConfig` | Step-level VPC/subnet config |
 | `preInstallCommands` | `string[]` | Run before plugin install commands |

@@ -294,7 +294,7 @@ version: 1.0.0                          # Bump when commands/contracts change
 pluginType: CodeBuildStep               # CodeBuildStep | ShellStep | ManualApprovalStep
 computeType: SMALL                      # CodeBuild instance size: SMALL | MEDIUM | LARGE | X2_LARGE
 timeout: 10                             # Minutes before the step is killed
-failureBehavior: fail                   # fail | warn | ignore
+failureBehavior: fail                   # fail | warn | ignore (security plugins: fail only)
 secrets: []                             # Runtime secrets injected by CodeBuild
 primaryOutputDirectory: security-reports # Directory whose contents become the step artifact
 dockerfile: Dockerfile

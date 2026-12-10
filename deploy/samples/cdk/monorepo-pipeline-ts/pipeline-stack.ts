@@ -175,7 +175,6 @@ export class MonorepoPipelineStack extends Stack {
                 metadata: { SNYK_SEVERITY_THRESHOLD: 'high' },
               },
               position: 'pre',
-              failureBehavior: 'warn',
               preInstallCommands: ['npm install -g pnpm'],
               commands: [
                 'pnpm install --frozen-lockfile',
@@ -190,7 +189,6 @@ export class MonorepoPipelineStack extends Stack {
                 metadata: { TRIVY_SEVERITY: 'HIGH,CRITICAL' },
               },
               position: 'post',
-              failureBehavior: 'warn',
               commands: [
                 'trivy image --severity HIGH,CRITICAL acmecorp/frontend:latest',
                 'trivy image --severity HIGH,CRITICAL acmecorp/api:latest',

@@ -225,6 +225,14 @@ describe('POST /plugins — the optional `metadata` part', () => {
     expect(mockKeepVersionSource).not.toHaveBeenCalled();
   });
 
+  it('refuses a spec default of warn once a catalog edit makes the version a security plugin: nothing is deployed', async () => {
+    mockParsePluginZip.mockResolvedValue(parsed(newExtractDir(), { category: 'quality', failureBehavior: 'warn' }));
+    const metadata = JSON.stringify({ category: 'security' });
+    const err = await upload(fileReq({ metadata }).req, mockRes()).then(() => null, (e: unknown) => e);
+    expect(err).toMatchObject({ statusCode: 400, code: 'FAILURE_BEHAVIOR_NOT_ALLOWED' });
+    expect(mockDeployVersion).not.toHaveBeenCalled();
+  });
+
   it('accepts every detected value when the part is absent, with provenance and the quota snapshot', async () => {
     mockParsePluginZip.mockResolvedValue(parsed(newExtractDir()));
     const res = mockRes();

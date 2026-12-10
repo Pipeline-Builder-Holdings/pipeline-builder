@@ -1913,6 +1913,25 @@
   },
   {
     "method": "GET",
+    "path": "/internal/approvals/:orgId/context",
+    "auth": true,
+    "permissions": [],
+    "systemAdmin": false,
+    "servicePrincipal": true,
+    "dynamicAuthz": [],
+    "internalCallers": [
+      "pipeline"
+    ],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": []
+  },
+  {
+    "method": "GET",
     "path": "/internal/ecosystem/approvers",
     "auth": true,
     "permissions": [],

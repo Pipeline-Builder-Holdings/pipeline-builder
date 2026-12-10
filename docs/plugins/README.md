@@ -444,7 +444,7 @@ env:
 | `pluginType` | `CodeBuildStep` (default), `ManualApprovalStep` (a native gate — see `infrastructure/manual-approval`), `ShellStep`, or `BuildImage` (reserved for the managed toolchain images `pipeline-bootstrap` and `cdk-synth`; never usable as a step) |
 | `computeType` | CodeBuild instance size: `SMALL` (3 GB / 2 vCPU), `MEDIUM` (7 GB / 4 vCPU), `LARGE` (15 GB / 8 vCPU), or `X2_LARGE` (145 GB / 72 vCPU) |
 | `timeout` | Maximum execution time in minutes (a non-negative integer; a `ManualApprovalStep` may declare `0`) |
-| `failureBehavior` | What happens on failure: `fail` (stop pipeline), `warn` (continue with warning), `ignore` |
+| `failureBehavior` | What happens on failure: `fail` (stop pipeline), `warn` (continue with warning), `ignore`. A `security` plugin must be `fail` (`FAILURE_BEHAVIOR_NOT_ALLOWED`) |
 | `secrets` | List of secrets with `name`, `required` (boolean), and `description`. The platform-reserved names (`platform`, `registry-push`, `pipeline-registry-write`, `reporting-ingest`) are refused |
 | `primaryOutputDirectory` | Directory where build artifacts are written |
 | `dockerfile` | Path to the Dockerfile relative to the plugin root |

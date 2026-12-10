@@ -136,7 +136,7 @@ Or pick the template from the dashboard's golden-path catalog and fill in the in
 ### Patterns worth copying
 
 - **Plugin filters** — every plugin reference includes a `filter` (`version`, `visibility`, `isActive`, `isDefault`) so the resolved plugin version is explicit and reproducible.
-- **Failure behavior** — advisory checks such as dependency audits use `failureBehavior: "warn"` so they report findings without failing the build.
+- **Failure behavior** — security steps (dependency audits, secret scans) set no `failureBehavior`: a failed scan always stops the pipeline, and `warn` or `ignore` on one is refused (`FAILURE_BEHAVIOR_NOT_ALLOWED`). `warn` is for advisory non-security checks such as linters.
 - **Step positioning** — primary steps use `"pre"`, supplementary steps use `"post"`.
 - **Compute sizing** — heavier steps override the default compute to `MEDIUM` or `LARGE` via the `aws:cdk:codebuild:buildenvironment:computetype` metadata key.
 

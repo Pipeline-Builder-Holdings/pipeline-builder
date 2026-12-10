@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 
-import { SYSTEM_ACTOR_ID, ErrorCode, audited, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
+import { AppError, SYSTEM_ACTOR_ID, ErrorCode, audited, failureBehaviorProblem, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
 import type { ManagedToolchainPlugin, QuotaService } from '@pipeline-builder/api-core';
 import { requireOrgId, withRoute, withTenantContext, rateLimitByOrg, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
 import type { PluginSpec } from '@pipeline-builder/pipeline-core';
@@ -241,6 +241,10 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
             const catalog = catalogColumns(resolveCatalogMetadata(detectCatalogMetadata(catalogInputs(plugin)), edits.value));
             const s = plugin.pluginSpec;
             const version = s.version || DEFAULT_PLUGIN_VERSION;
+            // The spec check saw the spec's own category; a catalog edit can still
+            // make this version a security plugin, whose default can't be warn/ignore.
+            const behavior = failureBehaviorProblem(catalog.category, s.failureBehavior);
+            if (behavior) throw new AppError(400, ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, `plugin-spec.yaml: failureBehavior: ${behavior}`);
 
             ctx.log('INFO', 'Spec validated', { pluginName: s.name, version });
 

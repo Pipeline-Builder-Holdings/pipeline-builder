@@ -8,6 +8,7 @@ export {
   UUIDPrefixSchema,
 } from './common-schemas.js';
 export * from './pipeline-schemas.js';
+export * from './step-exemption-schemas.js';
 export {
   PipelineTemplateFilterSchema,
   PipelineTemplateCreateSchema,

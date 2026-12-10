@@ -2497,6 +2497,41 @@ CREATE UNIQUE INDEX IF NOT EXISTS pipeline_security_reports_unique
 CREATE INDEX IF NOT EXISTS pipeline_security_reports_org_idx
     ON pipeline_security_reports (org_id);
 
+-- Scan-step exemptions: the break-glass for a failing security step. Exempts
+-- ONE step of ONE pipeline for at most 14 days, approved by a second person
+-- (or, on a single-seat account, its sole member: approval = 'sole_member').
+-- At most one live (pending or approved) request per (pipeline, step).
+CREATE TABLE IF NOT EXISTS pipeline_step_exemptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    org_id VARCHAR(255) NOT NULL,
+    pipeline_id UUID NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
+    step_key VARCHAR(255) NOT NULL,
+    plugin VARCHAR(255) NOT NULL,
+    reason TEXT NOT NULL,
+    status VARCHAR(16) NOT NULL DEFAULT 'pending'
+           CONSTRAINT pipeline_step_exemptions_status_check
+           CHECK (status IN ('pending', 'approved', 'rejected', 'revoked', 'expired')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    requested_by TEXT NOT NULL,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_by TEXT,
+    decided_at TIMESTAMPTZ,
+    approval VARCHAR(16)
+           CONSTRAINT pipeline_step_exemptions_approval_check
+           CHECK (approval IS NULL OR approval IN ('two_person', 'sole_member')),
+    rejection_reason TEXT,
+    revoked_by TEXT,
+    revoked_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS pipeline_step_exemptions_one_live_uq
+    ON pipeline_step_exemptions (pipeline_id, step_key) WHERE status IN ('pending', 'approved');
+CREATE INDEX IF NOT EXISTS pipeline_step_exemptions_pipeline_idx
+    ON pipeline_step_exemptions (pipeline_id, requested_at);
+CREATE INDEX IF NOT EXISTS pipeline_step_exemptions_org_status_idx
+    ON pipeline_step_exemptions (org_id, status);
+
 \echo ''
 \echo '=== INDEXES ==='
 SELECT 
@@ -4074,7 +4109,7 @@ BEGIN
         'deployment_outcomes', 'ingest_health', 'incidents', 'dora_settings',
         'dora_deployments', 'execution_daily_rollups',
         'pipeline_plugin_resolution', 'plugin_vuln_exposure',
-        'pipeline_step_lookups', 'pipeline_security_reports',
+        'pipeline_step_lookups', 'pipeline_security_reports', 'pipeline_step_exemptions',
         'pipeline_step_manifests', 'plugin_installs', 'plugin_install_policies',
         'plugin_advisory_deliveries',
         'support_cases', 'support_case_counters'
@@ -4531,6 +4566,7 @@ ALTER TABLE pipeline_plugin_resolution FORCE ROW LEVEL SECURITY;
 ALTER TABLE plugin_vuln_exposure FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_step_lookups FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_security_reports FORCE ROW LEVEL SECURITY;
+ALTER TABLE pipeline_step_exemptions FORCE ROW LEVEL SECURITY;
 
 -- Plugin ecosystem, org-scoped half: synth (step manifests), the install and
 -- consumption-policy routes, and the advisory fan-out all run under
@@ -4604,14 +4640,14 @@ DROP FUNCTION pb_reset_policies(TEXT);
 
 \echo ''
 \echo '=== RLS POLICIES INSTALLED ==='
-\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (67/67):'
+\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (68/68):'
 \echo ' - dashboards, dashboard_panels, org_alert_destinations, org_alert_rules, alert_destination_status'
 \echo ' - messages (+ recipient read-state update), message_attachments, pipeline_registry'
 \echo ' - pipeline_runners, pipeline_run_requests, pipeline_runner_deploys, pipeline_runner_upgrades, pipeline_runner_signing_keys, pipeline_runner_key_settings, pipeline_runner_defaults (own org only, no system-org read)'
 \echo ' - pipeline_runner_platform_settings (system org only)'
 \echo ' - pipeline_templates, pipelines, plugins, dashboards (system org: PUBLIC rows only), all compliance_* tables incl. compliance_entitlement_watermark'
 \echo ' - org-private config, tokens and operational data (alert destinations/rules, notification prefs + logs, reports,'
-\echo '   DORA + analytics, registry, events, security reports, installs, compliance scans, support cases): own org only'
+\echo '   DORA + analytics, registry, events, security reports, step exemptions, installs, compliance scans, support cases): own org only'
 \echo ' - plugins, pipelines, pipeline_events, DORA tables (hot path)'
 \echo ' - pipeline_step_manifests, plugin_installs, plugin_install_policies, plugin_advisory_deliveries,'
 \echo '   plugin_security_notification_prefs, plugin_kept_setup_images'

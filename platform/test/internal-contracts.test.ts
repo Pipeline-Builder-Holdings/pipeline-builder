@@ -84,6 +84,10 @@ const SAMPLES: Record<keyof typeof PLATFORM_INTERNAL, ContractSample> = {
     params: { orgId: ORG },
     response: { kmsConfig: { keyId: 'alias/pb-org', ciphertextBase64: 'AQICAHg=' } },
   },
+  orgApprovalContext: {
+    params: { orgId: ORG },
+    response: { seatLimit: 1, seatsUsed: 1, teams: 0 },
+  },
   orgAccountRoot: {
     params: { orgId: ORG },
     response: { orgId: ORG, rootOrgId: '0123456789abcdef01234568' },

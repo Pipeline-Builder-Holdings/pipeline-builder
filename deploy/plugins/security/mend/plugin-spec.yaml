@@ -6,11 +6,11 @@ keywords:
   - license
   - cve
 category: security
-version: 1.0.2
+version: 1.0.3
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 30
-failureBehavior: warn
+failureBehavior: fail
 secrets:
   - name: MEND_API_KEY
     required: true
@@ -74,6 +74,7 @@ network:
     - "saas.mend.io"
     - "*.mend.io"
 changelog: |
+  1.0.3: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.2: Pin refresh 2026-11-25 — Mend CLI 26.10.2.6. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.1: Pin refresh 2026-11-18 — Mend CLI 26.10.2.4.
   1.0.0: Initial Official catalog release. Runs as the non-root `plugin` user (uid 1000); every download pinned and digest-verified.

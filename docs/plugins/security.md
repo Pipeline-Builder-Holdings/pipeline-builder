@@ -40,6 +40,17 @@ flowchart LR
     bandit & gosec & govulncheck & brakeman & bundler-audit & cargo-audit & dotnet-security-scan & npm-audit --> Reports
 ```
 
+## Getting past a failing scan
+
+A failed scan stops the pipeline, and `failureBehavior: warn` is refused on a security step. When a team must ship anyway (a fix is coming from upstream, a finding is a false positive), it exempts the **one step**, for a short time, with a second person's approval:
+
+1. **Request** — `POST /api/pipelines/:id/step-exemptions` with `{ "stepKey": "Security/npm-audit", "reason": "…", "days": 7 }` (`pipelines:write`). The step must be a security step of that pipeline; `days` is at most 14; the reason is required.
+2. **Approve** — a *different* person with `compliance:write` approves it (`PUT …/step-exemptions/:exemptionId/review`, `{ "decision": "approved" }`, after a passkey step-up). The requester can't approve their own. The one exception: an admin who is the **sole member of a single-seat account** (no teams, no pending invitation) may, because no second approver can exist there; that approval is recorded as `sole_member`.
+3. **Effect** — from the pipeline's next run until the expiry, synth runs that step as non-blocking: the scan still runs and uploads its report, but its failure no longer stops the pipeline. The synth output names the step, who approved it and until when (`pipeline-builder:step-exempted`).
+4. **End** — it lapses on its own at the expiry, or anyone with `pipelines:write` revokes it earlier (`DELETE …/step-exemptions/:exemptionId`); either way the step blocks again from the next run.
+
+Every request, approval, rejection and revoke is in the audit log (`pipeline.step_exemption.*`). What it can't do: tell whether two accounts belong to two people — one person holding two accounts satisfies the two-person rule on a multi-seat account; the audit log names both accounts. An exemption covers the whole step, so a NEW finding in that step during the window also passes: keep it short.
+
 ## Open Source
 
 | Plugin | Type | Compute | Secrets | Key Env Vars |
@@ -110,4 +121,4 @@ Several plugins bundle more than one engine for broader coverage out of the box:
 - `checkmarx` adds **KICS** for infrastructure-as-code scanning alongside its SAST/SCA engines; `prisma-cloud` bundles **Checkov** for IaC compliance.
 - `trivy` scans dependencies (`trivy fs`) and IaC misconfigurations (`trivy config`) in a single run by default (`TRIVY_SCAN_TARGETS=fs,config`); add `image` to also scan a container image (`trivy image`) — a `docker save` tarball from an earlier step's artifact (`TRIVY_IMAGE_INPUT`), a pullable reference (`TRIVY_IMAGE`), or else the image a `docker-build` step recorded in `docker-output/image-name.txt`. Findings are report-only unless `TRIVY_FAIL_ON` names severities (for example `CRITICAL`); `TRIVY_IGNORE_UNFIXED=true` skips findings with no fix, and `PB_UPLOAD_SECURITY_REPORTS=true` uploads JSON or SARIF reports to the platform.
 
-Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome. Security plugins default to `failureBehavior: warn`, so findings are reported without blocking the pipeline; the `sonarcloud-*` variants are the exception and use `failureBehavior: fail`.
+Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome. A security plugin always stops the pipeline when its scan fails: its `failureBehavior` is `fail`, and `warn` or `ignore` is refused on the plugin's spec and on any pipeline or template step that uses it (`FAILURE_BEHAVIOR_NOT_ALLOWED`). A version's category can't be edited into or out of `security` (`PLUGIN_CATEGORY_LOCKED`); upload a new version instead.

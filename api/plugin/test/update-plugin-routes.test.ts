@@ -165,11 +165,11 @@ describe('PUT /plugins/:id (update)', () => {
   beforeEach(() => { jest.clearAllMocks(); });
 
   it('returns 200 and applies descriptive edits, recording their provenance as user', async () => {
-    const updatedPlugin = { ...existingPlugin, description: 'updated description', category: 'security' };
+    const updatedPlugin = { ...existingPlugin, description: 'updated description', category: 'quality' };
     mockFindById.mockResolvedValue({ ...existingPlugin, metadataSources: { description: 'spec', license: 'spec' } });
     mockUpdate.mockResolvedValue(updatedPlugin);
 
-    const req = mockReq({ body: { description: 'updated description', category: 'security', summary: 'One line.', homepageUrl: null } });
+    const req = mockReq({ body: { description: 'updated description', category: 'quality', summary: 'One line.', homepageUrl: null } });
     const res = mockRes();
     await handler(req, res);
 
@@ -178,7 +178,7 @@ describe('PUT /plugins/:id (update)', () => {
       'plugin-uuid-1',
       {
         description: 'updated description',
-        category: 'security',
+        category: 'quality',
         summary: 'One line.',
         homepageUrl: null,
         metadataSources: { description: 'user', license: 'spec', category: 'user', summary: 'user', homepageUrl: 'user' },
@@ -236,6 +236,25 @@ describe('PUT /plugins/:id (update)', () => {
     expect(mockUpdate.mock.calls[0]![1]).toEqual(expect.objectContaining({ category: 'unknown', keywords: [] }));
     // keywords feed the CIS inventory tags → compliance re-check.
     expect(mockCheckUpdateCompliance).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['out of security', 'security', 'quality'],
+    ['into security', 'quality', 'security'],
+    ['out of security by clearing it', 'security', null],
+  ])('refuses moving a version\'s category %s: 409 PLUGIN_CATEGORY_LOCKED', async (_label, from, to) => {
+    mockFindById.mockResolvedValue({ ...existingPlugin, category: from });
+    const res = mockRes();
+    await handler(mockReq({ body: { category: to } }), res);
+    expect(sendError).toHaveBeenCalledWith(res, 409, expect.stringMatching(/Upload a new version/), 'PLUGIN_CATEGORY_LOCKED', { from, to });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('allows a category edit that stays on the same side (quality → testing)', async () => {
+    mockFindById.mockResolvedValue({ ...existingPlugin, category: 'quality' });
+    mockUpdate.mockResolvedValue(existingPlugin);
+    await handler(mockReq({ body: { category: 'testing' } }), mockRes());
+    expect(mockUpdate.mock.calls[0]![1]).toEqual(expect.objectContaining({ category: 'testing' }));
   });
 
   it.each([['listed', /published to the ecosystem/], ['frozen', /publish request/]])(

@@ -37,6 +37,38 @@ export const STEP_PLUGIN_TYPES = ['CodeBuildStep', 'ShellStep', 'ManualApprovalS
 export const PLUGIN_COMPUTE_TYPES = ['SMALL', 'MEDIUM', 'LARGE', 'X2_LARGE'] as const;
 /** What a failing step does to its pipeline: fail (stop), warn (log and continue), ignore (silent continue). */
 export const PLUGIN_FAILURE_BEHAVIORS = ['fail', 'warn', 'ignore'] as const;
+export type PluginFailureBehavior = typeof PLUGIN_FAILURE_BEHAVIORS[number];
+
+/**
+ * Plugin categories whose steps always stop the pipeline when they fail. A
+ * failed scan is red, never a false green, so `warn` and `ignore` are not
+ * accepted on them: not in a plugin's spec, not on a pipeline or template
+ * step, not from a generated draft. A version's category is part of how it
+ * runs, so it can't be edited into or out of this list after upload
+ * (PLUGIN_CATEGORY_LOCKED). Passing a specific finding is a risk acceptance,
+ * not a failure behavior.
+ *
+ * An explicit list, not a name match: a stored category is always one of
+ * {@link PLUGIN_CATEGORIES} or `unknown`.
+ */
+export const FAIL_ONLY_PLUGIN_CATEGORIES: readonly PluginCatalogCategory[] = ['security'];
+
+/** Do steps of a plugin in `category` always fail the pipeline on failure? */
+export function isFailOnlyCategory(category: string | null | undefined): boolean {
+  return typeof category === 'string'
+    && (FAIL_ONLY_PLUGIN_CATEGORIES as readonly string[]).includes(category.trim().toLowerCase());
+}
+
+/**
+ * Why `behavior` can't be used with a plugin in `category`, or null when it
+ * can. The one rule every entry point applies (FAILURE_BEHAVIOR_NOT_ALLOWED).
+ */
+export function failureBehaviorProblem(category: string | null | undefined, behavior: unknown): string | null {
+  if (behavior === undefined || behavior === null || behavior === 'fail') return null;
+  if (!isFailOnlyCategory(category)) return null;
+  return `failureBehavior "${String(behavior)}" is not allowed on a ${String(category).trim().toLowerCase()} plugin: `
+    + 'a failed scan always stops the pipeline. Remove failureBehavior (or set it to "fail").';
+}
 
 /**
  * The plugin health score's components, in display order. The score itself is

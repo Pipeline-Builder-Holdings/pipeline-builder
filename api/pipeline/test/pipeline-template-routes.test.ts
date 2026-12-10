@@ -36,6 +36,7 @@ const svc = {
 };
 const mockRecordAudit = jest.fn<AnyFn>();
 const mockCheckPlugins = jest.fn<AnyFn>();
+const mockCheckBehaviors = jest.fn<AnyFn>();
 const mockInstantiate = jest.fn<AnyFn>();
 const mockValidateTemplates = jest.fn<AnyFn>();
 const mockVisibilityWrite = jest.fn<AnyFn>(() => true);
@@ -66,6 +67,16 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
 }));
 jest.unstable_mockModule('../src/services/pipeline-template-service.js', () => ({ pipelineTemplateService: svc }));
 jest.unstable_mockModule('../src/helpers/plugin-save-check.js', () => ({ checkPipelinePlugins: (...a: unknown[]) => mockCheckPlugins(...a) }));
+jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
+  // Every export, so modules elsewhere in the route's graph still link.
+  requiredSecretNames: () => [],
+  setContractListingSourceForTests: () => {},
+  resolveContractPlugin: async () => null,
+  checkPluginContracts: async () => ({ violations: [], vulnerabilities: [], unresolved: [], secretNeeds: [] }),
+  recordPipelineResolution: async () => undefined,
+  checkStepFailureBehaviors: (...a: unknown[]) => mockCheckBehaviors(...a),
+  formatContractViolations: (v: Array<{ step: string }>) => `refused: ${v.map((x) => x.step).join(', ')}`,
+}));
 jest.unstable_mockModule('../src/helpers/instantiate-template.js', () => ({ instantiateTemplateProps: (...a: unknown[]) => mockInstantiate(...a) }));
 jest.unstable_mockModule('../src/helpers/pipeline-template-validator.js', () => ({ validatePipelineTemplates: (...a: unknown[]) => mockValidateTemplates(...a) }));
 
@@ -96,6 +107,7 @@ beforeEach(() => {
   svc.update.mockImplementation(async (id: string, v: any) => ({ ...template, id, ...v }));
   svc.delete.mockResolvedValue(template);
   mockCheckPlugins.mockResolvedValue({ refusals: [], warnings: [] });
+  mockCheckBehaviors.mockResolvedValue([]);
   mockInstantiate.mockReturnValue({ project: 'p', synth: { plugin: { name: 'cdk-synth' } } });
 });
 
@@ -218,6 +230,17 @@ describe('POST / (author)', () => {
     expect(svc.create).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'system', ownerType: 'user' }), '');
   });
 
+  it('refuses warn / ignore on a security step: 400 FAILURE_BEHAVIOR_NOT_ALLOWED, nothing created', async () => {
+    const refusal = { path: 'stages[0].steps[0]', step: 'Security/npm-audit', plugin: 'npm-audit', version: '1.0.5', missing: [], invalid: [], refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'no' } };
+    mockCheckBehaviors.mockResolvedValueOnce([refusal]);
+    const r = res();
+    await create(req({ body: valid, user: { parentOrganizationId: 'root' } }), r);
+    expect(mockCheckBehaviors).toHaveBeenCalledWith(valid.props, 'acme', 'root');
+    expect(r.status).toHaveBeenCalledWith(400);
+    expect(body(r)).toEqual(expect.objectContaining({ code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', message: 'refused: Security/npm-audit' }));
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
   it('refuses undeclared vars (a default or a props.vars key counts as declared)', async () => {
     const r = res();
     await create(req({ body: { ...valid, props: { project: '{{ vars.nope }}', metadata: { a: '{{ vars.ok | default: "x" }}' }, vars: { k: '{{ vars.k }}' } } } }), r);
@@ -324,6 +347,20 @@ describe('PUT /:id', () => {
     const kept = res();
     await update(req({ body: { inputs: [{ name: 'repo' }, { name: 'env' }] } }), kept);
     expect(kept.status).toHaveBeenCalledWith(200);
+  });
+
+  it('refuses warn / ignore on a security step in new props; a props-less update is not checked', async () => {
+    mockCheckBehaviors.mockResolvedValueOnce([{ step: 'Security/trivy', refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED' } }]);
+    const r = res();
+    await update(req({ body: { props: { project: 'app' } } }), r);
+    expect(r.status).toHaveBeenCalledWith(400);
+    expect(body(r).code).toBe('FAILURE_BEHAVIOR_NOT_ALLOWED');
+    expect(svc.update).not.toHaveBeenCalled();
+
+    mockCheckBehaviors.mockClear();
+    const desc = res();
+    await update(req({ body: { description: 'x' } }), desc);
+    expect(mockCheckBehaviors).not.toHaveBeenCalled();
   });
 
   it('refuses undeclared vars, invalid tokens and a bad body; stops on the visibility ladder; 404s', async () => {

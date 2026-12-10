@@ -382,6 +382,7 @@ const INTERNAL_ROUTES: InternalRouteDeclaration[] = [
   // key material): the pipeline service encrypts the org's runner signing keys
   // under it when SECRET_ENCRYPTION_PER_ORG_KMS=true.
   { method: 'GET', path: '/internal/kms-config/:orgId', callers: ['pipeline'] },
+  { method: 'GET', path: '/internal/approvals/:orgId/context', callers: ['pipeline'] },
   // Every non-platform service forwards its audit trail here; platform writes
   // its own events locally and never calls this.
   {

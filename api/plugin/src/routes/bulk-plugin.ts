@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { SYSTEM_ACTOR_ID, audited, errorMessage, sendBadRequest, sendError, sendSuccess, ErrorCode, requireFeature, resolveVisibility, isManagedToolchainPlugin, isSystemAdmin, rejectForbiddenBulkRows, userHasPermission, VisibilitySchema, actorId, PLUGIN_CATALOG_FIELDS, PluginCatalogEditsSchema, type MetadataSources, type QuotaService, recordAudit } from '@pipeline-builder/api-core';
+import { SYSTEM_ACTOR_ID, audited, errorMessage, sendBadRequest, sendError, sendSuccess, ErrorCode, requireFeature, resolveVisibility, isFailOnlyCategory, isManagedToolchainPlugin, isSystemAdmin, rejectForbiddenBulkRows, userHasPermission, VisibilitySchema, actorId, PLUGIN_CATALOG_FIELDS, PluginCatalogEditsSchema, type MetadataSources, type QuotaService, recordAudit } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
@@ -220,7 +220,7 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
     // publish request, or published to a listing, has its catalog metadata
     // frozen with it. Per row, such a version is SKIPPED with its 409 rather
     // than failing the batch (mirrors bulk delete's skip list).
-    const skipped: Array<{ id: string; reason: 'frozen' | 'listed' | 'managed_toolchain'; statusCode: 400 | 409; code: string }> = [];
+    const skipped: Array<{ id: string; reason: 'frozen' | 'listed' | 'managed_toolchain' | 'category_locked'; statusCode: 400 | 409; code: string }> = [];
     // A managed toolchain release is edited only in the Toolchain console.
     for (const row of matched) {
       if (isManagedToolchainPlugin(row.name)) skipped.push({ id: row.id, reason: 'managed_toolchain', statusCode: 400, code: ErrorCode.TOOLCHAIN_USE_CONSOLE });
@@ -232,6 +232,16 @@ export function createBulkPluginRoutes(quotaService: QuotaService): Router {
         if (onlyVisibility && row.visibility === updateData.visibility) continue; // no change to a frozen field
         const reason = await pluginService.versionImmutability(row);
         if (reason) skipped.push({ id: row.id, reason, statusCode: 409, code: ErrorCode.PLUGIN_VERSION_FROZEN });
+      }
+    }
+    // Same rule as single-row update: a category move into or out of the
+    // fail-only list changes how pipelines running the version fail.
+    if (updateData.category !== undefined) {
+      for (const row of matched) {
+        if (skipped.some((s) => s.id === row.id)) continue;
+        if (isFailOnlyCategory(row.category) !== isFailOnlyCategory(updateData.category)) {
+          skipped.push({ id: row.id, reason: 'category_locked', statusCode: 409, code: ErrorCode.PLUGIN_CATEGORY_LOCKED });
+        }
       }
     }
     const skippedIds = new Set(skipped.map((s) => s.id));

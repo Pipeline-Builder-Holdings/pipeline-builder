@@ -24,6 +24,7 @@ export * from './schema/ecosystem.js';
 export * from './schema/toolchain.js';
 export * from './schema/runner.js';
 export * from './schema/plugin-remediation.js';
+export * from './schema/step-exemption.js';
 
 import { alertDestinationStatus, orgAlertDestination, orgAlertRule } from './schema/alert.js';
 import {
@@ -73,6 +74,7 @@ import { pipelineRemediationUpgrade, pluginRemediation, pluginRemediationSetting
 import { plugin, pluginKeptSetupImage, pluginRetentionSetting, pluginVulnRescanRun } from './schema/plugin.js';
 import { doraDeployment, executionDailyRollup, pipelinePluginResolution, pipelineSecurityReport, pipelineStepLookup, pluginVulnExposure } from './schema/reporting-analytics.js';
 import { reportDefinition, reportRun, reportShareLink, reportRecipient } from './schema/reporting-stakeholder.js';
+import { pipelineStepExemption } from './schema/step-exemption.js';
 import { pipelineRunRequest, pipelineRunner, pipelineRunnerDefault, pipelineRunnerDeploy, pipelineRunnerKeySettings, pipelineRunnerPlatformSettings, pipelineRunnerSigningKey, pipelineRunnerUpgrade } from './schema/runner.js';
 import { supportCase, supportCaseCounter, supportContact, supportCaseNote, supportCannedResponse } from './schema/support.js';
 import {
@@ -155,6 +157,7 @@ export const schema = {
   pluginVulnExposure,
   pipelineStepLookup,
   pipelineSecurityReport,
+  pipelineStepExemption,
   // Plugin ecosystem — instance-wide directory (no org_id; service-layer gated)
   publisher,
   pluginListing,

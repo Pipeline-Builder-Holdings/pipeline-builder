@@ -208,6 +208,26 @@ Vulnerability state never refuses a pipeline request — save, synth, deploy or 
 
 Pipeline create and update report the install codes **per step** in a single `400`: every qualified plugin reference (one with `publisher`) that isn't installed, is blocked by policy or can't resolve is listed with its reason. See [Plugin Installing](plugin-installing.md#errors-you-may-see).
 
+### Failure behavior of security steps
+
+A security plugin always stops the pipeline when its scan fails. The platform refuses a setting it would not honor rather than overriding it quietly.
+
+| `code` | Status | When |
+|--------|:------:|------|
+| `FAILURE_BEHAVIOR_NOT_ALLOWED` | 400 | `failureBehavior: warn` or `ignore` on a step whose plugin's category is `security`, on a pipeline create, update, bulk or Check, or a pipeline template create or update; `details.steps[]` names each step (its `refusal.code` is the same). Also a plugin upload or `plugin validate` whose spec sets `warn` or `ignore` on a `security` plugin. Remove `failureBehavior` from the step. Instantiating a template reports it as an `error` plugin warning instead |
+| `PLUGIN_CATEGORY_LOCKED` | 409 | `PUT /plugins/:id` (or a bulk update, per row) would move an existing version's category into or out of `security`, which would change how every pipeline using that version fails. `details`: `from`, `to`. Upload a new version with the category you want |
+
+A pipeline saved before this rule, or a CDK props file that never went through the API, still deploys: synth runs the step as `fail` and prints a `pipeline-builder:failure-behavior-pinned` warning naming the step.
+
+To ship past a failing scan, exempt the step for a short time instead (`/pipelines/:id/step-exemptions`, see [Security plugins](plugins/security.md#getting-past-a-failing-scan)):
+
+| `code` | Status | When |
+|--------|:------:|------|
+| `STEP_EXEMPTION_NOT_ALLOWED` | 400 | The step isn't in the pipeline, or its plugin isn't a `security` plugin (only those always fail) |
+| `STEP_EXEMPTION_EXISTS` | 409 | The step already has a pending or approved exemption. Revoke it, or wait for it to be decided or to expire |
+| `STEP_EXEMPTION_SELF_APPROVE` | 403 | The requester tried to approve their own exemption. A second person with `compliance:write` must approve, unless the requester is an admin and the sole member of a single-seat account with no teams and no pending invitation. Also when that can't be confirmed right now (it fails closed). Recorded as a failed approval |
+| `STEP_EXEMPTION_NOT_PENDING` | 409 | The exemption was already decided, revoked, or its time ran out |
+
 ## Authentication and session codes
 
 The four `TOKEN_*` codes are the only 401s a client answers with a token refresh and a retry. Every other 401 and 403 below needs something else from the person, so a client must not sign them out or loop on a refresh.

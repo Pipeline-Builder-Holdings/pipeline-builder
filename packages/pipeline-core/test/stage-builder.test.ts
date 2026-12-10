@@ -12,6 +12,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { App, Stack } from 'aws-cdk-lib';
+import { Annotations, Match } from 'aws-cdk-lib/assertions';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { StageOptions } from '../src/pipeline/step-types.js';
 
@@ -24,9 +25,6 @@ const createCodeBuildStepMock = jest.fn(
 jest.unstable_mockModule('../src/core/pipeline-helpers.js', () => ({
   createCodeBuildStep: createCodeBuildStepMock,
   merge: (...sources: Array<Record<string, unknown>>) => Object.assign({}, ...sources),
-  // Real-equivalent: scan/security categories pin to 'fail', else the authored value.
-  resolveFailureBehavior: (category?: string, authored?: string) =>
-    (category && /scan|security|sast|dast|vuln|secret/i.test(category) ? 'fail' : (authored ?? 'fail')),
   // Referenced by infrastructure-config (pulled in transitively via app-config).
   getComputeType: () => 'BUILD_GENERAL1_SMALL',
 }));
@@ -48,6 +46,7 @@ function makeBuilder(opts: {
   globalMetadata?: Record<string, unknown>;
   artifactManager?: unknown;
   pluginResolver?: (ref: unknown) => unknown;
+  stepExemptions?: unknown[];
 } = {}) {
   const pluginLookup = {
     plugin: jest.fn((ref: unknown) => (opts.pluginResolver ? opts.pluginResolver(ref) : mockPlugin())),
@@ -61,6 +60,7 @@ function makeBuilder(opts: {
     artifactManager: opts.artifactManager as any,
     orgId: 'org-123',
     pipelineScope: { pipeline: { projectName: 'checkout' } },
+    ...(opts.stepExemptions ? { stepExemptions: opts.stepExemptions as any } : {}),
   });
   const pipeline = { addWave: jest.fn() };
   return { builder, pipeline, pluginLookup };
@@ -188,6 +188,62 @@ describe('StageBuilder.addStage', () => {
     expect(first.failureBehavior).toBe('ignore');
     expect(second.timeout).toBe(5);
     expect(second.failureBehavior).toBe('fail');
+  });
+
+  it('runs a security step declared warn/ignore as fail, and says so in the synth output', () => {
+    const { builder, pipeline } = makeBuilder({
+      pluginResolver: (ref: any) => mockPlugin({ name: ref.name, category: ref.name === 'scan' ? 'security' : 'testing', failureBehavior: 'fail' }),
+    });
+
+    builder.addStage(pipeline as any, {
+      stageName: 'Security',
+      steps: [
+        { plugin: { name: 'scan' }, failureBehavior: 'warn' },
+        { plugin: { name: 'unit' }, failureBehavior: 'warn' }, // not a security plugin: kept
+      ],
+    });
+
+    const [scan, unit] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
+    expect(scan.failureBehavior).toBe('fail');
+    expect(unit.failureBehavior).toBe('warn');
+    const warnings = Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('failureBehavior'));
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings[0].entry.data)).toContain('Security/scan');
+  });
+
+  describe('scan-step exemptions (the break-glass)', () => {
+    const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    const past = new Date(Date.now() - 60 * 1000).toISOString();
+    const exemption = (stepKey: string, expiresAt: string) => ({
+      id: 'ex-1', stepKey, plugin: 'npm-audit', expiresAt, requestedBy: 'u-req', approvedBy: 'u-app', approval: 'two_person',
+    });
+    const security = (ref: any) => mockPlugin({ name: ref.name, category: ref.name === 'unit' ? 'testing' : 'security', failureBehavior: 'fail' });
+
+    it('runs an exempted security step as warn and says so, naming who approved it until when', () => {
+      const { builder, pipeline } = makeBuilder({ pluginResolver: security, stepExemptions: [exemption('Security/npm-audit', future)] });
+      builder.addStage(pipeline as any, { stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' } }, { plugin: { name: 'trivy' } }] });
+      const [audit, trivy] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
+      expect(audit.failureBehavior).toBe('warn');
+      expect(trivy.failureBehavior).toBe('fail');
+      const warnings = Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('EXEMPT'));
+      expect(warnings).toHaveLength(1);
+      const text = JSON.stringify(warnings[0].entry.data);
+      expect(text).toContain('Security/npm-audit');
+      expect(text).toContain('approved by u-app');
+      expect(text).toContain(future);
+    });
+
+    it('ignores an expired exemption, and one naming a non-security step', () => {
+      const { builder, pipeline } = makeBuilder({
+        pluginResolver: security,
+        stepExemptions: [exemption('Security/npm-audit', past), exemption('Security/unit', future)],
+      });
+      builder.addStage(pipeline as any, { stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' } }, { plugin: { name: 'unit' } }] });
+      const [audit, unit] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
+      expect(audit.failureBehavior).toBe('fail');
+      expect(unit.failureBehavior).toBe('fail');
+      expect(Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('EXEMPT'))).toHaveLength(0);
+    });
   });
 
   describe('artifact guards', () => {

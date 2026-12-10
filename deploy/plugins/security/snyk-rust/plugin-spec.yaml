@@ -6,11 +6,11 @@ keywords:
   - vulnerability
   - dependency-scan
 category: security
-version: 1.0.4
+version: 1.0.5
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 15
-failureBehavior: warn
+failureBehavior: fail
 secrets:
   - name: SNYK_TOKEN
     required: true
@@ -48,6 +48,7 @@ network:
     - "index.crates.io"
     - "static.crates.io"
 changelog: |
+  1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (Rust 1.100.1).
   1.0.3: Pin refresh 2026-11-25 — Snyk CLI 1.1309.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh).

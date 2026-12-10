@@ -10,6 +10,7 @@
  * Anything here that needs a CDK type belongs in `pipeline-helpers.ts` instead.
  */
 
+import { isFailOnlyCategory, type PluginFailureBehavior } from '@pipeline-builder/api-core';
 import { CDK_METADATA_PREFIX, type MetaDataType } from './pipeline-types.js';
 
 /**
@@ -38,17 +39,25 @@ export function extractMetadataEnv(metadata: MetaDataType): Record<string, strin
   return env;
 }
 
-/** Plugin categories whose failure must NEVER be masked. A scan/security step that
- *  exits non-zero has to fail the pipeline (repo rule: a failed scan is red, never a
- *  false-green `|| true`), so such a plugin's failureBehavior is forced to 'fail'
- *  regardless of what the plugin or step authored. */
-const FAIL_FAST_CATEGORIES = /scan|security|sast|dast|vuln|secret/i;
-
-/** Resolve the effective failureBehavior: a scan/security-category plugin is pinned
- *  to 'fail'; otherwise the authored value (default 'fail'). */
-export function resolveFailureBehavior(category?: string, authored?: 'fail' | 'warn' | 'ignore'): 'fail' | 'warn' | 'ignore' {
-  if (category && FAIL_FAST_CATEGORIES.test(category)) return 'fail';
+/**
+ * Resolve the effective failureBehavior: a plugin in a fail-only category
+ * (api-core `FAIL_ONLY_PLUGIN_CATEGORIES`) always runs as 'fail'; otherwise the
+ * authored value (default 'fail').
+ *
+ * A safety net only. Every API entry point refuses `warn` / `ignore` on such a
+ * step (FAILURE_BEHAVIOR_NOT_ALLOWED), so a declared value reaching here was
+ * authored outside the API (a local props file) or saved before the rule; synth
+ * reports it ({@link failureBehaviorPinned}) instead of failing, so a pipeline
+ * that is already deployed keeps running.
+ */
+export function resolveFailureBehavior(category?: string, authored?: PluginFailureBehavior): PluginFailureBehavior {
+  if (isFailOnlyCategory(category)) return 'fail';
   return authored ?? 'fail';
+}
+
+/** Did {@link resolveFailureBehavior} replace a declared `warn` / `ignore`? */
+export function failureBehaviorPinned(category?: string, authored?: PluginFailureBehavior): boolean {
+  return authored !== undefined && authored !== 'fail' && isFailOnlyCategory(category);
 }
 
 /**

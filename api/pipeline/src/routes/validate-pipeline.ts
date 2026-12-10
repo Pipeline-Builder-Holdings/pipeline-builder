@@ -113,7 +113,7 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
       const { rejection } = check;
       if (rejection) {
         problems.push({
-          stage: rejection.code === ErrorCode.TEMPLATE_CONTRACT_VIOLATION ? 'contract' : 'template',
+          stage: rejection.code === ErrorCode.TEMPLATE_CONTRACT_VIOLATION || rejection.code === ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED ? 'contract' : 'template',
           message: rejection.message,
           ...(rejection.details ? { details: rejection.details } : {}),
         });
