@@ -19,7 +19,7 @@ import { ApiError } from '@/lib/api/errors';
 import { connectorSecondary, runnerWriteErrorMessage } from '@/lib/pipeline-runners';
 
 /** A connector write, held until the person confirms it's them. */
-export type RunnerWrite =
+type RunnerWrite =
   | { kind: 'update'; runner: PipelineRunner; body: PipelineRunnerUpdate }
   | { kind: 'test'; runner: PipelineRunner }
   | { kind: 'confirmAccount'; runner: PipelineRunner }

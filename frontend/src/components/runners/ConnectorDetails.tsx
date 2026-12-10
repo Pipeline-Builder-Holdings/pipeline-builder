@@ -175,7 +175,7 @@ function DefaultControls({ runner, canMake, defaultExplicit, readOnly, locked, o
 }
 
 /** Why a connector's own changes are locked: its upgrade is in flight (null when they are not). */
-export function upgradeLockReason(r: Pick<PipelineRunner, 'label' | 'upgrade'>): string | null {
+function upgradeLockReason(r: Pick<PipelineRunner, 'label' | 'upgrade'>): string | null {
   return isUpgradeInFlight(r.upgrade) ? `${r.label} is upgrading: changes to it wait until the upgrade finishes.` : null;
 }
 

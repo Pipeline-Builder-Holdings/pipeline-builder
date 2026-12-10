@@ -670,7 +670,7 @@ export function connectorHref(idOrName: string | null | undefined): string {
 const CONNECTOR_STATUS_ORDER = [
   'account-changed', 'unreachable', 'reporting-failing', 'deploys-off', 'setup-not-finished', 'healthy', 'revoked',
 ] as const;
-export type ConnectorStatusKind = (typeof CONNECTOR_STATUS_ORDER)[number];
+type ConnectorStatusKind = (typeof CONNECTOR_STATUS_ORDER)[number];
 
 export interface ConnectorStatus {
   kind: ConnectorStatusKind;

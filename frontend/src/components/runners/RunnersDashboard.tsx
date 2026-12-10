@@ -49,7 +49,7 @@ const REFETCH_ON: ReadonlySet<string> = new Set(['RUNNER_UP_TO_DATE', 'RUNNER_UP
 const WIDE_ONLY = 'hidden md:table-cell';
 
 /** The id a connector's row is scrolled to by `?connector=<id>`. */
-export function connectorAnchor(id: string): string {
+function connectorAnchor(id: string): string {
   return `connector-${id}`;
 }
 
