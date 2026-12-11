@@ -40,7 +40,7 @@ spec:
       labels:
         app: ask-agent
         app.kubernetes.io/component: backend
-        version: "6.7.0"
+        version: "6.7.1"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -66,7 +66,7 @@ spec:
       # conversation state is client-held; the docs corpus is in the image).
       containers:
         - name: ask-agent
-          image: ghcr.io/mwashburn160/ask-agent:6.7.0@sha256:72a08a5fb4401b8247bbc0685dca1bf180640f12d5a118295a8ab30e4d0c7da0
+          image: ghcr.io/mwashburn160/ask-agent:6.7.1@sha256:fdbfcb58ea7a7435359321206d9e970b5bec5df4c00ad949e6613bcd21b655fe
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
