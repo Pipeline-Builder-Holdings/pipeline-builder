@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { defaultPipelineName, pipelineIdentityHash } from '@pipeline-builder/api-core';
+import { defaultPipelineName, pipelineIdentityHash, stageNameError } from '@pipeline-builder/api-core';
 import type { BuilderProps } from './pipeline-builder.js';
 import type { CodeCommitOptions, CodeStarOptions, GitHubOptions, S3Options, SourceType } from './source-types.js';
 import type { PluginOptions, StepCustomization } from './step-types.js';
@@ -186,6 +186,8 @@ export class PipelineConfiguration {
           errors.push(`Duplicate stage name: "${stage.stageName}"`);
         } else {
           stageNames.add(stage.stageName);
+          const nameProblem = stageNameError(stage);
+          if (nameProblem) errors.push(nameProblem);
         }
         if (!stage.steps?.length) {
           errors.push(`Stage "${stage.stageName ?? '(unnamed)'}" must have at least one step`);

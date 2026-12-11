@@ -11,6 +11,9 @@ import {
   maxProjectLength,
   pipelineNameError,
   projectNameError,
+  codePipelineSafeStageName,
+  codePipelineStageNameOf,
+  stageNameError,
 } from '../src/types/pipeline-naming.js';
 import { defaultPipelineName, pipelineStackName } from '../src/utils/pipeline-identity.js';
 
@@ -73,5 +76,40 @@ describe('org slugs and the organization identity', () => {
     const team = pipelineOrganizationIdentity('b'.repeat(20), 'a'.repeat(20));
     expect(maxProjectLength(team, 'web')).toBe(49);
     expect(maxProjectLength(team)).toBe(40);
+  });
+});
+
+describe('stage names (CodePipeline names a stage `alias ?? <stageName>-alias`)', () => {
+  it('derives the CodePipeline name from the alias, else <stageName>-alias', () => {
+    expect(codePipelineStageNameOf({ stageName: 'Build' })).toBe('Build-alias');
+    expect(codePipelineStageNameOf({ stageName: 'Build', alias: 'BuildAndPackage' })).toBe('BuildAndPackage');
+  });
+
+  it('accepts names CodePipeline takes', () => {
+    for (const stageName of ['Build', 'Type-Check', 'unit_tests', 'v1.2@eu']) expect(stageNameError({ stageName })).toBeNull();
+    expect(stageNameError({ stageName: 'Type Check', alias: 'TypeCheck' })).toBeNull();
+  });
+
+  it('refuses a space (run qa12111307: an AI draft\'s "Type Check" passed the Check and failed every synth)', () => {
+    const problem = stageNameError({ stageName: 'Type Check' });
+    expect(problem).toContain('"Type Check-alias"');
+    expect(problem).toContain('"Type-Check"');
+  });
+
+  it('refuses a bad alias, and asks for the alias to change', () => {
+    expect(stageNameError({ stageName: 'Build', alias: 'build and package' })).toMatch(/its alias "build and package".*change the alias/);
+  });
+
+  it('refuses a CodePipeline name over 100 characters', () => {
+    expect(stageNameError({ stageName: 'x'.repeat(94) })).toBeNull();
+    expect(stageNameError({ stageName: 'x'.repeat(95) })).toMatch(/over 100 characters \(101\)/);
+  });
+
+  it('makes a safe name that passes once -alias is appended', () => {
+    expect(codePipelineSafeStageName('Type Check')).toBe('Type-Check');
+    expect(codePipelineSafeStageName('  Lint / Format  ')).toBe('Lint-Format');
+    expect(codePipelineSafeStageName('***')).toBe('Stage');
+    const long = codePipelineSafeStageName('word '.repeat(40));
+    expect(stageNameError({ stageName: long })).toBeNull();
   });
 });

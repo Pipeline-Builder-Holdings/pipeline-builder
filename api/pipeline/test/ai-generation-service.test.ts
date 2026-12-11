@@ -507,7 +507,7 @@ describe('ai-generation-service', () => {
       });
       const result = await generatePipelineConfig(baseRequest, CALL);
       const stages = result.props.stages as Array<{ stageName: string; steps: Array<{ plugin: Record<string, unknown> }> }>;
-      expect(stages.map((s) => s.stageName)).toEqual(['Stage 3', 'Scan']);
+      expect(stages.map((s) => s.stageName)).toEqual(['Stage-3', 'Scan']);
       expect(stages[1]!.steps[0]!.plugin).not.toHaveProperty('publisher');
       expect(result.props).not.toHaveProperty('pipelineName');
       expect(result.validationWarnings).toEqual(expect.arrayContaining([
@@ -851,6 +851,16 @@ describe('ai-generation-service', () => {
         const result = await generatePipelineConfig({ ...baseRequest, organization: 'system' }, CALL);
         expect(result.props).toHaveProperty('organization', 'system');
         expect(result.validationWarnings).toContain('Organization changed from "acme" to "system" (a generated pipeline belongs to your organization)');
+      });
+
+      it('makes a stage name CodePipeline cannot carry into one it can, and keeps the names distinct', async () => {
+        const steps = [{ plugin: { name: 'mypy', filter: { isDefault: true } } }];
+        streamReturning({ ...mockAIOutput, stages: [{ stageName: 'Type Check', steps }, { stageName: 'Type-Check', steps }, { stageName: 'Build', alias: 'build it', steps }] });
+        const result = await generatePipelineConfig({ ...baseRequest, organization: 'system' }, CALL);
+        const stages = (result.props as any).stages;
+        expect(stages.map((s: any) => s.stageName)).toEqual(['Type-Check-2', 'Type-Check', 'Build']);
+        expect(stages[2]).not.toHaveProperty('alias');
+        expect(result.validationWarnings).toContain('Stage "Type Check" renamed "Type-Check-2": a stage name may use only letters, digits and . @ _ -');
       });
 
       it('drops a model-chosen pipelineName outside the org\'s prefix, so the default name is derived', async () => {

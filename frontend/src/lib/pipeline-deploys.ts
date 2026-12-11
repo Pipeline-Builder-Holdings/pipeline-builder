@@ -66,6 +66,12 @@ export const DEPLOY_ERROR_COPY = {
     nextSteps: ['Edit the pipeline to use an available plugin version, then deploy again.'],
     link: null,
   },
+  DEPLOY_SYNTH_FAILED: {
+    title: RUNNER_DEPLOY_ERRORS.DEPLOY_SYNTH_FAILED.title,
+    body: 'The deploy job ran cdk synth on the pipeline and it stopped with an error, before anything was deployed. That is almost always a value in the pipeline\'s definition that CodePipeline or CDK will not accept.',
+    nextSteps: ['Read the [BUILD FAILED] line in the build\'s log (it names the setting), edit the pipeline to fix it, then deploy again.'],
+    link: null,
+  },
   DEPLOY_TARGET_MISMATCH: {
     title: RUNNER_DEPLOY_ERRORS.DEPLOY_TARGET_MISMATCH.title,
     body: 'Its pipeline name, stack name or region differs from the deploy request, so the job refused to deploy it.',

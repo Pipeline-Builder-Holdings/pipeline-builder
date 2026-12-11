@@ -127,6 +127,7 @@ describe('deploy job error codes', () => {
       DEPLOY_GRANT_EXPIRED: { class: 'platform', retryable: true },
       PIPELINE_FETCH_FAILED: { class: 'platform', retryable: true },
       PLUGIN_RESOLUTION_FAILED: { class: 'definition', retryable: false },
+      DEPLOY_SYNTH_FAILED: { class: 'definition', retryable: true },
       DEPLOY_TARGET_MISMATCH: { class: 'definition', retryable: false },
       STACK_OWNED_BY_OTHER_PIPELINE: { class: 'definition', retryable: false },
       CDK_NOT_BOOTSTRAPPED: { class: 'account_setup', retryable: true },

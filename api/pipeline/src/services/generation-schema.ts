@@ -79,7 +79,7 @@ const StageStepSchema = StepCustomizationSchema.extend({
 });
 
 const StageSchema = z.object({
-  stageName: z.string().describe('Display name for this stage'),
+  stageName: z.string().describe('Name of this stage: letters, digits and - _ . only, no spaces (e.g. "Type-Check")'),
   alias: z.string().optional().describe('Optional alias for construct ID generation'),
   steps: z.array(StageStepSchema).describe('Build steps within this stage'),
 });
