@@ -215,16 +215,28 @@ describe('StageBuilder.addStage', () => {
     const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
     const past = new Date(Date.now() - 60 * 1000).toISOString();
     const exemption = (stepKey: string, expiresAt: string) => ({
-      id: 'ex-1', stepKey, plugin: 'npm-audit', expiresAt, requestedBy: 'u-req', approvedBy: 'u-app', approval: 'two_person',
+      id: 'ex-1',
+      stepKey,
+      plugin: 'npm-audit',
+      pluginName: stepKey.split('/')[1],
+      pluginVersion: '2.0.0',
+      pluginDigest: null,
+      expiresAt,
+      requestedBy: 'u-req',
+      approvedBy: 'u-app',
+      approval: 'two_person',
     });
-    const security = (ref: any) => mockPlugin({ name: ref.name, category: ref.name === 'unit' ? 'testing' : 'security', failureBehavior: 'fail' });
+    const security = (ref: any) => mockPlugin({ name: ref.name, version: '2.0.0', category: ref.name === 'unit' ? 'testing' : 'security', failureBehavior: 'fail' });
 
-    it('runs an exempted security step as warn and says so, naming who approved it until when', () => {
+    it('hands an exempted security step its expiry gate and says so, naming who approved it until when', () => {
       const { builder, pipeline } = makeBuilder({ pluginResolver: security, stepExemptions: [exemption('Security/npm-audit', future)] });
       builder.addStage(pipeline as any, { stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' } }, { plugin: { name: 'trivy' } }] });
       const [audit, trivy] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
-      expect(audit.failureBehavior).toBe('warn');
+      // The step stays `fail`; the gate in its build decides, by the clock, whether a failure blocks.
+      expect(audit.failureBehavior).toBe('fail');
+      expect(audit.exemption).toEqual({ id: 'ex-1', expiresAt: future });
       expect(trivy.failureBehavior).toBe('fail');
+      expect(trivy.exemption).toBeUndefined();
       const warnings = Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('EXEMPT'));
       expect(warnings).toHaveLength(1);
       const text = JSON.stringify(warnings[0].entry.data);
@@ -241,7 +253,9 @@ describe('StageBuilder.addStage', () => {
       builder.addStage(pipeline as any, { stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' } }, { plugin: { name: 'unit' } }] });
       const [audit, unit] = createCodeBuildStepMock.mock.calls.map((c) => c[0] as any);
       expect(audit.failureBehavior).toBe('fail');
+      expect(audit.exemption).toBeUndefined();
       expect(unit.failureBehavior).toBe('fail');
+      expect(unit.exemption).toBeUndefined();
       expect(Annotations.fromStack((builder as any).scope).findWarning('*', Match.stringLikeRegexp('EXEMPT'))).toHaveLength(0);
     });
   });

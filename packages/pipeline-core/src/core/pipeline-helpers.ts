@@ -10,7 +10,7 @@ import { CodeBuildStep, ManualApprovalStep, ShellStep } from 'aws-cdk-lib/pipeli
 import type { Construct } from 'constructs';
 import { type ArtifactKey } from './artifact-manager.js';
 import { asInt, isTrue, metadataForShellStep, metadataForCodeBuildStep, metadataForBuildEnvironment, networkConfigFromMetadata } from './metadata-builder.js';
-import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, wrapCommandsForFailureBehavior } from './metadata-helpers.js';
+import { STEP_BOOTSTRAP_CMD, extractMetadataEnv, merge, wrapCommandsForExemption, wrapCommandsForFailureBehavior, type StepExemptionGate } from './metadata-helpers.js';
 import { resolveNetwork } from './network.js';
 import { PluginType, ComputeType, type MetaDataType } from './pipeline-types.js';
 import { pluginArtifactAlias } from './plugin-contract.js';
@@ -46,7 +46,9 @@ function buildEnv(plugin: ResolvedPlugin, metadata: MetaDataType, customEnv?: Re
  * When custom commands are provided, they are injected before/after the plugin's commands.
  * Build commands are optionally wrapped by failureBehavior logic.
  */
-function buildCommands(plugin: ResolvedPlugin, custom?: StepCustomization, failureBehavior?: 'fail' | 'warn' | 'ignore'): { installCommands: string[]; commands: string[] } {
+function buildCommands(
+  plugin: ResolvedPlugin, custom?: StepCustomization, failureBehavior?: 'fail' | 'warn' | 'ignore', exemption?: StepExemptionGate,
+): { installCommands: string[]; commands: string[] } {
   const userCommands = [
     ...(custom?.preCommands ?? []),
     ...(plugin.commands?.length ? plugin.commands : []),
@@ -60,7 +62,10 @@ function buildCommands(plugin: ResolvedPlugin, custom?: StepCustomization, failu
       ...(plugin.installCommands ?? []),
       ...(custom?.postInstallCommands ?? []),
     ],
-    commands: [STEP_BOOTSTRAP_CMD, ...wrapCommandsForFailureBehavior(userCommands, failureBehavior)],
+    commands: [
+      STEP_BOOTSTRAP_CMD,
+      ...(exemption ? wrapCommandsForExemption(userCommands, exemption) : wrapCommandsForFailureBehavior(userCommands, failureBehavior)),
+    ],
   };
 }
 
@@ -419,7 +424,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
   const {
     id, input, metadata, network, scope,
     preInstallCommands, postInstallCommands, preCommands, postCommands,
-    env: customEnv, additionalInputs, timeout, failureBehavior,
+    env: customEnv, additionalInputs, timeout, failureBehavior, exemption,
     artifactManager, stageName, stageAlias, pluginAlias, orgId, pipelineScope,
   } = options;
 
@@ -499,7 +504,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     postInstallCommands,
     preCommands,
     postCommands,
-  }, failureBehavior);
+  }, failureBehavior, exemption);
 
   const programmatic = { input, installCommands, commands };
 

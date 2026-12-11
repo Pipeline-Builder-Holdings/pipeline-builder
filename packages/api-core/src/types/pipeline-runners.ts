@@ -1679,7 +1679,7 @@ export const DEPLOY_SETUP_COMMAND = 'pipeline-manager infra setup-account --depl
 // ---- The session facade (the job's only platform surface) ----
 
 /** The facade routes under `/api/pipelines/runner/deploys/:requestId/`. `session` exchanges the grant; the rest take the session token. */
-export const DEPLOY_SESSION_LEAVES = ['session', 'pipeline', 'plugin-lookup', 'progress', 'registry', 'result'] as const;
+export const DEPLOY_SESSION_LEAVES = ['session', 'pipeline', 'step-exemptions', 'plugin-lookup', 'progress', 'registry', 'result'] as const;
 export type DeploySessionLeaf = (typeof DEPLOY_SESSION_LEAVES)[number];
 
 export function runnerDeployPath(requestId: string, leaf: DeploySessionLeaf): string {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, lazy, Suspense } from 'react';
-import { Shield, CheckCircle, Activity, Clock, BookOpen, ShieldOff, Scan, Sparkles, FileText, Bell, SlidersHorizontal } from 'lucide-react';
+import { Shield, CheckCircle, Activity, Clock, BookOpen, ShieldOff, ShieldAlert, Scan, Sparkles, FileText, Bell, SlidersHorizontal } from 'lucide-react';
 import { TabBar } from '@/components/ui/TabBar';
 import { LoadingSpinner } from '@/components/ui/Loading';
 import type { ComplianceRule } from '@/types/compliance';
@@ -13,6 +13,7 @@ const RuleEditor = lazy(() => import('./RuleEditor'));
 const SubscriptionManager = lazy(() => import('./SubscriptionManager'));
 const ComplianceContentSets = lazy(() => import('./ComplianceContentSets'));
 const ExemptionManager = lazy(() => import('./ExemptionManager'));
+const StepExemptionQueue = lazy(() => import('./StepExemptionQueue'));
 const ScanManager = lazy(() => import('./ScanManager'));
 const TemplateOnboarding = lazy(() => import('./TemplateOnboarding'));
 const EnforcedRulesView = lazy(() => import('./EnforcedRulesView'));
@@ -22,7 +23,7 @@ const ScanDetail = lazy(() => import('./ScanDetail'));
 const ScanScheduleManager = lazy(() => import('./ScanScheduleManager'));
 const NotificationPreferencesManager = lazy(() => import('./NotificationPreferencesManager'));
 
-const COMPLIANCE_TABS = ['overview', 'rules', 'policies', 'subscriptions', 'enforced', 'exemptions', 'scans', 'schedules', 'templates', 'notifications'] as const;
+const COMPLIANCE_TABS = ['overview', 'rules', 'policies', 'subscriptions', 'enforced', 'exemptions', 'step-exemptions', 'scans', 'schedules', 'templates', 'notifications'] as const;
 type Tab = (typeof COMPLIANCE_TABS)[number];
 
 const TAB_META: Record<Tab, { label: string; icon: typeof Shield }> = {
@@ -32,6 +33,7 @@ const TAB_META: Record<Tab, { label: string; icon: typeof Shield }> = {
   subscriptions: { label: 'Catalog', icon: BookOpen },
   enforced: { label: 'Enforced', icon: CheckCircle },
   exemptions: { label: 'Exemptions', icon: ShieldOff },
+  'step-exemptions': { label: 'Scan-step exemptions', icon: ShieldAlert },
   scans: { label: 'Scans', icon: Scan },
   schedules: { label: 'Schedules', icon: Clock },
   templates: { label: 'Templates', icon: Sparkles },
@@ -50,7 +52,7 @@ const SECTIONS: readonly SectionSpec[] = [
   OVERVIEW_SECTION,
   { id: 'definitions', label: 'Rules & policies', icon: Shield, tabs: ['rules', 'policies', 'subscriptions', 'enforced', 'templates'] },
   { id: 'scanning', label: 'Scanning', icon: Scan, tabs: ['scans', 'schedules'] },
-  { id: 'settings', label: 'Settings', icon: SlidersHorizontal, tabs: ['exemptions', 'notifications'] },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal, tabs: ['exemptions', 'step-exemptions', 'notifications'] },
 ];
 
 function TabSpinner() {
@@ -59,11 +61,18 @@ function TabSpinner() {
 
 interface ComplianceDashboardProps {
   canManage?: boolean;
+  /** `pipelines:read`: the scan-step exemption queue reads the org's pipelines' exemptions. */
+  canReadPipelines?: boolean;
+  /** The viewer, so the queue can say "you" for their own requests. */
+  currentUserId?: string;
+  organizationId?: string;
   /** A read-only (impersonation) session — refuses even the `compliance:read` POSTs. */
   sessionReadOnly?: boolean;
 }
 
-export default function ComplianceDashboard({ canManage = false, sessionReadOnly = false }: ComplianceDashboardProps) {
+export default function ComplianceDashboard({
+  canManage = false, sessionReadOnly = false, canReadPipelines = false, currentUserId, organizationId,
+}: ComplianceDashboardProps) {
   // Tab lives in the URL: compliance has 10 views across 2 levels, and none of
   // them could be linked, bookmarked or returned to with browser Back.
   const [tab, setTab] = useUrlTab<Tab>('view', COMPLIANCE_TABS, 'overview');
@@ -110,7 +119,9 @@ export default function ComplianceDashboard({ canManage = false, sessionReadOnly
   // Derive the active top-level section from the current tab, and the sub-tabs to
   // offer beneath it. Overview has no sub-tabs (its section holds only itself).
   const activeSection = SECTIONS.find(s => s.tabs.includes(tab)) ?? OVERVIEW_SECTION;
-  const subTabs = activeSection.tabs.length > 1 ? activeSection.tabs : [];
+  // The scan-step queue is a read of pipeline data: offered only with `pipelines:read`.
+  const visibleTabs = activeSection.tabs.filter((t) => t !== 'step-exemptions' || canReadPipelines);
+  const subTabs = visibleTabs.length > 1 ? visibleTabs : [];
 
   return (
     <div className="space-y-4">
@@ -181,6 +192,12 @@ export default function ComplianceDashboard({ canManage = false, sessionReadOnly
         )}
         {tab === 'enforced' && <EnforcedRulesView />}
         {tab === 'exemptions' && <ExemptionManager readOnly={!canManage} sessionReadOnly={sessionReadOnly} />}
+        {tab === 'step-exemptions' && canReadPipelines && (
+          <StepExemptionQueue canReview={canManage && !sessionReadOnly} currentUserId={currentUserId} organizationId={organizationId} />
+        )}
+        {tab === 'step-exemptions' && !canReadPipelines && (
+          <p className="text-sm text-fg-muted">Scan-step exemptions are read from the organization&apos;s pipelines, which needs pipelines:read.</p>
+        )}
         {tab === 'scans' && (
           detailScanId
             ? <ScanDetail scanId={detailScanId} onBack={() => setDetailScanId(null)} readOnly={!canManage} sessionReadOnly={sessionReadOnly} />

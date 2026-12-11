@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 6ea25044e807603fa000afb119f73e9aaf02fa373d637b9e72146a38e738c6c6
+// SOURCE-SHA256: 52716b092f42f0f9bf230bf2ec771daf3e579afb8b7ca193d05ae49be23e4398
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -737,6 +737,16 @@ export const errorHandlingTopic: HelpTopic = {
               "STEP_EXEMPTION_NOT_PENDING",
               "409",
               "The exemption was already decided, revoked, or its time ran out"
+            ],
+            [
+              "STEP_EXEMPTION_HUMAN_REQUIRED",
+              "403",
+              "The request was made with a machine credential (a service account or an access key). A person must ask, signed in to the dashboard or with pipeline-manager auth login; otherwise the key's holder could approve their own request as \"someone else's\""
+            ],
+            [
+              "STEP_EXEMPTION_STALE",
+              "409",
+              "On approval: the requested step was removed from the pipeline, is no longer a security step, or now runs a different plugin, version or image than when it was requested. Withdraw it (DELETE) and request one for the step as it is now"
             ]
           ]
         }

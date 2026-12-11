@@ -72,7 +72,7 @@ const EXCEPTIONS: RouteCoverageException[] = [
     reason: 'A runner\'s CodeBuild deploy job (no user token, ever): its authority is the request\'s single-use grant (pb_dg_…, sha256 stored, constant-time compared, expiring), traded once for a session token for THIS request id. Reuse answers 401 DEPLOY_GRANT_INVALID, pages RunnerDeployGrantReuse and is audited pipeline.deploy.grant_reuse; rate limited per request id and per IP.',
   },
   {
-    path: /^(GET|POST) \/pipelines\/runner\/deploys\/:requestId\/(pipeline|plugin-lookup|progress|registry|result)$/,
+    path: /^(GET|POST) \/pipelines\/runner\/deploys\/:requestId\/(pipeline|step-exemptions|plugin-lookup|progress|registry|result)$/,
     waive: 'permission',
     reason: 'A runner\'s CodeBuild deploy job (no user token, ever): the bearer session token its grant exchange issued, valid only for THIS request id, until the deploy deadline, while the deploy runs (401 DEPLOY_GRANT_INVALID otherwise). The org, pipeline and runner come from the session, never the caller; rate limited per request id and per IP.',
   },

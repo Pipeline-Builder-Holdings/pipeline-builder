@@ -13,6 +13,7 @@ import { startRunnerDispatch } from './runners/dispatch-queue.js';
 import { initRunnerKeyEncryption } from './runners/key-crypto.js';
 import { pipelineService } from './services/pipeline-service.js';
 import { pipelineTemplateService } from './services/pipeline-template-service.js';
+import { startStepExemptionExpiryWarnings } from './services/step-exemption-effects.js';
 
 const logger = createLogger('pipeline');
 const quotaService = createQuotaService();
@@ -63,6 +64,9 @@ const runnerDispatch = startRunnerDispatch();
 // Nightly CVE remediation, Stage 3: the leader-locked rollout worker (waves, rollbacks, progress reports).
 const remediationRollout = startRemediationRolloutWorker();
 
+// Scan-step exemptions: the hourly leader-locked "expires soon" notice to each requester.
+const stepExemptionExpiry = startStepExemptionExpiryWarnings();
+
 // Every knob read now (the service's own, the runner settings, pipeline-data's
 // and ai-core's): a bad value of one only read per call is recorded before
 // runServer's env check, so it refuses the boot instead of warning later.
@@ -73,6 +77,6 @@ void runServer(app, {
   sseManager,
   // No boot-time migrations: the schema is owned by postgres-init.sql and the
   // service connects as a non-superuser app role without DDL rights.
-  onShutdown: async () => { purgeScheduler?.stop(); remediationRollout.stop(); await runnerDispatch.stop(); },
+  onShutdown: async () => { purgeScheduler?.stop(); remediationRollout.stop(); stepExemptionExpiry.stop(); await runnerDispatch.stop(); },
 });
 purgeScheduler?.start();

@@ -164,6 +164,23 @@ export interface ExpiringAcceptance {
   daysLeft: number;
 }
 
+/**
+ * A scan-step exemption in force at the as-of moment: a security step of a
+ * pipeline whose failure does not stop it until `expiresAt` (pipeline
+ * service `pipeline_step_exemptions`) — accepted risk like an acceptance, so
+ * it is shown next to them.
+ */
+export interface ActiveStepExemptionItem {
+  pipelineId: string;
+  pipelineName: string | null;
+  stepKey: string;
+  plugin: string;
+  pluginVersion: string;
+  expiresAt: string;
+  daysLeft: number;
+  approval: 'two_person' | 'sole_member';
+}
+
 /** The whole report, as both the dashboard and the stakeholder section show it. */
 export interface VulnerabilityExposureReport {
   window: { from: string; to: string };
@@ -201,6 +218,8 @@ export interface VulnerabilityExposureReport {
   totals: { new: number; fixed: number };
   /** Accepted-risk exposures whose acceptance lapses within 30 days of `asOf`. */
   expiringAcceptances: { count: number; items: ExpiringAcceptance[] };
+  /** Scan-step exemptions approved and unexpired at `asOf` (the count is exact; at most 50 itemized). */
+  stepExemptions: { active: number; items: ActiveStepExemptionItem[] };
 }
 
 /** At most this many expiring acceptances are itemized (the count is exact). */
@@ -251,7 +270,7 @@ export async function getVulnerabilityExposure(scope: SecurityScope, bucket: Sec
   return securityRead(scope, async (org, tx) => {
     const groups = exposureGroups(org, asOf);
 
-    const [openRes, kevRes, scanRes, ttfRes, trendRes, expRes] = [
+    const [openRes, kevRes, scanRes, ttfRes, trendRes, expRes, exemptRes] = [
       await tx.execute(sql`
         WITH g AS (${groups})
         SELECT COUNT(*) FILTER (WHERE is_open)::int AS exposures,
@@ -320,6 +339,15 @@ export async function getVulnerabilityExposure(scope: SecurityScope, bucket: Sec
           AND v.accepted_until <= ${horizon}
         GROUP BY v.pipeline_id, p.pipeline_name, plugin, v.plugin_version, COALESCE(v.image_digest, '')
         ORDER BY accepted_until, plugin`),
+      await tx.execute(sql`
+        SELECT e.pipeline_id, p.pipeline_name, e.step_key, e.plugin, e.plugin_version, e.expires_at, e.approval
+        FROM pipeline_step_exemptions e
+        LEFT JOIN pipelines p ON p.id = e.pipeline_id
+        WHERE e.org_id ${org}
+          AND e.status = 'approved'
+          AND e.decided_at <= ${asOf}
+          AND e.expires_at > ${asOf}
+        ORDER BY e.expires_at, e.step_key`),
     ];
 
     const o = resultRows<Record<string, unknown>>(openRes)[0] ?? {};
@@ -338,6 +366,19 @@ export async function getVulnerabilityExposure(scope: SecurityScope, bucket: Sec
         version: String(r.plugin_version),
         acceptedUntil: until,
         daysLeft: Math.max(0, Math.floor((new Date(until).getTime() - asOf.getTime()) / 86_400_000)),
+      };
+    });
+    const exemptions = resultRows<Record<string, unknown>>(exemptRes).map((r): ActiveStepExemptionItem => {
+      const until = isoOrNull(r.expires_at) ?? asOf.toISOString();
+      return {
+        pipelineId: String(r.pipeline_id),
+        pipelineName: (r.pipeline_name as string | null) ?? null,
+        stepKey: String(r.step_key),
+        plugin: String(r.plugin),
+        pluginVersion: String(r.plugin_version),
+        expiresAt: until,
+        daysLeft: Math.max(0, Math.floor((new Date(until).getTime() - asOf.getTime()) / 86_400_000)),
+        approval: r.approval === 'sole_member' ? 'sole_member' : 'two_person',
       };
     });
     const n = num(t.n);
@@ -371,6 +412,7 @@ export async function getVulnerabilityExposure(scope: SecurityScope, bucket: Sec
         fixed: trend.reduce((a, r) => a + r.fixed, 0),
       },
       expiringAcceptances: { count: expiring.length, items: expiring.slice(0, EXPIRING_LIST_LIMIT) },
+      stepExemptions: { active: exemptions.length, items: exemptions.slice(0, EXPIRING_LIST_LIMIT) },
     };
   });
 }

@@ -33,6 +33,7 @@ const api = {
   deletePipelineSecurityReport: jest.fn<AnyFn>(),
   listKeptSetupImages: jest.fn<AnyFn>(),
   promoteKeptSetupImage: jest.fn<AnyFn>(),
+  listPipelineStepExemptions: jest.fn<AnyFn>(),
 };
 jest.mock('@/lib/api', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, k: string) => (api as Record<string, unknown>)[k] }) }));
 
@@ -110,6 +111,7 @@ beforeEach(() => {
   for (const fn of Object.values(api)) fn.mockReset();
   for (const fn of Object.values(toast)) fn.mockReset();
   api.getPipelineSecurity.mockReturnValue(ok(SECURITY));
+  api.listPipelineStepExemptions.mockImplementation(() => ok({ exemptions: [] }));
   api.getPipelineRemediationUpgrades.mockImplementation(() => ok({
     election: 'inherit', effective: { mode: 'propose', source: 'root', orgDefault: 'propose', applyRefused: false },
     orgDefault: 'propose', allowPipelineApply: true, upgrades: [],

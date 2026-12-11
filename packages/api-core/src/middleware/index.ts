@@ -16,6 +16,7 @@ export {
   isAccessTokenRevoked,
 } from './revocation.js';
 export {
+  isHumanPrincipal,
   requireAssurance,
   refuseWeakSession,
   refuseForOrgAdminAssurance,

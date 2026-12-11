@@ -10,7 +10,7 @@
  * Anything here that needs a CDK type belongs in `pipeline-helpers.ts` instead.
  */
 
-import { isFailOnlyCategory, type PluginFailureBehavior } from '@pipeline-builder/api-core';
+import { isFailOnlyCategory, STEP_EXEMPTION_UNTIL_ENV, type PluginFailureBehavior } from '@pipeline-builder/api-core';
 import { CDK_METADATA_PREFIX, type MetaDataType } from './pipeline-types.js';
 
 /**
@@ -103,6 +103,45 @@ export function wrapCommandsForFailureBehavior(commands: string[], behavior?: 'f
     ...commands.map(cmd => `${grouped(cmd)} || { echo "WARNING: Command failed with exit code $?"; _STEP_EXIT=1; }`),
     'set -e',
     'if [ "$_STEP_EXIT" -ne 0 ]; then echo "WARNING: One or more commands in this step failed"; fi',
+  ];
+}
+
+/** What an exempted security step's build needs to enforce its exemption itself. */
+export interface StepExemptionGate {
+  /** The exemption's id (printed). */
+  readonly id: string;
+  /** ISO expiry. */
+  readonly expiresAt: string;
+}
+
+/**
+ * Wrap an EXEMPTED security step's build commands (a scan-step exemption,
+ * api-core `types/step-exemptions.ts`). While the build's clock is before the
+ * expiry (`EXEMPT_UNTIL`, epoch seconds, baked in at synth) a failing command
+ * is reported and the step carries on, like `warn`. From the expiry on, the
+ * FIRST failing command fails the step with its own exit code and the rest
+ * don't run, exactly like an unexempted security step, so an execution
+ * retried, or held at a manual approval, past the expiry can't pass on it.
+ * The clock is read at each failure: a scan that starts in the window and
+ * fails after it blocks.
+ */
+export function wrapCommandsForExemption(commands: string[], gate: StepExemptionGate): string[] {
+  const until = Math.floor(Date.parse(gate.expiresAt) / 1000);
+  if (!Number.isFinite(until)) throw new Error(`Scan-step exemption ${gate.id} has no valid expiry (${gate.expiresAt}).`);
+  const v = STEP_EXEMPTION_UNTIL_ENV;
+  const grouped = (cmd: string): string => `{ ${cmd}\n}`;
+  const onFailure = '{ _rc=$?; '
+    + `if [ "$(date +%s)" -ge "$${v}" ]; then echo "pipeline-builder: scan-step exemption ${gate.id} expired at ${gate.expiresAt}: this security step fails the pipeline (exit $_rc)"; exit $_rc; fi; `
+    + 'echo "WARNING: Command failed with exit code $_rc"; _STEP_EXIT=1; }';
+  return [
+    `export ${v}=${until}`,
+    `if [ "$(date +%s)" -lt "$${v}" ]; then echo "pipeline-builder: this security step is EXEMPT until ${gate.expiresAt} (exemption ${gate.id}): a failure does not stop the pipeline"; `
+      + `else echo "pipeline-builder: scan-step exemption ${gate.id} expired at ${gate.expiresAt}: a failure stops the pipeline"; fi`,
+    'set +e',
+    '_STEP_EXIT=0',
+    ...commands.map((cmd) => `${grouped(cmd)} || ${onFailure}`),
+    'set -e',
+    'if [ "$_STEP_EXIT" -ne 0 ]; then echo "WARNING: The exempted security step failed; the pipeline continues until the exemption expires"; fi',
   ];
 }
 

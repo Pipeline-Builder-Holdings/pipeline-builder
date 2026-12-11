@@ -21,7 +21,16 @@ export const pipelineStepExemption = pgTable('pipeline_step_exemptions', {
   pipelineId: uuid('pipeline_id').notNull().references(() => pipeline.id, { onDelete: 'cascade' }),
   /** `<stageName>/<alias ?? name>` — pipeline-core `pluginStepLabel`. */
   stepKey: varchar('step_key', { length: 255 }).notNull(),
+  /** For display: `publisher/name` or `name`. */
   plugin: varchar('plugin', { length: 255 }).notNull(),
+  /**
+   * The plugin the step resolved to when the request was filed (api-core
+   * `StepExemptionPlugin`): synth applies the exemption only while the step
+   * still runs this name, version and image digest.
+   */
+  pluginName: varchar('plugin_name', { length: 255 }).notNull(),
+  pluginVersion: varchar('plugin_version', { length: 50 }).notNull(),
+  pluginDigest: varchar('plugin_digest', { length: 71 }),
   reason: text('reason').notNull(),
   status: varchar('status', { length: 16 }).$type<StepExemptionStatus>().default('pending').notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
@@ -34,6 +43,8 @@ export const pipelineStepExemption = pgTable('pipeline_step_exemptions', {
   rejectionReason: text('rejection_reason'),
   revokedBy: text('revoked_by'),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  /** When the requester was told the approval lapses soon (once per exemption). */
+  expiryWarnedAt: timestamp('expiry_warned_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({
   oneLive: uniqueIndex('pipeline_step_exemptions_one_live_uq')

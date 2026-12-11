@@ -419,6 +419,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | pipeline | DELETE | `/pipelines/:id/security-reports` | `any(pipelines:write)` |
 | pipeline | GET | `/pipelines/:id/security-reports` | `any(pipelines:read)` |
 | pipeline | POST | `/pipelines/:id/security-reports` | `any(pipelines:write) + scope(reporting:ingest)` |
+| pipeline | GET | `/pipelines/step-exemptions` | `any(pipelines:read)` |
 | pipeline | GET | `/pipelines/:id/step-exemptions` | `any(pipelines:read)` |
 | pipeline | POST | `/pipelines/:id/step-exemptions` | `any(pipelines:write)` |
 | pipeline | DELETE | `/pipelines/:id/step-exemptions/:exemptionId` | `any(pipelines:write)` |

@@ -8,6 +8,7 @@
  *
  * - POST /pipelines/runner/deploys/:requestId/session        {grant} → a session token (no-store). The grant is single use.
  * - GET  /pipelines/runner/deploys/:requestId/pipeline       the pipeline as `GET /pipelines/:id` answers it (what synth reads).
+ * - GET  /pipelines/runner/deploys/:requestId/step-exemptions the pipeline's active scan-step exemptions, as `GET /pipelines/:id/step-exemptions?active=true` answers them.
  * - POST /pipelines/runner/deploys/:requestId/plugin-lookup  a plugin lookup as the pipeline's org (proxied to the plugin service).
  * - POST /pipelines/runner/deploys/:requestId/progress       {stage}.
  * - POST /pipelines/runner/deploys/:requestId/registry       the deployed pipeline's registration (org, pipeline, runner from the session).
@@ -39,6 +40,7 @@ import { runnerDeps } from '../runners/deps.js';
 import type { DeployRequestPair } from '../runners/store.js';
 import { PR_PIPELINE_NOT_OWNED, PR_REGISTRY_OWNED_BY_OTHER_ORG } from '../services/pipeline-registry-service.js';
 import { pipelineService } from '../services/pipeline-service.js';
+import { activeStepExemptions } from '../services/step-exemption-effects.js';
 
 const logger = createLogger('deploy-session-routes');
 
@@ -122,6 +124,19 @@ export function createDeploySessionRoutes(): Router {
     const row = await runWithTenantContext({ orgId: request.orgId, isSuperAdmin: false }, () => pipelineService.findById(request.pipelineId, request.orgId));
     if (!row || row.orgId.toLowerCase() !== request.orgId.toLowerCase()) return sendError(res, 404, 'Pipeline not found.', ErrorCode.NOT_FOUND);
     return sendSuccess(res, 200, { pipeline: normalizeArrayFields(row, ['keywords']) });
+  }));
+
+  router.get('/deploys/:requestId/step-exemptions', ...session, handle(async (req, res) => {
+    const { request } = req.deploySession!;
+    // The same authority as the pipeline read above: the session's own org and
+    // pipeline, as that org — exactly what the user route's `?active=true` serves.
+    const out = await runWithTenantContext({ orgId: request.orgId, isSuperAdmin: false }, async () => {
+      const row = await pipelineService.findById(request.pipelineId, request.orgId);
+      if (!row || row.orgId.toLowerCase() !== request.orgId.toLowerCase()) return null;
+      return activeStepExemptions(row.orgId, row.id, new Date(), row.pipelineName || row.project || row.id);
+    });
+    if (!out) return sendError(res, 404, 'Pipeline not found.', ErrorCode.NOT_FOUND);
+    return sendSuccess(res, 200, { exemptions: out });
   }));
 
   router.post('/deploys/:requestId/plugin-lookup', ...session, handle(async (req, res) => {

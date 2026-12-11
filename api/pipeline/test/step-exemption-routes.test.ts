@@ -15,6 +15,7 @@ import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
 const mockRecordAudit = jest.fn<AnyFn>();
+const mockEmitCounter = jest.fn<AnyFn>();
 const mockFindById = jest.fn<AnyFn>();
 const mockResolve = jest.fn<AnyFn>();
 
@@ -28,6 +29,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   recordAudit: (...a: unknown[]) => mockRecordAudit(...a),
+  emitCounter: (...a: unknown[]) => mockEmitCounter(...a),
   getParam: (params: Record<string, string>, key: string) => params[key],
 }));
 
@@ -46,8 +48,10 @@ jest.unstable_mockModule('../src/helpers/plugin-contract-check.js', () => ({
 
 const { createStepExemptionRoutes, setApprovalContextFetchForTests } = await import('../src/routes/step-exemption-routes.js');
 const { setStepExemptionStoreForTests, StepExemptionExistsError } = await import('../src/services/step-exemption-store.js');
+const { setStepExemptionNotifyForTests, warnExpiringStepExemptions } = await import('../src/services/step-exemption-effects.js');
 
 const NOW = new Date('2026-12-10T12:00:00Z');
+const DIGEST = `sha256:${'a'.repeat(64)}`;
 const PIPE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const pipeline = {
   id: PIPE,
@@ -84,6 +88,14 @@ function memoryStore() {
       Object.assign(r, { status: 'revoked', revokedBy: by, revokedAt: at });
       return r;
     },
+    listOrg: async (o: string) => rows.filter((r) => r.orgId === o).map((r) => ({ ...r, pipelineName: 'shop', project: 'p' })),
+    dueForExpiryWarning: async (at: Date, horizon: Date) => rows.filter((r) => r.status === 'approved' && r.expiresAt > at && r.expiresAt <= horizon && !r.expiryWarnedAt),
+    markExpiryWarned: async (o: string, id: string, at: Date) => {
+      const r = rows.find((x) => x.orgId === o && x.id === id && x.status === 'approved' && !x.expiryWarnedAt);
+      if (!r) return false;
+      r.expiryWarnedAt = at;
+      return true;
+    },
   };
 }
 
@@ -99,7 +111,11 @@ const res = () => {
   return r;
 };
 const body = (r: any) => r.json.mock.calls[0][0];
-const req = (over: Record<string, unknown> = {}): any => ({ params: { id: PIPE }, query: {}, body: {}, headers: {}, user: { sub: 'u-req' }, ...over });
+/** A person's dashboard/CLI session (what `isHumanPrincipal` admits), overridable per call. */
+const human = { principalType: 'user', token_use: 'access' };
+const req = (over: Record<string, any> = {}): any => ({
+  params: { id: PIPE }, query: {}, body: {}, headers: {}, ...over, user: { ...human, sub: 'u-req', ...(over.user ?? {}) },
+});
 
 const post = handler('post', '/:id/step-exemptions');
 const review = handler('put', '/:id/step-exemptions/:exemptionId/review');
@@ -109,15 +125,17 @@ const valid = { stepKey: 'Security/npm-audit', reason: 'Fix ships upstream next 
 
 let store: ReturnType<typeof memoryStore>;
 const approvalCtx = jest.fn<AnyFn>();
+const notices = jest.fn<AnyFn>();
 
 beforeEach(() => {
   jest.clearAllMocks();
   store = memoryStore();
   setStepExemptionStoreForTests(store as never);
   setApprovalContextFetchForTests((...a: unknown[]) => approvalCtx(...a));
+  setStepExemptionNotifyForTests(async (n) => { notices(n); return true; });
   mockFindById.mockResolvedValue(pipeline);
   mockResolve.mockImplementation(async (filter: any) => ({
-    plugin: { name: filter.name, version: '1.0.5', category: filter.name === 'npm-audit' ? 'security' : 'quality', publisher: null },
+    plugin: { name: filter.name, version: '1.0.5', imageDigest: DIGEST, category: ['npm-audit', 'snyk'].includes(filter.name) ? 'security' : 'quality', publisher: null },
   }));
 });
 
@@ -264,5 +282,171 @@ describe('DELETE (revoke) and GET (list / active)', () => {
     const r = res();
     await list(req(), r);
     expect(body(r).data.exemptions).toEqual([expect.objectContaining({ status: 'pending', reason: valid.reason })]);
+  });
+});
+
+describe('request by a machine credential (the two-person bypass)', () => {
+  it.each([
+    ['an org service account key', { principalType: 'service_account', token_use: 'api_key', sub: 'pb_sa_1' }],
+    ['a personal access key', { principalType: 'user', token_use: 'api_key', sub: 'u-req' }],
+  ])('refuses %s: 403 STEP_EXEMPTION_HUMAN_REQUIRED, nothing filed', async (_label, user) => {
+    const r = res();
+    await post(req({ body: valid, user }), r);
+    expect(r.status).toHaveBeenCalledWith(403);
+    expect(body(r).code).toBe('STEP_EXEMPTION_HUMAN_REQUIRED');
+    expect(store.rows).toHaveLength(0);
+  });
+});
+
+describe('the plugin an exemption is bound to', () => {
+  it('records the resolved plugin name, version and image digest', async () => {
+    await filed();
+    expect(store.rows[0]).toMatchObject({ pluginName: 'npm-audit', pluginVersion: '1.0.5', pluginDigest: DIGEST });
+  });
+
+  it('approval after the step was removed: 409 STEP_EXEMPTION_STALE, still pending', async () => {
+    const id = await filed();
+    mockFindById.mockResolvedValue({ ...pipeline, props: { stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'eslint' } }] }] } });
+    const r = res();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), r);
+    expect(r.status).toHaveBeenCalledWith(409);
+    expect(body(r).code).toBe('STEP_EXEMPTION_STALE');
+    expect(store.rows[0].status).toBe('pending');
+  });
+
+  it('approval after the step\'s plugin was swapped under the same step key: 409 STEP_EXEMPTION_STALE', async () => {
+    const id = await filed();
+    mockFindById.mockResolvedValue({ ...pipeline, props: { stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'snyk', alias: 'npm-audit' } }] }] } });
+    const r = res();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), r);
+    expect(r.status).toHaveBeenCalledWith(409);
+    expect(body(r).code).toBe('STEP_EXEMPTION_STALE');
+    expect(body(r).message).toMatch(/now runs snyk, not npm-audit/);
+  });
+
+  it('approval after the step moved to another version or image: 409 STEP_EXEMPTION_STALE', async () => {
+    const id = await filed();
+    mockResolve.mockImplementation(async (filter: any) => ({ plugin: { name: filter.name, version: '1.0.6', imageDigest: DIGEST, category: 'security', publisher: null } }));
+    const r = res();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), r);
+    expect(r.status).toHaveBeenCalledWith(409);
+    expect(body(r).code).toBe('STEP_EXEMPTION_STALE');
+  });
+
+  it('a rejection needs no re-validation (the step may be gone)', async () => {
+    const id = await filed();
+    mockFindById.mockResolvedValue({ ...pipeline, props: { stages: [] } });
+    const r = res();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'rejected' }, user: { sub: 'u-app' } }), r);
+    expect(r.status).toHaveBeenCalledWith(200);
+  });
+
+  it('the active read carries the identity synth matches against', async () => {
+    const id = await filed();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), res());
+    const r = res();
+    await list(req({ query: { active: 'true' } }), r);
+    expect(body(r).data.exemptions).toEqual([expect.objectContaining({ pluginName: 'npm-audit', pluginVersion: '1.0.5', pluginDigest: DIGEST })]);
+  });
+});
+
+describe('sole-member approvals re-checked at the active read (synth time)', () => {
+  async function soloApproved(): Promise<string> {
+    const id = await filed();
+    approvalCtx.mockResolvedValueOnce({ seatLimit: 1, seatsUsed: 1, teams: 0 });
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-req', isAdmin: true } }), res());
+    expect(store.rows[0]).toMatchObject({ status: 'approved', approval: 'sole_member' });
+    return id;
+  }
+
+  it('still applies while the account is single-member', async () => {
+    await soloApproved();
+    approvalCtx.mockResolvedValueOnce({ seatLimit: 1, seatsUsed: 1, teams: 0 });
+    const r = res();
+    await list(req({ query: { active: 'true' } }), r);
+    expect(body(r).data.exemptions).toHaveLength(1);
+  });
+
+  it.each([
+    ['a second seat', { seatLimit: 2, seatsUsed: 1, teams: 0 }],
+    ['an invitation', { seatLimit: 1, seatsUsed: 2, teams: 0 }],
+    ['a team', { seatLimit: 1, seatsUsed: 1, teams: 1 }],
+  ])('after %s is added: not applied, and revoked by the system (audited, counted, requester told)', async (_label, seats) => {
+    await soloApproved();
+    notices.mockClear();
+    approvalCtx.mockResolvedValueOnce(seats);
+    const r = res();
+    await list(req({ query: { active: 'true' } }), r);
+    expect(body(r).data.exemptions).toEqual([]);
+    expect(store.rows[0]).toMatchObject({ status: 'revoked', revokedBy: 'system' });
+    expect(mockRecordAudit).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: 'pipeline.step_exemption.revoke', details: expect.objectContaining({ trigger: 'sole_member_lapsed', seats }),
+    }));
+    expect(mockEmitCounter).toHaveBeenCalledWith('step_exemption_revoked_total', { by: 'system' });
+    expect(notices).toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: 'u-req', subject: expect.stringMatching(/revoked/) }));
+  });
+
+  it('when the account can\'t be read: not applied (fail closed) but kept for the next read', async () => {
+    await soloApproved();
+    approvalCtx.mockRejectedValueOnce(new Error('platform down'));
+    const r = res();
+    await list(req({ query: { active: 'true' } }), r);
+    expect(body(r).data.exemptions).toEqual([]);
+    expect(store.rows[0].status).toBe('approved');
+  });
+
+  it('a two-person approval is never re-checked', async () => {
+    const id = await filed();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), res());
+    const r = res();
+    await list(req({ query: { active: 'true' } }), r);
+    expect(body(r).data.exemptions).toHaveLength(1);
+    expect(approvalCtx).not.toHaveBeenCalled();
+  });
+});
+
+describe('notifications and counters', () => {
+  it('a request notifies the org\'s approvers; a decision notifies the requester; each is counted', async () => {
+    const id = await filed();
+    expect(notices).toHaveBeenLastCalledWith(expect.objectContaining({ recipientOrgId: 'acme', subject: expect.stringMatching(/requested/) }));
+    expect(notices.mock.calls[0][0]).not.toHaveProperty('recipientUserId');
+    expect(mockEmitCounter).toHaveBeenCalledWith('step_exemption_requested_total');
+
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), res());
+    expect(notices).toHaveBeenLastCalledWith(expect.objectContaining({ recipientUserId: 'u-req', subject: expect.stringMatching(/approved/) }));
+    expect(mockEmitCounter).toHaveBeenCalledWith('step_exemption_approved_total', { approval: 'two_person' });
+
+    await revoke(req({ params: { id: PIPE, exemptionId: id }, user: { sub: 'u-rev' } }), res());
+    expect(notices).toHaveBeenLastCalledWith(expect.objectContaining({ recipientUserId: 'u-req', subject: expect.stringMatching(/revoked/) }));
+    expect(mockEmitCounter).toHaveBeenCalledWith('step_exemption_revoked_total', { by: 'user' });
+  });
+
+  it('a rejection is counted and tells the requester why', async () => {
+    const id = await filed();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'rejected', rejectionReason: 'fix it instead' }, user: { sub: 'u-app' } }), res());
+    expect(mockEmitCounter).toHaveBeenCalledWith('step_exemption_rejected_total');
+    expect(notices).toHaveBeenLastCalledWith(expect.objectContaining({ recipientUserId: 'u-req', content: expect.stringContaining('fix it instead') }));
+  });
+
+  it('a requester withdrawing their own request is not notified about it', async () => {
+    const id = await filed();
+    notices.mockClear();
+    await revoke(req({ params: { id: PIPE, exemptionId: id } }), res());
+    expect(notices).not.toHaveBeenCalled();
+  });
+
+  it('the expiring-soon sweep warns each requester once, and retries an undelivered notice', async () => {
+    const id = await filed();
+    await review(req({ params: { id: PIPE, exemptionId: id }, body: { decision: 'approved' }, user: { sub: 'u-app' } }), res());
+    const soon = new Date(store.rows[0].expiresAt.getTime() - 24 * 60 * 60 * 1000);
+
+    setStepExemptionNotifyForTests(async () => false);
+    expect(await warnExpiringStepExemptions(soon)).toBe(0);
+    setStepExemptionNotifyForTests(async (n) => { notices(n); return true; });
+    notices.mockClear();
+    expect(await warnExpiringStepExemptions(new Date(NOW.getTime()))).toBe(0); // 7 days out: not yet
+    expect(await warnExpiringStepExemptions(soon)).toBe(1);
+    expect(notices).toHaveBeenCalledWith(expect.objectContaining({ recipientUserId: 'u-req', subject: expect.stringMatching(/expires soon/) }));
+    expect(await warnExpiringStepExemptions(soon)).toBe(0);
   });
 });

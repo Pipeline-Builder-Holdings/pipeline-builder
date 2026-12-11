@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d279d4a0d3ff9d90f252f08f72575e1bf12bcfe66ee84d2babc2a34dc91e6a5a
+// SOURCE-SHA256: d51837605514c2238d917c902ff910e9a115487539b5478c3114417385899f84
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -82,7 +82,7 @@ export const releaseNotesTopic: HelpTopic = {
             "Re-running init-platform.sh with sample templates on refreshes the system org's samples from deploy/samples/templates (the loader updates a template that already exists instead of skipping it).",
             "The 27 security plugins that declared failureBehavior: warn are new patch versions declaring fail. What runs is unchanged.",
             "The sample templates don't set warn on their scan steps, and pin the new plugin versions.",
-            "Scan-step exemptions (the break-glass): GET/POST /pipelines/:id/step-exemptions, PUT …/:exemptionId/review and DELETE …/:exemptionId, audited as pipeline.step_exemption.*. Synth reads the active ones; if it can't, every security step blocks as usual. The dashboard screen for them comes in a later release; until then use the API or the CLI."
+            "Scan-step exemptions (the break-glass): request, approve and revoke them on the pipeline's Plugin security tab, approve them in the queue under Compliance → Settings → Scan-step exemptions, or use pipeline-manager exemption list | request | revoke (approving needs the dashboard: an MFA session and a passkey step-up). The API: GET /pipelines/step-exemptions, GET/POST /pipelines/:id/step-exemptions, PUT …/:exemptionId/review and DELETE …/:exemptionId, audited as pipeline.step_exemption.*, with an Exemptions quick filter on the audit page. A person must ask (a service account or access key is refused), approvers are told in their inbox, the requester hears of the decision and again two days before the expiry, and the Security report lists the exemptions in force. Synth, including a connector's deploy, reads the active ones; if it can't, every security step blocks as usual."
           ]
         },
         {
@@ -93,7 +93,7 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "list",
           "items": [
             "A pipeline whose scan fails is red, as before. What changed is that a setting promising otherwise is refused when you save it, rather than silently ignored when the pipeline runs.",
-            "To ship past a failing scan, exempt the step: one security step of one pipeline, for at most 14 days, with a reason, approved by a second person with compliance:write (the sole member of a single-seat account may approve their own). The scan keeps running and reporting; its failure stops blocking from the next run until the exemption expires or is revoked. See Getting past a failing scan."
+            "To ship past a failing scan, exempt the step: one security step of one pipeline, for at most 14 days, with a reason, approved by a second person with compliance:write (the sole member of a single-seat account may approve their own). The scan keeps running and reporting; its failure stops blocking from the next run until the exemption expires or is revoked. An exempted step page shows an Exempt until badge. The exemption covers the plugin, version and image the step ran when it was requested: change any of them and the step blocks again. See Getting past a failing scan."
           ]
         }
       ]

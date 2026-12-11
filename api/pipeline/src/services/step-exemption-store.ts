@@ -10,7 +10,7 @@
 
 import type { StepExemptionApproval, StepExemptionStatus } from '@pipeline-builder/api-core';
 import { isUniqueViolation, schema, withTenantTx, type PipelineStepExemption } from '@pipeline-builder/pipeline-data';
-import { and, desc, eq, gt, inArray, lte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 
 const T = schema.pipelineStepExemption;
 
@@ -26,11 +26,28 @@ export interface StepExemptionCreate {
   orgId: string;
   pipelineId: string;
   stepKey: string;
+  /** For display: `publisher/name` or `name`. */
   plugin: string;
+  /** The resolved plugin synth must still see (api-core `StepExemptionPlugin`). */
+  pluginName: string;
+  pluginVersion: string;
+  pluginDigest: string | null;
   reason: string;
   expiresAt: Date;
   requestedBy: string;
 }
+
+/** An org-wide exemption row with its pipeline's names (the approver queue). */
+export interface OrgStepExemption extends PipelineStepExemption {
+  pipelineName: string | null;
+  project: string | null;
+}
+
+/** Which rows the org-wide list returns. */
+export type OrgStepExemptionFilter = 'pending' | 'active' | 'all';
+
+/** The org-wide list's page bound. */
+export const ORG_STEP_EXEMPTION_LIST_MAX = 200;
 
 export interface StepExemptionDecision {
   status: Extract<StepExemptionStatus, 'approved' | 'rejected'>;
@@ -46,6 +63,12 @@ export interface StepExemptionStore {
   active(orgId: string, pipelineId: string, now: Date): Promise<PipelineStepExemption[]>;
   get(orgId: string, pipelineId: string, id: string): Promise<PipelineStepExemption | null>;
   /**
+   * The org's exemptions across its pipelines, newest first, at most
+   * {@link ORG_STEP_EXEMPTION_LIST_MAX}: `pending` (unexpired, awaiting a
+   * decision), `active` (approved, unexpired) or `all`.
+   */
+  listOrg(orgId: string, filter: OrgStepExemptionFilter, now: Date): Promise<OrgStepExemption[]>;
+  /**
    * File a pending request. A lapsed request or approval on the same step is
    * marked `expired` first (it no longer applies, and the one-live index counts it);
    * a live one refuses with {@link StepExemptionExistsError}.
@@ -55,6 +78,13 @@ export interface StepExemptionStore {
   decide(orgId: string, pipelineId: string, id: string, decision: StepExemptionDecision, now: Date): Promise<PipelineStepExemption | null>;
   /** Revoke a pending or approved request. Null when it is neither. */
   revoke(orgId: string, pipelineId: string, id: string, by: string, now: Date): Promise<PipelineStepExemption | null>;
+  /**
+   * Across EVERY org (the expiry sweep runs as the system): approved exemptions
+   * lapsing at or before `horizon` and still unexpired at `now`, not yet warned.
+   */
+  dueForExpiryWarning(now: Date, horizon: Date): Promise<PipelineStepExemption[]>;
+  /** Stamp the warning, only while it is still approved and unwarned (true when stamped). */
+  markExpiryWarned(orgId: string, id: string, now: Date): Promise<boolean>;
 }
 
 const own = (orgId: string, pipelineId: string) => and(eq(T.orgId, orgId), eq(T.pipelineId, pipelineId));
@@ -72,6 +102,19 @@ export const drizzleStepExemptionStore: StepExemptionStore = {
     const [row] = await withTenantTx((tx) => tx.select().from(T).where(and(own(orgId, pipelineId), eq(T.id, id))));
     return row ?? null;
   },
+
+  listOrg: (orgId, filter, now) => withTenantTx((tx) => tx
+    .select({ row: T, pipelineName: schema.pipeline.pipelineName, project: schema.pipeline.project })
+    .from(T)
+    .leftJoin(schema.pipeline, eq(schema.pipeline.id, T.pipelineId))
+    .where(and(
+      eq(T.orgId, orgId),
+      ...(filter === 'pending' ? [eq(T.status, 'pending'), gt(T.expiresAt, now)] : []),
+      ...(filter === 'active' ? [eq(T.status, 'approved'), gt(T.expiresAt, now)] : []),
+    ))
+    .orderBy(desc(T.requestedAt))
+    .limit(ORG_STEP_EXEMPTION_LIST_MAX))
+    .then((rows) => rows.map((r) => ({ ...r.row, pipelineName: r.pipelineName ?? null, project: r.project ?? null }))),
 
   create: async (input, now) => {
     try {
@@ -112,6 +155,17 @@ export const drizzleStepExemptionStore: StepExemptionStore = {
       .where(and(own(orgId, pipelineId), eq(T.id, id), inArray(T.status, ['pending', 'approved'])))
       .returning());
     return row ?? null;
+  },
+
+  dueForExpiryWarning: (now, horizon) => withTenantTx((tx) => tx.select().from(T)
+    .where(and(eq(T.status, 'approved'), gt(T.expiresAt, now), lte(T.expiresAt, horizon), isNull(T.expiryWarnedAt)))),
+
+  markExpiryWarned: async (orgId, id, now) => {
+    const rows = await withTenantTx((tx) => tx.update(T)
+      .set({ expiryWarnedAt: now })
+      .where(and(eq(T.orgId, orgId), eq(T.id, id), eq(T.status, 'approved'), isNull(T.expiryWarnedAt)))
+      .returning({ id: T.id }));
+    return rows.length > 0;
   },
 };
 

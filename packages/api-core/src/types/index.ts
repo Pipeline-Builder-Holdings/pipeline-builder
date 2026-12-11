@@ -328,4 +328,10 @@ export {
   type OrgApprovalContext,
   soleMemberApprovalProblem,
   type ActiveStepExemption,
+  type StepExemptionPlugin,
+  type StepExemptionResolvedPlugin,
+  type StepExemptionView,
+  stepExemptionPluginMismatch,
+  STEP_EXEMPTION_EXPIRY_WARN_HOURS,
+  STEP_EXEMPTION_UNTIL_ENV,
 } from './step-exemptions.js';

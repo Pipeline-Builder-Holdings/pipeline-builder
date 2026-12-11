@@ -153,6 +153,17 @@ describe('AuditPage — ecosystem / moderation quick filters', () => {
     });
   });
 
+  it('offers an Exemptions chip that asks for the scan-step and compliance exemption actions', async () => {
+    render(<AuditPage />);
+    const chip = await screen.findByRole('button', { name: /^exemptions$/i });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const last = at(listAuditEvents.mock.calls, -1)[0] as { actions?: string };
+      expect(last.actions).toBe('pipeline.step_exemption.,compliance.exemption.');
+    });
+  });
+
   it('is mutually exclusive with the denied-attempts chip and syncs to the URL', async () => {
     render(<AuditPage />);
     const moderation = await screen.findByRole('button', { name: /^moderation$/i });

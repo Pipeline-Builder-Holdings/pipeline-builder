@@ -9,7 +9,7 @@
 
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import { App, Stack } from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { TEST_REGISTRY, bootstrapFixture } from './helpers/bootstrap-fixture.js';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 import type { BuilderProps } from '../src/pipeline/pipeline-builder.js';
@@ -258,5 +258,75 @@ describe('pipeline name', () => {
     const t = synth({ pipelineName: '' } as Partial<BuilderProps>);
     const names = Object.values(t.findResources('AWS::CodePipeline::Pipeline')).map((p: any) => p.Properties.Name);
     expect(names).toEqual([expect.stringMatching(/acme.*shop|shop.*acme/)]);
+  });
+});
+
+describe('scan-step exemptions (PipelineBuilder → StageBuilder → the step build)', () => {
+  const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+  const exemption = (over: Record<string, unknown> = {}) => ({
+    id: 'ex-1',
+    stepKey: 'Security/scan',
+    plugin: 'npm-audit',
+    pluginName: 'npm-audit',
+    pluginVersion: '1.0.0',
+    pluginDigest: null,
+    expiresAt: future,
+    requestedBy: 'u-req',
+    approvedBy: 'u-app',
+    approval: 'two_person',
+    ...over,
+  });
+  const security = { category: 'security' };
+  const buildCommands = (t: Template, name: string) => JSON.stringify(buildSpecOf(projectFor(t, name)).phases.build.commands);
+  const warnings = (stack: Stack, id: string) => Annotations.fromStack(stack).findWarning('*', Match.stringLikeRegexp(id));
+
+  function synthWith(stepExemptions: unknown[], steps: unknown[]): { t: Template; stack: Stack } {
+    const stack = new Stack(new App(), 'PbExemptStack');
+    new PipelineBuilder(stack, 'Pb', {
+      project: 'shop',
+      organization: 'acme',
+      orgId: 'org-a',
+      registry: TEST_REGISTRY,
+      resolvedBootstrap: bootstrapFixture(),
+      resolvedPlugins: { 'cdk-synth-alias': {} } as never,
+      synth: { source: { type: 'github', options: { repo: 'acme/shop', branch: 'main' } }, plugin: { name: 'cdk-synth' } },
+      stages: [{ stageName: 'Security', steps }],
+      stepExemptions,
+    } as unknown as BuilderProps);
+    return { t: Template.fromStack(stack), stack };
+  }
+
+  it('hands the exemption to the step: its build carries the expiry gate, and no other step does', () => {
+    rowOverrides.set('npm-audit', security);
+    rowOverrides.set('trivy', security);
+    const { t, stack } = synthWith([exemption()], [
+      { plugin: { name: 'npm-audit', alias: 'scan' } },
+      { plugin: { name: 'trivy' } },
+    ]);
+    const audit = buildCommands(t, 'npm-audit');
+    expect(audit).toContain(`export EXEMPT_UNTIL=${Math.floor(Date.parse(future) / 1000)}`);
+    expect(audit).toContain('exemption ex-1');
+    expect(buildCommands(t, 'trivy')).not.toContain('EXEMPT_UNTIL');
+    expect(warnings(stack, 'EXEMPT')).toHaveLength(1);
+  });
+
+  it('a plugin swapped under the same step key is NOT exempted, and the synth says why', () => {
+    rowOverrides.set('snyk', security);
+    const { t, stack } = synthWith([exemption()], [{ plugin: { name: 'snyk', alias: 'scan' } }]);
+    expect(buildCommands(t, 'snyk')).not.toContain('EXEMPT_UNTIL');
+    const w = warnings(stack, 'does NOT apply');
+    expect(w).toHaveLength(1);
+    expect(JSON.stringify(w[0].entry.data)).toContain('now runs snyk, not npm-audit');
+  });
+
+  it('a new version or a different image of the same plugin is NOT exempted', () => {
+    rowOverrides.set('npm-audit', { ...security, version: '1.0.1' });
+    const v = synthWith([exemption()], [{ plugin: { name: 'npm-audit', alias: 'scan' } }]);
+    expect(buildCommands(v.t, 'npm-audit')).not.toContain('EXEMPT_UNTIL');
+    expect(JSON.stringify(warnings(v.stack, 'does NOT apply')[0].entry.data)).toContain('npm-audit@1.0.1, not 1.0.0');
+
+    rowOverrides.set('npm-audit', { ...security, imageDigest: `sha256:${'b'.repeat(64)}` });
+    const d = synthWith([exemption({ pluginDigest: `sha256:${'a'.repeat(64)}` })], [{ plugin: { name: 'npm-audit', alias: 'scan' } }]);
+    expect(buildCommands(d.t, 'npm-audit')).not.toContain('EXEMPT_UNTIL');
   });
 });

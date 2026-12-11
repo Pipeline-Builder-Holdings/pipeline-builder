@@ -238,10 +238,19 @@ function PipelineDetail({ id }: { id: string }) {
             canEdit={canEdit}
             memberNames={data.memberNames}
             onFindRunnerAgain={() => setRunnerStepUp('find')}
+            onOpenSecurity={() => changeTab('security')}
           />
         )}
 
-        {activeTab === 'security' && <PipelineSecurityTab pipelineId={pipeline.id} canWrite={canEdit} />}
+        {activeTab === 'security' && (
+          <PipelineSecurityTab
+            pipelineId={pipeline.id}
+            canWrite={canEdit}
+            canReview={can('compliance:write')}
+            currentUserId={user.id}
+            memberNames={data.memberNames}
+          />
+        )}
 
         {activeTab === 'runs' && (
           <PipelineRunsTab data={data} canEdit={canEdit} canceling={canceling} cancelTarget={cancelTarget} onCancel={setCancelTarget} />

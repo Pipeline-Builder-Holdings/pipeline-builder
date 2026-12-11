@@ -26,7 +26,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Activity, ArrowLeft, Download, Ban, X, Store, ShieldCheck, Wrench } from 'lucide-react';
+import { Activity, ArrowLeft, Download, Ban, X, Store, ShieldCheck, Wrench, ShieldOff } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useListPage, type FilterField } from '@/hooks/useListPage';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -86,7 +86,7 @@ const FILTER_FIELDS: FilterField[] = [
   { key: 'to', type: 'select', defaultValue: '' },
   { key: 'orgId', type: 'text', defaultValue: '' },
   { key: 'affectedOrgId', type: 'text', defaultValue: '' },
-  // Grouped quick filter (`ecosystem` | `moderation`) — a client-side union of
+  // Grouped quick filter (`ecosystem` | `moderation` | `remediation` | `exemptions`) — a client-side union of
   // several `action` queries; see `@/lib/audit-quick-filters`. Mutually
   // exclusive with the free-text action search.
   { key: 'group', type: 'select', defaultValue: '' },
@@ -96,6 +96,7 @@ const QUICK_FILTER_ICONS: Record<AuditQuickFilterKey, typeof Store> = {
   ecosystem: Store,
   moderation: ShieldCheck,
   remediation: Wrench,
+  exemptions: ShieldOff,
 };
 
 /** A row id rendered as a button that narrows the list to it. */
