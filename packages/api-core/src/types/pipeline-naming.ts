@@ -208,14 +208,18 @@ export function stageNameError(stage: { stageName: string; alias?: string }): st
 
 /**
  * `name` made a stage name CodePipeline accepts once `-alias` is appended:
- * each run of other characters becomes `-`, edge dashes go, and it is cut to
- * fit. For NEW names only (an AI draft): renaming a saved stage would move its
+ * accented letters become their base letter, each run of other characters
+ * (dashes included) becomes ONE `-`, edge dashes go, and it is cut to fit.
+ * For NEW names only (an AI draft): renaming a saved stage would move its
  * artifact keys and its steps' labels.
  */
 export function codePipelineSafeStageName(name: string): string {
   const max = CODEPIPELINE_STAGE_NAME_MAX_LENGTH - STAGE_ALIAS_SUFFIX.length;
-  // Bounded input, one linear pass, and dashes trimmed by index: no `-+$` regex (polynomial on a run of dashes).
-  const dashed = name.slice(0, max * 4).replace(/[^A-Za-z0-9.@_-]+/g, '-');
+  // Bounded input, linear single-class passes, and dashes trimmed by index: no `-+$` regex (polynomial on a run of dashes).
+  const dashed = name.slice(0, max * 4)
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^A-Za-z0-9.@_]+/g, '-');
   const safe = trimDashes(trimDashes(dashed).slice(0, max));
   return safe || 'Stage';
 }
