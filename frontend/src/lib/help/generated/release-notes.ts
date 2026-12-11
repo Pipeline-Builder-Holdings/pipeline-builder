@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d51837605514c2238d917c902ff910e9a115487539b5478c3114417385899f84
+// SOURCE-SHA256: a55e3db417b24c08bcbd06e36aa0dd20ca70cd053f94e3adf33ff95f84c7f883
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -82,6 +82,7 @@ export const releaseNotesTopic: HelpTopic = {
             "Re-running init-platform.sh with sample templates on refreshes the system org's samples from deploy/samples/templates (the loader updates a template that already exists instead of skipping it).",
             "The 27 security plugins that declared failureBehavior: warn are new patch versions declaring fail. What runs is unchanged.",
             "The sample templates don't set warn on their scan steps, and pin the new plugin versions.",
+            "A shorter Pipeline toolchain list. Settings → Organization → Pipelines → Pipeline toolchain, and the pipeline editor's Toolchain selector, now show only the releases that matter to your organization (the platform default, your org default, the release you run now, every release a pipeline pins, and the one selected); the rest wait behind Show N older releases. Deprecated and yanked releases appear only while your default or a pin uses them, badged, with a warning on your default. A scan line appears only where it differs from the platform default's, and a release with more fixable findings than the default is marked More vulnerabilities than the default. In the system organization, toolchain:operate holders get Manage releases and Clean up old releases links to the Toolchain console. GET /plugins/toolchain/org-default adds pinnedReleases, and GET /plugins/toolchain/eligible adds retiredInUse. See Pipeline toolchain default.",
             "Scan-step exemptions (the break-glass): request, approve and revoke them on the pipeline's Plugin security tab, approve them in the queue under Compliance → Settings → Scan-step exemptions, or use pipeline-manager exemption list | request | revoke (approving needs the dashboard: an MFA session and a passkey step-up). The API: GET /pipelines/step-exemptions, GET/POST /pipelines/:id/step-exemptions, PUT …/:exemptionId/review and DELETE …/:exemptionId, audited as pipeline.step_exemption.*, with an Exemptions quick filter on the audit page. A person must ask (a service account or access key is refused), approvers are told in their inbox, the requester hears of the decision and again two days before the expiry, and the Security report lists the exemptions in force. Synth, including a connector's deploy, reads the active ones; if it can't, every security step blocks as usual."
           ]
         },

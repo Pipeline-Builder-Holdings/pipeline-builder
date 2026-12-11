@@ -1,6 +1,6 @@
 // GENERATED FROM docs/organization-benefits.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: b93434a224d11ea781e5f0ab5be6e70663ebfb0fc1d9f226f218a5dac509e716
+// SOURCE-SHA256: 0df3ef90de3d8cd4ebb7ab56cc84a883de66cfb56fe70a1e6ed8df657e8e0f2c
 // SPDX-License-Identifier: Apache-2.0
 import { Building2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -427,6 +427,7 @@ export const organizationBenefitsTopic: HelpTopic = {
           "items": [
             "Who. Anyone with pipelines:read sees the card: the release the org's unpinned pipelines resolve to now and why (org-default, canary or default), whether the org is in a canary, the platform default, and how many pipelines pin a release or build on one older than the platform default. Changing it needs toolchain:manage (in the Admin Role; grantable to a custom Role) and a step-up on every write, whatever the org's MFA policy.",
             "What you can choose. \"Follow platform default\", or an eligible release: live (not yanked, deprecated or inactive), both halves present, and either a current or former platform default or your organization's own canary. Anything else is refused with TOOLCHAIN_RELEASE_NOT_ELIGIBLE. A release that picked up a vulnerability after promotion is still eligible; setting it answers with a TOOLCHAIN_RELEASE_VULNERABLE warning.",
+            "What the list shows. Releases are platform-wide and the list only grows, so the card shows the ones that matter to your organization: the platform default, your own default, the release your unpinned pipelines run now, every release one of your pipelines pins (with how many), and the one selected. The rest wait behind Show N older releases. A deprecated or yanked release is listed only while your default or a pin still uses it, with a Deprecated or Yanked badge, and a warning when it is your default. A scan line appears only on the platform default and on releases whose scan differs from it; one with more fixable Critical, fixable High or known-exploited findings than the default is marked More vulnerabilities than the default. The pipeline editor's Toolchain selector lists releases the same way. In the system organization, toolchain:operate holders also get Manage releases and Clean up old releases links to Platform → Toolchain (/dashboard/toolchain, its Releases and Cleanup tabs); releases are deleted only there.",
             "Precedence. A pipeline's own toolchain.release pin wins; then the nearest org default (the team's, else its root's); then the org's canary; then the platform default. An org default beats any canary.",
             "Teams. A team sets its own default the same way. Without one it inherits its root organization's, and the card says so. Nothing a team does touches the root's default, and no organization ever sees or affects another's.",
             "Rollback. Every change is kept in the org's history (GET /plugins/toolchain/org-default/history, newest first; a clear is a row with no release). \"Revert to previous\" sets the last release again; \"Follow platform default\" deletes the row.",
@@ -442,7 +443,7 @@ export const organizationBenefitsTopic: HelpTopic = {
           "rows": [
             [
               "GET /plugins/toolchain/org-default",
-              "pipelines:read"
+              "pipelines:read — also pinnedReleases: each release your pipelines pin, with how many"
             ],
             [
               "PUT /plugins/toolchain/org-default { releaseVersion, reason? }",
@@ -458,7 +459,7 @@ export const organizationBenefitsTopic: HelpTopic = {
             ],
             [
               "GET /plugins/toolchain/eligible",
-              "pipelines:read — only the releases your org may pin or set"
+              "pipelines:read — releases: only the releases your org may pin or set; retiredInUse: the deprecated or yanked releases your own default or a pin still uses, never choosable"
             ]
           ]
         },

@@ -202,6 +202,8 @@ describe('the panel', () => {
       canary: { member: false, releaseVersion: null, effective: false },
       platformDefault: '1.2.0',
       counts: { pipelines: 3, pinned: 2, behind: 1 },
+      // Each release this org's pipelines pin, newest first; never another org's.
+      pinnedReleases: [{ releaseVersion: '1.2.0', pipelines: 1 }, { releaseVersion: '1.0.0', pipelines: 1 }],
     });
   });
 
@@ -265,5 +267,36 @@ describe('eligible releases', () => {
     expect((await svc.getEligibleToolchainReleases(me(OTHER))).releases.map((r) => [r.releaseVersion, r.status])).toEqual([
       ['1.6.0', 'canary'], ['1.1.0', 'default'], ['1.0.0', 'available'],
     ]);
+  });
+
+  it('retiredInUse: ONLY the deprecated or yanked releases this org still uses (its own default or a pin), labelled, newest first', async () => {
+    await release('1.2.0', { yanked: true });
+    await promote('1.2.0');
+    await release('1.3.0', { deprecated: true });
+    await promote('1.3.0');
+    await release('1.4.0', { yanked: true }); // only another org pins it
+    await release('1.5.0', { deprecated: true }); // nobody uses it
+    await promote('1.1.0');
+    // Set while still live, retired afterwards: written directly.
+    await raw.query(`INSERT INTO org_toolchain_default (org_id, release_version, set_by) VALUES ('${ROOT}', '1.3.0', 'u')`);
+    await pipeline(ROOT, 'a', '1.2.0');
+    await pipeline(ROOT, 'b', '1.0.0'); // eligible: listed in releases, not here
+    await pipeline(ROOT, 'c', '9.9.9'); // no such release: nothing to show
+    await pipeline(OTHER, 'z', '1.4.0');
+
+    const out = await svc.getEligibleToolchainReleases(me());
+    expect(out.releases.map((r) => r.releaseVersion)).toEqual(['1.1.0', '1.0.0']);
+    expect(out.retiredInUse.map((r) => [r.releaseVersion, r.status, r.relation])).toEqual([
+      ['1.3.0', 'deprecated', 'newer'],
+      ['1.2.0', 'yanked', 'newer'],
+    ]);
+    expect(out.retiredInUse[0]).toMatchObject({ toolchain: TOOLCHAIN, scan: { criticalFixable: 0, highFixable: 2, kev: 0 } });
+    // Another org sees only its own.
+    expect((await svc.getEligibleToolchainReleases(me(OTHER))).retiredInUse.map((r) => [r.releaseVersion, r.status])).toEqual([['1.4.0', 'yanked']]);
+  });
+
+  it('retiredInUse is empty when the org uses nothing retired', async () => {
+    await pipeline(ROOT, 'a', '1.0.0');
+    expect((await svc.getEligibleToolchainReleases(me())).retiredInUse).toEqual([]);
   });
 });

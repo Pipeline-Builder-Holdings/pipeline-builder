@@ -24,7 +24,7 @@ jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
     getToolchainOrgDefault: (...a: unknown[]) => getToolchainOrgDefault(...a),
-    getToolchainEligible: async () => ({ success: true, data: { releases: [] } }),
+    getToolchainEligible: async () => ({ success: true, data: { platformDefault: null, releases: [], retiredInUse: [] } }),
     getToolchainOrgDefaultHistory: async () => ({ success: true, data: { history: [] } }),
   },
 }));
@@ -38,6 +38,7 @@ const view = (releaseVersion: string) => ({
   canary: { member: false, releaseVersion: null, effective: false },
   platformDefault: releaseVersion,
   counts: { pipelines: 1, pinned: 0, behind: 0 },
+  pinnedReleases: [],
 });
 
 beforeEach(() => {

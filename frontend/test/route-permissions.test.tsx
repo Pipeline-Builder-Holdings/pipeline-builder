@@ -1836,9 +1836,9 @@ const CONTROLS: Control[] = [
         getToolchainOrgDefault: {
           effective: { releaseVersion: '1.1.0', resolvedVia: 'default' }, orgDefault: null, inheritedFrom: null,
           canary: { member: false, releaseVersion: null, effective: false }, platformDefault: '1.1.0',
-          counts: { pipelines: 1, pinned: 0, behind: 0 },
+          counts: { pipelines: 1, pinned: 0, behind: 0 }, pinnedReleases: [],
         },
-        getToolchainEligible: { platformDefault: '1.1.0', releases: [] },
+        getToolchainEligible: { platformDefault: '1.1.0', releases: [], retiredInUse: [] },
         getToolchainOrgDefaultHistory: { history: [] },
       },
       find: button(/^save toolchain default$/i),

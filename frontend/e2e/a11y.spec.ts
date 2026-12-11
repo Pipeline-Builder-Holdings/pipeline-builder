@@ -17,7 +17,7 @@
 
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { SYSADMIN, signedInPage, stubBackend } from './support/backend';
+import { SYSADMIN, ok, signedInPage, stubBackend } from './support/backend';
 import { SYSADMIN_NAV_PAGES, openDeletePipeline, openDeletePlugin, openSupportFloor, settle, type OpenedModal } from './support/pages';
 import { openIdleWarning, openStepUp } from './support/fixtures/session';
 import { openKmsConfig } from './support/fixtures/admin';
@@ -128,6 +128,44 @@ for (const np of SYSADMIN_NAV_PAGES) {
     expect(api.pageErrors).toEqual([]);
   });
 }
+
+// The Pipeline toolchain card (Settings → Organization → Pipelines) with its
+// older releases expanded, the worse-scan badge and the "Manage releases"
+// links: the nav walk never opens that section, nor expands the list.
+test('axe: settings pipeline toolchain, older releases expanded', async ({ page }) => {
+  const api = await signedInPage(page, SYSADMIN);
+  const toolchain = { pipelineManager: '3.4.1', awsCdk: '2.200.0', cdkAssets: '3.1.0', node: '22.12.0' };
+  const scanOf = (highFixable: number, criticalFixable = 0) => ({ scannedAt: '2026-11-01T00:00:00Z', criticalFixable, highFixable, kev: 0 });
+  const release = (releaseVersion: string, over: Record<string, unknown> = {}) => ({
+    releaseVersion, status: 'available', relation: 'older', toolchain, releaseNotes: null, scan: scanOf(54), ...over,
+  });
+  api.on('GET /api/plugins/toolchain/org-default', ok({
+    effective: { releaseVersion: '1.4.2', resolvedVia: 'default' }, orgDefault: null, inheritedFrom: null,
+    canary: { member: false, releaseVersion: null, effective: false }, platformDefault: '1.4.2',
+    counts: { pipelines: 3, pinned: 1, behind: 1 }, pinnedReleases: [{ releaseVersion: '1.4.1', pipelines: 1 }],
+  }));
+  api.on('GET /api/plugins/toolchain/eligible', ok({
+    platformDefault: '1.4.2',
+    releases: [
+      release('1.5.0', { status: 'canary', relation: 'newer', scan: scanOf(12) }),
+      release('1.4.2', { status: 'default', relation: 'current' }),
+      release('1.4.1', { scan: scanOf(54, 2) }),
+      release('1.4.0'),
+    ],
+    retiredInUse: [],
+  }));
+  api.on('GET /api/plugins/toolchain/org-default/history', ok({ history: [] }));
+  await page.goto('/dashboard/settings?tab=organization&section=pipelines');
+  // The section's other cards read routes this scan does not stub; the card is scanned on its own.
+  const card = page.getByTestId('pipeline-toolchain');
+  await expect(card.getByRole('radio', { name: 'Release 1.4.2' })).toBeVisible();
+  await card.getByRole('button', { name: 'Show 2 older releases' }).click();
+  await expect(card.getByRole('radio', { name: 'Release 1.4.0' })).toBeVisible();
+  await expect(card.getByText('More vulnerabilities than the default')).toBeVisible();
+  await expect(page.getByRole('link', { name: /manage releases/i })).toBeVisible();
+  await scan(page, 'settings pipeline toolchain', true, card);
+  expect(api.pageErrors).toEqual([]);
+});
 
 // ---------------------------------------------------------------------------
 // Modals

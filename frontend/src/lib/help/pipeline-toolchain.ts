@@ -71,7 +71,7 @@ export const pipelineToolchainTopic: HelpTopic = {
         {
           type: 'list',
           items: [
-            'Deprecated and yanked releases are shown, labelled, but cannot be newly chosen. A pipeline or org already on one keeps resolving it, with a warning, until you move it.',
+            'Deprecated and yanked releases are not listed and cannot be newly chosen. A pipeline or org already on one keeps resolving it: the release stays listed for you with a Deprecated or Yanked badge (and a warning when it is your org default) until you move off it.',
             'A release that is several releases behind the platform default, or picks up a fixable Critical or known-exploited finding, is flagged in the panel and its admins are notified.',
             'The `cdk-synth` step has no version field of its own: pinning it alone is refused with `TOOLCHAIN_PIN_VIA_RELEASE`. Pin the release instead.',
             'Templates never carry a toolchain pin; pipelines created from one follow the default.',
@@ -87,6 +87,8 @@ export const pipelineToolchainTopic: HelpTopic = {
           type: 'list',
           items: [
             'Settings → Organization → Pipeline toolchain shows the effective release and why, canary status, and how many pipelines are pinned or behind the default. Members can read it; changing it needs Manage pipeline toolchain.',
+            'The list shows the releases that matter to your organization: the platform default, your org default, the release you run now, every release one of your pipelines pins (with how many), and the one you have selected. Every other release waits behind "Show N older releases". The pipeline editor\'s Toolchain selector lists releases the same way.',
+            'A release\'s scan line appears only on the platform default and on releases whose scan differs from it. A release with more fixable Critical, fixable High or known-exploited findings than the platform default is marked "More vulnerabilities than the default".',
             'Before saving, the confirmation says how many of your pipelines will move on their next run and how many pinned pipelines will not. Every change re-verifies your identity.',
             'History lists each change; "Revert to previous" restores the one before.',
             'A team without its own default inherits its root organization\'s ("Inherit from …").',
@@ -101,7 +103,7 @@ export const pipelineToolchainTopic: HelpTopic = {
         {
           type: 'text',
           content:
-            'Platform → Toolchain (`/dashboard/toolchain`) is the system organization\'s console for releases. It needs `toolchain:operate`, which only the system organization can hold (the Platform Operator Role carries it). Every change re-verifies your identity and is audited.',
+            'Platform → Toolchain (`/dashboard/toolchain`) is the system organization\'s console for releases. It needs `toolchain:operate`, which only the system organization can hold (the Platform Operator Role carries it). Every change re-verifies your identity and is audited. In the system organization, the Pipeline toolchain card links to it ("Manage releases", "Clean up old releases"); releases are deleted only there.',
         },
         {
           type: 'table',
