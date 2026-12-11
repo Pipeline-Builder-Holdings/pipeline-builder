@@ -13,6 +13,9 @@ export const WIZARD_STEPS = [
 /** The wizard step holding the pipeline's source (connection, repository, branch): Synth. */
 export const SOURCE_WIZARD_STEP = 1;
 
+/** The wizard step holding the stages and their steps: where a save's per-step refusals show. */
+export const STAGES_WIZARD_STEP = 2;
+
 const STEP_PREFIXES: string[][] = [
   ['project', 'organization', 'pipelineName', 'description', 'keywords', 'role'],
   ['synth'],

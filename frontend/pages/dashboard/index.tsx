@@ -70,6 +70,7 @@ export default function DashboardPage() {
   const [modalTab, setModalTab] = useState<CreatePipelineTab>('ai');
   const [createLoading, setCreateLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [createErrorDetail, setCreateErrorDetail] = useState<unknown>(null);
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
   // The pipeline the last create made: the modal stays open on its deploy next step.
   const [createdPipelineId, setCreatedPipelineId] = useState<string | null>(null);
@@ -253,6 +254,7 @@ export default function DashboardPage() {
   const handleCreateSubmit = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]): Promise<boolean> => {
     setCreateLoading(true);
     setCreateError(null);
+    setCreateErrorDetail(null);
     setCreateSuccess(null);
     try {
       const created = await api.createPipeline({ project: props.project || '', ...(props.organization ? { organization: props.organization } : {}), props, visibility, description, keywords });
@@ -271,6 +273,7 @@ export default function DashboardPage() {
       return true;
     } catch (err: unknown) {
       setCreateError(formatError(err, 'Failed to create pipeline'));
+      setCreateErrorDetail(err);
       return false;
     } finally {
       setCreateLoading(false);
@@ -491,6 +494,7 @@ export default function DashboardPage() {
         onSubmit={handleCreateSubmit}
         createLoading={createLoading}
         createError={createError}
+        createErrorDetail={createErrorDetail}
         createSuccess={createSuccess}
         createdPipelineId={createdPipelineId}
         canPublish={can('pipelines:publish')}

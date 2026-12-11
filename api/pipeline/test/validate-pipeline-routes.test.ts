@@ -92,6 +92,14 @@ describe('POST /pipelines/validate', () => {
     ]));
   });
 
+  it.each(['FAILURE_BEHAVIOR_NOT_ALLOWED', 'SCAN_THRESHOLD_BELOW_FLOOR'])('reports a run-policy refusal (%s) as a `contract` problem with its steps', async (code) => {
+    const refusal = { path: 'stages[0].steps[0]', step: 'Security/npm-audit', plugin: 'npm-audit', version: '1.0.6', missing: [], invalid: [], refusal: { code, reason: 'r', message: 'no' } };
+    mockCheckPlugins.mockResolvedValue({ refusals: [refusal], warnings: [], unresolved: [] });
+    const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } }, plugin: { name: 'cdk-synth' } } });
+    expect(data.valid).toBe(false);
+    expect(data.problems).toEqual([expect.objectContaining({ stage: 'contract', details: { steps: [refusal] } })]);
+  });
+
   it('reports a plugin reference that resolves to nothing as a `plugin` problem (the deploy would fail on it)', async () => {
     mockCheckPlugins.mockResolvedValue({ refusals: [], warnings: [], unresolved: [{ path: 'stages[0].steps[0]', step: 'build/ghost', plugin: 'ghost', version: '' }] });
     const data = await validate({ synth: { source: { type: 'codestar', options: { repo: 'acme/app', connectionArn: ARN } }, plugin: { name: 'cdk-synth' } } });

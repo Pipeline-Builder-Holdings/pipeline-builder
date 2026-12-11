@@ -4,9 +4,10 @@ set -euo pipefail
 # Load all sample pipeline templates from deploy/samples/templates into the platform.
 #
 # Each template is POSTed individually to /api/pipeline-templates — there is no
-# bulk template endpoint. A name that already exists in the org comes back as
-# HTTP 409, which `curl_with_retry` classifies as "exists" (SKIP), so re-running
-# the loader over an already-seeded platform is idempotent.
+# bulk template endpoint. A name that already exists in the system org comes
+# back as HTTP 409; the loader then looks that template up by name and PUTs the
+# file over it, so re-running the loader refreshes every sample to what ships in
+# deploy/samples/templates. A refreshed template counts as succeeded.
 #
 # Usage:
 #   ./load-templates.sh                                        # defaults to https://localhost:8443
@@ -79,11 +80,44 @@ upload_template() {
     -X POST "${PLATFORM_BASE_URL}/api/pipeline-templates" \
     -H "Content-Type: application/json" \
     -d @"$body_file" || _rc=$?
+  if [ "$_rc" = 2 ]; then
+    _rc=0
+    refresh_template "$dir_name" "$body_file" || _rc=$?
+  fi
   case "$_rc" in
     0) SUCCEEDED=$((SUCCEEDED + 1)) ;;
-    2) SKIPPED=$((SKIPPED + 1)) ;;
     *) FAILED=$((FAILED + 1)) ;;
   esac
+}
+
+# The system org's fixed id (api-core SYSTEM_ORG_ID; postgres-init.sql hardcodes
+# the same literal). The loader's `setup` service account lives in that org, so
+# the existing sample is the system-org row with the template's exact name — the
+# list's `name` filter is a substring match and also returns other orgs' public
+# templates, hence the exact jq match on both fields.
+SYSTEM_ORG_ID="000000000000000000000001"
+
+# refresh_template — PUT the shipped file over the stored sample of the same name.
+#   $1 label  $2 request body file (already forced to visibility=public)
+#   Returns 0 when the stored template now matches the file, 1 otherwise.
+refresh_template() {
+  local _label="$1" _body="$2" _name _list _id
+  _name=$(jq -r '.name' "$_body")
+  _list=$(_curl_authed -s --insecure --max-time 60 --get \
+    "${PLATFORM_BASE_URL}/api/pipeline-templates" \
+    --data-urlencode "name=${_name}" \
+    --data-urlencode "orgId=${SYSTEM_ORG_ID}" \
+    --data-urlencode "limit=100" 2>/dev/null) || _list=""
+  _id=$(printf '%s' "$_list" | jq -r --arg n "$_name" --arg o "$SYSTEM_ORG_ID" \
+    '[.data.templates[]? | select(.name == $n and .orgId == $o) | .id] | first // empty' 2>/dev/null) || _id=""
+  if [ -z "$_id" ]; then
+    echo "    FAIL $_label (409 on create, but no system-org template named \"$_name\" to refresh)"
+    return 1
+  fi
+  curl_with_retry "$_label (refresh)" \
+    -X PUT "${PLATFORM_BASE_URL}/api/pipeline-templates/${_id}" \
+    -H "Content-Type: application/json" \
+    -d @"$_body"
 }
 
 # ---- Main ----

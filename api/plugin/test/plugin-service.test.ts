@@ -346,6 +346,49 @@ describe('PluginService', () => {
       await expect(service.assertDeployable('org-1', 'my-plugin', '1.0.1', 'user-B', member)).resolves.toBeUndefined();
     });
 
+    // A plugin's fail-only status (security or not) is fixed per (org, name):
+    // neither a re-upload of the same version (its ON CONFLICT rewrote the
+    // category) nor a new version may flip it, or unpinned steps would silently
+    // change from fail to warn.
+    describe('category lock (PLUGIN_CATEGORY_LOCKED)', () => {
+      const row = (category: string, version = '1.0.0') => ({ version, category, visibility: 'org', createdBy: 'user-1', deletedAt: null, frozenAt: null });
+
+      it('refuses a same-version re-upload that moves the version out of security, before any write', async () => {
+        existingRows = [row('security')];
+        await expect(service.deployVersion({ ...data, category: 'quality' }, 'user-1', member))
+          .rejects.toMatchObject({ statusCode: 409, code: 'PLUGIN_CATEGORY_LOCKED', message: expect.stringMatching(/my-plugin is a security plugin.*new name/) });
+        expect(mockValues).not.toHaveBeenCalled();
+        expect(mockUpdateSet).not.toHaveBeenCalled();
+      });
+
+      it('refuses a same-version re-upload that moves the version into security', async () => {
+        existingRows = [row('quality')];
+        await expect(service.deployVersion({ ...data, category: 'security' }, 'user-1', member))
+          .rejects.toMatchObject({ statusCode: 409, code: 'PLUGIN_CATEGORY_LOCKED' });
+      });
+
+      it('refuses a NEW version whose fail-only status differs from the plugin\'s other versions', async () => {
+        existingRows = [row('security', '1.0.0')];
+        await expect(service.deployVersion({ ...data, version: '1.1.0', category: 'testing' }, 'user-1', member))
+          .rejects.toMatchObject({ statusCode: 409, code: 'PLUGIN_CATEGORY_LOCKED' });
+      });
+
+      it('accepts a version that keeps the status, and a re-upload that leaves category to the stored row', async () => {
+        existingRows = [row('security')];
+        await expect(service.deployVersion({ ...data, category: 'security' }, 'user-1', member)).resolves.toMatchObject({ id: 'p-1' });
+        await expect(service.deployVersion(data, 'user-1', member)).resolves.toMatchObject({ id: 'p-1' });
+        existingRows = [row('quality')];
+        await expect(service.deployVersion({ ...data, category: 'testing' }, 'user-1', member)).resolves.toMatchObject({ id: 'p-1' });
+      });
+
+      it('assertDeployable refuses the same flip up front when given the category', async () => {
+        existingRows = [row('security')];
+        await expect(service.assertDeployable('org-1', 'my-plugin', '1.1.0', 'user-1', member, 'quality'))
+          .rejects.toMatchObject({ statusCode: 409, code: 'PLUGIN_CATEGORY_LOCKED' });
+        await expect(service.assertDeployable('org-1', 'my-plugin', '1.1.0', 'user-1', member, 'security')).resolves.toBeUndefined();
+      });
+    });
+
     it('assertDeployable applies the same refusal up front (no lock, no write)', async () => {
       existingRows = [{ visibility: 'private', createdBy: 'user-A', deletedAt: null }];
       await expect(service.assertDeployable('org-1', 'my-plugin', '1.0.0', 'user-B', member))

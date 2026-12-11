@@ -204,6 +204,8 @@ describe('listed plugins', () => {
         requiredVars: [],
         metadataTypes: {},
         varsTypes: {},
+        // The listed version's frozen scan threshold floors (none here).
+        policyEnv: {},
         // The listing declares no required secret.
         requiredSecrets: [],
         // Carried for exposure tracking (the declared side of the vulnerability report).
@@ -488,6 +490,73 @@ describe('failureBehavior on a security step', () => {
       expect(violations).toHaveLength(1);
       expect(violations[0]!.refusal?.code).toBe('FAILURE_BEHAVIOR_NOT_ALLOWED');
     });
+  });
+});
+
+// A security plugin's scan threshold floors (`policyEnv`): a step may make the
+// scan stricter, never weaker, through any env door.
+describe('scan threshold floors', () => {
+  const audit = () => plugin({
+    name: 'npm-audit', version: '1.0.6', category: 'security',
+    policyEnv: { AUDIT_LEVEL: { levels: ['info', 'low', 'moderate', 'high', 'critical'], floor: 'high' } },
+  });
+  const props = (step: Record<string, unknown>, global: Record<string, unknown> = {}) => ({
+    global,
+    stages: [{ stageName: 'Security', steps: [{ plugin: { name: 'npm-audit' }, ...step }] }],
+  });
+
+  it('refuses a step env weaker than the floor, naming the step, the key and where it was set', async () => {
+    results = [[audit()]];
+    const violations = await contractViolations(props({ env: { AUDIT_LEVEL: 'critical' } }), 'org-a');
+    expect(violations).toEqual([expect.objectContaining({
+      path: 'stages[0].steps[0]',
+      step: 'Security/npm-audit',
+      refusal: expect.objectContaining({ code: 'SCAN_THRESHOLD_BELOW_FLOOR', reason: 'below_floor' }),
+    })]);
+    expect(violations[0]!.refusal!.message).toMatch(/stages\[0\]\.steps\[0\]\.env: AUDIT_LEVEL="critical" is weaker than this plugin's scan threshold floor/);
+  });
+
+  it('checks every door: a global metadata key lowers it too', async () => {
+    results = [[audit()]];
+    const violations = await contractViolations(props({}, { AUDIT_LEVEL: 'critical' }), 'org-a');
+    expect(violations[0]!.refusal!.message).toMatch(/^global: AUDIT_LEVEL="critical"/);
+  });
+
+  it('accepts a stricter value, the default, and a plugin without floors', async () => {
+    results = [[audit()]];
+    await expect(contractViolations(props({ env: { AUDIT_LEVEL: 'low' } }), 'org-a')).resolves.toEqual([]);
+    captured.length = 0;
+    results = [[audit()]];
+    await expect(contractViolations(props({}), 'org-a')).resolves.toEqual([]);
+    captured.length = 0;
+    results = [[plugin({ name: 'npm-audit', category: 'quality' })]];
+    await expect(contractViolations(props({ env: { AUDIT_LEVEL: 'critical' } }), 'org-a')).resolves.toEqual([]);
+  });
+
+  it('refuses a templated value on a pipeline, but leaves it to the pipeline a template makes', async () => {
+    results = [[audit()]];
+    const violations = await contractViolations(props({ env: { AUDIT_LEVEL: '{{ vars.level }}' } }), 'org-a');
+    expect(violations[0]!.refusal!.message).toMatch(/must be a literal value/);
+    captured.length = 0;
+    results = [[audit()]];
+    await expect(checkStepFailureBehaviors(props({ env: { AUDIT_LEVEL: '{{ inputs.level }}' } }), 'org-a')).resolves.toEqual([]);
+  });
+
+  it('a template save sees floor refusals too', async () => {
+    results = [[audit()]];
+    const violations = await checkStepFailureBehaviors(props({ env: { AUDIT_LEVEL: 'critical' } }), 'org-a');
+    expect(violations.map((v) => v.refusal?.code)).toEqual(['SCAN_THRESHOLD_BELOW_FLOOR']);
+  });
+});
+
+describe('formatContractViolations headings', () => {
+  const v = (code: string) => ({ path: 'stages[0].steps[0]', step: 'Security/npm-audit', plugin: 'npm-audit', version: '1.0.6', missing: [], invalid: [], refusal: { code, reason: 'r', message: 'm' } }) as never;
+
+  it('says what a behavior-only or floor-only refusal is about, and names a template', () => {
+    expect(formatContractViolations([v('FAILURE_BEHAVIOR_NOT_ALLOWED')])).toMatch(/^Pipeline sets a failure behavior its security step can't have \(1 step\):/);
+    expect(formatContractViolations([v('SCAN_THRESHOLD_BELOW_FLOOR')], 'template')).toMatch(/^Template weakens the scan threshold of 1 security step:/);
+    expect(formatContractViolations([v('FAILURE_BEHAVIOR_NOT_ALLOWED'), v('SCAN_THRESHOLD_BELOW_FLOOR')], 'template')).toMatch(/^Template breaks the run policy of 2 security steps:/);
+    expect(formatContractViolations([v('PLUGIN_UNAVAILABLE')])).toMatch(/^Pipeline does not meet the contract of 1 plugin step:/);
   });
 });
 

@@ -60,7 +60,7 @@ Ensure the CodeBuild service role has `secretsmanager:GetSecretValue` permission
 |----------|---------|-------------|
 | `VERACODE_SCAN_TYPE` | `pipeline` | Veracode Scan Type |
 | `VERACODE_APP_NAME` | _none_ | Veracode App Name |
-| `VERACODE_SEVERITY_THRESHOLD` | `Medium` | Veracode Severity Threshold |
+| `VERACODE_SEVERITY_THRESHOLD` | `Very High, High` | Severities that fail the pipeline scan (a list). A step may add `Medium`, `Low`…, never drop `Very High` or `High`. |
 | `VERACODE_ARTIFACT` | _none_ | Veracode Artifact |
 
 ## Output
@@ -78,7 +78,7 @@ This plugin runs as an AWS CDK `CodeBuildStep` within the Pipeline Builder platf
   "env": {
     "VERACODE_SCAN_TYPE": "pipeline",
     "VERACODE_APP_NAME": "<your-veracode_app_name>",
-    "VERACODE_SEVERITY_THRESHOLD": "Medium",
+    "VERACODE_SEVERITY_THRESHOLD": "Very High, High",
     "VERACODE_ARTIFACT": "<your-veracode_artifact>"
   }
 }

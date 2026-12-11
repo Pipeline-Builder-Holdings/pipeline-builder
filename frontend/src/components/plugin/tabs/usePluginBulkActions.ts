@@ -8,6 +8,22 @@ import { useToast } from '@/components/ui/Toast';
 import { useRowSelection } from '@/components/dashboard/BulkActionBar';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
+import type { BulkUpdateSkipReason } from '@/lib/api/domains/plugins';
+
+/** The warning for the rows a bulk update skipped (each reason, with its count), or null. */
+export function bulkUpdateSkipSummary(skipped: ReadonlyArray<{ reason: BulkUpdateSkipReason }>, verb: string): string | null {
+  if (skipped.length === 0) return null;
+  const count = (...reasons: BulkUpdateSkipReason[]) => skipped.filter((s) => reasons.includes(s.reason)).length;
+  const frozen = count('frozen', 'listed');
+  const toolchain = count('managed_toolchain');
+  const locked = count('category_locked');
+  const why = [
+    frozen > 0 && `${frozen} published or under a publish request`,
+    toolchain > 0 && `${toolchain} managed toolchain${toolchain === 1 ? '' : 's'} (use the Toolchain console)`,
+    locked > 0 && `${locked} would move into or out of Security (PLUGIN_CATEGORY_LOCKED: publish a new plugin name instead)`,
+  ].filter(Boolean).join('; ');
+  return `${skipped.length} not ${verb} — ${why}.`;
+}
 
 interface Options {
   /** Re-read the list (and drop the cached catalog) after a write. */
@@ -62,21 +78,14 @@ export function usePluginBulkActions({ afterWrite, setError }: Options) {
       const res = await api.bulkUpdatePlugins(Array.from(selectedIds), { isActive });
       clearSelection();
       afterWrite();
-      // The server skips frozen/listed versions and managed toolchains rather
-      // than failing the batch: report what it actually changed.
+      // The server skips frozen/listed versions, managed toolchains and
+      // category-locked rows rather than failing the batch: report what it changed.
       const count = res.data?.updated ?? 0;
       const skipped = res.data?.skipped ?? [];
       const verb = isActive ? 'activated' : 'deactivated';
       if (count > 0) toast.success(`${count} plugin${count === 1 ? '' : 's'} ${verb}`);
-      if (skipped.length > 0) {
-        const toolchain = skipped.filter((s) => s.reason === 'managed_toolchain').length;
-        const frozen = skipped.length - toolchain;
-        const why = [
-          frozen > 0 && `${frozen} published or under a publish request`,
-          toolchain > 0 && `${toolchain} managed toolchain${toolchain === 1 ? '' : 's'} (use the Toolchain console)`,
-        ].filter(Boolean).join('; ');
-        toast.warning(`${skipped.length} not ${verb} — ${why}.`, 12000);
-      }
+      const skipNote = bulkUpdateSkipSummary(skipped, verb);
+      if (skipNote) toast.warning(skipNote, 12000);
     } catch (err) {
       setError(formatError(err, `Failed to ${isActive ? 'activate' : 'deactivate'} plugins`));
     } finally {

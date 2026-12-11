@@ -50,7 +50,7 @@ RUN set -eux; \
 # Non-sensitive config only — API credentials injected at runtime
 ENV VERACODE_SCAN_TYPE=pipeline
 ENV VERACODE_APP_NAME=""
-ENV VERACODE_SEVERITY_THRESHOLD=Medium
+ENV VERACODE_SEVERITY_THRESHOLD="Very High, High"
 ENV VERACODE_ARTIFACT=""
 
 WORKDIR /app

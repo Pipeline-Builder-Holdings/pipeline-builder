@@ -6,7 +6,7 @@ keywords:
   - dependency-scan
   - cve
 category: security
-version: 1.0.5
+version: 1.0.6
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 10
@@ -35,6 +35,8 @@ commands:
   - "echo \"Dependency audit complete. Reports available in audit-reports/\""
 env:
   AUDIT_LEVEL: high
+policyEnv:
+  AUDIT_LEVEL: { levels: [info, low, moderate, high, critical], floor: high }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts every tool the commands invoke is on PATH and runs.
@@ -50,6 +52,7 @@ network:
     - "registry.npmjs.org"
     - "registry.yarnpkg.com"
 changelog: |
+  1.0.6: Declares a scan threshold floor (policyEnv): a pipeline step may set AUDIT_LEVEL stricter, never weaker than high (refused SCAN_THRESHOLD_BELOW_FLOOR). No change to what runs.
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (Node.js 26.14.0).
   1.0.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates, npm 11.21.3 (clears 6 undici/brace-expansion Highs)).

@@ -27,6 +27,7 @@ const {
   pipelineContractScope,
   pluginLookupFilter,
   pluginStepLabel,
+  stepEnvAssignments,
 } = await import('../src/core/plugin-contract.js');
 const { StageBuilder } = await import('../src/pipeline/stage-builder.js');
 const { PipelineConfiguration } = await import('../src/pipeline/pipeline-configuration.js');
@@ -175,6 +176,47 @@ describe('collectPluginSteps / pluginLookupFilter', () => {
     expect(pluginLookupFilter({ name: 'jest', filter: { name: 'other' } })).toEqual({ name: 'other' });
     expect(pluginLookupFilter({ name: 'lint', publisher: 'acme' })).toEqual({ name: 'lint', publisher: 'acme', isActive: true, isDefault: true });
     expect(pluginLookupFilter({ name: 'lint', publisher: 'acme', filter: { version: '^1.0.0' } })).toEqual({ name: 'lint', publisher: 'acme', version: '^1.0.0' });
+  });
+});
+
+// Every door a pipeline can set a step's env var through: the scan threshold
+// floors check each one (a weaker value in any of them is refused).
+describe('stepEnvAssignments', () => {
+  const props = {
+    global: { AUDIT_LEVEL: 'low', 'aws:cdk:pipelines:codebuildstep:env': { AUDIT_LEVEL: 'g-action' } },
+    defaults: { metadata: { 'aws:cdk:codebuild:buildenvironment:environmentvariables': JSON.stringify({ AUDIT_LEVEL: { value: 'd-project' } }) } },
+    synth: { plugin: { name: 'cdk-synth' }, env: { AUDIT_LEVEL: 'synth-only' } },
+    stages: [{
+      stageName: 'Security',
+      steps: [{
+        plugin: { name: 'npm-audit', metadata: { AUDIT_LEVEL: 'ref' } },
+        metadata: { 'aws:cdk:pipelines:codebuildstep:buildenvironment': { environmentVariables: { AUDIT_LEVEL: { value: 'step-be' } } } },
+        env: { AUDIT_LEVEL: 'critical', OTHER: 'x' },
+      }],
+    }],
+  };
+
+  it('lists every value a stage step sets for the key, and where', () => {
+    expect(stepEnvAssignments(props, 'stages[0].steps[0]', 'AUDIT_LEVEL')).toEqual([
+      { where: 'global', value: 'low' },
+      { where: 'global["aws:cdk:pipelines:codebuildstep:env"]', value: 'g-action' },
+      { where: 'defaults.metadata["aws:cdk:codebuild:buildenvironment:environmentvariables"]', value: 'd-project' },
+      { where: 'stages[0].steps[0].plugin.metadata', value: 'ref' },
+      { where: 'stages[0].steps[0].metadata["aws:cdk:pipelines:codebuildstep:buildenvironment"].environmentVariables', value: 'step-be' },
+      { where: 'stages[0].steps[0].env', value: 'critical' },
+    ]);
+  });
+
+  it('reads the synth step\'s own doors, and nothing for an unknown path or key', () => {
+    expect(stepEnvAssignments(props, 'synth', 'AUDIT_LEVEL').map((a) => a.where)).toContain('synth.env');
+    expect(stepEnvAssignments(props, 'stages[3].steps[0]', 'AUDIT_LEVEL')).toEqual([
+      { where: 'global', value: 'low' },
+      { where: 'global["aws:cdk:pipelines:codebuildstep:env"]', value: 'g-action' },
+      { where: 'defaults.metadata["aws:cdk:codebuild:buildenvironment:environmentvariables"]', value: 'd-project' },
+    ]);
+    expect(stepEnvAssignments(props, 'stages[0].steps[0]', 'NOPE')).toEqual([]);
+    // A door that isn't an object (an unparseable JSON string) sets nothing here; synth refuses it.
+    expect(stepEnvAssignments({ global: { 'aws:cdk:pipelines:codebuildstep:env': '{bad' } }, 'synth', 'X')).toEqual([]);
   });
 });
 

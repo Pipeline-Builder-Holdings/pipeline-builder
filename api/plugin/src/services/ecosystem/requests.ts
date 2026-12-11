@@ -55,6 +55,7 @@ import { advisoryStore } from './advisories-store.js';
 import { buildPublisherDraft, discardDraft, removeDraft } from './advisories.js';
 import { ecosystemAudit } from './audit.js';
 import { autoDecide } from './auto-approval.js';
+import { assertListingCategoryLock } from './category-lock.js';
 import { can, EcosystemError, submitterTag, type Caller } from './context.js';
 import { releaseFreeze } from './decisions.js';
 import {
@@ -311,6 +312,8 @@ async function buildRequest(caller: Caller, publisher: Publisher, kind: PublishR
       const listing = await listings.byName(publisher.id, plugin.name);
       if (kind === 'new_listing' && listing) throw new EcosystemError(ErrorCode.CONFLICT, `${plugin.name} is already listed; submit a new_version request.`);
       if (kind === 'new_version' && !listing) throw new EcosystemError(ErrorCode.CONFLICT, `${plugin.name} isn't listed yet; submit a new_listing request.`);
+      // A listing's versions are all security plugins or none is; refused before the freeze.
+      if (listing) await assertListingCategoryLock(listing.id, plugin.name, plugin.category);
       const advisory = await securityAdvisory(body.securityFixAdvisoryId, listing?.id ?? null);
       const gates = await versionRequestGates(publisher, plugin, listing);
       const quota = await quotaGate(publisher, kind, advisory !== null);

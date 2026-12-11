@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: cb30b5a9dd3cce9edf66011a8038a4243bed77ddbf5b3c59fb15c95e6c190e51
+// SOURCE-SHA256: e7058cb740853706845dcc210989bf2ffe190d441be48b307d057c696a920d2b
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -113,7 +113,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "There is no bulk template endpoint — the script POSTs each file — and it defaults to https://localhost:8443. A name that already exists comes back as HTTP 409 and is reported as SKIP, so re-running the loader is safe."
+          "content": "There is no bulk template endpoint — the script POSTs each file — and it defaults to https://localhost:8443. A name that already exists comes back as HTTP 409; the loader then finds the system org's template of that name and updates it from the file, so re-running the loader (or init-platform.sh with templates on) refreshes the samples."
         },
         {
           "type": "note",

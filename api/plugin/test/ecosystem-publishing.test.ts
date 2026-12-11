@@ -337,6 +337,29 @@ describe('version, update, yank, unpause requests', () => {
     await rejects(requestsSvc.submit(tenant() as any, { kind: 'new_version', pluginId: unlisted.id }), 'CONFLICT');
   });
 
+  it('refuses a new version that would flip the listing\'s fail-only status (409 PLUGIN_CATEGORY_LOCKED), before the freeze', async () => {
+    const { acme } = seedPublishers(db);
+    const { version } = seedListed(acme, 'lint', '1.0.0');
+    version.specSnapshot = { category: 'security' };
+    const next = db.seed('plugins', pluginRow({ version: '1.1.0' }));
+    const err = await rejects(requestsSvc.submit(tenant() as any, { kind: 'new_version', pluginId: next.id }), 'PLUGIN_CATEGORY_LOCKED');
+    expect(err.message).toMatch(/lint is a security plugin.*new name/);
+    expect(db.tables.plugins!.find((p) => p.id === next.id)!.frozenAt ?? null).toBeNull();
+    const same = db.seed('plugins', pluginRow({ version: '1.2.0', category: 'security' }));
+    await expect(requestsSvc.submit(tenant() as any, { kind: 'new_version', pluginId: same.id })).resolves.toBeDefined();
+  });
+
+  it('re-checks the lock when the approved new_version executes', async () => {
+    const { acme } = seedPublishers(db);
+    const { version } = seedListed(acme, 'lint', '1.0.0');
+    const next = db.seed('plugins', pluginRow({ version: '1.1.0' }));
+    const out = await requestsSvc.submit(tenant() as any, { kind: 'new_version', pluginId: next.id });
+    // A version of the other status landed on the listing meanwhile.
+    version.specSnapshot = { category: 'security' };
+    await expect(decisionsSvc.approve(moderator('mod-1') as any, out.request.id, null)).rejects.toMatchObject({ code: 'PLUGIN_CATEGORY_LOCKED' });
+    expect(h.registryPost).not.toHaveBeenCalled();
+  });
+
   it('freezes new versions over the listings limit except in the security-fix lane', async () => {
     const { acme } = seedPublishers(db);
     const { listing } = seedListed(acme, 'lint', '1.0.0');

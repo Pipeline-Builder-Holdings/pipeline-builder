@@ -6,7 +6,7 @@ keywords:
   - enterprise
   - vulnerability
 category: security
-version: 1.0.3
+version: 1.0.4
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -58,18 +58,19 @@ commands:
           echo "ERROR: VERACODE_APP_NAME must be set for policy scan"
           exit 1
         fi
-        veracode static scan \
+        run-logged veracode-reports/policy-scan.log -- veracode static scan \
           --app-name "${VERACODE_APP_NAME}" \
-          --filepath "${VERACODE_ARTIFACT:-.}" \
-          2>&1 | tee veracode-reports/policy-scan.log || true
+          --filepath "${VERACODE_ARTIFACT:-.}"
         ;;
     esac
   - "echo \"Veracode scan complete. Reports available in veracode-reports/\""
 env:
   VERACODE_SCAN_TYPE: pipeline
   VERACODE_APP_NAME: ""
-  VERACODE_SEVERITY_THRESHOLD: Medium
+  VERACODE_SEVERITY_THRESHOLD: "Very High, High"
   VERACODE_ARTIFACT: ""
+policyEnv:
+  VERACODE_SEVERITY_THRESHOLD: { includes: ["Very High", High] }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts every tool the commands invoke is on PATH and runs.
@@ -86,6 +87,7 @@ network:
     - "analysiscenter.veracode.com"
     - "*.veracode.com"
 changelog: |
+  1.0.4: The pipeline scan fails on Very High and High findings (VERACODE_SEVERITY_THRESHOLD="Very High, High"): --fail_on_severity takes a list, so the old default Medium failed on Medium findings only and let High through. The policy scan's own exit code now gates (it was piped to tee with || true, so it never failed). Declares a scan threshold floor (policyEnv): the list must keep Very High and High (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.0.3: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.2: Pin refresh 2026-11-25 — Veracode CLI 2.57.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.1: Pin refresh 2026-11-18 — Veracode CLI 2.56.0, Pipeline Scan 26.11.0.

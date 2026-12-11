@@ -32,6 +32,7 @@ import {
 import { deployedPipelineNames, replaceNonAlphanumeric, resolvePipelineProps } from '@pipeline-builder/pipeline-core';
 import type { Request } from 'express';
 import type { z } from 'zod';
+import { contractRefusalCode } from './contract-refusal.js';
 import { organizationMismatch, pipelineOrganizationOf } from './pipeline-organization.js';
 import { validatePipelineTemplates } from './pipeline-template-validator.js';
 import { formatContractViolations, recordPipelineResolution, type UnresolvedPluginStep } from './plugin-contract-check.js';
@@ -105,12 +106,11 @@ export async function validatePipelineWrite(
   if (pin) return { rejection: pin };
   const { refusals, warnings, unresolved } = await checkPipelinePlugins(body.props, orgId, parentOrgId, pipelineId);
   if (refusals.length > 0) {
-    // Only failure-behavior refusals: say exactly that (same code as a template save).
-    const onlyBehavior = refusals.every((r) => r.refusal?.code === 'FAILURE_BEHAVIOR_NOT_ALLOWED');
+    // Only run-policy refusals of one kind: say exactly that (same code as a template save).
     return {
       rejection: {
         status: 400,
-        code: onlyBehavior ? ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED : ErrorCode.TEMPLATE_CONTRACT_VIOLATION,
+        code: contractRefusalCode(refusals),
         message: formatContractViolations(refusals),
         details: { steps: refusals },
       },

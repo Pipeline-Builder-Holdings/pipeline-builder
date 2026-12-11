@@ -42,6 +42,7 @@ import {
   detectCatalogMetadata,
   ErrorCode,
   errorMessage,
+  failureBehaviorProblem,
   findConfusableName,
   lintPluginDockerfile,
   lintPluginSpec,
@@ -64,6 +65,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 
 import { ecosystemAudit } from './audit.js';
+import { assertListingCategoryLock } from './category-lock.js';
 import { EcosystemError } from './context.js';
 import { recordSubmission } from './metrics.js';
 import { notifySubmissionReceived } from './notify.js';
@@ -333,6 +335,13 @@ async function stageSubmission(
     }
     const resolved = resolveCatalogMetadata(detectCatalogMetadata({ spec, readmeMd: plugin.readmeMd, dockerfileContent: plugin.dockerfileContent }), editValues);
     const catalog: SubmissionCatalog = { values: resolved.values as Record<string, unknown>, sources: resolved.sources as Record<string, string> };
+    // The spec check saw the spec's own category; the catalog edits can still
+    // make this a security plugin, whose default can't be warn / ignore.
+    const category = resolved.values.category;
+    const behavior = failureBehaviorProblem(typeof category === 'string' ? category : null, spec.failureBehavior);
+    if (behavior) throw new EcosystemError(ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, `plugin-spec.yaml: failureBehavior: ${behavior}`, { field: 'failureBehavior' });
+    // A new version of an existing community listing keeps its fail-only status.
+    if (gate.listing) await assertListingCategoryLock(gate.listing.id, name, category);
 
     id = randomUUID();
     const verifyToken = randomBytes(32).toString('base64url');

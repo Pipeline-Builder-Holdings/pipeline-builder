@@ -19,7 +19,7 @@ import {
 } from './plugin-catalog-metadata.js';
 import {
   PLUGIN_CHANGELOG_MAX_BYTES, PLUGIN_COMPUTE_TYPES, PLUGIN_FAILURE_BEHAVIORS, PLUGIN_TYPES, TOOLCHAIN_METADATA_PREFIX,
-  failureBehaviorProblem, isManagedToolchainPlugin,
+  failureBehaviorProblem, isManagedToolchainPlugin, policyEnvProblem,
 } from '../types/plugin-catalog.js';
 import { isReservedSecretName } from '../types/reserved-secrets.js';
 
@@ -125,6 +125,16 @@ export type PluginConfigInput = z.infer<typeof PluginConfigSchema>;
 // plugin-spec.yaml
 // -----------------------------------------------------------------------------
 
+/** One scan threshold floor (api-core `PluginPolicyEnvRule`). */
+const PolicyEnvRuleSchema = z.union([
+  z.object({ levels: z.array(z.string().min(1)).min(1), floor: z.string().min(1) }).strict()
+    .refine((r) => r.levels.some((l) => l.trim().toLowerCase() === r.floor.trim().toLowerCase()), {
+      message: 'floor must be one of levels', path: ['floor'],
+    }),
+  z.object({ includes: z.array(z.string().min(1)).min(1) }).strict(),
+  z.object({ atMost: z.number().finite() }).strict(),
+]);
+
 // name/version/commands are the required-field contract, but they're checked by
 // {@link pluginSpecRequiredFieldsProblem} (the stable "name, version, and
 // commands are required" message and the ManualApprovalStep carve-out). Here
@@ -169,6 +179,10 @@ export const PluginSpecSchema = z.object({
   // guarantees they're string-valued records here.
   metadataTypes: z.record(z.string(), z.string()).optional(),
   varsTypes: z.record(z.string(), z.string()).optional(),
+  // Scan threshold floors: env keys a step may make stricter but never weaker
+  // (SCAN_THRESHOLD_BELOW_FLOOR). Each key must be in `env`, whose value must
+  // meet the floor.
+  policyEnv: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, { message: 'must be an env var name' }), PolicyEnvRuleSchema).optional(),
   // A command the build tooling runs against the built image
   // (build-plugin-images.sh, test-plugins.sh --build, `plugin test`).
   smokeTest: z.string().optional(),
@@ -205,6 +219,16 @@ export const PluginSpecSchema = z.object({
   // rather than pinned silently at synth.
   const behavior = failureBehaviorProblem(spec.category, spec.failureBehavior);
   if (behavior) ctx.addIssue({ code: 'custom', path: ['failureBehavior'], message: behavior });
+  // A floor guards an env default the plugin ships: the key must be one, and
+  // the shipped value must meet its own floor.
+  for (const [key, rule] of Object.entries(spec.policyEnv ?? {})) {
+    if (!spec.env || !Object.hasOwn(spec.env, key)) {
+      ctx.addIssue({ code: 'custom', path: ['policyEnv', key], message: `declares a floor for ${key}, which is not in env` });
+      continue;
+    }
+    const problem = policyEnvProblem(key, rule, spec.env[key]);
+    if (problem) ctx.addIssue({ code: 'custom', path: ['env', key], message: problem });
+  }
 });
 export type PluginSpecInput = z.infer<typeof PluginSpecSchema>;
 

@@ -36,6 +36,8 @@ export interface PluginContractShape {
   requiredVars: string[];
   metadataTypes: Record<string, unknown>;
   varsTypes: Record<string, unknown>;
+  /** Scan threshold floors: a fix must not weaken (or change) them. */
+  policyEnv: Record<string, unknown>;
   secrets: unknown[];
   env: Record<string, unknown>;
 }

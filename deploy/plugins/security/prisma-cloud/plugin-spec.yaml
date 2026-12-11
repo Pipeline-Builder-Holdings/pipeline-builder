@@ -6,7 +6,7 @@ keywords:
   - checkov
   - compliance
 category: security
-version: 1.0.5
+version: 1.0.6
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -88,7 +88,6 @@ commands:
 env:
   PRISMA_CONSOLE_URL: ""
   PRISMA_SCAN_TYPE: iac
-  PRISMA_SEVERITY: high
   DOCKER_IMAGE: ""
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
@@ -105,6 +104,7 @@ network:
     - "*.prismacloud.io"
     - "*.twistlock.com"
 changelog: |
+  1.0.6: Drops PRISMA_SEVERITY: nothing read it (checkov gates on any failed check, twistcli on the Console's policy), so setting it changed nothing.
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.3: Pin refresh 2026-11-25 — Checkov 3.4.11. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh).

@@ -32,6 +32,13 @@ import type {
  * need a scan of every tenant's jobs, so the server omits it and `hasMore`
  * drives paging instead.
  */
+
+/**
+ * Why bulk update skipped a row: frozen / listed (published or under a publish
+ * request), a managed toolchain, or a category edit into or out of security
+ * (`category_locked`, 409 PLUGIN_CATEGORY_LOCKED).
+ */
+export type BulkUpdateSkipReason = 'frozen' | 'listed' | 'managed_toolchain' | 'category_locked';
 export interface QueuePagination {
   total?: number;
   limit: number;
@@ -161,6 +168,8 @@ export function pluginsApi(core: ApiCore) {
         requestId?: string;
         pluginName?: string;
         version?: string;
+        /** Advisory notes on an accepted upload (e.g. a scanner whose category isn't security). */
+        warnings?: string[];
       }>>('/api/plugins/upload', {
         method: 'POST',
         body: formData,
@@ -407,7 +416,7 @@ export function pluginsApi(core: ApiCore) {
     },
 
     bulkUpdatePlugins: async (ids: string[], data: Record<string, unknown>) => {
-      return core.request<ApiResponse<{ updated: number; skipped?: Array<{ id: string; reason: 'frozen' | 'listed' | 'managed_toolchain'; statusCode: 400 | 409; code: string }> }>>('/api/plugins/bulk/update', {
+      return core.request<ApiResponse<{ updated: number; skipped?: Array<{ id: string; reason: BulkUpdateSkipReason; statusCode: 400 | 409; code: string }> }>>('/api/plugins/bulk/update', {
         method: 'PUT',
         body: JSON.stringify({ ids, data }),
       });

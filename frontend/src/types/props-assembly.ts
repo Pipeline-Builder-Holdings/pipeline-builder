@@ -358,7 +358,9 @@ export function assembleBuilderProps(
             })),
           }),
           ...(step.timeout.trim() && { timeout: parseInt(step.timeout, 10) }),
-          ...(step.failureBehavior !== 'fail' && { failureBehavior: step.failureBehavior }),
+          // Emitted whenever chosen, `fail` included: it overrides a plugin
+          // whose default is warn. '' follows the plugin's default.
+          ...(step.failureBehavior && { failureBehavior: step.failureBehavior }),
         };
       }),
     }));

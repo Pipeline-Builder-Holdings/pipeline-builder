@@ -190,6 +190,7 @@ export class PluginLookup {
       varsTypes: {},
       smokeTest: null,
       networkEgress: [],
+      policyEnv: {},
       license: null,
       homepageUrl: null,
       sourceUrl: null,

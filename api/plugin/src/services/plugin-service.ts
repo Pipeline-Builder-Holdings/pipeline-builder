@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import {
-  SYSTEM_ACTOR_ID, checkWriteAccess, ConcurrencyConflictError, ConflictError, ErrorCode, ForbiddenError, NotFoundError, ValidationError, VISIBILITY_WRITE_REFUSAL, entityEvents, createCacheService, createLogger, errorMessage,
+  SYSTEM_ACTOR_ID, categoryLockProblem, checkWriteAccess, ConcurrencyConflictError, ConflictError, ErrorCode, ForbiddenError, NotFoundError, ValidationError, VISIBILITY_WRITE_REFUSAL, entityEvents, createCacheService, createLogger, errorMessage,
   isManagedToolchainPlugin,
   MANAGED_TOOLCHAIN,
   toComplianceAttributes, versionScanFacts, type VulnSeverity,
@@ -513,15 +513,36 @@ export class PluginService extends CrudService<
   }
 
   /**
+   * Refuse (409 PLUGIN_CATEGORY_LOCKED) a version of `name` in `category` when
+   * any stored version of the plugin — the one a re-upload overwrites included,
+   * soft-deleted ones too (a restore would bring them back) — has the other
+   * fail-only status. `category` undefined means "leave it to the stored row"
+   * (a re-upload without one keeps the row's category), so nothing changes.
+   */
+  private async assertCategoryLock(tx: TenantTx, orgId: string, name: string, category: string | null | undefined): Promise<void> {
+    if (category === undefined) return;
+    const rows = await tx
+      .select({ category: schema.plugin.category })
+      .from(schema.plugin)
+      .where(and(eq(schema.plugin.name, name), eq(schema.plugin.orgId, orgId)));
+    for (const row of rows) {
+      const problem = categoryLockProblem(name, row.category, category);
+      if (problem) throw new ConflictError(problem, ErrorCode.PLUGIN_CATEGORY_LOCKED);
+    }
+  }
+
+  /**
    * Fail-fast pre-check for the upload routes: throws the same typed refusal
    * {@link deployVersion} would, BEFORE quota is spent on an image build that
    * could never be persisted. Unlocked — `deployVersion` re-checks under its
-   * lock, which is the authoritative guarantee.
+   * lock, which is the authoritative guarantee. Pass the upload's `category`
+   * to apply the category lock too.
    */
-  async assertDeployable(orgId: string, name: string, version: string, userId: string, access: WriteAccess): Promise<void> {
+  async assertDeployable(orgId: string, name: string, version: string, userId: string, access: WriteAccess, category?: string | null): Promise<void> {
     assertManagedUploadAllowed(orgId, name, version);
     const managed = isManagedToolchainPlugin(name);
     await withTenantTx(async (tx) => {
+      await this.assertCategoryLock(tx, orgId, name, category);
       const [existing] = await this.selectVersionRow(tx, orgId, name, version);
       if (existing && managed) throw managedVersionImmutable(name, version);
       if (existing) {
@@ -1308,6 +1329,9 @@ export class PluginService extends CrudService<
       // or an older version (see shouldBecomeDefault).
       const currentDefaults = await this.selectLiveDefaults(tx, data.orgId!, data.name)
         .for('update');
+      // The plugin's fail-only status is fixed by its versions: neither this
+      // version's ON CONFLICT rewrite nor a new version may flip it.
+      await this.assertCategoryLock(tx, data.orgId!, data.name, data.category);
       // A managed upload is never the default, not even the first one. Nor is a
       // re-upload over a YANKED version: the conflict branch below leaves the
       // yank (yankedAt / yankReason / lifecycle) in place — un-yanking is the
@@ -1394,6 +1418,7 @@ export class PluginService extends CrudService<
             varsTypes: data.varsTypes,
             smokeTest: data.smokeTest ?? null,
             networkEgress: data.networkEgress,
+            policyEnv: data.policyEnv,
             readmeMd: data.readmeMd ?? null,
             readmeHtml: data.readmeHtml ?? null,
             license: data.license ?? null,

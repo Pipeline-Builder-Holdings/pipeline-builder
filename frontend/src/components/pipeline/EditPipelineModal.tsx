@@ -76,7 +76,8 @@ export default function EditPipelineModal({ pipeline, canPublish, onClose, onSav
     // Every cached pipeline list (palette, home, deployments drift) is stale now.
     invalidates: ['pipelines'],
     errorFallback: 'Failed to update pipeline',
-    onError: (err) => { if (isConcurrencyConflict(err)) setConflict(true); },
+    // A refused step (security failure behavior, scan threshold floor) shows on its field too.
+    onError: (err) => { if (isConcurrencyConflict(err)) setConflict(true); else formRef.current?.showServerErrors(err); },
   });
   const { run: saveAsync, pending: loading, reset: clearError } = saveM;
   const error = conflict ? null : saveM.error;

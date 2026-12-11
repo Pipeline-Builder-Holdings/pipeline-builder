@@ -79,7 +79,8 @@ export interface BulkCreateResult {
   failed: number;
   /** `pluginWarnings`: the created pipeline's severity-graded plugin warnings (never a refusal). */
   items: Array<{ index: number; visibility?: string; id?: string; pluginWarnings?: PipelinePluginWarning[] }>;
-  errors: Array<{ index: number; error: string }>;
+  /** `code` / `details` when the save check refused the item (e.g. FAILURE_BEHAVIOR_NOT_ALLOWED with `details.steps`). */
+  errors: Array<{ index: number; error: string; code?: string; details?: Record<string, unknown> }>;
 }
 
 /** A deployed-pipeline registry row (ARN→pipelineId mapping written at deploy

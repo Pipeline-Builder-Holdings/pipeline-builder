@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 76d6b883c68979f605d85e749f6eed134c2c6d2c71f58ecc96cebd86eb02d331
+// SOURCE-SHA256: 6ea25044e807603fa000afb119f73e9aaf02fa373d637b9e72146a38e738c6c6
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -691,15 +691,20 @@ export const errorHandlingTopic: HelpTopic = {
               "failureBehavior: warn or ignore on a step whose plugin's category is security, on a pipeline create, update, bulk or Check, or a pipeline template create or update; details.steps[] names each step (its refusal.code is the same). Also a plugin upload or plugin validate whose spec sets warn or ignore on a security plugin. Remove failureBehavior from the step. Instantiating a template reports it as an error plugin warning instead"
             ],
             [
+              "SCAN_THRESHOLD_BELOW_FLOOR",
+              "400",
+              "A step sets a security plugin's scan threshold variable weaker than the floor the plugin's spec declares (policyEnv), on the same writes as FAILURE_BEHAVIOR_NOT_ALLOWED. The value can come from any place a step's env is set: the step's env, its plugin reference's or its own metadata, the pipeline's global or default metadata, or a CodeBuild environment-variables override. A {{ … }} value is refused too: the floor needs a literal. details.steps[] names each step and where the value was set. Remove the setting or use a stricter value. A refusal that has both codes reports FAILURE_BEHAVIOR_NOT_ALLOWED. See What \"always fails\" covers"
+            ],
+            [
               "PLUGIN_CATEGORY_LOCKED",
               "409",
-              "PUT /plugins/:id (or a bulk update, per row) would move an existing version's category into or out of security, which would change how every pipeline using that version fails. details: from, to. Upload a new version with the category you want"
+              "Whether a plugin is a security plugin is fixed per plugin (org and name). Refused when a write would move it into or out of security: PUT /plugins/:id (details: from, to), a plugin upload or re-upload of any version whose category differs from the plugin's other versions, an ecosystem submission, request or publisher listing version whose category differs from the listing's earlier versions. A bulk plugin update skips the row with reason category_locked instead. Publish it under a new name"
             ]
           ]
         },
         {
           "type": "text",
-          "content": "A pipeline saved before this rule, or a CDK props file that never went through the API, still deploys: synth runs the step as fail and prints a pipeline-builder:failure-behavior-pinned warning naming the step."
+          "content": "Props that never went through the API (a CDK user's own props or a local props file) still deploy: synth runs the step as fail and prints a pipeline-builder:failure-behavior-pinned warning naming the step."
         },
         {
           "type": "text",

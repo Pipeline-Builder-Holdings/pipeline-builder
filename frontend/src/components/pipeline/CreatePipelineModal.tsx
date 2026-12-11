@@ -51,6 +51,9 @@ interface CreatePipelineModalProps {
   createLoading: boolean;
   /** Error message from the last create attempt, if any. */
   createError: string | null;
+  /** The last create attempt's error itself: its per-step refusals (a security
+   *  step's failure behavior, a scan threshold floor) show on the form's steps. */
+  createErrorDetail?: unknown;
   /** Success message from the last create attempt, if any. */
   createSuccess: string | null;
   /** `pipelines:publish` — required for the `public` rung of the visibility ladder. */
@@ -108,7 +111,7 @@ interface AuthoringTab {
  */
 export default function CreatePipelineModal({
   isOpen, onClose, onSubmit,
-  createLoading, createError, createSuccess, canPublish, initialGitUrl, createdPipelineId, initialTab = 'ai', onDeployed, templates,
+  createLoading, createError, createErrorDetail, createSuccess, canPublish, initialGitUrl, createdPipelineId, initialTab = 'ai', onDeployed, templates,
 }: CreatePipelineModalProps) {
   const [activeTab, setActiveTabState] = useState<CreatePipelineTab>(initialTab);
   // Tabs mount on their first visit and then stay mounted (hidden), so a
@@ -266,6 +269,10 @@ export default function CreatePipelineModal({
   useEffect(() => {
     if (createError) recheckAfterRefusal();
   }, [createError]);
+  // A create refused for a step's run policy: say it on that step of the form.
+  useEffect(() => {
+    if (createErrorDetail && activeTab === 'form') formRef.current?.showServerErrors(createErrorDetail);
+  }, [createErrorDetail, activeTab]);
 
   // The draft is resolved (organization lookup, From Git's names prompt)
   // before onSubmit flips createLoading — `useMutation`'s synchronous lock stops

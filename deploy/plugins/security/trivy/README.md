@@ -21,7 +21,7 @@ Trivy vulnerability scanner for any project — dependencies (lockfiles), IaC/co
 2. `config` — `trivy config` scans infrastructure-as-code and config files (Dockerfiles, Kubernetes manifests, Terraform, CloudFormation) for misconfigurations.
 3. `image` — `trivy image` scans a container image: `TRIVY_IMAGE_INPUT` (a `docker save` tarball from an earlier step's artifact) if set, else `TRIVY_IMAGE` (a pullable ref), else the image a `docker-build` step recorded in `docker-output/image-name.txt`.
 
-Findings are **report-only by default**: every report is written to `trivy-reports/` (the step's primary output directory) and the step passes. Set `TRIVY_FAIL_ON` (e.g. `CRITICAL` or `HIGH,CRITICAL`) to fail the step on findings at those severities — it is your application, so the threshold is yours. A scan that cannot run (no vulnerability DB, image unreachable) always fails the step.
+Every report is written to `trivy-reports/` (the step's primary output directory). The `fs` and `image` scans **fail the step on HIGH and CRITICAL findings** by default (`TRIVY_FAIL_ON=HIGH,CRITICAL`, the threshold the other security plugins use); a step may add `MEDIUM` or `LOW`, but a value that drops `HIGH` or `CRITICAL` is refused when the pipeline is saved (`SCAN_THRESHOLD_BELOW_FLOOR`). The `config` scan reports only. A scan that cannot run (no vulnerability DB, image unreachable) always fails the step.
 
 With `PB_UPLOAD_SECURITY_REPORTS=true` the fs/image reports are also sent to the platform (`POST /api/pipelines/:id/security-reports`). The synth injects the org's `reporting:ingest`-scoped key for the upload (provision it once with `pipeline-manager infra store-token --scope reporting:ingest`); an upload that fails is a warning, not a failed build.
 
@@ -36,7 +36,7 @@ None.
 | `TRIVY_SCAN_TARGETS` | `fs,config` | Scans to run: any of `fs`, `config`, `image`. |
 | `TRIVY_SEVERITY` | `HIGH,CRITICAL` | Severities written to the reports. |
 | `TRIVY_FORMAT` | `json` | Report format (`json`, `table`, `sarif`, …). Only `json` and `sarif` can be uploaded. |
-| `TRIVY_FAIL_ON` | _none_ | Severities that fail the step (`fs` and `image`). Empty = report-only. |
+| `TRIVY_FAIL_ON` | `HIGH,CRITICAL` | Severities that fail the step (`fs` and `image`). Must keep `HIGH` and `CRITICAL`. |
 | `TRIVY_IGNORE_UNFIXED` | `false` | `true` ignores findings with no fix when applying `TRIVY_FAIL_ON`. |
 | `TRIVY_IMAGE` | _none_ | Image ref for the `image` target. |
 | `TRIVY_IMAGE_INPUT` | _none_ | `docker save` tarball for the `image` target (wins over `TRIVY_IMAGE`). |

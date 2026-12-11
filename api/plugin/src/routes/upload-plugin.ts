@@ -3,7 +3,7 @@
 
 import * as fs from 'fs';
 
-import { AppError, SYSTEM_ACTOR_ID, ErrorCode, audited, failureBehaviorProblem, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
+import { AppError, SYSTEM_ACTOR_ID, ErrorCode, audited, failureBehaviorProblem, scannerCategoryHint, createLogger, isSystemAdmin, requireAuth, userHasPermission, errorMessage, getServiceAuthHeader, requirePermission, resolveVisibility, sendBadRequest, sendError, sendQuotaReserveDenied, sendQuotaExceeded, sendSuccess, validateBody, PluginUploadBodySchema, actorId, detectCatalogMetadata, parseCatalogEditsPart, resolveCatalogMetadata, recordAudit, PluginToolchainSchema, toolchainMetadata, isManagedToolchainPlugin, isSystemOrgId } from '@pipeline-builder/api-core';
 import type { ManagedToolchainPlugin, QuotaService } from '@pipeline-builder/api-core';
 import { requireOrgId, withRoute, withTenantContext, rateLimitByOrg, withQuotaReservation, type QuotaSlot, type SSEManager } from '@pipeline-builder/api-server';
 import type { PluginSpec } from '@pipeline-builder/pipeline-core';
@@ -246,6 +246,11 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
             const behavior = failureBehaviorProblem(catalog.category, s.failureBehavior);
             if (behavior) throw new AppError(400, ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, `plugin-spec.yaml: failureBehavior: ${behavior}`);
 
+            // Category is self-declared: a scanner filed elsewhere could run as
+            // warn. Said in the response, never refused.
+            const scannerHint = scannerCategoryHint(s.name, catalog.keywords, catalog.category);
+            const warnings = scannerHint ? [scannerHint] : [];
+
             ctx.log('INFO', 'Spec validated', { pluginName: s.name, version });
 
             // Managed toolchain names (pipeline-bootstrap, cdk-synth): system org
@@ -258,7 +263,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
             // un-delete a tombstone. Throws a typed 403/409; the catch below refunds
             // the slot. deployVersion re-checks under its lock.
             const access = { isSystemAdmin: isSystemAdmin(req), canPublish: userHasPermission(req, 'plugins:publish') };
-            await pluginService.assertDeployable(orgId, s.name, version, userId || SYSTEM_ACTOR_ID, access);
+            await pluginService.assertDeployable(orgId, s.name, version, userId || SYSTEM_ACTOR_ID, access, catalog.category);
             // A by-name delete / restore / purge of this name is running: nothing
             // new may land under it until that finishes (409 PLUGIN_NAME_LOCKED).
             if (await isPluginNameLocked(orgId, s.name)) throw pluginNameLockedError(s.name);
@@ -386,6 +391,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
                 version: result.version,
                 buildType: 'metadata_only',
                 ...(publishOutcome ? { publishRequest: publishOutcome } : {}),
+                ...(warnings.length > 0 ? { warnings } : {}),
               });
             }
 
@@ -497,6 +503,7 @@ export function createUploadPluginRoutes( quotaService: QuotaService,
               requestId: ctx.requestId,
               pluginName: s.name,
               version,
+              ...(warnings.length > 0 ? { warnings } : {}),
             }, 'Plugin build queued');
           },
         );

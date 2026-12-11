@@ -66,7 +66,8 @@ export default function EditTemplateModal({ template, canPublish, onClose, onSav
     fn: (data: Parameters<typeof api.updatePipelineTemplate>[1]) => api.updatePipelineTemplate(template.id, data),
     scopeKey: template.id,
     errorFallback: 'Failed to update template',
-    onError: (err) => { if (isConcurrencyConflict(err)) setConflict(true); },
+    // A refused step (security failure behavior, scan threshold floor) shows on its field too.
+    onError: (err) => { if (isConcurrencyConflict(err)) setConflict(true); else formRef.current?.showServerErrors(err); },
   });
   const { run: saveAsync, pending: loading, reset: clearError } = saveM;
   const error = conflict ? null : saveM.error;

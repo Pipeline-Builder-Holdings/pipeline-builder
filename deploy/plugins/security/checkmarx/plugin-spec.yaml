@@ -6,7 +6,7 @@ keywords:
   - enterprise
   - vulnerability
 category: security
-version: 1.1.5
+version: 1.1.6
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -91,7 +91,9 @@ env:
   CX_PROJECT_NAME: ""
   CX_CLIENT_ID: ""
   CX_SCAN_TYPE: sast
-  CX_SEVERITY_THRESHOLD: high
+  CX_SEVERITY_THRESHOLD: "critical,high"
+policyEnv:
+  CX_SEVERITY_THRESHOLD: { includes: [critical, high] }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts the tool is on PATH and produces a deterministic version output.
@@ -109,6 +111,7 @@ network:
     - "iam.checkmarx.net"
     - "*.iam.checkmarx.net"
 changelog: |
+  1.1.6: KICS fails on critical findings too: CX_SEVERITY_THRESHOLD defaults to critical,high (KICS 2 rates some findings critical, which "high" alone let pass). Declares a scan threshold floor (policyEnv): the list must keep critical and high (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.1.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.1.4: Pin refresh 2026-12-02 — Checkmarx AST CLI 2.3.73.
   1.1.3: Pin refresh 2026-11-25 — Checkmarx AST CLI 2.3.72, now compiled from its tagged source with github.com/klauspost/compress raised to v1.20.5 (clears GO-2026-6865, High). Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).

@@ -3,7 +3,7 @@
 
 import {
   ComputeType, PluginType, SYSTEM_ORG_ID, type Criticality, type EntityLabels, type EntityLink,
-  type ImageSource, type MetadataSources, type OwnerType, type PluginContractValueType, type PluginIcon,
+  type ImageSource, type MetadataSources, type OwnerType, type PluginContractValueType, type PluginIcon, type PluginPolicyEnv,
   type PluginLifecycle, type PluginRecord, type PluginScanFlag, type PluginScanSummary, type PluginSecret,
   type PluginSmokeTest, type PluginSourceKind, type PluginUploadedIcon, type Visibility,
 } from '@pipeline-builder/api-core';
@@ -135,6 +135,12 @@ export const plugin = pgTable('plugins', {
   networkEgress: jsonb('network_egress')
     .$type<string[]>()
     .default([])
+    .notNull(),
+  // Scan threshold floors (spec `policyEnv`): env keys a step may make
+  // stricter, never weaker (SCAN_THRESHOLD_BELOW_FLOOR).
+  policyEnv: jsonb('policy_env')
+    .$type<PluginPolicyEnv>()
+    .default({})
     .notNull(),
 
   // Documentation. The README is kept as source markdown AND pre-sanitized

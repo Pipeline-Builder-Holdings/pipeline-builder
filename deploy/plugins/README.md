@@ -289,7 +289,7 @@ C-extensions / use a JIT, do NOT multistage — keep the toolchain available.
 name: my-plugin                         # Stable identifier (kebab-case)
 description: One-line user-facing blurb # Shows in dashboard
 keywords: [tool, language, category]    # Search filters; aim for 4-6
-category: security                      # Must match parent directory
+category: security                      # Must match parent directory; in or out of security is fixed per plugin name
 version: 1.0.0                          # Bump when commands/contracts change
 pluginType: CodeBuildStep               # CodeBuildStep | ShellStep | ManualApprovalStep
 computeType: SMALL                      # CodeBuild instance size: SMALL | MEDIUM | LARGE | X2_LARGE
@@ -307,13 +307,24 @@ metadataTypes: { replicas: number, env: string }
 env:
   TOOL_VERSION: "1.0.0"
   TOOL_FLAGS: ""
+  TOOL_SEVERITY: high
+
+# Optional (scanners): the floor of each env key that sets how strict the scan
+# is. A pipeline step may set it stricter; a weaker value is refused at save
+# (400 SCAN_THRESHOLD_BELOW_FLOOR). Each key must be in env, and its default
+# must meet the floor. One rule per key:
+#   { levels: [strictest, …, weakest], floor: <level> }  any level up to floor
+#   { includes: [HIGH, CRITICAL] }                       comma list keeping these
+#   { atMost: 7 }                                        number no greater than 7
+policyEnv:
+  TOOL_SEVERITY: { levels: [low, medium, high, critical], floor: high }
 
 # Commands run inside the container — interpolated with {{ pipeline.* }}
 installCommands:
   - test -f package.json || { echo "no package.json"; exit 1; }
 commands:
   - npm install
-  - my-tool scan --severity high
+  - my-tool scan --severity ${TOOL_SEVERITY}
 ```
 
 See [`deploy/toolchain/cdk-synth/plugin-spec.yaml`](../toolchain/cdk-synth/plugin-spec.yaml)

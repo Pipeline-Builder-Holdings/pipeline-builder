@@ -321,3 +321,25 @@ describe('EditPipelineModal — warnings and failures', () => {
     await act(async () => {});
   });
 });
+
+// docs/error-handling.md, "Failure behavior of security steps": the save's 400
+// lists each refused step by path; the builder shows it on that step.
+describe('EditPipelineModal — a run-policy refusal shows on the step', () => {
+  it('puts FAILURE_BEHAVIOR_NOT_ALLOWED on the step\'s Failure behavior and SCAN_THRESHOLD_BELOW_FLOOR on its env', async () => {
+    apiFn('updatePipeline').mockRejectedValue(new ApiError('Step "Deploy/cdk-deploy": refused', 400, 'TEMPLATE_CONTRACT_VIOLATION', {
+      steps: [
+        { path: 'stages[0].steps[0]', step: 'Deploy/cdk-deploy', plugin: 'cdk-deploy', version: '1.0.0', missing: [], invalid: [],
+          refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'failureBehavior "warn" is not allowed on a security plugin' } },
+        { path: 'stages[0].steps[0]', step: 'Deploy/cdk-deploy', plugin: 'cdk-deploy', version: '1.0.0', missing: [], invalid: [],
+          refusal: { code: 'SCAN_THRESHOLD_BELOW_FLOOR', reason: 'below_floor', message: 'AUDIT_LEVEL="critical" is weaker than this plugin\'s scan threshold floor' } },
+      ],
+    }));
+    renderModal();
+    await screen.findByLabelText('Project *');
+    await toLastStep();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    expect(await screen.findByText('failureBehavior "warn" is not allowed on a security plugin')).toBeInTheDocument();
+    expect(screen.getByLabelText('Failure behavior')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(/AUDIT_LEVEL="critical" is weaker/)).toBeInTheDocument();
+  });
+});

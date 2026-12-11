@@ -144,8 +144,10 @@ export enum ErrorCode {
   TOOLCHAIN_PIN_VIA_RELEASE = 'TOOLCHAIN_PIN_VIA_RELEASE',
   /** `warn` / `ignore` on a step or plugin whose category always fails (`FAIL_ONLY_PLUGIN_CATEGORIES`). */
   FAILURE_BEHAVIOR_NOT_ALLOWED = 'FAILURE_BEHAVIOR_NOT_ALLOWED',
-  /** An edit would move an existing version's category into or out of `FAIL_ONLY_PLUGIN_CATEGORIES`. */
+  /** A version's (or a new version's) category would move the plugin into or out of `FAIL_ONLY_PLUGIN_CATEGORIES`. */
   PLUGIN_CATEGORY_LOCKED = 'PLUGIN_CATEGORY_LOCKED',
+  /** A step sets a scan threshold env key weaker than its plugin's declared floor (`policyEnv`). */
+  SCAN_THRESHOLD_BELOW_FLOOR = 'SCAN_THRESHOLD_BELOW_FLOOR',
   /** The step can't be exempted: not in the pipeline, or not a security step. */
   STEP_EXEMPTION_NOT_ALLOWED = 'STEP_EXEMPTION_NOT_ALLOWED',
   /** The step already has a pending or approved exemption. */
@@ -418,6 +420,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.TOOLCHAIN_PIN_VIA_RELEASE]: 400,
   [ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED]: 400,
   [ErrorCode.PLUGIN_CATEGORY_LOCKED]: 409,
+  [ErrorCode.SCAN_THRESHOLD_BELOW_FLOOR]: 400,
   [ErrorCode.STEP_EXEMPTION_NOT_ALLOWED]: 400,
   [ErrorCode.STEP_EXEMPTION_EXISTS]: 409,
   [ErrorCode.STEP_EXEMPTION_SELF_APPROVE]: 403,

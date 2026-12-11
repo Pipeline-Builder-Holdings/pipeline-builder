@@ -57,7 +57,7 @@ Ensure the CodeBuild service role has `secretsmanager:GetSecretValue` permission
 | `CX_TENANT` | _none_ | Cx Tenant |
 | `CX_PROJECT_NAME` | _none_ | Cx Project Name |
 | `CX_SCAN_TYPE` | `sast` | Cx Scan Type |
-| `CX_SEVERITY_THRESHOLD` | `high` | Cx Severity Threshold |
+| `CX_SEVERITY_THRESHOLD` | `critical,high` | Severities that fail the KICS scan (`--fail-on`). A step may add `medium`, `low`, `info`, never drop `critical` or `high`. |
 
 ## Output
 
@@ -76,7 +76,7 @@ This plugin runs as an AWS CDK `CodeBuildStep` within the Pipeline Builder platf
     "CX_TENANT": "<your-cx_tenant>",
     "CX_PROJECT_NAME": "<your-cx_project_name>",
     "CX_SCAN_TYPE": "sast",
-    "CX_SEVERITY_THRESHOLD": "high"
+    "CX_SEVERITY_THRESHOLD": "critical,high"
   }
 }
 ```

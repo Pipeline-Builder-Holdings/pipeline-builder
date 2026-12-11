@@ -290,11 +290,17 @@ function validateGeneratedPlugins(
     for (const stage of stages) {
       for (const step of stage.steps ?? []) {
         // A security step can't be warn / ignore (saving refuses
-        // FAILURE_BEHAVIOR_NOT_ALLOWED): drop it from the draft and say so.
+        // FAILURE_BEHAVIOR_NOT_ALLOWED): drop it from the draft and say so. A
+        // plugin outside the list has no known category here: say the save
+        // checks it, rather than strip or pass it silently.
         const stepName = step.plugin?.name;
-        if (stepName && step.failureBehavior !== undefined) {
+        if (stepName && step.failureBehavior !== undefined && step.failureBehavior !== 'fail') {
           const label = `${step.plugin?.publisher ? `${step.plugin.publisher}/` : ''}${stepName}`;
-          if (failureBehaviorProblem(categoryOf.get(refKey(stepName, step.plugin?.publisher || undefined)), step.failureBehavior)) {
+          const key = refKey(stepName, step.plugin?.publisher || undefined);
+          if (!categoryOf.has(key)) {
+            warnings.push(`Step "${label}": failureBehavior "${String(step.failureBehavior)}" kept, but its plugin is not in the available plugins, so it can't be checked here: `
+              + 'saving the draft refuses it (FAILURE_BEHAVIOR_NOT_ALLOWED) if the plugin is a security plugin — remove failureBehavior then');
+          } else if (failureBehaviorProblem(categoryOf.get(key), step.failureBehavior)) {
             warnings.push(`Step "${label}": failureBehavior "${String(step.failureBehavior)}" removed — a security step always stops the pipeline when it fails`);
             delete step.failureBehavior;
           }

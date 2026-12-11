@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { normalizeArrayFields, SYSTEM_ORG_ID, type BuildClass, type BuildSize, type MetadataSources, type Visibility, type WriteAccess } from '@pipeline-builder/api-core';
+import { normalizeArrayFields, SYSTEM_ORG_ID, type BuildClass, type BuildSize, type MetadataSources, type PluginPolicyEnv, type Visibility, type WriteAccess } from '@pipeline-builder/api-core';
 import { type ComputeType, type PluginType } from '@pipeline-builder/pipeline-core';
 import type { PluginContractValueType, PluginIcon } from '@pipeline-builder/pipeline-data';
 import type { Request } from 'express';
@@ -131,6 +131,8 @@ export interface PluginContractFields {
   varsTypes: Record<string, PluginContractValueType>;
   smokeTest: string | null;
   networkEgress: string[];
+  /** Scan threshold floors (spec `policyEnv`). */
+  policyEnv: PluginPolicyEnv;
 }
 
 /**
@@ -307,6 +309,7 @@ const EMPTY_DOC_FIELDS: PluginDocFields = {
   varsTypes: {},
   smokeTest: null,
   networkEgress: [],
+  policyEnv: {},
   summary: null,
   displayName: null,
   readmeMd: null,

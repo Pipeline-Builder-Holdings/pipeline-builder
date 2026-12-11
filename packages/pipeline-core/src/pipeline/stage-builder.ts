@@ -236,10 +236,9 @@ export class StageBuilder {
         + `(exemption ${exemption.id}, requested by ${exemption.requestedBy}, approved by ${exemption.approvedBy}${exemption.approval === 'sole_member' ? ' as the sole member' : ''}).`,
       );
     } else if (failureBehaviorPinned(plugin.category, authoredFailureBehavior)) {
-      // The API refuses this (FAILURE_BEHAVIOR_NOT_ALLOWED); it got here from a
-      // local props file or a save from before the rule. Run it as 'fail' and say
-      // so in the synth output — failing the synth would break a pipeline that is
-      // already deployed at its next self-update.
+      // The API refuses this (FAILURE_BEHAVIOR_NOT_ALLOWED); it got here from
+      // props that never went through the API (a CDK user's own props or a
+      // local props file). Run it as 'fail' and say so in the synth output.
       Annotations.of(this.scope).addWarningV2(
         'pipeline-builder:failure-behavior-pinned',
         `Step "${stepKey}" (${plugin.name}) declares failureBehavior "${authoredFailureBehavior}", but ${plugin.category} steps always fail the pipeline: it runs as "fail". Remove failureBehavior from the step.`,

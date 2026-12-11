@@ -8,7 +8,7 @@ keywords:
   - config-scan
   - image-scan
 category: security
-version: 1.1.4
+version: 1.1.5
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 15
@@ -21,10 +21,12 @@ installCommands:
   - trivy --version
 commands:
   # TRIVY_SCAN_TARGETS picks the scans (comma-separated): fs, config, image.
-  # Reports are written for every finding at TRIVY_SEVERITY; the step fails
-  # on findings only when TRIVY_FAIL_ON names severities (e.g. CRITICAL) —
-  # it is your application, so the threshold is yours. A scan that cannot
-  # run (no vuln DB, image unreachable) always fails the step.
+  # Reports are written for every finding at TRIVY_SEVERITY; the fs and image
+  # scans fail the step on findings at TRIVY_FAIL_ON (HIGH,CRITICAL by
+  # default, the threshold the other scanners use; a step may add MEDIUM or
+  # LOW, never drop HIGH or CRITICAL — policyEnv). The config scan reports
+  # only. A scan that cannot run (no vuln DB, image unreachable) always fails
+  # the step.
   - |
     set -e
     UNFIXED=""
@@ -100,11 +102,13 @@ env:
   TRIVY_SCAN_TARGETS: fs,config
   TRIVY_SEVERITY: HIGH,CRITICAL
   TRIVY_FORMAT: json
-  TRIVY_FAIL_ON: ""
+  TRIVY_FAIL_ON: "HIGH,CRITICAL"
   TRIVY_IGNORE_UNFIXED: "false"
   TRIVY_IMAGE: ""
   TRIVY_IMAGE_INPUT: ""
   PB_UPLOAD_SECURITY_REPORTS: "false"
+policyEnv:
+  TRIVY_FAIL_ON: { includes: [HIGH, CRITICAL] }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts every tool the commands invoke is on PATH and runs.
@@ -122,6 +126,7 @@ network:
     - "pkg-containers.githubusercontent.com"
     - "*.amazonaws.com"
 changelog: |
+  1.1.5: Fails the step on HIGH and CRITICAL dependency and image findings by default (TRIVY_FAIL_ON=HIGH,CRITICAL; it was empty, so findings only reported), matching the other scanners. Declares a scan threshold floor (policyEnv): TRIVY_FAIL_ON must keep HIGH and CRITICAL (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.1.4: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.1.3: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (trivy 0.77.0 built from source).
   1.1.2: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates, trivy 0.76.2 built from source with klauspost/compress 1.20.5 (clears GO-2026-6865)).

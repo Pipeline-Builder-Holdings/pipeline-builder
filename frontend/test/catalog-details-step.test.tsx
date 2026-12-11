@@ -169,6 +169,31 @@ describe('Catalog details step', () => {
   });
 });
 
+describe('Upload response warnings', () => {
+  const HINT = '`trivy-lite` looks like a scanner ("scan") but its category is "quality", not security.';
+
+  it('shows the upload\'s warnings next to the queued build', async () => {
+    uploadPlugin.mockResolvedValue({ success: true, statusCode: 202, data: { requestId: 'req-1', warnings: [HINT] } });
+    renderAndPick();
+    await screen.findByTestId('catalog-field-summary');
+    fireEvent.click(screen.getByRole('button', { name: /^upload$/i }));
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+  });
+
+  it('keeps a metadata-only upload with warnings open, so the warning can be read', async () => {
+    const onClose = jest.fn<AnyFn>();
+    uploadPlugin.mockResolvedValue({ success: true, statusCode: 201, data: { pluginId: 'p1', warnings: [HINT] } });
+    render(<CreatePluginModal canPublish initialTab="upload" onClose={onClose} onCreated={jest.fn<AnyFn>()} />);
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['zip'], 'eslint.zip', { type: 'application/zip' })] } });
+    await screen.findByTestId('catalog-field-summary');
+    fireEvent.click(screen.getByRole('button', { name: /^upload$/i }));
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+    await new Promise(r => setTimeout(r, 2100));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
 describe('plugins API client — inspect + catalog edits', () => {
   // The real client (the `@/lib/api` mock above only replaces the default export).
   const { pluginsApi } = jest.requireActual<typeof import('../src/lib/api/domains/plugins')>('../src/lib/api/domains/plugins');

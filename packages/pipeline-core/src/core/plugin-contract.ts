@@ -248,6 +248,86 @@ export function collectPluginSteps(props: unknown): PluginStepRef[] {
   return out;
 }
 
+// -----------------------------------------------------------------------------
+// Step env assignments (the scan threshold floors read every door)
+// -----------------------------------------------------------------------------
+
+/** Metadata keys whose object value sets step env vars (CodeBuildStep action env, project env). */
+const ACTION_ENV_KEY = 'aws:cdk:pipelines:codebuildstep:env';
+const PROJECT_ENV_KEY = 'aws:cdk:codebuild:buildenvironment:environmentvariables';
+const STEP_BUILD_ENV_KEY = 'aws:cdk:pipelines:codebuildstep:buildenvironment';
+
+/** One value a pipeline's props set for a step's env var, and where. */
+export interface StepEnvAssignment {
+  /** The props path that set it, e.g. `stages[0].steps[1].env` or `global`. */
+  readonly where: string;
+  readonly value: unknown;
+}
+
+/** An object, or a JSON string of one (how the metadata picker stores object values). */
+function objectOf(raw: unknown): Record<string, unknown> | null {
+  let v = raw;
+  if (typeof raw === 'string') {
+    try {
+      v = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+}
+
+/** A CodeBuild environment-variable entry's value (`{ value }`, or the bare value). */
+const envVarValue = (v: unknown): unknown => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>).value : v);
+
+/**
+ * Every value the props set for env var `key` on the step at `path` (`synth`
+ * or `stages[i].steps[j]`), through each door synth reads: a non-namespaced
+ * metadata key in `global` / `defaults.metadata` / the plugin reference's and
+ * the step's metadata, those layers' `aws:cdk:pipelines:codebuildstep:env`,
+ * `aws:cdk:codebuild:buildenvironment:environmentvariables` and
+ * `aws:cdk:pipelines:codebuildstep:buildenvironment` `.environmentVariables`,
+ * and the step's own `env`. In that order; which one wins at synth doesn't
+ * matter to a floor, which every one of them must meet.
+ */
+export function stepEnvAssignments(props: unknown, path: string, key: string): StepEnvAssignment[] {
+  const p = asRecord(props);
+  let step: Record<string, unknown> | null = null;
+  if (path === 'synth') {
+    step = asRecord(p.synth);
+  } else {
+    const m = /^stages\[(\d+)\]\.steps\[(\d+)\]$/.exec(path);
+    const stages = Array.isArray(p.stages) ? p.stages : [];
+    const steps = m ? asRecord(stages[Number(m[1])]).steps : undefined;
+    const raw = m && Array.isArray(steps) ? steps[Number(m[2])] : undefined;
+    step = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+  }
+  const layers: Array<[string, unknown]> = [
+    ['global', p.global],
+    ['defaults.metadata', asRecord(p.defaults).metadata],
+    ...(step ? [
+      [`${path}.plugin.metadata`, asRecord(step.plugin).metadata],
+      [`${path}.metadata`, step.metadata],
+    ] as Array<[string, unknown]> : []),
+  ];
+  const out: StepEnvAssignment[] = [];
+  for (const [where, raw] of layers) {
+    const meta = asRecord(raw);
+    if (Object.hasOwn(meta, key)) out.push({ where, value: meta[key] });
+    const action = objectOf(meta[ACTION_ENV_KEY]);
+    if (action && Object.hasOwn(action, key)) out.push({ where: `${where}["${ACTION_ENV_KEY}"]`, value: action[key] });
+    const project = objectOf(meta[PROJECT_ENV_KEY]);
+    if (project && Object.hasOwn(project, key)) out.push({ where: `${where}["${PROJECT_ENV_KEY}"]`, value: envVarValue(project[key]) });
+    const stepBuildEnv = objectOf(objectOf(meta[STEP_BUILD_ENV_KEY])?.environmentVariables);
+    if (stepBuildEnv && Object.hasOwn(stepBuildEnv, key)) {
+      out.push({ where: `${where}["${STEP_BUILD_ENV_KEY}"].environmentVariables`, value: envVarValue(stepBuildEnv[key]) });
+    }
+  }
+  const env = asRecord(step?.env);
+  if (Object.hasOwn(env, key)) out.push({ where: `${path}.env`, value: env[key] });
+  return out;
+}
+
 /**
  * The lookup filter synth sends for a reference (pipeline-manager
  * `resolvePluginsForProps`, the pipeline service's contract check): the ref's name — and its `publisher`, which

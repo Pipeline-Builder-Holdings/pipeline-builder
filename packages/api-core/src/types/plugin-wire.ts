@@ -13,7 +13,7 @@
 
 import type { Criticality, EntityLabels, EntityLink, Lifecycle, OwnerType } from './catalog-metadata.js';
 import type { ComputeType, PluginType } from './pipeline.js';
-import type { MetadataSources } from './plugin-catalog.js';
+import type { MetadataSources, PluginPolicyEnv } from './plugin-catalog.js';
 import type { PluginSourceKind } from './plugin-remediation.js';
 import type { PluginScanFlag, PluginScanSummary } from './plugin-scan.js';
 import type { Visibility } from './visibility.js';
@@ -99,6 +99,8 @@ export interface PluginRecord {
   varsTypes: Record<string, PluginContractValueType>;
   smokeTest: PluginSmokeTest | null;
   networkEgress: string[];
+  /** Scan threshold floors (spec `policyEnv`), keyed by env key. */
+  policyEnv: PluginPolicyEnv;
   readmeMd: string | null;
   readmeHtml: string | null;
   license: string | null;

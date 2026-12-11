@@ -59,7 +59,6 @@ Ensure the CodeBuild service role has `secretsmanager:GetSecretValue` permission
 |----------|---------|-------------|
 | `PRISMA_CONSOLE_URL` | _none_ | Prisma Console Url |
 | `PRISMA_SCAN_TYPE` | `iac` | Prisma Scan Type |
-| `PRISMA_SEVERITY` | `high` | Prisma Severity |
 | `DOCKER_IMAGE` | _none_ | Docker Image |
 
 ## Output
@@ -77,7 +76,6 @@ This plugin runs as an AWS CDK `CodeBuildStep` within the Pipeline Builder platf
   "env": {
     "PRISMA_CONSOLE_URL": "<your-prisma_console_url>",
     "PRISMA_SCAN_TYPE": "iac",
-    "PRISMA_SEVERITY": "high",
     "DOCKER_IMAGE": "<your-docker_image>"
   }
 }

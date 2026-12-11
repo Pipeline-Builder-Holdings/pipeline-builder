@@ -233,6 +233,21 @@ describe('POST /plugins — the optional `metadata` part', () => {
     expect(mockDeployVersion).not.toHaveBeenCalled();
   });
 
+  it('applies the per-plugin category lock up front with the version\'s resolved category (a catalog edit included)', async () => {
+    mockParsePluginZip.mockResolvedValue(parsed(newExtractDir(), { category: 'quality' }));
+    await upload(fileReq({ metadata: JSON.stringify({ category: 'security' }) }).req, mockRes());
+    expect(mockAssertDeployable).toHaveBeenCalledWith(expect.any(String), expect.any(String), expect.any(String), expect.any(String), expect.anything(), 'security');
+  });
+
+  it('warns, without refusing, when a scanner-looking plugin is not categorised as security', async () => {
+    mockParsePluginZip.mockResolvedValue(parsed(newExtractDir(), { category: 'quality' }));
+    const res = mockRes();
+    await upload(fileReq().req, res);
+    expect(res.status).toHaveBeenCalledWith(201);
+    const body = (res.json as jest.Mock).mock.calls[0]![0] as any;
+    expect(JSON.stringify(body)).toMatch(/looks like a scanner.*not security/);
+  });
+
   it('accepts every detected value when the part is absent, with provenance and the quota snapshot', async () => {
     mockParsePluginZip.mockResolvedValue(parsed(newExtractDir()));
     const res = mockRes();
