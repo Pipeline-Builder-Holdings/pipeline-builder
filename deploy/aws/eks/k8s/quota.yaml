@@ -43,7 +43,7 @@ spec:
       labels:
         app: quota
         app.kubernetes.io/component: backend
-        version: "6.6.1"
+        version: "6.7.0"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -87,7 +87,7 @@ spec:
               echo "MongoDB ready"
       containers:
         - name: quota
-          image: ghcr.io/mwashburn160/quota:6.6.1@sha256:759c9997dff37e5d9147e1ba4568aaa6db564792e6d08d70b866e3125a3ca565
+          image: ghcr.io/mwashburn160/quota:6.7.0@sha256:f7482b402a8d19fca5761e7d1c9830a514cb8343021eb94d3d0d7c6b0787b0cd
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

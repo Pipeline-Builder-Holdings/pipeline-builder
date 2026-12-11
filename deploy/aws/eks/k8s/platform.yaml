@@ -45,7 +45,7 @@ spec:
       labels:
         app: platform
         app.kubernetes.io/component: backend
-        version: "7.7.1"
+        version: "7.8.0"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -94,7 +94,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: platform
-          image: ghcr.io/mwashburn160/platform:7.7.1@sha256:9ed5c04714e472906809ace7ba4deb271f5528bbbdf6f8fcb50898a908c8f5d6
+          image: ghcr.io/mwashburn160/platform:7.8.0@sha256:83d20089fe852b2d723d91eca8c22b4b02a7876b6078387edb0cbf837224cd40
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
