@@ -1,6 +1,6 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Pipeline Builder account connector: one stack per (AWS account, organization), deployed by pipeline-manager infra setup-account. Runner (EnableRunner): a Lambda that starts/stops this account's pipelines on platform-signed requests (Function URL or WAF-limited API Gateway), plus optional deploy and inspect CodeBuild projects. Reporting (EnableReporting): a prefix-filtered EventBridge rule, SQS queue + DLQ and a Lambda forwarding CodePipeline state changes to the platform. Key renewal (RenewSecretNames): a scheduled Lambda rotating the org's platform credentials in Secrets Manager. Roles take the optional PermissionsBoundaryArn.",
+  "Description": "Pipeline Builder account connector: one stack per (AWS account, organization), deployed by pipeline-manager infra setup-account. Request handler (EnableRunner): a Lambda that starts/stops this account's pipelines on platform-signed requests (Function URL or WAF-limited API Gateway), plus optional deploy and inspect CodeBuild projects. Reporting (EnableReporting): a prefix-filtered EventBridge rule, SQS queue + DLQ and a Lambda forwarding CodePipeline state changes to the platform. Key renewal (RenewSecretNames): a scheduled Lambda rotating the org's platform credentials in Secrets Manager. Roles take the optional PermissionsBoundaryArn.",
   "Parameters": {
     "RunnerId": {
       "Type": "String",
@@ -761,7 +761,14 @@
               ]
             }
           ]
-        }
+        },
+        "Description": "Pipeline Builder account connector: the role its request handler starts, stops and deploys this account's pipelines with.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -878,7 +885,14 @@
               ]
             }
           }
-        }
+        },
+        "Description": "Pipeline Builder account connector: the request handler that starts and stops this account's pipelines on platform-signed requests.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -888,7 +902,13 @@
         "LogGroupName": {
           "Fn::Sub": "/aws/lambda/pipeline-builder-runner${NameSuffix}"
         },
-        "RetentionInDays": 90
+        "RetentionInDays": 90,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -899,7 +919,13 @@
         "LogGroupName": {
           "Fn::Sub": "/aws/codebuild/pipeline-builder-runner-deploy-${RunnerId}"
         },
-        "RetentionInDays": 90
+        "RetentionInDays": 90,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "DeployRole": {
@@ -909,7 +935,7 @@
         "RoleName": {
           "Fn::Sub": "pb-runner-deploy${NameSuffix}"
         },
-        "Description": "Pipeline Builder runner deploy job: assumes only this account's CDK bootstrap roles in the allowlisted regions (cdk deploy), never IAM or CloudFormation directly.",
+        "Description": "Pipeline Builder account connector deploy job: assumes only this account's CDK bootstrap roles in the allowlisted regions (cdk deploy), never IAM or CloudFormation directly.",
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -1032,6 +1058,12 @@
               ]
             }
           }
+        ],
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
         ]
       }
     },
@@ -1040,7 +1072,7 @@
       "Condition": "UseDeploy",
       "Properties": {
         "Description": {
-          "Fn::Sub": "Pipeline Builder runner ${RunnerId}: wraps each deploy job's single-use platform grant under {runnerId, purpose, requestId} (the runner role encrypts, the deploy role decrypts; a ciphertext decrypts for its own request only)."
+          "Fn::Sub": "Pipeline Builder account connector ${RunnerId}: wraps each deploy job's single-use platform grant under {runnerId, purpose, requestId} (the connector role encrypts, the deploy role decrypts; a ciphertext decrypts for its own request only)."
         },
         "EnableKeyRotation": true,
         "PendingWindowInDays": 7,
@@ -1138,7 +1170,13 @@
               }
             }
           ]
-        }
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "DeployProject": {
@@ -1149,7 +1187,7 @@
         "Name": {
           "Fn::Sub": "pipeline-builder-runner-deploy-${RunnerId}"
         },
-        "Description": "Pipeline Builder runner deploy job: pipeline-manager pipeline deploy-job on the pipeline's managed cdk-synth image (StartBuild overrides only the image digest and the request's PB_* values).",
+        "Description": "Pipeline Builder account connector deploy job: pipeline-manager pipeline deploy-job on the pipeline's managed cdk-synth image (StartBuild overrides only the image digest and the request's PB_* values).",
         "ServiceRole": {
           "Fn::GetAtt": [
             "DeployRole",
@@ -1220,7 +1258,13 @@
               "Fn::Sub": "/aws/codebuild/pipeline-builder-runner-deploy-${RunnerId}"
             }
           }
-        }
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "InspectResultsBucket": {
@@ -1346,7 +1390,13 @@
         "LogGroupName": {
           "Fn::Sub": "/aws/codebuild/pipeline-builder-inspect-${RunnerId}"
         },
-        "RetentionInDays": 14
+        "RetentionInDays": 14,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -1356,7 +1406,7 @@
         "RoleName": {
           "Fn::Sub": "pipeline-builder-inspect-${RunnerId}"
         },
-        "Description": "Pipeline Builder runner inspect build: clones one repository through a CodeConnections connection and writes a bounded snapshot to the results bucket.",
+        "Description": "Pipeline Builder account connector inspect build: clones one repository through a CodeConnections connection and writes a bounded snapshot to the results bucket.",
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -1452,7 +1502,13 @@
               ]
             }
           ]
-        }
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -1463,7 +1519,7 @@
         "Name": {
           "Fn::Sub": "pipeline-builder-inspect-${RunnerId}"
         },
-        "Description": "Pipeline Builder runner inspect build (Generate from Git): the runner starts it with the repository as a CodeConnections source override; it writes what an analysis reads to the results bucket.",
+        "Description": "Pipeline Builder account connector inspect build (Generate from Git): the connector starts it with the repository as a CodeConnections source override; it writes what an analysis reads to the results bucket.",
         "ServiceRole": {
           "Fn::GetAtt": [
             "InspectBuildRole",
@@ -1502,7 +1558,13 @@
               "Fn::Sub": "/aws/codebuild/pipeline-builder-inspect-${RunnerId}"
             }
           }
-        }
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RunnerOn"
     },
@@ -1550,7 +1612,7 @@
         "Name": {
           "Fn::Sub": "pipeline-builder-runner${NameSuffix}"
         },
-        "Description": "Pipeline Builder runner entry point, admitting only the platform's egress IPs",
+        "Description": "Pipeline Builder account connector entry point, admitting only the platform's egress IPs",
         "EndpointConfiguration": {
           "Types": [
             "REGIONAL"
@@ -1652,7 +1714,7 @@
         "Name": {
           "Fn::Sub": "pipeline-builder-runner${NameSuffix}"
         },
-        "Description": "Pipeline Builder runner API: per-source-IP rate limit (in front of the resource-policy IP allowlist and the stage throttle)",
+        "Description": "Pipeline Builder account connector API: per-source-IP rate limit (in front of the resource-policy IP allowlist and the stage throttle)",
         "Scope": "REGIONAL",
         "DefaultAction": {
           "Allow": {}
@@ -1724,7 +1786,13 @@
             ]
           },
           "maxReceiveCount": 3
-        }
+        },
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "EventDeadLetterQueue": {
@@ -1735,7 +1803,13 @@
           "Fn::Sub": "pipeline-builder-events${NameSuffix}-dlq"
         },
         "MessageRetentionPeriod": 1209600,
-        "SqsManagedSseEnabled": true
+        "SqsManagedSseEnabled": true,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "EventQueuePolicy": {
@@ -1824,6 +1898,12 @@
               ]
             }
           }
+        ],
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
         ]
       }
     },
@@ -1836,7 +1916,7 @@
         },
         "Type": "String",
         "Value": "never",
-        "Description": "When the events Lambda last delivered an event to the platform (ISO time); the runner health ping reports it."
+        "Description": "When the events Lambda last delivered an event to the platform (ISO time); the connector health ping reports it."
       }
     },
     "EventsRole": {
@@ -2037,7 +2117,14 @@
               ]
             }
           ]
-        }
+        },
+        "Description": "Pipeline Builder account connector: the role its reporting forwarder sends CodePipeline state changes to the platform with.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "ReportingOn"
     },
@@ -2085,7 +2172,14 @@
             }
           }
         },
-        "ReservedConcurrentExecutions": 5
+        "ReservedConcurrentExecutions": 5,
+        "Description": "Pipeline Builder account connector: forwards this account's CodePipeline state changes to the platform.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "ReportingOn"
     },
@@ -2117,7 +2211,13 @@
         "LogGroupName": {
           "Fn::Sub": "/aws/lambda/pipeline-builder-events${NameSuffix}"
         },
-        "RetentionInDays": 30
+        "RetentionInDays": 30,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "RenewRole": {
@@ -2181,7 +2281,14 @@
               ]
             }
           ]
-        }
+        },
+        "Description": "Pipeline Builder account connector: the role its key renewal rotates the organization's platform credentials with.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RenewOn"
     },
@@ -2217,7 +2324,14 @@
             },
             "NODE_ENV": "production"
           }
-        }
+        },
+        "Description": "Pipeline Builder account connector: rotates the organization's platform credentials in Secrets Manager on a schedule.",
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       },
       "Condition": "RenewOn"
     },
@@ -2241,6 +2355,12 @@
                 "Arn"
               ]
             }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
           }
         ]
       },
@@ -2270,7 +2390,13 @@
         "LogGroupName": {
           "Fn::Sub": "/aws/lambda/pipeline-builder-renew${NameSuffix}"
         },
-        "RetentionInDays": 30
+        "RetentionInDays": 30,
+        "Tags": [
+          {
+            "Key": "pipeline-builder:component",
+            "Value": "account-connector"
+          }
+        ]
       }
     },
     "ConnectorBoundaryPolicy": {

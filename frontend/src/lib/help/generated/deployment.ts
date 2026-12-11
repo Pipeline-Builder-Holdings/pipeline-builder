@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 7cc8a7b920666126f62b98148a9c97214cc354215faa0f89fca4e10173cfc44a
+// SOURCE-SHA256: bf659da559da4ade66ec919f18343f8bf8e2c1c430b004d25dc506b25a5f775c
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -2337,6 +2337,10 @@ export const deploymentTopic: HelpTopic = {
         {
           "type": "text",
           "content": "An account connector (infra setup-account) is one CloudFormation stack per AWS account and organization holding the request handler the platform runs and deploys through, EventBridge reporting and the key renewal; infra remove-account revokes it and deletes its stacks. Connectors are the only way the platform starts and stops pipelines. The platform never has pipelines in its own AWS account and holds no CodePipeline permission on any deploy target: every Run, Stop and plugin-upgrade redeploy becomes a queued run request that the platform signs and pushes to the connector installed in the pipeline's account, whose small Lambda acts with its own IAM role. Until an org installs a connector, Run answers NO_RUNNER and the pipeline page links to the Account connectors page (/dashboard/runners), whose Install a connector shows the install command; onboarding puts Install a connector before Run your first pipeline."
+        },
+        {
+          "type": "note",
+          "content": "Connector or runner? They are the same thing. The app, help and CLI messages say connector; the names AWS and the API use say runner, and stay that way so installed connectors keep working: the CloudFormation stack pipeline-builder-runner-<connectorId>, its RunnerRole and RunnerFunction, the /pipelines/runners routes, RUNNER_* error codes, pipeline.runner.* audit actions, the RUNNER_ID environment variable and the pipeline-manager runner … commands. In the AWS console every connector resource is described as a Pipeline Builder account connector and tagged pipeline-builder:component=account-connector."
         },
         {
           "type": "code",
