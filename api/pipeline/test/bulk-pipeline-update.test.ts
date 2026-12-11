@@ -403,7 +403,12 @@ describe('bulk routes — plugin contract enforcement', () => {
 // a single save, so a caller (and the UI) can show it on the step.
 describe('bulk routes — the run policy of security steps', () => {
   const behavior = {
-    path: 'stages[0].steps[0]', step: 'Security/npm-audit', plugin: 'npm-audit', version: '1.0.6', missing: [], invalid: [],
+    path: 'stages[0].steps[0]',
+    step: 'Security/npm-audit',
+    plugin: 'npm-audit',
+    version: '1.0.6',
+    missing: [],
+    invalid: [],
     refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'failureBehavior "warn" is not allowed on a security plugin' },
   };
 

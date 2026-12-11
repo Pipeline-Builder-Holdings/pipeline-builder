@@ -74,8 +74,16 @@ const res = () => {
 const body = (r: any) => r.json.mock.calls[0][0];
 
 const npmAudit = {
-  id: 'p-1', orgId: 'acme', name: 'npm-audit', version: '1.0.6', category: 'security',
-  requiredMetadata: [], requiredVars: [], metadataTypes: {}, varsTypes: {}, secrets: [],
+  id: 'p-1',
+  orgId: 'acme',
+  name: 'npm-audit',
+  version: '1.0.6',
+  category: 'security',
+  requiredMetadata: [],
+  requiredVars: [],
+  metadataTypes: {},
+  varsTypes: {},
+  secrets: [],
   policyEnv: { AUDIT_LEVEL: { levels: ['info', 'low', 'moderate', 'high', 'critical'], floor: 'high' } },
 };
 const templateProps = (step: Record<string, unknown>) => ({

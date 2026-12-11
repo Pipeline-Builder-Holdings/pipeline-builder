@@ -15,8 +15,8 @@ import { type PluginListing, type PluginListingVersion, type PluginPublishReques
 
 import { publishAdvisory } from './advisories.js';
 import { ecosystemAudit } from './audit.js';
-import { assertListingCategoryLock } from './category-lock.js';
 import { closeBootstrap } from './bootstrap.js';
+import { assertListingCategoryLock } from './category-lock.js';
 import { EcosystemError } from './context.js';
 import { announceNewVersion } from './install-notify.js';
 import { effectiveMetadata, listingColumns, type RequestMetadata } from './metadata.js';

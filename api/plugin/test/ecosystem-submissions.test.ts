@@ -480,8 +480,12 @@ describe('failure behavior and the category lock', () => {
     const listing = db.seed('plugin_listings', { publisherId: community.id, name: 'my-linter', latestVersion: '0.9.0' });
     db.seed('plugin_listing_versions', { listingId: listing.id, version: '0.9.0', publishedBy: 'x', specSnapshot: { category } });
     db.seed('plugin_submissions', {
-      status: 'approved', name: 'my-linter', version: '0.9.0', listingId: listing.id,
-      emailHash: submissionGuards.hashEmail('dev@example.com'), expiresAt: new Date(),
+      status: 'approved',
+      name: 'my-linter',
+      version: '0.9.0',
+      listingId: listing.id,
+      emailHash: submissionGuards.hashEmail('dev@example.com'),
+      expiresAt: new Date(),
     });
     return listing;
   };

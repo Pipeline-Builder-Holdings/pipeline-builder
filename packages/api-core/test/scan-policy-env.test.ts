@@ -65,7 +65,10 @@ describe('policyEnvProblem', () => {
 
 describe('checkPluginSpec: policyEnv', () => {
   const spec = {
-    name: 'my-audit', version: '1.0.0', category: 'security', commands: ['audit'],
+    name: 'my-audit',
+    version: '1.0.0',
+    category: 'security',
+    commands: ['audit'],
     env: { AUDIT_LEVEL: 'high' },
     policyEnv: { AUDIT_LEVEL: { levels: ['low', 'high', 'critical'], floor: 'high' } },
   };

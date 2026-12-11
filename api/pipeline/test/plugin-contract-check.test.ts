@@ -497,7 +497,9 @@ describe('failureBehavior on a security step', () => {
 // scan stricter, never weaker, through any env door.
 describe('scan threshold floors', () => {
   const audit = () => plugin({
-    name: 'npm-audit', version: '1.0.6', category: 'security',
+    name: 'npm-audit',
+    version: '1.0.6',
+    category: 'security',
     policyEnv: { AUDIT_LEVEL: { levels: ['info', 'low', 'moderate', 'high', 'critical'], floor: 'high' } },
   });
   const props = (step: Record<string, unknown>, global: Record<string, unknown> = {}) => ({

@@ -183,7 +183,7 @@ describe('collectPluginSteps / pluginLookupFilter', () => {
 // floors check each one (a weaker value in any of them is refused).
 describe('stepEnvAssignments', () => {
   const props = {
-    global: { AUDIT_LEVEL: 'low', 'aws:cdk:pipelines:codebuildstep:env': { AUDIT_LEVEL: 'g-action' } },
+    global: { 'AUDIT_LEVEL': 'low', 'aws:cdk:pipelines:codebuildstep:env': { AUDIT_LEVEL: 'g-action' } },
     defaults: { metadata: { 'aws:cdk:codebuild:buildenvironment:environmentvariables': JSON.stringify({ AUDIT_LEVEL: { value: 'd-project' } }) } },
     synth: { plugin: { name: 'cdk-synth' }, env: { AUDIT_LEVEL: 'synth-only' } },
     stages: [{

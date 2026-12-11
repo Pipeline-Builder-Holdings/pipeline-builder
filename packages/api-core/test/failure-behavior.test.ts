@@ -8,10 +8,10 @@
  */
 
 import { describe, it, expect } from '@jest/globals';
+import { ErrorCode, getStatusForErrorCode } from '../src/types/error-codes.js';
 import {
   FAIL_ONLY_PLUGIN_CATEGORIES, PLUGIN_CATEGORIES, failureBehaviorProblem, isFailOnlyCategory,
 } from '../src/types/plugin-catalog.js';
-import { ErrorCode, getStatusForErrorCode } from '../src/types/error-codes.js';
 import { checkPluginSpec } from '../src/validation/plugin-spec-schema.js';
 
 describe('FAIL_ONLY_PLUGIN_CATEGORIES', () => {
