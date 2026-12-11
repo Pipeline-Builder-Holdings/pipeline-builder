@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { BaseFilterSchema, BooleanQuerySchema, VisibilitySchema, CatalogMetadataShape } from './common-schemas.js';
 import { PUBLISHER_HANDLE_PATTERN } from '../types/ecosystem.js';
 import { isUnscopedOidcSubjectCondition, UNSCOPED_OIDC_SUBJECT_REASON } from '../types/oidc-subject.js';
-import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX } from '../types/pipeline-naming.js';
+import { PIPELINE_DESCRIPTION_MAX, PIPELINE_KEYWORD_MAX_LENGTH, PIPELINE_KEYWORDS_MAX, stageNameError } from '../types/pipeline-naming.js';
 import { PIPELINE_REMEDIATION_ELECTIONS } from '../types/plugin-remediation.js';
 import { isReservedTagKey, RESERVED_TAG_KEYS, RESERVED_TAG_PREFIXES } from '../types/reserved-tags.js';
 
@@ -109,6 +109,9 @@ const StageStepSchema = z.object({
  * scan-step exemption, security reports, runtime checks and step manifest
  * name it by, so two steps sharing one would let an exemption granted for one
  * apply to the other. Give the second an `alias`.
+ *
+ * Its CodePipeline name (`alias ?? <stageName>-alias`, `stageNameError`) must
+ * be one CodePipeline accepts, or the create passed and every deploy failed at synth.
  */
 const StageSchema = z.object({
   stageName: z.string().min(1),
@@ -117,6 +120,9 @@ const StageSchema = z.object({
   environment: z.string().min(1).max(64).optional(),
   steps: z.array(StageStepSchema).min(1),
 }).passthrough().superRefine((stage, ctx) => {
+  // The stage deploys as `alias ?? <stageName>-alias`: a name CodePipeline refuses must stop here, not at synth.
+  const nameProblem = stageNameError(stage);
+  if (nameProblem) ctx.addIssue({ code: 'custom', path: [stage.alias !== undefined ? 'alias' : 'stageName'], message: nameProblem });
   const seen = new Map<string, number>();
   stage.steps.forEach((step, j) => {
     const ref = step.plugin;

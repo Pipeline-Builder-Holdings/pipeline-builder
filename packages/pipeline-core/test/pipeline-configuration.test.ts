@@ -161,6 +161,17 @@ describe('PipelineConfiguration', () => {
       ).toThrow('Duplicate stage name: "build"');
     });
 
+    it('rejects a stage name CodePipeline cannot carry (synth would fail on it)', () => {
+      expect(
+        () =>
+          new PipelineConfiguration(
+            validProps({
+              stages: [{ stageName: 'Type Check', steps: [{ plugin: { name: 'p1' } }] }],
+            } as any),
+          ),
+      ).toThrow('Stage "Type Check": CodePipeline names it "Type Check-alias"');
+    });
+
     it('rejects stages with empty steps', () => {
       expect(
         () =>

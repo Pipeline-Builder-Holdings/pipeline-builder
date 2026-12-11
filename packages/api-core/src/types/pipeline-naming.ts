@@ -169,6 +169,55 @@ export function pipelineNameError(name: string): string | null {
   return null;
 }
 
+/** CodePipeline's stage-name length limit. */
+export const CODEPIPELINE_STAGE_NAME_MAX_LENGTH = 100;
+
+/** The suffix a stage without an `alias` gets in its CodePipeline name. */
+export const STAGE_ALIAS_SUFFIX = '-alias';
+
+/**
+ * The name CodePipeline gives a configured stage: its `alias`, else
+ * `<stageName>-alias` (the wave id). THE rule: synth (pipeline-core
+ * `codePipelineStageName`), the DORA tag, event matching and artifact keys all
+ * read it from here.
+ */
+export function codePipelineStageNameOf(stage: { stageName: string; alias?: string }): string {
+  return stage.alias ?? `${stage.stageName}${STAGE_ALIAS_SUFFIX}`;
+}
+
+/**
+ * Why a configured stage cannot deploy under its CodePipeline name, or null
+ * when it can. CodePipeline refuses a stage name outside `[A-Za-z0-9.@_-]` or
+ * over 100 characters, and that refusal surfaced only at synth — after a create
+ * the Check had passed (run qa12111307: an AI draft's "Type Check" stage).
+ */
+export function stageNameError(stage: { stageName: string; alias?: string }): string | null {
+  const name = codePipelineStageNameOf(stage);
+  const via = stage.alias !== undefined ? `its alias "${name}"` : `"${name}"`;
+  const fix = stage.alias !== undefined
+    ? 'change the alias'
+    : `rename the stage (for example "${codePipelineSafeStageName(stage.stageName)}") or give it an alias`;
+  if (name.length > CODEPIPELINE_STAGE_NAME_MAX_LENGTH) {
+    return `Stage "${stage.stageName}": CodePipeline names it ${via}, over ${CODEPIPELINE_STAGE_NAME_MAX_LENGTH} characters (${name.length}): ${fix}.`;
+  }
+  if (!CODEPIPELINE_NAME_PATTERN.test(name)) {
+    return `Stage "${stage.stageName}": CodePipeline names it ${via}, but a stage name may use only letters, digits and . @ _ - (no spaces): ${fix}.`;
+  }
+  return null;
+}
+
+/**
+ * `name` made a stage name CodePipeline accepts once `-alias` is appended:
+ * each run of other characters becomes `-`, edge dashes go, and it is cut to
+ * fit. For NEW names only (an AI draft): renaming a saved stage would move its
+ * artifact keys and its steps' labels.
+ */
+export function codePipelineSafeStageName(name: string): string {
+  const safe = name.replace(/[^A-Za-z0-9.@_-]+/g, '-').replace(/^-+|-+$/g, '')
+    .slice(0, CODEPIPELINE_STAGE_NAME_MAX_LENGTH - STAGE_ALIAS_SUFFIX.length).replace(/-+$/, '');
+  return safe || 'Stage';
+}
+
 /** Longest pipeline description (a template's bound too: it instantiates into one). */
 export const PIPELINE_DESCRIPTION_MAX = 2000;
 /** Most keywords on a pipeline. */

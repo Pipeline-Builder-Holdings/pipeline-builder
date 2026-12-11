@@ -1441,6 +1441,13 @@ export const RUNNER_DEPLOY_ERRORS = {
   PIPELINE_FETCH_FAILED: { class: 'platform', retryable: true, title: 'The deploy job could not read this pipeline from the platform.' },
   /** A plugin of the pipeline did not resolve (lookup through the session). */
   PLUGIN_RESOLUTION_FAILED: { class: 'definition', retryable: false, title: 'A plugin this pipeline uses could not be resolved.' },
+  /**
+   * `cdk synth` refused the pipeline: almost always its definition (a value
+   * CodePipeline or CDK will not take). Retryable all the same — a synth can
+   * also fail on something passing — but the copy sends the person to the
+   * definition first, where "could not classify" sent them nowhere.
+   */
+  DEPLOY_SYNTH_FAILED: { class: 'definition', retryable: true, title: 'The pipeline could not be built from its definition.' },
   /** The synthesized pipeline / stack names or region are not the ones the request named. */
   DEPLOY_TARGET_MISMATCH: { class: 'definition', retryable: false, title: 'The synthesized pipeline is not the one this deploy named.' },
   /** A stack of that name exists and is not this pipeline's (tagged for another pipeline, or untagged). */

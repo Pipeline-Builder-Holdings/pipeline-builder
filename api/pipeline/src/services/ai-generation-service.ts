@@ -14,7 +14,7 @@ import {
   tokenUsage,
 } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
-import { createLogger, failureBehaviorProblem, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN } from '@pipeline-builder/api-core';
+import { codePipelineSafeStageName, createLogger, failureBehaviorProblem, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN, stageNameError } from '@pipeline-builder/api-core';
 import { config } from '../config.js';
 import { PipelineGenerationSchema } from './generation-schema.js';
 import type { PluginSummary } from './plugin-catalog.js';
@@ -185,6 +185,7 @@ The plugins you may use are listed in the "Available Plugins" section that follo
    An optional top-level field is **schedule** (cron/rate expression for scheduled execution).
 3. **stages** are optional arrays of {stageName, steps: [{plugin: {name, filter: {isDefault: true}}, ...}]}
    - Building and testing the application happens HERE: put the language/build plugin (e.g. "python") in a stage such as "Build", and test plugins in a stage such as "Test"
+   - A stageName uses only letters, digits and - _ . (no spaces): "Type-Check", not "Type Check"
    - Every plugin reference MUST include filter with at minimum isDefault: true
    - A plugin listed with [publisher: "x"] MUST be referenced with publisher: "x" next to its name; never add publisher to any other plugin
    - Optional filter fields: version, visibility ("public"|"private"), isActive
@@ -340,6 +341,9 @@ function validateGeneratedPlugins(
  *  - A step's publisher that is not a publisher handle is dropped — it names no
  *    listing, and the validator refuses it.
  *  - A pipeline name CodePipeline cannot carry is dropped: the default is used.
+ *  - A stage name (or alias) CodePipeline cannot carry is made one it can
+ *    ("Type Check" → "Type-Check"): the validator refuses it, and it once
+ *    passed and failed every deploy at synth.
  *
  * Mutates `props`.
  */
@@ -349,11 +353,27 @@ function fitToPipelineValidator(props: Record<string, unknown>, previousConfig: 
   if (previousConfig?.role !== undefined) props.role = previousConfig.role;
 
   type Step = { plugin?: { name?: unknown; publisher?: unknown } } & Record<string, unknown>;
-  type Stage = { stageName?: unknown; steps?: Step[] } & Record<string, unknown>;
+  type Stage = { stageName?: unknown; alias?: unknown; steps?: Step[] } & Record<string, unknown>;
   if (Array.isArray(props.stages)) {
     const kept: Stage[] = [];
+    // Names already valid are kept as they are, so a renamed stage must not take one of them.
+    const taken = new Set<string>((props.stages as Stage[])
+      .map((st) => st.stageName)
+      .filter((n): n is string => typeof n === 'string' && !!n.trim() && !stageNameError({ stageName: n })));
     (props.stages as Stage[]).forEach((stage, i) => {
-      const label = typeof stage.stageName === 'string' && stage.stageName.trim() ? stage.stageName : `Stage ${i + 1}`;
+      let label = typeof stage.stageName === 'string' && stage.stageName.trim() ? stage.stageName : `Stage-${i + 1}`;
+      if (stage.alias !== undefined && (typeof stage.alias !== 'string' || stageNameError({ stageName: label, alias: stage.alias }))) {
+        warnings.push(`Stage "${label}": alias "${String(stage.alias)}" removed (CodePipeline cannot carry it)`);
+        delete stage.alias;
+      }
+      if (stageNameError({ stageName: label, alias: stage.alias as string | undefined })) {
+        const base = codePipelineSafeStageName(label);
+        let safe = base;
+        for (let n = 2; taken.has(safe); n++) safe = `${base.slice(0, 90)}-${n}`;
+        warnings.push(`Stage "${label}" renamed "${safe}": a stage name may use only letters, digits and . @ _ -`);
+        label = safe;
+      }
+      taken.add(label);
       const steps = (Array.isArray(stage.steps) ? stage.steps : []).filter((step) => {
         if (typeof step.plugin?.name === 'string' && step.plugin.name.trim()) return true;
         warnings.push(`A step of stage "${label}" was removed: it names no plugin`);

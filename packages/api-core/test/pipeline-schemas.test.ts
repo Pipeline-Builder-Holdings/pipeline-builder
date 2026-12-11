@@ -84,6 +84,19 @@ describe('PluginOptionsSchema guard', () => {
 });
 
 describe('StageSchema', () => {
+  it('refuses a stage whose CodePipeline name CodePipeline rejects, naming the fix', () => {
+    const body = basePipeline({ plugin: { name: 'mypy' } });
+    const stage = body.props.stages[0] as Record<string, unknown>;
+    stage.stageName = 'Type Check';
+    delete stage.alias;
+    const result = PipelineCreateSchema.safeParse(body);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      const issue = result.error.issues.find((i) => i.path.join('.') === 'props.stages.0.stageName');
+      expect(issue?.message).toContain('rename the stage (for example "Type-Check")');
+    }
+  });
+
   it('keeps a stage\'s `environment` (DORA deploy attribution) through parsing', () => {
     const body = basePipeline({ plugin: { name: 'cdk-deploy' } });
     (body.props.stages[0] as Record<string, unknown>).environment = 'production';

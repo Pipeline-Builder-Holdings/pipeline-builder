@@ -40,7 +40,8 @@
  *                     this pipeline's, any other state → deploy over it;
  *   cleaning        delete it through the bootstrap roles and wait for
  *                   DELETE_COMPLETE (STACK_DELETE_FAILED);
- *   synthesizing    `cdk synth` into a cloud assembly, then check it: the
+ *   synthesizing    `cdk synth` into a cloud assembly (a refusal:
+ *                   DEPLOY_SYNTH_FAILED), then check it: the
  *                   stack name / region (DEPLOY_TARGET_MISMATCH), no Docker
  *                   image asset (the build is not privileged:
  *                   DEPLOY_NEEDS_PRIVILEGED — none exist today, see
@@ -400,7 +401,7 @@ async function deploy(
   try {
     await deps.synth({ propsWithIds: synthProps, output: assemblyDir, region: job.region, accountId, platformBaseUrl: job.platformBaseUrl });
   } catch (err) {
-    throw new JobFailure('DEPLOY_JOB_ERROR', `cdk synth failed: ${err instanceof Error ? err.message : String(err)}`);
+    throw new JobFailure('DEPLOY_SYNTH_FAILED', `cdk synth failed: ${err instanceof Error ? err.message : String(err)}`);
   }
   const stack = assemblyStack(assemblyDir, job.stackName);
   if (!stack || (stack.region !== 'unknown-region' && stack.region !== job.region)) {

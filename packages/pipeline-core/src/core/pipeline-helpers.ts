@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, isReservedSecretName, MANAGED_TOOLCHAIN, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
+import { codePipelineStageNameOf, createLogger, isReservedSecretName, MANAGED_TOOLCHAIN, SYSTEM_ORG_ID } from '@pipeline-builder/api-core';
 import { Duration, SecretValue, Stack } from 'aws-cdk-lib';
 import { BuildEnvironmentVariableType, BuildSpec, Cache, ComputeType as CDKComputeType, LinuxBuildImage, LocalCacheMode, type IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
@@ -555,7 +555,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     if (plugin.primaryOutputDirectory && artifactManager && stageName) {
       const artifactKey: ArtifactKey = {
         stageName,
-        stageAlias: stageAlias ?? `${stageName}-alias`,
+        stageAlias: stageAlias ?? codePipelineStageNameOf({ stageName }),
         pluginName: plugin.name,
         pluginAlias: pluginAlias ?? pluginArtifactAlias(plugin),
         outputDirectory: plugin.primaryOutputDirectory,

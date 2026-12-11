@@ -395,6 +395,16 @@ describe('change 2: the target stack\'s state before deploying', () => {
     expect(t.world.calls).toEqual([]);
   });
 
+  it('cdk synth refuses the pipeline: DEPLOY_SYNTH_FAILED (a definition problem), at synthesizing, never deployed', async () => {
+    // Seen live (run qa12111307): "Stage name must match …, got 'Type Check-alias'" reported as
+    // DEPLOY_JOB_ERROR, which the deploy panel can only call "could not classify".
+    const t = setup({
+      synth: jest.fn(async () => { throw new Error("Stage name must match regular expression: /^[a-zA-Z0-9.@_-]{1,100}$/, got 'Type Check-alias'"); }) as DeployJobDeps['synth'],
+    });
+    expect(await t.run()).toMatchObject({ code: 'DEPLOY_SYNTH_FAILED', stage: 'synthesizing' });
+    expect(t.deps.deploy).not.toHaveBeenCalled();
+  });
+
   it('a stack of that name created by another pipeline WHILE this job synthesized: STACK_OWNED_BY_OTHER_PIPELINE, never deployed over', async () => {
     const t = setup({
       synth: jest.fn(async ({ output }: { output: string }) => {

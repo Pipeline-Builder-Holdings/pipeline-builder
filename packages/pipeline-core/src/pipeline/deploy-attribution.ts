@@ -1,6 +1,8 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { codePipelineStageNameOf } from '@pipeline-builder/api-core';
+
 /**
  * What DORA deploy signal a pipeline's configuration will produce — derived
  * WITHOUT synthesizing, and WITHOUT importing `aws-cdk-lib`.
@@ -69,7 +71,7 @@ export interface DeployAttributionReport {
  * events (the `pb.deploys` DORA tag) has to be built from this one function.
  */
 export function codePipelineStageName(stage: Pick<DeployAttributionStage, 'stageName' | 'alias'>): string {
-  return stage.alias ?? `${stage.stageName}-alias`;
+  return codePipelineStageNameOf(stage);
 }
 
 /** Strip characters AWS rejects in a tag value, and the `+`/`:` this format uses. */
