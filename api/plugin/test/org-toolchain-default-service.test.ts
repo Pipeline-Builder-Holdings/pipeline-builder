@@ -202,7 +202,32 @@ describe('the panel', () => {
       canary: { member: false, releaseVersion: null, effective: false },
       platformDefault: '1.2.0',
       counts: { pipelines: 3, pinned: 2, behind: 1 },
+      // Each release this org's pipelines pin, newest first; never another org's.
+      pinnedReleases: [{ releaseVersion: '1.2.0', pipelines: 1 }, { releaseVersion: '1.0.0', pipelines: 1 }],
     });
+  });
+
+  it('pinnedReleases: semver order across 3+ pins; a pin that is not a release version (e.g. differs only in case) is never listed', async () => {
+    await pipeline(ROOT, 'a', '1.2.0');
+    await pipeline(ROOT, 'b', '1.10.0');
+    await pipeline(ROOT, 'c', '1.9.0');
+    await pipeline(ROOT, 'd', '1.2.0');
+    await pipeline(ROOT, 'e', 'V1.2.0');
+    await pipeline(ROOT, 'f', 'v1.9.0');
+    const panel = await svc.getOrgToolchainPanel(me());
+    expect(panel.pinnedReleases).toEqual([
+      { releaseVersion: '1.10.0', pipelines: 1 }, { releaseVersion: '1.9.0', pipelines: 1 }, { releaseVersion: '1.2.0', pipelines: 2 },
+    ]);
+    expect(panel.counts.pinned).toBe(6);
+  });
+
+  it('pinnedReleases is capped at the newest MAX_PINNED_RELEASES distinct releases', async () => {
+    const n = svc.MAX_PINNED_RELEASES + 5;
+    for (let i = 0; i < n; i += 1) await pipeline(ROOT, `p${i}`, `2.${i}.0`);
+    const { pinnedReleases } = await svc.getOrgToolchainPanel(me());
+    expect(pinnedReleases).toHaveLength(svc.MAX_PINNED_RELEASES);
+    expect(pinnedReleases[0]!.releaseVersion).toBe(`2.${n - 1}.0`);
+    expect(pinnedReleases.at(-1)!.releaseVersion).toBe('2.5.0');
   });
 
   it('an org default overrides a canary (canary.effective false) and puts unpinned pipelines behind', async () => {
@@ -265,5 +290,54 @@ describe('eligible releases', () => {
     expect((await svc.getEligibleToolchainReleases(me(OTHER))).releases.map((r) => [r.releaseVersion, r.status])).toEqual([
       ['1.6.0', 'canary'], ['1.1.0', 'default'], ['1.0.0', 'available'],
     ]);
+  });
+
+  it('retiredInUse: ONLY the deprecated or yanked releases this org still uses (its own default or a pin), labelled, newest first', async () => {
+    await release('1.2.0', { yanked: true });
+    await promote('1.2.0');
+    await release('1.3.0', { deprecated: true });
+    await promote('1.3.0');
+    await release('1.4.0', { yanked: true }); // only another org pins it
+    await release('1.5.0', { deprecated: true }); // nobody uses it
+    await promote('1.1.0');
+    // Set while still live, retired afterwards: written directly.
+    await raw.query(`INSERT INTO org_toolchain_default (org_id, release_version, set_by) VALUES ('${ROOT}', '1.3.0', 'u')`);
+    await pipeline(ROOT, 'a', '1.2.0');
+    await pipeline(ROOT, 'b', '1.0.0'); // eligible: listed in releases, not here
+    await pipeline(ROOT, 'c', '9.9.9'); // no such release: nothing to show
+    await pipeline(OTHER, 'z', '1.4.0');
+
+    const out = await svc.getEligibleToolchainReleases(me());
+    expect(out.releases.map((r) => r.releaseVersion)).toEqual(['1.1.0', '1.0.0']);
+    expect(out.retiredInUse.map((r) => [r.releaseVersion, r.status, r.relation])).toEqual([
+      ['1.3.0', 'deprecated', 'newer'],
+      ['1.2.0', 'yanked', 'newer'],
+    ]);
+    expect(out.retiredInUse[0]).toMatchObject({ toolchain: TOOLCHAIN, scan: { criticalFixable: 0, highFixable: 2, kev: 0 } });
+    // Another org sees only its own.
+    expect((await svc.getEligibleToolchainReleases(me(OTHER))).retiredInUse.map((r) => [r.releaseVersion, r.status])).toEqual([['1.4.0', 'yanked']]);
+  });
+
+  it('retiredInUse: a team inheriting its root\'s retired default sees it', async () => {
+    await release('1.2.0', { deprecated: true });
+    await promote('1.2.0');
+    await promote('1.1.0');
+    await raw.query(`INSERT INTO org_toolchain_default (org_id, release_version, set_by) VALUES ('${ROOT}', '1.2.0', 'u')`);
+    expect((await svc.getEligibleToolchainReleases(me(TEAM, 'u-team'))).retiredInUse.map((r) => [r.releaseVersion, r.status])).toEqual([['1.2.0', 'deprecated']]);
+    // An unrelated org does not.
+    expect((await svc.getEligibleToolchainReleases(me(OTHER))).retiredInUse).toEqual([]);
+  });
+
+  it('retiredInUse: a deprecated platform default is listed (status deprecated, relation current) for everyone following it', async () => {
+    await raw.query("UPDATE plugins SET deprecated_at = now(), lifecycle = 'deprecated' WHERE version = '1.1.0'");
+    const out = await svc.getEligibleToolchainReleases(me(OTHER));
+    expect(out.platformDefault).toBe('1.1.0');
+    expect(out.releases.map((r) => r.releaseVersion)).toEqual(['1.0.0']);
+    expect(out.retiredInUse.map((r) => [r.releaseVersion, r.status, r.relation])).toEqual([['1.1.0', 'deprecated', 'current']]);
+  });
+
+  it('retiredInUse is empty when the org uses nothing retired', async () => {
+    await pipeline(ROOT, 'a', '1.0.0');
+    expect((await svc.getEligibleToolchainReleases(me())).retiredInUse).toEqual([]);
   });
 });

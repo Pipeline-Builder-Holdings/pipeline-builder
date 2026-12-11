@@ -432,12 +432,22 @@ async function removeRollout(tx: TenantTx, releaseVersion: string): Promise<numb
 /**
  * Deprecate a release (both halves): it keeps resolving, but stops being
  * eligible for NEW org defaults and pins, and its canary rows are removed.
+ * THE platform default can't be deprecated — every org following it would run
+ * a release it is told to move off, with nowhere to move — so that is refused
+ * 409 TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE: promote another release first.
  * Audited `toolchain.release.deprecate`.
  */
 export async function deprecateRelease(input: ReleaseLifecycleInput & { message?: string | null }): Promise<{ plugins: Plugin[]; removedRollout: number }> {
   return auditRefusal(input.actor, 'toolchain.release.deprecate', input.releaseVersion, async () => {
     const out = await elevated(() => withTenantTx(async (tx) => {
       const halves = await requireHalves(tx, input.releaseVersion);
+      if (await lockPlatformDefault(tx) === input.releaseVersion) {
+        throw new ConflictError(
+          `${input.releaseVersion} is the platform default and can't be deprecated; set another default first.`,
+          ErrorCode.TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE,
+          { releaseVersion: input.releaseVersion },
+        );
+      }
       const now = new Date();
       const updated: Plugin[] = [];
       for (const row of halves) {

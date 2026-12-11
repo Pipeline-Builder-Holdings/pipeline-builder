@@ -25,12 +25,15 @@ import {
   toolchainFromMetadata, type PluginScanSummary, type PluginToolchain, type ToolchainReleaseStatus, type ToolchainResolvedVia,
 } from '@pipeline-builder/api-core';
 import {
-  isEligibleRelease, listEligibleReleases, readOrgToolchainOverview, runWithTenantContext, schema, withTenantTx,
-  type EligibleToolchainRelease, type ManagedToolchainWarning,
+  isEligibleRelease, isToolchainReleaseVersion, listEligibleReleases, readOrgToolchainOverview, runWithTenantContext, schema, withTenantTx,
+  type EligibleToolchainRelease, type ManagedToolchainWarning, type RetiredToolchainRelease,
 } from '@pipeline-builder/pipeline-data';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import type { Plugin } from './plugin-service.js';
+
+/** The most distinct pinned releases the panel lists and `retiredInUse` considers (the newest). */
+export const MAX_PINNED_RELEASES = 100;
 
 /** Who is acting, and on which org (always their own). */
 export interface OrgToolchainCaller {
@@ -55,6 +58,14 @@ export interface OrgToolchainPanel {
   canary: { member: boolean; releaseVersion: string | null; effective: boolean };
   platformDefault: string | null;
   counts: { pipelines: number; pinned: number; behind: number };
+  /** Each release this org's pipelines pin, with how many, newest first. */
+  pinnedReleases: PinnedRelease[];
+}
+
+/** One release this org's pipelines pin. */
+export interface PinnedRelease {
+  releaseVersion: string;
+  pipelines: number;
 }
 
 /** One row of `GET /plugins/toolchain/org-default/history`. */
@@ -89,24 +100,36 @@ function viewOf(row: { releaseVersion: string; setBy: string; setAt: Date; reaso
   return { releaseVersion: row.releaseVersion, setBy: row.setBy, setAt: row.setAt.toISOString(), reason: row.reason ?? null };
 }
 
-/** The org's own default row (own-org read). */
-async function readOwnDefault(tx: TenantTx, orgId: string): Promise<OrgDefaultView | null> {
-  const [row] = await tx.select().from(schema.orgToolchainDefault).where(eq(schema.orgToolchainDefault.orgId, orgId));
-  return row ? viewOf(row) : null;
+/** The org's live pipelines grouped by their `toolchain.release` pin (null = unpinned). Own-org read. */
+async function pipelinesByPin(orgId: string): Promise<Array<{ release: string | null; n: number }>> {
+  return await asOrg(orgId, (tx) => tx
+    .select({ release: sql<string | null>`${schema.pipeline.props}->'toolchain'->>'release'`, n: sql<number>`count(*)::int` })
+    .from(schema.pipeline)
+    .where(and(eq(schema.pipeline.orgId, orgId), isNull(schema.pipeline.deletedAt)))
+    .groupBy(sql`1`)) as Array<{ release: string | null; n: number }>;
+}
+
+/**
+ * The pins among {@link pipelinesByPin}'s rows, newest first, capped at
+ * {@link MAX_PINNED_RELEASES}. A pin that is not a release version (`V1.2.0`)
+ * names no release, so it is never listed (it still counts as pinned).
+ */
+function pinnedReleasesOf(rows: Array<{ release: string | null; n: number }>): PinnedRelease[] {
+  return rows
+    .filter((r): r is { release: string; n: number } => isToolchainReleaseVersion(r.release))
+    .map((r) => ({ releaseVersion: r.release, pipelines: Number(r.n) }))
+    .sort((a, b) => compareSemver(b.releaseVersion, a.releaseVersion))
+    .slice(0, MAX_PINNED_RELEASES);
 }
 
 /**
  * The org's pipelines, how many pin a release, and how many build on a release
  * OLDER than the platform default (a pin older than it, or — unpinned — when
- * the org's effective release is older). Own-org read.
+ * the org's effective release is older).
  */
-async function pipelineCounts(orgId: string, effective: string, platformDefault: string | null): Promise<OrgToolchainPanel['counts']> {
-  const rows = await asOrg(orgId, (tx) => tx
-    .select({ release: sql<string | null>`${schema.pipeline.props}->'toolchain'->>'release'`, n: sql<number>`count(*)::int` })
-    .from(schema.pipeline)
-    .where(and(eq(schema.pipeline.orgId, orgId), isNull(schema.pipeline.deletedAt)))
-    .groupBy(sql`1`)) as Array<{ release: string | null; n: number }>;
-  const older = (v: string) => platformDefault !== null && compareSemver(v, platformDefault) < 0;
+function pipelineCounts(rows: Array<{ release: string | null; n: number }>, effective: string, platformDefault: string | null): OrgToolchainPanel['counts'] {
+  // A pin that is not a release version names nothing to compare: never "behind" (and never a 500).
+  const older = (v: string) => platformDefault !== null && isToolchainReleaseVersion(v) && compareSemver(v, platformDefault) < 0;
   let pipelines = 0;
   let pinned = 0;
   let behind = 0;
@@ -125,8 +148,9 @@ async function pipelineCounts(orgId: string, effective: string, platformDefault:
 
 /** `GET /plugins/toolchain/org-default` — the caller org's panel. */
 export async function getOrgToolchainPanel(caller: OrgToolchainCaller): Promise<OrgToolchainPanel> {
-  const overview = await readOrgToolchainOverview(caller.orgId);
-  const orgDefault = await asOrg(caller.orgId, (tx) => readOwnDefault(tx, caller.orgId));
+  const [overview, byPin] = await Promise.all([readOrgToolchainOverview(caller.orgId), pipelinesByPin(caller.orgId)]);
+  // The overview's chain read answers for the caller's own row (depth 0) too.
+  const orgDefault = overview.ownDefault ? viewOf(overview.ownDefault) : null;
   return {
     effective: { releaseVersion: overview.effective.releaseVersion, resolvedVia: overview.effective.resolvedVia },
     orgDefault,
@@ -137,7 +161,8 @@ export async function getOrgToolchainPanel(caller: OrgToolchainCaller): Promise<
       effective: overview.effective.resolvedVia === 'canary',
     },
     platformDefault: overview.platformDefault,
-    counts: await pipelineCounts(caller.orgId, overview.effective.releaseVersion, overview.platformDefault),
+    counts: pipelineCounts(byPin, overview.effective.releaseVersion, overview.platformDefault),
+    pinnedReleases: pinnedReleasesOf(byPin),
   };
 }
 
@@ -197,14 +222,49 @@ export function eligibleReleaseView(r: EligibleToolchainRelease, platformDefault
   };
 }
 
+/** A retired release's selector row, or null when it carries no toolchain metadata (nothing to show). */
+function retiredReleaseView(r: RetiredToolchainRelease, platformDefault: string | null): EligibleReleaseView | null {
+  const toolchain = toolchainFromMetadata(r.bootstrap.metadata);
+  if (!toolchain) return null;
+  return {
+    releaseVersion: r.releaseVersion,
+    status: r.status,
+    relation: relationOf(r.releaseVersion, platformDefault),
+    toolchain,
+    releaseNotes: r.release.releaseNotes ?? null,
+    scan: scanOf([r.bootstrap, r.synth]),
+  };
+}
+
 /**
  * `GET /plugins/toolchain/eligible` — ONLY the releases the caller may pin or
  * set, newest first: live, both halves, and either a former / current
  * platform default or the caller's OWN canary. Nothing about other orgs.
+ *
+ * `retiredInUse` adds, apart and never choosable, the deprecated or yanked
+ * releases the caller org itself still runs — its own or inherited default,
+ * the platform default it follows, or a pipeline's pin (the newest
+ * {@link MAX_PINNED_RELEASES}) — so the selectors can label them instead of
+ * showing a blank choice. A canary is only ever served live, so the effective
+ * release is always one of these. Everything comes from the one eligibility
+ * read; nothing is looked up per version.
  */
-export async function getEligibleToolchainReleases(caller: OrgToolchainCaller): Promise<{ platformDefault: string | null; releases: EligibleReleaseView[] }> {
-  const { platformDefault, releases } = await listEligibleReleases(caller.orgId);
-  return { platformDefault, releases: releases.map((r) => eligibleReleaseView(r, platformDefault)) };
+export async function getEligibleToolchainReleases(caller: OrgToolchainCaller): Promise<{
+  platformDefault: string | null; releases: EligibleReleaseView[]; retiredInUse: EligibleReleaseView[];
+}> {
+  const [{ platformDefault, releases, retired, orgDefault }, byPin] = await Promise.all([
+    listEligibleReleases(caller.orgId),
+    pipelinesByPin(caller.orgId),
+  ]);
+  const used = new Set([orgDefault, platformDefault, ...pinnedReleasesOf(byPin).map((p) => p.releaseVersion)]);
+  return {
+    platformDefault,
+    releases: releases.map((r) => eligibleReleaseView(r, platformDefault)),
+    retiredInUse: retired
+      .filter((r) => used.has(r.releaseVersion))
+      .map((r) => retiredReleaseView(r, platformDefault))
+      .filter((r): r is EligibleReleaseView => r !== null),
+  };
 }
 
 // -- Writes (own tenant context) ---------------------------------------------

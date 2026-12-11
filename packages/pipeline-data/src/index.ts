@@ -165,6 +165,7 @@ export {
   isEligibleRelease,
   readOrgToolchainOverview,
   listEligibleReleases,
+  isToolchainReleaseVersion,
   ManagedToolchainError,
   toolchainOrgChain,
   loadReleaseHalves,
@@ -187,6 +188,8 @@ export {
   type ReleaseLifecycleProblem,
   type OrgToolchainOverview,
   type EligibleToolchainRelease,
+  type EligibleToolchainReleases,
+  type RetiredToolchainRelease,
 } from './api/managed-toolchain.js';
 export {
   findVersionReferences,

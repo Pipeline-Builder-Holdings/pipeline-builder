@@ -18,6 +18,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { SYSADMIN, signedInPage, stubBackend } from './support/backend';
+import { TOOLCHAIN_SETTINGS_HREF, stubPipelineToolchain } from './support/fixtures/toolchain';
 import { SYSADMIN_NAV_PAGES, openDeletePipeline, openDeletePlugin, openSupportFloor, settle, type OpenedModal } from './support/pages';
 import { openIdleWarning, openStepUp } from './support/fixtures/session';
 import { openKmsConfig } from './support/fixtures/admin';
@@ -128,6 +129,24 @@ for (const np of SYSADMIN_NAV_PAGES) {
     expect(api.pageErrors).toEqual([]);
   });
 }
+
+// The Pipeline toolchain card (Settings → Organization → Pipelines) with its
+// older releases expanded, the worse-scan badge and the "Manage releases"
+// links: the nav walk never opens that section, nor expands the list.
+test('axe: settings pipeline toolchain, older releases expanded', async ({ page }) => {
+  const api = await signedInPage(page, SYSADMIN);
+  stubPipelineToolchain(api);
+  await page.goto(TOOLCHAIN_SETTINGS_HREF);
+  // The section's other cards read routes this scan does not stub; the card is scanned on its own.
+  const card = page.getByTestId('pipeline-toolchain');
+  await expect(card.getByRole('radio', { name: 'Release 1.4.2' })).toBeVisible();
+  await card.getByRole('button', { name: 'Show 2 older releases' }).click();
+  await expect(card.getByRole('radio', { name: 'Release 1.4.0' })).toBeVisible();
+  await expect(card.getByText('More vulnerabilities than the default')).toBeVisible();
+  await expect(page.getByRole('link', { name: /manage releases/i })).toBeVisible();
+  await scan(page, 'settings pipeline toolchain', true, card);
+  expect(api.pageErrors).toEqual([]);
+});
 
 // ---------------------------------------------------------------------------
 // Modals

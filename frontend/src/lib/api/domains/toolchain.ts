@@ -23,7 +23,7 @@ const thresholdQuery = (t?: ToolchainGateThresholds) => (t ? `?n=${t.n}&m=${t.m}
  */
 export function toolchainApi(core: ApiCore) {
   return {
-    /** The org's effective release and why, its own default, canary state and pipeline counts. */
+    /** The org's effective release and why, its own default, canary state, pipeline counts and the releases its pipelines pin. */
     getToolchainOrgDefault: async (opts?: { signal?: AbortSignal }) =>
       core.request<ApiResponse<ToolchainOrgDefaultView>>('/api/plugins/toolchain/org-default', { signal: opts?.signal }),
 
@@ -46,9 +46,11 @@ export function toolchainApi(core: ApiCore) {
     getToolchainOrgDefaultHistory: async (opts?: { signal?: AbortSignal }) =>
       core.request<ApiResponse<{ history: ToolchainOrgDefaultHistoryEntry[] }>>('/api/plugins/toolchain/org-default/history', { signal: opts?.signal }),
 
-    /** The releases this caller may pin or set as the org default. Never
-     *  yanked or deprecated ones: a current pin / org default that is no longer
-     *  eligible is absent here and the UI shows it as "(no longer offered)". */
+    /** The releases this caller may pin or set as the org default (`releases`;
+     *  never yanked or deprecated ones), and apart from them the yanked or
+     *  deprecated releases its own default or a pin still uses (`retiredInUse`),
+     *  so the pickers label them. A pin on a release in neither list shows
+     *  "(no longer offered)". */
     getToolchainEligible: async (opts?: { signal?: AbortSignal }) =>
       core.request<ApiResponse<ToolchainEligibleView>>('/api/plugins/toolchain/eligible', { signal: opts?.signal }),
 

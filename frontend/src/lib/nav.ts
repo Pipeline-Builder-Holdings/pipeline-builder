@@ -50,7 +50,9 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Permission } from '@pipeline-builder/api-core/permissions';
-import { ECOSYSTEM_CONSOLE_PERMISSIONS } from './ecosystem-access';
+import type { User } from '@/types';
+import { hasPermission, isOrgAdmin, isSystemAdmin } from './auth-helpers';
+import { ECOSYSTEM_CONSOLE_PERMISSIONS, isSystemOrgActive } from './ecosystem-access';
 import { SUPPORT_FEATURE_FLAGS } from './feature-flags';
 
 // ---------------------------------------------------------------------------
@@ -705,6 +707,24 @@ export function isNavItemVisible(item: NavItem, ctx: NavVisibilityContext): bool
   if (item.systemOrgOnly && !ctx.isSystemOrg) return false;
   if (item.requiresBillingEnabled && !ctx.billingEnabled) return false;
   return true;
+}
+
+/**
+ * Whether the nav would show the page at `href` (its bare entry) to `user`,
+ * with the sidebar's own gate ({@link isNavItemVisible}). For an in-page
+ * link to another page, so it appears exactly where the nav row does.
+ */
+export function isNavPageVisibleTo(href: string, user: User | null): boolean {
+  const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.href === href);
+  if (!item) return false;
+  const isSuperAdmin = isSystemAdmin(user);
+  return isNavItemVisible(item, {
+    // As useAuthGuard, which feeds the sidebar.
+    isAdmin: isSuperAdmin || isOrgAdmin(user),
+    isSuperAdmin,
+    hasPermission: (p) => hasPermission(user, p),
+    isSystemOrg: isSystemOrgActive(user),
+  });
 }
 
 /**

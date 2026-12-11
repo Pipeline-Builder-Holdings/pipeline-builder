@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f2e8f9e92f6bf601c7c27627f7310cec501381eb7bd18c65918c2fcd2b820a19
+// SOURCE-SHA256: 17dceaab1ea1cb5f14818d5ddea6d8b71e84a071f74ff81b085a8bb81294ae76
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -473,6 +473,27 @@ export const apiReferenceTopic: HelpTopic = {
               "PUT",
               "/plugins/bulk/update",
               "Bulk-update plugins (strict whitelist of mutable fields). A row that can't take the edit is skipped, not failed: skipped: [{ id, reason, statusCode, code }] with reason frozen (a catalog edit on a frozen version), listed (a catalog edit on a listed version), managed_toolchain (a managed toolchain row) or category_locked (the category would move the plugin into or out of security)"
+            ],
+            [
+              "GET",
+              "/plugins/toolchain/org-default",
+              "pipelines:read. The caller org's toolchain panel: `{ effective: { releaseVersion, resolvedVia }, orgDefault: { releaseVersion, setBy, setAt, reason } \\",
+              "null, inheritedFrom, canary: { member, releaseVersion, effective }, platformDefault, counts: { pipelines, pinned, behind }, pinnedReleases }. pinnedReleases is [{ releaseVersion, pipelines }]: each release the org's pipelines pin, newest first, at most 100 (a pin that is not a MAJOR.MINOR.PATCH version is counted in counts.pinned` but never listed)"
+            ],
+            [
+              "GET",
+              "/plugins/toolchain/eligible",
+              "pipelines:read. { platformDefault, releases, retiredInUse }. releases: what the caller may pin or set, newest first. retiredInUse: the yanked or deprecated releases the org still runs (its own or inherited default, the platform default, or one of its newest 100 pins), never choosable. Each row is { releaseVersion, status, relation, toolchain: { pipelineManager, awsCdk, cdkAssets, node }, releaseNotes, scan: { scannedAt, criticalFixable, highFixable, kev } }; status is default \\",
+              "canary \\",
+              "available in releases, deprecated \\",
+              "yanked in retiredInUse; relation is newer \\",
+              "current \\",
+              "older against the platform default"
+            ],
+            [
+              "POST",
+              "/plugins/toolchain/releases/:v/deprecate",
+              "System org Toolchain console. Deprecate ({}) or un-deprecate ({ deprecated: false }) both halves of a release. Deprecating the current platform default → 409 TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE; promote another release first"
             ],
             [
               "POST",

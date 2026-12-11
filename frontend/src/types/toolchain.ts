@@ -40,6 +40,8 @@ export interface ToolchainOrgDefaultView {
   canary: { member: boolean; releaseVersion: string | null; effective: boolean };
   platformDefault: string | null;
   counts: { pipelines: number; pinned: number; behind: number };
+  /** Each release this org's pipelines pin, with how many, newest first. */
+  pinnedReleases: Array<{ releaseVersion: string; pipelines: number }>;
 }
 
 /** One history row, newest first; `releaseVersion: null` = "followed the platform default". */
@@ -79,7 +81,10 @@ export interface ToolchainRelease {
 /** `GET /plugins/toolchain/eligible`. */
 export interface ToolchainEligibleView {
   platformDefault: string | null;
+  /** The releases the org may pin or set, newest first. */
   releases: ToolchainRelease[];
+  /** Deprecated or yanked releases the org still runs (its own default or a pin): shown, never choosable. */
+  retiredInUse: ToolchainRelease[];
 }
 
 /** A server warning on a write: a plain sentence, or a coded one. */

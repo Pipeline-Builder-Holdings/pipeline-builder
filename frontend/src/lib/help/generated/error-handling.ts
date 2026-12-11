@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 52716b092f42f0f9bf230bf2ec771daf3e579afb8b7ca193d05ae49be23e4398
+// SOURCE-SHA256: d8af78c09228e2e5278179ebdc4ce2beb9d973af67fa60a1b826526ec137cafb
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -610,6 +610,11 @@ export const errorHandlingTopic: HelpTopic = {
               "TOOLCHAIN_DEFAULT_CHANGED",
               "409",
               "System org: setting the platform default with an expectedCurrentDefault that no longer matches. details: expectedCurrentDefault, currentDefault"
+            ],
+            [
+              "TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE",
+              "409",
+              "System org: deprecating the current platform default. Every org following it would be told to move off it with nowhere to go; set another default first. details.releaseVersion"
             ],
             [
               "TOOLCHAIN_DEFAULT_REQUIRED",

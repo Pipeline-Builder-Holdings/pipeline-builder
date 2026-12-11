@@ -88,16 +88,22 @@ export function toolchainVersionsText(t: ToolchainRelease['toolchain']): string 
 /**
  * The hygiene warnings for an org default (or a pipeline pin): yanked,
  * deprecated, vulnerable, or more than K releases behind the platform default.
- * A release missing from the eligible list is reported as no longer eligible.
+ * `releases` is the eligible list (what "behind" counts); `retiredInUse` the
+ * deprecated / yanked releases the org still runs. A release in neither is
+ * reported as no longer offered. `retired: false` leaves out the yanked /
+ * deprecated sentence, for a surface that says so on the release itself.
  */
-export function releaseWarnings(version: string, platformDefault: string | null, releases: ToolchainRelease[]): string[] {
+export function releaseWarnings(
+  version: string, platformDefault: string | null, releases: ToolchainRelease[], retiredInUse: readonly ToolchainRelease[],
+  opts: { retired: boolean } = { retired: true },
+): string[] {
   const out: string[] = [];
-  const r = releases.find((x) => x.releaseVersion === version);
+  const r = releases.find((x) => x.releaseVersion === version) ?? retiredInUse.find((x) => x.releaseVersion === version);
   if (!r) {
     out.push(`Release ${version} is no longer offered. It keeps resolving, but choose another release.`);
   } else {
-    if (r.status === 'yanked') out.push(`Release ${version} was yanked. It keeps resolving, but move to another release.`);
-    if (r.status === 'deprecated') out.push(`Release ${version} is deprecated.`);
+    if (opts.retired && r.status === 'yanked') out.push(`Release ${version} was yanked. It keeps resolving, but move to another release.`);
+    if (opts.retired && r.status === 'deprecated') out.push(`Release ${version} is deprecated.`);
     if (isScanVulnerable(r.scan)) out.push(`Release ${version} has ${scanSummaryText(r.scan)} findings.`);
   }
   const behind = releasesBehind(version, platformDefault, releases);

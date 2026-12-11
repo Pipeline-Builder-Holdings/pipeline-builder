@@ -162,6 +162,8 @@ export enum ErrorCode {
   STEP_EXEMPTION_STALE = 'STEP_EXEMPTION_STALE',
   /** Yanking the platform default with no live previous default to restore. */
   TOOLCHAIN_DEFAULT_REQUIRED = 'TOOLCHAIN_DEFAULT_REQUIRED',
+  /** Deprecating the current platform default: promote another release first. */
+  TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE = 'TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE',
   /** `expectedCurrentDefault` did not match the current platform default. */
   TOOLCHAIN_DEFAULT_CHANGED = 'TOOLCHAIN_DEFAULT_CHANGED',
   /** A second fresh-install initial-default call. */
@@ -433,6 +435,7 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.STEP_EXEMPTION_STALE]: 409,
   [ErrorCode.TOOLCHAIN_NO_DEFAULT]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_REQUIRED]: 409,
+  [ErrorCode.TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_CHANGED]: 409,
   [ErrorCode.TOOLCHAIN_INITIAL_ALREADY_SET]: 409,
   [ErrorCode.TOOLCHAIN_GUARD_UNSCANNED]: 409,
