@@ -1,6 +1,6 @@
 # Rails Ruby Template
 
-**Repository:** [m9sh/hello-world-rails](https://github.com/m9sh/hello-world-rails)
+**Repository:** [Pipeline-Builder-Holdings/hello-world-rails](https://github.com/Pipeline-Builder-Holdings/hello-world-rails), our fork of [m9sh/hello-world-rails](https://github.com/m9sh/hello-world-rails) with its dependencies updated so every step in this template passes
 **Language:** Ruby
 **Build Tool:** Bundler / Rails
 
@@ -73,9 +73,9 @@ Source -> Synth -> SecurityScan
 
 ## Key Configuration
 
-- **`brakeman`** and **`bundler-audit`** run as **`pre`** steps with **`warn`**
-  failure behavior (findings do not block the pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+- **`brakeman`** and **`bundler-audit`** run as **`pre`** steps; a
+  finding fails the pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 
 ## Extending This Template

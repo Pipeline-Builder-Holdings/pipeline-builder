@@ -113,12 +113,12 @@ Or pick the template from the dashboard's golden-path catalog and fill in the in
 
 | Template | Language | Source Repo | Stages |
 |----------|----------|-------------|--------|
-| [react-javascript](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/react-javascript) | JS/TS | sitek94/vite-deploy-demo | Build, Security |
+| [react-javascript](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/react-javascript) | JS/TS | Pipeline-Builder-Holdings/vite-deploy-demo (fork of sitek94/vite-deploy-demo) | Build, Security |
 | [spring-boot-java](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/spring-boot-java) | Java | dstar55/docker-hello-world-spring-boot | Build |
 | [django-python](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/django-python) | Python | django-ve/django-helloworld | Security |
-| [gin-golang](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/gin-golang) | Go | lamhotsimamora/Hello-World-Golang-Gin | Build, Security |
-| [axum-rust](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/axum-rust) | Rust | ChiefTechDev/Rust-Axum-Hello-World | Build, Security |
-| [rails-ruby](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/rails-ruby) | Ruby | m9sh/hello-world-rails | Security |
+| [gin-golang](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/gin-golang) | Go | Pipeline-Builder-Holdings/Hello-World-Golang-Gin (fork of lamhotsimamora/Hello-World-Golang-Gin) | Build, Security |
+| [axum-rust](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/axum-rust) | Rust | Pipeline-Builder-Holdings/Rust-Axum-Hello-World (fork of ChiefTechDev/Rust-Axum-Hello-World) | Build, Security |
+| [rails-ruby](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/rails-ruby) | Ruby | Pipeline-Builder-Holdings/hello-world-rails (fork of m9sh/hello-world-rails) | Security |
 | [aspnetcore-dotnet](https://github.com/Pipeline-Builder-Holdings/pipeline-builder/tree/main/deploy/samples/templates/aspnetcore-dotnet) | C#/.NET | Azure-Samples/dotnetcore-docs-hello-world | Build, Security |
 
 ### Anatomy of a `template.json`

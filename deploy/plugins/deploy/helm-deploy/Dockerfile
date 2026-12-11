@@ -20,7 +20,7 @@ ARG HELM_VERSION=4.3.2
 ARG KUBECTL_COMMIT=f81a9c5f95912fd97b7c8aa4966301aeae84a253
 ARG KUBECTL_XNET_VERSION=0.63.0
 # Same pinned toolchain as api/plugin's tools stage (toolchain-drift-contract).
-ARG GO_IMAGE=golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 
 FROM ${GO_IMAGE} AS kubectl-build
 ARG KUBECTL_VERSION

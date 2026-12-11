@@ -28,15 +28,23 @@ RUN apt-retry-install build-essential
 # api/plugin and api/image-registry are service images and move with a service
 # release.
 #
+# 1.27.4 -> 1.27.5 (2026-12-11): 1.27.4's stdlib carries GO-2026-7052
+# (net/http/internal/http2: ReverseProxy trailer CPU exhaustion) and
+# GO-2026-7038 (encoding/json: unbounded memory from decode errors), both fixed
+# in go1.27.5. govulncheck flagged them in any Go code that reaches net/http or
+# encoding/json, so the gin-golang sample failed fleet-wide. Every GO_IMAGE pin
+# (_trivy-base, docker-lint, cloudformation, k6, azure-/gcloud-/helm-/kubectl-deploy,
+# api/plugin, api/image-registry) moved with it.
+#
 # The places Go is pinned move TOGETHER and are meant to stay equal — here, plus
-# GO_IMAGE in api/plugin/Dockerfile and api/image-registry/Dockerfile. They are
-# separate pins because one is a tarball and two are images, not because they
+# every GO_IMAGE (api/plugin, api/image-registry and the plugin builder stages). They are
+# separate pins because one is a tarball and the rest are images, not because they
 # may differ. 1.26.x is the other supported line if a 1.26 pin is ever
 # wanted. GOPATH (module cache + `go install`
 # target) is owned by the plugin user so builds and `go install` work non-root.
-ARG GO_VERSION=1.27.4
-ARG GO_SHA256_AMD64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
-ARG GO_SHA256_ARM64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+ARG GO_VERSION=1.27.5
+ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 ENV GO_HOME=/opt/go-sdk
 ENV GOPATH=/opt/go
 RUN set -eux; \

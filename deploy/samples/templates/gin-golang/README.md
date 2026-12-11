@@ -1,6 +1,6 @@
 # Gin Golang Template
 
-**Repository:** [lamhotsimamora/Hello-World-Golang-Gin](https://github.com/lamhotsimamora/Hello-World-Golang-Gin)
+**Repository:** [Pipeline-Builder-Holdings/Hello-World-Golang-Gin](https://github.com/Pipeline-Builder-Holdings/Hello-World-Golang-Gin), our fork of [lamhotsimamora/Hello-World-Golang-Gin](https://github.com/lamhotsimamora/Hello-World-Golang-Gin) with its dependencies updated so every step in this template passes
 **Language:** Go
 **Build Tool:** go build
 
@@ -76,9 +76,9 @@ Source -> Synth -> BuildAndPackage -> SecurityScan
 
 - **`go-compile`** runs as a **`pre`** step with `CGO_ENABLED=0`, `GOOS=linux`,
   `GOARCH=amd64` — a statically linked binary that runs in a scratch/distroless image
-- **`govulncheck`** and **`gosec`** run as **`pre`** steps with **`warn`** failure
-  behavior (findings do not block the pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+- **`govulncheck`** and **`gosec`** run as **`pre`** steps; a reachable vulnerability
+  or a gosec finding fails the pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 
 ## Extending This Template

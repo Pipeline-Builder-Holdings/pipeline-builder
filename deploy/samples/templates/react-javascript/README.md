@@ -1,6 +1,6 @@
 # React JavaScript Template
 
-**Repository:** [sitek94/vite-deploy-demo](https://github.com/sitek94/vite-deploy-demo)
+**Repository:** [Pipeline-Builder-Holdings/vite-deploy-demo](https://github.com/Pipeline-Builder-Holdings/vite-deploy-demo), our fork of [sitek94/vite-deploy-demo](https://github.com/sitek94/vite-deploy-demo) with its dependencies updated so every step in this template passes
 **Language:** JavaScript / TypeScript
 **Build Tool:** Vite / npm
 
@@ -77,9 +77,9 @@ Source -> Synth -> BuildAndPackage -> SecurityScan
 - **npm build** via the `nodejs-bundle` plugin (`BUILD_SCRIPT` `build`; the Node
   version is pinned by the plugin's base image) as a **`pre`** step with a
   **20-minute** timeout
-- **`npm-audit`** runs as a **`pre`** step at `AUDIT_LEVEL` **high** with **`warn`**
-  failure behavior (advisory-only vulnerabilities do not block the pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+- **`npm-audit`** runs as a **`pre`** step at `AUDIT_LEVEL` **high** ; a
+  vulnerability at high or above fails the pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 
 ## Extending This Template

@@ -77,9 +77,8 @@ Source -> Synth -> BuildAndPackage -> SecurityScan
 - **`dotnet`** build runs as a **`pre`** step on a **LARGE** CodeBuild compute type
   with a **30-minute** timeout
 - **`dotnet-security-scan`** and **`trivy`** (at `TRIVY_SEVERITY` **HIGH,CRITICAL**)
-  run as **`pre`** steps with **`warn`** failure behavior (findings do not block the
-  pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+  run as **`pre`** steps; a finding at that severity fails the pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 
 ## Extending This Template

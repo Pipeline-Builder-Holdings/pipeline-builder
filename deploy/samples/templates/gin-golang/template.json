@@ -23,7 +23,7 @@
       "source": {
         "type": "github",
         "options": {
-          "repo": "lamhotsimamora/Hello-World-Golang-Gin",
+          "repo": "Pipeline-Builder-Holdings/Hello-World-Golang-Gin",
           "branch": "main",
           "trigger": "NONE"
         }
@@ -48,7 +48,7 @@
               "name": "go-compile",
               "filter": {
                 "name": "go-compile",
-                "version": "1.0.3",
+                "version": "1.0.4",
                 "visibility": "public",
                 "isActive": true,
                 "isDefault": true
@@ -72,7 +72,7 @@
               "name": "govulncheck",
               "filter": {
                 "name": "govulncheck",
-                "version": "1.0.4",
+                "version": "1.0.5",
                 "visibility": "public",
                 "isActive": true,
                 "isDefault": true
@@ -85,7 +85,7 @@
               "name": "gosec",
               "filter": {
                 "name": "gosec",
-                "version": "1.0.4",
+                "version": "1.0.5",
                 "visibility": "public",
                 "isActive": true,
                 "isDefault": true
@@ -98,7 +98,7 @@
               "name": "git-secrets",
               "filter": {
                 "name": "git-secrets",
-                "version": "1.0.6",
+                "version": "1.0.7",
                 "visibility": "public",
                 "isActive": true,
                 "isDefault": true

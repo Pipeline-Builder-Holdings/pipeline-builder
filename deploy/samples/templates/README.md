@@ -6,12 +6,12 @@ Each folder holds one `template.json` (the body POSTed to
 
 | Template | Language | Demo repository | Stages |
 |----------|----------|-----------------|--------|
-| [react-javascript](react-javascript/) | JS/TS | sitek94/vite-deploy-demo | Build, Security |
+| [react-javascript](react-javascript/) | JS/TS | Pipeline-Builder-Holdings/vite-deploy-demo (fork of sitek94/vite-deploy-demo) | Build, Security |
 | [spring-boot-java](spring-boot-java/) | Java | dstar55/docker-hello-world-spring-boot | Build |
 | [django-python](django-python/) | Python | django-ve/django-helloworld | Security |
-| [gin-golang](gin-golang/) | Go | lamhotsimamora/Hello-World-Golang-Gin | Build, Security |
-| [axum-rust](axum-rust/) | Rust | ChiefTechDev/Rust-Axum-Hello-World | Build, Security |
-| [rails-ruby](rails-ruby/) | Ruby | m9sh/hello-world-rails | Security |
+| [gin-golang](gin-golang/) | Go | Pipeline-Builder-Holdings/Hello-World-Golang-Gin (fork of lamhotsimamora/Hello-World-Golang-Gin) | Build, Security |
+| [axum-rust](axum-rust/) | Rust | Pipeline-Builder-Holdings/Rust-Axum-Hello-World (fork of ChiefTechDev/Rust-Axum-Hello-World) | Build, Security |
+| [rails-ruby](rails-ruby/) | Ruby | Pipeline-Builder-Holdings/hello-world-rails (fork of m9sh/hello-world-rails) | Security |
 | [aspnetcore-dotnet](aspnetcore-dotnet/) | C#/.NET | Azure-Samples/dotnetcore-docs-hello-world | Build, Security |
 
 ## Anatomy of a `template.json`

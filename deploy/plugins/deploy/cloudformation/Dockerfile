@@ -8,9 +8,9 @@ ARG RAIN_VERSION=1.24.4
 # The commit the v${RAIN_VERSION} tag must resolve to (checked after clone).
 ARG RAIN_COMMIT=9b5ed0947472ec1d18e1cb79aa63fb78afe1c2df
 # Same pinned toolchain as api/plugin's tools stage.
-# Digest moved in lockstep with api/plugin + api/image-registry (2026-11-18:
-# upstream re-pushed golang:1.27.4-alpine onto alpine 3.24). Builder stage only; rain is a static CGO_ENABLED=0 binary.
-ARG GO_IMAGE=golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+# Digest moved in lockstep with api/plugin + api/image-registry (2026-12-11:
+# go1.27.5, on alpine 3.25). Builder stage only; rain is a static CGO_ENABLED=0 binary.
+ARG GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 
 # ─── rain, built from source ───
 # The v${RAIN_VERSION} release binary (latest) is built with go1.26.2, whose
