@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e7207743ccf3375780b7af470fb2a9ed3d10b7da82fe9785a11d3d9fcb73e97d
+// SOURCE-SHA256: fdd6e515e42da7b5e76b9b807717109b6c1efc03bf432a0620b9c2665ba3fc31
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -129,7 +129,8 @@ export const releaseNotesTopic: HelpTopic = {
             "Connectors report their built-in version. The connector's functions report the version compiled into their code; the stack no longer sets RUNNER_VERSION.",
             "One place to view and manage connectors. Account connectors now holds everything that was under Settings → Organization → Pipelines → Pipeline runners, which shows only a one-line summary (N connectors · default X · Manage connectors →). Each row expands to the connector's details and actions; a ranked Status column (Account changed, Unreachable, Reporting failing, Deploys off, Setup not finished, Healthy) sorts problems first; filters for Needs attention, Update available and Shared with this team, and Show revoked; a page-wide banner when a connector is not answering; Connector settings (the signing key) and Install a connector open on the page; /dashboard/runners?connector=<id> opens one connector's row, and pipeline-page errors and the deploy panel link to it; while a connector upgrades, its changes are locked, with the reason shown. See The Account connectors page.",
             "Upgrade all. With two or more of your own connectors upgradable with one click, Upgrade all upgrades them behind one step-up through the new POST /pipelines/runners/upgrades route, which answers with a result per connector (its upgrade, or why it could not start) and audits each connector's pipeline.runner.upgrade.request with a shared batchId. See Upgrading from the dashboard.",
-            "\"Pipeline runner\" is now \"connector\". The dashboard and the docs call it an account connector, or connector. API fields (runnerId, …), error codes (NO_RUNNER, …), routes (/pipelines/runners/…), environment variables and CLI names are unchanged."
+            "\"Pipeline runner\" is now \"connector\". The dashboard and the docs call it an account connector, or connector. API fields (runnerId, …), error codes (NO_RUNNER, …), routes (/pipelines/runners/…), environment variables and CLI names are unchanged.",
+            "Labelled in the AWS console. Every resource of a connector's stack is now described as a Pipeline Builder account connector and tagged pipeline-builder:component=account-connector, so it is recognizable in IAM, Lambda, CloudWatch and cost reports. Names are unchanged (the pipeline-builder-runner-<id> stack, RunnerRole, RunnerFunction), so nothing is replaced; an installed connector picks up the labels at its next upgrade. AWS Deployment lists which names still say runner."
           ]
         },
         {

@@ -21,7 +21,7 @@ const GITHUB_TOKEN_LEAVES = ['github-token', 'github-token-??????', 'github-toke
 const {
   buildAccountTemplate, CDK_BOOTSTRAP_ROLE_KINDS, DEFAULT_CDK_QUALIFIER, DEFAULT_WAF_RATE_LIMIT, pipelineActionResources, accountStackParameters,
   RUNNER_DEPLOY_BUILD_ACTIONS, RUNNER_PIPELINE_ACTIONS, RUNNER_SOURCE_LIST_ACTIONS, RUNNER_SOURCE_READ_ACTIONS, runnerFunctionName, DEPLOY_RESULT_FILE,
-  DEPLOY_TIMEOUT_MAX_MINUTES, DEPLOY_CONCURRENCY,
+  DEPLOY_TIMEOUT_MAX_MINUTES, DEPLOY_CONCURRENCY, SELF_UPGRADE_PROTECTED,
 } = await import('../src/utils/account-template.js');
 const {
   DEPLOY_BUILD_QUEUED_TIMEOUT_MINUTES, DEPLOY_BUILD_TIMEOUT_MINUTES, DEPLOY_JOB_EXPORTED_VARIABLES, DEPLOY_JOB_OVERRIDE_ENV,
@@ -472,7 +472,7 @@ describe('account-stack.json: deploys (opt-in)', () => {
   });
 
   it('its log group: the CodeBuild group name, kept 90 days', () => {
-    expect(base().Resources.DeployLogGroup.Properties).toEqual({ LogGroupName: { 'Fn::Sub': deployLogGroupName('${RunnerId}') }, RetentionInDays: 90 });
+    expect(base().Resources.DeployLogGroup.Properties).toEqual({ LogGroupName: { 'Fn::Sub': deployLogGroupName('${RunnerId}') }, RetentionInDays: 90, Tags: [{ Key: 'pipeline-builder:component', Value: 'account-connector' }] });
   });
 
   it('the deploy role: trusted by CodeBuild for THIS project only, an optional permissions boundary, a name within IAM limits', () => {
@@ -709,5 +709,36 @@ describe('buildAccountTemplate: the inspect build', () => {
     const bytes = Buffer.byteLength(JSON.stringify(tpl));
     expect(bytes).toBeGreaterThan(51_200);
     expect(bytes).toBeLessThan(1_000_000);
+  });
+});
+
+describe('the AWS console names it an account connector', () => {
+  // Names stay (stack, logical ids, function names): renaming would replace
+  // resources and orphan installed connectors. Descriptions and tags update in
+  // place, so an installed connector picks them up at its next self-upgrade.
+  const PROTECTED: readonly string[] = SELF_UPGRADE_PROTECTED;
+  const TAGGABLE = new Set([
+    'AWS::IAM::Role', 'AWS::Lambda::Function', 'AWS::Logs::LogGroup', 'AWS::SQS::Queue',
+    'AWS::KMS::Key', 'AWS::CodeBuild::Project', 'AWS::Events::Rule',
+  ]);
+  const DESCRIBED = new Set(['AWS::IAM::Role', 'AWS::Lambda::Function', 'AWS::KMS::Key', 'AWS::CodeBuild::Project', 'AWS::Events::Rule']);
+  const descText = (d: unknown): string => (typeof d === 'string' ? d : JSON.stringify(d ?? ''));
+  const resources = Object.entries(base().Resources as Record<string, Json>).filter(([id]) => !PROTECTED.includes(id));
+
+  it('tags every taggable connector resource pipeline-builder:component=account-connector', () => {
+    const untagged = resources
+      .filter(([, r]) => TAGGABLE.has(r.Type))
+      .filter(([, r]) => !(r.Properties?.Tags ?? []).some((t: Json) => t.Key === 'pipeline-builder:component' && t.Value === 'account-connector'))
+      .map(([id]) => id);
+    expect(untagged).toEqual([]);
+  });
+
+  it('describes every role, function, key, project and rule, and none says "runner"', () => {
+    const problems = resources
+      .filter(([, r]) => DESCRIBED.has(r.Type))
+      .filter(([, r]) => !r.Properties?.Description || /\brunner\b/i.test(descText(r.Properties.Description)))
+      .map(([id]) => id);
+    expect(problems).toEqual([]);
+    expect(base().Description).not.toMatch(/\bRunner \(EnableRunner\)/);
   });
 });
