@@ -2509,7 +2509,12 @@ CREATE TABLE IF NOT EXISTS pipeline_step_exemptions (
     org_id VARCHAR(255) NOT NULL,
     pipeline_id UUID NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE,
     step_key VARCHAR(255) NOT NULL,
+    -- The plugin the step resolved to when the request was filed: synth applies
+    -- the exemption only while the step still runs this name, version and image.
     plugin VARCHAR(255) NOT NULL,
+    plugin_name VARCHAR(255) NOT NULL,
+    plugin_version VARCHAR(50) NOT NULL,
+    plugin_digest VARCHAR(71),
     reason TEXT NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'pending'
            CONSTRAINT pipeline_step_exemptions_status_check
@@ -2525,6 +2530,8 @@ CREATE TABLE IF NOT EXISTS pipeline_step_exemptions (
     rejection_reason TEXT,
     revoked_by TEXT,
     revoked_at TIMESTAMPTZ,
+    -- When the requester was told the approval lapses soon (once per exemption).
+    expiry_warned_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

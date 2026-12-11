@@ -168,9 +168,10 @@ export class DeploySessionClient implements PlatformReadClient {
   }
 
   async get<T = unknown>(url: string): Promise<T> {
-    if (url === `${PIPELINE_URL}/${this.session.pipelineId}` || url === `${PIPELINE_URL}/${encodeURIComponent(this.session.pipelineId)}`) {
-      return this.send<T>('GET', 'pipeline');
-    }
+    const own = [`${PIPELINE_URL}/${this.session.pipelineId}`, `${PIPELINE_URL}/${encodeURIComponent(this.session.pipelineId)}`];
+    if (own.includes(url)) return this.send<T>('GET', 'pipeline');
+    // synth's read of the pipeline's active scan-step exemptions (fetchActiveStepExemptions).
+    if (own.some((base) => url === `${base}/step-exemptions?active=true`)) return this.send<T>('GET', 'step-exemptions');
     return this.refuse('GET', url);
   }
 

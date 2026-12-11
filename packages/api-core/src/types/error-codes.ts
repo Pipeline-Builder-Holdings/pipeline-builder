@@ -156,6 +156,10 @@ export enum ErrorCode {
   STEP_EXEMPTION_SELF_APPROVE = 'STEP_EXEMPTION_SELF_APPROVE',
   /** The exemption is no longer pending (decided, revoked or lapsed). */
   STEP_EXEMPTION_NOT_PENDING = 'STEP_EXEMPTION_NOT_PENDING',
+  /** An exemption was requested with a machine credential (service account, access key): a person must ask. */
+  STEP_EXEMPTION_HUMAN_REQUIRED = 'STEP_EXEMPTION_HUMAN_REQUIRED',
+  /** The exempted step was removed, is no longer a security step, or now runs a different plugin or version. */
+  STEP_EXEMPTION_STALE = 'STEP_EXEMPTION_STALE',
   /** Yanking the platform default with no live previous default to restore. */
   TOOLCHAIN_DEFAULT_REQUIRED = 'TOOLCHAIN_DEFAULT_REQUIRED',
   /** `expectedCurrentDefault` did not match the current platform default. */
@@ -425,6 +429,8 @@ export const ErrorCodeStatus: Record<ErrorCode, number> = {
   [ErrorCode.STEP_EXEMPTION_EXISTS]: 409,
   [ErrorCode.STEP_EXEMPTION_SELF_APPROVE]: 403,
   [ErrorCode.STEP_EXEMPTION_NOT_PENDING]: 409,
+  [ErrorCode.STEP_EXEMPTION_HUMAN_REQUIRED]: 403,
+  [ErrorCode.STEP_EXEMPTION_STALE]: 409,
   [ErrorCode.TOOLCHAIN_NO_DEFAULT]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_REQUIRED]: 409,
   [ErrorCode.TOOLCHAIN_DEFAULT_CHANGED]: 409,

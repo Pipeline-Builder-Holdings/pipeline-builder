@@ -370,3 +370,38 @@ describe('pipeline description / keywords bounds', () => {
     expect(update(over).success).toBe(true);
   });
 });
+
+describe('StageSchema: each step label unique within its stage', () => {
+  const withSteps = (steps: Array<Record<string, unknown>>) => ({
+    project: 'demo',
+    organization: 'acme',
+    props: {
+      project: 'demo',
+      organization: 'acme',
+      synth: { plugin: { name: 'cdk-synth' } },
+      stages: [{ stageName: 'Security', steps }, { stageName: 'Other', steps: [{ plugin: { name: 'npm-audit' } }] }],
+    },
+  });
+
+  it('refuses two steps sharing `<stage>/<alias ?? name>`, pointing at the second', () => {
+    for (const steps of [
+      [{ plugin: { name: 'npm-audit' } }, { plugin: { name: 'npm-audit' } }],
+      [{ plugin: { name: 'snyk', alias: 'scan' } }, { plugin: { name: 'npm-audit', alias: 'scan' } }],
+      [{ plugin: { name: 'npm-audit', alias: 'npm-audit' } }, { plugin: { name: 'npm-audit' } }],
+    ]) {
+      const result = PipelineCreateSchema.safeParse(withSteps(steps));
+      expect(result.success).toBe(false);
+      const issue = result.error!.issues.find((i) => /appears twice/.test(i.message));
+      expect(issue?.path).toEqual(['props', 'stages', 0, 'steps', 1, 'plugin', 'alias']);
+      expect(issue?.message).toMatch(/Security\/(npm-audit|scan)/);
+    }
+  });
+
+  it('accepts the same plugin twice with distinct aliases, under another publisher, or in another stage', () => {
+    expect(PipelineCreateSchema.safeParse(withSteps([
+      { plugin: { name: 'npm-audit' } },
+      { plugin: { name: 'npm-audit', alias: 'npm-audit-prod' } },
+      { plugin: { name: 'npm-audit', publisher: 'acme' } },
+    ])).success).toBe(true);
+  });
+});

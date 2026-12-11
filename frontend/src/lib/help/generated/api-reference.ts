@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 45ce5678818554247d76aa474debd73b0212fd0d9e05c2aad9a2549e52692711
+// SOURCE-SHA256: f2e8f9e92f6bf601c7c27627f7310cec501381eb7bd18c65918c2fcd2b820a19
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -363,24 +363,31 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "`/pipelines/step-exemptions[?status=pending\\",
+              "active\\",
+              "all]`",
+              "The org's scan-step exemptions across its pipelines, newest first, at most 200 (the approver queue): pending (awaiting a decision, unexpired), active (approved, unexpired) or all (default); each as below plus pipelineName and project. Another status is 400 VALIDATION_ERROR (pipelines:read)"
+            ],
+            [
+              "GET",
               "/pipelines/:id/step-exemptions[?active=true]",
-              "The pipeline's scan-step exemptions (the break-glass for a failing security step), newest first, each with its status (pending, approved, rejected, revoked, expired) and active. ?active=true answers only the approved, unexpired ones as synth applies them (stepKey, plugin, expiresAt, requestedBy, approvedBy, approval) (pipelines:read)"
+              "The pipeline's scan-step exemptions (the break-glass for a failing security step), newest first, each with its status (pending, approved, rejected, revoked, expired) and active. Each carries the plugin it was granted for (pluginName, pluginVersion, pluginDigest). ?active=true answers only the approved, unexpired ones as synth applies them (stepKey, plugin, pluginName, pluginVersion, pluginDigest, expiresAt, requestedBy, approvedBy, approval); a sole_member approval is re-checked against the account first and revoked once the account has a second seat, an invitation or a team (pipelines:read)"
             ],
             [
               "POST",
               "/pipelines/:id/step-exemptions",
-              "Ask to exempt ONE security step: { stepKey, reason, days } (stepKey is <stageName>/<alias ?? name>, reason 10–2000 characters, days 1–14). 400 STEP_EXEMPTION_NOT_ALLOWED for a step not in the pipeline or not a security step; 409 STEP_EXEMPTION_EXISTS when the step already has a pending or approved one (pipelines:write)"
+              "Ask to exempt ONE security step: { stepKey, reason, days } (stepKey is <stageName>/<alias ?? name>, reason 10–2000 characters, days 1–14). 400 STEP_EXEMPTION_NOT_ALLOWED for a step not in the pipeline or not a security step; 409 STEP_EXEMPTION_EXISTS when the step already has a pending or approved one; 403 STEP_EXEMPTION_HUMAN_REQUIRED for a service account or an access key (a person must ask). Records the plugin, version and image digest the step resolves to (pipelines:write)"
             ],
             [
               "PUT",
               "/pipelines/:id/step-exemptions/:exemptionId/review",
               "Approve or reject a pending request: `{ decision: 'approved' \\",
-              "'rejected', rejectionReason? }. Two-person rule: the requester can't approve their own (403 STEP_EXEMPTION_SELF_APPROVE) unless they are an admin and the sole member of a single-seat account with no teams and no pending invitation (approval: 'sole_member'); the requester may always reject (withdraw) theirs. 409 STEP_EXEMPTION_NOT_PENDING once decided, revoked or lapsed (compliance:write`, aal2, step-up)"
+              "'rejected', rejectionReason? }. Two-person rule: the requester can't approve their own (403 STEP_EXEMPTION_SELF_APPROVE) unless they are an admin and the sole member of a single-seat account with no teams and no pending invitation (approval: 'sole_member'). An approval re-checks the request: 409 STEP_EXEMPTION_STALE when the step is gone, no longer a security step, or runs another plugin, version or image (a rejection needs no re-check). 409 STEP_EXEMPTION_NOT_PENDING once decided, revoked or lapsed. A requester withdraws their own request with DELETE, below (compliance:write`, aal2, step-up)"
             ],
             [
               "DELETE",
               "/pipelines/:id/step-exemptions/:exemptionId",
-              "Revoke a pending or approved exemption; the step blocks again from the next run (pipelines:write)"
+              "Revoke a pending or approved exemption (how a requester withdraws theirs); the step blocks again from the next synth / run. An execution already running keeps it until its expiry at the latest: the exempted step's build enforces the expiry itself (pipelines:write)"
             ],
             [
               "GET",
@@ -2426,7 +2433,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "93 routes, from frontend/src/generated/route-table/pipeline.json."
+          "content": "95 routes, from frontend/src/generated/route-table/pipeline.json."
         },
         {
           "type": "table",
@@ -2930,6 +2937,13 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "/pipelines/runner/deploys/:requestId/step-exemptions",
+              "no bearer token",
+              "—",
+              "—"
+            ],
+            [
+              "GET",
               "/pipelines/runner/runners/:runnerId/jwks.json",
               "no bearer token",
               "—",
@@ -3079,6 +3093,13 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/pipelines/source-options",
               "pipelines:write",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "GET",
+              "/pipelines/step-exemptions",
+              "pipelines:read",
               "apiCalls",
               "—"
             ],

@@ -52,7 +52,7 @@ function SecurityUpsell() {
           <h4 className="text-base font-semibold text-fg">{meta.label} &mdash; security reports</h4>
           <p className="max-w-md text-sm text-fg-muted">
             Track open vulnerabilities by severity, known-exploited findings, time to fix, expiring risk
-            acceptances, and the compliance verdict trend. {meta.description}.
+            acceptances, exempted scan steps, and the compliance verdict trend. {meta.description}.
           </p>
           <LinkButton href="/dashboard/usage?tab=billing&highlight=advanced_reporting" size="sm" className="mt-1">
             Unlock Advanced Reporting
@@ -67,9 +67,9 @@ function SecurityUpsell() {
 export function VulnerabilityPanel({ loading, data }: { loading: boolean; data: VulnerabilityExposureReport | null }) {
   if (loading && !data) return <><StatCardSkeleton count={4} /><SectionCardSkeleton /></>;
   if (!data) return <ReportEmpty text="No vulnerability data yet" />;
-  const { open, scanners, timeToFix, trend, totals, expiringAcceptances } = data;
+  const { open, scanners, timeToFix, trend, totals, expiringAcceptances, stepExemptions } = data;
   const nothing = open.exposures === 0 && scanners.reports === 0 && totals.new === 0 && totals.fixed === 0
-    && expiringAcceptances.count === 0;
+    && expiringAcceptances.count === 0 && stepExemptions.active === 0;
   const severityRows = [
     { source: 'Plugin images (open)', critical: open.critical, high: open.high, medium: open.medium, low: open.low, kev: open.kev },
     { source: 'Pipeline scanners (latest)', critical: scanners.critical, high: scanners.high, medium: scanners.medium, low: scanners.low, kev: scanners.kev },
@@ -82,17 +82,19 @@ export function VulnerabilityPanel({ loading, data }: { loading: boolean; data: 
           <ExportCSVButton data={severityRows} filename="vulnerability-severity" />
           <ExportCSVButton data={trend.map((t) => ({ period: periodLabel(t.period), new: t.new, fixed: t.fixed }))} filename="vulnerability-new-vs-fixed" />
           <ExportCSVButton data={expiringAcceptances.items.map((i) => ({ ...i }))} filename="vulnerability-expiring-acceptances" />
+          <ExportCSVButton data={stepExemptions.items.map((i) => ({ ...i }))} filename="vulnerability-scan-step-exemptions" />
         </div>
       </div>
       {nothing ? (
         <ReportEmpty text="No vulnerability findings in this range" />
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
             <StatCard variant="detailed" label="Open critical" value={open.critical} sub={`${open.high} high · ${open.pipelines} pipeline${open.pipelines === 1 ? '' : 's'}`} />
             <StatCard variant="detailed" label="Known exploited (KEV)" value={open.kev + scanners.kev} sub={`${open.kev} in plugin images · ${scanners.kev} from scanners`} />
             <StatCard variant="detailed" label="Median time to fix" value={fmtSeconds(timeToFix.medianSeconds)} sub={`p90 ${fmtSeconds(timeToFix.p90Seconds)} · n = ${timeToFix.n}`} />
             <StatCard variant="detailed" label="Acceptances expiring ≤30d" value={expiringAcceptances.count} />
+            <StatCard variant="detailed" label="Active scan-step exemptions" value={stepExemptions.active} sub="Security steps not blocking their pipeline" />
           </div>
           <Card className="mt-4 overflow-x-auto">
             <table className="w-full text-sm">
@@ -127,6 +129,22 @@ export function VulnerabilityPanel({ loading, data }: { loading: boolean; data: 
                   {expiringAcceptances.items.map((i) => (
                     <tr key={`${i.pipelineId}:${i.plugin}:${i.version}`}>
                       <td>{i.pipelineName ?? i.pipelineId}</td><td>{i.plugin}</td><td>{i.version}</td><td>{fmtDate(i.acceptedUntil)}</td><td>{i.daysLeft}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Card>
+          )}
+          {stepExemptions.items.length > 0 && (
+            <Card className="mt-4 overflow-x-auto">
+              <table className="w-full text-sm">
+                <caption className="text-left font-medium text-fg">Scan steps exempted (not blocking)</caption>
+                <thead><tr className="text-left text-fg-muted"><th>Pipeline</th><th>Step</th><th>Plugin</th><th>Version</th><th>Expires</th><th>Days left</th><th>Approval</th></tr></thead>
+                <tbody>
+                  {stepExemptions.items.map((i) => (
+                    <tr key={`${i.pipelineId}:${i.stepKey}`}>
+                      <td>{i.pipelineName ?? i.pipelineId}</td><td className="font-mono text-xs">{i.stepKey}</td><td>{i.plugin}</td><td>{i.pluginVersion}</td>
+                      <td>{fmtDate(i.expiresAt)}</td><td>{i.daysLeft}</td><td>{i.approval === 'sole_member' ? 'Sole member' : 'Two-person'}</td>
                     </tr>
                   ))}
                 </tbody>

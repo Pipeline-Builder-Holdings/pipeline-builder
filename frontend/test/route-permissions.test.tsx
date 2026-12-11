@@ -969,6 +969,82 @@ const CONTROLS: Control[] = [
     },
   },
   {
+    control: 'Request / withdraw / revoke a scan-step exemption (pipeline page, Plugin security tab)',
+    file: 'pages/dashboard/pipelines/[id].tsx',
+    // The page passes canWritePipeline (pipelines:write + ownership) as the
+    // tab's `canWrite`; the panel's Request exemption / Withdraw / Revoke stay
+    // visible but inert without it. The list read rides the page's read gate.
+    gateFiles: ['src/components/pipeline/security/PipelineSecurityTab.tsx', 'src/components/pipeline/security/StepExemptionsPanel.tsx'],
+    permissions: ['pipelines:write'],
+    pagePermissions: ['pipelines:read'],
+    page: '/dashboard/pipelines/[id]',
+    routes: [
+      'pipeline GET /pipelines/:id/step-exemptions',
+      'pipeline POST /pipelines/:id/step-exemptions',
+      'pipeline DELETE /pipelines/:id/step-exemptions/:exemptionId',
+    ],
+    behaviour: {
+      mount: page('../pages/dashboard/pipelines/[id]'),
+      router: { query: { id: 'p1', tab: 'security' }, pathname: '/dashboard/pipelines/[id]' },
+      api: {
+        getPipelineById: { pipeline: { id: 'p1', pipelineName: 'p', organizationId: 'org-1', visibility: 'private', createdBy: 'u1' } },
+        listPipelineStepExemptions: { exemptions: [] },
+        getPipelineSecurity: { pipeline: { id: 'p1', name: 'p' }, severity: 'ok', steps: [], buildImage: null, exposures: [] },
+        getPipelineRemediationUpgrades: raw({ success: false, message: 'not under test' }),
+        previewPluginUpgrades: raw({ success: false, message: 'not under test' }),
+        getPipelineSecurityReports: raw({ success: false, message: 'not under test' }),
+      },
+      absence: 'disabled',
+      find: button(/^request exemption$/i),
+    },
+  },
+  {
+    control: 'Approve / reject a scan-step exemption (Compliance → Scan-step exemptions, and the pipeline page)',
+    file: 'pages/dashboard/compliance.tsx',
+    // The page passes can('compliance:write') as `canManage`; the queue (and the
+    // pipeline page's panel, canReview) render Approve / Reject only with it,
+    // behind the shared step-up dialog. The route also wants an aal2 session:
+    // a single-factor one is told so in place (Approve disabled with the reason).
+    gateFiles: [
+      'src/components/compliance/ComplianceDashboard.tsx', 'src/components/compliance/StepExemptionQueue.tsx',
+      'src/components/step-exemptions/StepExemptionReview.tsx', 'src/components/pipeline/security/StepExemptionsPanel.tsx',
+    ],
+    permissions: ['compliance:write', 'pipelines:read'],
+    stepUp: true,
+    minAssurance: 2,
+    routes: ['pipeline PUT /pipelines/:id/step-exemptions/:exemptionId/review'],
+    behaviour: {
+      mount: page('../pages/dashboard/compliance'),
+      router: { query: { view: 'step-exemptions' }, pathname: '/dashboard/compliance' },
+      api: {
+        listOrgStepExemptions: {
+          exemptions: [{
+            id: 'se1', pipelineId: 'p1', pipelineName: 'web', project: 'web', stepKey: 'build/trivy', plugin: 'trivy',
+            pluginName: 'trivy', pluginVersion: '1.0.0', pluginDigest: null, reason: 'vendor fix due next week', status: 'pending',
+            active: false, expiresAt: '2099-01-01T00:00:00Z', requestedBy: 'u2', requestedAt: '2026-12-01T00:00:00Z',
+            decidedBy: null, decidedAt: null, approval: null, rejectionReason: null, revokedBy: null, revokedAt: null,
+          }],
+        },
+      },
+      gatedOn: 'compliance:write',
+      find: button(/^approve$/i),
+    },
+  },
+  {
+    control: 'Scan-step exemption queue (Compliance → Scan-step exemptions)',
+    file: 'src/components/compliance/ComplianceDashboard.tsx',
+    // The queue reads the org's pipelines' exemptions, so its sub-tab is offered
+    // only with pipelines:read (the page passes can('pipelines:read')).
+    gateFiles: ['pages/dashboard/compliance.tsx', 'src/components/compliance/StepExemptionQueue.tsx'],
+    permissions: ['pipelines:read'],
+    routes: ['pipeline GET /pipelines/step-exemptions'],
+    behaviour: {
+      mount: page('../pages/dashboard/compliance'),
+      router: { query: { view: 'exemptions' }, pathname: '/dashboard/compliance' },
+      find: button(/^scan-step exemptions$/i),
+    },
+  },
+  {
     control: 'Find connector again (pipeline page, Deployment card)',
     file: 'pages/dashboard/pipelines/[id].tsx',
     gateFiles: ['src/components/pipeline/RunnerLinkStatus.tsx'],
@@ -3188,22 +3264,6 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     category: 'same-control',
     coveredBy: 'Run / cancel a pipeline execution',
     why: 'Per-report "Remove" in the Plugin security tab\'s Artifact security reports card (src/components/pipeline/security/ArtifactSecurityReportsCard.tsx, api.deletePipelineSecurityReport), behind a ConfirmDialog: disabled with a reason unless canWritePipeline (pipelines:write + ownership), the same gate and page as Run pipeline. Clears one (tool, stage) slot a pipeline no longer writes; audited pipeline.security_report.delete.',
-  },
-  'pipeline GET /pipelines/:id/step-exemptions': {
-    category: 'no-ui',
-    why: 'Scan-step exemptions (the break-glass for a failing security step). Read by `pipeline-manager pipeline synth` (?active=true) to run an exempted step as non-blocking; the dashboard screen arrives with the next change. pipelines:read, own org only.',
-  },
-  'pipeline POST /pipelines/:id/step-exemptions': {
-    category: 'no-ui',
-    why: 'Request a scan-step exemption (one security step, a reason, at most 14 days); pipelines:write, audited pipeline.step_exemption.request. API/CLI only until the dashboard screen lands.',
-  },
-  'pipeline DELETE /pipelines/:id/step-exemptions/:exemptionId': {
-    category: 'no-ui',
-    why: 'Revoke a pending or approved scan-step exemption (makes the pipeline stricter); pipelines:write, audited pipeline.step_exemption.revoke. API/CLI only until the dashboard screen lands.',
-  },
-  'pipeline PUT /pipelines/:id/step-exemptions/:exemptionId/review': {
-    category: 'no-ui',
-    why: 'Approve or reject a scan-step exemption: compliance:write + aal2 + step-up, and the two-person rule (the requester may approve only as the sole member of a single-seat account). Audited pipeline.step_exemption.approve / reject. API/CLI only until the dashboard screen lands.',
   },
   'platform GET /internal/approvals/:orgId/context': {
     category: 'machine-only',

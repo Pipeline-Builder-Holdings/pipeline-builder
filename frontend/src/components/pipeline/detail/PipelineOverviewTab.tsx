@@ -17,6 +17,7 @@ import { RunnerLinkRow, type useRunnerLink } from '@/components/pipeline/RunnerL
 import type { PipelineDeployment } from '@/lib/api/domains/pipelines';
 import type { PipelineWithRegistration } from './pipeline-detail-model';
 import { PanelLoading } from '@/components/ui/Loading';
+import { StepExemptionsNotice } from './StepExemptionsNotice';
 
 // Loaded on first render, as its own chunk.
 const ScorecardCard = dynamic(() => import('@/components/pipeline/ScorecardCard').then((mod) => mod.ScorecardCard), { loading: PanelLoading });
@@ -29,11 +30,15 @@ interface PipelineOverviewTabProps {
   canEdit: boolean;
   memberNames: Record<string, string>;
   onFindRunnerAgain: () => void;
+  /** Switch to the Plugin security tab (where scan-step exemptions are managed). */
+  onOpenSecurity: () => void;
 }
 
-export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, runnerLink, canEdit, memberNames, onFindRunnerAgain }: PipelineOverviewTabProps) {
+export function PipelineOverviewTab({ pipeline, deployment, stackConsoleUrl, runnerLink, canEdit, memberNames, onFindRunnerAgain, onOpenSecurity }: PipelineOverviewTabProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {/* Security scan steps exempted (or waiting to be): hidden when there are none. */}
+      <StepExemptionsNotice pipelineId={pipeline.id} onOpenSecurity={onOpenSecurity} />
       {/* Per-pipeline maturity scorecard (renders only when advanced_reporting is on) */}
       <ScorecardCard pipelineId={pipeline.id} />
       {/* Cross-resource context: plugins used + live compliance posture */}

@@ -103,6 +103,12 @@ const StageStepSchema = z.object({
  * Stage schema. `passthrough()` like its siblings: a strict-by-default object
  * here stripped every undeclared stage field before storage — including
  * `environment`, which marks a stage as a DORA deploy.
+ *
+ * Each step's label (`<stageName>/<alias ?? [publisher/]name>`, pipeline-core
+ * `pluginStepLabel`) must be unique within its stage: it is the key a step's
+ * scan-step exemption, security reports, runtime checks and step manifest
+ * name it by, so two steps sharing one would let an exemption granted for one
+ * apply to the other. Give the second an `alias`.
  */
 const StageSchema = z.object({
   stageName: z.string().min(1),
@@ -110,7 +116,23 @@ const StageSchema = z.object({
   /** Deploy environment this stage targets (DORA deploy attribution, `pb.deploys`). */
   environment: z.string().min(1).max(64).optional(),
   steps: z.array(StageStepSchema).min(1),
-}).passthrough();
+}).passthrough().superRefine((stage, ctx) => {
+  const seen = new Map<string, number>();
+  stage.steps.forEach((step, j) => {
+    const ref = step.plugin;
+    const label = ref.alias ?? (ref.publisher ? `${ref.publisher}/${ref.name}` : ref.name);
+    const first = seen.get(label);
+    if (first === undefined) {
+      seen.set(label, j);
+      return;
+    }
+    ctx.addIssue({
+      code: 'custom',
+      path: ['steps', j, 'plugin', 'alias'],
+      message: `Step "${stage.stageName}/${label}" appears twice in stage "${stage.stageName}" (steps ${first + 1} and ${j + 1}): give one of them a distinct \`alias\`.`,
+    });
+  });
+});
 
 // ---------------------------------------------------------------------------
 // IAM role configuration (pipeline-core `RoleConfig`, core/role-types.ts)

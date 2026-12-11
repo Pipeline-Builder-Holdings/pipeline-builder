@@ -30,6 +30,18 @@ interface ExpiringAcceptance {
   daysLeft: number;
 }
 
+/** An approved, unexpired scan-step exemption: a security step that runs without stopping its pipeline. */
+interface ActiveStepExemptionItem {
+  pipelineId: string;
+  pipelineName: string | null;
+  stepKey: string;
+  plugin: string;
+  pluginVersion: string;
+  expiresAt: string;
+  daysLeft: number;
+  approval: 'two_person' | 'sole_member';
+}
+
 export interface VulnerabilityExposureReport {
   window: { from: string; to: string };
   /** When the open / KEV / expiring figures were taken: the range end, or now. */
@@ -42,6 +54,8 @@ export interface VulnerabilityExposureReport {
   trend: VulnTrendPoint[];
   totals: { new: number; fixed: number };
   expiringAcceptances: { count: number; items: ExpiringAcceptance[] };
+  /** Scan-step exemptions in force at `asOf`: the security steps that are not blocking. */
+  stepExemptions: { active: number; items: ActiveStepExemptionItem[] };
 }
 
 interface ComplianceTrendPoint {

@@ -26,6 +26,7 @@ describe('audit quick filters — definitions', () => {
     expect(isAuditQuickFilterKey('ecosystem')).toBe(true);
     expect(isAuditQuickFilterKey('moderation')).toBe(true);
     expect(isAuditQuickFilterKey('remediation')).toBe(true);
+    expect(isAuditQuickFilterKey('exemptions')).toBe(true);
     expect(isAuditQuickFilterKey('')).toBe(false);
     expect(isAuditQuickFilterKey(undefined)).toBe(false);
   });
@@ -35,7 +36,7 @@ describe('auditQuickFilterActions', () => {
   it('sends a group as one comma-separated actions list', () => {
     expect(auditQuickFilterActions('ecosystem')).toBe(AUDIT_QUICK_FILTERS.ecosystem.patterns.join(','));
     // Server-side validation accepts only action names / prefixes.
-    for (const key of ['ecosystem', 'moderation', 'remediation'] as const) {
+    for (const key of ['ecosystem', 'moderation', 'remediation', 'exemptions'] as const) {
       for (const p of AUDIT_QUICK_FILTERS[key].patterns) expect(p).toMatch(/^[a-z0-9][a-z0-9._-]*$/i);
       expect(AUDIT_QUICK_FILTERS[key].patterns.length).toBeLessThanOrEqual(25);
     }
@@ -57,5 +58,28 @@ describe('the Remediation group', () => {
 
   it('does not sweep in ordinary per-version plugin actions', () => {
     for (const a of ['plugin.delete', 'plugin.restore', 'plugin.purge', 'plugin.update']) expect(matches(a)).toBe(false);
+  });
+});
+
+describe('the Exemptions group', () => {
+  const matches = (action: string) => AUDIT_QUICK_FILTERS.exemptions.patterns
+    .some((p) => (p.endsWith('.') ? action.startsWith(p) : action === p));
+
+  it('covers every scan-step and compliance exemption action', () => {
+    for (const a of [
+      'pipeline.step_exemption.request', 'pipeline.step_exemption.approve', 'pipeline.step_exemption.reject',
+      'pipeline.step_exemption.revoke', 'compliance.exemption.request', 'compliance.exemption.approve',
+      'compliance.exemption.reject', 'compliance.exemption.revoke', 'compliance.exemption.expire',
+    ]) expect({ a, matched: matches(a) }).toEqual({ a, matched: true });
+  });
+
+  it('does not sweep in other pipeline or compliance actions', () => {
+    for (const a of ['pipeline.update', 'pipeline.security_report.delete', 'compliance.rule.create', 'compliance.scan.start']) {
+      expect(matches(a)).toBe(false);
+    }
+  });
+
+  it('is sent as one actions list', () => {
+    expect(auditQuickFilterActions('exemptions')).toBe('pipeline.step_exemption.,compliance.exemption.');
   });
 });

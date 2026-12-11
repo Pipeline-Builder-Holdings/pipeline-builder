@@ -13,6 +13,9 @@ import type { SourceOptionsDto } from '@pipeline-builder/api-core/pipeline-sourc
 import type { ApiCore } from '../core';
 import type { PipelineCheckBody, PipelineValidationReport } from '@/types/pipeline-validation';
 import type { PipelineRemediationUpgrades, PipelineRemediationUpgradeView } from '@/types/plugin-remediation';
+import type {
+  OrgStepExemptionView, StepExemptionRequestBody, StepExemptionReviewBody, StepExemptionView,
+} from '@/types/step-exemptions';
 import { buildQuery, type ProposedByOptions } from '../util';
 import { ApiError } from '../errors';
 import type {
@@ -917,6 +920,60 @@ export function pipelinesApi(core: ApiCore) {
       if (slot.stage) params.set('stage', slot.stage);
       return core.request<ApiResponse<{ pipelineId: string; tool: string; stage: string; removed: string }>>(
         `/api/pipelines/${encodeURIComponent(pipelineId)}/security-reports?${params.toString()}`, { method: 'DELETE' });
+    },
+
+    // ============================================
+    // Scan-step exemptions (api/pipeline routes/step-exemption-routes.ts)
+    // ============================================
+
+    /**
+     * The org's scan-step exemptions across its pipelines, newest first (at most
+     * 200): the Compliance approver queue. `status` narrows to pending or active
+     * (approved and unexpired); the default is all. `pipelines:read`.
+     */
+    listOrgStepExemptions: async (params: { status?: 'pending' | 'active' | 'all' } = {}, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ exemptions: OrgStepExemptionView[] }>>(
+        `/api/pipelines/step-exemptions${buildQuery(params)}`, { signal: opts?.signal });
+    },
+
+    /** One pipeline's scan-step exemptions, newest first. `pipelines:read`. */
+    listPipelineStepExemptions: async (pipelineId: string, opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<{ exemptions: StepExemptionView[] }>>(
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/step-exemptions`, { signal: opts?.signal });
+    },
+
+    /**
+     * Ask to exempt one security step for 1–14 days, with a reason (10–2000
+     * characters). `pipelines:write`; a person only (403
+     * STEP_EXEMPTION_HUMAN_REQUIRED for a machine credential). 400
+     * STEP_EXEMPTION_NOT_ALLOWED (no such step / not a security step), 409
+     * STEP_EXEMPTION_EXISTS (one is already pending or approved).
+     */
+    requestPipelineStepExemption: async (pipelineId: string, body: StepExemptionRequestBody) => {
+      return core.request<ApiResponse<{ exemption: StepExemptionView }>>(
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/step-exemptions`,
+        { method: 'POST', body: JSON.stringify(body) },
+      );
+    },
+
+    /**
+     * Approve or reject a pending request. `compliance:write`, an MFA session and
+     * a step-up (the token from `StepUpModal`). 403 STEP_EXEMPTION_SELF_APPROVE,
+     * 409 STEP_EXEMPTION_NOT_PENDING / STEP_EXEMPTION_STALE.
+     */
+    reviewPipelineStepExemption: async (pipelineId: string, exemptionId: string, body: StepExemptionReviewBody, stepUpToken?: string) => {
+      return core.request<ApiResponse<{ exemption: StepExemptionView }>>(
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/step-exemptions/${encodeURIComponent(exemptionId)}/review`,
+        { method: 'PUT', body: JSON.stringify(body), headers: core.stepUpHeader(stepUpToken) },
+      );
+    },
+
+    /** Revoke a pending (withdraw) or approved exemption; takes effect at the next synth / run. `pipelines:write`. */
+    revokePipelineStepExemption: async (pipelineId: string, exemptionId: string) => {
+      return core.request<ApiResponse<{ exemption: StepExemptionView }>>(
+        `/api/pipelines/${encodeURIComponent(pipelineId)}/step-exemptions/${encodeURIComponent(exemptionId)}`,
+        { method: 'DELETE' },
+      );
     },
 
     getAIProviders: async () => {

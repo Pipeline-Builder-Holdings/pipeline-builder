@@ -85,8 +85,20 @@ beforeEach(async () => {
     DELETE FROM compliance_scans;
     DELETE FROM compliance_exemptions;
     DELETE FROM compliance_audit_log;
+    DELETE FROM pipeline_step_exemptions;
   `));
 });
+
+/** A scan-step exemption row (pipeline service), decided at `decidedAt`. */
+async function seedStepExemption(s: { orgId?: string; pipelineId?: string; stepKey: string; status: string; decidedAt?: string; expiresAt: string; approval?: string }): Promise<void> {
+  await owner((db) => db.query(
+    `INSERT INTO pipeline_step_exemptions
+       (org_id, pipeline_id, step_key, plugin, plugin_name, plugin_version, reason, status, expires_at, requested_by, requested_at, decided_by, decided_at, approval)
+     VALUES ($1,$2,$3,'npm-audit','npm-audit','1.2.3','the org''s own reason text',$4,$5,'u-req','2026-09-20T00:00:00Z','u-app',$6,$7)`,
+    [s.orgId ?? ORG, s.pipelineId ?? PIPE_A, s.stepKey, s.status, s.expiresAt, s.decidedAt ?? '2026-09-25T00:00:00Z',
+      s.status === 'approved' ? (s.approval ?? 'two_person') : null],
+  ));
+}
 
 interface ExposureSeed {
   orgId?: string;
@@ -123,6 +135,7 @@ describe('vulnerability exposure', () => {
     expect(r.open).toEqual({ exposures: 0, pipelines: 0, critical: 0, high: 0, medium: 0, low: 0, kev: 0 });
     expect(r.timeToFix).toEqual({ n: 0, medianSeconds: null, p90Seconds: null });
     expect(r.expiringAcceptances).toEqual({ count: 0, items: [] });
+    expect(r.stepExemptions).toEqual({ active: 0, items: [] });
     // September 2026 in Monday weeks: Aug 31, Sep 7, 14, 21, 28.
     expect(r.trend.map((t) => t.period)).toEqual([
       '2026-08-31 00:00:00', '2026-09-07 00:00:00', '2026-09-14 00:00:00', '2026-09-21 00:00:00', '2026-09-28 00:00:00',
@@ -224,6 +237,30 @@ describe('vulnerability exposure', () => {
       daysLeft: 10,
     });
     expect(JSON.stringify(r)).not.toContain('someone@example.com');
+  });
+
+  it('surfaces the scan-step exemptions in force at the as-of moment, next to the acceptances', async () => {
+    await seedStepExemption({ stepKey: 'Security/npm-audit', status: 'approved', expiresAt: '2026-10-05T00:00:00Z', approval: 'sole_member' });
+    await seedStepExemption({ stepKey: 'Security/lapsed', status: 'approved', expiresAt: '2026-09-28T00:00:00Z' });
+    await seedStepExemption({ stepKey: 'Security/later', status: 'approved', decidedAt: '2026-10-02T00:00:00Z', expiresAt: '2026-10-09T00:00:00Z' });
+    await seedStepExemption({ stepKey: 'Security/pending', status: 'pending', expiresAt: '2026-10-05T00:00:00Z' });
+    await seedStepExemption({ stepKey: 'Security/revoked', status: 'revoked', expiresAt: '2026-10-05T00:00:00Z' });
+    await seedStepExemption({ orgId: TEAM, pipelineId: PIPE_TEAM, stepKey: 'Security/team', status: 'approved', expiresAt: '2026-10-05T00:00:00Z' });
+    const r = await vulns();
+    expect(r.stepExemptions).toEqual({
+      active: 1,
+      items: [{
+        pipelineId: PIPE_A,
+        pipelineName: 'web-deploy',
+        stepKey: 'Security/npm-audit',
+        plugin: 'npm-audit',
+        pluginVersion: '1.2.3',
+        expiresAt: '2026-10-05T00:00:00.000Z',
+        daysLeft: 4,
+        approval: 'sole_member',
+      }],
+    });
+    expect(JSON.stringify(r)).not.toContain('own reason text');
   });
 
   it('sums the latest scanner reports of pipelines still in use', async () => {

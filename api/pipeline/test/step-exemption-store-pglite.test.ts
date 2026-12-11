@@ -8,7 +8,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
-import { runWithTenantContext } from '@pipeline-builder/pipeline-data';
+import { runWithTenantContext, schema, withTenantTx } from '@pipeline-builder/pipeline-data';
 import { bootTenantDb, type TenantTestDb } from '@pipeline-builder/pipeline-data/testing';
 
 process.env.JWT_SECRET ||= 'step-exemption-store-test-secret';
@@ -32,7 +32,12 @@ const store = {
   create: (input: Parameters<typeof raw.create>[0], n: Date) => as(input.orgId, () => raw.create(input, n)),
   decide: (o: string, p: string, i: string, d: Parameters<typeof raw.decide>[3], n: Date) => as(o, () => raw.decide(o, p, i, d, n)),
   revoke: (o: string, p: string, i: string, b: string, n: Date) => as(o, () => raw.revoke(o, p, i, b, n)),
+  listOrg: (o: string, f: Parameters<typeof raw.listOrg>[1], n: Date) => as(o, () => raw.listOrg(o, f, n)),
+  markExpiryWarned: (o: string, i: string, n: Date) => as(o, () => raw.markExpiryWarned(o, i, n)),
+  /** The sweep runs as the system, across orgs. */
+  dueForExpiryWarning: (n: Date, h: Date) => runWithTenantContext({ isSuperAdmin: true }, () => raw.dueForExpiryWarning(n, h)),
 };
+const identity = (plugin: string) => ({ plugin, pluginName: plugin, pluginVersion: '1.0.0', pluginDigest: `sha256:${'a'.repeat(64)}` });
 
 beforeAll(async () => { tdb = await bootTenantDb(); }, 120_000);
 afterAll(async () => { await tdb?.close(); });
@@ -46,7 +51,7 @@ const request = (over: Partial<Parameters<typeof store.create>[0]> = {}) => stor
   orgId: ORG,
   pipelineId: PIPE,
   stepKey: 'Security/npm-audit',
-  plugin: 'npm-audit',
+  ...identity('npm-audit'),
   reason: 'Upstream fix next sprint',
   expiresAt: at(7),
   requestedBy: 'u-req',
@@ -59,7 +64,7 @@ describe('step exemption store (real SQL)', () => {
     expect(first).toMatchObject({ status: 'pending', approval: null, decidedBy: null });
     await expect(request()).rejects.toBeInstanceOf(StepExemptionExistsError);
     // Another step of the same pipeline is independent.
-    await expect(request({ stepKey: 'Security/git-secrets', plugin: 'git-secrets' })).resolves.toMatchObject({ status: 'pending' });
+    await expect(request({ stepKey: 'Security/git-secrets', ...identity('git-secrets') })).resolves.toMatchObject({ status: 'pending' });
 
     await store.decide(ORG, PIPE, first.id, { status: 'rejected', decidedBy: 'u-app', rejectionReason: 'fix it' }, T0);
     await expect(request()).resolves.toMatchObject({ status: 'pending' });
@@ -72,7 +77,7 @@ describe('step exemption store (real SQL)', () => {
     // Already decided: no second decision.
     expect(await store.decide(ORG, PIPE, row.id, { status: 'rejected', decidedBy: 'u-x' }, at(1))).toBeNull();
 
-    const late = await request({ stepKey: 'Security/trivy', plugin: 'trivy', expiresAt: at(1) });
+    const late = await request({ stepKey: 'Security/trivy', ...identity('trivy'), expiresAt: at(1) });
     expect(await store.decide(ORG, PIPE, late.id, { status: 'approved', decidedBy: 'u-app' }, at(2))).toBeNull();
     // A lapsed request may still be rejected (closed).
     expect(await store.decide(ORG, PIPE, late.id, { status: 'rejected', decidedBy: 'u-app' }, at(2))).toMatchObject({ status: 'rejected' });
@@ -81,7 +86,7 @@ describe('step exemption store (real SQL)', () => {
   it('active: approved and unexpired only, which is what synth applies', async () => {
     const a = await request();
     await store.decide(ORG, PIPE, a.id, { status: 'approved', decidedBy: 'u-app' }, T0);
-    await request({ stepKey: 'Security/trivy', plugin: 'trivy' }); // pending
+    await request({ stepKey: 'Security/trivy', ...identity('trivy') }); // pending
     expect((await store.active(ORG, PIPE, at(1))).map((r) => r.stepKey)).toEqual(['Security/npm-audit']);
     expect(await store.active(ORG, PIPE, at(8))).toEqual([]);
     // Another org sees nothing.
@@ -95,7 +100,7 @@ describe('step exemption store (real SQL)', () => {
       orgId: ORG,
       pipelineId: PIPE,
       stepKey: 'Security/npm-audit',
-      plugin: 'npm-audit',
+      ...identity('npm-audit'),
       reason: 'Still waiting on upstream',
       expiresAt: at(9),
       requestedBy: 'u-req',
@@ -118,5 +123,52 @@ describe('step exemption store (real SQL)', () => {
     await tdb.asOwner((q) => q.exec(`DELETE FROM pipelines WHERE id = '${PIPE}'`));
     expect(await store.list(ORG, PIPE)).toEqual([]);
     await expect(request()).rejects.toThrow();
+  });
+
+  it('stores the plugin identity synth matches against', async () => {
+    const row = await request();
+    expect(row).toMatchObject({ pluginName: 'npm-audit', pluginVersion: '1.0.0', pluginDigest: `sha256:${'a'.repeat(64)}`, expiryWarnedAt: null });
+  });
+
+  it('RLS: another org can neither read nor write the rows, whatever the query says', async () => {
+    const row = await request();
+    // A query with NO org filter, as the other org: the policy alone hides the row.
+    const seen = await as(OTHER, () => withTenantTx((tx) => tx.select().from(schema.pipelineStepExemption)));
+    expect(seen).toEqual([]);
+    // Nor can it change it.
+    const changed = await as(OTHER, () => withTenantTx((tx) => tx.update(schema.pipelineStepExemption).set({ status: 'approved' }).returning()));
+    expect(changed).toEqual([]);
+    expect(await store.get(ORG, PIPE, row.id)).toMatchObject({ status: 'pending' });
+    // Nor insert a row claiming the first org.
+    await expect(as(OTHER, () => raw.create({
+      orgId: ORG, pipelineId: PIPE, stepKey: 'Security/x', ...identity('x'), reason: 'cross-org write attempt', expiresAt: at(3), requestedBy: 'u-evil',
+    }, T0))).rejects.toThrow();
+    // The owner still sees exactly its own.
+    expect((await as(ORG, () => withTenantTx((tx) => tx.select().from(schema.pipelineStepExemption)))).map((r) => r.id)).toEqual([row.id]);
+  });
+
+  it('listOrg: the approver queue (pending / active / all) with the pipeline names, own org only', async () => {
+    const a = await request();
+    const b = await request({ stepKey: 'Security/trivy', ...identity('trivy') });
+    await store.decide(ORG, PIPE, b.id, { status: 'approved', decidedBy: 'u-app' }, T0);
+    expect((await store.listOrg(ORG, 'pending', at(1))).map((r) => r.id)).toEqual([a.id]);
+    expect((await store.listOrg(ORG, 'active', at(1))).map((r) => r.id)).toEqual([b.id]);
+    expect((await store.listOrg(ORG, 'all', at(1))).map((r) => [r.id, r.pipelineName])).toEqual(expect.arrayContaining([[a.id, 'acme'], [b.id, 'acme']]));
+    expect(await store.listOrg(ORG, 'pending', at(8))).toEqual([]);
+    expect(await store.listOrg(OTHER, 'all', at(1))).toEqual([]);
+  });
+
+  it('expiry warnings: due once inside the horizon, stamped once, never for a revoked one', async () => {
+    const a = await request({ expiresAt: at(2) });
+    await store.decide(ORG, PIPE, a.id, { status: 'approved', decidedBy: 'u-app' }, T0);
+    expect(await store.dueForExpiryWarning(T0, at(1))).toEqual([]);
+    expect((await store.dueForExpiryWarning(at(1), at(3))).map((r) => r.id)).toEqual([a.id]);
+    expect(await store.markExpiryWarned(ORG, a.id, at(1))).toBe(true);
+    expect(await store.markExpiryWarned(ORG, a.id, at(1))).toBe(false);
+    expect(await store.dueForExpiryWarning(at(1), at(3))).toEqual([]);
+    const b = await request({ stepKey: 'Security/trivy', ...identity('trivy'), expiresAt: at(2) });
+    await store.decide(ORG, PIPE, b.id, { status: 'approved', decidedBy: 'u-app' }, T0);
+    await store.revoke(ORG, PIPE, b.id, 'u-rev', T0);
+    expect(await store.dueForExpiryWarning(at(1), at(3))).toEqual([]);
   });
 });

@@ -228,6 +228,8 @@ To ship past a failing scan, exempt the step for a short time instead (`/pipelin
 | `STEP_EXEMPTION_EXISTS` | 409 | The step already has a pending or approved exemption. Revoke it, or wait for it to be decided or to expire |
 | `STEP_EXEMPTION_SELF_APPROVE` | 403 | The requester tried to approve their own exemption. A second person with `compliance:write` must approve, unless the requester is an admin and the sole member of a single-seat account with no teams and no pending invitation. Also when that can't be confirmed right now (it fails closed). Recorded as a failed approval |
 | `STEP_EXEMPTION_NOT_PENDING` | 409 | The exemption was already decided, revoked, or its time ran out |
+| `STEP_EXEMPTION_HUMAN_REQUIRED` | 403 | The request was made with a machine credential (a service account or an access key). A person must ask, signed in to the dashboard or with `pipeline-manager auth login`; otherwise the key's holder could approve their own request as "someone else's" |
+| `STEP_EXEMPTION_STALE` | 409 | On approval: the requested step was removed from the pipeline, is no longer a security step, or now runs a different plugin, version or image than when it was requested. Withdraw it (`DELETE`) and request one for the step as it is now |
 
 ## Authentication and session codes
 

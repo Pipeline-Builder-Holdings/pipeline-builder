@@ -23,7 +23,8 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   InternalHttpClient: class {},
   getParam: (p: Record<string, string>, k: string) => p[k],
 }));
-jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({ pipelineService: { findById: jest.fn() } }));
+const mockFindPipeline = jest.fn<AnyFn>();
+jest.unstable_mockModule('../src/services/pipeline-service.js', () => ({ pipelineService: { findById: (...a: unknown[]) => mockFindPipeline(...a) } }));
 
 const { createDeploySessionRoutes } = await import('../src/routes/deploy-session-routes.js');
 const { setRunnerDepsForTesting } = await import('../src/runners/deps.js');
@@ -32,6 +33,7 @@ const { processDelivery } = await import('../src/runners/lifecycle.js');
 const { exchangeDeployGrant } = await import('../src/runners/deploy-grants.js');
 const { DEPLOY_JOB_PROTOCOL_VERSION, deployProjectName } = await import('@pipeline-builder/api-core/pipeline-runners');
 const { claimsOf, ORG, PARENT, PIPE, reply, runnerRow, testDeps } = await import('./helpers/runner-fakes.js');
+const { setStepExemptionStoreForTests } = await import('../src/services/step-exemption-store.js');
 
 type Deps = ReturnType<typeof testDeps>;
 const router = createDeploySessionRoutes() as any;
@@ -83,6 +85,49 @@ async function liveSession() {
   const { sessionToken } = await exchangeDeployGrant(deps, queued.requestId, grant);
   return { requestId: queued.requestId, runner, sessionToken };
 }
+
+describe('GET /deploys/:requestId/step-exemptions (synth\'s exemption read in a connector deploy)', () => {
+  const future = new Date(Date.now() + 86_400_000);
+  const approved = {
+    id: 'ex-1',
+    orgId: ORG,
+    pipelineId: PIPE,
+    stepKey: 'Security/npm-audit',
+    plugin: 'npm-audit',
+    pluginName: 'npm-audit',
+    pluginVersion: '1.0.0',
+    pluginDigest: null,
+    status: 'approved',
+    approval: 'two_person',
+    expiresAt: future,
+    requestedBy: 'u-req',
+    decidedBy: 'u-app',
+  };
+  const active = jest.fn<AnyFn>();
+  beforeEach(() => {
+    active.mockReset();
+    setStepExemptionStoreForTests({ active: (...a: unknown[]) => active(...a) } as never);
+    mockFindPipeline.mockResolvedValue({ id: PIPE, orgId: ORG, pipelineName: 'shop' });
+  });
+  afterEach(() => setStepExemptionStoreForTests(null));
+
+  it('answers the session pipeline\'s active exemptions, as the user route\'s ?active=true does', async () => {
+    const { requestId, sessionToken } = await liveSession();
+    active.mockResolvedValue([approved]);
+    const r = await call('get', '/deploys/:requestId/step-exemptions', { params: { requestId }, headers: { authorization: `Bearer ${sessionToken}` } });
+    expect(r.statusCode).toBe(200);
+    expect(active).toHaveBeenCalledWith(ORG, PIPE, expect.any(Date));
+    expect(r.body.data.exemptions).toEqual([expect.objectContaining({ id: 'ex-1', stepKey: 'Security/npm-audit', pluginVersion: '1.0.0', approvedBy: 'u-app' })]);
+  });
+
+  it('404s when the session\'s pipeline is gone or belongs to another org', async () => {
+    const { requestId, sessionToken } = await liveSession();
+    mockFindPipeline.mockResolvedValue({ id: PIPE, orgId: 'someone-else' });
+    const r = await call('get', '/deploys/:requestId/step-exemptions', { params: { requestId }, headers: { authorization: `Bearer ${sessionToken}` } });
+    expect(r.statusCode).toBe(404);
+    expect(active).not.toHaveBeenCalled();
+  });
+});
 
 describe('POST /deploys/:requestId/registry', () => {
   it("registers the session's own deploy; a team's manifest is read with its root org's installs", async () => {
@@ -173,6 +218,7 @@ describe('an unexpected failure', () => {
 describe('every facade route answers 401 once the session is gone (the job stops on it)', () => {
   const ROUTES: Array<[string, string, Record<string, unknown>]> = [
     ['get', '/deploys/:requestId/pipeline', {}],
+    ['get', '/deploys/:requestId/step-exemptions', {}],
     ['post', '/deploys/:requestId/plugin-lookup', { filter: { name: 'node' } }],
     ['post', '/deploys/:requestId/progress', { stage: 'synthesizing' }],
     ['post', '/deploys/:requestId/registry', { pipelineName: 'acme-shop-pipeline', stackName: 'shop-acme', region: 'us-east-1' }],

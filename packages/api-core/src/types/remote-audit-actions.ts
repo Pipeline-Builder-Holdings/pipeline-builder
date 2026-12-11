@@ -764,8 +764,10 @@ export const REMOTE_AUDIT_ACTIONS = [
   'pipeline.security_report.delete',
   // Scan-step exemptions — the break-glass for a failing security step
   // (`targetType` pipeline_step_exemption; `details`: pipelineId, stepKey,
-  // plugin, expiresAt, requester, and on approve `approval` two_person or
-  // sole_member with the seat counts — never the reason text).
+  // plugin, pluginVersion, pluginDigest, expiresAt, requester, and on approve
+  // `approval` two_person or sole_member with the seat counts — never the
+  // reason text). A sole_member approval the account outgrew is revoked by the
+  // system (`details.trigger` sole_member_lapsed).
   'pipeline.step_exemption.request',
   'pipeline.step_exemption.approve',
   'pipeline.step_exemption.reject',

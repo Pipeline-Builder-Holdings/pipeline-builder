@@ -134,6 +134,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['ComplianceTrendPoint', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/compliance-trend.ts'],
   ['ComplianceTrendReport', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/compliance-trend.ts'],
   ['ExpiringAcceptance', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/security.ts'],
+  // A scan-step exemption in force, on the vulnerability exposure report (pipeline-data, not importable).
+  ['ActiveStepExemptionItem', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/security.ts'],
   ['TopViolatedRule', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/compliance-trend.ts'],
   ['VulnTrendPoint', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/security.ts'],
   ['VulnerabilityExposureReport', 'frontend/src/lib/api/domains/reporting-security.ts', 'packages/pipeline-data/src/api/reporting/security.ts'],

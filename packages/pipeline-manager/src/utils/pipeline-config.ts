@@ -69,7 +69,7 @@ export async function fetchPipelineProps(client: PlatformReadClient, pipelineId:
   if (stepExemptions.length > 0) {
     propsWithIds.stepExemptions = stepExemptions;
     for (const e of stepExemptions) {
-      printWarning(`Step "${e.stepKey}" (${e.plugin}) is EXEMPT until ${e.expiresAt}: its scan runs, but a failure will not stop this pipeline`, {
+      printWarning(`Step "${e.stepKey}" (${e.plugin}@${e.pluginVersion}) is EXEMPT until ${e.expiresAt}: its scan runs, but a failure will not stop this pipeline before then`, {
         exemption: e.id, requestedBy: e.requestedBy, approvedBy: e.approvedBy, approval: e.approval,
       });
     }
@@ -92,8 +92,14 @@ export async function fetchActiveStepExemptions(client: PlatformReadClient, pipe
     const response = await client.get<{ data?: { exemptions?: unknown } }>(`${config.api.pipelineUrl}/${encodeURIComponent(pipelineId)}/step-exemptions?active=true`);
     const list = (response as { data?: { exemptions?: unknown } })?.data?.exemptions;
     if (!Array.isArray(list)) return [];
+    // An entry without the plugin identity it was granted for can't be matched
+    // to the step it names (stage-builder applies one only while the step runs
+    // that plugin, version and image), so it is dropped: the step blocks.
     return list.filter((e): e is ActiveStepExemption => !!e && typeof e === 'object'
       && typeof (e as ActiveStepExemption).stepKey === 'string'
+      && typeof (e as ActiveStepExemption).pluginName === 'string'
+      && typeof (e as ActiveStepExemption).pluginVersion === 'string'
+      && ((e as ActiveStepExemption).pluginDigest === null || typeof (e as ActiveStepExemption).pluginDigest === 'string')
       && typeof (e as ActiveStepExemption).expiresAt === 'string'
       && Date.parse((e as ActiveStepExemption).expiresAt) > Date.now());
   } catch (err) {

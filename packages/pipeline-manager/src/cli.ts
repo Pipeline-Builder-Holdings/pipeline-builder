@@ -34,6 +34,7 @@ import { runnerSigningKey } from './commands/runner-signing-key.js';
 import { securityReport } from './commands/security-report.js';
 import { removeAccount, setupAccount } from './commands/setup-account.js';
 import { status } from './commands/status.js';
+import { stepExemption } from './commands/step-exemption.js';
 import { storeGithubToken } from './commands/store-github-token.js';
 import { storeToken } from './commands/store-token.js';
 import { synth } from './commands/synth.js';
@@ -223,6 +224,7 @@ Command groups:
   audit     Operator audits, cron-friendly (tokens, stacks)
   org       Organization data operations (export)
   security-report  Upload SARIF / trivy / grype reports produced inside a pipeline (upload)
+  exemption Scan-step exemptions for a failing security step (list, request, revoke; approve in the dashboard)
   report    Stakeholder reports (list, create, run, publish, link, pdf, transfer)
   toolchain The pipeline toolchain release (export)
   status / version / completions
@@ -342,6 +344,7 @@ function registerTaskNamespaces(): void {
 
   // security-report — upload SARIF / trivy / grype reports produced inside a pipeline
   securityReport(program);
+  stepExemption(program); // exemption list / request / revoke — scan-step exemptions (review is in the dashboard)
 }
 
 /** Print shell completions for `shell` (bash, zsh or fish). */

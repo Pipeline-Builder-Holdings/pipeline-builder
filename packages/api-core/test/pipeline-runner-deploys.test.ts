@@ -298,7 +298,7 @@ describe('deploy job', () => {
 
 describe('the session facade', () => {
   it('lives under the public runner mount, keyed by the request id', () => {
-    expect([...DEPLOY_SESSION_LEAVES]).toEqual(['session', 'pipeline', 'plugin-lookup', 'progress', 'registry', 'result']);
+    expect([...DEPLOY_SESSION_LEAVES]).toEqual(['session', 'pipeline', 'step-exemptions', 'plugin-lookup', 'progress', 'registry', 'result']);
     expect(runnerDeployPath('3f0e', 'session')).toBe('/api/pipelines/runner/deploys/3f0e/session');
     expect(runnerDeployPath('../x', 'result')).toBe('/api/pipelines/runner/deploys/..%2Fx/result');
   });

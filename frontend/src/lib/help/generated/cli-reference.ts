@@ -1,6 +1,6 @@
 // GENERATED FROM docs/pipeline-manager.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 2ce715c93288505c778e064644eda6a685136c2c817fa8ce6f06298657bfdb4b
+// SOURCE-SHA256: 592d46e21093135378c91d52f30eb67a6b6800551b74501f994b6cdb530940f7
 // SPDX-License-Identifier: Apache-2.0
 import { Terminal } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -640,6 +640,21 @@ export const cliReferenceTopic: HelpTopic = {
               "Upload one scan report produced inside a pipeline (--pipeline-id, --file, --tool, `--format sarif\\",
               "trivy-json\\",
               "grype-json, optional --execution-id (default PIPELINE_EXECUTION_ID) and --stage; --store-tokens` in CodeBuild), so its findings land on the platform beside the plugin-image findings"
+            ],
+            [
+              "exemption list",
+              "A pipeline's scan-step exemptions (--pipeline-id, --active for only what synth applies, `--format table\\",
+              "json\\",
+              "yaml\\",
+              "csv`)"
+            ],
+            [
+              "exemption request",
+              "Ask to exempt ONE failing security step (--pipeline-id, --step <stage>/<alias or plugin name>, --reason 10–2000 characters, --days 1–14). Must be signed in as a person (auth login): an access key in PLATFORM_TOKEN is refused (STEP_EXEMPTION_HUMAN_REQUIRED). A second person approves it in the dashboard (Compliance → Settings → Scan-step exemptions), which needs a passkey step-up, so the CLI has no approve. See Getting past a failing scan"
+            ],
+            [
+              "exemption revoke",
+              "Revoke a pending or approved exemption, or withdraw your own request (--pipeline-id, --id, --yes); the step blocks again from the next synth / run"
             ],
             [
               "template instantiate",

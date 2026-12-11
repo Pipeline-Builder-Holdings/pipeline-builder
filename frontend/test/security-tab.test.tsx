@@ -36,6 +36,10 @@ const VULNS: VulnerabilityExposureReport = {
   trend: [{ period: '2026-08-31 00:00:00', new: 2, fixed: 1 }],
   totals: { new: 2, fixed: 1 },
   expiringAcceptances: { count: 1, items: [{ pipelineId: 'p1', pipelineName: 'web-deploy', plugin: 'node', version: '1.0.0', acceptedUntil: '2026-10-11T00:00:00.000Z', daysLeft: 10 }] },
+  stepExemptions: {
+    active: 1,
+    items: [{ pipelineId: 'p2', pipelineName: 'api-deploy', stepKey: 'build/trivy', plugin: 'acme/trivy', pluginVersion: '1.4.0', expiresAt: '2026-10-05T12:00:00.000Z', daysLeft: 4, approval: 'sole_member' }],
+  },
 };
 const EMPTY_VULNS: VulnerabilityExposureReport = {
   ...VULNS,
@@ -45,6 +49,7 @@ const EMPTY_VULNS: VulnerabilityExposureReport = {
   trend: [{ period: '2026-08-31 00:00:00', new: 0, fixed: 0 }],
   totals: { new: 0, fixed: 0 },
   expiringAcceptances: { count: 0, items: [] },
+  stepExemptions: { active: 0, items: [] },
 };
 const COMPLIANCE: ComplianceTrendReport = {
   window: VULNS.window,
@@ -84,7 +89,26 @@ describe('VulnerabilityPanel', () => {
     expect(screen.getByText('p90 5.0d · n = 3')).toBeInTheDocument();
     expect(screen.getByText('web-deploy')).toBeInTheDocument();
     expect(screen.getByText('2026-08-31')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /csv/i })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /csv/i })).toHaveLength(4);
+  });
+
+  it('shows the active scan-step exemptions next to the expiring acceptances', () => {
+    render(<VulnerabilityPanel loading={false} data={VULNS} />);
+    expect(screen.getByText('Active scan-step exemptions')).toBeInTheDocument();
+    expect(screen.getByText('Security steps not blocking their pipeline')).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Scan steps exempted (not blocking)' });
+    expect(table).toHaveTextContent('api-deploy');
+    expect(table).toHaveTextContent('build/trivy');
+    expect(table).toHaveTextContent('acme/trivy');
+    expect(table).toHaveTextContent('1.4.0');
+    expect(table).toHaveTextContent('Sole member');
+  });
+
+  it('is not empty while a scan step is exempted, even with no findings in range', () => {
+    const items = VULNS.stepExemptions.items.map((i) => ({ ...i, approval: 'two_person' as const }));
+    render(<VulnerabilityPanel loading={false} data={{ ...EMPTY_VULNS, stepExemptions: { active: 1, items } }} />);
+    expect(screen.queryByText('No vulnerability findings in this range')).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Scan steps exempted (not blocking)' })).toHaveTextContent('Two-person');
   });
 
   it('shows an empty state for a range with nothing in it', () => {

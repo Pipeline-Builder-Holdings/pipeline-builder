@@ -8,6 +8,7 @@ import type { Construct } from 'constructs';
 import type { SourceType } from './source-types.js';
 import type { ArtifactKey, ArtifactManager } from '../core/artifact-manager.js';
 import type { UniqueId } from '../core/id-generator.js';
+import type { StepExemptionGate } from '../core/metadata-helpers.js';
 import type { NetworkConfig } from '../core/network-types.js';
 import type { MetaDataType } from '../core/pipeline-types.js';
 import type { ResolvedPlugin } from '../core/plugin-lookup-envelope.js';
@@ -276,6 +277,13 @@ export interface CodeBuildStepOptions extends StepCustomization {
    * Applied at shell level: 'fail' = default, 'warn' = log + continue, 'ignore' = || true.
    */
   readonly failureBehavior?: 'fail' | 'warn' | 'ignore';
+
+  /**
+   * An approved scan-step exemption of this (security) step: its build
+   * commands run non-blocking only until the expiry, which the build itself
+   * checks (`wrapCommandsForExemption`). Takes the place of `failureBehavior`.
+   */
+  readonly exemption?: StepExemptionGate;
 
   /** Tenant identifier for resolving per-org secrets from AWS Secrets Manager */
   readonly orgId?: string;

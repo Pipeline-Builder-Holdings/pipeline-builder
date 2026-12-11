@@ -23,6 +23,10 @@ import { ExposureTriageModal } from './ExposureTriageModal';
 import { PluginUpgradePanel } from './PluginUpgradePanel';
 import { RemediationUpgradesPanel } from './RemediationUpgradesPanel';
 import { ArtifactSecurityReportsCard } from './ArtifactSecurityReportsCard';
+import { StepExemptionsPanel } from './StepExemptionsPanel';
+import { StepExemptionBadge, usePipelineStepExemptions } from './step-exemption-read';
+import { exemptionsByStep } from '@/lib/step-exemptions';
+import type { StepExemptionView } from '@/types/step-exemptions';
 
 const TRIAGE_BADGE: Record<string, { color: BadgeColor; label: string }> = {
   open: { color: 'red', label: 'Open' },
@@ -50,7 +54,7 @@ function ScanFacts({ step }: { step: { scan: StepScanFacts | null } }) {
   );
 }
 
-function StepsTable({ steps }: { steps: PipelineSecurityStep[] }) {
+function StepsTable({ steps, exemptions }: { steps: PipelineSecurityStep[]; exemptions: Map<string, StepExemptionView> }) {
   if (steps.length === 0) {
     return <p className="text-sm text-fg-muted">No plugin steps recorded yet. Steps appear once the pipeline is saved or synthesized.</p>;
   }
@@ -71,7 +75,10 @@ function StepsTable({ steps }: { steps: PipelineSecurityStep[] }) {
         <tbody>
           {steps.map((s) => (
             <tr key={s.stepKey} className="border-b border-default align-top last:border-0" data-testid={`security-step-${s.stepKey}`}>
-              <td className="py-2 pr-3 font-mono text-xs">{s.stepKey}</td>
+              <td className="py-2 pr-3 font-mono text-xs">
+                {s.stepKey}
+                {exemptions.get(s.stepKey) && <span className="mt-1 block font-sans"><StepExemptionBadge exemption={exemptions.get(s.stepKey) as StepExemptionView} /></span>}
+              </td>
               <td className="py-2 pr-3 font-mono text-xs">
                 {s.plugin ?? '—'}{s.version ? `@${s.version}` : ''}
                 {s.declaredVersion && s.declaredVersion !== s.version && <span className="block font-sans text-2xs text-fg-subtle">declared {s.declaredVersion}</span>}
@@ -201,15 +208,27 @@ function ExposureRow({ exposure, canWrite, onTriage }: {
  * resolves to and how that version grades now, the exposures with their triage
  * (accept with reason + expiry, false positive, reopen), the upgrade panel, and
  * the pipeline's own artifact scan reports. Vulnerabilities never stop the
- * pipeline — everything here is a grade, a notice or a remediation.
+ * pipeline — everything here is a grade, a notice or a remediation. A failing
+ * security SCAN step does stop it; its break-glass is the scan-step exemptions
+ * panel (each exempted step carries an "Exempt until" badge in the steps table).
  */
-export function PipelineSecurityTab({ pipelineId, canWrite }: { pipelineId: string; canWrite: boolean }) {
+export function PipelineSecurityTab({ pipelineId, canWrite, canReview = false, currentUserId, memberNames }: {
+  pipelineId: string;
+  /** `pipelines:write` on this pipeline (canWritePipeline). */
+  canWrite: boolean;
+  /** `compliance:write`: approve / reject scan-step exemptions. */
+  canReview?: boolean;
+  currentUserId?: string;
+  memberNames?: Record<string, string>;
+}) {
   const read = useFetch<PipelineSecurity>(async (signal) => {
     const res = await api.getPipelineSecurity(pipelineId, { signal });
     if (!res.success || !res.data) throw new Error(res.message || 'Failed to load plugin security');
     return res.data;
   }, [pipelineId]);
   const data = read.data;
+  const exemptionsRead = usePipelineStepExemptions(pipelineId);
+  const stepExemptions = exemptionsByStep(exemptionsRead.data ?? []);
 
   // Closed (fixed / removed) exposures come from the exposures list on request.
   const [includeFixed, setIncludeFixed] = useState(false);
@@ -240,7 +259,7 @@ export function PipelineSecurityTab({ pipelineId, canWrite }: { pipelineId: stri
         {read.loading && !data && <LoadingSpinner />}
         {read.error && <RetryError message={formatError(read.error, 'Failed to load plugin security')} onRetry={read.refetch} />}
         {data?.buildImage && <BuildImageRow image={data.buildImage} />}
-        {data && <StepsTable steps={data.steps} />}
+        {data && <StepsTable steps={data.steps} exemptions={stepExemptions} />}
       </SectionCard>
 
       {data && (
@@ -267,6 +286,15 @@ export function PipelineSecurityTab({ pipelineId, canWrite }: { pipelineId: stri
         </SectionCard>
       )}
 
+      <StepExemptionsPanel
+        pipelineId={pipelineId}
+        read={exemptionsRead}
+        steps={data?.steps ?? null}
+        canWrite={canWrite}
+        canReview={canReview}
+        currentUserId={currentUserId}
+        memberNames={memberNames}
+      />
       <RemediationUpgradesPanel pipelineId={pipelineId} canWrite={canWrite} kevSteps={kevSteps} onChanged={reload} />
       <PluginUpgradePanel pipelineId={pipelineId} canWrite={canWrite} onApplied={reload} />
       <ArtifactSecurityReportsCard pipelineId={pipelineId} canWrite={canWrite} />

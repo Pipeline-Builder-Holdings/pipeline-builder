@@ -113,6 +113,32 @@ describe('DeploySessionClient', () => {
     expect(calls).toEqual([{ method: 'GET', url: runnerDeployPath('req-1', 'pipeline'), headers: auth }]);
   });
 
+  it('synth\'s read of the pipeline\'s active scan-step exemptions goes to the facade `step-exemptions` leaf', async () => {
+    const answer = { data: { exemptions: [{ stepKey: 'Security/npm-audit' }] } };
+    const { client, calls } = make(() => answer);
+    expect(await client.get('/api/pipelines/pipe-1/step-exemptions?active=true')).toEqual(answer);
+    expect(calls).toEqual([{ method: 'GET', url: runnerDeployPath('req-1', 'step-exemptions'), headers: auth }]);
+  });
+
+  it('the exemption read through the session is what fetchActiveStepExemptions applies (no "Could not read" fallback)', async () => {
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    const row = {
+      id: 'e',
+      stepKey: 'Security/npm-audit',
+      plugin: 'npm-audit',
+      pluginName: 'npm-audit',
+      pluginVersion: '1.0.0',
+      pluginDigest: null,
+      expiresAt: future,
+      requestedBy: 'a',
+      approvedBy: 'b',
+      approval: 'two_person',
+    };
+    const { client } = make(() => ({ success: true, data: { exemptions: [row] } }));
+    const { fetchActiveStepExemptions } = await import('../src/utils/pipeline-config.js');
+    await expect(fetchActiveStepExemptions(client, 'pipe-1')).resolves.toEqual([row]);
+  });
+
   it('a plugin lookup goes to the facade `plugin-lookup` leaf, body unchanged', async () => {
     const { client, calls } = make();
     const body = { filter: { name: 'cdk-synth' }, releasePin: '1.4.0' };
@@ -135,6 +161,8 @@ describe('DeploySessionClient', () => {
   it('refuses, before sending anything: another pipeline, any other route, any write verb', async () => {
     const { client, calls } = make();
     await expect(client.get('/api/pipelines/pipe-2')).rejects.toThrow(/session/);
+    await expect(client.get('/api/pipelines/pipe-2/step-exemptions?active=true')).rejects.toThrow(/session/);
+    await expect(client.get('/api/pipelines/pipe-1/step-exemptions')).rejects.toThrow(/session/);
     await expect(client.get('/api/pipelines/registry')).rejects.toThrow(/session/);
     await expect(client.get('/api/plugins/lookup')).rejects.toThrow(/session/);
     await expect(client.post('/api/pipelines/registry', {})).rejects.toThrow(/session/);

@@ -20,7 +20,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect } from '@jest/globals';
-import { STEP_BOOTSTRAP_CMD, wrapCommandsForFailureBehavior } from '../src/core/metadata-helpers.js';
+import { STEP_BOOTSTRAP_CMD, wrapCommandsForExemption, wrapCommandsForFailureBehavior } from '../src/core/metadata-helpers.js';
 
 /** Run the commands as CodeBuild would — one shell, in order, `set -e`. */
 function run(commands: string[]): { status: number | null; stdout: string } {
@@ -76,5 +76,28 @@ describe('STEP_BOOTSTRAP_CMD (executed)', () => {
     const r = spawnSync('sh', ['-c', `set -e\n${STEP_BOOTSTRAP_CMD}\necho "$WORKDIR"`], { encoding: 'utf-8', env });
     expect(r.status).toBe(0);
     expect(r.stdout.trim()).toBe('./');
+  });
+});
+
+describe('scan-step exemption gate (executed)', () => {
+  const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+  it('before the expiry: a failing scan warns and the step passes', () => {
+    const r = run(wrapCommandsForExemption(['sh -c "exit 3"', 'echo after'], { id: 'ex-1', expiresAt: at(3_600_000) }));
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('EXEMPT until');
+    expect(r.stdout).toContain('Command failed with exit code 3');
+    expect(r.stdout).toContain('after');
+  });
+
+  it('after the expiry (a retried or held execution): the first failure fails the step with its exit code, like an unexempted security step', () => {
+    const r = run(wrapCommandsForExemption(['sh -c "exit 3"', 'echo after'], { id: 'ex-1', expiresAt: at(-60_000) }));
+    expect(r.status).toBe(3);
+    expect(r.stdout).toContain('scan-step exemption ex-1 expired');
+    expect(r.stdout).not.toContain('after');
+  });
+
+  it('after the expiry, a passing scan still passes', () => {
+    expect(run(wrapCommandsForExemption(['true', 'echo after'], { id: 'ex-1', expiresAt: at(-60_000) })).status).toBe(0);
   });
 });

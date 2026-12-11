@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Grouped audit-log quick filters ("Ecosystem", "Moderation", "Remediation").
+ * Grouped audit-log quick filters ("Ecosystem", "Moderation", "Remediation",
+ * "Exemptions").
  *
  * A group is sent to `GET /audit` as one `actions=` list — each entry a prefix
  * (ends with `.`) or an exact action, matched anchored on the server
@@ -10,7 +11,7 @@
  * with the server's own pagination and total.
  */
 
-export type AuditQuickFilterKey = 'ecosystem' | 'moderation' | 'remediation';
+export type AuditQuickFilterKey = 'ecosystem' | 'moderation' | 'remediation' | 'exemptions';
 
 export interface AuditQuickFilter {
   key: AuditQuickFilterKey;
@@ -67,10 +68,19 @@ export const AUDIT_QUICK_FILTERS: Readonly<Record<AuditQuickFilterKey, AuditQuic
       'plugin.purge-all',
     ],
   },
+  exemptions: {
+    key: 'exemptions',
+    label: 'Exemptions',
+    title: 'Scan-step exemptions (requested, approved, rejected, revoked) and compliance rule exemptions',
+    patterns: [
+      'pipeline.step_exemption.',
+      'compliance.exemption.',
+    ],
+  },
 };
 
 export function isAuditQuickFilterKey(v: string | undefined): v is AuditQuickFilterKey {
-  return v === 'ecosystem' || v === 'moderation' || v === 'remediation';
+  return v === 'ecosystem' || v === 'moderation' || v === 'remediation' || v === 'exemptions';
 }
 
 /** The `actions` query value for a group. */

@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isFailOnlyCategory, type ActiveStepExemption } from '@pipeline-builder/api-core';
+import { isFailOnlyCategory, stepExemptionPluginMismatch, type ActiveStepExemption } from '@pipeline-builder/api-core';
 import { Annotations } from 'aws-cdk-lib';
 import type { ComputeType as CdkComputeType, IBuildImage } from 'aws-cdk-lib/aws-codebuild';
 import { CodePipeline, type FileSet } from 'aws-cdk-lib/pipelines';
@@ -66,7 +66,9 @@ export interface StageBuilderProps {
 
   /**
    * Approved, unexpired scan-step exemptions (PipelineBuilderProps.stepExemptions):
-   * each named security step runs as non-blocking (`warn`) and the synth says so.
+   * each named security step still running the plugin, version and image the
+   * exemption was granted for runs as non-blocking until the expiry (enforced
+   * by the build itself), and the synth says so.
    */
   readonly stepExemptions?: readonly ActiveStepExemption[];
 }
@@ -226,13 +228,14 @@ export class StageBuilder {
     }
 
     const authoredFailureBehavior = stepConfig.failureBehavior ?? plugin.failureBehavior;
-    const exemption = this.activeExemption(stepKey, plugin.category);
+    const exemption = this.activeExemption(stepKey, plugin);
     if (exemption) {
       // The break-glass: an approved, unexpired exemption of this security step.
-      // It runs and reports as usual, but its failure no longer stops the pipeline.
+      // It runs and reports as usual, but its failure no longer stops the
+      // pipeline until the expiry, which the build checks itself.
       Annotations.of(this.scope).addWarningV2(
         'pipeline-builder:step-exempted',
-        `Step "${stepKey}" (${plugin.name}) is EXEMPT until ${exemption.expiresAt}: its scan runs, but a failure does not stop the pipeline `
+        `Step "${stepKey}" (${plugin.name}@${plugin.version}) is EXEMPT until ${exemption.expiresAt}: its scan runs, but a failure does not stop the pipeline before then `
         + `(exemption ${exemption.id}, requested by ${exemption.requestedBy}, approved by ${exemption.approvedBy}${exemption.approval === 'sole_member' ? ' as the sole member' : ''}).`,
       );
     } else if (failureBehaviorPinned(plugin.category, authoredFailureBehavior)) {
@@ -266,7 +269,8 @@ export class StageBuilder {
       env: stepConfig.env,
       timeout: stepConfig.timeout ?? plugin.timeout ?? undefined,
       // A fail-only-category plugin always runs as 'fail' — see resolveFailureBehavior.
-      failureBehavior: exemption ? 'warn' : resolveFailureBehavior(plugin.category, authoredFailureBehavior),
+      failureBehavior: resolveFailureBehavior(plugin.category, authoredFailureBehavior),
+      ...(exemption ? { exemption: { id: exemption.id, expiresAt: exemption.expiresAt } } : {}),
       orgId: this.orgId,
       defaultBuildImage: this.defaultBuildImage,
       pipelineScope: this.pipelineScope,
@@ -280,13 +284,25 @@ export class StageBuilder {
 
   /**
    * The approved exemption for `stepKey`, when it is still unexpired at synth
-   * time and the step's plugin is one that always fails (only a security step
-   * can be exempted; the API refuses any other).
+   * time, the step's plugin is one that always fails (only a security step
+   * can be exempted; the API refuses any other), and the step still runs the
+   * plugin, version and image it was granted for. An exemption the step no
+   * longer matches is NOT applied (the step blocks) and the synth says why.
    */
-  private activeExemption(stepKey: string, category: string | undefined): ActiveStepExemption | undefined {
+  private activeExemption(stepKey: string, plugin: { name: string; version: string; imageDigest?: string | null; category?: string | null }): ActiveStepExemption | undefined {
     const e = this.stepExemptions.get(stepKey);
-    if (!e || !isFailOnlyCategory(category)) return undefined;
-    return Date.parse(e.expiresAt) > Date.now() ? e : undefined;
+    if (!e || !isFailOnlyCategory(plugin.category ?? undefined)) return undefined;
+    if (Date.parse(e.expiresAt) <= Date.now()) return undefined;
+    const mismatch = stepExemptionPluginMismatch(e, plugin);
+    if (mismatch) {
+      Annotations.of(this.scope).addWarningV2(
+        'pipeline-builder:step-exemption-mismatch',
+        `Step "${stepKey}" has scan-step exemption ${e.id}, but ${mismatch}: the exemption does NOT apply and the step blocks the pipeline as usual. `
+        + 'Request a new exemption for the step as it is now.',
+      );
+      return undefined;
+    }
+    return e;
   }
 
   /**
