@@ -213,9 +213,19 @@ export function stageNameError(stage: { stageName: string; alias?: string }): st
  * artifact keys and its steps' labels.
  */
 export function codePipelineSafeStageName(name: string): string {
-  const safe = name.replace(/[^A-Za-z0-9.@_-]+/g, '-').replace(/^-+|-+$/g, '')
-    .slice(0, CODEPIPELINE_STAGE_NAME_MAX_LENGTH - STAGE_ALIAS_SUFFIX.length).replace(/-+$/, '');
+  const max = CODEPIPELINE_STAGE_NAME_MAX_LENGTH - STAGE_ALIAS_SUFFIX.length;
+  // Bounded input, one linear pass, and dashes trimmed by index: no `-+$` regex (polynomial on a run of dashes).
+  const dashed = name.slice(0, max * 4).replace(/[^A-Za-z0-9.@_-]+/g, '-');
+  const safe = trimDashes(trimDashes(dashed).slice(0, max));
   return safe || 'Stage';
+}
+
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start++;
+  while (end > start && value[end - 1] === '-') end--;
+  return value.slice(start, end);
 }
 
 /** Longest pipeline description (a template's bound too: it instantiates into one). */
