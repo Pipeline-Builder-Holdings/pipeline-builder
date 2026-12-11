@@ -139,6 +139,7 @@ describe('PipelineToolchainSettings', () => {
       release('1.4.2', { status: 'default', relation: 'current', scan: { scannedAt: '2026-11-01T00:00:00Z', criticalFixable: 0, highFixable: 3, kev: 0 } }),
       release('1.4.1'),
     ] }));
+    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [] })));
     renderPanel();
     fireEvent.click(await screen.findByRole('button', { name: /show 1 older release$/i }));
     const label = (await screen.findByRole('radio', { name: 'Release 1.5.0' })).closest('label')!;
@@ -153,9 +154,23 @@ describe('PipelineToolchainSettings', () => {
   it('a yanked release nobody uses is not listed at all, not even behind "older"', async () => {
     renderPanel();
     await screen.findByRole('radio', { name: 'Release 1.4.1' });
-    fireEvent.click(screen.getByRole('button', { name: /show 1 older release$/i }));
     expect(screen.getByRole('radio', { name: 'Release 1.5.0' })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: 'Release 1.3.0' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /older release/i })).not.toBeInTheDocument();
+  });
+
+  it('a canary member with its own default still sees its canary release up front', async () => {
+    getToolchainOrgDefault.mockImplementation(() => ok(view({
+      effective: { releaseVersion: '1.4.1', resolvedVia: 'org-default' },
+      orgDefault: { releaseVersion: '1.4.1', setBy: 'u1', setAt: '2026-11-01T00:00:00Z', reason: null },
+      canary: { member: true, releaseVersion: '1.5.0', effective: false },
+      pinnedReleases: [],
+    })));
+    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', retiredInUse: [], releases: [...RELEASES, release('1.4.0'), release('1.3.5')] }));
+    renderPanel();
+    expect(await screen.findByRole('radio', { name: 'Release 1.5.0' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Release 1.4.1' })).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Show 2 older releases' })).toBeInTheDocument();
   });
 
   it('save opens the step-up with the blast radius, THEN PUTs releaseVersion + reason with the token', async () => {
@@ -313,10 +328,13 @@ describe('PipelineToolchainSettings', () => {
     ] }));
     renderPanel();
     const list = await screen.findByTestId('toolchain-warnings');
-    expect(list).toHaveTextContent(/1\.3\.0 was yanked/i);
     expect(list).toHaveTextContent(/4 releases behind the platform default/i);
     // The org's own yanked release stays checked (it still resolves) even though it can't be newly chosen.
-    expect(screen.getByRole('radio', { name: 'Release 1.3.0' })).toBeChecked();
+    const radio = screen.getByRole('radio', { name: 'Release 1.3.0' });
+    expect(radio).toBeChecked();
+    // "Yanked" is said once, on the release's own card, not again in the callout.
+    expect(within(radio.closest('label')!).getByTestId('toolchain-retired-default')).toHaveTextContent(/yanked/i);
+    expect(list).not.toHaveTextContent(/yanked/i);
   });
 
   it('a pipeline pinned to a yanked release (served in retiredInUse) keeps it listed, labelled, not choosable', async () => {
@@ -346,8 +364,43 @@ describe('PipelineToolchainSettings', () => {
     expect(label).toHaveTextContent('Deprecated');
     expect(label).toHaveTextContent('Your default');
     expect(within(label).getByTestId('toolchain-retired-default')).toHaveTextContent(/deprecated.*choose another release/i);
-    // The callout names it too (no longer "not offered").
-    expect(screen.getByTestId('toolchain-warnings')).toHaveTextContent(/1\.2\.0 is deprecated/i);
+    // Said once, on the card: the callout (here only "behind") does not repeat it, nor call it "no longer offered".
+    expect(screen.getByTestId('toolchain-warnings')).not.toHaveTextContent(/deprecated|no longer offered/i);
+  });
+
+  it('a team inheriting a retired root default sees it listed, badged "Inherited default", and warned about', async () => {
+    mockOrgHierarchy({ parentOrgId: 'root-1', parentOrgName: 'Acme Corp' });
+    getToolchainOrgDefault.mockImplementation(() => ok(view({
+      effective: { releaseVersion: '1.2.0', resolvedVia: 'org-default' },
+      inheritedFrom: 'root-1',
+      pinnedReleases: [],
+    })));
+    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [release('1.2.0', { status: 'yanked' })] }));
+    renderPanel();
+    const radio = await screen.findByRole('radio', { name: 'Release 1.2.0' });
+    expect(radio).toBeDisabled();
+    expect(radio).not.toBeChecked(); // the team itself follows ("Inherit from …")
+    const label = radio.closest('label')!;
+    expect(label).toHaveTextContent('Yanked');
+    expect(label).toHaveTextContent('Inherited default');
+    expect(within(label).getByTestId('toolchain-retired-default')).toHaveTextContent(/inherited default is yanked/i);
+  });
+
+  it('a deprecated platform default is still listed, badged, and scans still compare against it', async () => {
+    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [{ releaseVersion: '1.4.1', pipelines: 1 }, { releaseVersion: '1.4.0', pipelines: 1 }] })));
+    const scanOf = (highFixable: number) => ({ scannedAt: '2026-11-01T00:00:00Z', criticalFixable: 0, highFixable, kev: 0 });
+    getToolchainEligible.mockImplementation(() => ok({
+      platformDefault: '1.4.2',
+      releases: [release('1.4.1', { scan: scanOf(5) }), release('1.4.0', { scan: scanOf(9) })],
+      retiredInUse: [release('1.4.2', { status: 'deprecated', relation: 'current', scan: scanOf(5) })],
+    }));
+    renderPanel();
+    const pd = await screen.findByRole('radio', { name: 'Release 1.4.2' });
+    expect(pd).toBeDisabled();
+    expect(pd.closest('label')).toHaveTextContent('Deprecated');
+    expect(pd.closest('label')).toHaveTextContent('Scan: 5 fixable high');
+    expect(screen.getByRole('radio', { name: 'Release 1.4.1' }).closest('label')).not.toHaveTextContent(/scan:/i);
+    expect(screen.getByRole('radio', { name: 'Release 1.4.0' }).closest('label')).toHaveTextContent('More vulnerabilities than the default');
   });
 
   describe('only the releases that matter, up front', () => {
@@ -358,16 +411,18 @@ describe('PipelineToolchainSettings', () => {
       release('1.4.1'),
       release('1.4.0'),
       release('1.3.0'),
+      release('1.2.0'),
+      release('1.1.0'),
     ];
     beforeEach(() => {
       getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: MANY, retiredInUse: [] }));
     });
 
-    it('is collapsed by default: the platform default and the pinned release; the rest behind a closed toggle', async () => {
+    it('is collapsed by default: the platform default, the pinned release, the canary and newer; the older rest behind a closed toggle', async () => {
       renderPanel();
       await screen.findByRole('radio', { name: 'Release 1.4.2' });
-      expect(screen.getByRole('radio', { name: 'Release 1.4.1' })).toBeInTheDocument();
-      for (const v of ['1.6.0', '1.5.0', '1.4.0', '1.3.0']) expect(screen.queryByRole('radio', { name: `Release ${v}` })).not.toBeInTheDocument();
+      for (const v of ['1.6.0', '1.5.0', '1.4.1']) expect(screen.getByRole('radio', { name: `Release ${v}` })).toBeInTheDocument();
+      for (const v of ['1.4.0', '1.3.0', '1.2.0', '1.1.0']) expect(screen.queryByRole('radio', { name: `Release ${v}` })).not.toBeInTheDocument();
       const toggle = screen.getByRole('button', { name: 'Show 4 older releases' });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(toggle).not.toHaveAttribute('aria-controls');
@@ -400,12 +455,41 @@ describe('PipelineToolchainSettings', () => {
       expect(panelId).toBeTruthy();
       const panel = document.getElementById(panelId!)!;
       expect(within(panel).getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual([
-        'Release 1.6.0', 'Release 1.5.0', 'Release 1.4.0', 'Release 1.3.0',
+        'Release 1.4.0', 'Release 1.3.0', 'Release 1.2.0', 'Release 1.1.0',
       ]);
       fireEvent.click(toggle);
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
       expect(toggle).not.toHaveAttribute('aria-controls');
-      expect(screen.queryByRole('radio', { name: 'Release 1.6.0' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: 'Release 1.3.0' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['without toolchain:manage', false, false],
+      ['in a read-only session', true, true],
+    ])('%s the toggle stays usable (outside the locked fieldset) while the radios stay locked', async (_name, canEdit, readOnly) => {
+      renderPanel(canEdit, readOnly);
+      const toggle = await screen.findByRole('button', { name: 'Show 4 older releases' });
+      // A disabled <fieldset> disables every button inside it in a browser (jsdom does not), so it must sit outside.
+      expect(toggle.closest('fieldset')).toBeNull();
+      expect(toggle).toBeEnabled();
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByRole('radio', { name: 'Release 1.1.0' })).toBeDisabled();
+    });
+
+    it('a long list shows 20 older releases, then "Show N more" (also outside the fieldset)', async () => {
+      const older = Array.from({ length: 27 }, (_, i) => release(`1.0.${26 - i}`));
+      getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', retiredInUse: [], releases: [release('1.4.2', { status: 'default', relation: 'current' }), ...older] }));
+      getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [] })));
+      renderPanel(false);
+      fireEvent.click(await screen.findByRole('button', { name: 'Show 27 older releases' }));
+      const panel = screen.getByTestId('toolchain-older-releases');
+      expect(within(panel).getAllByRole('radio')).toHaveLength(20);
+      const more = screen.getByRole('button', { name: 'Show 7 more' });
+      expect(more.closest('fieldset')).toBeNull();
+      fireEvent.click(more);
+      expect(within(panel).getAllByRole('radio')).toHaveLength(27);
+      expect(screen.queryByRole('button', { name: /show \d+ more/i })).not.toBeInTheDocument();
     });
 
     it('choosing an older release while expanded leaves it where it is (nothing jumps under the pointer)', async () => {
@@ -422,6 +506,24 @@ describe('PipelineToolchainSettings', () => {
       await screen.findByRole('radio', { name: 'Release 1.4.2' });
       expect(screen.queryByRole('button', { name: /older release/i })).not.toBeInTheDocument();
     });
+  });
+
+  it('long release notes sit behind a "Release notes" disclosure; short ones are shown as they are', async () => {
+    const long = `Highlights:\n${'- a change worth reading about\n'.repeat(12)}`;
+    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', retiredInUse: [], releases: [
+      release('1.5.0', { status: 'canary', relation: 'newer', releaseNotes: long }),
+      release('1.4.2', { status: 'default', relation: 'current', releaseNotes: 'CDK 2.210' }),
+    ] }));
+    renderPanel();
+    const short = (await screen.findByRole('radio', { name: 'Release 1.4.2' })).closest('label')!;
+    expect(short).toHaveTextContent('CDK 2.210');
+    const card = screen.getByTestId('toolchain-release-1.5.0');
+    const details = card.querySelector('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(within(details).getByText('Release notes')).toBeInTheDocument();
+    expect(details).toHaveTextContent('a change worth reading about');
+    // Outside the radio's label, so opening it never selects the release.
+    expect(details.closest('label')).toBeNull();
   });
 
   describe('the scan line', () => {

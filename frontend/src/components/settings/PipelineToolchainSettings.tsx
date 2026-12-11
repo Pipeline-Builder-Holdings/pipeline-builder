@@ -37,6 +37,14 @@ const FOLLOW = '';
 /** The system org's Toolchain console, where releases are managed (and deleted, in Cleanup). */
 const TOOLCHAIN_CONSOLE = '/dashboard/toolchain';
 
+/** How many older releases the expanded list shows at a time ("Show N more" adds as many again). */
+const OLDER_PAGE = 20;
+
+/** Release notes longer than this (or than a few lines) sit behind a disclosure. */
+const LONG_NOTES_CHARS = 240;
+const LONG_NOTES_LINES = 4;
+const isLongNotes = (notes: string) => notes.length > LONG_NOTES_CHARS || notes.split('\n').length > LONG_NOTES_LINES;
+
 interface Loaded {
   view: ToolchainOrgDefaultView;
   eligible: ToolchainEligibleView;
@@ -101,6 +109,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   // The selection the list sorts by is frozen while the older releases are open,
   // so a release chosen there stays put instead of jumping up under the pointer.
   const [listedSelection, setListedSelection] = useState<string>(FOLLOW);
+  const [olderLimit, setOlderLimit] = useState(OLDER_PAGE);
   // The toolchain is the ACTIVE org's (the token's), and the settings page
   // stays mounted across an org switch: re-read it then, and drop the previous
   // org's held write and messages at once.
@@ -117,6 +126,7 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     setError(null);
     setShowOlder(false);
     setListedSelection(FOLLOW);
+    setOlderLimit(OLDER_PAGE);
   }
 
   const read = useFetch(async (signal): Promise<Loaded | null> => {
@@ -162,13 +172,19 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
     ? `Inherit from ${rootName}${view.orgDefault ? '' : ` (currently ${followCurrent ?? 'none'})`}`
     : `Follow platform default (currently ${view.platformDefault ?? 'none'})`;
   const retiredInUse = eligible.retiredInUse;
-  const warnings = view.orgDefault ? releaseWarnings(view.orgDefault.releaseVersion, view.platformDefault, releases, retiredInUse) : [];
+  // A retired org default is warned about on its own card, so the callout leaves that out.
+  const warnings = view.orgDefault
+    ? releaseWarnings(view.orgDefault.releaseVersion, view.platformDefault, releases, retiredInUse, { retired: false })
+    : [];
+  // A team without its own default runs its root's: listed (and warned about when retired) as "Inherited default".
+  const inheritedDefault = view.inheritedFrom && view.effective.resolvedVia === 'org-default' ? view.effective.releaseVersion : null;
   const pinnedCount = new Map(view.pinnedReleases.map((p) => [p.releaseVersion, p.pipelines]));
   const list = toolchainReleaseList({
     releases,
     retiredInUse,
     platformDefault: view.platformDefault,
     orgDefault: view.orgDefault?.releaseVersion ?? null,
+    inheritedDefault,
     effective: view.effective.releaseVersion,
     pinned: view.pinnedReleases.map((p) => p.releaseVersion),
     selected: (showOlder ? listedSelection : draft) || null,
@@ -176,8 +192,11 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
   const olderId = `${uid}-older`;
   const toggleOlder = () => {
     if (!showOlder) setListedSelection(draft);
+    else setOlderLimit(OLDER_PAGE);
     setShowOlder(!showOlder);
   };
+  const olderShown = list.older.slice(0, olderLimit);
+  const olderLeft = list.older.length - olderShown.length;
 
   // "Revert to previous": the newest history row that differs from what is set now.
   const ownOrNull = view.orgDefault?.releaseVersion ?? null;
@@ -285,30 +304,38 @@ export function PipelineToolchainSettings({ canEdit, readOnly }: { canEdit: bool
             <ReleaseCard key={row.release.releaseVersion} row={row} name={`${uid}-release`} own={own} draft={draft}
               pinnedPipelines={pinnedCount.get(row.release.releaseVersion) ?? 0} onSelect={setDraft} />
           ))}
-          {list.older.length > 0 && (
-            <>
-              <button
-                type="button"
-                className="action-link flex items-center gap-1"
-                aria-expanded={showOlder}
-                // Points only at a panel that is rendered.
-                aria-controls={showOlder ? olderId : undefined}
-                onClick={toggleOlder}
-              >
-                {showOlder ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden />}
-                {showOlder ? 'Hide older releases' : `Show ${list.older.length} older release${list.older.length === 1 ? '' : 's'}`}
-              </button>
-              {showOlder && (
-                <div id={olderId} className="space-y-2" data-testid="toolchain-older-releases">
-                  {list.older.map((row) => (
-                    <ReleaseCard key={row.release.releaseVersion} row={row} name={`${uid}-release`} own={own} draft={draft}
-                      pinnedPipelines={0} onSelect={setDraft} />
-                  ))}
-                </div>
-              )}
-            </>
+          {showOlder && list.older.length > 0 && (
+            <div id={olderId} className="space-y-2" data-testid="toolchain-older-releases">
+              {olderShown.map((row) => (
+                <ReleaseCard key={row.release.releaseVersion} row={row} name={`${uid}-release`} own={own} draft={draft}
+                  pinnedPipelines={0} onSelect={setDraft} />
+              ))}
+            </div>
           )}
         </fieldset>
+
+        {/* Outside the fieldset: a disabled <fieldset> disables every button in it, and
+            browsing older releases is for everyone who can read the card. */}
+        {list.older.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <button
+              type="button"
+              className="action-link flex items-center gap-1"
+              aria-expanded={showOlder}
+              // Points only at a panel that is rendered.
+              aria-controls={showOlder ? olderId : undefined}
+              onClick={toggleOlder}
+            >
+              {showOlder ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden />}
+              {showOlder ? 'Hide older releases' : `Show ${list.older.length} older release${list.older.length === 1 ? '' : 's'}`}
+            </button>
+            {showOlder && olderLeft > 0 && (
+              <button type="button" className="action-link" aria-controls={olderId} onClick={() => setOlderLimit((n) => n + OLDER_PAGE)}>
+                Show {Math.min(olderLeft, OLDER_PAGE)} more
+              </button>
+            )}
+          </div>
+        )}
 
         {canManageReleases && (
           <p className="flex flex-wrap gap-x-4 gap-y-1" data-testid="toolchain-manage-releases">
@@ -387,39 +414,52 @@ function ReleaseCard({ row, name, own, draft, pinnedPipelines, onSelect }: {
   const r = row.release;
   const selectable = isReleaseSelectable(r) || r.releaseVersion === own;
   const retired = !isReleaseSelectable(r);
+  const whose = row.isOrgDefault ? 'Your organization default' : row.isInheritedDefault ? 'Your inherited default' : null;
+  const longNotes = !!r.releaseNotes && isLongNotes(r.releaseNotes);
   return (
-    <label
-      className={`flex items-start gap-3 rounded-lg border border-default p-3 has-[:checked]:border-accent ${selectable ? 'cursor-pointer' : 'opacity-60'}`}
+    <div
+      className={`rounded-lg border border-default has-[:checked]:border-accent ${selectable ? '' : 'opacity-60'}`}
+      data-testid={`toolchain-release-${r.releaseVersion}`}
     >
-      <input
-        type="radio"
-        name={name}
-        value={r.releaseVersion}
-        className="mt-1"
-        checked={draft === r.releaseVersion}
-        disabled={!selectable}
-        onChange={() => onSelect(r.releaseVersion)}
-        aria-label={`Release ${r.releaseVersion}`}
-      />
-      <span className="min-w-0 space-y-1">
-        <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
-          <span className="font-mono">{r.releaseVersion}</span>
-          <SpecBadge spec={RELEASE_STATUS[r.status]} />
-          {r.relation !== 'current' && <Badge color="gray">{r.relation}</Badge>}
-          {row.isOrgDefault && <Badge color="indigo">Your default</Badge>}
-          {pinnedPipelines > 0 && <Badge color="gray">Pinned by {pinnedPipelines} pipeline{pinnedPipelines === 1 ? '' : 's'}</Badge>}
-          {row.worseScanThanDefault && <Badge color="yellow">More vulnerabilities than the default</Badge>}
-        </span>
-        <span className="block text-xs text-fg-muted">{toolchainVersionsText(r.toolchain)}</span>
-        {row.showScan && <span className="block text-xs text-fg-muted">Scan: {scanSummaryText(r.scan)}</span>}
-        {retired && row.isOrgDefault && (
-          <span className="block text-xs text-warning-strong" data-testid="toolchain-retired-default">
-            Your organization default is {r.status === 'yanked' ? 'yanked' : 'deprecated'}. It keeps resolving, but choose another release.
+      <label className={`flex items-start gap-3 p-3 ${selectable ? 'cursor-pointer' : ''}`}>
+        <input
+          type="radio"
+          name={name}
+          value={r.releaseVersion}
+          className="mt-1"
+          checked={draft === r.releaseVersion}
+          disabled={!selectable}
+          onChange={() => onSelect(r.releaseVersion)}
+          aria-label={`Release ${r.releaseVersion}`}
+        />
+        <span className="min-w-0 space-y-1">
+          <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
+            <span className="font-mono">{r.releaseVersion}</span>
+            <SpecBadge spec={RELEASE_STATUS[r.status]} />
+            {r.relation !== 'current' && <Badge color="gray">{r.relation}</Badge>}
+            {row.isOrgDefault && <Badge color="indigo">Your default</Badge>}
+            {row.isInheritedDefault && <Badge color="indigo">Inherited default</Badge>}
+            {pinnedPipelines > 0 && <Badge color="gray">Pinned by {pinnedPipelines} pipeline{pinnedPipelines === 1 ? '' : 's'}</Badge>}
+            {row.worseScanThanDefault && <Badge color="yellow">More vulnerabilities than the default</Badge>}
           </span>
-        )}
-        {r.releaseNotes && <span className="block whitespace-pre-line text-xs text-fg">{r.releaseNotes}</span>}
-      </span>
-    </label>
+          <span className="block text-xs text-fg-muted">{toolchainVersionsText(r.toolchain)}</span>
+          {row.showScan && <span className="block text-xs text-fg-muted">Scan: {scanSummaryText(r.scan)}</span>}
+          {retired && whose && (
+            <span className="block text-xs text-warning-strong" data-testid="toolchain-retired-default">
+              {whose} is {r.status === 'yanked' ? 'yanked' : 'deprecated'}. It keeps resolving, but choose another release.
+            </span>
+          )}
+          {r.releaseNotes && !longNotes && <span className="block whitespace-pre-line text-xs text-fg">{r.releaseNotes}</span>}
+        </span>
+      </label>
+      {/* Outside the label, so opening the notes never selects the release. */}
+      {r.releaseNotes && longNotes && (
+        <details className="px-3 pb-3 pl-9 text-xs">
+          <summary className="action-link cursor-pointer text-xs">Release notes</summary>
+          <p className="mt-1 whitespace-pre-line text-fg">{r.releaseNotes}</p>
+        </details>
+      )}
+    </div>
   );
 }
 

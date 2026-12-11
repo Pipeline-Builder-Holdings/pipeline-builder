@@ -427,6 +427,18 @@ describe('release lifecycle', () => {
     expect(audits('toolchain.release.deprecate').at(-1)).toMatchObject({ outcome: 'failure', details: { refusal: 'NOT_FOUND' } });
   });
 
+  it('deprecating THE platform default is refused 409 TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE — nothing changes, the refusal is audited', async () => {
+    await release('1.0.0');
+    await initial('1.0.0');
+    await expect(svc.deprecateRelease({ releaseVersion: '1.0.0', actor: 'u-op', message: 'old' })).rejects.toMatchObject({
+      statusCode: 409, code: 'TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE', details: { releaseVersion: '1.0.0' },
+    });
+    expect((await raw.query<{ lifecycle: string; deprecated_at: Date | null }>("SELECT lifecycle, deprecated_at FROM plugins WHERE version = '1.0.0'")).rows)
+      .toEqual([{ lifecycle: 'production', deprecated_at: null }, { lifecycle: 'production', deprecated_at: null }]);
+    expect(audits('toolchain.release.deprecate')).toEqual([expect.objectContaining({ outcome: 'failure', details: { releaseVersion: '1.0.0', refusal: 'TOOLCHAIN_DEFAULT_NOT_DEPRECATABLE' } })]);
+    expect(mockNotifyToolchainHygiene).not.toHaveBeenCalledWith(expect.objectContaining({ kind: 'deprecated' }));
+  });
+
   it('un-deprecate: both halves back to production and promotable; canary rows are not resurrected', async () => {
     await release('1.0.0');
     await release('1.1.0');

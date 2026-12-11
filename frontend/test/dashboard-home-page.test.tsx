@@ -22,6 +22,8 @@ import { apiFn, resetApiMock } from './helpers/apiMock';
 
 jest.mock('@/lib/api', () => require('./helpers/apiMock').apiMockModule());
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
+// The pipeline editor's Toolchain selector reads the active org (it re-reads on an org switch).
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: { organizationId: 'org-1' } })));
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
 jest.mock('@/components/ui/Toast', () => require('./helpers/pageMocks').toastModule());
 jest.mock('@/hooks/useFeatureGate', () => ({

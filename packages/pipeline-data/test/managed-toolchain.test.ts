@@ -486,6 +486,36 @@ describe('listEligibleReleases — eligibility as a list', () => {
     }
   });
 
+  it('retired: every complete yanked or deprecated release (yanked wins), newest first, flagged when it is the platform default', async () => {
+    await release('1.0.0', { deprecated: true });
+    await release('1.1.0');
+    await setPlatformDefault('1.1.0');
+    await release('1.2.0', { yanked: true, deprecated: true });
+    await release('1.3.0', { deprecated: true, synth: false }); // incomplete: nothing to show
+    await release('1.4.0', { isActive: false }); // merely inactive: not retired
+    await release('1.10.0', { deprecated: true });
+    await setPlatformDefault('1.10.0'); // a deprecated platform default (deprecated through the plugin, not the console)
+
+    const out = await listEligibleReleasesWith(deps(), ROOT);
+    expect(out.retired.map((r) => [r.releaseVersion, r.status, r.isPlatformDefault])).toEqual([
+      ['1.10.0', 'deprecated', true], ['1.2.0', 'yanked', false], ['1.0.0', 'deprecated', false],
+    ]);
+    expect(out.retired[0]!.bootstrap.version).toBe('1.10.0');
+    expect(out.releases.map((r) => r.releaseVersion)).toEqual(['1.1.0']);
+  });
+
+  it('orgDefault: the nearest org default on the caller\'s chain — its own, else the one it inherits', async () => {
+    await release('1.0.0');
+    await release('1.1.0');
+    await setPlatformDefault('1.1.0');
+    expect((await listEligibleReleasesWith(deps(), TEAM)).orgDefault).toBeNull();
+    await orgDefault(ROOT, '1.0.0');
+    expect((await listEligibleReleasesWith(deps(), TEAM)).orgDefault).toBe('1.0.0');
+    await orgDefault(TEAM, '1.1.0');
+    expect((await listEligibleReleasesWith(deps(), TEAM)).orgDefault).toBe('1.1.0');
+    expect((await listEligibleReleasesWith(deps(), OTHER)).orgDefault).toBeNull();
+  });
+
   it('the production entry points answer from the injected deps', async () => {
     await release('1.0.0');
     await setPlatformDefault('1.0.0');

@@ -14,7 +14,7 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 import type { AnyFn } from './helpers/mock-fn';
 import { useState } from 'react';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import ToolchainReleaseSelector from '../src/components/pipeline/editors/ToolchainReleaseSelector';
 import PluginOptionsEditor from '../src/components/pipeline/editors/PluginOptionsEditor';
 import { propsToFormState } from '../src/types/props-parsing';
@@ -24,6 +24,9 @@ import type { ToolchainOrgDefaultView, ToolchainRelease } from '../src/types/too
 
 const getToolchainOrgDefault = jest.fn<AnyFn>();
 const getToolchainEligible = jest.fn<AnyFn>();
+// Reassigned per case: the selector re-reads (and collapses) on an org switch, as the org card does.
+let authUser = { organizationId: 'org-a' };
+jest.mock('@/hooks/useAuth', () => require('./helpers/pageMocks').authModule(() => ({ user: authUser })));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: {
@@ -61,17 +64,19 @@ const RELEASES = [
   release('1.4.1'),
   release('1.4.0', { status: 'deprecated' }),
   release('1.3.0', { status: 'yanked' }),
+  release('1.2.0'),
 ];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  authUser = { organizationId: 'org-a' };
   getToolchainOrgDefault.mockImplementation(() => ok(view()));
   getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [] }));
 });
 
-function Harness({ initial = '', onValue }: { initial?: string; onValue?: (v: string) => void }) {
+function Harness({ initial = '', onValue, disabled }: { initial?: string; onValue?: (v: string) => void; disabled?: boolean }) {
   const [value, setValue] = useState(initial);
-  return <ToolchainReleaseSelector value={value} onChange={(v) => { setValue(v); onValue?.(v); }} />;
+  return <ToolchainReleaseSelector value={value} disabled={disabled} onChange={(v) => { setValue(v); onValue?.(v); }} />;
 }
 
 const option = (name: RegExp) => screen.getByRole('option', { name });
@@ -104,28 +109,56 @@ describe('ToolchainReleaseSelector', () => {
   });
 
   it('a retired release another pipeline pins (retiredInUse) is listed, labelled, and not newly selectable', async () => {
-    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [{ releaseVersion: '1.2.0', pipelines: 1 }] })));
-    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [release('1.2.0', { status: 'yanked' })] }));
+    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [{ releaseVersion: '1.1.5', pipelines: 1 }] })));
+    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [release('1.1.5', { status: 'yanked' })] }));
     render(<Harness />);
-    expect(await screen.findByRole('option', { name: /^1\.2\.0 \(Yanked/ })).toBeDisabled();
+    expect(await screen.findByRole('option', { name: /^1\.1\.5 \(Yanked/ })).toBeDisabled();
   });
 
   it('this pipeline\'s pin on a deprecated release (retiredInUse) is labelled, not "no longer offered", and warned about', async () => {
-    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [{ releaseVersion: '1.2.0', pipelines: 1 }] })));
-    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [release('1.2.0', { status: 'deprecated' })] }));
-    render(<Harness initial="1.2.0" />);
-    expect(await screen.findByRole('option', { name: /^1\.2\.0 \(Deprecated/ })).toBeEnabled();
+    getToolchainOrgDefault.mockImplementation(() => ok(view({ pinnedReleases: [{ releaseVersion: '1.1.5', pipelines: 1 }] })));
+    getToolchainEligible.mockImplementation(() => ok({ platformDefault: '1.4.2', releases: RELEASES, retiredInUse: [release('1.1.5', { status: 'deprecated' })] }));
+    render(<Harness initial="1.1.5" />);
+    expect(await screen.findByRole('option', { name: /^1\.1\.5 \(Deprecated/ })).toBeEnabled();
     expect(screen.queryByRole('option', { name: /no longer offered/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/1\.2\.0 is deprecated/i)).toBeInTheDocument();
+    expect(screen.getByText(/1\.1\.5 is deprecated/i)).toBeInTheDocument();
   });
 
   describe('only the releases that matter, up front', () => {
     it('is collapsed by default: the default, then the platform default; the rest behind a closed toggle', async () => {
       render(<Harness />);
       await screen.findByRole('option', { name: /^1\.4\.2/ });
-      expect(optionNames()).toEqual(['Platform default (currently 1.4.2)', '1.4.2 (Platform default)']);
+      expect(optionNames()).toEqual(['Platform default (currently 1.4.2)', '1.5.0 (Canary, newer)', '1.4.2 (Platform default)']);
       const toggle = screen.getByRole('button', { name: 'Show 2 older releases' });
       expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(toggle).toBeEnabled();
+      expect(toggle.querySelector('svg')).toHaveAttribute('aria-hidden');
+    });
+
+    it('a disabled selector disables its toggle too', async () => {
+      render(<Harness disabled />);
+      expect(await screen.findByRole('button', { name: 'Show 2 older releases' })).toBeDisabled();
+    });
+
+    it('announces the options it adds and takes away (politely)', async () => {
+      render(<Harness />);
+      const status = await screen.findByRole('status');
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      expect(status).toBeEmptyDOMElement();
+      await showOlder(2);
+      expect(status).toHaveTextContent('2 older releases added to the list');
+      fireEvent.click(screen.getByRole('button', { name: /hide older releases/i }));
+      expect(status).toHaveTextContent('Older releases removed from the list');
+    });
+
+    it('re-reads on an organization switch and starts collapsed again', async () => {
+      const { rerender } = render(<Harness />);
+      await showOlder(2);
+      expect(getToolchainEligible).toHaveBeenCalledTimes(1);
+      authUser = { organizationId: 'org-b' };
+      rerender(<Harness />);
+      await waitFor(() => expect(getToolchainEligible).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole('button', { name: 'Show 2 older releases' })).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('the toggle offers the older releases and takes them away again; it controls the select', async () => {
@@ -134,12 +167,14 @@ describe('ToolchainReleaseSelector', () => {
       const toggle = screen.getByRole('button', { name: /hide older releases/i });
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(toggle).toHaveAttribute('aria-controls', within(screen.getByTestId('toolchain-selector')).getByRole('combobox').id);
-      expect(optionNames()).toEqual(['Platform default (currently 1.4.2)', '1.5.0 (Canary, newer)', '1.4.2 (Platform default)', '1.4.1 (Available, older)']);
+      expect(optionNames()).toEqual([
+        'Platform default (currently 1.4.2)', '1.5.0 (Canary, newer)', '1.4.2 (Platform default)', '1.4.1 (Available, older)', '1.2.0 (Available, older)',
+      ]);
       fireEvent.click(toggle);
-      expect(optionNames()).toHaveLength(2);
+      expect(optionNames()).toHaveLength(3);
     });
 
-    it('shows the org default, the org\'s pins and this pipeline\'s pin up front', async () => {
+    it('shows the org default, the org\'s pins and this pipeline\'s pin up front, tagged', async () => {
       getToolchainOrgDefault.mockImplementation(() => ok(view({
         effective: { releaseVersion: '1.4.1', resolvedVia: 'org-default' },
         orgDefault: { releaseVersion: '1.4.1', setBy: 'u', setAt: 'x', reason: null },
@@ -149,9 +184,15 @@ describe('ToolchainReleaseSelector', () => {
       render(<Harness initial="1.1.0" />);
       await screen.findByRole('option', { name: /^1\.1\.0 \(/ });
       expect(optionNames()).toEqual([
-        'Org default (currently 1.4.1)', '1.5.0 (Canary, newer)', '1.4.2 (Platform default)', '1.4.1 (Available, older)', '1.1.0 (Available, older)',
+        'Org default (currently 1.4.1)', '1.5.0 (Canary, newer, pinned by 2)', '1.4.2 (Platform default)', '1.4.1 (Available, older, org default)', '1.1.0 (Available, older)',
       ]);
-      expect(screen.queryByRole('button', { name: /older release/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Show 1 older release' })).toBeInTheDocument();
+    });
+
+    it('tags the default a team inherits', async () => {
+      getToolchainOrgDefault.mockImplementation(() => ok(view({ effective: { releaseVersion: '1.4.1', resolvedVia: 'org-default' }, inheritedFrom: 'root-1' })));
+      render(<Harness />);
+      expect(await screen.findByRole('option', { name: '1.4.1 (Available, older, inherited default)' })).toBeInTheDocument();
     });
   });
 

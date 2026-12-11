@@ -24,7 +24,6 @@ const release = (releaseVersion: string, over: Partial<ToolchainRelease> = {}): 
 });
 
 const RELEASES = [
-  release('1.6.0', { status: 'canary', relation: 'newer' }),
   release('1.5.0', { status: 'default', relation: 'current' }),
   release('1.4.0'),
   release('1.3.0'),
@@ -37,6 +36,7 @@ const input = (over: Partial<ToolchainReleaseListInput> = {}): ToolchainReleaseL
   retiredInUse: [],
   platformDefault: '1.5.0',
   orgDefault: null,
+  inheritedDefault: null,
   effective: '1.5.0',
   pinned: [],
   selected: null,
@@ -49,7 +49,7 @@ describe('toolchainReleaseList: what shows up front', () => {
   it('with nothing else in play, only the platform default; everything else is older', () => {
     const list = toolchainReleaseList(input());
     expect(versions(list.shown)).toEqual(['1.5.0']);
-    expect(versions(list.older)).toEqual(['1.6.0', '1.4.0', '1.3.0', '1.2.0', '1.1.0']);
+    expect(versions(list.older)).toEqual(['1.4.0', '1.3.0', '1.2.0', '1.1.0']);
   });
 
   it('includes the org\'s explicit default', () => {
@@ -64,10 +64,31 @@ describe('toolchainReleaseList: what shows up front', () => {
     expect(versions(toolchainReleaseList(input({ selected: '1.1.0' })).shown)).toEqual(['1.5.0', '1.1.0']);
   });
 
-  it('includes the release the org runs now (its canary)', () => {
-    const list = toolchainReleaseList(input({ effective: '1.6.0' }));
-    expect(versions(list.shown)).toEqual(['1.6.0', '1.5.0']);
+  it('includes the release the org runs now', () => {
+    const list = toolchainReleaseList(input({ effective: '1.2.0' }));
+    expect(versions(list.shown)).toEqual(['1.5.0', '1.2.0']);
+    expect(versions(list.older)).toEqual(['1.4.0', '1.3.0', '1.1.0']);
+  });
+
+  it('includes the default a team inherits, marked as inherited', () => {
+    const list = toolchainReleaseList(input({ inheritedDefault: '1.3.0', effective: '1.3.0' }));
+    expect(versions(list.shown)).toEqual(['1.5.0', '1.3.0']);
+    expect(list.shown[1]).toMatchObject({ isInheritedDefault: true, isOrgDefault: false });
+  });
+
+  it('a canary and any release newer than the platform default are never tucked under "older"', () => {
+    const list = toolchainReleaseList(input({
+      releases: [release('1.7.0', { relation: 'newer' }), release('1.6.0', { status: 'canary', relation: 'newer' }), ...RELEASES],
+    }));
+    expect(versions(list.shown)).toEqual(['1.7.0', '1.6.0', '1.5.0']);
     expect(versions(list.older)).toEqual(['1.4.0', '1.3.0', '1.2.0', '1.1.0']);
+  });
+
+  it('a canary member with its own default still sees its canary up front, and its default', () => {
+    const list = toolchainReleaseList(input({
+      releases: [release('1.6.0', { status: 'canary', relation: 'newer' }), ...RELEASES], orgDefault: '1.2.0', effective: '1.2.0',
+    }));
+    expect(versions(list.shown)).toEqual(['1.6.0', '1.5.0', '1.2.0']);
   });
 
   it('says why each shown release is there', () => {
@@ -78,8 +99,8 @@ describe('toolchainReleaseList: what shows up front', () => {
   });
 
   it('keeps newest-first order across both lists', () => {
-    const list = toolchainReleaseList(input({ pinned: ['1.1.0'], selected: '1.6.0' }));
-    expect(versions(list.shown)).toEqual(['1.6.0', '1.5.0', '1.1.0']);
+    const list = toolchainReleaseList(input({ pinned: ['1.1.0'], selected: '1.4.0' }));
+    expect(versions(list.shown)).toEqual(['1.5.0', '1.4.0', '1.1.0']);
   });
 });
 
@@ -108,6 +129,23 @@ describe('toolchainReleaseList: deprecated and yanked', () => {
     const list = toolchainReleaseList(input({ retiredInUse: retired, pinned: ['1.0.0'] }));
     expect(versions(list.shown)).toEqual(['1.5.0', '1.0.0']);
     expect(list.shown[1]).toMatchObject({ isPinned: true, release: { status: 'yanked' } });
+  });
+
+  it('shows a retired release the org runs without its own default or a pin (an inherited default)', () => {
+    const list = toolchainReleaseList(input({ retiredInUse: retired, inheritedDefault: '1.4.5', effective: '1.4.5' }));
+    expect(versions(list.shown)).toEqual(['1.5.0', '1.4.5']);
+    expect(list.shown[1]).toMatchObject({ isInheritedDefault: true, release: { status: 'deprecated' } });
+  });
+
+  it('shows a deprecated platform default, and still compares scans against it', () => {
+    const list = toolchainReleaseList(input({
+      releases: [release('1.4.0', { scan: scan({ highFixable: 3 }) }), release('1.3.0', { scan: scan({ highFixable: 9 }) })],
+      retiredInUse: [release('1.5.0', { status: 'deprecated', relation: 'current', scan: scan({ highFixable: 3 }) })],
+      pinned: ['1.4.0', '1.3.0'],
+    }));
+    expect(list.shown.map((r) => [r.release.releaseVersion, r.isPlatformDefault, r.showScan, r.worseScanThanDefault])).toEqual([
+      ['1.5.0', true, true, false], ['1.4.0', false, false, false], ['1.3.0', false, true, true],
+    ]);
   });
 
   it('a retired status in the eligible list follows the same rule', () => {

@@ -89,7 +89,7 @@ export interface ManagedToolchainCaller {
 }
 
 /** Whether `version` is a release version (`MAJOR.MINOR.PATCH`). */
-function isToolchainReleaseVersion(version: unknown): version is string {
+export function isToolchainReleaseVersion(version: unknown): version is string {
   return typeof version === 'string' && TOOLCHAIN_RELEASE_VERSION_PATTERN.test(version);
 }
 
@@ -522,13 +522,35 @@ export interface EligibleToolchainRelease {
   isCanary: boolean;
 }
 
+/** A complete release that can no longer be newly chosen: yanked (which wins) or deprecated. */
+export interface RetiredToolchainRelease {
+  releaseVersion: string;
+  release: ToolchainRelease;
+  bootstrap: Plugin;
+  synth: Plugin;
+  status: 'yanked' | 'deprecated';
+  /** THE platform default now (deprecated through the plugin rather than the console). */
+  isPlatformDefault: boolean;
+}
+
+/** {@link listEligibleReleases}'s answer. */
+export interface EligibleToolchainReleases {
+  platformDefault: string | null;
+  /** What the caller may pin or set, newest first. */
+  releases: EligibleToolchainRelease[];
+  /** Every complete yanked or deprecated release, newest first — never choosable; the caller picks the ones it still runs. */
+  retired: RetiredToolchainRelease[];
+  /** The nearest org default on the caller's chain: its own, else the one it inherits. */
+  orgDefault: string | null;
+}
+
 /** {@link listEligibleReleases} with injected reads and hierarchy (tests). */
-export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId: string): Promise<{ platformDefault: string | null; releases: EligibleToolchainRelease[] }> {
+export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId: string): Promise<EligibleToolchainReleases> {
   const self = orgId.toLowerCase();
   const walk = await deps.read((db) => anyOrgSettings(db));
   const chain = walk ? await toolchainOrgChain(self, deps.getParent) : [self];
   return deps.read(async (db) => {
-    const [releases, rows, history, platformDefault, canary] = await Promise.all([
+    const [releases, rows, history, platformDefault, canary, chainDefault] = await Promise.all([
       db.select().from(schema.toolchainRelease) as Promise<ToolchainRelease[]>,
       db.select().from(schema.plugin).where(and(
         eq(schema.plugin.orgId, SYSTEM_ORG_ID),
@@ -538,10 +560,12 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
       db.select({ releaseVersion: schema.toolchainDefaultHistory.releaseVersion }).from(schema.toolchainDefaultHistory) as Promise<Array<{ releaseVersion: string }>>,
       currentPlatformDefault(db),
       nearestOnChain(db, schema.toolchainRollout, chain),
+      nearestOnChain(db, schema.orgToolchainDefault, chain),
     ]);
     const promoted = new Set(history.map((h) => h.releaseVersion));
     if (platformDefault) promoted.add(platformDefault);
     const out: EligibleToolchainRelease[] = [];
+    const retired: RetiredToolchainRelease[] = [];
     for (const release of releases) {
       const v = release.releaseVersion;
       const halves: ReleaseHalves = {
@@ -550,13 +574,27 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
         bootstrap: rows.find((p) => p.name === BOOTSTRAP && p.version === v) ?? null,
         synth: rows.find((p) => p.name === SYNTH && p.version === v) ?? null,
       };
-      if (!releaseExists(halves) || releaseLifecycleProblems(halves).length > 0) continue;
+      if (!releaseExists(halves)) continue;
+      const problems = releaseLifecycleProblems(halves);
+      if (problems.includes('yanked') || problems.includes('deprecated')) {
+        retired.push({
+          releaseVersion: v,
+          release,
+          bootstrap: halves.bootstrap,
+          synth: halves.synth,
+          status: problems.includes('yanked') ? 'yanked' : 'deprecated',
+          isPlatformDefault: platformDefault === v,
+        });
+        continue;
+      }
+      if (problems.length > 0) continue;
       const isCanary = canary?.releaseVersion === v;
       if (!promoted.has(v) && !isCanary) continue;
       out.push({ releaseVersion: v, release, bootstrap: halves.bootstrap, synth: halves.synth, isPlatformDefault: platformDefault === v, isCanary });
     }
     out.sort((a, b) => compareSemver(b.releaseVersion, a.releaseVersion));
-    return { platformDefault, releases: out };
+    retired.sort((a, b) => compareSemver(b.releaseVersion, a.releaseVersion));
+    return { platformDefault, releases: out, retired, orgDefault: chainDefault?.releaseVersion ?? null };
   });
 }
 
@@ -565,7 +603,7 @@ export async function listEligibleReleasesWith(deps: ManagedToolchainDeps, orgId
  * same rule as {@link isEligibleRelease}), newest first. Never another org's
  * data: a canary appears only when it is the caller's own (nearest) membership.
  */
-export function listEligibleReleases(orgId: string): Promise<{ platformDefault: string | null; releases: EligibleToolchainRelease[] }> {
+export function listEligibleReleases(orgId: string): Promise<EligibleToolchainReleases> {
   return listEligibleReleasesWith(defaultDeps, orgId);
 }
 

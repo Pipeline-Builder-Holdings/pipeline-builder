@@ -21,6 +21,8 @@ export interface ToolchainReleaseListInput {
   platformDefault: string | null;
   /** The org's OWN default (null = follows the platform default, or inherits). */
   orgDefault: string | null;
+  /** The root org's default a team without its own inherits (null = none applies). */
+  inheritedDefault: string | null;
   /** The release the org's unpinned pipelines run now (its canary, an inherited default, …). */
   effective: string | null;
   /** Every release a pipeline of the org pins. */
@@ -33,6 +35,7 @@ export interface ToolchainReleaseRow {
   release: ToolchainRelease;
   isPlatformDefault: boolean;
   isOrgDefault: boolean;
+  isInheritedDefault: boolean;
   isPinned: boolean;
   /** The scan line is worth showing: this is the platform default, or its scan differs from the default's. */
   showScan: boolean;
@@ -43,7 +46,7 @@ export interface ToolchainReleaseRow {
 export interface ToolchainReleaseList {
   /** The releases that matter to this org, newest first. */
   shown: ToolchainReleaseRow[];
-  /** Everything else a picker may offer, newest first, behind "Show N older releases". */
+  /** The rest, all older than the platform default, newest first, behind "Show N older releases". */
   older: ToolchainReleaseRow[];
 }
 
@@ -69,16 +72,21 @@ export function scanWorseThan(scan: Scan, baseline: Scan): boolean {
 /**
  * Split the releases a picker may show into the relevant ones and the older rest.
  *
- * Shown up front: the platform default, the org's own default, the release
- * its unpinned pipelines run now, every release one of its pipelines pins,
- * and the one selected in the form. Deprecated and yanked releases appear
- * ONLY when one of those uses them (never in the older list): they can't be
- * newly chosen, and a picker that still offered them would just be longer.
+ * Shown up front: what the org uses — the platform default, its own or
+ * inherited default, the release its unpinned pipelines run now, every
+ * release one of its pipelines pins, the one selected in the form — and what
+ * it may want next: its canary and anything newer than the platform default.
+ * So "older" holds only releases older than the platform default. Deprecated
+ * and yanked releases appear ONLY while the org uses them (never in the older
+ * list): they can't be newly chosen, and a picker that still offered them
+ * would just be longer.
  */
 export function toolchainReleaseList(input: ToolchainReleaseListInput): ToolchainReleaseList {
   const pinned = new Set(input.pinned);
-  const inUse = (v: string) => v === input.orgDefault || pinned.has(v) || v === input.selected;
-  const relevant = (v: string) => v === input.platformDefault || v === input.effective || inUse(v);
+  const inUse = (v: string) => v === input.platformDefault || v === input.orgDefault || v === input.inheritedDefault
+    || v === input.effective || pinned.has(v) || v === input.selected;
+  const ahead = (r: ToolchainRelease) => r.status === 'canary'
+    || (input.platformDefault !== null && compareReleaseVersions(r.releaseVersion, input.platformDefault) > 0);
 
   const byVersion = new Map<string, ToolchainRelease>();
   for (const r of [...input.releases, ...input.retiredInUse]) {
@@ -94,6 +102,7 @@ export function toolchainReleaseList(input: ToolchainReleaseListInput): Toolchai
       release: r,
       isPlatformDefault,
       isOrgDefault: r.releaseVersion === input.orgDefault,
+      isInheritedDefault: r.releaseVersion === input.inheritedDefault,
       isPinned: pinned.has(r.releaseVersion),
       showScan: isPlatformDefault || !hasDefault || scanDiffers(r.scan, defaultScan),
       worseScanThanDefault: !isPlatformDefault && hasDefault && scanWorseThan(r.scan, defaultScan),
@@ -104,7 +113,7 @@ export function toolchainReleaseList(input: ToolchainReleaseListInput): Toolchai
   const older: ToolchainReleaseRow[] = [];
   for (const r of all) {
     if (!isReleaseSelectable(r) && !inUse(r.releaseVersion)) continue;
-    (relevant(r.releaseVersion) ? shown : older).push(row(r));
+    (inUse(r.releaseVersion) || ahead(r) ? shown : older).push(row(r));
   }
   return { shown, older };
 }

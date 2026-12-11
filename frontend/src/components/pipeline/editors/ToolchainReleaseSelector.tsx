@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useId, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Select } from '@/components/ui/Select';
+import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
@@ -37,13 +39,23 @@ interface Props {
 export default function ToolchainReleaseSelector({ value, onChange, disabled }: Props) {
   const uid = useId();
   const [showOlder, setShowOlder] = useState(false);
+  // What the polite live region last said: a native select gains options silently.
+  const [announcement, setAnnouncement] = useState('');
+  // The releases are the ACTIVE org's: re-read on an org switch, and start collapsed again.
+  const orgId = useAuth().user?.organizationId;
+  const [seededFor, setSeededFor] = useState(orgId);
+  if (seededFor !== orgId) {
+    setSeededFor(orgId);
+    setShowOlder(false);
+    setAnnouncement('');
+  }
   const read = useFetch(async (signal): Promise<{ view: ToolchainOrgDefaultView | null; eligible: ToolchainEligibleView | null }> => {
     const [viewRes, eligibleRes] = await Promise.all([
       api.getToolchainOrgDefault({ signal }),
       api.getToolchainEligible({ signal }),
     ]);
     return { view: viewRes.data ?? null, eligible: eligibleRes.data ?? null };
-  }, []);
+  }, [orgId]);
   const view = read.data?.view ?? null;
   const releases = read.data?.eligible?.releases ?? [];
   const retiredInUse = read.data?.eligible?.retiredInUse ?? [];
@@ -56,6 +68,7 @@ export default function ToolchainReleaseSelector({ value, onChange, disabled }: 
     retiredInUse,
     platformDefault,
     orgDefault: view?.orgDefault?.releaseVersion ?? null,
+    inheritedDefault: view?.inheritedFrom && view.effective.resolvedVia === 'org-default' ? effectiveDefault : null,
     effective: effectiveDefault,
     pinned: view?.pinnedReleases.map((p) => p.releaseVersion) ?? [],
     selected: pinned || null,
@@ -64,9 +77,23 @@ export default function ToolchainReleaseSelector({ value, onChange, disabled }: 
   const behind = !!pinned && !!effectiveDefault && compareReleaseVersions(pinned, effectiveDefault) < 0;
   const warnings = pinned && read.data ? releaseWarnings(pinned, platformDefault, releases, retiredInUse) : [];
   const selectId = `${uid}-release`;
-  const option = ({ release: r }: ToolchainReleaseRow) => {
+  const toggleOlder = () => {
+    const n = list.older.length;
+    setAnnouncement(showOlder ? 'Older releases removed from the list' : `${n} older release${n === 1 ? '' : 's'} added to the list`);
+    setShowOlder(!showOlder);
+  };
+  const pinnedCount = new Map(view?.pinnedReleases.map((p) => [p.releaseVersion, p.pipelines]) ?? []);
+  const option = (row: ToolchainReleaseRow) => {
+    const r = row.release;
     const selectable = isReleaseSelectable(r) || r.releaseVersion === pinned;
-    const tags = [RELEASE_STATUS[r.status].label, r.relation !== 'current' ? r.relation : null].filter(Boolean).join(', ');
+    const pins = pinnedCount.get(r.releaseVersion) ?? 0;
+    const tags = [
+      RELEASE_STATUS[r.status].label,
+      r.relation !== 'current' ? r.relation : null,
+      row.isOrgDefault ? 'org default' : null,
+      row.isInheritedDefault ? 'inherited default' : null,
+      pins > 0 ? `pinned by ${pins}` : null,
+    ].filter(Boolean).join(', ');
     return (
       <option key={r.releaseVersion} value={r.releaseVersion} disabled={!selectable}>
         {r.releaseVersion} ({tags})
@@ -93,15 +120,18 @@ export default function ToolchainReleaseSelector({ value, onChange, disabled }: 
       {list.older.length > 0 && (
         <button
           type="button"
-          className="action-link"
+          className="action-link flex items-center gap-1"
           aria-expanded={showOlder}
           // The select it adds options to is always rendered.
           aria-controls={selectId}
-          onClick={() => setShowOlder((v) => !v)}
+          disabled={disabled}
+          onClick={toggleOlder}
         >
+          {showOlder ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronRight className="h-4 w-4" aria-hidden />}
           {showOlder ? 'Hide older releases' : `Show ${list.older.length} older release${list.older.length === 1 ? '' : 's'}`}
         </button>
       )}
+      <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
       <p className="text-xs text-fg-subtle">
         Pins the build image and the cdk-synth step together. Leave on the default to move with your organization&apos;s
         choice on each run.
