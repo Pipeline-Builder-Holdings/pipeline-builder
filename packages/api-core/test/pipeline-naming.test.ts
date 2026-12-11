@@ -109,6 +109,8 @@ describe('stage names (CodePipeline names a stage `alias ?? <stageName>-alias`)'
     expect(codePipelineSafeStageName('Type Check')).toBe('Type-Check');
     expect(codePipelineSafeStageName('  Lint / Format  ')).toBe('Lint-Format');
     expect(codePipelineSafeStageName('***')).toBe('Stage');
+    expect(codePipelineSafeStageName('--a--')).toBe('a');
+    expect(codePipelineSafeStageName('-'.repeat(100_000) + 'x')).toBe('Stage');
     const long = codePipelineSafeStageName('word '.repeat(40));
     expect(stageNameError({ stageName: long })).toBeNull();
   });
