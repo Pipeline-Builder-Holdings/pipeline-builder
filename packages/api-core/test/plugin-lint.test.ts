@@ -104,4 +104,9 @@ describe('lintPluginSpec', () => {
     const { primaryOutputDirectory: _p, dockerfile: _d, installCommands: _i, commands: _c, ...rest } = spec;
     expect(lintPluginSpec({ ...rest, pluginType: 'ManualApprovalStep' }, '')).toEqual([]);
   });
+  it('warns (never errors) when the name or keywords look like a scanner but the category is not security', () => {
+    const found = lintPluginSpec({ ...spec, name: 'my-sast', keywords: ['vuln', 'node'], category: 'quality' }, 'commands:\n  - x\n');
+    expect(found).toEqual([{ level: 'warning', message: expect.stringMatching(/my-sast looks like a scanner \("sast"\).*"quality", not security/) }]);
+    expect(lintPluginSpec({ ...spec, name: 'my-sast', category: 'security' }, 'commands:\n  - x\n')).toEqual([]);
+  });
 });

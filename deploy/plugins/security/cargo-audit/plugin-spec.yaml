@@ -6,7 +6,7 @@ keywords:
   - dependency-scan
   - cve
 category: security
-version: 1.0.5
+version: 1.0.6
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 10
@@ -23,7 +23,7 @@ commands:
     set -e
     echo "Running cargo audit..."
     cargo audit --json > audit-reports/cargo-audit.json 2>&1 || true
-    run-logged audit-reports/cargo-audit.log -- cargo audit || true
+    run-logged audit-reports/cargo-audit.log -- cargo audit
   - "echo \"Cargo audit complete. Reports available in audit-reports/\""
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
@@ -41,6 +41,7 @@ network:
     - "index.crates.io"
     - "static.crates.io"
 changelog: |
+  1.0.6: cargo audit now fails the step on a vulnerable dependency: the gating run ended in || true, so it never failed.
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-12-02 — Rebuilt on the refreshed base images (Rust 1.100.1).
   1.0.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).

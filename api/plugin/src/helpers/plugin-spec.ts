@@ -224,6 +224,7 @@ export function specContractFields(spec: PluginSpec): PluginContractFields {
     varsTypes: normalizeContractTypes(spec.varsTypes),
     smokeTest: spec.smokeTest ?? null,
     networkEgress: spec.network?.egress ?? [],
+    policyEnv: spec.policyEnv ?? {},
   };
 }
 

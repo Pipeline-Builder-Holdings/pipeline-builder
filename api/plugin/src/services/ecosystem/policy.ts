@@ -66,6 +66,7 @@ export function specSnapshot(p: PluginRow): ListingVersionSpecSnapshot {
     requiredMetadata: p.requiredMetadata ?? [],
     requiredVars: p.requiredVars ?? [],
     networkEgress: p.networkEgress ?? [],
+    policyEnv: p.policyEnv ?? {},
     runAsRoot: p.runAsRoot ?? undefined,
     license: p.license ?? undefined,
     readmeHtml: p.readmeHtml ?? undefined,

@@ -31,7 +31,6 @@ RUN apt-retry-install python3 python3-venv \
 # Non-sensitive config only
 ENV PRISMA_CONSOLE_URL=""
 ENV PRISMA_SCAN_TYPE=iac
-ENV PRISMA_SEVERITY=high
 ENV DOCKER_IMAGE=""
 
 WORKDIR /app

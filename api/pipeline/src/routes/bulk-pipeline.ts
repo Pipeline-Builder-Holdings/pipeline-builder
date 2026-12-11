@@ -90,7 +90,9 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
       updated: number;
       failed: number;
       items: Array<{ index: number; visibility?: string; id?: string; pluginWarnings?: PluginWarning[] }>;
-      errors: Array<{ index: number; error: string }>;
+      // `code` / `details` when the item was refused by the save check, as a
+      // single create answers (e.g. FAILURE_BEHAVIOR_NOT_ALLOWED with its steps).
+      errors: Array<{ index: number; error: string; code?: string; details?: Record<string, unknown> }>;
     } = { created: 0, updated: 0, failed: 0, items: [], errors: [] };
 
     for (let i = 0; i < pipelines.length; i++) {
@@ -109,7 +111,8 @@ export function createBulkPipelineRoutes(quotaService: QuotaService): Router {
       const check = await validatePipelineWrite(body, orgId, req.user?.parentOrganizationId);
       if (check.rejection) {
         results.failed++;
-        results.errors.push({ index: i, error: check.rejection.message });
+        const { message, code, details } = check.rejection;
+        results.errors.push({ index: i, error: message, ...(code ? { code } : {}), ...(details ? { details } : {}) });
         continue;
       }
 

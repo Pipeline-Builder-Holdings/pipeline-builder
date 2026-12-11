@@ -11,6 +11,8 @@
  * API services consume `PluginSpec`; only the CDK entry point consumes the rest.
  */
 
+import type { PluginPolicyEnv } from '@pipeline-builder/api-core';
+
 import type { ComputeType, PluginType } from '../core/pipeline-types.js';
 
 /**
@@ -155,6 +157,14 @@ export interface PluginSpec {
    * Optional type declarations for vars keys (same semantics as `metadataTypes`).
    */
   readonly varsTypes?: Record<string, 'string' | 'number' | 'bool' | 'json'>;
+
+  /**
+   * Scan threshold floors: env keys (from `env`) a step may make stricter but
+   * never weaker. A pipeline step whose env or metadata sets one weaker is
+   * refused at save (SCAN_THRESHOLD_BELOW_FLOOR).
+   * @example { AUDIT_LEVEL: { levels: ['info', 'low', 'moderate', 'high', 'critical'], floor: 'high' } }
+   */
+  readonly policyEnv?: PluginPolicyEnv;
 
   /**
    * Smoke-test command the build tooling runs against the built image.

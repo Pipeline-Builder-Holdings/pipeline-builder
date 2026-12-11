@@ -45,6 +45,7 @@ import {
 } from '@pipeline-builder/pipeline-data';
 
 import { ecosystemAudit } from './audit.js';
+import { assertListingCategoryLock } from './category-lock.js';
 import { EcosystemError, type Caller } from './context.js';
 import { announceNewVersion } from './install-notify.js';
 import { LISTING_FIELDS, listingColumns, listingFieldValue, metadataRow } from './metadata.js';
@@ -219,6 +220,8 @@ export async function publishSubmission(r: PluginPublishRequest, publisher: Publ
     const owner = await listingOwnerHash(listing.id);
     if (existed && (!owner || owner !== s.emailHash)) throw new ConflictError(`community/${s.name} belongs to another submitter.`);
     if (await versions.get(listing.id, s.version)) throw new ConflictError(`${s.version} is already published to community/${s.name}.`);
+    // Checked at submit too; a version published since may have set the listing's status.
+    await assertListingCategoryLock(listing.id, s.name, (s.catalog?.values as Record<string, unknown> | undefined)?.category ?? 'unknown');
   }
 
   const claimed = await submissions.transition(s.id, 'pending_review', { status: 'publishing' });

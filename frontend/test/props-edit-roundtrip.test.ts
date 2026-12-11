@@ -105,6 +105,18 @@ describe('props ⇄ wizard state round trip', () => {
     expect(outStep.inputArtifact).toMatchObject({ stageName: 'Build', pluginName: 'cdk-synth', outputDirectory: 'cdk.out' });
   });
 
+  // An explicit `fail` overrides a plugin whose default is warn; dropping it
+  // ran the step as warn. Absent means "the plugin's default" and stays absent.
+  it.each([
+    ['fail', 'fail'], ['warn', 'warn'], ['ignore', 'ignore'], ['absent', undefined],
+  ] as const)('keeps a step\'s failureBehavior %s exactly', (_label, behavior) => {
+    const step = { plugin: { name: 'lint' }, ...(behavior ? { failureBehavior: behavior } : {}) };
+    const { state, out } = roundTrip(base({ source: { type: 'github', options: { repo: 'acme/web' } } }, { stages: [{ stageName: 'Test', steps: [step] }] }));
+    expect(at(at(state.stages, 0).steps, 0).failureBehavior).toBe(behavior ?? '');
+    if (behavior) expect(out.stages[0].steps[0].failureBehavior).toBe(behavior);
+    else expect(out.stages[0].steps[0]).not.toHaveProperty('failureBehavior');
+  });
+
   it('keeps a step\'s commands on BOTH sides of the plugin\'s (pre and post install, pre and post build)', () => {
     const step = {
       plugin: { name: 'deploy' },

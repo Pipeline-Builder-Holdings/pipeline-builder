@@ -35,15 +35,16 @@
  */
 
 import {
-  assessVersionVulns, createLogger, errorMessage, failureBehaviorProblem, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
-  pluginRunsOwnImage, toolchainReleasePin,
-  type ManagedToolchainPlugin, type PluginType, type VulnConsumptionPolicy, type VulnSeverity,
+  assessVersionVulns, createLogger, ErrorCode, errorMessage, failureBehaviorProblem, isManagedToolchainPlugin, MANAGED_TOOLCHAIN, managedRefPinsVersion, managedToolchainRefName, PluginFilterSchema,
+  pluginRunsOwnImage, policyEnvProblem, toolchainReleasePin,
+  type ManagedToolchainPlugin, type PluginPolicyEnv, type PluginType, type VulnConsumptionPolicy, type VulnSeverity,
 } from '@pipeline-builder/api-core';
 import {
   checkPluginContract,
   collectPluginSteps,
   pipelineContractScope,
   pluginLookupFilter,
+  stepEnvAssignments,
   type ContractIssue,
   type ContractScopeProps,
   type PluginStepRef,
@@ -73,6 +74,7 @@ import {
   type ScanState,
 } from '@pipeline-builder/pipeline-data';
 import { and, isNull } from 'drizzle-orm';
+import { contractRefusalCode, isRunPolicyRefusal, type RunPolicyCode } from './contract-refusal.js';
 
 const logger = createLogger('plugin-contract-check');
 
@@ -87,6 +89,8 @@ export interface ResolvedContractPlugin {
   version: string;
   /** The version's category: a fail-only one refuses a step's `warn` / `ignore`. */
   category?: string | null;
+  /** The version's scan threshold floors (spec `policyEnv`): a step env weaker than one is refused. */
+  policyEnv?: PluginPolicyEnv | null;
   requiredMetadata: string[];
   requiredVars: string[];
   metadataTypes: Record<string, 'string' | 'number' | 'bool' | 'json'>;
@@ -151,8 +155,9 @@ export interface StepContractViolation {
   /** Supplied keys whose value doesn't match the declared type. */
   invalid: Array<{ key: string; expected: string; message: string }>;
   /** Why the step's plugin can't resolve at all (not installed, blocked, yanked …). */
-  refusal?: { code: ResolutionRefusal['code'] | 'VALIDATION_ERROR' | 'TOOLCHAIN_PIN_VIA_RELEASE' | 'FAILURE_BEHAVIOR_NOT_ALLOWED'; reason: string; message: string };
+  refusal?: { code: ResolutionRefusal['code'] | 'VALIDATION_ERROR' | 'TOOLCHAIN_PIN_VIA_RELEASE' | RunPolicyCode; reason: string; message: string };
 }
+
 
 /** The step fields a step-level report names. */
 type StepIdentity = { path: string; label: string; name: string; publisher?: string | null };
@@ -208,6 +213,28 @@ function failureBehaviorViolation(step: PluginStepRef, plugin: ResolvedContractP
   };
 }
 
+/**
+ * A step setting a scan threshold weaker than its plugin's floor (api-core
+ * `policyEnvProblem`) through any env door, or null. `deferTemplates`: a
+ * `{{ … }}` value is left to the pipeline it becomes (a template save);
+ * otherwise it is refused, as what it resolves to can't be checked.
+ */
+function policyEnvViolation(step: PluginStepRef, plugin: ResolvedContractPlugin, props: unknown, deferTemplates: boolean): StepContractViolation | null {
+  const problems: string[] = [];
+  for (const [key, rule] of Object.entries(plugin.policyEnv ?? {})) {
+    for (const { where, value } of stepEnvAssignments(props, step.path, key)) {
+      if (deferTemplates && typeof value === 'string' && value.includes('{{')) continue;
+      const problem = policyEnvProblem(key, rule, value);
+      if (problem) problems.push(`${where}: ${problem}`);
+    }
+  }
+  if (problems.length === 0) return null;
+  return {
+    ...stepRefusal(step, plugin.version, { code: 'SCAN_THRESHOLD_BELOW_FLOOR', reason: 'below_floor', message: problems.join(' ') }),
+    plugin: qualifiedName(plugin),
+  };
+}
+
 /** What a step's reference resolves to: a plugin, a refusal, or nothing at all. */
 export type ContractResolution = { plugin: ResolvedContractPlugin } | { refusal: ResolutionRefusal } | null;
 
@@ -231,6 +258,7 @@ async function resolveManagedContractPlugin(name: ManagedToolchainPlugin, filter
       name: row.name,
       version: row.version,
       category: row.category,
+      policyEnv: row.policyEnv,
       requiredMetadata: (row.requiredMetadata ?? []) as string[],
       requiredVars: (row.requiredVars ?? []) as string[],
       metadataTypes: (row.metadataTypes ?? {}) as ResolvedContractPlugin['metadataTypes'],
@@ -281,6 +309,7 @@ async function resolveOwnRow(filter: Partial<PluginFilter>, orgId: string, paren
       name: schema.plugin.name,
       version: schema.plugin.version,
       category: schema.plugin.category,
+      policyEnv: schema.plugin.policyEnv,
       requiredMetadata: schema.plugin.requiredMetadata,
       requiredVars: schema.plugin.requiredVars,
       metadataTypes: schema.plugin.metadataTypes,
@@ -359,6 +388,7 @@ export async function resolveContractPlugin(
       name: res.listing.name,
       version: res.version.version,
       category: record.category as string | null,
+      policyEnv: record.policyEnv as PluginPolicyEnv | null,
       requiredMetadata: record.requiredMetadata as string[],
       requiredVars: record.requiredVars as string[],
       metadataTypes: record.metadataTypes as ResolvedContractPlugin['metadataTypes'],
@@ -496,7 +526,7 @@ export async function checkPluginContracts(
   props: unknown,
   orgId: string,
   parentOrgId?: string,
-  opts: { pipelineId?: string } = {},
+  opts: { pipelineId?: string; deferTemplates?: boolean } = {},
 ): Promise<{ violations: StepContractViolation[]; vulnerabilities: StepVulnWarnings[]; unresolved: UnresolvedPluginStep[]; secretNeeds: StepSecretNeeds[] }> {
   const steps = collectPluginSteps(props);
   if (steps.length === 0) return { violations: [], vulnerabilities: [], unresolved: [], secretNeeds: [] };
@@ -548,6 +578,8 @@ export async function checkPluginContracts(
     resolvedSteps.push({ path: step.path, step: step.label, plugin: resolution.plugin });
     const behavior = failureBehaviorViolation(step, resolution.plugin);
     if (behavior) violations.push(behavior);
+    const floor = policyEnvViolation(step, resolution.plugin, props, opts.deferTemplates === true);
+    if (floor) violations.push(floor);
     const issues = checkPluginContract(resolution.plugin, scope);
     if (issues.length > 0) violations.push(toViolation(step.path, step.label, resolution.plugin, issues));
   }
@@ -558,21 +590,49 @@ export async function checkPluginContracts(
   return { violations, vulnerabilities, unresolved, secretNeeds };
 }
 
+/** Does any layer of the props set a step env var (a step `env`, or a metadata key or env door)? */
+function setsStepEnv(props: unknown): boolean {
+  const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+  const metaSetsEnv = (m: unknown) => Object.keys(rec(m)).some((k) => !k.startsWith('aws:cdk:')
+    || k === 'aws:cdk:pipelines:codebuildstep:env' || k === 'aws:cdk:codebuild:buildenvironment:environmentvariables' || k === 'aws:cdk:pipelines:codebuildstep:buildenvironment');
+  const p = rec(props);
+  const steps = [rec(p.synth), ...(Array.isArray(p.stages) ? p.stages : []).flatMap((st) => (Array.isArray(rec(st).steps) ? rec(st).steps as unknown[] : []).map(rec))];
+  return metaSetsEnv(p.global) || metaSetsEnv(rec(p.defaults).metadata)
+    || steps.some((st) => Object.keys(rec(st.env)).length > 0 || metaSetsEnv(st.metadata) || metaSetsEnv(rec(st.plugin).metadata));
+}
+
 /**
- * Only the failure-behavior refusals of {@link checkPluginContracts}, for a
- * pipeline TEMPLATE save: a template is checked for the rule every pipeline it
- * makes must meet, but not for the contract keys its inputs fill in later.
- * Resolves nothing when no step declares `warn` / `ignore`.
+ * Only the run-policy refusals of {@link checkPluginContracts} (failure
+ * behavior and scan threshold floors), for a pipeline TEMPLATE save: a template
+ * is checked for the rules every pipeline it makes must meet, but not for the
+ * contract keys its inputs fill in later, and a `{{ … }}` value is left to the
+ * pipeline it becomes. Resolves nothing when no step declares `warn` / `ignore`
+ * and nothing sets a step env var.
  */
 export async function checkStepFailureBehaviors(props: unknown, orgId: string, parentOrgId?: string): Promise<StepContractViolation[]> {
   const declared = collectPluginSteps(props).some((s) => s.failureBehavior !== undefined && s.failureBehavior !== 'fail');
-  if (!declared) return [];
-  const { violations } = await checkPluginContracts(props, orgId, parentOrgId);
-  return violations.filter((v) => v.refusal?.code === 'FAILURE_BEHAVIOR_NOT_ALLOWED');
+  if (!declared && !setsStepEnv(props)) return [];
+  const { violations } = await checkPluginContracts(props, orgId, parentOrgId, { deferTemplates: true });
+  return violations.filter(isRunPolicyRefusal);
 }
 
-/** One-line-per-step summary for the 400 message. */
-export function formatContractViolations(violations: StepContractViolation[]): string {
+/**
+ * The 400 message: a heading that says what was refused — a failure behavior,
+ * a scan threshold, both (the run policy), or the plugin contract — for a
+ * pipeline or a template, then one line per step.
+ */
+export function formatContractViolations(violations: StepContractViolation[], subject: 'pipeline' | 'template' = 'pipeline'): string {
+  const who = subject === 'template' ? 'Template' : 'Pipeline';
+  const n = violations.length;
+  const steps = (noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+  const code = contractRefusalCode(violations);
+  const heading = code === ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED
+    ? `${who} sets a failure behavior its security step${n === 1 ? '' : 's'} can't have (${steps('step')})`
+    : code === ErrorCode.SCAN_THRESHOLD_BELOW_FLOOR
+      ? `${who} weakens the scan threshold of ${steps('security step')}`
+      : violations.every(isRunPolicyRefusal)
+        ? `${who} breaks the run policy of ${steps('security step')}`
+        : `${who} does not meet the contract of ${steps('plugin step')}`;
   const lines = violations.map((v) => {
     if (v.refusal) return `  • ${v.step} (${v.plugin}): ${v.refusal.message}`;
     const parts = [
@@ -581,7 +641,7 @@ export function formatContractViolations(violations: StepContractViolation[]): s
     ];
     return `  • ${v.step} (${v.plugin}@${v.version}): ${parts.join('; ')}`;
   });
-  return `Pipeline does not meet the contract of ${violations.length} plugin step${violations.length === 1 ? '' : 's'}:\n${lines.join('\n')}`;
+  return `${heading}:\n${lines.join('\n')}`;
 }
 
 /**

@@ -393,7 +393,49 @@ describe('bulk routes — plugin contract enforcement', () => {
     const [, status, , , payload] = mockSendError.mock.calls[0] as unknown as [unknown, number, string, unknown, any];
     expect(status).toBe(422);
     expect(payload.failed).toBe(1);
-    expect(payload.errors).toEqual([{ index: 0, error: 'Pipeline does not meet the contract of 1 plugin step(s)' }]);
+    expect(payload.errors).toEqual([{
+      index: 0, error: 'Pipeline does not meet the contract of 1 plugin step(s)', code: 'TEMPLATE_CONTRACT_VIOLATION', details: { steps: [violation] },
+    }]);
+  });
+});
+
+// A security step set to warn / ignore is refused in bulk with the same code as
+// a single save, so a caller (and the UI) can show it on the step.
+describe('bulk routes — the run policy of security steps', () => {
+  const behavior = {
+    path: 'stages[0].steps[0]',
+    step: 'Security/npm-audit',
+    plugin: 'npm-audit',
+    version: '1.0.6',
+    missing: [],
+    invalid: [],
+    refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'failureBehavior "warn" is not allowed on a security plugin' },
+  };
+
+  beforeEach(() => {
+    mockFindContractViolations.mockReset().mockResolvedValue([]);
+    mockUpdate.mockReset().mockImplementation(async (id: string) => ({ id }));
+    mockFindByIds.mockReset().mockResolvedValue([]);
+    mockSendError.mockClear();
+  });
+
+  it('bulk update answers 400 FAILURE_BEHAVIOR_NOT_ALLOWED with the refused steps, updating nothing', async () => {
+    mockFindContractViolations.mockResolvedValue([behavior]);
+    await getHandler('put', '/bulk/update')(mockReq({ ids: [ID1], data: { props: { synth: {} } } }), mockRes());
+    const [, status, , code, details] = mockSendError.mock.calls[0] as unknown as [unknown, number, string, string, any];
+    expect(status).toBe(400);
+    expect(code).toBe('FAILURE_BEHAVIOR_NOT_ALLOWED');
+    expect(details).toEqual({ steps: [behavior] });
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('bulk create reports the item with the code and its refused steps', async () => {
+    mockFindContractViolations.mockResolvedValue([behavior]);
+    await getHandler('post', '/bulk/create')(mockReq({
+      pipelines: [{ project: 'p', organization: 'o', props: { synth: {} } }],
+    }), mockRes());
+    const [, , , , payload] = mockSendError.mock.calls[0] as unknown as [unknown, number, string, unknown, any];
+    expect(payload.errors).toEqual([{ index: 0, error: expect.any(String), code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', details: { steps: [behavior] } }]);
   });
 });
 

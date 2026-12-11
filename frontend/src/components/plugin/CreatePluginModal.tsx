@@ -10,6 +10,7 @@ import { TabBar, type TabBarItem } from '@/components/ui/TabBar';
 import { Button } from '@/components/ui/Button';
 import { ErrorAlert } from '@/components/ui/ErrorAlert';
 import { SuccessAlert } from '@/components/ui/SuccessAlert';
+import { WarningAlert } from '@/components/ui/WarningAlert';
 import { FeatureLock } from '@/components/ui/FeatureLock';
 import { useFeatureGate } from '@/hooks/useFeatureGate';
 import AIPluginBuilderTab from './AIPluginBuilderTab';
@@ -61,6 +62,8 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
   const [buildSize, setBuildSize] = useState<BuildSize>('1x');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // The upload's advisory `warnings` (e.g. a scanner filed outside `security`).
+  const [uploadWarnings, setUploadWarnings] = useState<string[]>([]);
   const [requestId, setRequestId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const autoClose = useAutoCloseTimer();
@@ -145,11 +148,14 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
 
     setValidationError(null);
     setSuccess(null);
+    setUploadWarnings([]);
     setRequestId(null);
 
     const response = await upload.run(file, access, catalogEdits, buildClass, buildSize);
 
     if (response) {
+      const warnings = response.data?.warnings ?? [];
+      setUploadWarnings(warnings);
       if (response.statusCode === 202 && response.data?.requestId) {
         // Build queued — start listening for SSE events. Clear the
         // file input so the user can't double-submit while building.
@@ -165,7 +171,8 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
         setCatalogEdits({});
         if (fileInputRef.current) fileInputRef.current.value = '';
         onCreated();
-        autoClose.schedule(onClose, 2000);
+        // With warnings the modal stays open until closed, so they can be read.
+        if (warnings.length === 0) autoClose.schedule(onClose, 2000);
       }
     }
   };
@@ -182,6 +189,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
     setValidationError(null);
     upload.reset();
     setSuccess(null);
+    setUploadWarnings([]);
     setFile(null);
     setCatalogEdits({});
     setRequestId(null);
@@ -261,6 +269,7 @@ export default function CreatePluginModal({ canPublish, onClose, onCreated, init
         <>
           <ErrorAlert message={error} className="mb-4" />
           <SuccessAlert message={success} className="mb-4" />
+          {uploadWarnings.map(w => <WarningAlert key={w} message={w} className="mb-4" />)}
           {isComplete && (
             <div className="alert-success mb-4">
               <p className="flex items-center gap-2">

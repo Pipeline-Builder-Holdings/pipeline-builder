@@ -6,7 +6,7 @@ keywords:
   - enterprise
   - api-keys
 category: security
-version: 1.0.3
+version: 1.0.4
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 30
@@ -59,6 +59,8 @@ commands:
 env:
   GG_SCAN_TYPE: path
   GG_EXIT_ZERO: "false"
+policyEnv:
+  GG_EXIT_ZERO: { levels: ["false"], floor: "false" }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts every tool the commands invoke is on PATH and runs.
@@ -73,6 +75,7 @@ network:
   egress:
     - "api.gitguardian.com"
 changelog: |
+  1.0.4: Declares a scan threshold floor (policyEnv): a pipeline step can no longer set GG_EXIT_ZERO=true, which made every finding pass (refused SCAN_THRESHOLD_BELOW_FLOOR). No change to what runs by default.
   1.0.3: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.2: Pin refresh 2026-11-25 — ggshield 1.57.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.1: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh).

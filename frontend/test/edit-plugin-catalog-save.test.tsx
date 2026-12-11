@@ -83,6 +83,8 @@ describe('EditPluginModal — catalog details only', () => {
   });
 
   it('sends only the changed descriptive fields — never a contract key', async () => {
+    // A quality version: its category may move to another non-security one.
+    getPluginById.mockResolvedValue({ success: true, data: { plugin: { ...FULL, category: 'testing' } } });
     renderModal();
     fireEvent.change(await screen.findByLabelText('Summary'), { target: { value: 'Scans more things' } });
     fireEvent.change(screen.getByLabelText('Keywords'), { target: { value: 'scan, sast' } });
@@ -140,6 +142,39 @@ describe('EditPluginModal — catalog details only', () => {
     fireEvent.click(screen.getByRole('button', { name: /save/i }));
     expect(await screen.findByText(/Catalog details are frozen for this version/)).toBeInTheDocument();
     expect(screen.getByText(/Request a listing update instead/)).toBeInTheDocument();
+  });
+});
+
+// docs/error-handling.md, "Failure behavior of security steps": a version's
+// category can't move into or out of security (409 PLUGIN_CATEGORY_LOCKED).
+describe('EditPluginModal — category lock', () => {
+  const optionsOf = () => Array.from((screen.getByLabelText('Category') as HTMLSelectElement).options);
+
+  it('disables every category that would take a security version out of security, with a hint', async () => {
+    renderModal();
+    await screen.findByLabelText('Summary');
+    for (const o of optionsOf()) expect(o.disabled).toBe(o.value !== 'security');
+    expect(screen.getByText(/can't move into or out of Security/)).toBeInTheDocument();
+  });
+
+  it('disables only Security on a non-security version', async () => {
+    getPluginById.mockResolvedValue({ success: true, data: { plugin: { ...FULL, category: 'quality' } } });
+    renderModal();
+    await screen.findByLabelText('Summary');
+    for (const o of optionsOf()) expect(o.disabled).toBe(o.value === 'security');
+  });
+
+  it('shows a 409 PLUGIN_CATEGORY_LOCKED on the Category field, not as a frozen version', async () => {
+    updatePlugin.mockRejectedValue(new ApiError(
+      'This version\'s category can\'t change from "security" to "quality": upload a new version.',
+      409, 'PLUGIN_CATEGORY_LOCKED', { from: 'security', to: 'quality' },
+    ));
+    renderModal();
+    fireEvent.change(await screen.findByLabelText('Summary'), { target: { value: 'New' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    expect(await screen.findByText(/category can't change from "security"/)).toBeInTheDocument();
+    expect(screen.queryByText(/Catalog details are frozen/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Category')).toHaveAttribute('aria-invalid', 'true');
   });
 });
 

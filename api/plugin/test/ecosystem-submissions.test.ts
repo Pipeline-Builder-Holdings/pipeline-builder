@@ -466,6 +466,58 @@ describe('the name gate', () => {
   });
 });
 
+// A community submission runs the same run-policy rules as an org upload: the
+// catalog edits can make it a security plugin (whose default can't be warn), and
+// a later version can't flip the listing's fail-only status.
+describe('failure behavior and the category lock', () => {
+  const warnZip = (version = '1.0.0') => zipOf({
+    'plugin-spec.yaml': SPEC('my-linter', version).replace('failureBehavior: fail', 'failureBehavior: warn'),
+    'Dockerfile': DOCKERFILE,
+    'README.md': '# My linter\n\nLints.\n',
+  });
+  const communityListing = (category: string) => {
+    const community = db.tables.publishers!.find((p) => p.handle === 'community')!;
+    const listing = db.seed('plugin_listings', { publisherId: community.id, name: 'my-linter', latestVersion: '0.9.0' });
+    db.seed('plugin_listing_versions', { listingId: listing.id, version: '0.9.0', publishedBy: 'x', specSnapshot: { category } });
+    db.seed('plugin_submissions', {
+      status: 'approved',
+      name: 'my-linter',
+      version: '0.9.0',
+      listingId: listing.id,
+      emailHash: submissionGuards.hashEmail('dev@example.com'),
+      expiresAt: new Date(),
+    });
+    return listing;
+  };
+
+  it('refuses a warn default once the catalog edits make the submission a security plugin (400 FAILURE_BEHAVIOR_NOT_ALLOWED): nothing staged', async () => {
+    const res = await submit({ zip: warnZip(), metadata: JSON.stringify({ category: 'security' }) });
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', details: { field: 'failureBehavior' } });
+    expect(db.tables.plugin_submissions ?? []).toEqual([]);
+    expect(artifacts.put).not.toHaveBeenCalled();
+    // The same spec as a non-security plugin is fine.
+    expect((await submit({ zip: warnZip('1.0.1') })).status).toBe(202);
+  });
+
+  it('refuses a new version that would flip the listing\'s fail-only status (409 PLUGIN_CATEGORY_LOCKED)', async () => {
+    communityListing('security');
+    const res = await submit({ metadata: JSON.stringify({ category: 'quality' }) });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('PLUGIN_CATEGORY_LOCKED');
+    expect(res.body.message).toMatch(/my-linter is a security plugin.*new name/);
+    expect((await submit({ metadata: JSON.stringify({ category: 'security' }) })).status).toBe(202);
+  });
+
+  it('re-checks the lock at approval: a version of the other status published meanwhile refuses the publish', async () => {
+    const { requestId } = await queued();
+    communityListing('security');
+    await decisions.approve(moderator('mod-1') as any, requestId, null);
+    await expect(decisions.secondApprove(moderator('mod-2') as any, requestId, null)).rejects.toMatchObject({ code: 'PLUGIN_CATEGORY_LOCKED' });
+    expect(h.registryPost).not.toHaveBeenCalled();
+  });
+});
+
 // -----------------------------------------------------------------------------
 // Verify + status
 // -----------------------------------------------------------------------------

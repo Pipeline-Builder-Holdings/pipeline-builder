@@ -177,7 +177,10 @@ function parseSteps(steps: unknown[]): FormStep[] {
       inputArtifact: step.inputArtifact ? artifactKeyToString(step.inputArtifact) : '',
       additionalInputArtifacts: parseAdditionalInputArtifacts(step.additionalInputArtifacts),
       timeout: step.timeout != null ? String(step.timeout) : '',
-      failureBehavior: (step.failureBehavior as 'fail' | 'warn' | 'ignore') || 'fail',
+      // Absent stays absent ('' = the plugin's default): an explicit 'fail'
+      // overrides a plugin whose default is warn, so the two must not merge.
+      failureBehavior: step.failureBehavior === 'fail' || step.failureBehavior === 'warn' || step.failureBehavior === 'ignore'
+        ? step.failureBehavior : '',
     };
   });
 }

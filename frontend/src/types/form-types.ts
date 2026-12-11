@@ -126,8 +126,8 @@ export interface FormStep {
   additionalInputArtifacts: AdditionalInputArtifact[];
   /** Build timeout in minutes (overrides plugin default). */
   timeout: string;
-  /** Failure behavior (overrides plugin default). */
-  failureBehavior: 'fail' | 'warn' | 'ignore';
+  /** Failure behavior; `''` follows the plugin's default (the key is omitted). */
+  failureBehavior: '' | 'fail' | 'warn' | 'ignore';
 }
 
 /** A named pipeline stage containing one or more build steps. */
@@ -299,7 +299,7 @@ export function createEmptyStep(): FormStep {
     inputArtifact: '',
     additionalInputArtifacts: [],
     timeout: '',
-    failureBehavior: 'fail',
+    failureBehavior: '',
   };
 }
 

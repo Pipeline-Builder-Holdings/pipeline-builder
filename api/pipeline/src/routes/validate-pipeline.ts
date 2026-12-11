@@ -24,6 +24,11 @@ import { pipelineService } from '../services/pipeline-service.js';
 
 const complianceClient = createComplianceClient();
 
+/** A save refusal from the plugin check (contract keys or the run policy), reported as the `contract` stage. */
+const CONTRACT_CODES: ReadonlySet<string> = new Set([
+  ErrorCode.TEMPLATE_CONTRACT_VIOLATION, ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED, ErrorCode.SCAN_THRESHOLD_BELOW_FLOOR,
+]);
+
 /**
  * `POST /pipelines/validate` — run every create-time check and write NOTHING.
  *
@@ -113,7 +118,7 @@ export function createValidatePipelineRoutes(quotaService: QuotaService): Router
       const { rejection } = check;
       if (rejection) {
         problems.push({
-          stage: rejection.code === ErrorCode.TEMPLATE_CONTRACT_VIOLATION || rejection.code === ErrorCode.FAILURE_BEHAVIOR_NOT_ALLOWED ? 'contract' : 'template',
+          stage: CONTRACT_CODES.has(rejection.code) ? 'contract' : 'template',
           message: rejection.message,
           ...(rejection.details ? { details: rejection.details } : {}),
         });

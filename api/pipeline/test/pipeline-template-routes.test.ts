@@ -167,6 +167,23 @@ describe('POST /:id/instantiate', () => {
     });
   });
 
+  it('reports a security step the create would refuse (warn, or a threshold below its floor) as an error-severity warning, not a refusal', async () => {
+    mockCheckPlugins.mockResolvedValueOnce({
+      refusals: [
+        { step: 'Security/npm-audit', plugin: 'npm-audit', refusal: { code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', reason: 'fail_only_category', message: 'failureBehavior "warn" is not allowed on a security plugin' } },
+        { step: 'Security/trivy', plugin: 'trivy', refusal: { code: 'SCAN_THRESHOLD_BELOW_FLOOR', reason: 'below_floor', message: 'TRIVY_FAIL_ON="CRITICAL" is weaker' } },
+      ],
+      warnings: [],
+    });
+    const r = res();
+    await handler('post', '/:id/instantiate')(req({ body: {} }), r);
+    expect(r.status).toHaveBeenCalledWith(200);
+    expect(body(r).data.pluginWarnings).toEqual([
+      { stepKey: 'Security/npm-audit', plugin: 'npm-audit', code: 'FAILURE_BEHAVIOR_NOT_ALLOWED', severity: 'error', message: 'failureBehavior "warn" is not allowed on a security plugin' },
+      { stepKey: 'Security/trivy', plugin: 'trivy', code: 'SCAN_THRESHOLD_BELOW_FLOOR', severity: 'error', message: 'TRIVY_FAIL_ON="CRITICAL" is weaker' },
+    ]);
+  });
+
   it('omits pluginWarnings when clean; 400s a bad body or a render error; 404s an unknown template', async () => {
     const clean = res();
     await handler('post', '/:id/instantiate')(req({ body: {} }), clean);

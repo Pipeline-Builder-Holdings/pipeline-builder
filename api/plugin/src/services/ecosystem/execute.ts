@@ -16,6 +16,7 @@ import { type PluginListing, type PluginListingVersion, type PluginPublishReques
 import { publishAdvisory } from './advisories.js';
 import { ecosystemAudit } from './audit.js';
 import { closeBootstrap } from './bootstrap.js';
+import { assertListingCategoryLock } from './category-lock.js';
 import { EcosystemError } from './context.js';
 import { announceNewVersion } from './install-notify.js';
 import { effectiveMetadata, listingColumns, type RequestMetadata } from './metadata.js';
@@ -128,6 +129,8 @@ async function publishVersion(r: Req, publisher: Publisher, actor: string): Prom
       throw new ConflictError('The listing is not live (suspended or transferred); the version cannot be published.');
     }
     if (await versions.get(listing.id, plugin.version)) throw new ConflictError(`${plugin.version} is already published to this listing.`);
+    // Checked at request too; a version published since may have set the listing's status.
+    await assertListingCategoryLock(listing.id, plugin.name, plugin.category);
     if (r.lane !== 'security' && publisher.ownerOrgId && publisher.ownerOrgId !== SYSTEM_ORG_ID) {
       const quota = await listingsQuotaOrThrow(publisher.ownerOrgId, publisher.id);
       if (quota.limit !== -1 && quota.used > quota.limit) await rejectForQuota(r, publisher, actor, quota.used, quota.limit);

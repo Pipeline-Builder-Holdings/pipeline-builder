@@ -190,12 +190,15 @@ CREATE TABLE IF NOT EXISTS plugins (    -- Identity & Audit Fields
     -- a pipeline must supply; *_types declare their coercion type. smoke_test is
     -- the spec's smoke-test declaration. network_egress is the declared outbound
     -- hostname list (spec `network.egress`), shown to consumers and diffed in review.
+    -- policy_env is the spec's scan threshold floors (`policyEnv`): env keys a
+    -- step may make stricter but never weaker (SCAN_THRESHOLD_BELOW_FLOOR).
     required_metadata JSONB NOT NULL DEFAULT '[]',
     required_vars JSONB NOT NULL DEFAULT '[]',
     metadata_types JSONB NOT NULL DEFAULT '{}',
     vars_types JSONB NOT NULL DEFAULT '{}',
     smoke_test JSONB,
     network_egress JSONB NOT NULL DEFAULT '[]',
+    policy_env JSONB NOT NULL DEFAULT '{}',
 
     -- Documentation (README stored as the source markdown AND pre-sanitized
     -- HTML, rendered once at upload so no read path renders untrusted markdown).

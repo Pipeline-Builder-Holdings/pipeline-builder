@@ -36,19 +36,19 @@ Check these before you roll the release out, and watch the last one straight aft
    - runner `accepted_at`, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.
 3. **After deploying, watch for the first successful storage snapshot.** The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap **cannot push images** (the gate fails closed). Confirm that `registry_storage_snapshot_last_success_timestamp_seconds` appears and advances, and that `RegistryStorageSnapshotStale` does not fire. See [Deploy Operations](deploy-operations.md) for the snapshot's signals.
 
-4. **Remove `warn` / `ignore` from security steps in saved pipelines and templates.** From this release a pipeline or template that sets `failureBehavior: warn` or `ignore` on a `security` plugin's step can't be saved (`FAILURE_BEHAVIOR_NOT_ALLOWED`); that includes automatic plugin upgrades and remediation of that pipeline. Pipelines already deployed keep running unchanged (the step already ran as `fail`; synth now prints a warning). Before deploying, find them with **Check** on each pipeline, or `POST /pipelines/validate`, and remove the setting. The sample templates and the 27 security plugins that declared `warn` are fixed in this release (each plugin is a new patch version).
-
-5. **Create the `pipeline_step_exemptions` table on an existing database.** A fresh install gets it from `postgres-init.sql`; an existing one needs that file's `pipeline_step_exemptions` block applied (the `CREATE TABLE`, its three indexes, the table added to the own-org row-level-security policy and `FORCE ROW LEVEL SECURITY`). Until it exists, the exemption routes answer 500 and synth reads no exemptions, so every security step blocks as before.
-
 ## December 2026: a security step always stops the pipeline
 
 ### What changed
 
 - A `security` plugin's step always fails the pipeline when its scan fails, and the platform now **says so instead of overriding quietly**. `failureBehavior: warn` or `ignore` on such a step is refused with `400 FAILURE_BEHAVIOR_NOT_ALLOWED` on pipeline create, update, bulk and Check, on template create and update, on plugin upload and `plugin validate`; template instantiate reports it as a warning. See [Error Handling](error-handling.md#failure-behavior-of-security-steps).
 - AI drafts never set it: a model's `warn` on a security step is removed with a visible note.
-- A plugin version's category can't be edited into or out of `security` (`409 PLUGIN_CATEGORY_LOCKED`); upload a new version.
+- Whether a plugin is a security plugin is fixed per plugin (org and name). A category edit, an upload or re-upload of any version, a bulk update, an ecosystem submission or a publisher listing version that would move a plugin into or out of `security` is refused with `409 PLUGIN_CATEGORY_LOCKED` (bulk update skips the row with reason `category_locked`); publish it under a new name instead. The dashboard disables the category options that would flip it.
+- A plugin whose name or keywords look like a scanner but whose category isn't `security` uploads with a warning, so a scanner can't miss the rule by being filed under another category.
+- **Scan threshold floors.** A security plugin spec can declare `policyEnv`: for each threshold variable, the weakest value a step may set (a severity level, a list that must include certain values, or a numeric ceiling). A pipeline or template whose step env sets a weaker value, from any place a step's env can come from, is refused with `400 SCAN_THRESHOLD_BELOW_FLOOR`. See [What "always fails" covers](plugins/security.md#what-always-fails-covers).
+- Security plugins fail on findings by default: Trivy fails on HIGH and CRITICAL (`TRIVY_FAIL_ON`), Semgrep runs with `--error`, Checkmarx fails on critical and high, Veracode on Very High and High, and TruffleHog with `--fail`. The 18 security plugins with threshold settings are new patch versions declaring their floors.
+- Re-running `init-platform.sh` with sample templates on refreshes the system org's samples from `deploy/samples/templates` (the loader updates a template that already exists instead of skipping it).
 - The 27 security plugins that declared `failureBehavior: warn` are new patch versions declaring `fail`. What runs is unchanged.
-- The sample templates no longer set `warn` on their scan steps, and pin the new versions.
+- The sample templates don't set `warn` on their scan steps, and pin the new plugin versions.
 - **Scan-step exemptions** (the break-glass): `GET/POST /pipelines/:id/step-exemptions`, `PUT …/:exemptionId/review` and `DELETE …/:exemptionId`, audited as `pipeline.step_exemption.*`. Synth reads the active ones; if it can't, every security step blocks as usual. The dashboard screen for them comes in a later release; until then use the API or the CLI.
 
 ### What you will see

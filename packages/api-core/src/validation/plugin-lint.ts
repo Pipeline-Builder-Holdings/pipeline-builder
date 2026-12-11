@@ -21,6 +21,7 @@
  */
 
 import { parseDockerfile } from './dockerfile-static.js';
+import { scannerCategoryHint } from '../types/plugin-catalog.js';
 
 export interface PluginLintFinding {
   level: 'error' | 'warning';
@@ -128,6 +129,13 @@ export function lintPluginSpec(spec: Record<string, unknown>, specText: string):
   if (download) err(`plugin-spec.yaml: downloads a tool at runtime (bake it into the image via fetch-verified): ${download[0].slice(0, 160)}`);
   if (/^\s*- \|/m.test(specText) && !/set -e/.test(specText)) {
     findings.push({ level: 'warning', message: 'plugin-spec.yaml: multi-line command(s) without `set -e` — intermediate failures will silently pass' });
+  }
+  // Category is self-declared: a scanner filed under another category could
+  // be set to warn / ignore. A nudge, not a refusal.
+  if (typeof spec.name === 'string') {
+    const keywords = Array.isArray(spec.keywords) ? spec.keywords.filter((k): k is string => typeof k === 'string') : [];
+    const hint = scannerCategoryHint(spec.name, keywords, typeof spec.category === 'string' ? spec.category : undefined);
+    if (hint) findings.push({ level: 'warning', message: `plugin-spec.yaml: ${hint}` });
   }
   return findings;
 }

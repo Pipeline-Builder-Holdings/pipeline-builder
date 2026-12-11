@@ -196,6 +196,7 @@ function contextPorts(ports: ToolchainPorts, files: ToolchainInputFiles, buildAr
       requiredVars: record.requiredVars ?? [],
       metadataTypes: record.metadataTypes ?? {},
       varsTypes: record.varsTypes ?? {},
+      policyEnv: record.policyEnv ?? {},
       secrets: record.secrets ?? [],
       env: record.env ?? {},
     }),

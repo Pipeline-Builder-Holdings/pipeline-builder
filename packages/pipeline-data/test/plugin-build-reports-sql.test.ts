@@ -18,8 +18,8 @@
 import { randomUUID } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { describe, it, expect, beforeAll, afterAll } from '@jest/globals';
-import { runWithTenantContext } from '../src/database/tenancy.js';
 import { reportingService } from '../src/api/reporting-service.js';
+import { runWithTenantContext } from '../src/database/tenancy.js';
 import { asTenantContext, bootTenantDb, type TenantTestDb } from '../src/testing/index.js';
 
 let tdb: TenantTestDb;

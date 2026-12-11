@@ -14,7 +14,8 @@ import MetadataEditor from './editors/MetadataEditor';
 import VarsEditor from './editors/VarsEditor';
 import ToolchainReleaseSelector from './editors/ToolchainReleaseSelector';
 import WizardStepper from './WizardStepper';
-import { WIZARD_STEPS, validateStep, getStepStatuses } from '@/lib/wizard-validation';
+import { STAGES_WIZARD_STEP, WIZARD_STEPS, validateStep, getStepStatuses } from '@/lib/wizard-validation';
+import { stepRefusalFieldErrors } from '@/lib/step-refusal-errors';
 import { formatError } from '@/lib/constants';
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { descriptionFieldError, keywordsFieldError, pipelineNameFieldError, projectFieldError } from '@/lib/pipeline-naming';
@@ -42,6 +43,9 @@ export interface FormBuilderTabRef {
   /** Take the current state as the new pristine baseline (after a save that
    *  keeps the modal open), so the saved edits stop counting as unsaved. */
   markPristine: () => void;
+  /** Show a save's per-step refusals (`details.steps[]`) on the step fields and
+   *  go to the Stages step. Returns whether `err` carried any. */
+  showServerErrors: (err: unknown) => boolean;
 }
 
 /** Props for {@link FormBuilderTab}. */
@@ -172,6 +176,13 @@ const FormBuilderTab = forwardRef<FormBuilderTabRef, FormBuilderTabProps>(
         return true;
       },
       goToStep,
+      showServerErrors: (err: unknown): boolean => {
+        const fieldErrors = stepRefusalFieldErrors(err);
+        if (!fieldErrors) return false;
+        setValidationErrors((prev) => ({ ...prev, ...fieldErrors }));
+        if (currentStep !== STAGES_WIZARD_STEP) goToStep(STAGES_WIZARD_STEP);
+        return true;
+      },
       markPristine: () => {
         pristineRef.current = serializedState;
         onDirtyChange?.(false);

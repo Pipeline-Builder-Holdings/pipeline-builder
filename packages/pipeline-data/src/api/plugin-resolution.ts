@@ -592,6 +592,7 @@ export function listedPluginRecord(res: ListingResolved): Record<string, unknown
     metadataTypes: obj(s.metadataTypes),
     varsTypes: obj(s.varsTypes),
     networkEgress: arr<string>(s.networkEgress),
+    policyEnv: obj(s.policyEnv),
     runAsRoot: s.runAsRoot ?? null,
     license: s.license ?? listing.license ?? null,
     homepageUrl: s.homepageUrl ?? listing.homepageUrl ?? null,

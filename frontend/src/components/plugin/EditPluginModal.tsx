@@ -21,6 +21,7 @@ import { expectedUpdatedAtOf, isConcurrencyConflict } from '@/lib/api/concurrenc
 import type { PluginSummary } from '@/lib/api/domains/plugins';
 import { formatError } from '@/lib/constants';
 import { CATEGORY_DISPLAY_NAMES, PLUGIN_CATEGORIES } from '@/lib/plugin-categories';
+import { isFailOnlyCategory } from '@pipeline-builder/api-core/plugin-catalog';
 import {
   CATALOG_FIELD_EDITOR, CATALOG_FIELD_HINTS, CATALOG_FIELD_LABELS, CATALOG_SOURCE_LABELS,
   catalogValueToText, parseCatalogText,
@@ -127,6 +128,9 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
     errorFallback: 'Failed to update plugin',
     onError: (err, message) => {
       if (isConcurrencyConflict(err)) setConflict(true);
+      // The category would move this version into or out of security: say so
+      // on the field, not as a frozen version.
+      else if (err instanceof ApiError && err.code === 'PLUGIN_CATEGORY_LOCKED') setFieldErrors((prev) => ({ ...prev, category: err.message }));
       else if (err instanceof ApiError && err.statusCode === 409) setFrozenMessage(err.message);
       else setSaveError(message);
     },
@@ -284,8 +288,15 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
   const renderCatalogField = (field: PluginCatalogField) => {
     const label = CATALOG_FIELD_LABELS[field];
     const source = p?.metadataSources?.[field];
-    const hint = [source ? `Source: ${CATALOG_SOURCE_LABELS[source]}` : null, CATALOG_FIELD_HINTS[field]]
+    // A version's category can't move into or out of security (the API
+    // answers 409 PLUGIN_CATEGORY_LOCKED): those options are disabled.
+    const lockHint = field === 'category'
+      ? 'The category can\'t move into or out of Security on an existing version: publish a new plugin name for that.'
+      : null;
+    const hint = [source ? `Source: ${CATALOG_SOURCE_LABELS[source]}` : null, CATALOG_FIELD_HINTS[field], lockHint]
       .filter(Boolean).join(' · ') || undefined;
+    const failOnly = isFailOnlyCategory(p?.category);
+    const locked = (category: string) => isFailOnlyCategory(category) !== failOnly;
     const kind = CATALOG_FIELD_EDITOR[field];
     const value = texts[field];
     const onChange = (v: string) => setText(field, v);
@@ -295,9 +306,9 @@ export default function EditPluginModal({ plugin, canPublish, onClose, onSaved }
           <Textarea value={value} onChange={(e) => onChange(e.target.value)} rows={field === 'description' ? 3 : 5} disabled={readOnly} />
         ) : kind === 'select' ? (
           <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={readOnly}>
-            <option value="">— None —</option>
-            {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
-            {value && !(PLUGIN_CATEGORIES as readonly string[]).includes(value) && <option value={value}>{value}</option>}
+            <option value="" disabled={locked('')}>— None —</option>
+            {PLUGIN_CATEGORIES.map((c) => <option key={c} value={c} disabled={locked(c)}>{CATEGORY_DISPLAY_NAMES[c]}</option>)}
+            {value && !(PLUGIN_CATEGORIES as readonly string[]).includes(value) && <option value={value} disabled={locked(value)}>{value}</option>}
           </Select>
         ) : (
           <Input

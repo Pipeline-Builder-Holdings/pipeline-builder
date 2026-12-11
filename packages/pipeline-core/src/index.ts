@@ -65,6 +65,8 @@ export {
   checkPluginContract,
   type PluginStepRef,
   collectPluginSteps,
+  stepEnvAssignments,
+  type StepEnvAssignment,
   pluginLookupFilter,
   pluginTargetIdentity,
   pluginArtifactAlias,

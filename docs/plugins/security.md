@@ -40,6 +40,31 @@ flowchart LR
     bandit & gosec & govulncheck & brakeman & bundler-audit & cargo-audit & dotnet-security-scan & npm-audit --> Reports
 ```
 
+## What "always fails" covers
+
+A security step stops the pipeline when its **scan command exits non-zero**: `failureBehavior` decides what a failed step does, and on a security plugin it is always `fail`. Whether a scan exits non-zero on a finding is up to its threshold, so each plugin's threshold has a **floor** (the spec's `policyEnv`): a pipeline step may make it stricter, but a value weaker than the floor is refused when the pipeline or template is saved, with `400 SCAN_THRESHOLD_BELOW_FLOOR` naming the step and the key. So is a `{{ … }}` template in one of these keys, since what it resolves to can't be checked at save.
+
+| Plugin | Threshold key | Default | Floor (weakest value accepted) |
+|--------|---------------|---------|--------------------------------|
+| npm-audit | `AUDIT_LEVEL` | `high` | `high` (`info`, `low` and `moderate` are stricter) |
+| snyk-* (7) | `SNYK_SEVERITY_THRESHOLD` | `high` | `high` (`low` and `medium` are stricter) |
+| semgrep | `SEMGREP_SEVERITY` | `ERROR,WARNING` | must include `ERROR` |
+| trivy | `TRIVY_FAIL_ON` | `HIGH,CRITICAL` | must include `HIGH` and `CRITICAL` |
+| dependency-check | `DC_FAIL_ON_CVSS` | `7` | `7` or lower |
+| docker-lint | `HADOLINT_SEVERITY` | `warning` | `error` or stricter (`ignore` and `none` are refused) |
+| checkmarx | `CX_SEVERITY_THRESHOLD` (KICS `--fail-on`) | `critical,high` | must include `critical` and `high` |
+| veracode | `VERACODE_SEVERITY_THRESHOLD` (pipeline scan `--fail_on_severity`) | `Very High, High` | must include `Very High` and `High` |
+| gitguardian | `GG_EXIT_ZERO` | `false` | `false` (`true` passed every finding) |
+
+The floor applies to the value wherever a pipeline sets it: the step's `env`, a non-namespaced metadata key (`global`, `defaults.metadata`, the plugin reference's `metadata`, the step's `metadata`), `aws:cdk:pipelines:codebuildstep:env`, and the build-environment `environmentVariables`. The other scanners have no weaker setting to guard: `bandit`, `gosec`, `govulncheck`, `cargo-audit`, `bundler-audit`, `brakeman`, `dotnet-security-scan` and `git-secrets` (Gitleaks on every leak, TruffleHog on a verified live credential) fail on any finding; `BANDIT_SEVERITY`, `BANDIT_CONFIDENCE` and `BRAKEMAN_CONFIDENCE` only filter which findings are reported, and every level still fails on a high-severity one.
+
+What it does **not** cover:
+
+- **Commands a step adds.** `preCommands`, `postCommands` and the install hooks run in the same shell as the scan, so they can change what it does. Review them like code.
+- **Knobs that choose what is scanned**, not how strictly: `TRIVY_SCAN_TARGETS`, `TRIVY_IGNORE_UNFIXED`, `SEMGREP_RULES`, `SCAN_MODE`, `DC_SUPPRESSION_FILE`, `GITLEAKS_CONFIG`.
+- **Policies held by a SaaS scanner.** `sonarcloud-*` fail on the project's quality gate, `checkmarx` (cx One scans), `mend` and `prisma-cloud` (twistcli) on the policy configured in the vendor's console; `checkov` (`prisma-cloud` IaC) fails on any failed check. `fortify` submits the scan and does not wait for results, so it fails only when the submission fails: review findings in Fortify. `license-checker` enforces `LICENSE_DENY` only when you set it (empty by default: report only).
+- **A plugin's category.** It is declared by the plugin's author. An upload whose name or keywords look like a scanner (`sast`, `vuln`, `secret`, `cve`, `scan`…) but whose category isn't `security` gets a warning. Once a plugin has a version, its security status is locked for that plugin name: a new or re-uploaded version that moves into or out of `security`, and an edit of a version's category that would, are refused with `409 PLUGIN_CATEGORY_LOCKED`; publish it under a new name instead.
+
 ## Getting past a failing scan
 
 A failed scan stops the pipeline, and `failureBehavior: warn` is refused on a security step. When a team must ship anyway (a fix is coming from upstream, a finding is a false positive), it exempts the **one step**, for a short time, with a second person's approval:
@@ -77,8 +102,8 @@ Every request, approval, rejection and revoke is in the audit log (`pipeline.ste
 
 | Plugin | Type | Compute | Secrets | Key Env Vars |
 |--------|------|---------|---------|--------------|
-| veracode | SAST/DAST | MEDIUM | `VERACODE_API_ID`, `VERACODE_API_KEY` | `VERACODE_SCAN_TYPE`, `VERACODE_APP_NAME` |
-| checkmarx | SAST/SCA/IaC | MEDIUM | `CX_CLIENT_SECRET` | `CX_SCAN_TYPE`, `CX_PROJECT_NAME`, `CX_TENANT` |
+| veracode | SAST/DAST | MEDIUM | `VERACODE_API_ID`, `VERACODE_API_KEY` | `VERACODE_SCAN_TYPE`, `VERACODE_APP_NAME`, `VERACODE_SEVERITY_THRESHOLD` |
+| checkmarx | SAST/SCA/IaC | MEDIUM | `CX_CLIENT_SECRET` | `CX_SCAN_TYPE`, `CX_PROJECT_NAME`, `CX_TENANT`, `CX_SEVERITY_THRESHOLD` |
 | fortify | SAST | MEDIUM | `FOD_CLIENT_ID` + `FOD_CLIENT_SECRET` or `FORTIFY_SSC_TOKEN` | `FORTIFY_SCAN_TYPE`, `FORTIFY_APP_NAME` |
 | prisma-cloud | Container/IaC | MEDIUM | `PRISMA_ACCESS_KEY`, `PRISMA_SECRET_KEY` (optional; needed with `PRISMA_CONSOLE_URL` for twistcli image scans — the default `iac` scan runs Checkov without them) | `PRISMA_SCAN_TYPE` (`iac`, `image`, `all`), `PRISMA_CONSOLE_URL`, `DOCKER_IMAGE` |
 | mend | SCA/License | SMALL | `MEND_API_KEY`, `MEND_ORG_TOKEN` | `MEND_SCAN_TYPE`, `MEND_PRODUCT_NAME` |
@@ -94,7 +119,7 @@ Every request, approval, rejection and revoke is in the audit log (`pipeline.ste
 
 | Plugin | Compute | Secrets | Key Env Vars |
 |--------|---------|---------|--------------|
-| docker-lint | SMALL | None | `HADOLINT_VERSION`, `DOCKLE_VERSION`, `DOCKER_IMAGE` |
+| docker-lint | SMALL | None | `HADOLINT_SEVERITY`, `HADOLINT_VERSION`, `DOCKLE_VERSION`, `DOCKER_IMAGE` |
 | license-checker | SMALL | None | `LICENSE_DENY` |
 
 ## Language-Specific Security
@@ -119,6 +144,6 @@ Several plugins bundle more than one engine for broader coverage out of the box:
 - `git-secrets` runs both **Gitleaks** and **TruffleHog**, so leaked credentials are caught by two independent detectors.
 - `docker-lint` pairs **Hadolint** (Dockerfile best practices) with **Dockle** (CIS benchmark compliance).
 - `checkmarx` adds **KICS** for infrastructure-as-code scanning alongside its SAST/SCA engines; `prisma-cloud` bundles **Checkov** for IaC compliance.
-- `trivy` scans dependencies (`trivy fs`) and IaC misconfigurations (`trivy config`) in a single run by default (`TRIVY_SCAN_TARGETS=fs,config`); add `image` to also scan a container image (`trivy image`) — a `docker save` tarball from an earlier step's artifact (`TRIVY_IMAGE_INPUT`), a pullable reference (`TRIVY_IMAGE`), or else the image a `docker-build` step recorded in `docker-output/image-name.txt`. Findings are report-only unless `TRIVY_FAIL_ON` names severities (for example `CRITICAL`); `TRIVY_IGNORE_UNFIXED=true` skips findings with no fix, and `PB_UPLOAD_SECURITY_REPORTS=true` uploads JSON or SARIF reports to the platform.
+- `trivy` scans dependencies (`trivy fs`) and IaC misconfigurations (`trivy config`) in a single run by default (`TRIVY_SCAN_TARGETS=fs,config`); add `image` to also scan a container image (`trivy image`) — a `docker save` tarball from an earlier step's artifact (`TRIVY_IMAGE_INPUT`), a pullable reference (`TRIVY_IMAGE`), or else the image a `docker-build` step recorded in `docker-output/image-name.txt`. The `fs` and `image` scans fail the step on `HIGH` and `CRITICAL` findings (`TRIVY_FAIL_ON`, which a step may extend but not weaken); the `config` scan reports only. `TRIVY_IGNORE_UNFIXED=true` skips findings with no fix, and `PB_UPLOAD_SECURITY_REPORTS=true` uploads JSON or SARIF reports to the platform.
 
-Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome. A security plugin always stops the pipeline when its scan fails: its `failureBehavior` is `fail`, and `warn` or `ignore` is refused on the plugin's spec and on any pipeline or template step that uses it (`FAILURE_BEHAVIOR_NOT_ALLOWED`). A version's category can't be edited into or out of `security` (`PLUGIN_CATEGORY_LOCKED`); upload a new version instead.
+Each plugin writes its findings to a dedicated report directory (e.g., `snyk-reports/`, `trivy-reports/`), so results are preserved as build artifacts regardless of outcome. A security plugin always stops the pipeline when its scan fails: its `failureBehavior` is `fail`, and `warn` or `ignore` is refused on the plugin's spec and on any pipeline or template step that uses it (`FAILURE_BEHAVIOR_NOT_ALLOWED`). A plugin's security status is locked per plugin name (`PLUGIN_CATEGORY_LOCKED`): neither an edit nor a new version can move it into or out of `security`. See [What "always fails" covers](#what-always-fails-covers).

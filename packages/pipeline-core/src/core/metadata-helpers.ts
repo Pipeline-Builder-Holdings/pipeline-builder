@@ -44,11 +44,12 @@ export function extractMetadataEnv(metadata: MetaDataType): Record<string, strin
  * (api-core `FAIL_ONLY_PLUGIN_CATEGORIES`) always runs as 'fail'; otherwise the
  * authored value (default 'fail').
  *
- * A safety net only. Every API entry point refuses `warn` / `ignore` on such a
- * step (FAILURE_BEHAVIOR_NOT_ALLOWED), so a declared value reaching here was
- * authored outside the API (a local props file) or saved before the rule; synth
- * reports it ({@link failureBehaviorPinned}) instead of failing, so a pipeline
- * that is already deployed keeps running.
+ * A safety net for props that never went through the API. Every API entry
+ * point refuses `warn` / `ignore` on such a step (FAILURE_BEHAVIOR_NOT_ALLOWED);
+ * a CDK user synthesizing their own props (`PipelineBuilder` directly, a local
+ * props file) is not refused. Synth runs the step as 'fail' and reports it
+ * ({@link failureBehaviorPinned}, the `pipeline-builder:failure-behavior-pinned`
+ * warning) rather than failing the synth.
  */
 export function resolveFailureBehavior(category?: string, authored?: PluginFailureBehavior): PluginFailureBehavior {
   if (isFailOnlyCategory(category)) return 'fail';

@@ -6,7 +6,7 @@ keywords:
   - vulnerability
   - dependency-scan
 category: security
-version: 1.0.5
+version: 1.0.6
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 15
@@ -32,6 +32,8 @@ commands:
 env:
   # RUBY_VERSION is baked into plugin-ruby-base (single-version model).
   SNYK_SEVERITY_THRESHOLD: high
+policyEnv:
+  SNYK_SEVERITY_THRESHOLD: { levels: [low, medium, high, critical], floor: high }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts the tool is on PATH and reports a version. Exit non-zero = test fail.
@@ -48,6 +50,7 @@ network:
     - "rubygems.org"
     - "index.rubygems.org"
 changelog: |
+  1.0.6: Declares a scan threshold floor (policyEnv): a pipeline step may set SNYK_SEVERITY_THRESHOLD stricter, never weaker than high (refused SCAN_THRESHOLD_BELOW_FLOOR). No change to what runs.
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-11-25 — Snyk CLI 1.1309.0. Rebuilt on the refreshed base images (Ubuntu 26.10 security updates, RubyGems/Bundler 4.1.1, json 3.2.0).
   1.0.3: Security fix 2026-11-25 — Rebuilt on a refreshed plugin-ruby-base (Debian security updates: mariadb client 1:11.8.9+ds-0+deb13u1, glibc 2.41-12+deb13u5, krb5 1.21.3-5+deb13u2), clearing the 3 Critical MariaDB CVEs (CVE-2026-49261, CVE-2026-92262, CVE-2026-44172) the nightly rescan reported in 1.0.2.

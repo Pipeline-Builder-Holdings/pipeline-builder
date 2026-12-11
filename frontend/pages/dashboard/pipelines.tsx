@@ -159,6 +159,8 @@ export default function PipelinesPage() {
   const [createSuccess, setCreateSuccess] = useState<string | null>(null);
   // The pipeline the last create made: the modal stays open on its deploy next step.
   const [createdPipelineId, setCreatedPipelineId] = useState<string | null>(null);
+  // The refused create's error itself, for its per-step refusals.
+  const [createErrorDetail, setCreateErrorDetail] = useState<unknown>(null);
   // The post-create auto-close: tracked so it can't fire after unmount, or shut
   // a create modal reopened (and half-filled) after closing this one by hand.
   const createClose = useAutoCloseTimer();
@@ -187,6 +189,7 @@ export default function PipelinesPage() {
   const handleCreatePipeline = async (props: BuilderProps, visibility: Visibility, description?: string, keywords?: string[]): Promise<boolean> => {
     setCreateSuccess(null);
     let created = false;
+    setCreateErrorDetail(null);
     await createForm.run(
       async () => api.createPipeline({
         project: props.project,
@@ -197,7 +200,7 @@ export default function PipelinesPage() {
         keywords,
         props,
         visibility,
-      }),
+      }).catch((err: unknown) => { setCreateErrorDetail(err); throw err; }),
       {
         onSuccess: (result) => {
           if (!result?.success) return;
@@ -442,6 +445,7 @@ export default function PipelinesPage() {
         onDeployed={afterWrite}
         createLoading={createForm.loading}
         createError={createForm.error}
+        createErrorDetail={createErrorDetail}
         createSuccess={createSuccess}
         createdPipelineId={createdPipelineId}
         canPublish={can('pipelines:publish')}

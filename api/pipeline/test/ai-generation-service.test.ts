@@ -828,6 +828,19 @@ describe('ai-generation-service', () => {
       expect(systemText(mockStreamText.mock.calls[0][0])).toContain('never set failureBehavior on a security step');
     });
 
+    it('says a warn on a step whose plugin is not in the list is checked when the draft is saved', async () => {
+      streamReturning({
+        ...mockAIOutput,
+        stages: [{ stageName: 'Checks', steps: [{ plugin: { name: 'mystery-scan' }, failureBehavior: 'warn' }] }],
+      });
+      const result = await generatePipelineConfig(baseRequest, CALL);
+      expect((result.props as any).stages[0].steps[0].failureBehavior).toBe('warn');
+      expect(result.validationWarnings).toContain(
+        'Step "mystery-scan": failureBehavior "warn" kept, but its plugin is not in the available plugins, so it can\'t be checked here: '
+        + 'saving the draft refuses it (FAILURE_BEHAVIOR_NOT_ALLOWED) if the plugin is a security plugin — remove failureBehavior then',
+      );
+    });
+
     // The synth step is the pipeline's own CDK synthesis. A model that put the
     // APP's build plugin there (seen live: "python" with filter.version) got it
     // renamed to cdk-synth with the version kept — saving then refused the draft

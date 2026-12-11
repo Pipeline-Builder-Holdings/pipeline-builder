@@ -12,6 +12,8 @@ import StringArrayEditor from '../editors/StringArrayEditor';
 import EnvEditor from '../editors/EnvEditor';
 import ArtifactKeyCombobox from '../editors/ArtifactKeyCombobox';
 import { type ArtifactKeyOption } from '@/lib/artifact-keys';
+import { isFailOnlyCategory } from '@pipeline-builder/api-core/plugin-catalog';
+import { useStepPluginCategory } from '@/hooks/useStepPluginCategory';
 
 /** Props for {@link StepEditor}. */
 export interface StepEditorProps {
@@ -41,6 +43,12 @@ export default function StepEditor({
   step, onChange, disabled, errorPrefix, errors = {}, availableArtifacts = [],
 }: StepEditorProps) {
   const uid = useId();
+  // A security plugin's step always stops the pipeline: Warn / Ignore are
+  // refused on save (FAILURE_BEHAVIOR_NOT_ALLOWED), so they aren't offered.
+  const failOnly = isFailOnlyCategory(useStepPluginCategory(step.plugin));
+  const behaviorError = errors[`${errorPrefix}.failureBehavior`];
+  // A scan threshold below the plugin's floor (SCAN_THRESHOLD_BELOW_FLOOR).
+  const envError = errors[`${errorPrefix}.env`];
   const updatePosition = (position: 'pre' | 'post') => onChange({ ...step, position });
   const updatePlugin = (plugin: FormPluginOptions) => onChange({ ...step, plugin });
   const updateMetadata = (metadata: MetadataEntry[]) => onChange({ ...step, metadata });
@@ -87,15 +95,22 @@ export default function StepEditor({
             min={1}
           />
         </FormField>
-        <FormField label="Failure behavior" hint="Overrides plugin default">
+        <FormField
+          label="Failure behavior"
+          error={behaviorError}
+          hint={failOnly
+            ? 'A security step always stops the pipeline when its scan fails: Warn and Ignore are not allowed.'
+            : 'Overrides plugin default'}
+        >
           <Select
             value={step.failureBehavior}
-            onChange={(e) => onChange({ ...step, failureBehavior: e.target.value as 'fail' | 'warn' | 'ignore' })}
+            onChange={(e) => onChange({ ...step, failureBehavior: e.target.value as FormStep['failureBehavior'] })}
             disabled={disabled}
           >
+            <option value="">Plugin default</option>
             <option value="fail">Fail (stop pipeline)</option>
-            <option value="warn">Warn (log warning, continue)</option>
-            <option value="ignore">Ignore (silently continue)</option>
+            <option value="warn" disabled={failOnly} title={failOnly ? 'Not allowed on a security step' : undefined}>Warn (log warning, continue)</option>
+            <option value="ignore" disabled={failOnly} title={failOnly ? 'Not allowed on a security step' : undefined}>Ignore (silently continue)</option>
           </Select>
         </FormField>
       </div>
@@ -168,7 +183,8 @@ export default function StepEditor({
         </div>
       </CollapsibleSection>
 
-      <CollapsibleSection title="Environment variables" hasContent={step.env.length > 0}>
+      {envError && <p className="form-error" role="alert">{envError}</p>}
+      <CollapsibleSection title="Environment variables" hasContent={step.env.length > 0} defaultOpen={!!envError}>
         <div className="mt-3">
           <EnvEditor value={step.env} onChange={updateEnv} disabled={disabled} />
         </div>

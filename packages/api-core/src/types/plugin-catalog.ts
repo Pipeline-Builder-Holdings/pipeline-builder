@@ -71,6 +71,97 @@ export function failureBehaviorProblem(category: string | null | undefined, beha
 }
 
 /**
+ * Why a new version in `newCategory` can't join a plugin whose versions are in
+ * `existingCategory`, or null when it can. A plugin's fail-only status is fixed
+ * by its first version: a later version that flipped it would silently change
+ * how every unpinned step fails (fail to warn, or the reverse). The one rule
+ * upload, bulk, community submissions and publisher listings apply
+ * (PLUGIN_CATEGORY_LOCKED).
+ */
+export function categoryLockProblem(name: string, existingCategory: string | null | undefined, newCategory: string | null | undefined): string | null {
+  if (isFailOnlyCategory(existingCategory) === isFailOnlyCategory(newCategory)) return null;
+  const was = isFailOnlyCategory(existingCategory) ? 'a security plugin' : 'not a security plugin';
+  return `${name} is ${was}, and a new or re-uploaded version can't change that (category "${newCategory ?? 'unknown'}"): `
+    + 'a security plugin always stops the pipeline when it fails, so steps using it would change how they fail. '
+    + 'Publish it under a new name instead.';
+}
+
+// -----------------------------------------------------------------------------
+// Scan threshold floors (`policyEnv`)
+// -----------------------------------------------------------------------------
+
+/**
+ * A plugin's floor for one env key that sets how strict its scan is. A step may
+ * make the scan stricter, never weaker than the floor (SCAN_THRESHOLD_BELOW_FLOOR).
+ * - `levels` + `floor`: one value from `levels`, listed STRICTEST FIRST; any
+ *   level up to and including `floor` is accepted (npm-audit `AUDIT_LEVEL`).
+ * - `includes`: a comma-separated list that must name every one of these
+ *   (trivy `TRIVY_FAIL_ON` must keep `HIGH,CRITICAL`).
+ * - `atMost`: a number no greater than this (dependency-check `DC_FAIL_ON_CVSS`).
+ * Values compare case-insensitively, after trimming.
+ */
+export type PluginPolicyEnvRule =
+  | { readonly levels: readonly string[]; readonly floor: string }
+  | { readonly includes: readonly string[] }
+  | { readonly atMost: number };
+
+/** A plugin's floors, keyed by env key. */
+export type PluginPolicyEnv = Readonly<Record<string, PluginPolicyEnvRule>>;
+
+const normLevel = (s: string): string => s.trim().toLowerCase();
+
+/** What `rule` accepts, for a message. */
+function floorText(rule: PluginPolicyEnvRule): string {
+  if ('levels' in rule) {
+    const accepted = rule.levels.slice(0, rule.levels.findIndex((l) => normLevel(l) === normLevel(rule.floor)) + 1);
+    return `one of ${accepted.join(', ')}`;
+  }
+  if ('includes' in rule) return `a comma-separated list that includes ${rule.includes.join(',')}`;
+  return `a number no greater than ${rule.atMost}`;
+}
+
+/**
+ * Why `value` for env `key` is weaker than the plugin's floor `rule`, or null
+ * when it is at or above it. A `{{ … }}` template is refused: what it resolves
+ * to can't be checked when the pipeline is saved.
+ */
+export function policyEnvProblem(key: string, rule: PluginPolicyEnvRule, value: unknown): string | null {
+  if (typeof value === 'string' && value.includes('{{')) {
+    return `${key} must be a literal value on this plugin: a {{ … }} template can't be checked against its scan threshold floor (${floorText(rule)}).`;
+  }
+  const raw = value === undefined || value === null ? '' : String(value);
+  let ok: boolean;
+  if ('levels' in rule) {
+    const at = rule.levels.findIndex((l) => normLevel(l) === normLevel(raw));
+    ok = at >= 0 && at <= rule.levels.findIndex((l) => normLevel(l) === normLevel(rule.floor));
+  } else if ('includes' in rule) {
+    const given = new Set(raw.split(',').map(normLevel).filter(Boolean));
+    ok = rule.includes.every((s) => given.has(normLevel(s)));
+  } else {
+    const n = raw.trim() === '' ? NaN : Number(raw);
+    ok = Number.isFinite(n) && n <= rule.atMost;
+  }
+  return ok ? null : `${key}="${raw}" is weaker than this plugin's scan threshold floor: it must be ${floorText(rule)}.`;
+}
+
+/** Words in a plugin's name or keywords that say it is a scanner. */
+export const SCANNER_HINT_WORDS = ['sast', 'vuln', 'vulnerability', 'vulnerabilities', 'secret', 'secrets', 'cve', 'scan', 'scanner', 'scanning'] as const;
+
+/**
+ * A warning when a plugin's name or keywords look like a scanner but its
+ * category isn't a fail-only one (so its steps may be `warn`), else null.
+ * Category is self-declared: this is a nudge at upload, not a refusal.
+ */
+export function scannerCategoryHint(name: string, keywords: readonly string[] | null | undefined, category: string | null | undefined): string | null {
+  if (isFailOnlyCategory(category)) return null;
+  const words = new Set([name, ...(keywords ?? [])].flatMap((w) => w.toLowerCase().split(/[^a-z0-9]+/)).filter(Boolean));
+  const hit = SCANNER_HINT_WORDS.find((w) => words.has(w));
+  if (!hit) return null;
+  return `${name} looks like a scanner ("${hit}") but its category is "${category ?? 'unknown'}", not security: `
+    + 'its steps may be set to warn or ignore, so a failed scan would not stop the pipeline. If it is a scanner, upload it with category security.';
+}
+
+/**
  * The plugin health score's components, in display order. The score itself is
  * computed in `plugin-health.ts`; the names and display bands live here so the
  * browser renders the breakdown from the same list.

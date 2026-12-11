@@ -167,6 +167,7 @@ export function contractOfRecord(r: PluginRecordData): PluginContractShape {
     requiredVars: r.requiredVars ?? [],
     metadataTypes: r.metadataTypes ?? {},
     varsTypes: r.varsTypes ?? {},
+    policyEnv: r.policyEnv ?? {},
     secrets: r.secrets ?? [],
     env: r.env ?? {},
   };

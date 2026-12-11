@@ -192,6 +192,7 @@ async function contractOf(contextDir: string): Promise<PluginContractShape | nul
     requiredVars: c.requiredVars,
     metadataTypes: c.metadataTypes,
     varsTypes: c.varsTypes,
+    policyEnv: c.policyEnv,
     secrets: Array.isArray(spec.secrets) ? spec.secrets : [],
     env: record(spec.env),
   };

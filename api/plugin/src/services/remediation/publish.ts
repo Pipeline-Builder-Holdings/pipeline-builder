@@ -80,6 +80,7 @@ export function recordFromRow(p: Plugin): PluginRecordData {
     requiredVars: (p.requiredVars ?? []) as string[],
     metadataTypes: (p.metadataTypes ?? {}) as PluginRecordData['metadataTypes'],
     varsTypes: (p.varsTypes ?? {}) as PluginRecordData['varsTypes'],
+    policyEnv: (p.policyEnv ?? {}) as PluginRecordData['policyEnv'],
     smokeTest: smoke === '' ? null : smoke,
     networkEgress: (p.networkEgress ?? []) as string[],
     summary: p.summary ?? null,

@@ -6,7 +6,7 @@ keywords:
   - custom-rules
   - vulnerability
 category: security
-version: 1.0.5
+version: 1.0.6
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -37,9 +37,11 @@ commands:
     semgrep scan \
       --config ${SEMGREP_RULES} \
       ${_SEV} \
+      --error \
       --json --output semgrep-reports/semgrep-results.json \
       .
-    # Also produce human-readable output (non-gating; the scan above is the gate)
+    # Also produce human-readable output (non-gating; the scan above, with
+    # --error, is the gate: without it semgrep exits 0 whatever it finds)
     semgrep scan \
       --config ${SEMGREP_RULES} \
       ${_SEV} \
@@ -49,6 +51,8 @@ env:
   SEMGREP_RULES: auto
   SEMGREP_SEVERITY: "ERROR,WARNING"
   SEMGREP_APP_TOKEN: ""
+policyEnv:
+  SEMGREP_SEVERITY: { includes: [ERROR] }
 
 # Smoke test — runs after `docker build` in test-plugins.sh --build.
 # Asserts the tool is on PATH and produces a deterministic version output.
@@ -64,6 +68,7 @@ network:
     - "semgrep.dev"
     - "metrics.semgrep.dev"
 changelog: |
+  1.0.6: The scan now fails the step on findings at SEMGREP_SEVERITY (ERROR,WARNING by default): it ran without --error, so semgrep exited 0 whatever it found. Declares a scan threshold floor (policyEnv): SEMGREP_SEVERITY must keep ERROR (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-11-25 — Semgrep 1.187.0; mcp raised to 1.30.0 (clears GHSA-qx49-fqc8-xw99, High). Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.3: Pin refresh 2026-11-18 — Semgrep 1.186.0.
