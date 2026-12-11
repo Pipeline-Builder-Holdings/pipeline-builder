@@ -1,6 +1,6 @@
 // GENERATED FROM docs/plugin-publishing.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 5dc564245ec2a41f9f88b271f8261ba4593cea8d0a6748227ff4d44b90030aa5
+// SOURCE-SHA256: d1cb0bd2285d936fd8fd8a81cfe47a64d9616d0d501d7989747ebe85fdd084e7
 // SPDX-License-Identifier: Apache-2.0
 import { Store } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1460,6 +1460,10 @@ export const pluginPublishingTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Preview. GET /api/plugins/tidy/preview (plugins:read) is the dry run of today's pass: every version it would warn, deactivate or delete, each protected version with the reason it is skipped, and the bytes tidying would free (kept sources, plus image bytes when the registry can measure them). The settings page and the Storage section show the same figures. Keep a version with POST /api/plugins/tidy/versions/:id/keep and set a plugin's never-tidy with PUT /api/plugins/by-name/:name/never-tidy (both plugins:write). A never-tidy name must be lowercase and name a plugin your organization has a live version of, and the list holds at most 500 names. Anything else answers 400. You can always clear a name, even after its plugin is deleted."
+        },
+        {
+          "type": "text",
+          "content": "Last summary. Every preview and every daily run records your organization's latest figures in brief: how many versions are on their way out, how many are (or were) being deleted, and the bytes freed when measured. GET /api/plugins/tidy/summary (plugins:read) answers them with your settings without recomputing anything, so it is cheap enough for an overview page; last is null until a preview or a run has computed them, and its generatedAt says how old they are. Open the preview for today's figures."
         },
         {
           "type": "text",

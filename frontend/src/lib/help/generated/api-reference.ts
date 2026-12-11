@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 17dceaab1ea1cb5f14818d5ddea6d8b71e84a071f74ff81b085a8bb81294ae76
+// SOURCE-SHA256: 1a6db84c320630630e0ec4e09fb907e556a8b762d461431ebfbbe11cdc55329c
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -806,6 +806,16 @@ export const apiReferenceTopic: HelpTopic = {
               "Automatic plugin version tidying, the caller's org (plugins:read): { settings: { autoTidy, staleAfterDays, neverTidy, lastDigestAt }, report: { orgId, generatedAt, dryRun: true, operatorEnabled, mode, staleAfterDays, neverTidy, lastDigestAt, nextDigestAt, versions: [{ pluginId, name, version, state, reason?, lastUsedAt, staleAt, warnedAt?, deactivateAt?, retireAt?, nextDigestAt?, bytes }], totals: { warn, warnQueued, warned, deactivate, deactivated, retire, skipped, reactivate, bytesFreed }, storage: { measured } }, canEdit, canKeep }. state is warn / warn_queued / warned / deactivate / deactivated / retire / skipped / reactivate / clear; a skipped version's reason is managed / never_tidy / only_version / inactive_by_owner / default / latest / frozen / remediation_pending / install_pin / listed_in_use / kev_accepted / in_use. Versions not near stale are left out. Changes nothing"
             ],
             [
+              "GET",
+              "/plugins/tidy/summary",
+              "Automatic tidying's LAST computation, the caller's org (plugins:read), cheap — no planning, no image-registry call: `{ settings: { autoTidy, staleAfterDays, neverTidy, lastDigestAt }, operatorEnabled: boolean, last: { source: 'preview' \\",
+              "'run', generatedAt: ISO, mode: 'off' \\",
+              "'notify' \\",
+              "'on', staleVersions: number, retiring: number, bytesFreed: number \\",
+              "null, measured: boolean } \\",
+              "null, canEdit: boolean }. Every preview and every real daily run records last (the newest wins); null before either. staleVersions = warn + warnQueued + warned + deactivate + deactivated + retire; retiring = the preview's retire (a run: the versions it retired); bytesFreed is null when unmeasured (a run never measures). canEdit = org_settings:write. Cache-Control: no-store`. Changes nothing"
+            ],
+            [
               "PUT",
               "/plugins/tidy/settings",
               "org_settings:write: `{ autoTidy?: 'off' \\",
@@ -1307,6 +1317,14 @@ export const apiReferenceTopic: HelpTopic = {
             ],
             [
               "GET",
+              "/quotas/storage/breakdown",
+              "The caller's org registry storage split by team (quotas:read, own org only) → `{ orgId, used: number \\",
+              "null, limit: number, own: number \\",
+              "null, teams: [{ orgId, name, slug?, bytes: number \\",
+              "null }], truncated: boolean }. used is the figure the storage cap is enforced on (the pool total for a pooled org, else own); limit -1 = unlimited; null = could not be measured. teams is every descendant of the caller (all depths; a team sees only its own subtree, never its parent or siblings), sorted by bytes desc (unmeasured last) then name; [] for a flat org or leaf team; at most 200 are read, truncated: true` past that. Measured even when unlimited — readings come from the registry's cached background snapshot"
+            ],
+            [
+              "GET",
               "/quotas/:orgId/at-risk?threshold=80",
               "The same for one org's own dimensions (pooled for a team) (quotas:read)"
             ],
@@ -1334,7 +1352,7 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/quotas/:orgId/own-usage",
-              "Internal (callers: billing): the org's OWN, unpooled counters — the per-team usage breakdown"
+              "Internal (callers: billing): the org's OWN, unpooled counters — the per-team usage breakdown; storageBytes.used is the org's own measured registry namespace"
             ],
             [
               "GET",
@@ -1483,6 +1501,12 @@ export const apiReferenceTopic: HelpTopic = {
               "POST",
               "/messages/support/attachments",
               "The same upload for a support request or case reply",
+              "messages:read"
+            ],
+            [
+              "GET",
+              "/messages/attachments/usage",
+              "Storage the caller's org holds in attached files: { count, bytes, deleted: { count, bytes } } (numbers). count/bytes are files this org uploaded on LIVE messages; deleted those on soft-deleted messages, freed when the messages are purged. Pending uploads are excluded (reaped after MESSAGE_ATTACHMENT_PENDING_TTL_HOURS). Viewer-scoped like the inbox, so another member's private message is not counted. Cache-Control: private, no-store",
               "messages:read"
             ],
             [
@@ -1783,6 +1807,12 @@ export const apiReferenceTopic: HelpTopic = {
               "/organization/:id/teams",
               "List live descendant teams (soft-deleted teams are excluded here, from /:id/member/:memberId/teams and from /:id/descendants)",
               "— (member)"
+            ],
+            [
+              "GET",
+              "/organization/deleted-summary",
+              "Read-only \"recently deleted\" counts for the caller's org across every service → { retentionDays: number, resources: [{ resource, status, count, capped, soonestPurgeAt }] }. resource is one of pipeline, template, plugin, compliance-rule, compliance-policy, message, dashboard, alert-rule, alert-destination, team, in that order. Each is counted through its own service's list-deleted route on the caller's token, and included only when the caller holds that route's permission (pipelines:read, templates:read, plugins:read, compliance:read ×2, messages:read, dashboards:read, observability:read ×2, org_settings:write for teams; superadmin: all) — a resource the caller cannot see, or whose source answers 401/403, is omitted. status: 'unavailable' (count 0, soonestPurgeAt null) when that source timed out (DELETED_SUMMARY_SOURCE_TIMEOUT_MS, default 3 s), failed or answered an unreadable body; the response itself never fails for one source. count stops at 500 with capped: true (\"at least\"). soonestPurgeAt (ISO or null) is the earliest purgeAfter among the counted rows, else deletedAt + retentionDays. Cache-Control: private, no-store",
+              "signed in, org member; per-resource permissions as listed"
             ],
             [
               "GET",
@@ -2380,6 +2410,36 @@ export const apiReferenceTopic: HelpTopic = {
         {
           "type": "text",
           "content": "X-Pb-Client names the calling client on every request: web (the browser app) receives its refresh token as an HttpOnly cookie and never in the body, any other value keeps the JSON body flow. /auth/refresh and /auth/logout reject a request that omits the header with 403 CLIENT_TYPE_REQUIRED — it is the CSRF proof that makes the ambient cookie safe. Every session-issuing endpoint (login, OAuth/SSO callback, tokens/revoke-all) applies the same split; switch-org issues no refresh token at all (access token only), and /user/generate-token and the device-flow poll always return theirs in the body (they serve machines and CLIs, never the browser). See Authentication → Where the refresh token lives."
+        },
+        {
+          "type": "text",
+          "content": "Image Registry Service"
+        },
+        {
+          "type": "text",
+          "content": "Registry administration, under /api/admin. Every route is listed in the route index; the GC status view is described here."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Method",
+            "Endpoint",
+            "Description"
+          ],
+          "rows": [
+            [
+              "GET",
+              "/api/admin/gc/status",
+              "registry:purge + MFA session (aal2), exactly like POST /api/admin/gc; not audited; Cache-Control: no-store. The GC configuration and its recent runs, manual and scheduled → `{ scheduler: { enabled: boolean, intervalHours: number, maxAgeDays: number }, protectedTags: string[], lastRun: GcRun \\",
+              "null, lastPreview: GcRun \\",
+              "null, runs: GcRun[] }. lastRun is the newest real (non-dry) run, lastPreview the newest dry run (its candidates are the images past retention when it ran), runs the newest 20, newest first. GcRun is { id, trigger: 'manual' \\",
+              "'scheduled', prefix, dryRun, maxAgeDays, startedAt, finishedAt, by: { id, email? }, reposScanned, candidates, manifestsDeleted, companionsDeleted, bytesFreed: number \\",
+              "null, outcome: 'success' \\",
+              "'partial' \\",
+              "'failed' \\",
+              "'aborted', error? }; a scheduled sweep is one run (prefix: 'org-*', by.id: 'system') summing its namespaces. bytesFreed is the drop in the namespace's storage rollup across a manual real run — references go at once, disk blobs at the registry's blob-gc — and null for dry runs, scheduled sweeps and failed measurements. The newest 50 runs are kept (Redis; per pod without it). 503 SERVICE_UNAVAILABLE` when the history cannot be read"
+            ]
+          ]
         },
         {
           "type": "text",
@@ -3139,7 +3199,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "180 routes, from frontend/src/generated/route-table/plugin.json."
+          "content": "181 routes, from frontend/src/generated/route-table/plugin.json."
         },
         {
           "type": "table",
@@ -4139,6 +4199,13 @@ export const apiReferenceTopic: HelpTopic = {
               "plugin.tidy.settings.update"
             ],
             [
+              "GET",
+              "/plugins/tidy/summary",
+              "plugins:read",
+              "apiCalls",
+              "—"
+            ],
+            [
               "POST",
               "/plugins/tidy/versions/:id/keep",
               "plugins:write",
@@ -4879,7 +4946,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "12 routes, from frontend/src/generated/route-table/quota.json."
+          "content": "13 routes, from frontend/src/generated/route-table/quota.json."
         },
         {
           "type": "table",
@@ -4974,6 +5041,13 @@ export const apiReferenceTopic: HelpTopic = {
               "system org; orgs:read; MFA session (aal2)",
               "—",
               "—"
+            ],
+            [
+              "GET",
+              "/quotas/storage/breakdown",
+              "quotas:read",
+              "—",
+              "—"
             ]
           ]
         },
@@ -4983,7 +5057,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "45 routes, from frontend/src/generated/route-table/message.json."
+          "content": "46 routes, from frontend/src/generated/route-table/message.json."
         },
         {
           "type": "table",
@@ -5096,6 +5170,13 @@ export const apiReferenceTopic: HelpTopic = {
             [
               "GET",
               "/messages/attachments/:id",
+              "messages:read",
+              "apiCalls",
+              "—"
+            ],
+            [
+              "GET",
+              "/messages/attachments/usage",
               "messages:read",
               "apiCalls",
               "—"
@@ -5318,7 +5399,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "222 routes, from frontend/src/generated/route-table/platform.json."
+          "content": "223 routes, from frontend/src/generated/route-table/platform.json."
         },
         {
           "type": "table",
@@ -6570,6 +6651,13 @@ export const apiReferenceTopic: HelpTopic = {
               "admin.org.ai-config.update"
             ],
             [
+              "GET",
+              "/organization/deleted-summary",
+              "decided per request",
+              "apiCalls",
+              "—"
+            ],
+            [
               "POST",
               "/organization/names",
               "service principal",
@@ -7416,7 +7504,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "10 routes, from frontend/src/generated/route-table/image-registry.json."
+          "content": "11 routes, from frontend/src/generated/route-table/image-registry.json."
         },
         {
           "type": "table",
@@ -7434,6 +7522,13 @@ export const apiReferenceTopic: HelpTopic = {
               "registry:purge; MFA session (aal2)",
               "apiCalls",
               "registry.gc"
+            ],
+            [
+              "GET",
+              "/api/admin/gc/status",
+              "registry:purge; MFA session (aal2)",
+              "apiCalls",
+              "—"
             ],
             [
               "GET",
@@ -7855,7 +7950,7 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "76 routes, from frontend/src/generated/route-table/reporting.json."
+          "content": "77 routes, from frontend/src/generated/route-table/reporting.json."
         },
         {
           "type": "table",
@@ -8398,6 +8493,13 @@ export const apiReferenceTopic: HelpTopic = {
               "reports:write; feature stakeholder_reports",
               "apiCalls",
               "reporting.report.run.summary"
+            ],
+            [
+              "GET",
+              "/reports/stakeholder/usage",
+              "reports:read; feature stakeholder_reports",
+              "apiCalls",
+              "—"
             ]
           ]
         }
@@ -8628,6 +8730,11 @@ export const apiReferenceTopic: HelpTopic = {
               "GET",
               "/reports/retention",
               "The org's effective retention, read-only — { retention: { eventRetentionDays, doraRetentionDays, eventMaxRangeDays, doraMaxRangeDays } } (-1 = unlimited; *MaxRangeDays is the horizon clamped to the 730-day report ceiling). Drives the Reports date-range cap. reports:read only (not advanced_reporting — the Retention Pack is sold to every tier)"
+            ],
+            [
+              "GET",
+              "/reports/stakeholder/usage",
+              "Stakeholder-report storage for the caller's org, read-only: { definitions, runs, snapshotBytes, activeShareLinks, oldestRunAt } — live (not deleted) definitions; every stored run, including a deleted definition's runs until that definition is purged; sum(pg_column_size(snapshot)) over those runs (stored bytes); share links not revoked and not expired; the oldest stored run's created_at (ISO-8601, or null). Cache-Control: private, no-store. reports:read + feature stakeholder_reports"
             ],
             [
               "GET",

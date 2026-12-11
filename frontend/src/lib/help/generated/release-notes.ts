@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: a3b679e7ff08544dda72b6743b7a0309f1cf88482bf6ade52d772a32fbb5d1fa
+// SOURCE-SHA256: 2fbef6b5eed4040e2667d74c14e4156c69502089becf592af9886fedd11d07b8
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -28,6 +28,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
+            "Storage & cleanup overview (December 2026): Usage & billing → Storage & cleanup shows your storage against its quota, an estimate after cleanup, old plugin versions, recently deleted items with when they are permanently deleted, attachments and report snapshots, and links to the tool for each. Operators also see toolchain cleanup and registry GC history. The near-quota banner links to it. See Quotas.",
             "Upgrade account connectors from the dashboard (December 2026): a new Account connectors page shows each connector's version against your organization's toolchain release, and a connector set up with --self-upgrade upgrades itself in its own AWS account after an admin clicks Upgrade, or several at once with Upgrade all. The page is now the one place to view and manage connectors, and \"pipeline runner\" is now called \"connector\" throughout. Operators get a Runner fleet view.",
             "Create and deploy from the dashboard (December 2026): a pipeline generated from a Git URL or a prompt picks its source connection from the deploy account, is checked before it is created, and deploys through a pipeline runner without the CLI.",
             "Reporting accuracy (November 2026): several dashboard numbers are now counted more strictly, so some will move. Published stakeholder reports do not change.",

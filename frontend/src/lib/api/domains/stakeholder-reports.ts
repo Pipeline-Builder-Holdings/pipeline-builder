@@ -14,6 +14,7 @@
 import type { WeekStart } from '@pipeline-builder/api-core';
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
+import type { StakeholderReportUsage } from '@/types/storage-cleanup';
 
 /** How often a definition produces a report. */
 export type ReportCadence = 'weekly' | 'monthly' | 'quarterly';
@@ -387,5 +388,14 @@ export function stakeholderReportsApi(core: ApiCore) {
         method: 'PUT',
         body: JSON.stringify(body),
       }),
+
+    // ── Storage (the Storage & cleanup overview) ────────────────────────────
+
+    /** What the org's stakeholder reports keep stored: definitions, runs (and
+     *  their snapshot bytes) and live share links. `reports:read`. A literal
+     *  path, kept last: the route-permission index reads the call's method from
+     *  the text after it. */
+    getStakeholderReportUsage: async (opts?: { signal?: AbortSignal }) =>
+      core.request<ApiResponse<StakeholderReportUsage>>('/api/reports/stakeholder/usage', { signal: opts?.signal }),
   };
 }

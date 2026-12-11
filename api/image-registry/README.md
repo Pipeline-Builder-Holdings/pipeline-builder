@@ -8,7 +8,7 @@ Authentication and management layer in front of a Docker Distribution registry �
 - **Namespace policy** — any authenticated identity may pull `system/*`, `library/*` and `public/*`; an org may pull its own `org-{orgId}/*` namespace and push there with `plugins:write`; a team may pull its parent org's public plugins; `public/*` is append-only (written only through the internal publication routes), `registry-meta/*` is closed, and `quarantine/*` belongs to the submission's build credential and the plugin service; platform superadmins may push to the remaining namespaces. Enforced when scopes are authorized, so an unauthorized push never gets a usable token.
 - **Storage-quota push gate** — strips `push` scope on an org namespace when the org is over its `storageBytes` quota (plus the grace band). Fails closed when the quota or usage cannot be verified (`QUOTA_STORAGE_FAIL_OPEN=true` reverts that); `pull` is preserved.
 - **Management API** — system-org routes gated by `registry:read` / `registry:write` / `registry:purge` to list repositories, list tags, fetch/delete manifests and repositories, preview small config blobs, and copy/promote tags.
-- **Storage rollup & GC** — per-namespace byte rollups (cached) plus application-level garbage collection that prunes manifests older than a retention window, on a schedule or on demand.
+- **Storage rollup & GC** — per-namespace byte rollups (cached) plus application-level garbage collection that prunes manifests older than a retention window, on a schedule or on demand. Every run — manual or scheduled, dry or real, including failed and aborted ones — is recorded (the newest 50, in Redis under `image-registry:gc-history`, or per pod without Redis) and served by `GET /api/admin/gc/status`.
 
 Built on the shared core packages: `@pipeline-builder/api-core` (auth middleware, logging) and `@pipeline-builder/api-server` (app factory, request context). Does **not** use Postgres — it proxies the underlying registry's v2 API over HTTP.
 
@@ -28,6 +28,7 @@ The service listens on port `3000` (env `PORT`). The API gateway (nginx) routes 
 | POST | `/api/images/copy` | Copy/promote a tag across repositories (`registry:read` + `registry:write`, system org, aal2) |
 | GET | `/api/admin/storage/:prefix` | Per-namespace storage rollup (`registry:read`, system org) |
 | POST | `/api/admin/gc` | Trigger garbage collection on demand (`registry:purge`, aal2) |
+| GET | `/api/admin/gc/status` | GC configuration, protected tags and the recent run history (`registry:purge`, aal2) |
 | * | `/internal/*` | Service-to-service routes (plugin signing, public publications, discard, quarantine, storage usage/breakdown/prune, org-namespace purge); each carries its own caller allow-list — see `src/routes/internal.ts` |
 
 ## Configuration

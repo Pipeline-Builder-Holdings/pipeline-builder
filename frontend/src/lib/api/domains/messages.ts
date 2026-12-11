@@ -5,6 +5,7 @@ import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
 import { ApiError } from '../errors';
 import type { MessageSentBy } from '@pipeline-builder/api-core';
+import type { MessageAttachmentUsage } from '@/types/storage-cleanup';
 import type { ApiResponse, CannedResponse, Message, MessageAttachment, MessageType, MessagePriority, SupportCaseNote, SupportCaseSummary, SupportQueueRow } from '@/types';
 
 /**
@@ -97,6 +98,12 @@ export function messagesApi(core: ApiCore) {
      *  read state, priority, channel or a free-text search — all server-side. */
     getMessages: async (params?: MessageListFilters & MessageListPaging & { messageType?: MessageType }) => {
       return core.request<MessagePage>(`/api/messages${buildQuery(params)}`);
+    },
+
+    /** Files this org attached to messages this viewer can see: live, and on
+     *  soft-deleted messages (freed when those are purged). `messages:read`. */
+    getMessageAttachmentUsage: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<MessageAttachmentUsage>>('/api/messages/attachments/usage', { signal: opts?.signal });
     },
 
     /**

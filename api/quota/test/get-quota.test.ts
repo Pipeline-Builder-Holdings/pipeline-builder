@@ -465,6 +465,47 @@ describe('GET /quotas/:orgId/:quotaType', () => {
   });
 });
 
+describe('GET /quotas/storage/breakdown (own org)', () => {
+  const breakdown = {
+    orgId: 'org-123',
+    used: 1_100,
+    limit: 10_000,
+    own: 100,
+    truncated: false,
+    teams: [{ orgId: 't1', name: 'T1', slug: 't1', bytes: 1_000 }],
+  };
+  const findStorageBreakdown = jest.fn<AnyFn>();
+  const router = createReadQuotaRoutes({ findStorageBreakdown } as any);
+  const paths = (router as any).stack.filter((l: any) => l.route?.methods.get).map((l: any) => l.route.path);
+
+  beforeEach(() => { jest.clearAllMocks(); findStorageBreakdown.mockResolvedValue(breakdown); });
+
+  it('is registered before the /:orgId patterns that would swallow it', () => {
+    const at = paths.indexOf('/storage/breakdown');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(at).toBeLessThan(paths.indexOf('/:orgId'));
+    expect(at).toBeLessThan(paths.indexOf('/:orgId/:quotaType'));
+  });
+
+  it('reads the CALLER\'s org (from the token) and returns the breakdown as data', async () => {
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/storage/breakdown');
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+    const res = mockRes();
+    await handler(mockReq({ user: { organizationId: 'org-123' }, query: { orgId: 'other' } }), res);
+    expect(findStorageBreakdown).toHaveBeenCalledWith('org-123');
+    expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, breakdown);
+  });
+
+  it('400s without an org on the token', async () => {
+    const layer = (router as any).stack.find((l: any) => l.route?.path === '/storage/breakdown');
+    const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+    const res = mockRes();
+    await handler(mockReq({ user: {} }), res);
+    expect(findStorageBreakdown).not.toHaveBeenCalled();
+    expect(mockSendError).toHaveBeenCalledWith(res, 400, expect.stringContaining('Organization ID is required'), 'VALIDATION_ERROR');
+  });
+});
+
 describe('quotas:read permission gates', () => {
   beforeEach(() => { jest.clearAllMocks(); });
 
@@ -492,6 +533,7 @@ describe('quotas:read permission gates', () => {
     ['/:orgId', true],
     ['/:orgId/:quotaType', true],
     ['/:orgId/at-risk', false],
+    ['/storage/breakdown', false],
   ])('GET %s (allowService=%s)', (path, allowService) => {
     it(`gates on quotas:read (allowService=${allowService})`, () => {
       const gate = getGate('get', path);

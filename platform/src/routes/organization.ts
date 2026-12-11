@@ -1,9 +1,11 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { audited, requireAssurance, requireInternalService, requireOrgAdminAssurance, requirePermission, requireSystemOrgPermission, requireServicePrincipal, requireStepUp, STRONG_STEP_UP_METHODS } from '@pipeline-builder/api-core';
+import { audited, dynamicAuthz, requireAssurance, requireInternalService, requireOrgAdminAssurance, requirePermission, requireSystemOrgPermission, requireServicePrincipal, requireStepUp, STRONG_STEP_UP_METHODS } from '@pipeline-builder/api-core';
 import { Router } from 'express';
 import { AUTH_RATE_LIMITS } from '../config/rate-limits.js';
+import { DELETED_SUMMARY_PERMISSIONS } from '../constants/deleted-summary.js';
+import { getDeletedSummary } from '../controllers/deleted-summary.js';
 import {
   getMyOrganization,
   createOrganization,
@@ -179,6 +181,21 @@ router.get('/ai-config', requireAuth, getOrgAIConfig);
  *  IdP routes. The frontend (AIProviderConfig) mirrors OrgKmsConfigModal — it
  *  acquires a step-up token via StepUpModal and forwards it as `X-Step-Up-Token`. */
 router.put('/ai-config', requireAuth, requirePermission('org_settings:write'), requireStepUp, audited('admin.org.ai-config.update'), updateOrgAIConfig);
+
+/** GET /organization/deleted-summary - The caller's org's "recently deleted"
+ *  counts across every service (read-only). Literal path, so it's declared
+ *  before the `/:id` routes and never shadowed by the id matcher. */
+router.get(
+  '/deleted-summary',
+  requireAuth,
+  dynamicAuthz(
+    'ANY member of an org; each resource is included only when the caller holds the permission '
+      + 'its own list-deleted route requires (superadmin: all), and is counted through that route '
+      + 'on the caller\'s own token, so a resource the caller cannot list is omitted, never counted.',
+    { reachableBy: ['superadmin', 'tenant-admin', 'tenant-member'], permissions: DELETED_SUMMARY_PERMISSIONS },
+  ),
+  getDeletedSummary,
+);
 
 /*
  * Organization CRUD (system admin can access any org)

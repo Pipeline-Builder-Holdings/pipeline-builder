@@ -23,6 +23,7 @@ import { SYSADMIN_NAV_PAGES, openDeletePipeline, openDeletePlugin, openSupportFl
 import { openIdleWarning, openStepUp } from './support/fixtures/session';
 import { openKmsConfig } from './support/fixtures/admin';
 import { stubInbox } from './support/fixtures/inbox';
+import { stubStorageCleanup } from './support/fixtures/storage';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
 
@@ -123,6 +124,7 @@ for (const np of SYSADMIN_NAV_PAGES) {
   test(`axe: ${name} (${np.href})`, async ({ page }) => {
     const api = await signedInPage(page, SYSADMIN);
     if (np.href.startsWith('/dashboard/inbox')) stubInbox(api, SYSADMIN);
+    if (np.href.includes('tab=storage')) stubStorageCleanup(api);
     await page.goto(np.href);
     await settle(page);
     await scan(page, name, true);

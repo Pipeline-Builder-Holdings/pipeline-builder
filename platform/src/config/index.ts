@@ -675,6 +675,11 @@ export const config = {
     // is slower in kind than the other cascade calls — a correct purge of a
     // large namespace must not fail on the shared 5s budget.
     registryCascadeHttpTimeoutMs: envInt('ORG_CASCADE_REGISTRY_HTTP_TIMEOUT_MS', 120_000, { min: 1, max: MAX_TIMER_MS }),
+    // GET /organization/deleted-summary fans out to every service's own
+    // list-deleted read on the caller's token. This is the WHOLE budget per
+    // source (all its pages); a source past it reads as `unavailable` and the
+    // summary answers without it.
+    deletedSummarySourceTimeoutMs: envInt('DELETED_SUMMARY_SOURCE_TIMEOUT_MS', 3000, { min: 100, max: MAX_TIMER_MS }),
     // Audit events the purge archives per bulkWrite (bounds peak memory so a
     // tenant at the retention ceiling cannot OOM the pod mid-purge), and the
     // hard cap on audit events one org export artifact carries (it materializes

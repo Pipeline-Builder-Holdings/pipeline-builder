@@ -462,6 +462,40 @@ export const pluginRetentionSetting = pgTable('plugin_retention_settings', {
 
 export type PluginRetentionSetting = typeof pluginRetentionSetting.$inferSelect;
 
+/** What computed an org's last tidy summary: the preview, or the daily job's real run. */
+export type PluginTidySummarySource = 'preview' | 'run';
+
+/**
+ * An org's most recent tidy computation, in brief (one row per org, absent =
+ * none yet): written by every preview and every real run of the daily job, so
+ * `GET /plugins/tidy/summary` answers without planning or asking
+ * image-registry. `staleVersions` counts the versions on their way out
+ * (warned, queued, deactivated, retiring); `retiring` the ones the preview
+ * would retire (a run: the ones it did); `bytesFreed` is null when unmeasured.
+ * Kept apart from plugin_retention_settings: a computation is not a setting
+ * (its writes would bump the settings' updated_by / updated_at, and would
+ * create a settings row for an org that never chose any). Own-org RLS.
+ *
+ * @table plugin_tidy_summaries
+ */
+export const pluginTidySummary = pgTable('plugin_tidy_summaries', {
+  orgId: varchar('org_id', { length: 255 }).primaryKey(),
+  source: varchar('source', { length: 10 }).$type<PluginTidySummarySource>().notNull(),
+  generatedAt: timestamp('generated_at', { withTimezone: true }).notNull(),
+  mode: varchar('mode', { length: 10 }).$type<PluginAutoTidyMode>().notNull(),
+  staleVersions: integer('stale_versions').notNull(),
+  retiring: integer('retiring').notNull(),
+  bytesFreed: bigint('bytes_freed', { mode: 'number' }),
+  measured: boolean('measured').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  sourceCheck: check('plugin_tidy_summaries_source_check', sql`${table.source} IN ('preview', 'run')`),
+  modeCheck: check('plugin_tidy_summaries_mode_check', sql`${table.mode} IN ('off', 'notify', 'on')`),
+  countsCheck: check('plugin_tidy_summaries_counts_check', sql`${table.staleVersions} >= 0 AND ${table.retiring} >= 0`),
+}));
+
+export type PluginTidySummary = typeof pluginTidySummary.$inferSelect;
+
 export type PluginKeptSetupImage = typeof pluginKeptSetupImage.$inferSelect;
 export type PluginKeptSetupImageInsert = typeof pluginKeptSetupImage.$inferInsert;
 

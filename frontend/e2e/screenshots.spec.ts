@@ -28,6 +28,7 @@ import { listOf, pluginRow } from './support/fixtures/plugins';
 import { INBOX_NOW, stubInbox } from './support/fixtures/inbox';
 import { OWNER_WITH_TEAM, stubMembers } from './support/fixtures/members';
 import { stubBilling } from './support/fixtures/billing';
+import { stubStorageCleanup } from './support/fixtures/storage';
 import { stubCascade, stubOrganizations } from './support/fixtures/admin';
 import { settle } from './support/pages';
 
@@ -82,6 +83,7 @@ const PAGES: Shot[] = [
   { name: 'inbox-messages', open: async (page) => { const api = await frozen(page); stubInbox(api); await page.goto('/dashboard/inbox?tab=messages'); await settle(page); } },
   { name: 'members', open: async (page) => { const api = await frozen(page, OWNER_WITH_TEAM); stubMembers(api); await page.goto('/dashboard/members?tab=members'); await settle(page); } },
   { name: 'usage-quotas', open: async (page) => { await frozen(page); await page.goto('/dashboard/usage?tab=quotas'); await settle(page); } },
+  { name: 'usage-storage', open: async (page) => { const api = await frozen(page); stubStorageCleanup(api, NOW); await page.goto('/dashboard/usage?tab=storage'); await settle(page); } },
   { name: 'usage-billing', open: async (page) => { const api = await frozen(page); stubBilling(api); await page.goto('/dashboard/usage?tab=billing&section=overview'); await settle(page); } },
   { name: 'settings-profile', open: async (page) => { await frozen(page); await page.goto('/dashboard/settings?tab=profile'); await settle(page); } },
   { name: 'security', open: async (page) => { await frozen(page); await page.goto('/dashboard/security'); await settle(page); } },
@@ -92,7 +94,7 @@ const PAGES: Shot[] = [
 ];
 
 /** Pages also shot at phone size. */
-const MOBILE = new Set(['shell-home', 'inbox-notifications', 'pipeline-deploy-status', 'pipeline-detail']);
+const MOBILE = new Set(['shell-home', 'inbox-notifications', 'pipeline-deploy-status', 'pipeline-detail', 'usage-storage']);
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`${scheme}`, () => {

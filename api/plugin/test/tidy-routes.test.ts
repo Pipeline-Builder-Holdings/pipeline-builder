@@ -7,6 +7,7 @@
  * job and the writes are replaced — what they do is tidy-pass.test.ts.
  *
  *  - GET  /plugins/tidy/preview                 plugins:read
+ *  - GET  /plugins/tidy/summary                 plugins:read
  *  - PUT  /plugins/tidy/settings                org_settings:write
  *  - POST /plugins/tidy/versions/:id/keep       plugins:write
  *  - PUT  /plugins/by-name/:name/never-tidy     plugins:write
@@ -51,6 +52,8 @@ const keepVersion = jest.fn<AnyFn>(async (_o: string, id: string) => ({ id, name
 const setNeverTidy = jest.fn<AnyFn>(async (_o: string, name: string, never: boolean) => ({ ...SETTINGS, neverTidy: never ? [name] : [] }));
 const recordPluginUse = jest.fn<AnyFn>(async () => undefined);
 jest.unstable_mockModule('../src/services/tidy/usage.js', () => ({ keepVersion, setNeverTidy, recordPluginUse, clockRestartSet: () => ({}) }));
+const readTidySummary = jest.fn<AnyFn>(async () => null);
+jest.unstable_mockModule('../src/services/tidy/summary.js', () => ({ readTidySummary, recordTidySummary: jest.fn() }));
 const actualSettings = await import('../src/services/tidy/settings.js');
 jest.unstable_mockModule('../src/services/tidy/settings.js', () => ({ ...actualSettings, readTidySettings, writeTidySettings }));
 
@@ -106,6 +109,34 @@ describe('GET /plugins/tidy/preview', () => {
   it('refuses a caller without plugins:read', async () => {
     expect((await call('GET', '/plugins/tidy/preview', token(['pipelines:read']))).status).toBe(403);
     expect(tidyPreview).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /plugins/tidy/summary', () => {
+  const LAST = { source: 'run', generatedAt: '2026-12-10T03:07:00.000Z', mode: 'notify', staleVersions: 4, retiring: 0, bytesFreed: null, measured: false };
+
+  it('answers last: null before any computation, with the settings, the operator switch and canEdit — never the preview', async () => {
+    const res = await call('GET', '/plugins/tidy/summary', token(['plugins:read']));
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ settings: SETTINGS, operatorEnabled: true, last: null, canEdit: false });
+    expect(tidyPreview).not.toHaveBeenCalled();
+    const raw = await fetch(`${base}/plugins/tidy/summary`, { headers: { authorization: `Bearer ${token(['plugins:read'])}` } });
+    expect(raw.headers.get('cache-control')).toBe('no-store');
+  });
+
+  it('answers the last computation of the caller\'s OWN org (an orgId in the query is ignored), canEdit for org_settings:write', async () => {
+    readTidySummary.mockResolvedValueOnce(LAST);
+    const res = await call('GET', '/plugins/tidy/summary?orgId=bbbbbbbbbbbbbbbbbbbbbbb2', token(['plugins:read', 'org_settings:write']));
+    expect(res.status).toBe(200);
+    expect(readTidySummary).toHaveBeenCalledWith(TENANT);
+    expect(readTidySettings).toHaveBeenCalledWith(TENANT);
+    expect(res.body.data).toEqual({ settings: SETTINGS, operatorEnabled: true, last: LAST, canEdit: true });
+  });
+
+  it('refuses a caller without plugins:read (403), before anything is read', async () => {
+    expect((await call('GET', '/plugins/tidy/summary', token(['pipelines:read', 'org_settings:write']))).status).toBe(403);
+    expect(readTidySummary).not.toHaveBeenCalled();
+    expect(readTidySettings).not.toHaveBeenCalled();
   });
 });
 

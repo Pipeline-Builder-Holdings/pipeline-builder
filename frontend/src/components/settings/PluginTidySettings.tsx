@@ -18,6 +18,7 @@ import api from '@/lib/api';
 import { formatError } from '@/lib/constants';
 import { formatBytes } from '@/lib/format';
 import { localDay } from '@/lib/local-day';
+import { PLUGIN_TIDY_ANCHOR } from '@/lib/org-settings-sections';
 import {
   AUTO_TIDY_MODE_LABELS, TIDY_SKIP_REASON_LABELS, TIDY_STALE_MIN_DAYS,
   type AutoTidyMode, type TidyPreviewView, type TidySettingsWrite, type TidyVersionEntry,
@@ -95,7 +96,7 @@ export function PluginTidySettings({ orgId, canEdit, readOnly }: { orgId: string
   const kept = report.versions.filter((v) => v.state === 'skipped');
 
   return (
-    <div className="space-y-4" data-testid="plugin-tidy-settings">
+    <div id={PLUGIN_TIDY_ANCHOR} tabIndex={-1} className="space-y-4 scroll-mt-6 outline-none" data-testid="plugin-tidy-settings">
       <div>
         <h3 className="text-sm font-semibold text-fg">Automatic tidying</h3>
         <p className="text-xs text-fg-muted">

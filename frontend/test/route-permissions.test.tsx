@@ -3787,6 +3787,12 @@ const ROUTE_DISPOSITIONS: Record<string, Disposition> = {
     'POST /api/images/copy',
   ], { category: 'sysadmin-console', why: "Registry console (pages/dashboard/registry.tsx, gated on registry:read): the page no longer gates on the flag, so each write control carries its own rung — Copy on can('registry:write'), and Run GC / delete repository / delete tag / bulk delete on can('registry:purge'), which is superadmin-only. The j/k/c/d shortcuts honour the same two." }),
 
+  'image-registry GET /api/admin/gc/status': { category: 'sysadmin-console', why: "The Storage & cleanup overview's \"Registry garbage collection\" card (src/components/storage-cleanup/cards.tsx, on /dashboard/usage?tab=storage): the GC's schedule and recorded runs. Gated exactly like POST /api/admin/gc (registry:purge + aal2, superadmin-only), and the card renders only for hasPermission('registry:purge') (lib/storage-cleanup.ts), so no other viewer sends it. Read-only; its link opens the registry page's own GC dialog." },
+  'reporting GET /reports/stakeholder/usage': {
+    category: 'same-control',
+    coveredBy: 'Stakeholder reports: save, schedule, generate, annotate and publish',
+    why: "The Storage & cleanup overview's \"Stakeholder reports\" card (src/components/storage-cleanup/cards.tsx): stored runs and live share links. Same reports:read + stakeholder_reports feature as the definitions list; the card renders for hasPermission('reports:read') and HIDES itself on the 403 an org without the add-on gets, rather than showing it as an error.",
+  },
   ...group('plugin', [
     'GET /plugins/toolchain/releases', 'GET /plugins/toolchain/releases/:v/adoption', 'GET /plugins/toolchain/releases/:v/canary',
     'GET /plugins/toolchain/releases/:v/default-preview', 'GET /plugins/toolchain/history', 'GET /plugins/toolchain/affected',

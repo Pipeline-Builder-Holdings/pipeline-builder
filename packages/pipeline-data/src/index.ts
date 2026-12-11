@@ -432,6 +432,7 @@ export {
   type UpdateDefinitionInput,
   type MintedShareLink,
   type ResolvedShareLink,
+  type StakeholderStorageUsage,
 } from './api/reporting/stakeholder/index.js';
 export {
   type PluginRuntimeFilter,

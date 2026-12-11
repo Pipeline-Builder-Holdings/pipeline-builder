@@ -13,8 +13,21 @@ import type { OrgQuotaResponse } from '@/types';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { config } from '@/lib/config';
 import { sameOriginPath } from '@/lib/same-origin';
+import { STORAGE_CLEANUP_HREF } from '@/lib/storage-cleanup';
 
 const DISMISS_KEY = 'quotaBannerDismissed';
+
+/**
+ * Storage is the quota an org can lower itself, by cleaning up, so a storage
+ * notice also links to the Storage & cleanup overview.
+ */
+function FreeUpStorageLink() {
+  return (
+    <Link href={STORAGE_CLEANUP_HREF} className="font-medium underline underline-offset-2 hover:no-underline">
+      Free up storage
+    </Link>
+  );
+}
 
 interface BannerStyle {
   /** Container classes for background + border. */
@@ -133,6 +146,7 @@ export function QuotaBanner({ className = '' }: QuotaBannerProps = {}) {
           dimension is most pressured, and that dimension's window may not be
           the global one. */}
       <span className="flex-1">{MESSAGE[pressure.level](pressure, pressure.periodDays)}</span>
+      {pressure.type === 'storageBytes' && <FreeUpStorageLink />}
       <Link
         href={style.href}
         className="font-medium underline underline-offset-2 hover:no-underline"
@@ -201,6 +215,7 @@ export function QuotaExceededNotice({ className = '' }: { className?: string } =
       <Link href="/dashboard/usage?tab=quotas" className="font-medium underline underline-offset-2 hover:no-underline">
         What used it
       </Link>
+      {detail.quotaType === 'storageBytes' && <FreeUpStorageLink />}
       <Link href={upgradeHref} className="font-medium underline underline-offset-2 hover:no-underline">
         {STYLES.critical.cta}
       </Link>

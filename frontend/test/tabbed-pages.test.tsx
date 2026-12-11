@@ -38,6 +38,7 @@ jest.mock('@/components/roles/RolesTab', () => stub('roles'));
 jest.mock('@/components/invitations/InvitationsTab', () => stub('invitations'));
 jest.mock('@/components/quotas/QuotasTab', () => stub('quotas'));
 jest.mock('@/components/billing/BillingTab', () => stub('billing'));
+jest.mock('@/components/storage-cleanup/StorageCleanupTab', () => stub('storage'));
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const InboxPage = () => require('../pages/dashboard/inbox').default;
@@ -58,7 +59,7 @@ describe('tab declarations', () => {
     expect(gates).toEqual({
       '/dashboard/inbox': [['notifications', null], ['messages', 'messages:read'], ['access-requests', null]],
       '/dashboard/members': [['members', 'members:manage'], ['teams', 'members:manage'], ['roles', 'roles:manage'], ['invitations', 'invitations:manage']],
-      '/dashboard/usage': [['quotas', 'quotas:read'], ['billing', 'billing:read']],
+      '/dashboard/usage': [['quotas', 'quotas:read'], ['storage', 'quotas:read'], ['billing', 'billing:read']],
     });
     expect(key(TABBED_PAGES, '/dashboard/usage').find((t) => t.id === 'billing')?.requiresBillingEnabled).toBe(true);
   });
@@ -73,7 +74,8 @@ describe('tab declarations', () => {
     // Notifications and access requests are open, so the inbox is too.
     expect(pageGateRefuses('/dashboard/inbox', v([]))).toBeNull();
     expect(resolvePageGate('/dashboard/members').anyOf).toEqual([
-      { permission: 'members:manage' }, { permission: 'members:manage' }, { permission: 'roles:manage' }, { permission: 'invitations:manage' },
+      // A permission two tabs share is listed once.
+      { permission: 'members:manage' }, { permission: 'roles:manage' }, { permission: 'invitations:manage' },
     ]);
     expect(resolvePageGate('/dashboard/usage').anyOf).toEqual([
       { permission: 'quotas:read' }, { permission: 'billing:read', requiresBillingEnabled: true },
@@ -86,16 +88,17 @@ describe('tab declarations', () => {
     expect(resolveViewGate('/dashboard/members?tab=roles')).toEqual({ permission: 'roles:manage' });
     expect(resolveViewGate('/dashboard/inbox?tab=messages')).toEqual({ permission: 'messages:read' });
     expect(resolveViewGate('/dashboard/usage?tab=billing&section=plans')).toEqual({ permission: 'billing:read' });
+    expect(resolveViewGate('/dashboard/usage?tab=storage')).toEqual({ permission: 'quotas:read' });
     // No tab named: the page's own gate.
     expect(resolveViewGate('/dashboard/members')).toEqual(resolvePageGate('/dashboard/members'));
   });
 
   it('drops billing when the billing service is off', () => {
     const has = (perms: string[]) => (p: string) => perms.includes(p);
-    expect(visibleTabIds('/dashboard/usage', { hasPermission: has(['quotas:read', 'billing:read']), billingEnabled: false })).toEqual(['quotas']);
+    expect(visibleTabIds('/dashboard/usage', { hasPermission: has(['quotas:read', 'billing:read']), billingEnabled: false })).toEqual(['quotas', 'storage']);
     // The page gate refuses this viewer, so no tab is left to show.
     expect(visibleTabIds('/dashboard/usage', { hasPermission: has(['billing:read']), billingEnabled: false })).toEqual([]);
-    expect(visibleTabIds('/dashboard/usage', { hasPermission: has(['quotas:read', 'billing:read']), billingEnabled: true })).toEqual(['quotas', 'billing']);
+    expect(visibleTabIds('/dashboard/usage', { hasPermission: has(['quotas:read', 'billing:read']), billingEnabled: true })).toEqual(['quotas', 'storage', 'billing']);
   });
 });
 
@@ -148,14 +151,23 @@ describe('tabbed pages render only the tabs the viewer may see', () => {
     mockRouter({ pathname: '/dashboard/usage', query: { tab: 'billing' } });
     const Page = UsagePage();
     const { unmount } = render(<Page />);
-    expect(tabNames()).toEqual(['Quotas', 'Billing']);
+    expect(tabNames()).toEqual(['Quotas', 'Storage & cleanup', 'Billing']);
     expect(await screen.findByTestId('tab-body')).toHaveTextContent('billing');
     unmount();
 
     billingEnabled = false;
     render(<Page />);
-    expect(tabNames()).toEqual(['Quotas']);
+    expect(tabNames()).toEqual(['Quotas', 'Storage & cleanup']);
     expect(await screen.findByTestId('tab-body')).toHaveTextContent('quotas');
+  });
+
+  it('Usage & billing: ?tab=storage mounts the Storage & cleanup overview', async () => {
+    asViewer(['quotas:read']);
+    mockRouter({ pathname: '/dashboard/usage', query: { tab: 'storage' } });
+    const Page = UsagePage();
+    render(<Page />);
+    expect(screen.getByRole('tab', { name: 'Storage & cleanup' })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByTestId('tab-body')).toHaveTextContent('storage');
   });
 
   it('renders the denial when the route gate refuses', () => {

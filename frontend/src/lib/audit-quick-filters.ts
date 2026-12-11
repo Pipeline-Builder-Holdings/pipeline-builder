@@ -3,7 +3,7 @@
 
 /**
  * Grouped audit-log quick filters ("Ecosystem", "Moderation", "Remediation",
- * "Exemptions").
+ * "Exemptions", "Cleanup").
  *
  * A group is sent to `GET /audit` as one `actions=` list — each entry a prefix
  * (ends with `.`) or an exact action, matched anchored on the server
@@ -11,7 +11,7 @@
  * with the server's own pagination and total.
  */
 
-export type AuditQuickFilterKey = 'ecosystem' | 'moderation' | 'remediation' | 'exemptions';
+export type AuditQuickFilterKey = 'ecosystem' | 'moderation' | 'remediation' | 'exemptions' | 'cleanup';
 
 export interface AuditQuickFilter {
   key: AuditQuickFilterKey;
@@ -77,10 +77,46 @@ export const AUDIT_QUICK_FILTERS: Readonly<Record<AuditQuickFilterKey, AuditQuic
       'compliance.exemption.',
     ],
   },
+  // What the Storage & cleanup overview's "Recent cleanup activity" opens:
+  // tidying, plugin version and plugin deletes/prunes, every Recently-deleted
+  // restore and purge, registry prune/GC and toolchain release cleanup. Exact
+  // per-resource actions rather than whole prefixes, so creates and edits stay out.
+  cleanup: {
+    key: 'cleanup',
+    label: 'Cleanup',
+    title: 'Plugin tidying, version prunes and deletes, restores and purges of deleted items, registry image deletes and GC, toolchain release cleanup',
+    patterns: [
+      'plugin.tidy.',
+      'plugin.version.prune',
+      'plugin.delete',
+      'plugin.restore',
+      'plugin.purge',
+      'pipeline.restore',
+      'pipeline.purge',
+      'pipeline_template.restore',
+      'pipeline_template.purge',
+      'message.restore',
+      'message.purge',
+      'dashboard.restore',
+      'dashboard.purge',
+      'alert.rule.restore',
+      'alert.rule.purge',
+      'alert.destination.restore',
+      'alert.destination.purge',
+      'compliance.rule.restore',
+      'compliance.rule.purge',
+      'compliance.policy.restore',
+      'compliance.policy.purge',
+      'registry.gc',
+      'registry.image.delete',
+      'registry.repo.delete',
+      'toolchain.release.delete',
+    ],
+  },
 };
 
 export function isAuditQuickFilterKey(v: string | undefined): v is AuditQuickFilterKey {
-  return v === 'ecosystem' || v === 'moderation' || v === 'remediation' || v === 'exemptions';
+  return v === 'ecosystem' || v === 'moderation' || v === 'remediation' || v === 'exemptions' || v === 'cleanup';
 }
 
 /** The `actions` query value for a group. */

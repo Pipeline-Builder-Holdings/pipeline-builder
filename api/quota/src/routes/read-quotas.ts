@@ -69,6 +69,23 @@ export function createReadQuotaRoutes(svc: QuotaService = defaultQuotaService): 
     }),
   );
 
+  // GET /quotas/storage/breakdown — the CALLER's org registry storage split into
+  // its own namespace and each descendant team (a team caller sees only its own
+  // subtree). Same gate as GET /quotas: own org only, no `:orgId` to aim at
+  // another tenant. Display-only — readings are snapshot-backed and cached, so
+  // this never makes the registry walk a namespace.
+  // NOTE: Must be registered before /:orgId/:quotaType, which would match it.
+  router.get(
+    '/storage/breakdown',
+    requireAuth as RequestHandler,
+    requirePermission('quotas:read') as RequestHandler,
+    withRoute(async ({ res, ctx, orgId }) => {
+      const breakdown = await svc.findStorageBreakdown(orgId);
+      ctx.log('COMPLETED', 'Retrieved own org storage breakdown', { orgId, teams: breakdown.teams.length, truncated: breakdown.truncated });
+      return sendSuccess(res, 200, breakdown);
+    }),
+  );
+
   /**
    * GET /quotas/internal/:orgId/profile — the per-dimension usage picture the
    * expansion-offers profile is built from.

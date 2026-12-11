@@ -5,7 +5,7 @@ import { createLogger, enforcedQuotaLimit, isValidTier, PLAN_TIERS, ValidationEr
 import type { QuotaType, QuotaReserveResult, PlanTier } from '@pipeline-builder/api-core';
 import { applyPooledQuotas, pooledStatusFromRows, pooledStatusOrFallback, QuotaPoolUnavailableError, resolveIncrementRoot } from './pooled-quota.js';
 import type { PoolRow } from './pooled-quota.js';
-import { fetchStorageBytes } from './storage-usage.js';
+import { fetchOrgStorageBytes, fetchStorageBytes } from './storage-usage.js';
 import { tunables } from '../config/tunables.js';
 import { expandOrgScope, findOrgWithHierarchy, resolveRootOrgId } from '../helpers/org-hierarchy.js';
 import { toOrgId } from '../helpers/org-id.js';
@@ -351,6 +351,38 @@ export interface AtRiskEntry {
   percent: number;
 }
 
+/**
+ * The most descendant teams one storage breakdown reads. Each team is one
+ * (cached, snapshot-backed) registry reading; past this the response says
+ * `truncated: true`. The pool total (`used`) is unaffected: it still covers
+ * the whole subtree, as `GET /quotas` does.
+ */
+export const STORAGE_BREAKDOWN_MAX_TEAMS = 200;
+
+/** One descendant team's registry storage in a {@link StorageBreakdown}. */
+export interface StorageBreakdownTeam {
+  orgId: string;
+  name: string;
+  slug?: string;
+  /** The team's OWN namespace in bytes; `null` = could not be measured. */
+  bytes: number | null;
+}
+
+/** The caller org's registry storage, split into its own namespace and its descendant teams. */
+export interface StorageBreakdown {
+  orgId: string;
+  /** The figure the storage quota is enforced on (the pool total for a pooled org, else own); `null` = unmeasurable. */
+  used: number | null;
+  /** The (pooled) storage cap in bytes; -1 = unlimited. */
+  limit: number;
+  /** The caller org's own namespace in bytes; `null` = unmeasurable. */
+  own: number | null;
+  /** Every descendant team (all depths), bytes desc (unmeasured last) then name. `[]` for a flat org or a leaf team. */
+  teams: StorageBreakdownTeam[];
+  /** True when the subtree had more than {@link STORAGE_BREAKDOWN_MAX_TEAMS} teams and only that many were read. */
+  truncated: boolean;
+}
+
 // Service class
 
 /**
@@ -361,6 +393,7 @@ export interface AtRiskEntry {
  * - findAll()  one page of every organisation with quotas (admin view)
  * - findOwnByOrgId()  one org's OWN numbers, no pooling
  * - findByOrgId()  single-org quota summary (pooled)
+ * - findStorageBreakdown()  registry storage split into own + descendant teams
  * - getQuotaStatus()  per-type status for an org
  * - update() / syncEntitlements()  update tier/limits (staff / billing's watermarked sync)
  * - resetUsage()  zero-out usage counters
@@ -485,7 +518,62 @@ export class QuotaService {
   async findOwnByOrgId(orgId: string): Promise<OrgQuotaResponse> {
     const org = await Organization.findById(toOrgId(orgId)).select('name slug tier quotas usage').lean();
     if (!org) return buildDefaultOrgQuotaResponse(orgId);
-    return buildOrgQuotaResponse(org as unknown as Parameters<typeof buildOrgQuotaResponse>[0]);
+    const response = buildOrgQuotaResponse(org as unknown as Parameters<typeof buildOrgQuotaResponse>[0]);
+    // Storage is measured, not counted: fill the org's OWN namespace (a team's
+    // own limit is -1, so this is measured regardless of the cap — the reading
+    // is snapshot-backed and cached). Unmeasurable leaves the stored 0.
+    const slot = response.quotas.storageBytes;
+    const bytes = slot ? await fetchOrgStorageBytes(orgId) : null;
+    if (slot && bytes !== null) {
+      slot.used = bytes;
+      slot.remaining = slot.limit === -1 ? -1 : Math.max(0, slot.limit - bytes);
+    }
+    return response;
+  }
+
+  /**
+   * The caller org's registry storage broken down for display: `used` is the
+   * figure the cap is enforced on (the pool total for a pooled org — the same
+   * partial-sum reading `findByOrgId` reports — else its own), `own` its own
+   * namespace, and `teams` every DESCENDANT of the caller (never its parent or
+   * siblings: a team sees only its own subtree). Measured even under an
+   * unlimited cap — the per-org readings are snapshot-backed and cached, and
+   * this is a display, not the push gate. Bounded at
+   * {@link STORAGE_BREAKDOWN_MAX_TEAMS} team readings.
+   */
+  async findStorageBreakdown(orgId: string): Promise<StorageBreakdown> {
+    type OrgRow = Parameters<typeof buildOrgQuotaResponse>[0];
+    const lookup = await findOrgWithHierarchy<OrgRow>(orgId, 'tier quotas usage name slug');
+    const summary = lookup.self
+      ? await applyPooledQuotas(orgId, buildOrgQuotaResponse(lookup.self), lookup)
+      : buildDefaultOrgQuotaResponse(orgId);
+    const limit = summary.quotas.storageBytes?.limit ?? -1;
+
+    const subtree = lookup.hasChildren ? await expandOrgScope(orgId) : [orgId];
+    const rootOrgId = summary.pool?.rootOrgId;
+    const poolScope = !rootOrgId ? null : rootOrgId === orgId ? subtree : await expandOrgScope(rootOrgId);
+
+    const descendants = subtree.filter((id) => id !== orgId);
+    const truncated = descendants.length > STORAGE_BREAKDOWN_MAX_TEAMS;
+    const teamIds = descendants.slice(0, STORAGE_BREAKDOWN_MAX_TEAMS);
+
+    const [own, poolTotal, teamRows, teamBytes] = await Promise.all([
+      fetchOrgStorageBytes(orgId),
+      poolScope ? fetchStorageBytes(poolScope) : Promise.resolve(null),
+      teamIds.length > 0
+        ? Organization.find({ _id: { $in: teamIds.map(toOrgId) } }).select('name slug').lean() as unknown as Promise<Array<{ _id: unknown; name?: string; slug?: string }>>
+        : Promise.resolve([]),
+      Promise.all(teamIds.map(fetchOrgStorageBytes)),
+    ]);
+
+    const rowsById = new Map(teamRows.map((r) => [String(r._id), r]));
+    const teams: StorageBreakdownTeam[] = teamIds.map((id, i) => {
+      const row = rowsById.get(id);
+      return { orgId: id, name: row?.name ?? id, ...(row?.slug ? { slug: row.slug } : {}), bytes: teamBytes[i] };
+    });
+    teams.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1) || a.name.localeCompare(b.name));
+
+    return { orgId, used: poolScope ? poolTotal : own, limit, own, teams, truncated };
   }
 
   /**

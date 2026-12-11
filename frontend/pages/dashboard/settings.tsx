@@ -23,7 +23,7 @@ import { AccountDeletionDetails, deletionBlockedReason } from '@/components/sett
 import type { AccountDeletionPlan } from '@/lib/api/domains/auth';
 import { DOMAIN_SETTINGS_ANCHOR } from '@/components/sso/VerifiedDomainPicker';
 import { OrgSettingsPagesCard } from '@/components/settings/OrgSettingsPagesCard';
-import { ORG_SETTINGS_SECTIONS, PLUGIN_SECURITY_ANCHOR, type OrgSettingsSectionId } from '@/lib/org-settings-sections';
+import { ORG_SETTINGS_SECTIONS, PLUGIN_SECURITY_ANCHOR, PLUGIN_TIDY_ANCHOR, type OrgSettingsSectionId } from '@/lib/org-settings-sections';
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { RelativeTime } from '@/components/ui/RelativeTime';
 import Link from 'next/link';
@@ -68,6 +68,7 @@ const SETTINGS_TAB_IDS = SETTINGS_TABS.map((t) => t.id) as readonly string[];
 const ANCHOR_SECTIONS: Readonly<Record<string, OrgSettingsSectionId>> = {
   [DOMAIN_SETTINGS_ANCHOR]: 'general',
   [PLUGIN_SECURITY_ANCHOR]: 'pipelines',
+  [PLUGIN_TIDY_ANCHOR]: 'pipelines',
 };
 
 /** User and organization settings page. Manages profile info, org identity and

@@ -52,10 +52,13 @@ export function isAgeGcExempt(repo: string): boolean {
   return inPublicNamespace(repo) || inRegistryMetaNamespace(repo) || inQuarantineNamespace(repo);
 }
 
+/** Retention of a GC run that names no `maxAgeDays` (the manual route's default). */
+export const DEFAULT_GC_MAX_AGE_DAYS = 30;
+
 export interface GcOptions {
   /** Repo namespace prefix to GC (e.g. `org-acme/`). Required — full-registry GC is not exposed. */
   prefix: string;
-  /** Manifests older than this many days are eligible. Default 30. */
+  /** Manifests older than this many days are eligible. Default {@link DEFAULT_GC_MAX_AGE_DAYS}. */
   maxAgeDays?: number;
   /**
    * Dry-run mode: walks the repos + identifies candidates without issuing
@@ -335,7 +338,7 @@ async function resolveCreated(
  *  - the admin `POST /api/admin/gc` endpoint for manual one-off runs.
  */
 export async function runRegistryGc(opts: GcOptions): Promise<GcResult> {
-  const { prefix, maxAgeDays = 30, dryRun = false, actorId, actorEmail, actorOrgId, signal } = opts;
+  const { prefix, maxAgeDays = DEFAULT_GC_MAX_AGE_DAYS, dryRun = false, actorId, actorEmail, actorOrgId, signal } = opts;
   // defense-in-depth: prefix is required by callers (Zod-validated at the
   // route layer, but this function is also invoked directly by the
   // in-process scheduler).

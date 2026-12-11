@@ -45,6 +45,12 @@ beforeEach(() => {
 });
 
 describe('StorageReclaimCard', () => {
+  it('carries the anchor the Storage & cleanup overview links to', async () => {
+    const { container } = render(<StorageReclaimCard />);
+    await screen.findByRole('button', { name: /^Retire one 1\.0\.0$/ });
+    expect(container.querySelector('#storage-reclaim')).not.toBeNull();
+  });
+
   it('asks before retiring, and Cancel retires nothing', async () => {
     render(<StorageReclaimCard />);
     fireEvent.click(await screen.findByRole('button', { name: /^Retire one 1\.0\.0$/ }));

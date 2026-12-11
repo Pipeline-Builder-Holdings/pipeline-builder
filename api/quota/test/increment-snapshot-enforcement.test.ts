@@ -47,7 +47,7 @@ jest.unstable_mockModule('../src/models/organization.js', () => ({
   Organization: { findOneAndUpdate, findById, updateOne, find: jest.fn() },
 }));
 
-jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ fetchStorageBytes: async () => null }));
+jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ fetchStorageBytes: async () => null, fetchOrgStorageBytes: async () => null }));
 
 jest.unstable_mockModule('../src/config.js', () => ({
   config: { quota: { resetDays: 3, poolFallbackTtlMs: 0, defaults: { plugins: 10, cpuCredits: 10 } } },

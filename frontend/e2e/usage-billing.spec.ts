@@ -20,7 +20,7 @@ test('Quotas tab shows usage against each limit', async ({ page }) => {
   await page.goto('/dashboard/usage');
 
   const tabs = page.getByRole('tablist', { name: 'Usage and billing sections' });
-  await expect(tabs.getByRole('tab')).toHaveText(['Quotas', 'Billing']);
+  await expect(tabs.getByRole('tab')).toHaveText(['Quotas', 'Storage & cleanup', 'Billing']);
   await expect(tabs.getByRole('tab', { name: 'Quotas' })).toHaveAttribute('aria-selected', 'true');
   const quotas = page.getByRole('tabpanel', { name: 'Quotas' });
   // The stub's `GET /quota`: pipelines 14 of 1,000, registry 1 GB of 10 GB.

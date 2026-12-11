@@ -5342,6 +5342,48 @@
     }
   },
   {
+    "method": "GET",
+    "path": "/organization/deleted-summary",
+    "auth": true,
+    "permissions": [],
+    "systemAdmin": false,
+    "servicePrincipal": false,
+    "dynamicAuthz": [
+      "ANY member of an org; each resource is included only when the caller holds the permission its own list-deleted route requires (superadmin: all), and is counted through that route on the caller's own token, so a resource the caller cannot list is omitted, never counted."
+    ],
+    "internalCallers": [],
+    "stepUp": false,
+    "stepUpMethods": [],
+    "minAssurance": 0,
+    "conditionalGates": [],
+    "features": [],
+    "scopes": [],
+    "audit": [],
+    "quota": {
+      "metered": [
+        "apiCalls"
+      ],
+      "checked": [
+        "apiCalls"
+      ]
+    },
+    "dynamicReachableBy": [
+      "superadmin",
+      "tenant-admin",
+      "tenant-member"
+    ],
+    "dynamicPermissions": [
+      "compliance:read",
+      "dashboards:read",
+      "messages:read",
+      "observability:read",
+      "org_settings:write",
+      "pipelines:read",
+      "plugins:read",
+      "templates:read"
+    ]
+  },
+  {
     "method": "POST",
     "path": "/organization/names",
     "auth": true,

@@ -55,7 +55,8 @@ jest.unstable_mockModule('../src/models/organization.js', () => ({
 }));
 
 const fetchStorageBytes = jest.fn<AnyFn>();
-jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ fetchStorageBytes }));
+const fetchOrgStorageBytes = jest.fn<(id: string) => Promise<number | null>>();
+jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ fetchStorageBytes, fetchOrgStorageBytes }));
 
 jest.unstable_mockModule('../src/config.js', () => ({
   config: { quota: { resetDays: 3, poolFallbackTtlMs: 0, defaults: { plugins: 10, automationCalls: 20_000, storageBytes: 1000 } } },
@@ -70,6 +71,7 @@ const leanOnce = (row: unknown) => ({ select: () => ({ lean: async () => row }) 
 beforeEach(() => {
   jest.clearAllMocks();
   fetchStorageBytes.mockResolvedValue(null);
+  fetchOrgStorageBytes.mockResolvedValue(null);
   updateOne.mockResolvedValue({ acknowledged: true });
 });
 
@@ -120,6 +122,110 @@ describe('findOwnByOrgId (unpooled)', () => {
   it('a missing org reads as the default response', async () => {
     findById.mockReturnValue(leanOnce(null));
     expect((await quotaService.findOwnByOrgId('ghost')).isDefault).toBe(true);
+  });
+
+  it('fills the org\'s OWN registry storage (billing\'s usage-by-team), even under a -1 team limit', async () => {
+    findById.mockReturnValue(leanOnce({ _id: 'team-a', name: 'A', slug: 'a', tier: 'pro', quotas: { storageBytes: -1 }, usage: {} }));
+    fetchOrgStorageBytes.mockResolvedValue(700);
+    const quota = await quotaService.findOwnByOrgId('team-a');
+    expect(fetchOrgStorageBytes).toHaveBeenCalledWith('team-a');
+    expect(fetchStorageBytes).not.toHaveBeenCalled();
+    expect(quota.quotas.storageBytes).toMatchObject({ used: 700, limit: -1, remaining: -1 });
+  });
+
+  it('an unmeasurable own namespace leaves the stored 0', async () => {
+    findById.mockReturnValue(leanOnce({ _id: 'team-a', name: 'A', slug: 'a', tier: 'pro', quotas: { storageBytes: 1000 }, usage: {} }));
+    const quota = await quotaService.findOwnByOrgId('team-a');
+    expect(quota.quotas.storageBytes).toMatchObject({ used: 0, remaining: 1000 });
+  });
+});
+
+describe('findStorageBreakdown', () => {
+  const row = (id: string, extra: Record<string, unknown> = {}) => ({ _id: id, name: id.toUpperCase(), slug: id, tier: 'developer', quotas: {}, usage: {}, ...extra });
+  /** Organization.find: the pool-rows read (`$in` with tier/quotas) and the team-names read (`name slug`). */
+  function orgFind(rows: Array<Record<string, unknown>>) {
+    find.mockImplementation((filter: { _id?: { $in?: string[] } }) => ({
+      select: () => ({ lean: async () => rows.filter((r) => filter._id?.$in?.includes(r._id as string) ?? true) }),
+    }));
+  }
+
+  it('a flat org: used = own, teams [], measured even when unlimited', async () => {
+    findOrgWithHierarchy.mockResolvedValue({ self: row('o', { quotas: { storageBytes: -1 } }), hasChildren: false });
+    fetchOrgStorageBytes.mockResolvedValue(300);
+    const b = await quotaService.findStorageBreakdown('o');
+    expect(b).toEqual({ orgId: 'o', used: 300, limit: -1, own: 300, teams: [], truncated: false });
+    expect(expandOrgScope).not.toHaveBeenCalled();
+    expect(fetchStorageBytes).not.toHaveBeenCalled();
+  });
+
+  it('a flat org that cannot be measured reads null, not 0', async () => {
+    findOrgWithHierarchy.mockResolvedValue({ self: row('o', { quotas: { storageBytes: 1000 } }), hasChildren: false });
+    const b = await quotaService.findStorageBreakdown('o');
+    expect(b).toMatchObject({ used: null, own: null, limit: 1000, teams: [] });
+  });
+
+  it('a pool root: used = the pool total, teams (every depth) with names, sorted bytes desc then name; an unmeasured team is null', async () => {
+    findOrgWithHierarchy.mockResolvedValue({ self: row('root', { quotas: { storageBytes: 10_000 } }), hasChildren: true });
+    expandOrgScope.mockResolvedValue(['root', 'b', 'a', 'c', 'deep']);
+    orgFind([row('root', { quotas: { storageBytes: 10_000 } }), row('a'), row('b'), row('c'), row('deep', { name: 'Deep', slug: undefined })]);
+    const bytes: Record<string, number | null> = { root: 100, a: 50, b: 50, c: null, deep: 900 };
+    fetchOrgStorageBytes.mockImplementation(async (id) => bytes[id] ?? null);
+    fetchStorageBytes.mockResolvedValue(1_100);
+
+    const b = await quotaService.findStorageBreakdown('root');
+    expect(fetchStorageBytes).toHaveBeenCalledWith(['root', 'b', 'a', 'c', 'deep']);
+    expect(b).toEqual({
+      orgId: 'root',
+      used: 1_100,
+      limit: 10_000,
+      own: 100,
+      truncated: false,
+      teams: [
+        { orgId: 'deep', name: 'Deep', bytes: 900 },
+        { orgId: 'a', name: 'A', slug: 'a', bytes: 50 },
+        { orgId: 'b', name: 'B', slug: 'b', bytes: 50 },
+        { orgId: 'c', name: 'C', slug: 'c', bytes: null },
+      ],
+    });
+  });
+
+  it('a team caller sees only its own subtree (never the parent or siblings), with the pool total as used', async () => {
+    findOrgWithHierarchy.mockResolvedValue({ self: row('t1'), parentOrgId: 'root', hasChildren: true });
+    resolveRootOrgId.mockResolvedValue('root');
+    expandOrgScope.mockImplementation(async (id) => (id === 'root' ? ['root', 't1', 't2', 't1a'] : ['t1', 't1a']));
+    orgFind([row('root', { quotas: { storageBytes: 5_000 } }), row('t1'), row('t2'), row('t1a')]);
+    fetchOrgStorageBytes.mockImplementation(async (id) => ({ root: 1, t1: 10, t2: 20, t1a: 30 } as Record<string, number>)[id]);
+    fetchStorageBytes.mockResolvedValue(61);
+
+    const b = await quotaService.findStorageBreakdown('t1');
+    expect(b).toMatchObject({ orgId: 't1', used: 61, limit: 5_000, own: 10 });
+    expect(b.teams).toEqual([{ orgId: 't1a', name: 'T1A', slug: 't1a', bytes: 30 }]);
+    expect(fetchOrgStorageBytes).not.toHaveBeenCalledWith('root');
+    expect(fetchOrgStorageBytes).not.toHaveBeenCalledWith('t2');
+  });
+
+  it('a leaf team: teams [], used is still the pool total', async () => {
+    findOrgWithHierarchy.mockResolvedValue({ self: row('t2'), parentOrgId: 'root', hasChildren: false });
+    resolveRootOrgId.mockResolvedValue('root');
+    expandOrgScope.mockResolvedValue(['root', 't2']);
+    orgFind([row('root', { quotas: { storageBytes: 5_000 } }), row('t2')]);
+    fetchOrgStorageBytes.mockResolvedValue(20);
+    fetchStorageBytes.mockResolvedValue(25);
+    expect(await quotaService.findStorageBreakdown('t2')).toEqual({ orgId: 't2', used: 25, limit: 5_000, own: 20, teams: [], truncated: false });
+  });
+
+  it('reads at most STORAGE_BREAKDOWN_MAX_TEAMS teams and flags truncated', async () => {
+    const { STORAGE_BREAKDOWN_MAX_TEAMS } = await import('../src/services/quota-service.js');
+    const ids = Array.from({ length: STORAGE_BREAKDOWN_MAX_TEAMS + 5 }, (_, i) => `t${i}`);
+    findOrgWithHierarchy.mockResolvedValue({ self: row('root', { quotas: { storageBytes: 1 } }), hasChildren: true });
+    expandOrgScope.mockResolvedValue(['root', ...ids]);
+    orgFind([row('root', { quotas: { storageBytes: 1 } }), ...ids.map((id) => row(id))]);
+    fetchOrgStorageBytes.mockResolvedValue(1);
+    const b = await quotaService.findStorageBreakdown('root');
+    expect(b.truncated).toBe(true);
+    expect(b.teams).toHaveLength(STORAGE_BREAKDOWN_MAX_TEAMS);
+    // own + the capped teams; the pool total goes through fetchStorageBytes.
+    expect(fetchOrgStorageBytes).toHaveBeenCalledTimes(STORAGE_BREAKDOWN_MAX_TEAMS + 1);
   });
 });
 

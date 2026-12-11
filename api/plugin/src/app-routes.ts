@@ -153,7 +153,7 @@ export function mountRoutes(app: Express, { quotaService, sseManager }: PluginRo
   // run (system org + plugins:moderate + aal2 on each route, step-up on the
   // run); before the read routes for `/:id`.
   app.use('/plugins', createRetentionRoutes());
-  // Automatic plugin version tidying — the org's dry run, its settings, Keep and
+  // Automatic plugin version tidying — the org's dry run, its last summary, its settings, Keep and
   // never-tidy (plugins:read / org_settings:write / plugins:write per route);
   // before the read routes for `/:id`.
   app.use('/plugins', createTidyRoutes());

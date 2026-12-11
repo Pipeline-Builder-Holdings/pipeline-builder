@@ -47,7 +47,7 @@ jest.unstable_mockModule('../src/services/registry-client.js', () => ({
   listRepositoriesUnderPrefix,
 }));
 const runQuarantineGc = jest.fn(async (_o?: { signal?: AbortSignal }) => ({ reposScanned: 0, deleted: 0, skippedNoTimestamp: 0 }));
-interface FakeGcResult { candidates: number; deleted: number; reposScanned: number; companionsDeleted: number; failedRepos: number }
+interface FakeGcResult { candidates: number; deleted: number; reposScanned: number; companionsDeleted: number; failedRepos: number; aborted?: boolean }
 const runRegistryGc = jest.fn<(o: { prefix: string; signal?: AbortSignal }) => Promise<FakeGcResult>>(
   async () => ({ candidates: 0, deleted: 0, reposScanned: 1, companionsDeleted: 0, failedRepos: 0 }),
 );
@@ -67,6 +67,7 @@ jest.unstable_mockModule('../src/services/storage-usage.js', () => ({
 const {
   startGcScheduler, stopGcScheduler, startQuarantineGcScheduler, stopQuarantineGcScheduler, sweepOnceForTests,
 } = await import('../src/services/gc-scheduler.js');
+const { createMemoryGcHistoryStore, listGcRuns, setGcHistoryStoreForTests } = await import('../src/services/gc-history.js');
 
 const ENV_KEYS = [
   'REGISTRY_GC_ENABLED', 'REGISTRY_GC_LOCK_TTL_MS', 'REGISTRY_GC_STARTUP_DELAY_MS', 'REGISTRY_QUARANTINE_GC_INTERVAL_MS',
@@ -76,6 +77,7 @@ const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   jest.clearAllMocks();
+  setGcHistoryStoreForTests(createMemoryGcHistoryStore());
   createScheduler.mockReturnValue({ start: jest.fn(), stop: jest.fn() });
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
 });
@@ -307,5 +309,97 @@ describe('org sweep failure visibility', () => {
       .mockResolvedValueOnce({ candidates: 1, deleted: 1, reposScanned: 1, companionsDeleted: 2, failedRepos: 0 });
     await expect(sweepOnceForTests(30)).resolves.toBeUndefined();
     expect(incCounter).toHaveBeenCalledWith('registry_gc_failed_total', { stage: 'namespace' });
+  });
+});
+
+// Every org sweep leaves ONE run record summing its namespaces, whatever its
+// outcome, so the GC status view can show what the scheduler did.
+describe('org sweep run history', () => {
+  const result = (over: Partial<FakeGcResult> = {}): FakeGcResult => ({
+    candidates: 0, deleted: 0, reposScanned: 1, companionsDeleted: 0, failedRepos: 0, ...over,
+  });
+
+  it('records one scheduled record summing every namespace (bytesFreed not measured)', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-a/y', 'org-b/z']);
+    runRegistryGc
+      .mockResolvedValueOnce(result({ reposScanned: 2, candidates: 3, deleted: 2, companionsDeleted: 1 }))
+      .mockResolvedValueOnce(result({ reposScanned: 1, candidates: 4, deleted: 4, companionsDeleted: 2 }));
+    await sweepOnceForTests(21);
+    const runs = await listGcRuns();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      trigger: 'scheduled',
+      prefix: 'org-*',
+      dryRun: false,
+      maxAgeDays: 21,
+      by: { id: 'system' },
+      reposScanned: 3,
+      candidates: 7,
+      manifestsDeleted: 6,
+      companionsDeleted: 3,
+      bytesFreed: null,
+      outcome: 'success',
+    });
+    expect(runs[0].error).toBeUndefined();
+  });
+
+  it('records a sweep with no org namespaces as a successful empty run', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce([]);
+    await sweepOnceForTests(30);
+    expect((await listGcRuns())[0]).toMatchObject({ outcome: 'success', reposScanned: 0 });
+  });
+
+  it('is partial when some namespaces (or some repositories) failed', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-b/y']);
+    runRegistryGc
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce(result({ candidates: 1, deleted: 1 }));
+    await sweepOnceForTests(30);
+    expect((await listGcRuns())[0]).toMatchObject({ outcome: 'partial', manifestsDeleted: 1 });
+
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x']);
+    runRegistryGc.mockResolvedValueOnce(result({ reposScanned: 3, failedRepos: 1 }));
+    await sweepOnceForTests(30);
+    expect((await listGcRuns())[0].outcome).toBe('partial');
+  });
+
+  it('is failed, with the error, when the catalog listing throws', async () => {
+    listRepositoriesUnderPrefix.mockRejectedValueOnce(new Error('registry down'));
+    await expect(sweepOnceForTests(30)).rejects.toThrow();
+    const [rec] = await listGcRuns();
+    expect(rec.outcome).toBe('failed');
+    expect(rec.error).toMatch(/catalog listing failed: registry down/);
+  });
+
+  it('is failed when every namespace failed', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-b/y']);
+    runRegistryGc.mockRejectedValueOnce(new Error('boom')).mockRejectedValueOnce(new Error('boom'));
+    await expect(sweepOnceForTests(30)).rejects.toThrow(/every namespace failed/);
+    expect((await listGcRuns())[0]).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/every namespace failed/) });
+  });
+
+  it('is aborted when the signal fires mid-sweep, keeping the partial sums', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x', 'org-b/y']);
+    const controller = new AbortController();
+    runRegistryGc.mockImplementationOnce(async () => {
+      controller.abort('lock lost');
+      return result({ deleted: 2, candidates: 2 });
+    });
+    await sweepOnceForTests(30, controller.signal);
+    expect((await listGcRuns())[0]).toMatchObject({ outcome: 'aborted', manifestsDeleted: 2 });
+  });
+
+  it('is aborted when a namespace run reports it stopped on the signal', async () => {
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x']);
+    runRegistryGc.mockResolvedValueOnce({ ...result(), aborted: true } as FakeGcResult);
+    await sweepOnceForTests(30);
+    expect((await listGcRuns())[0].outcome).toBe('aborted');
+  });
+
+  it('a failing history store does not fail the sweep', async () => {
+    setGcHistoryStoreForTests({ push: async () => { throw new Error('redis down'); }, list: async () => [] });
+    listRepositoriesUnderPrefix.mockResolvedValueOnce(['org-a/x']);
+    runRegistryGc.mockResolvedValueOnce(result());
+    await expect(sweepOnceForTests(30)).resolves.toBeUndefined();
   });
 });

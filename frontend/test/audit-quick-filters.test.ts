@@ -27,6 +27,7 @@ describe('audit quick filters — definitions', () => {
     expect(isAuditQuickFilterKey('moderation')).toBe(true);
     expect(isAuditQuickFilterKey('remediation')).toBe(true);
     expect(isAuditQuickFilterKey('exemptions')).toBe(true);
+    expect(isAuditQuickFilterKey('cleanup')).toBe(true);
     expect(isAuditQuickFilterKey('')).toBe(false);
     expect(isAuditQuickFilterKey(undefined)).toBe(false);
   });
@@ -36,7 +37,7 @@ describe('auditQuickFilterActions', () => {
   it('sends a group as one comma-separated actions list', () => {
     expect(auditQuickFilterActions('ecosystem')).toBe(AUDIT_QUICK_FILTERS.ecosystem.patterns.join(','));
     // Server-side validation accepts only action names / prefixes.
-    for (const key of ['ecosystem', 'moderation', 'remediation', 'exemptions'] as const) {
+    for (const key of ['ecosystem', 'moderation', 'remediation', 'exemptions', 'cleanup'] as const) {
       for (const p of AUDIT_QUICK_FILTERS[key].patterns) expect(p).toMatch(/^[a-z0-9][a-z0-9._-]*$/i);
       expect(AUDIT_QUICK_FILTERS[key].patterns.length).toBeLessThanOrEqual(25);
     }
@@ -81,5 +82,28 @@ describe('the Exemptions group', () => {
 
   it('is sent as one actions list', () => {
     expect(auditQuickFilterActions('exemptions')).toBe('pipeline.step_exemption.,compliance.exemption.');
+  });
+});
+
+describe('the Cleanup group', () => {
+  const matches = (action: string) => AUDIT_QUICK_FILTERS.cleanup.patterns
+    .some((p) => (p.endsWith('.') ? action.startsWith(p) : action === p));
+
+  it('covers tidying, version prunes, deletes, every restore/purge, registry prune/GC and toolchain cleanup', () => {
+    for (const a of [
+      'plugin.tidy.warned', 'plugin.tidy.deactivated', 'plugin.tidy.retired', 'plugin.tidy.kept', 'plugin.tidy.settings.update',
+      'plugin.version.prune', 'plugin.delete', 'plugin.restore', 'plugin.purge',
+      'pipeline.restore', 'pipeline.purge', 'pipeline_template.restore', 'pipeline_template.purge',
+      'message.restore', 'message.purge', 'dashboard.restore', 'dashboard.purge',
+      'alert.rule.restore', 'alert.rule.purge', 'alert.destination.restore', 'alert.destination.purge',
+      'compliance.rule.restore', 'compliance.rule.purge', 'compliance.policy.restore', 'compliance.policy.purge',
+      'registry.gc', 'registry.image.delete', 'registry.repo.delete', 'toolchain.release.delete',
+    ]) expect({ a, matched: matches(a) }).toEqual({ a, matched: true });
+  });
+
+  it('leaves creates, edits and unrelated lifecycle actions out', () => {
+    for (const a of ['plugin.update', 'pipeline.create', 'pipeline.update', 'plugin.version.yank', 'toolchain.release.deprecate', 'registry.image.copy']) {
+      expect(matches(a)).toBe(false);
+    }
   });
 });
