@@ -114,4 +114,25 @@ describe('stage names (CodePipeline names a stage `alias ?? <stageName>-alias`)'
     const long = codePipelineSafeStageName('word '.repeat(40));
     expect(stageNameError({ stageName: long })).toBeNull();
   });
+
+  it('collapses a run of dashes, kept or produced, into one', () => {
+    expect(codePipelineSafeStageName('Type - Check')).toBe('Type-Check');
+    expect(codePipelineSafeStageName('Build -- Test')).toBe('Build-Test');
+    expect(codePipelineSafeStageName('a---b')).toBe('a-b');
+  });
+
+  it('keeps accented letters as their base letter instead of dropping them', () => {
+    expect(codePipelineSafeStageName('Ünïcode Stage')).toBe('Unicode-Stage');
+    expect(codePipelineSafeStageName('Déploiement')).toBe('Deploiement');
+  });
+
+  it('stays linear on long runs of any separator', () => {
+    for (const run of ['-', ' ', 'é', '-é ']) {
+      const started = Date.now();
+      const safe = codePipelineSafeStageName(`a${run.repeat(50_000)}b`);
+      expect(Date.now() - started).toBeLessThan(500);
+      expect(stageNameError({ stageName: safe })).toBeNull();
+      expect(safe).not.toMatch(/--/);
+    }
+  });
 });
