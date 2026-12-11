@@ -273,3 +273,66 @@ describe('conversation delete (real Postgres, RLS)', () => {
     expect(rows.rows[0]!.delete_batch_id).not.toBeNull();
   });
 });
+
+describe('attachment storage usage (real Postgres, RLS)', () => {
+  /** A message row (owner-inserted), optionally per-user targeted and/or soft-deleted. */
+  async function msg(o: { from: string; to: string; target?: string; author?: string; deleted?: boolean }): Promise<string> {
+    const id = randomUUID();
+    await owner((q) => q.query(
+      `INSERT INTO messages (id, org_id, created_by, updated_by, recipient_org_id, recipient_user_id, message_type, subject, content, is_active, deleted_at, deleted_by)
+       VALUES ($1, $2, $3, $3, $4, $5, 'conversation', 's', 'b', $6, $7, $8)`,
+      [id, o.from, o.author ?? 'u', o.to, o.target ?? null, !o.deleted, o.deleted ? new Date() : null, o.deleted ? (o.author ?? 'u') : null],
+    ));
+    return id;
+  }
+
+  /** An attachment row uploaded by `orgId`, linked to `messageId` (null = pending). */
+  async function att(orgId: string, messageId: string | null, sizeBytes: number): Promise<void> {
+    const id = randomUUID();
+    await owner((q) => q.query(
+      `INSERT INTO message_attachments (id, org_id, message_id, uploaded_by, filename, content_type, size_bytes, storage_key)
+       VALUES ($1, $2, $3, 'u', 'f.txt', 'text/plain', $4, $5)`,
+      [id, orgId, messageId, sizeBytes, `${orgId}/${id}/f.txt`],
+    ));
+  }
+
+  beforeEach(async () => { await owner((q) => q.exec('DELETE FROM message_attachments')); });
+
+  it('splits the org\'s attached files into live and soft-deleted, excluding pending uploads', async () => {
+    const live = await msg({ from: ORG_A, to: ORG_B });
+    const gone = await msg({ from: ORG_A, to: ORG_B, deleted: true });
+    await att(ORG_A, live, 100);
+    await att(ORG_A, live, 50);
+    await att(ORG_A, gone, 7);
+    await att(ORG_A, null, 999); // pending: reaped by the pending TTL, not counted
+
+    const usage = await as(ORG_A, USER_A, () => messageService.getAttachmentUsage(ORG_A));
+    expect(usage).toEqual({ count: 2, bytes: 150, deleted: { count: 1, bytes: 7 } });
+  });
+
+  it('counts only files THIS org uploaded — never another org\'s, even on a message it can read', async () => {
+    const toA = await msg({ from: ORG_B, to: ORG_A });
+    await att(ORG_B, toA, 40); // B's storage, visible to A as a recipient
+    const bOwn = await msg({ from: ORG_B, to: ORG_C });
+    await att(ORG_B, bOwn, 60);
+
+    expect(await as(ORG_A, USER_A, () => messageService.getAttachmentUsage(ORG_A)))
+      .toEqual({ count: 0, bytes: 0, deleted: { count: 0, bytes: 0 } });
+    expect(await as(ORG_B, USER_B, () => messageService.getAttachmentUsage(ORG_B)))
+      .toEqual({ count: 2, bytes: 100, deleted: { count: 0, bytes: 0 } });
+  });
+
+  it('is viewer-scoped like the inbox: a colleague\'s private message is not counted for a bystander', async () => {
+    const priv = await msg({ from: ORG_A, to: ORG_A, author: 'author', target: 'target' });
+    const privGone = await msg({ from: ORG_A, to: ORG_A, author: 'author', target: 'target', deleted: true });
+    await att(ORG_A, priv, 10);
+    await att(ORG_A, privGone, 3);
+
+    expect(await as(ORG_A, 'bystander', () => messageService.getAttachmentUsage(ORG_A)))
+      .toEqual({ count: 0, bytes: 0, deleted: { count: 0, bytes: 0 } });
+    for (const viewer of ['author', 'target']) {
+      expect([viewer, await as(ORG_A, viewer, () => messageService.getAttachmentUsage(ORG_A))])
+        .toEqual([viewer, { count: 1, bytes: 10, deleted: { count: 1, bytes: 3 } }]);
+    }
+  });
+});

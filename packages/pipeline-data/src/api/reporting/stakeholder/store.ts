@@ -51,6 +51,20 @@ import { softDeleteRetentionMs } from '../../crud-service.js';
  * What an unsubscribe click did. `recipient` is returned to the ROUTE (for its
  * audit row), never to the clicker, who is told "unsubscribed" either way.
  */
+/** What an org's stakeholder reports hold in storage — see {@link StakeholderReportStore.storageUsage}. */
+export interface StakeholderStorageUsage {
+  /** Live (not soft-deleted) report definitions. */
+  definitions: number;
+  /** Every stored run, including a deleted definition's runs until that definition is purged. */
+  runs: number;
+  /** `sum(pg_column_size(snapshot))` over those runs — stored bytes of the frozen snapshots. */
+  snapshotBytes: number;
+  /** Share links that still open: not revoked and not expired. */
+  activeShareLinks: number;
+  /** `created_at` of the org's oldest stored run (ISO-8601 UTC), or null when there is none. */
+  oldestRunAt: string | null;
+}
+
 export interface UnsubscribeResult {
   matched: boolean;
   recipient?: { id: string; orgId: string; email: string };
@@ -1027,6 +1041,43 @@ export class StakeholderReportStore {
     if (!recipient.approvedBy) return { deliverable: false, reason: 'pending_approval' };
     if (recipient.bounceCount >= MAX_REPORT_BOUNCES) return { deliverable: false, reason: 'bouncing' };
     return { deliverable: true };
+  }
+
+  // ── Storage usage ──────────────────────────────────────────────────────────
+
+  /**
+   * What the org's stakeholder reports hold in storage, for the read-only storage
+   * overview. Org-level, like every stakeholder read.
+   *
+   * ONE aggregate statement under the caller's tenant (RLS FORCE'd, plus an explicit
+   * `org_id` pin) and its statement timeout. `pg_column_size` reads each value's
+   * stored (compressed / TOASTed) size from its header without de-TOASTing it, so the
+   * figure is bytes on disk and the query never pulls the snapshots themselves. Runs
+   * are counted whatever their definition's state: a deleted definition's runs stay
+   * stored until the definition is purged, and storage is what this answers.
+   */
+  async storageUsage(orgId: string): Promise<StakeholderStorageUsage> {
+    const def = schema.reportDefinition;
+    const run = schema.reportRun;
+    const link = schema.reportShareLink;
+    const rows = await withTenantTx((tx) => tx
+      .select({
+        runs: sql<number>`count(*)::int`,
+        snapshotBytes: sql<string>`coalesce(sum(pg_column_size(${run.snapshot})), 0)::bigint`,
+        oldestRunAt: sql<string | null>`to_char(min(${run.createdAt}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
+        definitions: sql<number>`(SELECT count(*)::int FROM ${def} WHERE ${def.orgId} = ${orgId} AND ${def.deletedAt} IS NULL)`,
+        activeShareLinks: sql<number>`(SELECT count(*)::int FROM ${link} WHERE ${link.orgId} = ${orgId} AND ${link.revokedAt} IS NULL AND ${link.expiresAt} > now())`,
+      })
+      .from(run)
+      .where(eq(run.orgId, orgId)));
+    const row = (rows as Array<{ runs: number; snapshotBytes: string; oldestRunAt: string | null; definitions: number; activeShareLinks: number }>)[0];
+    return {
+      definitions: Number(row?.definitions ?? 0),
+      runs: Number(row?.runs ?? 0),
+      snapshotBytes: Number(row?.snapshotBytes ?? 0),
+      activeShareLinks: Number(row?.activeShareLinks ?? 0),
+      oldestRunAt: row?.oldestRunAt ?? null,
+    };
   }
 
   // ── Recipient policy ───────────────────────────────────────────────────────

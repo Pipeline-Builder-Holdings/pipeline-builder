@@ -29,7 +29,7 @@ const computeStorageUsage = jest.fn<() => Promise<{ bytes: number; incomplete?: 
 const runRegistryGc = jest.fn<() => Promise<{ reposScanned: number; candidates: number; deleted: number }>>();
 
 jest.unstable_mockModule('../src/services/storage-usage.js', () => ({ computeStorageUsage }));
-jest.unstable_mockModule('../src/services/registry-gc.js', () => ({ runRegistryGc }));
+jest.unstable_mockModule('../src/services/registry-gc.js', () => ({ runRegistryGc, DEFAULT_GC_MAX_AGE_DAYS: 30 }));
 
 // --- api-server mock: withRoute passthrough ---------------------------------
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {

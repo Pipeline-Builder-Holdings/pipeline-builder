@@ -13,13 +13,15 @@ import { BILLING_SECTION_KEY, USAGE_PATH } from '@/lib/tabbed-pages';
 
 // Inactive tabs load as their own chunks, on first render (the tab bar stays up meanwhile).
 const BillingTab = dynamic(() => import('@/components/billing/BillingTab'), { loading: TabbedPageLoading });
+const StorageCleanupTab = dynamic(() => import('@/components/storage-cleanup/StorageCleanupTab'), { loading: TabbedPageLoading });
 
 /** Query keys only the Billing tab reads. `checkout` is not here: a Checkout
  *  return lands on the billing tab and the tab clears it itself. */
 const BILLING_ONLY_KEYS = [BILLING_SECTION_KEY, 'highlight'];
 
 /**
- * Usage & billing: Quotas (`quotas:read`) and Billing (`billing:read`, shown
+ * Usage & billing: Quotas (`quotas:read`), Storage & cleanup (`quotas:read`;
+ * each card behind its own tool's gate) and Billing (`billing:read`, shown
  * while the billing service is on). The page opens for a holder of either.
  */
 export default function UsagePage() {
@@ -37,6 +39,7 @@ export default function UsagePage() {
   return (
     <TabbedPage title="Usage & billing" idPrefix="usage" ariaLabel="Usage and billing sections" tabs={tabs} activeId={activeId} onSelect={select}>
       {activeId === 'quotas' && <QuotasTab />}
+      {activeId === 'storage' && <StorageCleanupTab />}
       {activeId === 'billing' && <BillingTab />}
     </TabbedPage>
   );

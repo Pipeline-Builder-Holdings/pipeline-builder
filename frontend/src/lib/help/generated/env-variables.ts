@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 758d8df6439522cc957e5e626ce6518a291eeccccf0702cc15e888ebbaba3b77
+// SOURCE-SHA256: e22b2c773e3ae44925823ce86e670b869e0761645e807134cae7aa6a0d7d9db5
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -6391,6 +6391,11 @@ export const envVariablesTopic: HelpTopic = {
               "ORG_CASCADE_HTTP_TIMEOUT_MS",
               "5000",
               "Per-call timeout for a cascade-outbox delivery to a downstream service. At least 1, at most 2147483647; a value outside that refuses startup."
+            ],
+            [
+              "DELETED_SUMMARY_SOURCE_TIMEOUT_MS",
+              "3000",
+              "Platform's whole budget, per source service, for one GET /organization/deleted-summary (the \"recently deleted\" counts): every page it reads from that service's own list-deleted route must finish inside it. A source past it is reported unavailable; the summary still answers. At least 100, at most 2147483647; a value outside that refuses startup."
             ],
             [
               "CASCADE_OUTBOX_INTERVAL_MS",

@@ -186,6 +186,16 @@ export default function RegistryPage() {
     }
   }, [isReady, canCopy, action, actionSource, copyTag, setQuery]);
 
+  // `?tool=gc` (the Storage & cleanup overview's "Open registry GC") opens the
+  // manual GC dialog — which starts on a dry run — for a viewer who may run it.
+  // The key is consumed either way, so a refresh or Back doesn't reopen it.
+  const tool = typeof router.query.tool === 'string' ? router.query.tool : null;
+  useEffect(() => {
+    if (!isReady || tool !== 'gc') return;
+    setQuery({ tool: null });
+    if (canPurge) setGcOpen(true);
+  }, [isReady, tool, canPurge, setQuery]);
+
   const onSelectRepo = (name: string) => setQuery({ repo: name, tag: null, platform: null });
   const onSelectTag = (t: string) => setQuery({ tag: t, platform: null });
   const onSelectPlatform = (osArch: string) => setQuery({ platform: osArch });

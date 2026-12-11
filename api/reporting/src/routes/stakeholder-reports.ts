@@ -1075,6 +1075,19 @@ export function createStakeholderReportRoutes(): Router {
     return sendSuccess(res, 200, { emailAvailable: await emailAvailable() });
   }));
 
+  /**
+   * Read-only storage totals for the storage overview: live definitions, stored runs
+   * and their snapshot bytes, share links that still open, the oldest run. Same
+   * `reports:read` as listing definitions — it is an aggregate of rows that gate
+   * already shows. Nothing here deletes; the cleanup stays on the definition and link
+   * routes above.
+   */
+  router.get('/usage', requirePermission('reports:read'), withRoute(async ({ res, orgId }) => {
+    const usage = await stakeholderReportStore.storageUsage(orgId);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return sendSuccess(res, 200, usage);
+  }));
+
   router.get('/policy', requirePermission('reports:read'), withRoute(async ({ res, orgId }) => {
     return sendSuccess(res, 200, { policy: await stakeholderReportStore.getReportPolicy(orgId) });
   }));

@@ -3569,6 +3569,31 @@ DROP TRIGGER IF EXISTS update_plugin_retention_settings_modtime ON plugin_retent
 CREATE TRIGGER update_plugin_retention_settings_modtime BEFORE UPDATE ON plugin_retention_settings
     FOR EACH ROW EXECUTE PROCEDURE update_modified_column();
 
+-- The org's most recent tidy computation, in brief (one row per org, absent =
+-- none yet): written by every tidy preview and every real run of the daily job
+-- (source), so GET /plugins/tidy/summary answers without planning or asking
+-- image-registry. stale_versions: versions on their way out (warned, queued,
+-- deactivated, retiring); retiring: what the preview would retire (a run: what
+-- it did); bytes_freed: NULL when unmeasured. Apart from
+-- plugin_retention_settings: a computation is not a setting.
+CREATE TABLE IF NOT EXISTS plugin_tidy_summaries (
+    org_id VARCHAR(255) PRIMARY KEY,
+    source VARCHAR(10) NOT NULL CONSTRAINT plugin_tidy_summaries_source_check
+                        CHECK (source IN ('preview', 'run')),
+    generated_at TIMESTAMPTZ NOT NULL,
+    mode VARCHAR(10) NOT NULL CONSTRAINT plugin_tidy_summaries_mode_check
+                        CHECK (mode IN ('off', 'notify', 'on')),
+    stale_versions INTEGER NOT NULL,
+    retiring INTEGER NOT NULL,
+    bytes_freed BIGINT,
+    measured BOOLEAN NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT plugin_tidy_summaries_counts_check CHECK (stale_versions >= 0 AND retiring >= 0)
+);
+DROP TRIGGER IF EXISTS update_plugin_tidy_summaries_modtime ON plugin_tidy_summaries;
+CREATE TRIGGER update_plugin_tidy_summaries_modtime BEFORE UPDATE ON plugin_tidy_summaries
+    FOR EACH ROW EXECUTE PROCEDURE update_modified_column();
+
 -- ============================================================================
 -- Managed toolchain releases (docs/pipeline-manager.md, "The toolchain release")
 -- ============================================================================
@@ -4184,6 +4209,13 @@ CREATE POLICY rls_own_org_read ON plugin_retention_settings FOR SELECT USING (cu
 CREATE POLICY rls_own_org_insert ON plugin_retention_settings FOR INSERT WITH CHECK (current_is_sysadmin() OR org_id = current_org_id());
 CREATE POLICY rls_own_org_update ON plugin_retention_settings FOR UPDATE USING (current_is_sysadmin() OR org_id = current_org_id()) WITH CHECK (current_is_sysadmin() OR org_id = current_org_id());
 CREATE POLICY rls_own_org_delete ON plugin_retention_settings FOR DELETE USING (current_is_sysadmin() OR org_id = current_org_id());
+-- The org's last tidy summary: the same own-org policies.
+ALTER TABLE plugin_tidy_summaries ENABLE ROW LEVEL SECURITY;
+SELECT pb_reset_policies('plugin_tidy_summaries');
+CREATE POLICY rls_own_org_read ON plugin_tidy_summaries FOR SELECT USING (current_is_sysadmin() OR org_id = current_org_id());
+CREATE POLICY rls_own_org_insert ON plugin_tidy_summaries FOR INSERT WITH CHECK (current_is_sysadmin() OR org_id = current_org_id());
+CREATE POLICY rls_own_org_update ON plugin_tidy_summaries FOR UPDATE USING (current_is_sysadmin() OR org_id = current_org_id()) WITH CHECK (current_is_sysadmin() OR org_id = current_org_id());
+CREATE POLICY rls_own_org_delete ON plugin_tidy_summaries FOR DELETE USING (current_is_sysadmin() OR org_id = current_org_id());
 
 -- `pipeline_templates` rides the three-rung visibility ladder: another org's
 -- template is only ever visible at the `public` rung, so the system-org read
@@ -4593,8 +4625,9 @@ ALTER TABLE plugin_remediations FORCE ROW LEVEL SECURITY;
 ALTER TABLE plugin_source_orphans FORCE ROW LEVEL SECURITY;
 ALTER TABLE plugin_remediation_settings FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_remediation_upgrades FORCE ROW LEVEL SECURITY;
--- Automatic plugin version tidying settings (own-org policies above).
+-- Automatic plugin version tidying settings and last summary (own-org policies above).
 ALTER TABLE plugin_retention_settings FORCE ROW LEVEL SECURITY;
+ALTER TABLE plugin_tidy_summaries FORCE ROW LEVEL SECURITY;
 
 -- Managed toolchain tables (dedicated policies above). Written only by the
 -- toolchain console / org-default routes under withTenantTx and read by the
@@ -4650,7 +4683,7 @@ DROP FUNCTION pb_reset_policies(TEXT);
 
 \echo ''
 \echo '=== RLS POLICIES INSTALLED ==='
-\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (68/68):'
+\echo 'FORCE + org scope (SELECT carve-outs; own-org INSERT/UPDATE/DELETE) on every tenant table (69/69):'
 \echo ' - dashboards, dashboard_panels, org_alert_destinations, org_alert_rules, alert_destination_status'
 \echo ' - messages (+ recipient read-state update), message_attachments, pipeline_registry'
 \echo ' - pipeline_runners, pipeline_run_requests, pipeline_runner_deploys, pipeline_runner_upgrades, pipeline_runner_signing_keys, pipeline_runner_key_settings, pipeline_runner_defaults (own org only, no system-org read)'
@@ -4662,7 +4695,7 @@ DROP FUNCTION pb_reset_policies(TEXT);
 \echo ' - pipeline_step_manifests, plugin_installs, plugin_install_policies, plugin_advisory_deliveries,'
 \echo '   plugin_security_notification_prefs, plugin_kept_setup_images'
 \echo ' - plugin_remediations, plugin_source_orphans, plugin_remediation_settings, pipeline_remediation_upgrades (own org only)'
-\echo ' - plugin_retention_settings (own org only)'
+\echo ' - plugin_retention_settings, plugin_tidy_summaries (own org only)'
 \echo ' - toolchain_release, toolchain_platform_default, toolchain_default_history, toolchain_rollout (system org only),'
 \echo '   org_toolchain_default, org_toolchain_default_history (own org; system org reads all)'
 \echo 'App-role-only policy (no FORCE) on the 18 ecosystem-global tables'

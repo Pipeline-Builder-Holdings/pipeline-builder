@@ -1,8 +1,10 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createLogger, errorMessage, createScheduler, createEnvRedisLock, type Scheduler, leaderLockKey } from '@pipeline-builder/api-core';
+import { randomUUID } from 'crypto';
+import { createLogger, errorMessage, createScheduler, createEnvRedisLock, type Scheduler, leaderLockKey, SYSTEM_ACTOR_ID } from '@pipeline-builder/api-core';
 import { incCounter } from '@pipeline-builder/api-server';
+import { recordGcRun, type GcRunOutcome } from './gc-history.js';
 import { ORG_PREFIX } from './namespaces.js';
 import { listRepositoriesUnderPrefix } from './registry-client.js';
 import { GC_FAILED_COUNTER, runQuarantineGc, runRegistryGc } from './registry-gc.js';
@@ -64,6 +66,17 @@ function readConfig(): SchedulerOptions {
   };
 }
 
+/** What one org sweep did, summed across its namespaces — its run record's counts. */
+interface SweepTally {
+  reposScanned: number;
+  candidates: number;
+  manifestsDeleted: number;
+  companionsDeleted: number;
+  /** Some namespace or repository failed, but not all of them. */
+  partial: boolean;
+  aborted: boolean;
+}
+
 /**
  * One full sweep — discovers every `org-*` namespace from the registry
  * catalog and runs GC on each. A per-org failure doesn't abort the rest of the
@@ -71,8 +84,50 @@ function readConfig(): SchedulerOptions {
  * RegistryGcFailing). The sweep THROWS when the catalog can't be listed or
  * every namespace failed, so the scheduler records no success and
  * SchedulerJobStale fires — a registry that is down must not look swept.
+ *
+ * Whatever its outcome, the sweep leaves ONE run record (gc-history.ts) summing
+ * its namespaces. It records no `bytesFreed`: that would mean measuring every
+ * namespace's storage twice (before and after) per sweep, a full registry scan
+ * each time — far too expensive for a background job.
  */
 async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void> {
+  const startedAt = new Date().toISOString();
+  const tally: SweepTally = {
+    reposScanned: 0, candidates: 0, manifestsDeleted: 0, companionsDeleted: 0, partial: false, aborted: false,
+  };
+  let failure: unknown;
+  try {
+    await sweepNamespaces(maxAgeDays, tally, signal);
+  } catch (err) {
+    failure = err;
+    throw err;
+  } finally {
+    let outcome: GcRunOutcome = 'success';
+    if (failure !== undefined) outcome = 'failed';
+    else if (tally.aborted) outcome = 'aborted';
+    else if (tally.partial) outcome = 'partial';
+    await recordGcRun({
+      id: randomUUID(),
+      trigger: 'scheduled',
+      prefix: `${ORG_PREFIX}*`,
+      dryRun: false,
+      maxAgeDays,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      by: { id: SYSTEM_ACTOR_ID },
+      reposScanned: tally.reposScanned,
+      candidates: tally.candidates,
+      manifestsDeleted: tally.manifestsDeleted,
+      companionsDeleted: tally.companionsDeleted,
+      bytesFreed: null,
+      outcome,
+      ...(failure !== undefined && { error: errorMessage(failure) }),
+    });
+  }
+}
+
+/** The body of {@link sweepOnce}, summing what it did into `tally`. */
+async function sweepNamespaces(maxAgeDays: number, tally: SweepTally, signal?: AbortSignal): Promise<void> {
   const startMs = Date.now();
   let repos: string[];
   try {
@@ -104,8 +159,6 @@ async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void
     return;
   }
 
-  let totalCandidates = 0;
-  let totalDeleted = 0;
   let failedNamespaces = 0;
   let swept = 0;
   for (const prefix of orgPrefixes) {
@@ -113,14 +166,19 @@ async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void
     // shutting down: start no further namespace. runRegistryGc itself stops
     // between repositories. The scheduler stamps no success for an aborted cycle.
     if (signal?.aborted) {
+      tally.aborted = true;
       logger.info('GC sweep aborted (leader lock lost or shutting down)', { swept, remaining: orgPrefixes.size - swept });
       return;
     }
     swept++;
     try {
       const result = await runRegistryGc({ prefix, maxAgeDays, signal });
-      totalCandidates += result.candidates;
-      totalDeleted += result.deleted;
+      tally.reposScanned += result.reposScanned;
+      tally.candidates += result.candidates;
+      tally.manifestsDeleted += result.deleted;
+      tally.companionsDeleted += result.companionsDeleted;
+      if (result.aborted) tally.aborted = true;
+      if (result.failedRepos > 0) tally.partial = true;
       // A namespace none of whose repositories could be walked failed as a whole.
       if (result.reposScanned > 0 && result.failedRepos === result.reposScanned) failedNamespaces++;
       if (result.deleted > 0 || result.companionsDeleted > 0) {
@@ -130,6 +188,7 @@ async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void
       }
     } catch (err) {
       failedNamespaces++;
+      tally.partial = true;
       incCounter(GC_FAILED_COUNTER, { stage: 'namespace' });
       logger.warn('GC sweep: per-namespace run failed', { prefix, error: errorMessage(err) });
     }
@@ -141,8 +200,8 @@ async function sweepOnce(maxAgeDays: number, signal?: AbortSignal): Promise<void
   logger.info('GC sweep complete', {
     namespaces: orgPrefixes.size,
     failedNamespaces,
-    candidates: totalCandidates,
-    deleted: totalDeleted,
+    candidates: tally.candidates,
+    deleted: tally.manifestsDeleted,
     durationMs: Date.now() - startMs,
   });
   if (failedNamespaces === orgPrefixes.size) {

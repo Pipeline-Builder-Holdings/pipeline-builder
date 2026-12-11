@@ -26,7 +26,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { Activity, ArrowLeft, Download, Ban, X, Store, ShieldCheck, Wrench, ShieldOff } from 'lucide-react';
+import { Activity, ArrowLeft, Download, Ban, X, Store, ShieldCheck, Wrench, ShieldOff, Recycle } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { useListPage, type FilterField } from '@/hooks/useListPage';
 import { AccessDenied } from '@/components/ui/AccessDenied';
@@ -97,6 +97,7 @@ const QUICK_FILTER_ICONS: Record<AuditQuickFilterKey, typeof Store> = {
   moderation: ShieldCheck,
   remediation: Wrench,
   exemptions: ShieldOff,
+  cleanup: Recycle,
 };
 
 /** A row id rendered as a button that narrows the list to it. */

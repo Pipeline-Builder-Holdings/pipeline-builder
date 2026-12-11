@@ -21,6 +21,7 @@ const mockFindVisibleById = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockPutAttachment = jest.fn<(...a: unknown[]) => Promise<void>>();
 const mockGetAttachmentStream = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 const mockDeleteAttachment = jest.fn<(...a: unknown[]) => Promise<void>>();
+const mockGetAttachmentUsage = jest.fn<(...a: unknown[]) => Promise<unknown>>();
 
 let identity = { orgId: 'org-1', userId: 'user-1' };
 const mockRecordAudit = jest.fn<AnyFn>();
@@ -32,7 +33,14 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   sendError: (res: any, status: number, message: string, code?: string) => res.status(status).json({ message, code }),
   sendEntityNotFound: (res: any, entity: string) => res.status(404).json({ message: `${entity} not found.` }),
   getParam: (p: any, k: string) => p?.[k],
-  requirePermission: () => (_req: any, _res: any, next: () => void) => next(),
+  // Real gate semantics when a caller carries a permission set (the usage
+  // route's 403 tests); requests without `user` pass, as before.
+  requirePermission: (perm: string) => (req: any, res: any, next: () => void) => {
+    if (req.user && !(req.user.permissions ?? []).includes(perm)) {
+      return res.status(403).json({ code: 'INSUFFICIENT_PERMISSIONS', perm });
+    }
+    return next();
+  },
 }));
 
 jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', {
@@ -74,7 +82,7 @@ jest.unstable_mockModule('../src/services/attachment-storage.js', () => ({
 }));
 
 jest.unstable_mockModule('../src/services/message-service.js', () => ({
-  messageService: { findVisibleById: mockFindVisibleById },
+  messageService: { findVisibleById: mockFindVisibleById, getAttachmentUsage: mockGetAttachmentUsage },
 }));
 
 const { createAttachmentRoutes } = await import('../src/routes/attachment-routes.js');
@@ -295,5 +303,41 @@ describe('GET /attachments/:id (stream teardown)', () => {
     await expect(done).resolves.toBeUndefined();
     expect(res.destroyed).toBe(true);
     expect(res.status).not.toHaveBeenCalledWith(500);
+  });
+});
+
+describe('GET /attachments/usage (storage usage)', () => {
+  /** Drive the full route stack (permission gate included), like express would. */
+  async function run(req: any, res: any): Promise<void> {
+    const layer = router.stack.find((l: any) => l.route?.path === '/attachments/usage' && l.route?.methods.get);
+    if (!layer) throw new Error('no GET /attachments/usage');
+    const stack = layer.route.stack as Array<{ handle: Function }>;
+    let i = 0;
+    const next = async (): Promise<void> => { if (i < stack.length) await stack[i++].handle(req, res, next); };
+    await next();
+  }
+
+  it('is registered BEFORE /attachments/:id, so `usage` is never read as an attachment id', () => {
+    const paths = router.stack.filter((l: any) => l.route?.methods.get).map((l: any) => l.route.path);
+    expect(paths.indexOf('/attachments/usage')).toBeGreaterThanOrEqual(0);
+    expect(paths.indexOf('/attachments/usage')).toBeLessThan(paths.indexOf('/attachments/:id'));
+  });
+
+  it('403s a caller without messages:read and never queries', async () => {
+    const res = mockRes();
+    await run({ user: { permissions: ['messages:write'] }, query: {} }, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ perm: 'messages:read' }));
+    expect(mockGetAttachmentUsage).not.toHaveBeenCalled();
+  });
+
+  it('returns the caller org\'s live/deleted totals, uncached', async () => {
+    mockGetAttachmentUsage.mockResolvedValue({ count: 3, bytes: 300, deleted: { count: 1, bytes: 9 } });
+    const res = mockRes();
+    await run({ user: { permissions: ['messages:read'] }, query: {} }, res);
+    expect(mockGetAttachmentUsage).toHaveBeenCalledWith('org-1');
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith({ success: true, data: { count: 3, bytes: 300, deleted: { count: 1, bytes: 9 } } });
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 });

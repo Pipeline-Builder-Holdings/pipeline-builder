@@ -21,7 +21,7 @@ import { render, screen, waitFor, within, fireEvent, cleanup } from '@testing-li
 import { mockAuthGuard } from './helpers/pageMocks';
 import { DOMAIN_SETTINGS_ANCHOR, DOMAIN_SETTINGS_HREF } from '../src/components/sso/VerifiedDomainPicker';
 import { ORG_MFA_SETTINGS_HREF } from '../src/components/security/SecurityPostureStrip';
-import { PLUGIN_SECURITY_ANCHOR, orgSettingsHref } from '../src/lib/org-settings-sections';
+import { PLUGIN_SECURITY_ANCHOR, PLUGIN_TIDY_ANCHOR, orgSettingsHref } from '../src/lib/org-settings-sections';
 
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule());
 jest.mock('@/components/ui/DashboardLayout', () => require('./helpers/pageMocks').dashboardLayoutModule());
@@ -36,7 +36,8 @@ jest.mock('@/components/settings/MfaPolicySettings', () => ({ MfaPolicySettings:
 jest.mock('@/components/settings/PasswordPolicySettings', () => ({ PasswordPolicySettings: () => <div>card:password</div> }));
 jest.mock('@/components/settings/AuthenticatorPolicySettings', () => ({ AuthenticatorPolicySettings: () => <div>card:authenticators</div> }));
 jest.mock('@/components/settings/SessionPolicySettings', () => ({ SessionPolicySettings: () => <div>card:session</div> }));
-jest.mock('@/components/settings/PluginSecurityNotificationSettings', () => ({ PluginSecurityNotificationSettings: () => <div>card:plugin-security</div> }));
+// The real card renders PluginTidySettings (anchor `#plugin-tidy`) inside it.
+jest.mock('@/components/settings/PluginSecurityNotificationSettings', () => ({ PluginSecurityNotificationSettings: () => <div>card:plugin-security<div id="plugin-tidy">card:plugin-tidy</div></div> }));
 jest.mock('@/components/settings/ConnectorsSummary', () => ({ ConnectorsSummary: () => <div>card:connectors</div> }));
 jest.mock('@/components/settings/PipelineToolchainSettings', () => ({ PipelineToolchainSettings: () => <div>card:toolchain</div> }));
 jest.mock('@/components/settings/AIProviderConfig', () => ({ AIProviderConfig: () => <div>card:ai</div> }));
@@ -229,6 +230,8 @@ describe('deep links into the Organization sections', () => {
   it.each([
     [DOMAIN_SETTINGS_ANCHOR, 'General', 'domains'],
     [PLUGIN_SECURITY_ANCHOR, 'Pipelines', 'plugin-security'],
+    // The Storage & cleanup overview's "Preview tidy" / "Change auto-tidy" land here.
+    [PLUGIN_TIDY_ANCHOR, 'Pipelines', 'plugin-tidy'],
   ])('#%s alone opens the %s section and scrolls to the card', async (anchor, section, card) => {
     as(ADMIN);
     window.location.hash = `#${anchor}`;

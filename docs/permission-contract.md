@@ -87,7 +87,7 @@ The Toolchain console rows (`/plugins/toolchain/releases*`, `/history`, `/affect
 
 The superseded-version retention rows (`/plugins/retention/plan`, `/plugins/retention/run`) are `system-org + any(plugins:moderate) + aal2`, and the run adds `step-up(any)`. The run deprecates, yanks and soft-deletes Official catalogue versions for every org, so it belongs to the role that already moderates the catalogue (Ecosystem Manager carries `plugins:moderate`). Dropping `system-org` or the step-up on the run, or loosening `plugins:moderate` to `plugins:write`, is a weakening. The plan is a read and never steps up.
 
-The automatic tidying rows (`/plugins/tidy/preview`, `/plugins/tidy/settings`, `/plugins/tidy/versions/:id/keep`, `/plugins/by-name/:name/never-tidy`) act on the caller's OWN org only. The preview is a read (`plugins:read`). The settings decide whether a daily job deactivates and soft-deletes the org's unused versions, so they need `org_settings:write`, like the other plugin security settings; loosening that to `plugins:write` is a weakening. Keep and never-tidy only ever STOP tidying from touching a version (`plugins:write`, the permission that already deletes versions), so they need no step-up.
+The automatic tidying rows (`/plugins/tidy/preview`, `/plugins/tidy/summary`, `/plugins/tidy/settings`, `/plugins/tidy/versions/:id/keep`, `/plugins/by-name/:name/never-tidy`) act on the caller's OWN org only. The preview, and the summary of its (or the daily run's) last figures, are reads (`plugins:read`). The settings decide whether a daily job deactivates and soft-deletes the org's unused versions, so they need `org_settings:write`, like the other plugin security settings; loosening that to `plugins:write` is a weakening. Keep and never-tidy only ever STOP tidying from touching a version (`plugins:write`, the permission that already deletes versions), so they need no step-up.
 
 ### Plugin security notification routes
 
@@ -321,6 +321,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | compliance | POST | `/compliance/validate/plugin` | `service-principal` |
 | compliance | POST | `/compliance/validate/plugin/dry-run` | `any(compliance:read)+svc` |
 | image-registry | POST | `/api/admin/gc` | `any(registry:purge) + aal2` |
+| image-registry | GET | `/api/admin/gc/status` | `any(registry:purge) + aal2` |
 | image-registry | GET | `/api/admin/storage/:prefix` | `system-org + any(registry:read) + aal2` |
 | image-registry | GET | `/api/images` | `system-org + any(registry:read) + aal2` |
 | image-registry | DELETE | `/api/images/:name` | `any(registry:purge) + aal2` |
@@ -381,6 +382,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | message | GET | `/messages/support/:id/notes` | `system-org + any(support_cases:write) + aal2` |
 | message | POST | `/messages/support/:id/notes` | `system-org + any(support_cases:write) + aal2` |
 | message | DELETE | `/messages/support/:id/notes/:noteId` | `system-org + any(support_cases:write) + aal2` |
+| message | GET | `/messages/attachments/usage` | `any(messages:read)` |
 | message | GET | `/messages/attachments/:id` | `any(messages:read)` |
 | message | GET | `/messages/conversations` | `any(messages:read)` |
 | message | GET | `/messages/deleted` | `any(messages:read)` |
@@ -642,6 +644,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | platform | PATCH | `/organization/:id/tier` | `system-org + any(orgs:manage) + aal2 + step-up(any)` |
 | platform | PATCH | `/organization/:id/transfer-owner` | `any(org_settings:write) + aal2 + step-up(any)` |
 | platform | PUT | `/organization/ai-config` | `any(org_settings:write) + step-up(any)` |
+| platform | GET | `/organization/deleted-summary` | `dynamic(superadmin,tenant-admin,tenant-member:compliance:read|dashboards:read|messages:read|observability:read|org_settings:write|pipelines:read|plugins:read|templates:read)` |
 | platform | GET | `/organizations` | `system-org + any(orgs:read) + aal2` |
 | platform | POST | `/user/generate-token` | `org-admin-assurance + step-up(any when opens a new machine credential)` |
 | platform | PATCH | `/user/profile` | `step-up(any when changes the sign-in email)` |
@@ -683,6 +686,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | plugin | GET | `/plugins/storage` | `any(plugins:read)` |
 | plugin | POST | `/plugins/storage/prune` | `any(plugins:write)` |
 | plugin | GET | `/plugins/tidy/preview` | `any(plugins:read)` |
+| plugin | GET | `/plugins/tidy/summary` | `any(plugins:read)` |
 | plugin | PUT | `/plugins/tidy/settings` | `any(org_settings:write)` |
 | plugin | POST | `/plugins/tidy/versions/:id/keep` | `any(plugins:write)` |
 | plugin | PUT | `/plugins/by-name/:name/never-tidy` | `any(plugins:write)` |
@@ -846,6 +850,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | quota | GET | `/quotas/all` | `system-org + any(orgs:read) + aal2` |
 | quota | PUT | `/quotas/entitlement-sync/:orgId` | `service-principal + internal(billing)` |
 | quota | GET | `/quotas/at-risk` | `system-org + any(orgs:read) + aal2` |
+| quota | GET | `/quotas/storage/breakdown` | `any(quotas:read)` |
 | reporting | POST | `/reports/deployments/:executionId/outcome` | `any(pipelines:write) + feature(advanced_reporting)` |
 | reporting | GET | `/reports/execution/action-failures` | `any(reports:read)` |
 | reporting | GET | `/reports/execution/build-health` | `any(reports:read)` |
@@ -902,6 +907,7 @@ Dropping a `gateWhen`, or weakening what it wraps, changes these rows like any o
 | reporting | POST | `/reports/stakeholder/definitions/:id/transfer` | `any(reports:write) + feature(stakeholder_reports)` |
 | reporting | DELETE | `/reports/stakeholder/links/:id` | `any(reports:publish) + feature(stakeholder_reports)` |
 | reporting | GET | `/reports/stakeholder/delivery-status` | `any(reports:read) + feature(stakeholder_reports)` |
+| reporting | GET | `/reports/stakeholder/usage` | `any(reports:read) + feature(stakeholder_reports)` |
 | reporting | GET | `/reports/stakeholder-preview` | `any(reports:read)` |
 | reporting | POST | `/reports/stakeholder-preview` | `any(reports:write)` |
 | reporting | GET | `/reports/stakeholder/policy` | `any(reports:read) + feature(stakeholder_reports)` |

@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  HardDrive,
   GitBranch,
   Puzzle,
   Shield,
@@ -427,6 +428,15 @@ export const NAV_SECTIONS: NavSection[] = [
       { title: 'Roles', href: '/dashboard/members?tab=roles', icon: ShieldCheck, requiredPermission: 'roles:manage', paletteOnly: true, keywords: 'roles permissions groups rbac' },
       { title: 'Invitations', href: '/dashboard/members?tab=invitations', icon: Mail, requiredPermission: 'invitations:manage', paletteOnly: true, keywords: 'invite invitations pending' },
       { title: 'Quotas', href: '/dashboard/usage?tab=quotas', icon: Gauge, requiredPermission: 'quotas:read', paletteOnly: true, keywords: 'quotas limits usage' },
+      // The Storage & cleanup overview: a summary of every cleanup tool, each card linking to it.
+      {
+        title: 'Storage & cleanup',
+        href: '/dashboard/usage?tab=storage',
+        icon: HardDrive,
+        requiredPermission: 'quotas:read',
+        paletteOnly: true,
+        keywords: 'storage cleanup clean up tidy reclaim free space old versions recently deleted trash purge garbage collection gc',
+      },
       // Gated by the `billing:read` permission AND by whether the billing SERVICE
       // is enabled in this deployment (`requiresBillingEnabled` → /api/billing/config).
       // Deliberately NOT a per-user feature-flag gate — billing visibility is a

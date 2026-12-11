@@ -66,6 +66,7 @@ const HANDLERS = [
 const handlers = (names: string[]) => Object.fromEntries(names.map((h) => [h, tagged(h)]));
 jest.unstable_mockModule('../src/controllers/index.js', () => handlers(HANDLERS));
 jest.unstable_mockModule('../src/controllers/org-idp-self.js', () => handlers(['getOwnOrgIdpConfig', 'putOwnOrgIdpConfig', 'patchOwnOrgIdpConfig', 'deleteOwnOrgIdpConfig', 'getOwnOrgIdpSpInfo', 'importOwnOrgIdpMetadata']));
+jest.unstable_mockModule('../src/controllers/deleted-summary.js', () => handlers(['getDeletedSummary']));
 jest.unstable_mockModule('../src/controllers/sso-test.js', () => handlers(['startSsoTest', 'completeSsoTest']));
 jest.unstable_mockModule('../src/controllers/org-idp-mappings.js', () => handlers([
   'listOrgIdpGroupMappings', 'createOrgIdpGroupMapping', 'updateOrgIdpGroupMapping', 'deleteOrgIdpGroupMapping',

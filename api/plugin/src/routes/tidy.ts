@@ -8,6 +8,7 @@
  * caller's OWN org only; each route owns its gate:
  *
  *   GET  /plugins/tidy/preview               plugins:read         the dry run: what would be warned / deactivated / retired, why each protected version is skipped, the bytes freed; the org's settings
+ *   GET  /plugins/tidy/summary               plugins:read         cheap: the org's settings, the operator switch and its LAST tidy computation (the preview's or the daily run's, null before any) — no planning, no image-registry call
  *   PUT  /plugins/tidy/settings              org_settings:write   pluginRetention.autoTidy (off | notify | on) and staleAfterDays (min 30)
  *   POST /plugins/tidy/versions/:id/keep     plugins:write        Keep one version: restart its clock (a deactivated one is active again)
  *   PUT  /plugins/by-name/:name/never-tidy   plugins:write        a plugin's "never tidy"
@@ -19,8 +20,10 @@ import { Router, type RequestHandler } from 'express';
 import { bodyFrom, ecosystemRoute, param } from './ecosystem-route.js';
 import { shapePlugin } from '../helpers/plugin-helpers.js';
 import { EcosystemError } from '../services/ecosystem/context.js';
+import { tidyOperatorEnabled } from '../services/tidy/config.js';
 import { tidyPreview } from '../services/tidy/pass.js';
 import { isPluginName, NeverTidyWriteSchema, readTidySettings, TidySettingsWriteSchema, writeTidySettings } from '../services/tidy/settings.js';
+import { readTidySummary } from '../services/tidy/summary.js';
 import { keepVersion, setNeverTidy } from '../services/tidy/usage.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,6 +43,19 @@ export function createTidyRoutes(): Router {
       report,
       canEdit: hasPermission(perms, 'org_settings:write', caller.isSuperAdmin),
       canKeep: hasPermission(perms, 'plugins:write', caller.isSuperAdmin),
+    });
+  }));
+
+  // What an overview shows on page load: one settings read and one row — the
+  // preview above is the expensive dry run, and it (or the daily run) wrote `last`.
+  router.get('/tidy/summary', read, ecosystemRoute(async ({ res, caller }) => {
+    const [settings, last] = await Promise.all([readTidySettings(caller.orgId), readTidySummary(caller.orgId)]);
+    res.setHeader('Cache-Control', 'no-store');
+    sendSuccess(res, 200, {
+      settings,
+      operatorEnabled: tidyOperatorEnabled(),
+      last,
+      canEdit: hasPermission(caller.permissions as Permission[], 'org_settings:write', caller.isSuperAdmin),
     });
   }));
 

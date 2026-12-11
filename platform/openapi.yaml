@@ -466,6 +466,52 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /organization/deleted-summary:
+    get:
+      summary: Recently-deleted counts for the caller's org (read-only)
+      description: >-
+        Counts the caller's org's restorable (soft-deleted) items per resource,
+        each through its owning service's own list-deleted route on the caller's
+        token. A resource is included only when the caller holds the permission
+        that route requires (superadmin: all); one whose source answers 401/403
+        is omitted. A source that times out or fails is `unavailable`; the
+        response never fails for one source. `count` stops at 500 (`capped`).
+        Served with `Cache-Control: private, no-store`.
+      operationId: getDeletedSummary
+      tags: [Organization]
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Summary computed
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SuccessResponse'
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [retentionDays, resources]
+                        properties:
+                          retentionDays: { type: integer }
+                          resources:
+                            type: array
+                            items:
+                              type: object
+                              required: [resource, status, count, capped, soonestPurgeAt]
+                              properties:
+                                resource:
+                                  type: string
+                                  enum: [pipeline, template, plugin, compliance-rule, compliance-policy, message, dashboard, alert-rule, alert-destination, team]
+                                status: { type: string, enum: [ok, unavailable] }
+                                count: { type: integer }
+                                capped: { type: boolean }
+                                soonestPurgeAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
   /organization/{id}:
     get:
       summary: Get organization by ID

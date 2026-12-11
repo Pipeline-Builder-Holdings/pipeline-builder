@@ -247,6 +247,7 @@ Org-local settings for the plugin security notices: **N30** (a build blocked by 
 | `GET` | `/plugins/retention/plan` | System org (`plugins:moderate`, aal2): the superseded-version retention DRY RUN — refreshes the declared resolutions of pipelines naming each candidate plugin, then answers `{ generatedAt, enabled, dryRun: true, keep, noticeDays, batch, maxFraction, plugins: [{ name, listed, marginalBytes, refusedReason?, versions: [{ version, digest, state, rule, deferred?, deprecatedAt?, yankAfter?, notifyOrgIds?, marginalBytes }] }], collected: [], totals: { retirable, deprecate, notice, yank, reverse, refused, refusedPlugins, deferred, marginalBytes, awaitingCollection, stuck }, storage: { measured, incomplete } }`. `state` is `keep` / `deprecate` / `notice` / `yank` / `reverse` / `refused`; `rule` says why. Per plugin per pass at most `floor(PLUGIN_RETENTION_MAX_FRACTION × live versions)` (at least one) are newly deprecated, oldest first; the rest keep `state: deprecate` with `deferred: true` and wait for a later pass. `refused` (with `refusedReason: resolution_refresh_incomplete`) means the plugin's declared-resolution refresh did not finish, so nothing was decided for it. Bytes are `null` when image-registry could not measure. Changes no version |
 | `POST` | `/plugins/retention/run` | System org (`plugins:moderate`, aal2, step-up): run one retention pass now, whatever `PLUGIN_RETENTION_ENABLED` says — deprecate, yank + soft-delete after the notice period, reverse, and hand purged rows' `system/<name>` images to image-registry — and answer the same report with `dryRun: false`, each acted-on version's `action` (`deprecated` / `yanked` / `reversed` / `deferred` / `skipped` / `failed`, with `error`), and `collected: [{ name, version, digest, outcome, rule?, error? }]`. Audited `plugin.version.retire` per stage |
 | `GET` | `/plugins/tidy/preview` | Automatic plugin version tidying, the caller's org (`plugins:read`): `{ settings: { autoTidy, staleAfterDays, neverTidy, lastDigestAt }, report: { orgId, generatedAt, dryRun: true, operatorEnabled, mode, staleAfterDays, neverTidy, lastDigestAt, nextDigestAt, versions: [{ pluginId, name, version, state, reason?, lastUsedAt, staleAt, warnedAt?, deactivateAt?, retireAt?, nextDigestAt?, bytes }], totals: { warn, warnQueued, warned, deactivate, deactivated, retire, skipped, reactivate, bytesFreed }, storage: { measured } }, canEdit, canKeep }`. `state` is `warn` / `warn_queued` / `warned` / `deactivate` / `deactivated` / `retire` / `skipped` / `reactivate` / `clear`; a `skipped` version's `reason` is `managed` / `never_tidy` / `only_version` / `inactive_by_owner` / `default` / `latest` / `frozen` / `remediation_pending` / `install_pin` / `listed_in_use` / `kev_accepted` / `in_use`. Versions not near stale are left out. Changes nothing |
+| `GET` | `/plugins/tidy/summary` | Automatic tidying's LAST computation, the caller's org (`plugins:read`), cheap — no planning, no image-registry call: `{ settings: { autoTidy, staleAfterDays, neverTidy, lastDigestAt }, operatorEnabled: boolean, last: { source: 'preview' \| 'run', generatedAt: ISO, mode: 'off' \| 'notify' \| 'on', staleVersions: number, retiring: number, bytesFreed: number \| null, measured: boolean } \| null, canEdit: boolean }`. Every preview and every real daily run records `last` (the newest wins); `null` before either. `staleVersions` = warn + warnQueued + warned + deactivate + deactivated + retire; `retiring` = the preview's `retire` (a run: the versions it retired); `bytesFreed` is `null` when unmeasured (a run never measures). `canEdit` = `org_settings:write`. `Cache-Control: no-store`. Changes nothing |
 | `PUT` | `/plugins/tidy/settings` | `org_settings:write`: `{ autoTidy?: 'off' \| 'notify' \| 'on', staleAfterDays?: 30–3650 }` → `{ settings }`. Audited `plugin.tidy.settings.update` |
 | `POST` | `/plugins/tidy/versions/:id/keep` | `plugins:write`: Keep one of the org's versions — restarts its clock and reactivates it when tidying had deactivated it → `{ plugin }`; `404` for another org's or a deleted version. Audited `plugin.tidy.kept` |
 | `PUT` | `/plugins/by-name/:name/never-tidy` | `plugins:write`: `{ neverTidy: boolean }` → `{ name, neverTidy, settings }`; turning it on reactivates the name's tidy-deactivated versions. Audited `plugin.tidy.kept` |
@@ -355,11 +356,12 @@ The three answering routes take one body: `{ query (1–6000 chars), provider?, 
 | `GET` | `/quotas` | Caller's org quotas (every type, incl. `automationCalls`) plus `periodDays` (`QUOTA_RESET_DAYS`); each type's summary carries its own `periodDays` (`cpuCredits` rolls monthly) (`quotas:read`) |
 | `GET` | `/quotas/all` | All orgs' quotas (`orgs:read`, system org + MFA). `?limit=` 1–1000 (default 100) and `?offset=` 0-based, clamped to `MAX_PAGE_OFFSET` (default 100 000) — deep paging past that is refused-by-clamp rather than turned into an unbounded collection scan; `?includeDeleted=true` adds soft-deleted orgs |
 | `GET` | `/quotas/at-risk?threshold=80` | Orgs ≥ threshold% (1–100, default 80) on any pooled quota dimension — the complete set, cached per threshold (`orgs:read`, system org + MFA) |
+| `GET` | `/quotas/storage/breakdown` | The caller's org registry storage split by team (`quotas:read`, own org only) → `{ orgId, used: number \| null, limit: number, own: number \| null, teams: [{ orgId, name, slug?, bytes: number \| null }], truncated: boolean }`. `used` is the figure the storage cap is enforced on (the pool total for a pooled org, else `own`); `limit` `-1` = unlimited; `null` = could not be measured. `teams` is every descendant of the caller (all depths; a team sees only its own subtree, never its parent or siblings), sorted by bytes desc (unmeasured last) then name; `[]` for a flat org or leaf team; at most 200 are read, `truncated: true` past that. Measured even when unlimited — readings come from the registry's cached background snapshot |
 | `GET` | `/quotas/:orgId/at-risk?threshold=80` | The same for one org's own dimensions (pooled for a team) (`quotas:read`) |
 | `GET` | `/quotas/:orgId` | Specific org quotas (orgId in URL — auth scoped; the id is matched case-insensitively and canonicalized to lowercase for the lookup) |
 | `GET` | `/quotas/:orgId/usage` | "What used this": the usage ledger grouped by `groupBy=principal\|route\|pipeline\|day\|feature\|model` over `from`/`to` (ISO; default the current period, max 400 days), optional `type`; `format=csv` downloads it (`quotas:read`). Every group carries `tokensIn`/`tokensOut` (AI calls); feature groups add `feature`, model groups `model` + `keySource` (one row per model × key source). A pool root sees its whole account, a team its own usage |
 | `GET` | `/quotas/:orgId/ai-usage` | The AI assistant usage report: AI calls, units and tokens per `interval=day\|week` bucket (`tz`, `weekStart`), caller type, feature and team, plus the acceptance rate of AI drafts; `from`/`to` (default the last 30 days, max 400), `format=csv`; `includeDescendants=true` rolls up the account's teams for a `reports:rollup` holder only. Never per person (`quotas:read`) |
-| `GET` | `/quotas/:orgId/own-usage` | **Internal** (callers: billing): the org's OWN, unpooled counters — the per-team usage breakdown |
+| `GET` | `/quotas/:orgId/own-usage` | **Internal** (callers: billing): the org's OWN, unpooled counters — the per-team usage breakdown; `storageBytes.used` is the org's own measured registry namespace |
 | `GET` | `/quotas/:orgId/notice-settings` | The account's 80% / 100% quota-notice settings, its offers consent (`offersEnabled`) and its optional AI controls (`aiCallsPerMemberPct`, `aiTokenBudget`; `null` = off) (`quotas:read`; a team reads its root's). The webhook URL is shown in full only to a caller who could change it, otherwise as its host |
 | `PUT` | `/quotas/:orgId/notice-settings` | `{ enabled?, offersEnabled?, webhookUrl?, aiCallsPerMemberPct?, aiTokenBudget? }` — opt out of notices / opt out of expansion offers / set the `quota.threshold` webhook (`https://`, public address) / set or clear (`null`) the optional AI controls: per-member share of `aiCalls` (1–100 %) and per-period platform-key token budget (`billing:manage`, root org only). See [API Quotas → AI calls](quotas.md#ai-calls) |
 | `GET` | `/quotas/:orgId/:type` | Single quota type status |
@@ -402,6 +404,7 @@ Base path `/api/messages`. Reads require `messages:read`; writes require `messag
 | `PATCH` | `/messages/:id` | Edit a sent message's `content` (author only; 404 otherwise). Audited `message.update` | `messages:write` |
 | `POST` | `/messages/attachments` | Upload one attachment (multipart `file`) → returns its id | `messages:write` |
 | `POST` | `/messages/support/attachments` | The same upload for a support request or case reply | `messages:read` |
+| `GET` | `/messages/attachments/usage` | Storage the caller's org holds in attached files: `{ count, bytes, deleted: { count, bytes } }` (numbers). `count`/`bytes` are files this org uploaded on LIVE messages; `deleted` those on soft-deleted messages, freed when the messages are purged. Pending uploads are excluded (reaped after `MESSAGE_ATTACHMENT_PENDING_TTL_HOURS`). Viewer-scoped like the inbox, so another member's private message is not counted. `Cache-Control: private, no-store` | `messages:read` |
 | `GET` | `/messages/attachments/:id` | Download an attachment (auth-gated, inherits message visibility); `?thumb=1` serves the downscaled image thumbnail, falling back to the original | `messages:read` |
 | `GET` | `/messages/:id/attachments` | List a message's attachment metadata | `messages:read` |
 | `DELETE` \| `POST` | `/messages/:id[/restore]` | Soft-delete / restore (restore + step-up) | `messages:write` |
@@ -460,6 +463,7 @@ Cross-tenant permissions such as `orgs:manage` are **system-org-only**: they can
 | `GET` | `/organization/:id/members/:userId/exists` | Active-membership probe (`{ isMember }`) — internal, used by the message service to reject a per-user DM to a non-member | — (service / member) |
 | `POST` \| `DELETE` \| `PATCH` | `/organization/:id/members[/bulk-add\|/:userId[/activate\|deactivate]]` | Add a member (`bulk-add`: one user to several teams of the org's subtree at once) / remove / (de)activate a member | `members:manage` |
 | `GET` | `/organization/:id/teams` | List live descendant teams (soft-deleted teams are excluded here, from `/:id/member/:memberId/teams` and from `/:id/descendants`) | — (member) |
+| `GET` | `/organization/deleted-summary` | Read-only "recently deleted" counts for the caller's org across every service → `{ retentionDays: number, resources: [{ resource, status, count, capped, soonestPurgeAt }] }`. `resource` is one of `pipeline`, `template`, `plugin`, `compliance-rule`, `compliance-policy`, `message`, `dashboard`, `alert-rule`, `alert-destination`, `team`, in that order. Each is counted through its own service's list-deleted route on the caller's token, and included only when the caller holds that route's permission (`pipelines:read`, `templates:read`, `plugins:read`, `compliance:read` ×2, `messages:read`, `dashboards:read`, `observability:read` ×2, `org_settings:write` for teams; superadmin: all) — a resource the caller cannot see, or whose source answers 401/403, is omitted. `status: 'unavailable'` (count 0, `soonestPurgeAt` null) when that source timed out (`DELETED_SUMMARY_SOURCE_TIMEOUT_MS`, default 3 s), failed or answered an unreadable body; the response itself never fails for one source. `count` stops at 500 with `capped: true` ("at least"). `soonestPurgeAt` (ISO or null) is the earliest `purgeAfter` among the counted rows, else `deletedAt` + `retentionDays`. `Cache-Control: private, no-store` | signed in, org member; per-resource permissions as listed |
 | `GET` | `/organization/:id/teams/deleted` | Soft-deleted teams of `:id` still inside their retention window → `{ teams: [{ orgId, orgName, deletedAt, purgeAfter, deletedByPlatform, restorable }] }`, newest first. Restore with `POST /organization/:teamId/restore`. `restorable` is false for a team a platform operator deleted (a takedown) unless the viewer is a platform admin | `org_settings:write` (admin of `:id`) |
 | `DELETE` | `/organization/:id/teams/:teamId` | A parent admin soft-deletes one of its own teams (+ step-up) — the same snapshot + retention window as the sysadmin delete → `202 { deletedAt, purgeAfter, snapshotId }`. `404` unless the team's direct parent is `:id`. The team leaves the live scope at once: its members stop counting against pooled seats and it drops out of team lists and rollups | `org_settings:write` (admin of `:id`) |
 | `GET` | `/organization/:id/roles` | List Roles (permission sets) + members. Every Role without `?limit=`; with it (1–100, plus `?offset=`) one page, members loaded for that page only. Always returns `pagination.total` | — (member) |
@@ -590,6 +594,14 @@ split; `switch-org` issues no refresh token at all (access token only), and
 (they serve machines and CLIs, never the browser). See
 [Authentication → Where the refresh token lives](authentication.md#where-the-refresh-token-lives).
 
+### Image Registry Service
+
+Registry administration, under `/api/admin`. Every route is listed in the [route index](#image-registry-service--every-route); the GC status view is described here.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/admin/gc/status` | `registry:purge` + MFA session (aal2), exactly like `POST /api/admin/gc`; not audited; `Cache-Control: no-store`. The GC configuration and its recent runs, manual and scheduled → `{ scheduler: { enabled: boolean, intervalHours: number, maxAgeDays: number }, protectedTags: string[], lastRun: GcRun \| null, lastPreview: GcRun \| null, runs: GcRun[] }`. `lastRun` is the newest real (non-dry) run, `lastPreview` the newest dry run (its `candidates` are the images past retention when it ran), `runs` the newest 20, newest first. `GcRun` is `{ id, trigger: 'manual' \| 'scheduled', prefix, dryRun, maxAgeDays, startedAt, finishedAt, by: { id, email? }, reposScanned, candidates, manifestsDeleted, companionsDeleted, bytesFreed: number \| null, outcome: 'success' \| 'partial' \| 'failed' \| 'aborted', error? }`; a scheduled sweep is one run (`prefix: 'org-*'`, `by.id: 'system'`) summing its namespaces. `bytesFreed` is the drop in the namespace's storage rollup across a manual real run — references go at once, disk blobs at the registry's blob-gc — and `null` for dry runs, scheduled sweeps and failed measurements. The newest 50 runs are kept (Redis; per pod without it). 503 `SERVICE_UNAVAILABLE` when the history cannot be read |
+
 ### Common Query Parameters
 
 | Parameter | Type | Default | Description |
@@ -714,7 +726,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Plugin Service — every route
 
-180 routes, from `frontend/src/generated/route-table/plugin.json`.
+181 routes, from `frontend/src/generated/route-table/plugin.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -859,6 +871,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `POST` | `/plugins/storage/prune` | `plugins:write` | `apiCalls` | `plugin.version.prune` |
 | `GET` | `/plugins/tidy/preview` | `plugins:read` | `apiCalls` | — |
 | `PUT` | `/plugins/tidy/settings` | `org_settings:write` | `apiCalls` | `plugin.tidy.settings.update` |
+| `GET` | `/plugins/tidy/summary` | `plugins:read` | `apiCalls` | — |
 | `POST` | `/plugins/tidy/versions/:id/keep` | `plugins:write` | `apiCalls` | `plugin.tidy.kept` |
 | `GET` | `/plugins/toolchain-fixes` | system org; `plugins:write` | `apiCalls` | — |
 | `POST` | `/plugins/toolchain-fixes/:id/approve` | system org; `toolchain:operate`; `plugins:write`; MFA session (aal2); step-up | `apiCalls` | `toolchain.fix.approved` |
@@ -975,7 +988,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Quota Service — every route
 
-12 routes, from `frontend/src/generated/route-table/quota.json`.
+13 routes, from `frontend/src/generated/route-table/quota.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -991,10 +1004,11 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `GET` | `/quotas/:orgId/usage` | `quotas:read` | — | — |
 | `GET` | `/quotas/all` | system org; `orgs:read`; MFA session (aal2) | — | — |
 | `GET` | `/quotas/at-risk` | system org; `orgs:read`; MFA session (aal2) | — | — |
+| `GET` | `/quotas/storage/breakdown` | `quotas:read` | — | — |
 
 ### Message Service — every route
 
-45 routes, from `frontend/src/generated/route-table/message.json`.
+46 routes, from `frontend/src/generated/route-table/message.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -1013,6 +1027,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `GET` | `/messages/announcements` | `messages:read` | `apiCalls` | — |
 | `POST` | `/messages/attachments` | `messages:write` | `apiCalls` | `message.attachment.upload` |
 | `GET` | `/messages/attachments/:id` | `messages:read` | `apiCalls` | — |
+| `GET` | `/messages/attachments/usage` | `messages:read` | `apiCalls` | — |
 | `GET` | `/messages/conversations` | `messages:read` | `apiCalls` | — |
 | `POST` | `/messages/delete` | `messages:write` | `apiCalls` | `message.delete` |
 | `GET` | `/messages/deleted` | `messages:read` | `apiCalls` | — |
@@ -1046,7 +1061,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Platform Service (organizations, access, accounts and sessions) — every route
 
-222 routes, from `frontend/src/generated/route-table/platform.json`.
+223 routes, from `frontend/src/generated/route-table/platform.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -1227,6 +1242,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `PATCH` | `/organization/:id/transfer-owner` | `org_settings:write`; MFA session (aal2); step-up | `apiCalls` | `org.ownership.transfer` |
 | `GET` | `/organization/ai-config` | signed in | `apiCalls` | — |
 | `PUT` | `/organization/ai-config` | `org_settings:write`; step-up | `apiCalls` | `admin.org.ai-config.update` |
+| `GET` | `/organization/deleted-summary` | decided per request | `apiCalls` | — |
 | `POST` | `/organization/names` | service principal | `apiCalls` | — |
 | `GET` | `/organizations` | system org; `orgs:read`; MFA session (aal2) | — | — |
 | `GET` | `/scim/v2/Groups` | scope `scim` | — | — |
@@ -1354,11 +1370,12 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Image Registry Service — every route
 
-10 routes, from `frontend/src/generated/route-table/image-registry.json`.
+11 routes, from `frontend/src/generated/route-table/image-registry.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
 | `POST` | `/api/admin/gc` | `registry:purge`; MFA session (aal2) | `apiCalls` | `registry.gc` |
+| `GET` | `/api/admin/gc/status` | `registry:purge`; MFA session (aal2) | `apiCalls` | — |
 | `GET` | `/api/admin/storage/:prefix` | system org; `registry:read`; MFA session (aal2) | `apiCalls` | — |
 | `GET` | `/api/images` | system org; `registry:read`; MFA session (aal2) | `apiCalls` | — |
 | `DELETE` | `/api/images/:name` | `registry:purge`; MFA session (aal2) | `apiCalls` | `registry.image.delete` |
@@ -1425,7 +1442,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 
 ### Reporting Service — every route
 
-76 routes, from `frontend/src/generated/route-table/reporting.json`.
+77 routes, from `frontend/src/generated/route-table/reporting.json`.
 
 | Method | Endpoint | Requires | Meters | Audit action |
 |--------|----------|----------|--------|--------------|
@@ -1505,6 +1522,7 @@ Every route of every service listed below (Pipeline, Plugin, Ask Agent, Complian
 | `POST` | `/reports/stakeholder/runs/:id/publish` | `reports:publish`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.published`, `reporting.report.republished` |
 | `POST` | `/reports/stakeholder/runs/:id/redeliver` | `reports:publish`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.redelivered` |
 | `POST` | `/reports/stakeholder/runs/:id/summary` | `reports:write`; feature `stakeholder_reports` | `apiCalls` | `reporting.report.run.summary` |
+| `GET` | `/reports/stakeholder/usage` | `reports:read`; feature `stakeholder_reports` | `apiCalls` | — |
 
 <!-- END GENERATED: route-index -->
 
@@ -1695,6 +1713,7 @@ Pipeline execution and plugin build analytics. Time ranges default to the last 3
 | `POST` | `/reports/ingest-health` | The ingestion Lambda's delivery-health heartbeat `{forwarded, dropped, lastEventAt}`. Machine **`reporting:ingest`** scope |
 | `GET` | `/reports/ingest-health` | Read that heartbeat back — `{health, now}`, where `health` is `null` when the deployment has **never** reported ingestion (not the same as stale) and `now` is the server clock. Drives the Reports freshness strip, which separates "no deploys in range" from "nothing has reached the ingest pipeline since X". User-facing: org-scoped, `reports:read` (**not** the `reporting:ingest` scope, and **not** `advanced_reporting` — it applies to the execution reports every tier sees) |
 | `GET` | `/reports/retention` | The org's **effective** retention, read-only — `{ retention: { eventRetentionDays, doraRetentionDays, eventMaxRangeDays, doraMaxRangeDays } }` (`-1` = unlimited; `*MaxRangeDays` is the horizon clamped to the 730-day report ceiling). Drives the Reports date-range cap. `reports:read` only (**not** `advanced_reporting` — the Retention Pack is sold to every tier) |
+| `GET` | `/reports/stakeholder/usage` | Stakeholder-report storage for the caller's org, read-only: `{ definitions, runs, snapshotBytes, activeShareLinks, oldestRunAt }` — live (not deleted) definitions; every stored run, including a deleted definition's runs until that definition is purged; `sum(pg_column_size(snapshot))` over those runs (stored bytes); share links not revoked and not expired; the oldest stored run's `created_at` (ISO-8601, or `null`). `Cache-Control: private, no-store`. `reports:read` + feature `stakeholder_reports` |
 | `GET` | `/reports/plugins/summary` | Plugin inventory stats |
 | `GET` | `/reports/plugins/build-success-rate` | Docker build success rate over time (optional `tz` / `weekStart`, as `/reports/execution/success-rate`) |
 | `GET` | `/reports/plugins/build-duration` | Build time per plugin |

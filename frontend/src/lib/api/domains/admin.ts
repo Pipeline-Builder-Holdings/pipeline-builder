@@ -7,6 +7,7 @@ import type { AiUsageReport, AiUsageReportParams } from '@/types/ai-usage';
 import type { ApiResponse, OrgQuotaResponse, OrgIdpConfigDto, OrgIdpConfigCreate, IdpSaveWarning, User, PlanTier, QuotaType, QuotaUsageParams, QuotaUsageBreakdown, QuotaNoticeSettings } from '@/types';
 import type { AuditLogEvent, AuditChainVerification } from '@/types/audit';
 import type { ConsoleClass } from '@/lib/admin-console';
+import type { StorageBreakdown } from '@/types/storage-cleanup';
 import type { OrgRole } from '@pipeline-builder/api-core/wire-vocabulary';
 
 /**
@@ -530,6 +531,12 @@ export function adminApi(core: ApiCore) {
     /** Get quotas for the requesting user's org (from JWT). */
     getOwnQuotas: async (opts?: { signal?: AbortSignal }) => {
       return core.request<ApiResponse<{ quota: OrgQuotaResponse }>>('/api/quota', { signal: opts?.signal });
+    },
+
+    /** The caller org's registry storage against its cap, its own share, and each
+     *  of its teams' (`quotas:read`). GET /api/quota/storage/breakdown. */
+    getStorageBreakdown: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<StorageBreakdown>>('/api/quota/storage/breakdown', { signal: opts?.signal });
     },
 
     /** Get all orgs with quotas (system admin only). */

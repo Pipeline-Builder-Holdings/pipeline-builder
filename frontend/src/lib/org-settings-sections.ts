@@ -23,6 +23,9 @@ export type OrgSettingsSectionId = (typeof ORG_SETTINGS_SECTIONS)[number]['id'];
 /** Anchor of the Plugin security card (Pipelines section). */
 export const PLUGIN_SECURITY_ANCHOR = 'plugin-security';
 
+/** The plugin tidying card (its preview and the auto-tidy setting), inside the plugin security card. */
+export const PLUGIN_TIDY_ANCHOR = 'plugin-tidy';
+
 /** Link to one section of Settings → Organization, optionally to a card on it. */
 export function orgSettingsHref(section: OrgSettingsSectionId, anchor?: string): string {
   return `/dashboard/settings?tab=organization&section=${section}${anchor ? `#${anchor}` : ''}`;

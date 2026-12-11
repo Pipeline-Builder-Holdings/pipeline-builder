@@ -204,6 +204,7 @@ describe('canonical merged URLs', () => {
     ['Roles', '/dashboard/members?tab=roles'],
     ['Invitations', '/dashboard/members?tab=invitations'],
     ['Quotas', '/dashboard/usage?tab=quotas'],
+    ['Storage & cleanup', '/dashboard/usage?tab=storage'],
     ['Billing', '/dashboard/usage?tab=billing'],
   ])('%s points at %s', (title, href) => {
     expect(byTitle(title).href).toBe(href);
@@ -223,6 +224,9 @@ describe('canonical merged URLs', () => {
     expect(byTitle('Roles').requiredPermission).toBe('roles:manage');
     expect(byTitle('Invitations').requiredPermission).toBe('invitations:manage');
     expect(byTitle('Quotas').requiredPermission).toBe('quotas:read');
+    expect(byTitle('Storage & cleanup')).toMatchObject({ requiredPermission: 'quotas:read', paletteOnly: true });
+    // ⌘K answers the words people use for it.
+    for (const word of ['cleanup', 'tidy', 'storage', 'reclaim']) expect(byTitle('Storage & cleanup').keywords).toContain(word);
     expect(byTitle('Billing')).toMatchObject({ requiredPermission: 'billing:read', requiresBillingEnabled: true });
   });
 

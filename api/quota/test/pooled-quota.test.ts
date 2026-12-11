@@ -52,6 +52,7 @@ jest.unstable_mockModule('../src/models/organization.js', () => ({
 // Registry storage reads are their own suite; nothing here talks to a registry.
 jest.unstable_mockModule('../src/services/storage-usage.js', () => ({
   fetchStorageBytes: async () => null,
+  fetchOrgStorageBytes: async () => null,
 }));
 
 jest.unstable_mockModule('../src/config.js', () => ({

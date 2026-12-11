@@ -67,4 +67,5 @@ export {
   type UpdateDefinitionInput,
   type MintedShareLink,
   type ResolvedShareLink,
+  type StakeholderStorageUsage,
 } from './store.js';

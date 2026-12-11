@@ -68,6 +68,7 @@ const store = {
   admitRecipient: jest.fn<AnyFn>(),
   setNextRun: jest.fn<AnyFn>(),
   recordDelivery: jest.fn<AnyFn>(),
+  storageUsage: jest.fn<AnyFn>(),
 };
 
 const mockComposeSnapshot = jest.fn<AnyFn>();
@@ -1369,6 +1370,7 @@ describe('stakeholder report routes', () => {
       ['/recipients/:id', 'delete', 'reports:write'],
       ['/policy', 'get', 'reports:read'],
       ['/policy', 'put', 'org_settings:write'],
+      ['/usage', 'get', 'reports:read'],
     ])('%s %s is gated on %s', (path, method, permission) => {
       expect(mounted(path, method)).toEqual([permission]);
     });
@@ -1402,6 +1404,36 @@ describe('stakeholder report routes', () => {
         .filter(([path, method]: readonly [string, string]) => mounted(path, method).length !== 1)
         .map(([path, method]: readonly [string, string]) => `${method.toUpperCase()} ${path}`);
       expect(ungated).toEqual([]);
+    });
+  });
+
+  // ── Storage usage ────────────────────────────────────────────────────────
+
+  describe('GET /usage', () => {
+    /** Drive the whole route stack — the permission gate included — like express. */
+    const drive = async (req: any) => {
+      const r = res();
+      const stack = layers('/usage', 'get');
+      if (stack.length === 0) throw new Error('No GET /usage');
+      let i = 0;
+      const next = async (): Promise<void> => { if (i < stack.length) await stack[i++].handle(req, r, next); };
+      await next();
+      return r;
+    };
+    const usage = { definitions: 2, runs: 5, snapshotBytes: 12_345, activeShareLinks: 1, oldestRunAt: '2026-01-15T00:00:00.000Z' };
+
+    it('403s a caller without reports:read and never queries', async () => {
+      const r = await drive({ params: {}, query: {}, headers: {}, user: { permissions: ['reports:publish'] } });
+      expect(r.status).toHaveBeenCalledWith(403);
+      expect(store.storageUsage).not.toHaveBeenCalled();
+    });
+
+    it('returns the caller org\'s totals, uncached', async () => {
+      store.storageUsage.mockResolvedValue(usage);
+      await drive({ params: {}, query: {}, headers: {}, user: { permissions: ['reports:read'] } });
+      expect(store.storageUsage).toHaveBeenCalledWith('acme');
+      expect(mockSendSuccess).toHaveBeenCalledWith(expect.anything(), 200, usage);
+      expect(headers.get('Cache-Control')).toBe('private, no-store');
     });
   });
 

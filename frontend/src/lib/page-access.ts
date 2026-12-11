@@ -126,9 +126,16 @@ const EXTRA_PAGE_GATES: Record<string, PageGate> = {
 const TABBED_PAGE_GATES: Record<string, PageGate> = Object.fromEntries(
   Object.entries(TABBED_PAGES).map(([path, tabs]) => {
     if (tabs.some((t) => !t.permission)) return [path, OPEN];
-    return [path, {
-      anyOf: tabs.map((t) => ({ permission: t.permission!, ...(t.requiresBillingEnabled ? { requiresBillingEnabled: true } : {}) })),
-    }];
+    // Several tabs may share a gate (Usage's Quotas and Storage & cleanup are
+    // both `quotas:read`): list it once, so a refusal names each permission once.
+    const seen = new Set<string>();
+    const anyOf = tabs.flatMap((t) => {
+      const key = `${t.permission}|${t.requiresBillingEnabled ? 'billing' : ''}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ permission: t.permission!, ...(t.requiresBillingEnabled ? { requiresBillingEnabled: true } : {}) }];
+    });
+    return [path, { anyOf }];
   }),
 );
 

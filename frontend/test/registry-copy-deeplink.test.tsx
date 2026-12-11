@@ -42,6 +42,10 @@ jest.mock('@/components/registry/CopyTagModal', () => ({
   __esModule: true,
   CopyTagModal: ({ sourceRepo, sourceRef }: { sourceRepo: string; sourceRef: string }) => <div data-testid="copy-modal">{sourceRepo}:{sourceRef}</div>,
 }));
+jest.mock('@/components/registry/RegistryGcModal', () => ({
+  __esModule: true,
+  RegistryGcModal: ({ open }: { open: boolean }) => (open ? <div data-testid="gc-modal" /> : null),
+}));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
   default: { listImages: async () => ({ success: true, data: {} }) },
@@ -72,6 +76,24 @@ describe('registry copy deep link', () => {
       { shallow: true },
     ));
     expect(screen.queryByTestId('copy-modal')).not.toBeInTheDocument();
+  });
+});
+
+describe('registry GC deep link (?tool=gc, from the Storage & cleanup overview)', () => {
+  it('opens the GC dialog for a registry:purge holder and drops the key from the URL', async () => {
+    mockRouter.query = { tool: 'gc' };
+    mockAuthGuard({ can: () => true });
+    render(<RegistryPage />);
+    expect(await screen.findByTestId('gc-modal')).toBeInTheDocument();
+    expect(mockRouter.replace).toHaveBeenCalledWith(expect.objectContaining({ query: {} }), undefined, { shallow: true });
+  });
+
+  it('opens nothing for a viewer without registry:purge (or in a read-only session)', async () => {
+    mockRouter.query = { tool: 'gc' };
+    mockAuthGuard({ can: (p: string) => p !== 'registry:purge' });
+    render(<RegistryPage />);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(expect.objectContaining({ query: {} }), undefined, { shallow: true }));
+    expect(screen.queryByTestId('gc-modal')).not.toBeInTheDocument();
   });
 });
 

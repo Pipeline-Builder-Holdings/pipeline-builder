@@ -83,6 +83,37 @@ export interface TidySettings {
   lastDigestAt: string | null;
 }
 
+/** What computed a summary. */
+type TidySummarySource = 'preview' | 'run';
+
+/** An org's last tidy computation (the `last` of `GET /plugins/tidy/summary`). */
+interface TidySummary {
+  source: TidySummarySource;
+  /** When it was computed (ISO). */
+  generatedAt: string;
+  mode: AutoTidyMode;
+  /** Versions on their way out: warn + warnQueued + warned + deactivate + deactivated + retire. */
+  staleVersions: number;
+  /** The preview: versions it would retire now; a run: versions it retired. */
+  retiring: number;
+  /** Bytes tidying frees; null when unmeasured (a run never measures). */
+  bytesFreed: number | null;
+  measured: boolean;
+}
+
+/**
+ * `GET /api/plugins/tidy/summary`: the settings and the LAST computed tidy
+ * figures, read from one stored row — never a fresh (slow) preview.
+ */
+export interface TidySummaryView {
+  settings: TidySettings;
+  /** `PLUGIN_AUTO_TIDY_ENABLED`. */
+  operatorEnabled: boolean;
+  last: TidySummary | null;
+  /** `org_settings:write`. */
+  canEdit: boolean;
+}
+
 /** `GET /api/plugins/tidy/preview`. */
 export interface TidyPreviewView {
   settings: TidySettings;

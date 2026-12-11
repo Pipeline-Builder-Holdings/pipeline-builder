@@ -164,6 +164,17 @@ describe('AuditPage — ecosystem / moderation quick filters', () => {
     });
   });
 
+  it('opens on the Cleanup chip from the Storage & cleanup overview’s ?group=cleanup link', async () => {
+    routerQuery = { group: 'cleanup' };
+    render(<AuditPage />);
+    const chip = await screen.findByRole('button', { name: /^cleanup$/i });
+    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const last = at(listAuditEvents.mock.calls, -1)[0] as { actions?: string };
+      expect(last.actions?.split(',')).toEqual(expect.arrayContaining(['plugin.tidy.', 'plugin.purge', 'registry.gc', 'toolchain.release.delete']));
+    });
+  });
+
   it('is mutually exclusive with the denied-attempts chip and syncs to the URL', async () => {
     render(<AuditPage />);
     const moderation = await screen.findByRole('button', { name: /^moderation$/i });

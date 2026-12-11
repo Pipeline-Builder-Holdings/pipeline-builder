@@ -6,7 +6,8 @@
  * PGlite): the plugins modtime trigger's WHEN clause (a `last_used_at`-only
  * write is bookkeeping and leaves `updated_at`, the editor's optimistic
  * concurrency token, alone), and plugin_retention_settings' defaults, CHECKs
- * and own-org RLS.
+ * and own-org RLS, and plugin_tidy_summaries (the org's last tidy computation)
+ * likewise.
  */
 
 import { randomUUID } from 'crypto';
@@ -86,5 +87,33 @@ describe('plugin_retention_settings', () => {
     });
     await expect(asTenant(db, { orgId: ORG_A }, (q) => q.query('INSERT INTO plugin_retention_settings (org_id) VALUES ($1)', [`${ORG_B}-x`])))
       .rejects.toThrow(/row-level security|violates/i);
+  });
+});
+
+describe('plugin_tidy_summaries', () => {
+  const insert = (org: string, extra = '') => `INSERT INTO plugin_tidy_summaries (org_id, source, generated_at, mode, stale_versions, retiring, bytes_freed, measured) VALUES ('${org}', 'preview', now(), 'notify', 3, 1, NULL, false)${extra}`;
+
+  it('one row per org; refuses an unknown source or mode and a negative count; bytes_freed is nullable bigint', async () => {
+    const org = `sum-${randomUUID().slice(0, 8)}`;
+    await owner((q) => q.query(insert(org)));
+    await expect(owner((q) => q.query(insert(org)))).rejects.toThrow(/duplicate|unique/i);
+    await owner((q) => q.query('UPDATE plugin_tidy_summaries SET bytes_freed = 9007199254740 WHERE org_id = $1', [org]));
+    expect((await owner((q) => q.query<{ bytes_freed: string }>('SELECT bytes_freed::text FROM plugin_tidy_summaries WHERE org_id = $1', [org]))).rows[0]!.bytes_freed).toBe('9007199254740');
+    await expect(owner((q) => q.query("UPDATE plugin_tidy_summaries SET source = 'cron' WHERE org_id = $1", [org]))).rejects.toThrow(/check/i);
+    await expect(owner((q) => q.query("UPDATE plugin_tidy_summaries SET mode = 'always' WHERE org_id = $1", [org]))).rejects.toThrow(/check/i);
+    await expect(owner((q) => q.query('UPDATE plugin_tidy_summaries SET stale_versions = -1 WHERE org_id = $1', [org]))).rejects.toThrow(/check/i);
+    await expect(owner((q) => q.query('UPDATE plugin_tidy_summaries SET retiring = -1 WHERE org_id = $1', [org]))).rejects.toThrow(/check/i);
+  });
+
+  it('is RLS-enabled, FORCEd and own-org only (no system-org read carve-out)', async () => {
+    const rel = (await owner((q) => q.query("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = 'plugin_tidy_summaries'"))).rows;
+    expect(rel).toEqual([{ relrowsecurity: true, relforcerowsecurity: true }]);
+    for (const org of [ORG_A, ORG_B, SYSTEM_ORG]) await owner((q) => q.query(insert(org, ' ON CONFLICT DO NOTHING')));
+    await asTenant(db, { orgId: ORG_A }, async (q) => {
+      const seen = (await q.query<{ org_id: string }>('SELECT org_id FROM plugin_tidy_summaries WHERE org_id = ANY($1) ORDER BY 1', [[ORG_A, ORG_B, SYSTEM_ORG]])).rows;
+      expect(seen).toEqual([{ org_id: ORG_A }]);
+      expect((await q.query('UPDATE plugin_tidy_summaries SET retiring = 0 WHERE org_id = ANY($1)', [[ORG_B, SYSTEM_ORG]])).affectedRows).toBe(0);
+    });
+    await expect(asTenant(db, { orgId: ORG_A }, (q) => q.query(insert(`${ORG_B}-x`)))).rejects.toThrow(/row-level security|violates/i);
   });
 });

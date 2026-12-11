@@ -16,6 +16,9 @@ import { formatError } from '@/lib/constants';
 import { formatBytes } from '@/lib/format';
 import type { ReclaimCandidate, StorageReclaimPlan } from '@/types';
 
+/** The card's anchor, which the Storage & cleanup overview's "Review versions" links to. */
+const STORAGE_RECLAIM_ANCHOR = 'storage-reclaim';
+
 /** Why a version can't be retired, in the user's terms. */
 const WHY: Record<string, string> = {
   in_use: 'A pipeline still uses this version',
@@ -105,7 +108,7 @@ export function StorageReclaimCard() {
   // free" is the opposite of "we could not look".
   if (loadError) {
     return (
-      <Card>
+      <Card id={STORAGE_RECLAIM_ANCHOR}>
         <h3 className="h3 mb-2">Storage you can free</h3>
         <RetryError message={formatError(loadError)} onRetry={refetch} />
       </Card>
@@ -114,7 +117,7 @@ export function StorageReclaimCard() {
   if (!data || data.candidates.length === 0) return null;
 
   return (
-    <Card>
+    <Card id={STORAGE_RECLAIM_ANCHOR}>
       <div className="flex items-start justify-between mb-1">
         <h3 className="h3 flex items-center gap-2">
           <HardDrive className="h-4 w-4 text-fg-muted" aria-hidden />

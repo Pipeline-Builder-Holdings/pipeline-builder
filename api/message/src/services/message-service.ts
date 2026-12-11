@@ -318,6 +318,47 @@ export class MessageService extends CrudService<Message, MessageFilter, MessageI
   }
 
   /**
+   * The org's attachment storage, for the read-only storage overview: files
+   * THIS org uploaded (`message_attachments.org_id`, the `<orgId>/` blob
+   * prefix) that are attached to a message, split into those on LIVE messages
+   * and those on soft-deleted tombstones (freed when the tombstone is purged).
+   * Pending uploads (`message_id IS NULL`) are left out: the pending TTL reaps
+   * them on its own.
+   *
+   * VIEWER-SCOPED, like every other message read: a live message counts only
+   * when the inbox would show it to the caller (`buildConditions`, inbox-hidden
+   * state ignored — a removed-from-inbox message still holds its files), a
+   * tombstone only when the deleted list would (`viewerTombstoneConditions`).
+   * So a member private message's file never shows up in a colleague's totals.
+   * One aggregate query; the inner join drops pending rows.
+   */
+  async getAttachmentUsage(orgId: string): Promise<{ count: number; bytes: number; deleted: { count: number; bytes: number } }> {
+    const att = schema.messageAttachment;
+    const live = schema.message.isActive;
+    const [row] = await withTenantTx(async (tx) => tx
+      .select({
+        count: sql<number>`count(*) filter (where ${live})::int`,
+        bytes: sql<string>`coalesce(sum(${att.sizeBytes}) filter (where ${live}), 0)::bigint`,
+        deletedCount: sql<number>`count(*) filter (where not ${live})::int`,
+        deletedBytes: sql<string>`coalesce(sum(${att.sizeBytes}) filter (where not ${live}), 0)::bigint`,
+      })
+      .from(att)
+      .innerJoin(schema.message, eq(schema.message.id, att.messageId))
+      .where(and(
+        eq(att.orgId, orgId.toLowerCase()),
+        or(
+          and(...this.buildConditions({ isActive: true, hidden: 'any' }, orgId)),
+          and(...this.viewerTombstoneConditions(orgId)),
+        ),
+      )));
+    return {
+      count: Number(row?.count ?? 0),
+      bytes: Number(row?.bytes ?? 0),
+      deleted: { count: Number(row?.deletedCount ?? 0), bytes: Number(row?.deletedBytes ?? 0) },
+    };
+  }
+
+  /**
    * Get all reply messages in a thread (excludes the root message).
    *
    * The viewer is stamped by `buildConditions`, so a reply targeted at one user

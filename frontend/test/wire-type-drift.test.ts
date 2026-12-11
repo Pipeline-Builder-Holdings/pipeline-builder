@@ -110,6 +110,12 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['TidySettings', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/settings.ts'],
   ['TidyState', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/decide.ts'],
   ['TidyTotals', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/pass.ts'],
+  // The last tidy computation, read by the Storage & cleanup overview (api/plugin, not importable).
+  ['TidySummary', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/summary.ts'],
+  ['TidySummarySource', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/summary.ts'],
+  // A recorded registry GC run (api/image-registry, not importable).
+  ['GcRunRecord', 'frontend/src/types/storage-cleanup.ts', 'api/image-registry/src/services/gc-history.ts'],
+  ['GcRunOutcome', 'frontend/src/types/storage-cleanup.ts', 'api/image-registry/src/services/gc-history.ts'],
   ['TidyVersionEntry', 'frontend/src/types/plugin-tidy.ts', 'api/plugin/src/services/tidy/pass.ts'],
   ['SeatUsage', 'frontend/src/types/billing.ts', 'api/billing/src/helpers/usage-helpers.ts'],
   // An artifact security report's counts (api/pipeline, not importable).

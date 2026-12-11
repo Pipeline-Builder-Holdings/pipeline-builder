@@ -5,6 +5,7 @@ import type { ApiCore } from '../core';
 import { buildQuery } from '../util';
 import { toRegistryError } from '../errors';
 import type { ApiResponse, RegistryRepository, RegistryManifest, RegistryCopyResult } from '@/types';
+import type { RegistryGcStatus } from '@/types/storage-cleanup';
 
 /**
  * Per-namespace storage rollup returned by `GET /api/admin/storage/:prefix`.
@@ -149,6 +150,15 @@ export function registryApi(core: ApiCore) {
       return core.request<ApiResponse<RegistryStorageUsage>>(
         `/api/admin/storage/${encodeURIComponent(prefix)}${qs}`,
       );
+    },
+
+    /**
+     * The registry GC's configuration and its recorded runs (last real run, last
+     * dry run, the newest 20). READ-ONLY; gated exactly like the GC itself
+     * (`registry:purge` + an MFA-grade session). GET /api/admin/gc/status.
+     */
+    getRegistryGcStatus: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<RegistryGcStatus>>('/api/admin/gc/status', { signal: opts?.signal });
     },
   };
 }

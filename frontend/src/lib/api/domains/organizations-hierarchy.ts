@@ -3,6 +3,7 @@
 
 import type { ApiCore } from '../core';
 import type { ApiResponse } from '@/types';
+import type { DeletedSummary } from '@/types/storage-cleanup';
 
 /**
  * The org hierarchy and account pool: an org's teams (live and soft-deleted),
@@ -12,6 +13,13 @@ import type { ApiResponse } from '@/types';
  */
 export function organizationHierarchyApi(core: ApiCore) {
   return {
+    /** GET /organization/deleted-summary — per resource the viewer may read: how
+     *  many soft-deleted items are still restorable and when the first is purged.
+     *  One read that fans out server-side; a slow service reads `unavailable`. */
+    getDeletedSummary: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<DeletedSummary>>('/api/organization/deleted-summary', { signal: opts?.signal });
+    },
+
     /** Descendant team roster for `orgId` (no member context) — for the
      *  "also add to teams" picker when adding a member. */
     getOrganizationTeams: async (orgId: string, opts?: { signal?: AbortSignal }) => {

@@ -52,6 +52,7 @@ jest.unstable_mockModule('../src/models/organization.js', () => ({
 
 jest.unstable_mockModule('../src/services/storage-usage.js', () => ({
   fetchStorageBytes: async () => null,
+  fetchOrgStorageBytes: async () => null,
 }));
 
 jest.unstable_mockModule('../src/config.js', () => ({

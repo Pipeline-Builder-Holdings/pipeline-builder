@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 899c87664e9ba233ef366527cc2dd5fdff76d4925a54b4cb72e5303321277100
+// SOURCE-SHA256: f28f55b38034d952e4f8ad0bc3561b2e2a2a7604915fb48819b1a3591addd033
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -563,6 +563,33 @@ export const quotasTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Cancelling a Storage Pack or downgrading a tier is refused when it would leave you over the cap — storage cannot shrink on its own, so the alternative is an account that works until its next push."
+        },
+        {
+          "type": "text",
+          "content": "The Storage & cleanup overview"
+        },
+        {
+          "type": "text",
+          "content": "Usage & billing → Storage & cleanup (/dashboard/usage?tab=storage) shows in one place everything you can clean up, and links to the tool that does each part. Nothing is deleted from the page itself: each tool keeps its own preview, in-use checks and undo. The near-quota banner and a refused push's notice link here with Free up storage when the quota under pressure is storage."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Header: storage used against your quota, and an estimate of the figure after cleanup (used minus what retiring unused plugin versions would free).",
+            "Teams: for an account with teams, an admin sees each team's share, with a button that switches into the team.",
+            "Old plugin versions: the last automatic-tidy result, the bytes it can free now, and your auto-tidy setting, linking to Plugin Tidy and the storage reclaim list. The page does not run a preview when it loads.",
+            "Recently deleted: how many items of each kind you can see are in the bin, and when the first is permanently deleted (\"permanently deleted in N days\"; items are kept SOFT_DELETE_RETENTION_DAYS, 30 by default). A kind that cannot be read right now says so, without hiding the rest.",
+            "Message attachments and Stakeholder reports: the stored files and snapshots, linking to the inbox and to Reports.",
+            "Operators in the system org with toolchain:operate also see Toolchain cleanup; a super admin sees Registry GC, with the schedule, the last runs (who ran it, images deleted, bytes freed, outcome) and the last preview."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Each card loads on its own, with its own error and Retry; a card for a tool you may not use is not shown. With nothing waiting, the page says Nothing to clean up. In a read-only or impersonated session you can look, but the links that would change something say they need a writable session. Recent cleanup activity opens the audit log filtered to cleanup events."
+        },
+        {
+          "type": "text",
+          "content": "Not shown, because there is nothing for you to act on: build logs (not kept), build source archives (removed after the build), pipeline events, DORA data and compliance scan history (removed automatically after their retention period), application logs (LOG_RETENTION_HOURS), Ask conversations (kept only in your browser), audit exports (generated on demand), and pending marketplace submissions (the platform's, not your org's)."
         },
         {
           "type": "text",

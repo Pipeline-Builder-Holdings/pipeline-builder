@@ -61,6 +61,8 @@ describe('Automatic tidying settings', () => {
     expect(screen.getByTestId('plugin-tidy-preview').textContent).toMatch(/frees about 3.0 KB/);
     expect(screen.getByText('Stale — deactivated on 2026-11-28')).toBeTruthy();
     expect(screen.getByText('Kept: Latest version')).toBeTruthy();
+    // The anchor the Storage & cleanup overview's "Preview tidy" lands on.
+    expect(screen.getByTestId('plugin-tidy-settings').id).toBe('plugin-tidy');
   });
 
   it('saves ONLY what changed, and refuses fewer than 30 days', async () => {

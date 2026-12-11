@@ -3,7 +3,7 @@
 
 import type { ApiCore } from '../core';
 import type { StoragePruneResult, StorageReclaimPlan } from '@/types/storage-reclaim';
-import type { TidyPreviewView, TidySettings, TidySettingsWrite } from '@/types/plugin-tidy';
+import type { TidyPreviewView, TidySettings, TidySettingsWrite, TidySummaryView } from '@/types/plugin-tidy';
 import { buildQuery, type ProposedByOptions } from '../util';
 import { ApiError } from '../errors';
 import type {
@@ -725,6 +725,12 @@ export function pluginsApi(core: ApiCore) {
     // ============================================
     // Automatic plugin version tidying (api/plugin routes/tidy.ts)
     // ============================================
+
+    /** The org's tidy settings and the LAST tidy figures (the last preview or daily
+     *  run), from one stored row: cheap, never a fresh dry run. `plugins:read`. */
+    getPluginTidySummary: async (opts?: { signal?: AbortSignal }) => {
+      return core.request<ApiResponse<TidySummaryView>>('/api/plugins/tidy/summary', { signal: opts?.signal });
+    },
 
     /** The org's tidy settings and today's dry run (what would be warned / deactivated / deleted, and why the rest is skipped). `plugins:read`. */
     getPluginTidyPreview: async (opts?: { signal?: AbortSignal }) => {

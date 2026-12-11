@@ -20,6 +20,7 @@ import { resolvePageGate } from '../src/lib/page-access';
 // tab and carry the tab's read.
 const GATED: Record<string, string> = {
   '/dashboard/usage?tab=quotas': 'quotas:read',
+  '/dashboard/usage?tab=storage': 'quotas:read',
   '/dashboard/reports': 'reports:read',
   '/dashboard/usage?tab=billing': 'billing:read',
   '/dashboard/inbox?tab=messages': 'messages:read',
@@ -186,7 +187,7 @@ describe('Teams entry point', () => {
       expect({ href, gates }).toEqual({ href, gates: gates.map(() => gates[0]) });
     }
     // Members is a merged page: it opens for a holder of ANY of its tabs.
-    expect(resolvePageGate('/dashboard/members')).toEqual({ anyOf: [{ permission: 'members:manage' }, { permission: 'members:manage' }, { permission: 'roles:manage' }, { permission: 'invitations:manage' }] });
+    expect(resolvePageGate('/dashboard/members')).toEqual({ anyOf: [{ permission: 'members:manage' }, { permission: 'roles:manage' }, { permission: 'invitations:manage' }] });
   });
 
   it('keys a page gate by its own entry, never by a link to one of its tabs', () => {

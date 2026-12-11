@@ -26,8 +26,11 @@
  * Metrics (bounded labels): `plugin_tidy_versions_total{outcome}` (warned |
  * deactivated | retired | reactivated | kept), `plugin_tidy_skipped_total{reason}`
  * (decide.ts TIDY_SKIP_REASONS), `plugin_tidy_failed_total{stage}` (select |
- * notify | deactivate | retire | reactivate | use_stamp). Audits:
+ * notify | deactivate | retire | reactivate | use_stamp | summary). Audits:
  * `plugin.tidy.warned` / `.deactivated` / `.retired` (system actor), `.kept`.
+ *
+ * Every preview and every real per-org run records the org's summary
+ * (summary.ts), which `GET /plugins/tidy/summary` reads instead of planning.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -45,6 +48,7 @@ import { TIDY_DIGEST_INTERVAL_DAYS, tidyOperatorEnabled } from './config.js';
 import { decideTidy, type TidyDecision, type TidySkipReason, type TidyState } from './decide.js';
 import { orgVersionFacts, type TidyVersionFacts } from './facts.js';
 import { readTidySettings, writeTidySettings, type AutoTidyMode, type TidySettings } from './settings.js';
+import { recordTidySummary } from './summary.js';
 import { clockRestartSet } from './usage.js';
 import { autoRemovalProtection } from '../../helpers/auto-removal.js';
 import { refundPluginSlot } from '../../helpers/quota-refund.js';
@@ -421,7 +425,9 @@ export const TIDY_PREVIEW_MEASURE_TIMEOUT_MS = 8_000;
 
 /** The preview: one org's dry run, with the bytes tidying would free. Works whatever the operator switch says. */
 export async function tidyPreview(orgId: string, opts: { now?: Date; measureTimeoutMs?: number } = {}): Promise<TidyOrgReport> {
-  return tidyOrg(orgId, opts.now ?? new Date(), { dryRun: true, measureTimeoutMs: opts.measureTimeoutMs ?? TIDY_PREVIEW_MEASURE_TIMEOUT_MS });
+  const report = await tidyOrg(orgId, opts.now ?? new Date(), { dryRun: true, measureTimeoutMs: opts.measureTimeoutMs ?? TIDY_PREVIEW_MEASURE_TIMEOUT_MS });
+  await recordTidySummary(report, 'preview');
+  return report;
 }
 
 /**
@@ -443,7 +449,9 @@ export async function runTidyPass(opts: { dryRun: boolean; now?: Date; orgIds?: 
   for (const orgId of orgIds) {
     if (opts.signal?.aborted) break;
     try {
-      result.orgs.push(await tidyOrg(orgId, now, { dryRun: opts.dryRun, quotaService: opts.quotaService }));
+      const report = await tidyOrg(orgId, now, { dryRun: opts.dryRun, quotaService: opts.quotaService });
+      result.orgs.push(report);
+      if (!opts.dryRun) await recordTidySummary(report, 'run');
     } catch (err) {
       incCounter(TIDY_FAILED_COUNTER, { stage: 'select' });
       logger.warn('Tidy pass skipped an org', { orgId, error: errorMessage(err) });

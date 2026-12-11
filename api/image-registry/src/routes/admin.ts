@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from 'crypto';
 import {
   sendSuccess,
   sendBadRequest,
@@ -13,11 +14,16 @@ import {
   requireSystemOrgPermission,
   createLogger,
   validateBody,
+  errorMessage,
+  withTimeout,
 } from '@pipeline-builder/api-core';
 import { withRoute } from '@pipeline-builder/api-server';
 import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
-import { runRegistryGc } from '../services/registry-gc.js';
+import { tunables } from '../config/tunables.js';
+import { gcOutcome, listGcRuns, recordGcRun, type GcRunRecord } from '../services/gc-history.js';
+import { protectedTagNames } from '../services/protected-tags.js';
+import { DEFAULT_GC_MAX_AGE_DAYS, runRegistryGc, type GcResult } from '../services/registry-gc.js';
 import { computeStorageUsage } from '../services/storage-usage.js';
 import { canReadRepo } from './images/repo-access.js';
 
@@ -30,6 +36,30 @@ const logger = createLogger('admin-routes');
  */
 function normalizePrefix(p: string): string {
   return p.endsWith('/') ? p : `${p}/`;
+}
+
+/**
+ * Bound on each storage measurement a manual GC takes for its `bytesFreed`. The
+ * measurement is a nicety on the run record: past this it is dropped (null),
+ * never allowed to hold the GC up for long.
+ */
+const BYTES_MEASURE_TIMEOUT_MS = 30_000;
+
+/** Runs the status view lists (the store keeps more, for lastRun/lastPreview). */
+const STATUS_RUNS_LIMIT = 20;
+
+/** Bound on the status route's history read. */
+const HISTORY_READ_TIMEOUT_MS = 2_000;
+
+/** The namespace's storage rollup in bytes, or null when it fails, is incomplete or is too slow. */
+async function measureBytes(prefix: string, force: boolean): Promise<number | null> {
+  try {
+    const usage = await withTimeout(force ? computeStorageUsage(prefix, { force: true }) : computeStorageUsage(prefix), BYTES_MEASURE_TIMEOUT_MS, `storage rollup ${prefix}`);
+    return usage.incomplete ? null : usage.bytes;
+  } catch (err) {
+    logger.warn('GC bytesFreed measurement failed', { prefix, error: errorMessage(err) });
+    return null;
+  }
 }
 
 const GcSchema = z.object({
@@ -78,6 +108,33 @@ export function createAdminRoutes(): Router {
     return sendSuccess(res, 200, usage);
   }));
 
+  // GET /api/admin/gc/status — the GC configuration and its recent runs (manual
+  // and scheduled). A READ, but gated exactly like POST /gc: the history names
+  // every tenant namespace that was pruned and who pruned it. Not audited.
+  router.get('/gc/status', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, withRoute(async ({ res, ctx }) => {
+    let stored: GcRunRecord[];
+    try {
+      stored = await withTimeout(listGcRuns(), HISTORY_READ_TIMEOUT_MS, 'GC run history read');
+    } catch (err) {
+      logger.warn('GC run history unreadable', { error: errorMessage(err) });
+      return sendError(res, 503, 'GC run history is unavailable', ErrorCode.SERVICE_UNAVAILABLE);
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    ctx.log('COMPLETED', 'Read GC status', { runs: stored.length });
+    return sendSuccess(res, 200, {
+      scheduler: {
+        enabled: tunables.gc.enabled,
+        intervalHours: tunables.gc.intervalHours,
+        maxAgeDays: tunables.gc.maxAgeDays,
+      },
+      protectedTags: [...protectedTagNames()].sort(),
+      lastRun: stored.find((r) => !r.dryRun) ?? null,
+      // A dry run's candidates are the images past retention when it ran.
+      lastPreview: stored.find((r) => r.dryRun) ?? null,
+      runs: stored.slice(0, STATUS_RUNS_LIMIT),
+    });
+  }));
+
   // POST /api/admin/gc — prune old manifests under a repo namespace.
   // Body: { prefix: 'org-acme/', maxAgeDays: 30, dryRun: false }
   router.post('/gc', requirePermission('registry:purge') as RequestHandler, requireAssurance({ minAssurance: 2 }) as RequestHandler, audited('registry.gc'), withRoute(async ({ req, res, ctx }) => {
@@ -85,20 +142,71 @@ export function createAdminRoutes(): Router {
     if (!validation.ok) return sendBadRequest(res, validation.error, ErrorCode.VALIDATION_ERROR);
     const { prefix, maxAgeDays, dryRun } = validation.value;
 
-    const result = await runRegistryGc({
-      prefix: normalizePrefix(prefix),
-      ...(maxAgeDays !== undefined && { maxAgeDays }),
-      ...(dryRun !== undefined && { dryRun }),
-      // Attribute the manual GC to the calling sysadmin; the scheduler path
-      // leaves these unset so runRegistryGc falls back to actorId 'system'.
-      ...(req.user?.sub && { actorId: req.user.sub }),
-      ...(req.user?.email && { actorEmail: req.user.email }),
-      ...(req.user?.organizationId && { actorOrgId: req.user.organizationId }),
+    const ns = normalizePrefix(prefix);
+    const effectiveMaxAgeDays = maxAgeDays ?? DEFAULT_GC_MAX_AGE_DAYS;
+    const isDryRun = dryRun === true;
+    const startedAt = new Date().toISOString();
+    // GC removes REFERENCES, so the storage rollup drops as soon as it returns
+    // (disk blobs go later, at the registry's own blob-gc). A cached "before"
+    // reading is fine; the "after" one is forced. Dry runs change nothing.
+    const bytesBefore = isDryRun ? null : await measureBytes(ns, false);
+
+    let result: GcResult;
+    const record = (over: Partial<GcRunRecord>): Promise<void> => recordGcRun({
+      id: randomUUID(),
+      trigger: 'manual',
+      prefix: ns,
+      dryRun: isDryRun,
+      maxAgeDays: effectiveMaxAgeDays,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      by: { id: req.user?.sub ?? 'unknown', ...(req.user?.email && { email: req.user.email }) },
+      reposScanned: 0,
+      candidates: 0,
+      manifestsDeleted: 0,
+      companionsDeleted: 0,
+      bytesFreed: null,
+      outcome: 'failed',
+      ...over,
+    });
+    try {
+      result = await runRegistryGc({
+        prefix: ns,
+        maxAgeDays: effectiveMaxAgeDays,
+        ...(dryRun !== undefined && { dryRun }),
+        // Attribute the manual GC to the calling sysadmin; the scheduler path
+        // leaves these unset so runRegistryGc falls back to actorId 'system'.
+        ...(req.user?.sub && { actorId: req.user.sub }),
+        ...(req.user?.email && { actorEmail: req.user.email }),
+        ...(req.user?.organizationId && { actorOrgId: req.user.organizationId }),
+      });
+    } catch (err) {
+      await record({ outcome: 'failed', error: errorMessage(err) });
+      throw err;
+    }
+
+    let bytesFreed: number | null = null;
+    if (!isDryRun && bytesBefore !== null) {
+      if (result.deleted === 0 && result.companionsDeleted === 0) {
+        bytesFreed = 0;
+      } else {
+        const bytesAfter = await measureBytes(ns, true);
+        // A push landing during the run can grow the rollup: that is not a negative free.
+        bytesFreed = bytesAfter === null ? null : Math.max(0, bytesBefore - bytesAfter);
+      }
+    }
+    await record({
+      reposScanned: result.reposScanned,
+      candidates: result.candidates,
+      manifestsDeleted: result.deleted,
+      companionsDeleted: result.companionsDeleted,
+      bytesFreed,
+      outcome: gcOutcome(result),
     });
 
     logger.info('Registry GC run', {
-      prefix,
-      maxAgeDays,
+      prefix: ns,
+      maxAgeDays: effectiveMaxAgeDays,
       dryRun,
       reposScanned: result.reposScanned,
       candidates: result.candidates,

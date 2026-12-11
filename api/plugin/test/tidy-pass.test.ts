@@ -47,6 +47,7 @@ jest.unstable_mockModule('../src/services/storage-reclaim.js', () => ({ imageMar
 const { runTidyPass, tidyPreview, createTidyScheduler } = await import('../src/services/tidy/pass.js');
 const { keepVersion, recordPluginUse, setNeverTidy, resetUseThrottleForTests } = await import('../src/services/tidy/usage.js');
 const { writeTidySettings, readTidySettings } = await import('../src/services/tidy/settings.js');
+const { readTidySummary } = await import('../src/services/tidy/summary.js');
 const { pluginService } = await import('../src/services/plugin-service.js');
 const { setEcosystemNotifyClientForTests } = await import('../src/services/ecosystem-notifications.js');
 
@@ -91,7 +92,7 @@ beforeEach(async () => {
   sent.length = 0;
   inUse.clear();
   await raw.exec(`
-    DELETE FROM plugin_retention_settings; DELETE FROM plugin_installs; DELETE FROM plugin_listing_versions; DELETE FROM plugin_listings;
+    DELETE FROM plugin_retention_settings; DELETE FROM plugin_tidy_summaries; DELETE FROM plugin_installs; DELETE FROM plugin_listing_versions; DELETE FROM plugin_listings;
     DELETE FROM publishers WHERE handle = 'acme'; DELETE FROM plugin_vuln_exposure; DELETE FROM pipeline_remediation_upgrades;
     DELETE FROM pipeline_plugin_resolution; DELETE FROM pipeline_step_manifests; DELETE FROM pipelines;
     DELETE FROM ecosystem_notification_queue; DELETE FROM plugin_security_notification_prefs; DELETE FROM plugins;`);
@@ -465,4 +466,72 @@ describe('the preview', () => {
     expect(preview.totals.bytesFreed).toBeNull();
     expect(preview.totals.warn).toBe(2);
   }, 5_000);
+});
+
+describe('the last-tidy summary (GET /plugins/tidy/summary reads it; nothing recomputes it)', () => {
+  const staleOf = (t: any) => t.warn + t.warnQueued + t.warned + t.deactivate + t.deactivated + t.retire;
+  /** Hide a table for the length of `fn`, so every query against it throws. */
+  async function withoutTable<T>(table: string, fn: () => Promise<T>): Promise<T> {
+    await raw.exec(`ALTER TABLE ${table} RENAME TO ${table}_hidden`);
+    try { return await fn(); } finally { await raw.exec(`ALTER TABLE ${table}_hidden RENAME TO ${table}`); }
+  }
+
+  it('is null before any computation; the preview records its counts, and only for its own org', async () => {
+    expect(await readTidySummary(A)).toBeNull();
+    mockImageBytes.mockResolvedValueOnce(new Map([['lint@1.0.0', 1000], ['lint@0.7.0', 24]]));
+    const preview = await tidyPreview(A, { now: T0 });
+    expect(staleOf(preview.totals)).toBeGreaterThan(0);
+    expect(await readTidySummary(A)).toEqual({
+      source: 'preview',
+      generatedAt: T0.toISOString(),
+      mode: 'notify',
+      staleVersions: staleOf(preview.totals),
+      retiring: preview.totals.retire,
+      bytesFreed: 1024,
+      measured: true,
+    });
+    expect(await readTidySummary(B)).toBeNull();
+    // Unmeasured: null bytes, not 0.
+    await tidyPreview(A, { now: at(1) });
+    expect(await readTidySummary(A)).toMatchObject({ generatedAt: at(1).toISOString(), bytesFreed: null, measured: false });
+  });
+
+  it('a real run records each org\'s summary with the versions it actually retired; a dry run records nothing', async () => {
+    await writeTidySettings(A, { autoTidy: 'on' }, 'u-admin');
+    await run(0, true);
+    expect(await readTidySummary(A)).toBeNull();
+    await run(0);
+    await run(7);
+    const retire = orgReport(await run(37));
+    expect(retire.versions.filter((v: any) => v.action === 'retired')).toHaveLength(2);
+    expect(await readTidySummary(A)).toEqual({
+      source: 'run',
+      generatedAt: at(37).toISOString(),
+      mode: 'on',
+      staleVersions: staleOf(retire.totals),
+      retiring: 2,
+      bytesFreed: null,
+      measured: false,
+    });
+  });
+
+  it('keeps the newest computation: an older one finishing late does not overwrite it', async () => {
+    await run(5);
+    await tidyPreview(A, { now: at(2) });
+    expect(await readTidySummary(A)).toMatchObject({ source: 'run', generatedAt: at(5).toISOString() });
+  });
+
+  it('a preview that throws records nothing', async () => {
+    await expect(withoutTable('plugin_retention_settings', () => tidyPreview(A, { now: T0 }))).rejects.toThrow();
+    expect(await readTidySummary(A)).toBeNull();
+  });
+
+  it('a failed write never fails the preview or the run: logged and counted', async () => {
+    const preview = await withoutTable('plugin_tidy_summaries', () => tidyPreview(A, { now: T0 }));
+    expect(preview.totals.warn).toBe(2);
+    const result = await withoutTable('plugin_tidy_summaries', () => run(0));
+    expect(orgReport(result).versions.some((v: any) => v.action === 'warned')).toBe(true);
+    expect(counted('plugin_tidy_failed_total', { stage: 'summary' })).toBe(2);
+    expect(await readTidySummary(A)).toBeNull();
+  });
 });

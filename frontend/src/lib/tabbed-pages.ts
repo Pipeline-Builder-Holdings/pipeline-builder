@@ -6,7 +6,7 @@
  *
  *   Inbox           /dashboard/inbox?tab=notifications|messages|access-requests
  *   Members         /dashboard/members?tab=members|teams|roles|invitations
- *   Usage & billing /dashboard/usage?tab=quotas|billing
+ *   Usage & billing /dashboard/usage?tab=quotas|storage|billing
  *
  * Each tab has its own gate. The PAGE opens for whoever may see
  * any of its tabs (`page-access.ts` derives that from this table), and shows only
@@ -43,6 +43,9 @@ export const TABBED_PAGES: Readonly<Record<string, readonly PageTab[]>> = {
   ],
   [USAGE_PATH]: [
     { id: 'quotas', label: 'Quotas', permission: 'quotas:read' },
+    // A summary of every cleanup tool, each card behind its tool's own gate
+    // (lib/storage-cleanup.ts); the tab itself rides the quota read its header uses.
+    { id: 'storage', label: 'Storage & cleanup', permission: 'quotas:read' },
     { id: 'billing', label: 'Billing', permission: 'billing:read', requiresBillingEnabled: true },
   ],
 };

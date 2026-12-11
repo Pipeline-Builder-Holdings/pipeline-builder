@@ -57,6 +57,7 @@ function safeName(name: string): string {
 /**
  * Attachment routes:
  *   POST /messages/attachments        — upload one file (returns metadata + id)
+ *   GET  /messages/attachments/usage   — the org's attachment storage totals
  *   GET  /messages/attachments/:id     — download a file (visibility-gated)
  *
  * Flow: the client uploads a file, gets an id back, then includes that id in the
@@ -209,6 +210,25 @@ export function createAttachmentRoutes(): Router {
     requirePermission('messages:read'),
     audited('message.attachment.upload'),
     ...uploadChain('support'),
+  );
+
+  // -- Storage usage ----------------------------------------------------------
+  /**
+   * Read-only totals for the storage overview: the caller org's attached files
+   * on live messages, and on soft-deleted ones (freed when those are purged).
+   * Viewer-scoped exactly like the inbox (see MessageService.getAttachmentUsage).
+   * Registered BEFORE `/attachments/:id` so `usage` is never read as an id.
+   */
+  router.get(
+    '/attachments/usage',
+    ...createAuthenticatedWithOrgRoute(),
+    requirePermission('messages:read'),
+    withRoute(async ({ res, orgId }) => {
+      const usage = await messageService.getAttachmentUsage(orgId);
+      // Per-viewer figures: never let a proxy share them across users.
+      res.setHeader('Cache-Control', 'private, no-store');
+      return sendSuccess(res, 200, usage);
+    }),
   );
 
   // -- Download ---------------------------------------------------------------
