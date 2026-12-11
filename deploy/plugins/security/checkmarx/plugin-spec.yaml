@@ -6,7 +6,7 @@ keywords:
   - enterprise
   - vulnerability
 category: security
-version: 1.1.6
+version: 1.1.7
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -111,6 +111,7 @@ network:
     - "iam.checkmarx.net"
     - "*.iam.checkmarx.net"
 changelog: |
+  1.1.7: Pin refresh 2026-12-11 — Checkmarx One CLI rebuilt with the base's Go 1.27.5 (clears stdlib GO-2026-7052, GO-2026-7038).
   1.1.6: KICS fails on critical findings too: CX_SEVERITY_THRESHOLD defaults to critical,high (KICS 2 rates some findings critical, which "high" alone let pass). Declares a scan threshold floor (policyEnv): the list must keep critical and high (refused SCAN_THRESHOLD_BELOW_FLOOR).
   1.1.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.1.4: Pin refresh 2026-12-02 — Checkmarx AST CLI 2.3.73.

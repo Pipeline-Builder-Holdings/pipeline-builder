@@ -72,9 +72,9 @@ Source -> Synth -> SecurityScan
 
 ## Key Configuration
 
-- **`bandit`** runs as a **`pre`** step at `BANDIT_SEVERITY` **medium** with
-  **`warn`** failure behavior (findings do not block the pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+- **`bandit`** runs as a **`pre`** step at `BANDIT_SEVERITY` **medium**; a
+  finding at medium or above fails the pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source branch is **`master`** (this repo's default)
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 

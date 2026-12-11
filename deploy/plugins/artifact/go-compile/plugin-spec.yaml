@@ -6,7 +6,7 @@ keywords:
   - cross-compilation
   - compile
 category: artifact
-version: 1.0.3
+version: 1.0.4
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 20
@@ -48,6 +48,7 @@ network:
     - "proxy.golang.org"
     - "sum.golang.org"
 changelog: |
+  1.0.4: Pin refresh 2026-12-11 — Rebuilt on the refreshed base images (Go 1.27.5; clears stdlib GO-2026-7052, GO-2026-7038).
   1.0.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.2: Pin refresh 2026-11-18 — Rebuilt on the refreshed base images (Ubuntu 26.10 digest refresh).
   1.0.1: Pin refresh 2026-11-13 — Rebuilt on the refreshed base images (Go 1.27.4).

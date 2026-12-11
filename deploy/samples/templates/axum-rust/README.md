@@ -1,15 +1,15 @@
 # Axum Rust Template
 
-**Repository:** [ChiefTechDev/Rust-Axum-Hello-World](https://github.com/ChiefTechDev/Rust-Axum-Hello-World)
+**Repository:** [Pipeline-Builder-Holdings/Rust-Axum-Hello-World](https://github.com/Pipeline-Builder-Holdings/Rust-Axum-Hello-World), our fork of [ChiefTechDev/Rust-Axum-Hello-World](https://github.com/ChiefTechDev/Rust-Axum-Hello-World) with its dependencies updated so every step in this template passes
 **Language:** Rust
 **Build Tool:** Cargo
 
 ## Overview
 
 A golden-path template for a minimal Axum (Rust) hello-world web app. The pipeline it
-produces builds with Cargo and runs a dependency advisory audit plus secret
-scanning — a compact starting point you can extend with test, quality, and
-container-packaging stages.
+produces builds, tests and lints the crate with Cargo and runs a dependency
+advisory audit plus secret scanning — a compact starting point you can extend with
+coverage and container-packaging stages.
 
 ## Prerequisites
 
@@ -63,7 +63,7 @@ inputs there.
 
 | Stage | Plugins | Purpose |
 |-------|---------|---------|
-| **BuildAndPackage** | `rust` | Build the crate with Cargo |
+| **BuildAndPackage** | `rust` | `cargo build --release`, `cargo test --release`, `cargo clippy -- -D warnings` and `cargo fmt -- --check`; any of them failing fails the step |
 | **SecurityScan** | `cargo-audit`, `git-secrets` | RustSec advisory audit and secret scanning |
 
 ## Pipeline Flow
@@ -75,17 +75,18 @@ Source -> Synth -> BuildAndPackage -> SecurityScan
 ## Key Configuration
 
 - **`rust`** build runs as a **`pre`** step on a **MEDIUM** CodeBuild compute type
-  with a **30-minute** timeout (Cargo builds are compile-heavy)
-- **`cargo-audit`** runs as a **`pre`** step with **`warn`** failure behavior
-  (RustSec advisories do not block the pipeline)
-- **`git-secrets`** runs as a **`post`** step, also with **`warn`** failure behavior
+  with a **30-minute** timeout (Cargo builds are compile-heavy). Unformatted code
+  or a clippy warning fails the build, so run `cargo fmt` and `cargo clippy` locally
+  before pushing
+- **`cargo-audit`** runs as a **`pre`** step; a RustSec vulnerability fails the
+  pipeline
+- **`git-secrets`** runs as a **`post`** step; a detected secret fails the pipeline
 - Source trigger is **`NONE`** (deploy/run the pipeline manually rather than on push)
 
 ## Extending This Template
 
 Common next steps — edit `props.stages` in your own copy, or in the generated props:
 
-- **Tests** — `cargo test` (and `cargo llvm-cov` for coverage)
-- **Code quality** — `cargo clippy` and `cargo fmt --check`
+- **Coverage** — `cargo llvm-cov` (tests, clippy and `fmt --check` already run in the build step)
 - **Container image** — a `docker-build` stage that packages the release binary into
   a distroless image

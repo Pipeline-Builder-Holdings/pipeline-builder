@@ -15,9 +15,9 @@ ARG DOCKLE_COMMIT=54368575d2a0c34a82fb05c904b8207284a64891
 ARG COMPRESS_VERSION=1.20.5
 ARG SELINUX_VERSION=1.15.1
 # Same pinned toolchain as api/plugin's tools stage.
-# Digest moved in lockstep with api/plugin + api/image-registry (2026-11-18:
-# upstream re-pushed golang:1.27.4-alpine onto alpine 3.24). Builder stage only; dockle is a static CGO_ENABLED=0 binary.
-ARG GO_IMAGE=golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+# Digest moved in lockstep with api/plugin + api/image-registry (2026-12-11:
+# go1.27.5, on alpine 3.25). Builder stage only; dockle is a static CGO_ENABLED=0 binary.
+ARG GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 
 FROM hadolint/hadolint:v${HADOLINT_VERSION} AS hadolint-src
 

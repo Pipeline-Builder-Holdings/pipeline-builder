@@ -6,7 +6,7 @@ keywords:
   - vulnerability
   - cve
 category: security
-version: 1.0.4
+version: 1.0.5
 pluginType: CodeBuildStep
 computeType: SMALL
 timeout: 15
@@ -48,6 +48,7 @@ network:
     - "sum.golang.org"
     - "vuln.go.dev"
 changelog: |
+  1.0.5: Pin refresh 2026-12-11 — Rebuilt on the refreshed base images (Go 1.27.5; clears stdlib GO-2026-7052, GO-2026-7038).
   1.0.4: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.3: Pin refresh 2026-11-25 — Rebuilt on the refreshed base images (Ubuntu 26.10 security updates).
   1.0.2: Pin refresh 2026-11-18 — govulncheck 1.10.0.

@@ -6,7 +6,7 @@ keywords:
   - dependency-scan
   - cve
 category: security
-version: 1.0.6
+version: 1.0.7
 pluginType: CodeBuildStep
 computeType: MEDIUM
 timeout: 30
@@ -82,6 +82,7 @@ network:
     - "pypi.org"
     - "files.pythonhosted.org"
 changelog: |
+  1.0.7: Pin refresh 2026-12-11 — Rebuilt on the refreshed base images (Go 1.27.5; clears stdlib GO-2026-7052, GO-2026-7038).
   1.0.6: Declares a scan threshold floor (policyEnv): a pipeline step may set DC_FAIL_ON_CVSS lower (stricter), never above 7 (refused SCAN_THRESHOLD_BELOW_FLOOR). No change to what runs.
   1.0.5: failureBehavior is now fail, as every security plugin runs — a failed scan stops the pipeline. No change to what runs.
   1.0.4: Pin refresh 2026-12-02 — Node.js 26.14.0.

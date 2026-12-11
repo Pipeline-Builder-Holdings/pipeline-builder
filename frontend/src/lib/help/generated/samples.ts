@@ -1,6 +1,6 @@
 // GENERATED FROM docs/samples.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e7058cb740853706845dcc210989bf2ffe190d441be48b307d057c696a920d2b
+// SOURCE-SHA256: 7541756d89d31b8d3c6b268187ed5f80ac380a84ffccbfd2365b7cc4f01a3548
 // SPDX-License-Identifier: Apache-2.0
 import { FolderGit2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -209,7 +209,7 @@ export const samplesTopic: HelpTopic = {
             [
               "react-javascript",
               "JS/TS",
-              "sitek94/vite-deploy-demo",
+              "Pipeline-Builder-Holdings/vite-deploy-demo (fork of sitek94/vite-deploy-demo)",
               "Build, Security"
             ],
             [
@@ -227,19 +227,19 @@ export const samplesTopic: HelpTopic = {
             [
               "gin-golang",
               "Go",
-              "lamhotsimamora/Hello-World-Golang-Gin",
+              "Pipeline-Builder-Holdings/Hello-World-Golang-Gin (fork of lamhotsimamora/Hello-World-Golang-Gin)",
               "Build, Security"
             ],
             [
               "axum-rust",
               "Rust",
-              "ChiefTechDev/Rust-Axum-Hello-World",
+              "Pipeline-Builder-Holdings/Rust-Axum-Hello-World (fork of ChiefTechDev/Rust-Axum-Hello-World)",
               "Build, Security"
             ],
             [
               "rails-ruby",
               "Ruby",
-              "m9sh/hello-world-rails",
+              "Pipeline-Builder-Holdings/hello-world-rails (fork of m9sh/hello-world-rails)",
               "Security"
             ],
             [

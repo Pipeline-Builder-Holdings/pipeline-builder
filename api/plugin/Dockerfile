@@ -7,7 +7,7 @@ ARG NODE_IMAGE=node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0
 # binaries lag the Go security train badly — the prebuilt cosign v2.6.5 carried 3
 # Critical / 19 High and crane v0.20.2 (Go 1.21.12) 2 Critical — so every Go
 # binary this image ships is compiled here from verified source instead.
-ARG GO_IMAGE=golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
+ARG GO_IMAGE=golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
 # Every tool is pinned by BOTH its upstream release tag and the commit that tag
 # must resolve to: the clone is checked against <TOOL>_COMMIT and the build fails
 # on a mismatch, so a retagged release cannot change what gets the plugin-signing
@@ -120,7 +120,7 @@ RUN set -e; \
 #      already resolves them.
 #
 #   The stdlib criticals GO-2026-6612 / GO-2026-6604 come from the toolchain,
-#   fixed by GO_IMAGE 1.27.4.
+#   fixed by the GO_IMAGE toolchain (1.27.2+; now 1.27.5).
 RUN for t in buildkit crane cosign syft grype; do cp "/src/$t/go.mod" "/tmp/$t.mod" && cp "/src/$t/go.sum" "/tmp/$t.sum"; done \
     && cd /src/crane && go get -modfile=/tmp/crane.mod github.com/klauspost/compress@v1.20.3 \
     && cd /src/cosign && go get -modfile=/tmp/cosign.mod github.com/klauspost/compress@v1.20.3
