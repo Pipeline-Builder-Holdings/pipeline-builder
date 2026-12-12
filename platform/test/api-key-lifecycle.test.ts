@@ -513,6 +513,10 @@ describe('revoke — scoped to the owner', () => {
 });
 
 describe('rotateServiceAccountKey — a credential replacing itself', () => {
+  // Creation dates relative to now: a rotation refuses a successor that would outlive
+  // the presented key's ORIGINAL lifetime (createdAt -> expiresAt, capped at the max),
+  // so a fixed calendar date turned these keys over-age as the year went on.
+  const daysAgo = (d: number) => new Date(Date.now() - d * DAY * 1000);
   const sa = (over: Record<string, any> = {}) => seedKey({
     prefix: 'pb_sa',
     userId: null,
@@ -584,8 +588,8 @@ describe('rotateServiceAccountKey — a credential replacing itself', () => {
   });
 
   it('PRUNES the oldest PREDECESSOR at the cap — never the key being presented', async () => {
-    const siblings = [1, 2, 3, 4].map((n) => sa({ createdAt: new Date(`2026-0${n}-01T00:00:00.000Z`), name: `sib${n}` }));
-    const { raw, rec } = sa({ createdAt: new Date('2026-05-01T00:00:00.000Z'), name: 'presented' });
+    const siblings = [1, 2, 3, 4].map((n) => sa({ createdAt: daysAgo(100 - n * 10), name: `sib${n}` }));
+    const { raw, rec } = sa({ createdAt: daysAgo(50), name: 'presented' });
 
     const ok = await apiKeyService.rotateServiceAccountKey(raw) as any;
 
@@ -595,8 +599,8 @@ describe('rotateServiceAccountKey — a credential replacing itself', () => {
   });
 
   it('never prunes a sibling NEWER than the presented key — a stale key cannot clear out its successors', async () => {
-    const { raw, rec } = sa({ createdAt: new Date('2026-01-01T00:00:00.000Z'), name: 'stale' });
-    const newer = [2, 3, 4, 5].map((n) => sa({ createdAt: new Date(`2026-0${n}-01T00:00:00.000Z`), name: `sib${n}` }));
+    const { raw, rec } = sa({ createdAt: daysAgo(90), name: 'stale' });
+    const newer = [2, 3, 4, 5].map((n) => sa({ createdAt: daysAgo(100 - n * 10), name: `sib${n}` }));
 
     expect(await apiKeyService.rotateServiceAccountKey(raw)).toMatchObject({ ok: false, reason: 'key_limit' });
     expect(rec.revoked).toBe(false);
