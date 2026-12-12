@@ -526,6 +526,19 @@
     @apply text-base py-2.5;
   }
 
+  /* A read-only value (the Input component adds this for `readOnly`): a muted
+     well instead of an editable box, so a fixed field doesn't invite typing. It
+     stays focusable and selectable for copying; focus shows a plain outline, not
+     the brand "type here" ring. */
+  .input-readonly {
+    background-color: var(--pb-surface-muted);
+    border-color: transparent;
+    color: var(--pb-text-muted);
+    @apply cursor-default focus:border-transparent focus:ring-0
+           focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2
+           focus-visible:outline-[color:var(--pb-ring)];
+  }
+
   .input-error {
     border-color: color-mix(in srgb, var(--pb-danger) 60%, var(--pb-border) 40%);
   }
