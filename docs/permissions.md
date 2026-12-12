@@ -371,6 +371,30 @@ owner of the system org included, with `RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN`.
 Any holder can see the rosters read-only. Ecosystem Manager has its own roster on
 the **Ecosystem** console, beside the queue it governs; it is the same component.
 
+**Who should be a Super Admin.** As few people as can run the platform, and
+never more than you would trust with every tenant's data:
+
+1. **Two Super Admins.** The operator who runs the deployment, plus a second
+   account for break-glass, so losing one account (a lost passkey, someone
+   leaving) doesn't lock the platform out. Both sign in with a passkey; SSO
+   refuses Super Admins, so they don't depend on an outside identity provider.
+2. **Not also Admin.** A Super Admin already holds every permission, so the
+   Admin Role adds nothing. The reverse matters more: inside the system org,
+   Admin (or owner) grants **no** authority over the system org's own settings,
+   members or Roles. Those are Super Admin only (`canManageOrgScope`). The
+   dashboard hides the system org's settings cards and its member, team and Role
+   management controls from a system-org Admin who isn't a Super Admin; the member
+   list and the Roles stay readable, as the platform allows.
+3. **Everyone else gets job Roles.** Staff who operate the platform get the job
+   Roles above from the **Platform staffing** panel, not the flag.
+4. **Day-to-day pipeline work happens in an ordinary organization**, where the
+   operator is an Admin like any customer, not in the system org. That keeps
+   Super Admin authority out of routine sessions and shows the org's settings,
+   connectors and billing exactly as a customer sees them.
+
+The first account created on a fresh install becomes Super Admin automatically;
+grant the second through the route below.
+
 **Super Admin is deliberately not on that panel.** Granting it goes through
 `POST /admin/users/:id/grants`, which needs a step-up earned by a second factor
 and flips `User.isSuperAdmin`. A dropdown beside four job Roles would make

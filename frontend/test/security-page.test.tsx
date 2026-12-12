@@ -247,6 +247,32 @@ describe('Security — one page, four answers', () => {
     await postureSettled();
   });
 
+  // Platform's `canManageOrgScope` refuses the SYSTEM org's service accounts to
+  // anyone but a super admin, whatever permission they hold inside it.
+  it('hides the system org\'s service accounts from a system-org admin who is not a super admin', async () => {
+    mockAuthGuard({
+      user: { id: 'u1', organizationId: '000000000000000000000001', permissions: ['service_accounts:manage'] },
+      can: (p: string) => p === 'service_accounts:manage',
+    });
+    query = { tab: 'service-accounts' };
+    render(<SecurityPage />);
+    expect(screen.queryByText('service-accounts-section')).not.toBeInTheDocument();
+    expect(await screen.findByText(/only platform super admins manage the system organization/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Service accounts' })).not.toBeInTheDocument());
+    await postureSettled();
+  });
+
+  it('shows the system org\'s service accounts to a super admin there', async () => {
+    mockAuthGuard({
+      isSuperAdmin: true,
+      user: { id: 'u1', organizationId: '000000000000000000000001', permissions: [], isSuperAdmin: true },
+    });
+    query = { tab: 'service-accounts' };
+    render(<SecurityPage />);
+    await waitFor(() => expect(screen.getByText('service-accounts-section')).toBeInTheDocument());
+    await postureSettled();
+  });
+
   it('keeps them visible (disabled by the section) in a read-only session — the list is a read', async () => {
     // `can()` is false for every mutation under read-only impersonation, so
     // gating on it swapped the org's service accounts for "managed by an

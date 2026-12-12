@@ -56,7 +56,7 @@ import { TokenPermissionPicker, permissionsForRequest } from '@/components/setti
 import { StepUpModal } from '@/components/admin/StepUpModal';
 import { useToast } from '@/components/ui/Toast';
 import api from '@/lib/api';
-import { hasPermission } from '@/lib/auth-helpers';
+import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
 import { formatDateTime } from '@/lib/format';
 import { decodeJwt, formatTimestamp, isExpired, expiresIn } from '@/lib/jwt';
 import { redactString, redactDetails } from '@/lib/redact';
@@ -86,7 +86,10 @@ export default function SecurityPage() {
   // holds (the list is a GET). `ServiceAccountsSection` takes `readOnly` and
   // disables its writes; gating on `can()` swapped the whole tab for "managed
   // by an administrator" during an investigation.
-  const canManageServiceAccounts = hasPermission(user, 'service_accounts:manage');
+  // In the SYSTEM org they also need a super admin: platform's
+  // `canManageOrgScope` refuses them to anyone else (`canManageActiveOrg`).
+  const canManageServiceAccounts = canManageActiveOrg(user, 'service_accounts:manage');
+  const systemOrgRefuses = hasPermission(user, 'service_accounts:manage') && !canManageServiceAccounts;
   // An enrolment-only session (a fresh install's admin, no factor yet) can reach
   // ONLY factor enrolment: platform answers everything else — sessions, the
   // password policy, the org's IdP, access keys — with 403
@@ -174,6 +177,11 @@ export default function SecurityPage() {
             <Anchor id="service-accounts">
               <ServiceAccountsSection orgId={orgId} readOnly={isReadOnly} />
             </Anchor>
+          ) : systemOrgRefuses ? (
+            <Callout variant="warning" title="Service accounts are managed by an administrator">
+              Only platform super admins manage the system organization&apos;s service accounts.
+              Your own credentials are on the other tabs.
+            </Callout>
           ) : (
             <Callout variant="warning" title="Service accounts are managed by an administrator">
               They belong to the organization rather than to you, so changing them needs the

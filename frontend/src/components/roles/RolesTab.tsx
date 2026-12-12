@@ -1,6 +1,7 @@
 import { useState, useId } from 'react';
 import { ShieldCheck, ShieldAlert, Users, UserPlus, UserMinus, Crown, AlertTriangle, Plus, Pencil, Trash2, KeyRound } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
+import { canManageActiveOrg } from '@/lib/auth-helpers';
 import { RoleEditorModal } from '@/components/roles/RoleEditorModal';
 import { useFetch } from '@/hooks/useFetch';
 import { usePagination } from '@/hooks/usePagination';
@@ -60,7 +61,10 @@ export default function RolesTab() {
   // Capability to manage Roles — role admins/owners (via their bundle) and
   // custom-role members granted `roles:manage`. False during a read-only
   // impersonation, which still READS the roles (the page gate allowed it).
-  const canManageRoles = can('roles:manage');
+  // In the SYSTEM org every Role write also needs a super admin: platform's
+  // `canManageOrgScope` refuses it to anyone else (`canManageActiveOrg`), so the
+  // Roles stay readable there, with no control that could only 403.
+  const canManageRoles = can('roles:manage') && canManageActiveOrg(user, 'roles:manage');
   const toast = useToast();
   const orgId = user?.organizationId;
 

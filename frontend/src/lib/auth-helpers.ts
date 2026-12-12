@@ -50,6 +50,20 @@ export function hasPermission(user: User | null, permission: Permission): boolea
 }
 
 /**
+ * Whether `user` may use `permission` to administer their ACTIVE org itself —
+ * its settings, security policies, domains, support contacts, members, teams,
+ * Roles, service accounts, SSO and data export. The frontend twin of
+ * platform's `canManageOrgScope` for the active org: the permission, AND the
+ * active org is not the system org unless the caller is a super admin. The
+ * system org is administered by super admins only; a permission delegated
+ * inside it (the seeded Admin Role included) confers no authority over it, so
+ * a card gated on the permission alone could only ever 403. UI-gating only.
+ */
+export function canManageActiveOrg(user: User | null, permission: Permission): boolean {
+  return hasPermission(user, permission) && (!isSystemOrgActive(user) || isSystemAdmin(user));
+}
+
+/**
  * Whether a permission id denotes a MUTATION (a write) rather than a read.
  *
  * The catalog is `resource:action` with a CLOSED verb vocabulary (see api-core

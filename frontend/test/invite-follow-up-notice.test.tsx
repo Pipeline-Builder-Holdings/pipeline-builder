@@ -28,20 +28,20 @@ beforeEach(() => {
 
 describe('InviteFollowUpNotice', () => {
   it('says what a member does and does not get', async () => {
-    render(<InviteFollowUpNotice orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
     expect(screen.getByText(/read and write on pipelines/i)).toBeInTheDocument();
     expect(screen.getByText(/no publish rights on any catalog/i)).toBeInTheDocument();
     await waitFor(() => expect(getMfaPolicy).toHaveBeenCalled());
   });
 
   it('says what an admin gets instead', async () => {
-    render(<InviteFollowUpNotice orgId="org-1" role="admin" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="org-1" role="admin" hasTeams={false} rolesChosen={0} />);
     expect(screen.getByText(/full administration of this organization/i)).toBeInTheDocument();
     await waitFor(() => expect(getMfaPolicy).toHaveBeenCalled());
   });
 
   it('always names the two follow-ups the invitation cannot carry', async () => {
-    render(<InviteFollowUpNotice orgId="org-1" role="member" hasTeams rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="org-1" role="member" hasTeams rolesChosen={0} />);
     expect(screen.getByRole('link', { name: /roles/i })).toHaveAttribute('href', '/dashboard/members?tab=roles');
     expect(screen.getByText(/needs an existing account/i)).toBeInTheDocument();
     await waitFor(() => expect(getMfaPolicy).toHaveBeenCalled());
@@ -49,7 +49,7 @@ describe('InviteFollowUpNotice', () => {
 
   it('warns that the invitee must enrol when the org requires MFA', async () => {
     getMfaPolicy.mockResolvedValue({ success: true, data: { requireMfa: true, inheritedFromName: 'Acme Root' } });
-    render(<InviteFollowUpNotice orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
     const warning = await screen.findByTestId('invite-mfa-warning');
     expect(warning).toHaveTextContent(/requires two-factor/i);
     expect(warning).toHaveTextContent(/Acme Root/);
@@ -57,14 +57,24 @@ describe('InviteFollowUpNotice', () => {
 
   it('renders the rest of the notice when the MFA policy read is refused', async () => {
     getMfaPolicy.mockRejectedValue(new Error('403 Forbidden'));
-    render(<InviteFollowUpNotice orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
     await waitFor(() => expect(getMfaPolicy).toHaveBeenCalled());
     expect(screen.getByTestId('invite-follow-up')).toBeInTheDocument();
     expect(screen.queryByTestId('invite-mfa-warning')).not.toBeInTheDocument();
   });
 
+  // The read is `org_settings:write` + platform's `canManageOrgScope`: an
+  // invitations-only holder, or a system-org admin who isn't a super admin, can
+  // only be refused — so it is not sent.
+  it('skips the policy read for a viewer who may not read it', async () => {
+    render(<InviteFollowUpNotice canReadMfaPolicy={false} orgId="org-1" role="member" hasTeams={false} rolesChosen={0} />);
+    expect(screen.getByTestId('invite-follow-up')).toBeInTheDocument();
+    await Promise.resolve();
+    expect(getMfaPolicy).not.toHaveBeenCalled();
+  });
+
   it('skips the policy read entirely without an org', () => {
-    render(<InviteFollowUpNotice orgId={undefined} role="admin" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId={undefined} role="admin" hasTeams={false} rolesChosen={0} />);
     expect(getMfaPolicy).not.toHaveBeenCalled();
   });
 });
@@ -76,7 +86,7 @@ describe('InviteFollowUpNotice', () => {
  */
 describe('InviteFollowUpNotice — Roles chosen on the invitation', () => {
   it('stops telling the sender to assign Roles by hand once Roles are selected', async () => {
-    render(<InviteFollowUpNotice orgId="o1" role="member" hasTeams={false} rolesChosen={2} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="o1" role="member" hasTeams={false} rolesChosen={2} />);
     const notice = await screen.findByTestId('invite-follow-up');
 
     expect(notice).toHaveTextContent('they also get the 2 roles selected above');
@@ -85,14 +95,14 @@ describe('InviteFollowUpNotice — Roles chosen on the invitation', () => {
   });
 
   it('singularises one role', async () => {
-    render(<InviteFollowUpNotice orgId="o1" role="member" hasTeams={false} rolesChosen={1} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="o1" role="member" hasTeams={false} rolesChosen={1} />);
     expect(await screen.findByTestId('invite-follow-up')).toHaveTextContent('they also get the role selected above');
   });
 
   // With none chosen it is a PROMPT, not a limitation — the sender can still
   // pick one in the form above.
   it('names the condition when no Roles are selected, and points at the picker', async () => {
-    render(<InviteFollowUpNotice orgId="o1" role="member" hasTeams={false} rolesChosen={0} />);
+    render(<InviteFollowUpNotice canReadMfaPolicy orgId="o1" role="member" hasTeams={false} rolesChosen={0} />);
     const notice = await screen.findByTestId('invite-follow-up');
 
     expect(notice).toHaveTextContent('No roles selected');
@@ -103,7 +113,7 @@ describe('InviteFollowUpNotice — Roles chosen on the invitation', () => {
   // User, which a pending invitee does not have.
   it('keeps the team line either way, because that one has not changed', async () => {
     for (const rolesChosen of [0, 1]) {
-      const { unmount } = render(<InviteFollowUpNotice orgId="o1" role="member" hasTeams rolesChosen={rolesChosen} />);
+      const { unmount } = render(<InviteFollowUpNotice canReadMfaPolicy orgId="o1" role="member" hasTeams rolesChosen={rolesChosen} />);
       expect(await screen.findByTestId('invite-follow-up')).toHaveTextContent('Manage teams');
       unmount();
     }

@@ -21,7 +21,7 @@ import { useFetch } from '@/hooks/useFetch';
 import { useMutation } from '@/hooks/useMutation';
 import { formatError } from '@/lib/constants';
 import api from '@/lib/api';
-import { hasPermission } from '@/lib/auth-helpers';
+import { canManageActiveOrg } from '@/lib/auth-helpers';
 
 /**
  * Access-key management: the one place a person mints, reviews and revokes the
@@ -63,7 +63,9 @@ export function AccessKeysSection({ readOnly }: { readOnly: boolean }) {
   // holds it); `readOnly` disables the revoke. Gating on the mutation-aware
   // `can()` silently dropped the org's machine keys from the list.
   const orgId = user?.organizationId;
-  const canManageServiceAccounts = hasPermission(user, 'service_accounts:manage');
+  // In the SYSTEM org a super admin only (`canManageActiveOrg`, platform's
+  // `canManageOrgScope`), or the listing is a request that can only 403.
+  const canManageServiceAccounts = canManageActiveOrg(user, 'service_accounts:manage');
   const loadKeys = useCallback(async (): Promise<KeyRow[]> => {
     const res = await api.listAccessKeys();
     if (!res.success || !res.data) throw new Error('Failed to load access keys');

@@ -137,6 +137,25 @@ describe('tabbed pages render only the tabs the viewer may see', () => {
     expect(await screen.findByTestId('tab-body')).toHaveTextContent('teams');
   });
 
+  it('Members: no Teams tab in the system org unless the viewer is a super admin', async () => {
+    // Every team write rides platform's `canManageOrgScope`, which refuses the
+    // system org to anyone but a super admin.
+    const SYSTEM_ORG = '000000000000000000000001';
+    const perms = ['members:manage', 'roles:manage', 'invitations:manage'];
+    mockAuthGuard({ user: { id: 'u1', organizationId: SYSTEM_ORG, permissions: perms }, can: (p) => perms.includes(p) });
+    mockRouter({ pathname: '/dashboard/members', query: { tab: 'teams' } });
+    const Page = MembersPage();
+    const { unmount } = render(<Page />);
+    expect(tabNames()).toEqual(['Members', 'Roles', 'Invitations']);
+    expect(await screen.findByTestId('tab-body')).toHaveTextContent('members');
+    unmount();
+
+    mockAuthGuard({ user: { id: 'u1', organizationId: SYSTEM_ORG, permissions: [], isSuperAdmin: true }, isSuperAdmin: true });
+    render(<Page />);
+    expect(tabNames()).toEqual(['Members', 'Teams', 'Roles', 'Invitations']);
+    expect(await screen.findByTestId('tab-body')).toHaveTextContent('teams');
+  });
+
   it('Members: a link to a tab the viewer cannot see opens the first visible one', async () => {
     asViewer(['invitations:manage']);
     mockRouter({ pathname: '/dashboard/members', query: { tab: 'roles' } });

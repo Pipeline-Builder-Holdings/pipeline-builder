@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { formatError } from '@/lib/constants';
 import { CheckCircle, MailWarning, User, Building2, Trash2, Clock } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
-import { hasPermission } from '@/lib/auth-helpers';
+import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
 import { useFetch } from '@/hooks/useFetch';
 import { useFormState } from '@/hooks/useFormState';
 import { LoadingPage, PanelLoading } from '@/components/ui/Loading';
@@ -83,15 +83,25 @@ export default function SettingsPage() {
   // READ visibility for the org cards: the raw permission, which a read-only
   // impersonation still holds. `can()` stays the gate for WRITES (each card
   // takes `readOnly`). See the note on the Organization tab below.
-  const canSeeOrgSettings = hasPermission(user, 'org_settings:write');
-  const canSeeImpersonationPolicy = hasPermission(user, 'org_impersonation:write');
+  //
+  // The cards that administer the org itself (identity, domains, support
+  // contacts, every security policy, the export, SSO) also need platform's
+  // `canManageOrgScope`, which refuses the SYSTEM org to anyone but a super
+  // admin — `canManageActiveOrg` mirrors it, so a system-org admin who isn't a
+  // super admin sees none of them rather than a column of 403 cards.
+  const canSeeOrgSettings = canManageActiveOrg(user, 'org_settings:write');
+  const canSeeImpersonationPolicy = canManageActiveOrg(user, 'org_impersonation:write');
   // Plugin security notifications: readable with `plugins:read`, edited with `org_settings:write`.
-  const canSeePluginSecurity = canSeeOrgSettings || hasPermission(user, 'plugins:read');
+  // The Pipelines cards (connectors, plugin security) are served by the
+  // pipeline and plugin services, which have no system-org rule: the raw
+  // permission is their gate.
+  const holdsOrgSettings = hasPermission(user, 'org_settings:write');
+  const canSeePluginSecurity = holdsOrgSettings || hasPermission(user, 'plugins:read');
   // Pipeline toolchain: readable with `pipelines:read`, edited with `toolchain:manage`.
   const canSeeToolchain = hasPermission(user, 'pipelines:read');
   // The org settings with pages of their own, by those pages' gates: SSO rides
   // `org_idp:write`, incident reporting is org-admin.
-  const canSeeSso = hasPermission(user, 'org_idp:write');
+  const canSeeSso = canManageActiveOrg(user, 'org_idp:write');
   const canSeeIncidents = isAdmin;
 
   const orgId = user?.organizationId;
@@ -102,7 +112,7 @@ export default function SettingsPage() {
   const sectionVisible: Record<OrgSettingsSectionId, boolean> = {
     general: canSeeOrgSettings,
     security: !!orgId && (canSeeOrgSettings || canSeeImpersonationPolicy),
-    pipelines: canSeeToolchain || (!!orgId && (canSeeOrgSettings || canSeePluginSecurity)),
+    pipelines: canSeeToolchain || (!!orgId && (holdsOrgSettings || canSeePluginSecurity)),
     ai: true,
     data: canSeeOrgSettings && !!orgId,
     integrations: canSeeSso || canSeeIncidents,
@@ -426,7 +436,7 @@ export default function SettingsPage() {
                     them (Account connectors is the only place a connector is viewed
                     and managed). Same gate as that page; renders nothing while
                     connectors are unavailable (paused, or secret encryption not set up). */}
-                {canSeeOrgSettings && user.organizationId && (
+                {holdsOrgSettings && user.organizationId && (
                   <ConnectorsSummary orgId={user.organizationId} />
                 )}
 
@@ -448,7 +458,7 @@ export default function SettingsPage() {
                   <div id={PLUGIN_SECURITY_ANCHOR} tabIndex={-1} className="scroll-mt-6 outline-none">
                     <PluginSecurityNotificationSettings
                       orgId={user.organizationId}
-                      canEdit={canSeeOrgSettings}
+                      canEdit={holdsOrgSettings}
                       readOnly={isReadOnly}
                     />
                   </div>

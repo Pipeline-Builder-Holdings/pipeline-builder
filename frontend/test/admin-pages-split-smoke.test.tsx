@@ -246,4 +246,20 @@ describe('OrganizationsPage — extracted components', () => {
       mockAuthGuard({ isSuperAdmin: true, user: { id: 'me', organizationId: 'system' }, can: () => true });
     }
   });
+
+  it('locks Restore for a system-org operator who holds org_settings:write but is not a super admin', () => {
+    // Platform's `canManageOrgScope` (the restore route's tenancy gate) admits
+    // only a super admin to another tenant's org from the system org.
+    listPage.data = [{ ...org, pendingDeletion: true }];
+    listPage.filters = { deleted: 'only' };
+    mockAuthGuard({ user: { id: 'me', organizationId: '000000000000000000000001' }, can: (p: string) => p === 'orgs:read' || p === 'org_settings:write' });
+    try {
+      render(<OrganizationsPage />);
+      const restore = screen.getByRole('button', { name: /Restore/ });
+      expect(restore).toBeDisabled();
+      expect(restore).toHaveAttribute('title', 'Only platform super admins restore an organization');
+    } finally {
+      mockAuthGuard({ isSuperAdmin: true, user: { id: 'me', organizationId: 'system' }, can: () => true });
+    }
+  });
 });

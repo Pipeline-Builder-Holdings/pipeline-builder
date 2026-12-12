@@ -162,6 +162,22 @@ describe('SecurityPostureStrip', () => {
     expect(screen.queryByTestId('posture-sso')).not.toBeInTheDocument();
   });
 
+  // Platform's `canManageOrgScope` refuses the SYSTEM org's IdP config and
+  // security settings to anyone but a super admin: no read that can only 403,
+  // and no link into the org's security settings they cannot open.
+  it('in the system org, neither reads the IdP config nor links to the org settings for an admin who is not a super admin', async () => {
+    const user = baseUser({
+      organizationId: '000000000000000000000001',
+      permissions: ['org_idp:write', 'org_settings:write'],
+      authFactors: { hasPassword: true, passkeyCount: 1, hasTotp: false, providers: [] },
+    });
+    render(<SecurityPostureStrip user={user} />);
+    await screen.findByTestId('posture-sessions');
+    expect(api.getOwnOrgIdpConfig).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('posture-sso')).not.toBeInTheDocument();
+    expect(screen.getByTestId('posture-org-mfa').getAttribute('href')).not.toContain('/dashboard/settings');
+  });
+
   it('leaves out an item whose read failed instead of guessing', async () => {
     api.listSessions.mockRejectedValue(new Error('boom'));
     render(<SecurityPostureStrip user={baseUser()} />);

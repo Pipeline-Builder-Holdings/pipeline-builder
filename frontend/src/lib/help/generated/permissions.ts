@@ -1,6 +1,6 @@
 // GENERATED FROM docs/permissions.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 8fcbaa13bca31977f078350a1b81eddb160de2b131ca45561d245d872aa773cd
+// SOURCE-SHA256: 31b678768652849df7c82316af013f57eb7a0a603da9be25eefa0877044ebee9
 // SPDX-License-Identifier: Apache-2.0
 import { UserCog } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -754,6 +754,54 @@ export const permissionsTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Only a Super Admin can assign one — platform refuses everyone else, an admin or owner of the system org included, with RL_SYSTEM_ORG_ROLE_REQUIRES_SUPERADMIN. Any holder can see the rosters read-only. Ecosystem Manager has its own roster on the Ecosystem console, beside the queue it governs; it is the same component."
+        },
+        {
+          "type": "text",
+          "content": "Who should be a Super Admin. As few people as can run the platform, and never more than you would trust with every tenant's data:"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Two Super Admins. The operator who runs the deployment, plus a second"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "account for break-glass, so losing one account (a lost passkey, someone leaving) doesn't lock the platform out. Both sign in with a passkey; SSO refuses Super Admins, so they don't depend on an outside identity provider."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Not also Admin. A Super Admin already holds every permission, so the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Admin Role adds nothing. The reverse matters more: inside the system org, Admin (or owner) grants no authority over the system org's own settings, members or Roles. Those are Super Admin only (canManageOrgScope). The dashboard hides the system org's settings cards and its member, team and Role management controls from a system-org Admin who isn't a Super Admin; the member list and the Roles stay readable, as the platform allows."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Everyone else gets job Roles. Staff who operate the platform get the job"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "Roles above from the Platform staffing panel, not the flag."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Day-to-day pipeline work happens in an ordinary organization, where the"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "operator is an Admin like any customer, not in the system org. That keeps Super Admin authority out of routine sessions and shows the org's settings, connectors and billing exactly as a customer sees them."
+        },
+        {
+          "type": "text",
+          "content": "The first account created on a fresh install becomes Super Admin automatically; grant the second through the route below."
         },
         {
           "type": "text",

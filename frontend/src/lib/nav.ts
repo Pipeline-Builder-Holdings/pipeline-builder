@@ -110,6 +110,13 @@ export interface NavItem {
    * has switched into a tenant org — they are acting as that tenant there.
    */
   systemOrgOnly?: boolean;
+  /**
+   * The page ADMINISTERS the active org (settings, SSO, teams…), so every
+   * request it makes rides platform's `canManageOrgScope`, which refuses the
+   * system org to anyone but a super admin. Hidden there for everyone else —
+   * the same rule as `canManageActiveOrg` (auth-helpers).
+   */
+  managesOrg?: boolean;
   /** The feature entitlement this page needs (per-user/tier feature flag, e.g.
    *  `sso`). Sourced from the FeaturesProvider (`useFeatures().isEnabled`);
    *  superadmins hold every entitlement. Distinct from `requiresBillingEnabled`
@@ -422,6 +429,7 @@ export const NAV_SECTIONS: NavSection[] = [
         href: '/dashboard/members?tab=teams',
         icon: Building2,
         requiredPermission: 'members:manage',
+        managesOrg: true,
         paletteOnly: true,
         keywords: 'team teams sub-organization suborg child org hierarchy create team',
       },
@@ -445,7 +453,7 @@ export const NAV_SECTIONS: NavSection[] = [
       // Org owner/admin SSO self-service. Gated by the dedicated `org_idp:write`
       // permission (split out of `org_settings:write`) AND the `sso` tier entitlement;
       // the page + backend re-enforce both. Locked (not hidden) off-plan in ⌘K.
-      { title: 'Single sign-on', href: '/dashboard/settings/sso', icon: Fingerprint, requiredPermission: 'org_idp:write', requiredFeature: 'sso', paletteOnly: true, keywords: 'sso saml oidc idp identity provider org settings' },
+      { title: 'Single sign-on', href: '/dashboard/settings/sso', icon: Fingerprint, requiredPermission: 'org_idp:write', managesOrg: true, requiredFeature: 'sso', paletteOnly: true, keywords: 'sso saml oidc idp identity provider org settings' },
       // Org-admin incident-reporting setup (DORA post-deploy CFR + MTTR). Stays
       // `adminOnly` rather than taking a single permission, and this is the one
       // place in the sweep where that is the RIGHT answer: the page's controls
@@ -715,6 +723,8 @@ export function isNavItemVisible(item: NavItem, ctx: NavVisibilityContext): bool
     ctx.hasPermission(g.permission) && (!g.requiresBillingEnabled || !!ctx.billingEnabled))) return false;
   // Governance boundary: hidden (not locked) outside the system org.
   if (item.systemOrgOnly && !ctx.isSystemOrg) return false;
+  // The system org is administered by super admins only (`managesOrg`).
+  if (item.managesOrg && ctx.isSystemOrg && !ctx.isSuperAdmin) return false;
   if (item.requiresBillingEnabled && !ctx.billingEnabled) return false;
   return true;
 }

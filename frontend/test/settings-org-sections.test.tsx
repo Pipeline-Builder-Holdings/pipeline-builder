@@ -220,6 +220,54 @@ describe('Settings → Organization sections', () => {
   });
 });
 
+// Platform's `canManageOrgScope` refuses the SYSTEM org to anyone but a super
+// admin — a permission delegated inside it (the seeded Admin Role included)
+// confers no authority over it. Every card behind that rule must be hidden from a
+// system-org admin who isn't a super admin, or it only renders "You can only view
+// the policy of an organization you administer".
+describe('the system org: org settings are super-admin only', () => {
+  const SYSTEM_ORG = '000000000000000000000001';
+  function inSystemOrg(permissions: string[], isSuperAdmin = false) {
+    mockAuthGuard({
+      user: { id: 'u1', organizationId: SYSTEM_ORG, organizationName: 'system', username: 'u', email: 'u@acme.com', isEmailVerified: true, permissions, isSuperAdmin },
+      can: (p: string) => isSuperAdmin || permissions.includes(p),
+      isSuperAdmin,
+    });
+  }
+  const SYSTEM_ADMIN = [...ADMIN, 'org_idp:write'];
+
+  it('hides Security, General and Data (and the SSO link) from a system-org admin who is not a super admin', async () => {
+    inSystemOrg(SYSTEM_ADMIN);
+    query = { tab: 'organization', section: 'security' };
+    render(<SettingsPage />);
+    expect(sectionNames()).toEqual(['Pipelines', 'AI']);
+    await cardsLoaded();
+    for (const card of ['mfa', 'password', 'authenticators', 'session', 'impersonation', 'domains', 'support', 'export']) {
+      expect(screen.queryByText(`card:${card}`)).toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: /save organization/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /single sign-on/i })).toBeNull();
+  });
+
+  it('shows the Security section to a super admin in the system org', async () => {
+    inSystemOrg([], true);
+    query = { tab: 'organization', section: 'security' };
+    render(<SettingsPage />);
+    expect(sectionNames()).toEqual(['General', 'Security', 'Pipelines', 'AI', 'Data', 'Integrations']);
+    await cardsLoaded();
+    expect(visibleCards()).toEqual(['mfa', 'password', 'authenticators', 'session', 'impersonation']);
+  });
+
+  it('still shows the Security section to an admin of a normal org', async () => {
+    as(ADMIN);
+    query = { tab: 'organization', section: 'security' };
+    render(<SettingsPage />);
+    expect(sectionNames()).toContain('Security');
+    await cardsLoaded();
+    expect(visibleCards()).toEqual(['mfa', 'password', 'authenticators', 'session', 'impersonation']);
+  });
+});
+
 describe('deep links into the Organization sections', () => {
   it('builds every href with its section', () => {
     expect(DOMAIN_SETTINGS_HREF).toBe(`/dashboard/settings?tab=organization&section=general#${DOMAIN_SETTINGS_ANCHOR}`);
