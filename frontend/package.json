@@ -101,7 +101,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "version": "6.14.0",
+  "version": "6.14.1",
   "packageManager": "pnpm@12.25.1",
   "jest": {
     "coverageProvider": "v8",
