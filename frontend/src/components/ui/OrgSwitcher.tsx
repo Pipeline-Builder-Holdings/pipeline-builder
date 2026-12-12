@@ -6,6 +6,7 @@ import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { pageGateRefuses } from '@/lib/page-access';
 import { useBillingEnabledState } from '@/hooks/useBillingEnabled';
 import { isSystemAdmin, isOrgAdmin, hasPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { useToast } from '@/components/ui/Toast';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { OrgReauthDialog } from '@/components/ui/OrgReauthDialog';
@@ -175,6 +176,7 @@ export function OrgSwitcher({ className = '', collapsed = false, variant = 'side
       isOrgAdmin: isOrgAdmin(user),
       hasPermission: (permission) => hasPermission(user, permission),
       billingEnabled,
+      isSystemOrg: isSystemOrgActive(user),
     });
     if (refused) {
       toast.info(`Switched to ${pending.orgName}. This page isn't available there, so you're on the dashboard.`);

@@ -27,11 +27,12 @@ import { declaredPagePaths, resolvePageGate, pageGateRefuses } from '../src/lib/
  */
 function guardWouldRefuse(
   pathname: string,
-  v: { isSuperAdmin: boolean; isOrgAdmin: boolean; permissions: string[]; billingEnabled?: boolean },
+  v: { isSuperAdmin: boolean; isOrgAdmin: boolean; permissions: string[]; billingEnabled?: boolean; isSystemOrg?: boolean },
 ): 'systemAdmin' | 'admin' | 'permission' | null {
   const gate = resolvePageGate(pathname);
   const isAdmin = v.isSuperAdmin || v.isOrgAdmin;
-  if (gate.systemAdminOnly && !v.isSuperAdmin) return 'systemAdmin';
+  // A `managesOrg` page is a super-admin surface while the active org is the system org.
+  if ((gate.systemAdminOnly || (gate.managesOrg && v.isSystemOrg)) && !v.isSuperAdmin) return 'systemAdmin';
   if (gate.adminOnly && !isAdmin) return 'admin';
   // `hasPermission` grants a superadmin everything.
   if (gate.permission && !(v.isSuperAdmin || v.permissions.includes(gate.permission))) return 'permission';
@@ -46,6 +47,10 @@ const VIEWERS = [
   { name: 'superadmin', isSuperAdmin: true, isOrgAdmin: false, permissions: [] as string[] },
   { name: 'org admin, no permissions', isSuperAdmin: false, isOrgAdmin: true, permissions: [] as string[] },
   { name: 'plain member', isSuperAdmin: false, isOrgAdmin: false, permissions: [] as string[] },
+  // Holds the seeded Admin Role's grants inside the system org, which confer
+  // no authority over the system org itself.
+  { name: 'system-org admin, not a super admin', isSuperAdmin: false, isOrgAdmin: false, isSystemOrg: true, permissions: ['org_settings:write', 'org_idp:write', 'members:manage', 'roles:manage'] as string[] },
+  { name: 'superadmin in the system org', isSuperAdmin: true, isOrgAdmin: false, isSystemOrg: true, permissions: [] as string[] },
 ];
 
 describe('pageGateRefuses agrees with useAuthGuard', () => {
@@ -58,6 +63,7 @@ describe('pageGateRefuses agrees with useAuthGuard', () => {
           isSuperAdmin: v.isSuperAdmin,
           isOrgAdmin: v.isOrgAdmin,
           hasPermission: (p) => v.isSuperAdmin || v.permissions.includes(p),
+          isSystemOrg: 'isSystemOrg' in v ? v.isSystemOrg : false,
         });
         if (expected !== actual) {
           disagreements.push(`${path} / ${v.name}: guard=${expected} helper=${actual}`);

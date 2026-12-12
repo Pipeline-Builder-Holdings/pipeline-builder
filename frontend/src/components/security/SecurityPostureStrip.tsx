@@ -8,7 +8,7 @@ import { useFeatureGate } from '@/hooks/useFeatureGate';
 import { useQuery } from '@/hooks/useQuery';
 import api from '@/lib/api';
 import { queries } from '@/lib/api-cache';
-import { hasPermission } from '@/lib/auth-helpers';
+import { canManageActiveOrg } from '@/lib/auth-helpers';
 import { orgSettingsHref } from '@/lib/org-settings-sections';
 import { formatDate } from '@/lib/format';
 import {
@@ -184,9 +184,11 @@ export function derivePosture({ user, recoveryCodes, activeSessions, sso, canMan
 export function SecurityPostureStrip({ user }: { user: User }) {
   const hasTotp = !!user.authFactors?.hasTotp;
   const orgId = user.organizationId;
-  const canManageOrg = hasPermission(user, 'org_settings:write');
+  // Both read through platform's `canManageOrgScope`, which refuses the system
+  // org to anyone but a super admin (`canManageActiveOrg`).
+  const canManageOrg = canManageActiveOrg(user, 'org_settings:write');
   const ssoGate = useFeatureGate('sso');
-  const canReadSso = !!orgId && hasPermission(user, 'org_idp:write') && ssoGate.isLoaded && ssoGate.entitled;
+  const canReadSso = !!orgId && canManageActiveOrg(user, 'org_idp:write') && ssoGate.isLoaded && ssoGate.entitled;
 
   // Both go through the shared read cache: the TOTP panel and the
   // recovery-code row below ask for the same status, and the sessions panel for

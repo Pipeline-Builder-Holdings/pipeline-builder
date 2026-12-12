@@ -25,6 +25,7 @@ const toastError = jest.fn<AnyFn>();
 // Whether the signed-in person may manage service accounts — the panel only
 // lists the org's machine keys for someone who can act on them.
 let canManageServiceAccounts = false;
+let activeOrgId = 'org-1';
 let readOnlySession = false;
 
 jest.mock('@/lib/api', () => ({
@@ -40,7 +41,7 @@ jest.mock('@/lib/api', () => ({
 }));
 jest.mock('@/hooks/useAuthGuard', () => require('./helpers/pageMocks').authGuardModule(() => ({
     user: {
-      organizationId: 'org-1',
+      organizationId: activeOrgId,
       permissions: ['pipelines:read', 'pipelines:write', 'plugins:read', ...(canManageServiceAccounts ? ['service_accounts:manage'] : [])],
     },
     isReadOnly: readOnlySession,
@@ -88,6 +89,7 @@ function key(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  activeOrgId = 'org-1';
   canManageServiceAccounts = false;
   readOnlySession = false;
   listAccessKeys.mockResolvedValue({ success: true, data: { keys: [key()] } });
@@ -293,6 +295,15 @@ describe('AccessKeysSection', () => {
     readOnlySession = true;
     render(<AccessKeysSection readOnly />);
     await waitFor(() => expect(listServiceAccounts).toHaveBeenCalledWith('org-1'));
+  });
+
+  it('does not ask for the system org\'s service-account keys for a system-org admin who is not a super admin', async () => {
+    // Platform's `canManageOrgScope` refuses them to anyone but a super admin.
+    activeOrgId = '000000000000000000000001';
+    canManageServiceAccounts = true;
+    render(<AccessKeysSection readOnly={false} />);
+    await waitFor(() => expect(listAccessKeys).toHaveBeenCalled());
+    expect(listServiceAccounts).not.toHaveBeenCalled();
   });
 
   it('does not ask for service-account keys when the caller cannot manage them', async () => {

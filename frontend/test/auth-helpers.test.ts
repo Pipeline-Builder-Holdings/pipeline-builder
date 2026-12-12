@@ -17,6 +17,7 @@ import {
   hasPermission,
   isSystemAdmin,
   isOrgAdmin,
+  canManageActiveOrg,
 } from '../src/lib/auth-helpers';
 import { PERMISSION_CATALOG } from '@pipeline-builder/api-core/permissions';
 import type { User } from '../src/types';
@@ -102,5 +103,38 @@ describe('hasPermission / role guards', () => {
     expect(hasPermission(null, 'pipelines:read')).toBe(false);
     expect(isSystemAdmin(null)).toBe(false);
     expect(isOrgAdmin(null)).toBe(false);
+  });
+});
+
+// The frontend twin of platform's `canManageOrgScope` for the ACTIVE org: the
+// permission, AND the active org is not the system org unless the caller is a
+// super admin (a permission delegated inside the system org confers nothing).
+describe('canManageActiveOrg', () => {
+  const SYSTEM_ORG = '000000000000000000000001';
+  const admin = (organizationId: string, extra: Partial<User> = {}) => ({
+    id: 'u1', username: 'a', email: 'a@x.io', role: 'admin', organizationId,
+    permissions: ['org_settings:write', 'members:manage'], ...extra,
+  }) as User;
+
+  it('grants a held permission in a normal org', () => {
+    expect(canManageActiveOrg(admin('org-1'), 'org_settings:write')).toBe(true);
+  });
+
+  it('refuses an unheld permission in a normal org', () => {
+    expect(canManageActiveOrg(admin('org-1'), 'roles:manage')).toBe(false);
+  });
+
+  it('refuses a system-org admin who is not a super admin, whatever they hold', () => {
+    expect(canManageActiveOrg(admin(SYSTEM_ORG), 'org_settings:write')).toBe(false);
+    expect(canManageActiveOrg(admin(SYSTEM_ORG.toUpperCase()), 'members:manage')).toBe(false);
+  });
+
+  it('grants a super admin in the system org, and in a tenant org', () => {
+    expect(canManageActiveOrg(admin(SYSTEM_ORG, { permissions: [], isSuperAdmin: true }), 'org_settings:write')).toBe(true);
+    expect(canManageActiveOrg(admin('org-1', { permissions: [], isSuperAdmin: true }), 'roles:manage')).toBe(true);
+  });
+
+  it('is null-safe', () => {
+    expect(canManageActiveOrg(null, 'org_settings:write')).toBe(false);
   });
 });

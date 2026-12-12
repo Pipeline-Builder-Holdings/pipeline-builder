@@ -41,6 +41,7 @@ import { pendingSignOut } from '@/lib/pending-sign-out';
 import { rememberReturnPath } from '@/lib/return-to';
 import { useAuth } from './useAuth';
 import { isSystemAdmin, isOrgAdmin, hasPermission, isMutationPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { resolvePageGate } from '@/lib/page-access';
 import { useBillingEnabledState } from './useBillingEnabled';
 import { isEnrolmentPendingSession, ENROLMENT_PATHNAME, ENROLMENT_HREF } from '@/lib/enrolment-session';
@@ -88,7 +89,11 @@ export function useAuthGuard(options?: AuthGuardOptions) {
   // a page can ask for MORE than its nav entry declares, never less by omission.
   const gate = resolvePageGate(router.pathname);
   const requireAdmin = options?.requireAdmin ?? gate.adminOnly ?? false;
-  const requireSystemAdmin = options?.requireSystemAdmin ?? gate.systemAdminOnly ?? false;
+  // A page that administers the active org (`managesOrg`) is a super-admin
+  // surface while the active org is the system org: platform's
+  // `canManageOrgScope` refuses it to everyone else (see `canManageActiveOrg`).
+  const requireSystemAdmin = (options?.requireSystemAdmin ?? gate.systemAdminOnly ?? false)
+    || (!!gate.managesOrg && isSystemOrgActive(user));
   const allowOnboarding = options?.allowOnboarding ?? false;
   const needsOnboarding = !!user?.needsOnboarding;
   const requirePermission = options?.requirePermission ?? gate.permission;

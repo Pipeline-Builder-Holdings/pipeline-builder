@@ -6,8 +6,7 @@ import Link from 'next/link';
 import { UserPlus, Users, Building2, Mail } from 'lucide-react';
 import { useAuthGuard } from '@/hooks/useAuthGuard';
 import { AccessDenied } from '@/components/ui/AccessDenied';
-import { hasPermission } from '@/lib/auth-helpers';
-import { isSystemOrgActive } from '@/lib/ecosystem-access';
+import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
 import { useAuth } from '@/hooks/useAuth';
 import { useFetch } from '@/hooks/useFetch';
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
@@ -75,7 +74,12 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // read-only "view-as" session can still SEE the roster (the backend permits
   // GETs under impersonation); gating the fetch on the mutation-aware `can()`
   // left the page permanently empty during an investigation.
-  const canManageMembers = can('members:manage');
+  //
+  // Every member/team/Role WRITE also rides platform's `canManageOrgScope`,
+  // which refuses the system org to anyone but a super admin
+  // (`canManageActiveOrg`): there the roster stays readable, with no control
+  // that could only 403.
+  const canManageMembers = can('members:manage') && canManageActiveOrg(user, 'members:manage');
   // Separate permission from `members:manage`: someone may hold one and not the
   // other, so the invite route is offered only to whoever can actually walk it.
   const canInvite = can('invitations:manage');
@@ -84,11 +88,11 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // all ride `org_settings:write` at the API (POST /organization, /export,
   // DELETE /teams/:teamId, /restore); the Manage drawer shows whichever of a
   // team's settings this viewer may edit.
-  const canOrgSettings = can('org_settings:write');
+  const canOrgSettings = can('org_settings:write') && canManageActiveOrg(user, 'org_settings:write');
   // The Manage opener reads the raw grants, not `can()`: a read-only session may
   // open the drawer to VIEW a team's settings (the drawer locks every write).
-  const canManageTeamSettings = hasPermission(user, 'org_settings:write')
-    || hasPermission(user, 'org_impersonation:write') || hasPermission(user, 'org_idp:write');
+  const canManageTeamSettings = canManageActiveOrg(user, 'org_settings:write')
+    || canManageActiveOrg(user, 'org_impersonation:write') || canManageActiveOrg(user, 'org_idp:write');
   const { refreshUser } = useAuth();
   const toast = useToast();
   const router = useRouter();
@@ -158,7 +162,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   // Gated on `roles:manage`: both the Roles column and the manage action show
   // only to a holder, so a members-only admin is never offered an assignment
   // that would 403.
-  const canManageRoles = can('roles:manage');
+  const canManageRoles = can('roles:manage') && canManageActiveOrg(user, 'roles:manage');
   const memberRoles = useMemberRoles({
     orgId,
     canManageRoles,
@@ -192,7 +196,7 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
   } = useMemberTeamsPanel({
     orgId: orgId ?? '',
     canViewTeams: canViewMembers,
-    canViewDeletedTeams: hasPermission(user, 'org_settings:write'),
+    canViewDeletedTeams: canManageActiveOrg(user, 'org_settings:write'),
     activeOrgIsRoot,
     hasChildOrgs,
   });
@@ -319,8 +323,8 @@ export default function MembersTab({ view = 'members' }: { view?: 'members' | 't
     // Under read-only impersonation `user.role` is the TARGET's, so the owner
     // check alone would offer the transfer to an operator viewing an owner.
     // The system org is administered by Super Admins only, so its owner role
-    // alone never offers the transfer there.
-    canTransferOwnership: canOrgSettings && ((user?.role === 'owner' && !isSystemOrgActive(user)) || isSuperAdmin),
+    // alone never offers the transfer there (`canOrgSettings` is false for them).
+    canTransferOwnership: canOrgSettings && (user?.role === 'owner' || isSuperAdmin),
     canManageMembers,
     canManageTeams,
     canManageRoles,

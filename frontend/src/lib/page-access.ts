@@ -33,6 +33,10 @@ export interface PageGate {
   adminOnly?: boolean;
   /** System admin required. */
   systemAdminOnly?: boolean;
+  /** The page administers the active org (`NavItem.managesOrg`): refused, as a
+   *  super-admin surface, while the active org is the system org and the
+   *  viewer isn't a super admin — platform's `canManageOrgScope`. */
+  managesOrg?: boolean;
   /** At least ONE of these (superadmins bypass the permission). A tabbed page
    *  whose tabs are each gated opens for a viewer who passes any tab's gate, and shows only those tabs (`tabbed-pages.ts`). A
    *  `requiresBillingEnabled` entry counts only while the billing service is
@@ -53,6 +57,7 @@ function gateOf(item: NavItem): PageGate {
   if (item.requiredPermission) gate.permission = item.requiredPermission;
   if (item.adminOnly) gate.adminOnly = true;
   if (item.systemAdminOnly) gate.systemAdminOnly = true;
+  if (item.managesOrg) gate.managesOrg = true;
   return gate;
 }
 
@@ -164,7 +169,8 @@ export function resolveViewGate(href: string): PageGate {
   const tabId = new URLSearchParams(beforeHash.split('?')[1] ?? '').get('tab') ?? undefined;
   const tab = findTab(path, tabId);
   if (!tab) return resolvePageGate(path);
-  return tab.permission ? { permission: tab.permission } : OPEN;
+  if (!tab.permission) return OPEN;
+  return tab.managesOrg ? { permission: tab.permission, managesOrg: true } : { permission: tab.permission };
 }
 
 /** True when a gate asks for nothing beyond authentication. */
@@ -196,10 +202,12 @@ export function pageGateRefuses(
     hasPermission: (permission: Permission) => boolean;
     /** The billing service's state; `undefined` (still probing) counts as on. */
     billingEnabled?: boolean;
+    /** The ACTIVE org is the system org (`isSystemOrgActive`). */
+    isSystemOrg?: boolean;
   },
 ): 'systemAdmin' | 'admin' | 'permission' | null {
   const gate = resolvePageGate(pathname);
-  if (gate.systemAdminOnly && !viewer.isSuperAdmin) return 'systemAdmin';
+  if ((gate.systemAdminOnly || (gate.managesOrg && viewer.isSystemOrg)) && !viewer.isSuperAdmin) return 'systemAdmin';
   if (gate.adminOnly && !(viewer.isOrgAdmin || viewer.isSuperAdmin)) return 'admin';
   if (gate.permission && !viewer.hasPermission(gate.permission)) return 'permission';
   if (gate.anyOf?.length && !gate.anyOf.some((g) => viewer.hasPermission(g.permission)

@@ -8,6 +8,7 @@ import { LoadingPage } from '@/components/ui/Loading';
 import { TabbedPage, TabbedPageLoading, usePageTabs } from '@/components/ui/TabbedPage';
 import MembersTab from '@/components/members/MembersTab';
 import { hasPermission } from '@/lib/auth-helpers';
+import { isSystemOrgActive } from '@/lib/ecosystem-access';
 import { MEMBERS_PATH } from '@/lib/tabbed-pages';
 
 // Inactive tabs load as their own chunks, on first render (the tab bar stays up meanwhile).
@@ -23,8 +24,12 @@ const INVITATIONS_ONLY_KEYS = ['email'];
  * `invitations:manage`); the page opens for a holder of any of them.
  */
 export default function MembersPage() {
-  const { accessDenied, user, isReady } = useAuthGuard();
-  const { tabs, activeId, select } = usePageTabs(MEMBERS_PATH, { hasPermission: (p) => hasPermission(user, p) }, INVITATIONS_ONLY_KEYS);
+  const { accessDenied, user, isReady, isSuperAdmin } = useAuthGuard();
+  const { tabs, activeId, select } = usePageTabs(
+    MEMBERS_PATH,
+    { hasPermission: (p) => hasPermission(user, p), isSystemOrg: isSystemOrgActive(user), isSuperAdmin },
+    INVITATIONS_ONLY_KEYS,
+  );
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;

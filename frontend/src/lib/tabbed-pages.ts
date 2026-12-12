@@ -23,6 +23,9 @@ export interface PageTab {
   permission?: Permission;
   /** Hidden while the billing service is off in this deployment. */
   requiresBillingEnabled?: boolean;
+  /** The tab administers the active org (`NavItem.managesOrg`): hidden while
+   *  the active org is the system org and the viewer isn't a super admin. */
+  managesOrg?: boolean;
 }
 
 export const INBOX_PATH = '/dashboard/inbox';
@@ -37,7 +40,9 @@ export const TABBED_PAGES: Readonly<Record<string, readonly PageTab[]>> = {
   ],
   [MEMBERS_PATH]: [
     { id: 'members', label: 'Members', permission: 'members:manage' },
-    { id: 'teams', label: 'Teams', permission: 'members:manage' },
+    // Every team write (create, delete, export, restore) rides platform's
+    // `canManageOrgScope`, and the system org has no teams anyone else could make.
+    { id: 'teams', label: 'Teams', permission: 'members:manage', managesOrg: true },
     { id: 'roles', label: 'Roles', permission: 'roles:manage' },
     { id: 'invitations', label: 'Invitations', permission: 'invitations:manage' },
   ],
@@ -55,6 +60,10 @@ export interface TabViewer {
   hasPermission: (permission: Permission) => boolean;
   /** The billing service's state; `undefined` while the probe resolves (treated as on). */
   billingEnabled?: boolean;
+  /** The ACTIVE org is the system org, and whether the viewer is a super admin:
+   *  together they decide the `managesOrg` tabs. */
+  isSystemOrg?: boolean;
+  isSuperAdmin?: boolean;
 }
 
 /**
@@ -64,7 +73,8 @@ export interface TabViewer {
  */
 export function visibleTabs(pathname: string, viewer: TabViewer): PageTab[] {
   return (TABBED_PAGES[pathname] ?? []).filter((t) => (!t.permission || viewer.hasPermission(t.permission))
-    && (!t.requiresBillingEnabled || viewer.billingEnabled !== false));
+    && (!t.requiresBillingEnabled || viewer.billingEnabled !== false)
+    && !(t.managesOrg && viewer.isSystemOrg && !viewer.isSuperAdmin));
 }
 
 export function visibleTabIds(pathname: string, viewer: TabViewer): string[] {

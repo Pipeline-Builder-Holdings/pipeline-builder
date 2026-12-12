@@ -35,7 +35,7 @@ import { seatRemedyLabel, seatsAtCapacity, type AccountSeatUsage } from '@/lib/t
 import { useOrgHierarchy } from '@/hooks/useOrgHierarchy';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
 import api from '@/lib/api';
-import { hasPermission } from '@/lib/auth-helpers';
+import { canManageActiveOrg, hasPermission } from '@/lib/auth-helpers';
 
 export default function InvitationsTab() {
   const uid = useId();
@@ -612,7 +612,7 @@ export default function InvitationsTab() {
                   teams), and an org-wide MFA requirement can stop the invitee at
                   first sign-in. Say so here rather than letting them find out. */}
               <div className="mt-2">
-                <InviteFollowUpNotice orgId={user?.organizationId} role={sendRole} hasTeams={hasChildOrgs} rolesChosen={sendRoleIds.length} />
+                <InviteFollowUpNotice canReadMfaPolicy={canManageActiveOrg(user, 'org_settings:write')} orgId={user?.organizationId} role={sendRole} hasTeams={hasChildOrgs} rolesChosen={sendRoleIds.length} />
               </div>
             </div>
             <div>

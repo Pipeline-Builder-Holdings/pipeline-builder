@@ -94,3 +94,20 @@ describe('useAuthGuard() derives each declared page gate', () => {
     expect(guardAt('/dashboard/not-a-real-page', MEMBER).accessDenied).toBeNull();
   });
 });
+
+// A `managesOrg` page rides platform's `canManageOrgScope`, which refuses the
+// SYSTEM org to anyone but a super admin: there it is a super-admin surface.
+describe('useAuthGuard() and a page that administers the active org', () => {
+  const SYSTEM_ORG = '000000000000000000000001';
+  const SSO = '/dashboard/settings/sso';
+
+  it('refuses a system-org admin holding the permission, as a super-admin surface', () => {
+    const denied = guardAt(SSO, { id: 'u1', role: 'admin', organizationId: SYSTEM_ORG, permissions: ['org_idp:write'] });
+    expect(denied.accessDenied).toEqual(expect.objectContaining({ kind: 'systemAdmin', pathname: SSO }));
+  });
+
+  it('admits a super admin in the system org, and the permission holder of a normal org', () => {
+    expect(guardAt(SSO, { id: 'u1', organizationId: SYSTEM_ORG, isSuperAdmin: true }).accessDenied).toBeNull();
+    expect(guardAt(SSO, { id: 'u1', role: 'admin', organizationId: 'org-1', permissions: ['org_idp:write'] }).accessDenied).toBeNull();
+  });
+});

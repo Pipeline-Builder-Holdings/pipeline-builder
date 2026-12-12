@@ -31,6 +31,10 @@ interface InviteFollowUpNoticeProps {
   hasTeams: boolean;
   /** How many Roles the invitation will grant on acceptance. */
   rolesChosen: number;
+  /** Whether the viewer may read the org's MFA policy (`canManageActiveOrg`
+   *  with `org_settings:write`). Without it the read can only be refused, so
+   *  it is not sent and the notice omits the MFA line. */
+  canReadMfaPolicy: boolean;
 }
 
 /**
@@ -51,18 +55,20 @@ interface InviteFollowUpNoticeProps {
  *
  * And one thing that can stop the invitee at the door: an org that requires a
  * second factor blocks the first sign-in until they enrol. The policy read is
- * best-effort — it is gated on `org_settings:write`, which an `invitations:manage`
- * holder may not have, so a failure renders nothing rather than an error.
+ * best-effort — it needs `org_settings:write` and platform's `canManageOrgScope`,
+ * which an `invitations:manage` holder (or a system-org admin who isn't a super
+ * admin) may not have, so it is sent only with `canReadMfaPolicy`, and a failure
+ * renders nothing rather than an error.
  */
-export function InviteFollowUpNotice({ orgId, role, hasTeams, rolesChosen }: InviteFollowUpNoticeProps) {
+export function InviteFollowUpNotice({ orgId, role, hasTeams, rolesChosen, canReadMfaPolicy }: InviteFollowUpNoticeProps) {
   const mfa = useFetch<OrgMfaPolicy | null>(async (signal) => {
     try {
       return (await api.getMfaPolicy(orgId!, { signal })).data ?? null;
     } catch {
-      // 403 for an invitations-only admin — the notice simply omits the MFA line.
+      // A refusal — the notice simply omits the MFA line.
       return null;
     }
-  }, [orgId], { enabled: !!orgId });
+  }, [orgId], { enabled: !!orgId && canReadMfaPolicy });
 
   const summary = ROLE_SUMMARY[role];
   const mfaRequired = mfa.data?.requireMfa === true;

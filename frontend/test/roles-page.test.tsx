@@ -42,7 +42,7 @@ function serve(total: number, pageRoles = [role(1), role(2)]) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockAuthGuard({ can: (p: string) => p === 'roles:manage' });
+  mockAuthGuard({ user: { id: 'u1', organizationId: 'org-1', permissions: ['roles:manage'] }, can: (p: string) => p === 'roles:manage' });
 });
 
 describe('RolesPage', () => {
@@ -78,6 +78,30 @@ describe('RolesPage', () => {
     render(<RolesPage />);
     expect(await screen.findByText('user1')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /new role/i })).not.toBeInTheDocument();
+  });
+
+  // Platform's `canManageOrgScope` refuses every Role write on the SYSTEM org to
+  // anyone but a super admin, whatever they hold inside it. The list itself is
+  // readable, so it stays — read-only.
+  describe('in the system org', () => {
+    const SYSTEM_ORG = '000000000000000000000001';
+    const writes = [/new role/i, /edit role 1/i, /delete role 1/i, /add member/i, /remove user1 from role 1/i];
+
+    it('shows a system-org admin who is not a super admin the Roles read-only', async () => {
+      mockAuthGuard({ user: { id: 'me', organizationId: SYSTEM_ORG, permissions: ['roles:manage'] }, can: (p: string) => p === 'roles:manage' });
+      serve(2);
+      render(<RolesPage />);
+      expect(await screen.findByText('user1')).toBeInTheDocument();
+      for (const name of writes) expect(screen.queryAllByRole('button', { name })).toHaveLength(0);
+    });
+
+    it('keeps the Role writes for a super admin in the system org', async () => {
+      mockAuthGuard({ isSuperAdmin: true, user: { id: 'me', organizationId: SYSTEM_ORG, permissions: [], isSuperAdmin: true } });
+      serve(2);
+      render(<RolesPage />);
+      expect(await screen.findByText('user1')).toBeInTheDocument();
+      for (const name of writes) expect(screen.queryAllByRole('button', { name }).length).toBeGreaterThan(0);
+    });
   });
 
   it('a double click on Remove sends one removal', async () => {

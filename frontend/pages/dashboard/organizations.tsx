@@ -74,6 +74,10 @@ export default function OrganizationsPage() {
   // job Roles could find an org by name, so reaching this page proves nothing
   // about being able to CHANGE one. Gate each write on its own permission.
   const { accessDenied, user, isReady, isAuthenticated, isSuperAdmin, can } = useAuthGuard();
+  // Restoring a soft-deleted org: `org_settings:write` at the route, and
+  // `canManageOrgScope` over that org, which from the system org admits only a
+  // super admin (the org is no descendant of it).
+  const canRestore = isSuperAdmin && can('org_settings:write');
 
   // Top-level view: the org list vs. the aggregated "Deleted items" (trash)
   // restore surface — in the URL (`?tab=deleted`), so the trash view can be
@@ -256,13 +260,17 @@ export default function OrganizationsPage() {
               <ExternalLink className="w-3.5 h-3.5" /> Details
             </Link>
             {/* `POST /organization/:id/restore` needs `org_settings:write`, which
-                the `orgs:read` holders who reach this page may not carry —
-                locked with the reason rather than a step-up that ends in a 403. */}
+                the `orgs:read` holders who reach this page may not carry, AND
+                platform's `canManageOrgScope` over that org — which, from the
+                system org, admits only a super admin. Locked with the reason
+                rather than a step-up that ends in a 403. */}
             <button
               onClick={() => setPendingRestoreOrg(org)}
-              disabled={!can('org_settings:write')}
+              disabled={!canRestore}
               className="action-link inline-flex items-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={can('org_settings:write') ? 'Restore this soft-deleted organization' : 'Requires the org_settings:write permission'}
+              title={canRestore
+                ? 'Restore this soft-deleted organization'
+                : can('org_settings:write') ? 'Only platform super admins restore an organization' : 'Requires the org_settings:write permission'}
             >
               <RotateCcw className="w-3.5 h-3.5" /> Restore
             </button>
@@ -298,7 +306,7 @@ export default function OrganizationsPage() {
     },
     // Every other handler is a plain state setter; only the capability checks
     // can change what a row offers.
-  ], [can]);
+  ], [can, canRestore]);
 
   if (accessDenied) return <AccessDenied denial={accessDenied} />;
   if (!isReady || !user) return <LoadingPage />;
