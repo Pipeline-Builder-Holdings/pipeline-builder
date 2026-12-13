@@ -81,3 +81,5 @@ fd48427855381242289395a52da6ab217fc1387e:deploy/local/certs/registry.key:private
 # test asserts are masked — never real credentials.
 0c06d3e0922c186185a516f03524233128499146:packages/api-core/test/sensitive-patterns.test.ts:generic-api-key:213
 0c06d3e0922c186185a516f03524233128499146:packages/api-core/test/sensitive-patterns.test.ts:curl-auth-header:215
+# Synthetic: maskRepositoryText two-key-blocks fixture (body 'abc') asserted masked — not a key.
+26dbae3ce540622067c36c0e36e6eb1f3d0cfb67:packages/api-core/test/sensitive-patterns.test.ts:private-key:295
