@@ -5,7 +5,7 @@ import {
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
-  getAvailableProviders, platformDefault,
+  getAvailableProviders, platformDefault, platformDefaultProblem,
   resolveModelSelection,
   resolveOrgModelSelection,
   runWithFailover,
@@ -42,7 +42,7 @@ import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { probeSelfHostedModel } from '../services/model-probe.js';
-import { askModelAvailability, sendAskFailure } from '../services/model-window.js';
+import { askDefaultMisconfigured, askModelAvailability, sendAskFailure } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -76,25 +76,40 @@ function auditAskQuery(
   });
 }
 
+/** Who would answer a turn naming no provider: a provider id, or why the platform default cannot serve. */
+interface PlatformTarget {
+  provider?: string;
+  /** Set when a configured default is refused (AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL): a tenant-safe sentence naming only the setting. */
+  misconfigured?: string;
+}
+
+/** The predicted answerer for this org, or that AI is switched off for it. */
+type Prediction = PlatformTarget & { aiEnabled: boolean };
+
 /**
  * The provider a turn for this org would be answered by, for the availability
  * PREDICTION only: the org's first own (key-based) provider, else the platform
  * default. Reads the org's posture (cached), never its key — `/availability` is
  * asked on every panel open and must not cause a key read.
  */
-async function predictedProvider(orgId: string): Promise<{ provider?: string; aiEnabled: boolean }> {
+async function predictedProvider(orgId: string): Promise<Prediction> {
   const access = await fetchOrgAIAccess(orgId);
   if (!access.aiEnabled) return { aiEnabled: false };
   const own = access.providers.find((p) => !isKeylessProviderId(p));
-  return { provider: own ?? platformDefaultProvider(), aiEnabled: true };
+  return own ? { provider: own, aiEnabled: true } : { ...platformTarget(), aiEnabled: true };
 }
 
-/** The registry's default provider, or undefined when nothing is configured. */
-function platformDefaultProvider(): string | undefined {
+/**
+ * The platform default's provider; else, when a CONFIGURED default refuses to serve,
+ * why (so the panel says "misconfigured", not "no provider is configured" — the
+ * operator's fix is a different one); else nothing (no provider at all).
+ */
+function platformTarget(): PlatformTarget {
   try {
-    return resolveModelSelection({}).provider;
+    return { provider: resolveModelSelection({}).provider };
   } catch {
-    return undefined;
+    const problem = platformDefaultProblem();
+    return problem ? { misconfigured: problem.message } : {};
   }
 }
 
@@ -198,14 +213,14 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     message: 'Too many Ask availability checks',
   });
   router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ req, res, orgId }) => {
-    let predicted: { provider?: string; aiEnabled: boolean };
+    let predicted: Prediction;
     try {
       predicted = await predictedProvider(orgId);
     } catch {
       // Platform could not confirm the org's AI settings. This route only
       // PREDICTS: fall back to the platform default, and let a turn that is then
       // refused explain itself (503) — as the schedule prediction already does.
-      predicted = { aiEnabled: true, provider: platformDefaultProvider() };
+      predicted = { ...platformTarget(), aiEnabled: true };
     }
     if (!predicted.aiEnabled) {
       return sendSuccess(res, 200, {
@@ -220,6 +235,11 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     const provider = requested && getAvailableProviders().some((p) => p.id === requested)
       ? requested
       : predicted.provider;
+
+    // A configured default the server refuses (AI_DEFAULT_PROVIDER not available
+    // here, AI_DEFAULT_MODEL not offered) is its own answer: an operator fixes a
+    // setting, which "no provider is configured" would misdirect.
+    if (!provider && predicted.misconfigured) return sendSuccess(res, 200, askDefaultMisconfigured(predicted.misconfigured));
 
     // No provider (no org key, no platform key, no OPENAI_COMPATIBLE_BASE_URL) is
     // a real "cannot answer", and unlike the schedule it does not come back on

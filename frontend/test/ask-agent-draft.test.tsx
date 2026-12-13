@@ -44,8 +44,13 @@ async function collect(stream: AsyncGenerator<Ev>): Promise<Ev[]> {
   return out;
 }
 
+// A service whose ONLY provider is Bedrock reports it as its effective default
+// (`configured: false`: no AI_DEFAULT_PROVIDER, the registry's first provider).
 const serverProviders = async () => ({
-  data: { providers: [{ id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'claude-sonnet', name: 'Claude Sonnet 4.5' }] }] },
+  data: {
+    providers: [{ id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'claude-sonnet', name: 'Claude Sonnet 4.5' }] }],
+    default: { provider: 'amazon-bedrock', model: 'claude-sonnet', available: true, configured: false },
+  },
 });
 
 describe('useAIProviders({ askAgent: true })', () => {
@@ -62,7 +67,17 @@ describe('useAIProviders({ askAgent: true })', () => {
         { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen2.5:7b', name: 'Qwen 2.5 7B' }] },
       ] },
     });
-    const { result } = renderHook(() => useAIProviders(serverProviders, { askAgent: true }));
+    // The service also has the self-hosted model, so that is its effective default.
+    const withLocal = async () => ({
+      data: {
+        providers: [
+          { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'claude-sonnet', name: 'Claude Sonnet 4.5' }] },
+          { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen2.5:7b', name: 'Qwen 2.5 7B' }] },
+        ],
+        default: { provider: 'openai-compatible', model: 'qwen2.5:7b', available: true, configured: false },
+      },
+    });
+    const { result } = renderHook(() => useAIProviders(withLocal, { askAgent: true }));
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     // The self-hosted model is what is checked, not the agent's first (cloud) one.

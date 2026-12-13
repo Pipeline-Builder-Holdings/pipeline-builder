@@ -207,19 +207,24 @@ fi
 # (TOKEN_SIGNING_MODE=kms — the AWS default), -eks-secret-encryption-platform,
 # -plugin and -pipeline (SECRET_ENCRYPTION_KMS_KEY_ID) and
 # -eks-secret-encryption-per-org and -per-org-pipeline
-# (SECRET_ENCRYPTION_PER_ORG_KMS=true).
+# (SECRET_ENCRYPTION_PER_ORG_KMS=true), and -eks-bedrock-pipeline, -plugin and
+# -ask-agent (AI_BEDROCK_PROFILES, bin/bedrock-grant.sh).
 #
 # These are deleted with or without --domain: each is bound to a Pod Identity
 # association that died with the cluster, and setup.sh recreates it. The SES
 # resources themselves are NOT: they are only removed with --domain (below).
 log "Phase 6: SES email + IAM policies"
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)
+# The partition comes from the caller's own ARN (pb_aws_identity), as in
+# setup.sh: a literal `arn:aws:` names nothing in aws-us-gov / aws-cn. In a
+# subshell, because it exits on an unreadable identity and teardown must go on.
+ACCOUNT_ID=""; AWS_PARTITION=""
+read -r ACCOUNT_ID AWS_PARTITION <<<"$( (pb_aws_identity && printf '%s %s' "$ACCOUNT_ID" "$AWS_PARTITION") 2>/dev/null || true)"
 
 # delete_managed_policy <policy-name> — drop the non-default versions (a policy
 # with versions cannot be deleted) then the policy. Absent = nothing to do;
 # still-attached = report, since the role goes away with the cluster stacks.
 delete_managed_policy() {
-  local _name="$1" _arn="arn:aws:iam::${ACCOUNT_ID}:policy/$1" _v
+  local _name="$1" _arn="arn:${AWS_PARTITION}:iam::${ACCOUNT_ID}:policy/$1" _v
   aws iam get-policy --policy-arn "$_arn" >/dev/null 2>&1 || return 0
   for _v in $(aws iam list-policy-versions --policy-arn "$_arn" --query 'Versions[?!IsDefaultVersion].VersionId' --output text 2>/dev/null); do
     aws iam delete-policy-version --policy-arn "$_arn" --version-id "$_v" 2>/dev/null || true
@@ -273,6 +278,9 @@ if [ -n "$ACCOUNT_ID" ] && [ "$ACCOUNT_ID" != None ]; then
   delete_managed_policy "${CLUSTER_NAME}-eks-secret-encryption-pipeline"
   delete_managed_policy "${CLUSTER_NAME}-eks-secret-encryption-per-org"
   delete_managed_policy "${CLUSTER_NAME}-eks-secret-encryption-per-org-pipeline"
+  for _sa in pipeline plugin ask-agent; do
+    delete_managed_policy "${CLUSTER_NAME}-eks-bedrock-${_sa}"
+  done
   delete_token_signing_key
 
   # The Marketplace license-events rule + topic (BILLING_PROVIDER=aws-marketplace).
@@ -286,7 +294,7 @@ if [ -n "$ACCOUNT_ID" ] && [ "$ACCOUNT_ID" != None ]; then
     aws events delete-rule --name "$MP_EVENTS_NAME" --region "$MP_REGION" \
       && echo "  deleted EventBridge rule $MP_EVENTS_NAME"
   fi
-  MP_TOPIC_ARN="arn:aws:sns:${MP_REGION}:${ACCOUNT_ID}:${MP_EVENTS_NAME}"
+  MP_TOPIC_ARN="arn:${AWS_PARTITION}:sns:${MP_REGION}:${ACCOUNT_ID}:${MP_EVENTS_NAME}"
   if aws sns get-topic-attributes --topic-arn "$MP_TOPIC_ARN" --region "$MP_REGION" >/dev/null 2>&1; then
     aws sns delete-topic --topic-arn "$MP_TOPIC_ARN" --region "$MP_REGION" \
       && echo "  deleted SNS topic $MP_EVENTS_NAME"
@@ -297,7 +305,7 @@ fi
 # --domain still dropped the confirmed bounce/complaint subscription.
 if [ -n "$DOMAIN" ]; then
   if [ -n "$ACCOUNT_ID" ] && [ "$ACCOUNT_ID" != None ]; then
-    aws sns delete-topic --topic-arn "arn:aws:sns:${REGION}:${ACCOUNT_ID}:${CLUSTER_NAME}-email-events" --region "$REGION" 2>/dev/null \
+    aws sns delete-topic --topic-arn "arn:${AWS_PARTITION}:sns:${REGION}:${ACCOUNT_ID}:${CLUSTER_NAME}-email-events" --region "$REGION" 2>/dev/null \
       && echo "  deleted SNS topic ${CLUSTER_NAME}-email-events" || true
   fi
   aws sesv2 delete-configuration-set --configuration-set-name "${CLUSTER_NAME}-email" --region "$REGION" 2>/dev/null \

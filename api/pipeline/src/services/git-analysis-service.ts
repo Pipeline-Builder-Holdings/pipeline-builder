@@ -195,7 +195,33 @@ export async function analyzeRepository(parsed: ParsedGitUrl, target: AnalysisTa
         : await ANALYZERS[parsed.provider](parsed, target);
   // Counts only — never the contents, which are the repository owner's text.
   logger.info('Repository analyzed', { provider: parsed.provider, filesRead: analysis.files.length, subdirectory: analysis.subdirectory !== '' });
-  return analysis;
+  return maskRepositoryFreeText(analysis);
+}
+
+/**
+ * The analysis with the repository owner's FREE TEXT masked (api-core
+ * `maskRepositoryText`): the description, topics, language names (a Bitbucket
+ * repository's is whatever its owner typed), project directories and detected
+ * file names. Applied HERE, where every analysis is built, because the analysis
+ * reaches models through more than {@link buildEnhancedPrompt}: the from-URL
+ * routes return it, and Ask's `propose_plugin_from_repo` puts it into the plugin
+ * generator's prompt and the agent's tool result. The files' contents are masked
+ * as they are read (repo-files.ts).
+ */
+function maskRepositoryFreeText(analysis: RepoAnalysis): RepoAnalysis {
+  const languages: Record<string, number> = {};
+  for (const [name, pct] of Object.entries(analysis.languages)) {
+    const masked = maskRepositoryText(name);
+    languages[masked] = (languages[masked] ?? 0) + pct;
+  }
+  return {
+    ...analysis,
+    description: maskRepositoryText(analysis.description),
+    topics: analysis.topics.map(maskRepositoryText),
+    languages,
+    detectedFiles: analysis.detectedFiles.map(maskRepositoryText),
+    projectDirectories: (analysis.projectDirectories ?? []).map(maskRepositoryText),
+  };
 }
 
 /** Provider-to-analyzer dispatch (exhaustive over {@link GitProvider}). */

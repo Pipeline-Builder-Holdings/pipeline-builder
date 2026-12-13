@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 27b6d6e1f27da1b1c99417ee789a85b70e77c0ed9f61f04ed5939ac8dcd40f24
+// SOURCE-SHA256: d5b22c08484620bee9f0510c6d4fd9c0924fe7d4cfc786bc5a9db0f52af9965f
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1451,17 +1451,17 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "setup with --from-phase 4 --to-phase 5, and restart pipeline, plugin and ask-agent. Each service gets a scoped role: invoke only, on those profiles, and on the models behind them only through them — so requests stay in the profile's US regions and a global. profile is refused. The services offer exactly those profiles."
+          "content": "setup with --from-phase 4 --to-phase 5 (--only-phase 5 works too: it reads .env itself), and restart pipeline, plugin and ask-agent. Each service gets a scoped role: invoke only, on those profiles, and on the models behind them only through them — so requests stay in the profile's US regions. The profiles are resolved in .env's AWS_REGION, the region the services call Bedrock in. A global. profile, or one whose models resolve with no region, is refused and the phase stops. The services offer exactly those profiles. Removing AI_BEDROCK_PROFILES and re-running phase 5 detaches and deletes the grant. This is EKS only: the ec2 target has no Bedrock grant, and its bootstrap and startup refuse AI_BEDROCK_PROFILES / BEDROCK_ENABLED."
         },
         {
           "type": "list",
           "items": [
-            "Nothing changes yet: the manifests pin AI_DEFAULT_PROVIDER and"
+            "Nothing changes yet: the manifests pin AI_DEFAULT_PROVIDER,"
           ]
         },
         {
           "type": "text",
-          "content": "AI_FAILOVER_PROVIDERS to the self-hosted model, and the dashboard's AI pickers follow that default, so Bedrock serves only requests where a user explicitly picks it. After your quality check, set both to amazon-bedrock in the three manifests to make it the default; then set ASK_SCHEDULE_ENABLED=false so the business-hours schedule stops waking ask-model, and scale it to 0 (or drop it with LEAN=1 … ask-model)."
+          "content": "AI_DEFAULT_MODEL and AI_FAILOVER_PROVIDERS to the self-hosted model, and the dashboard's AI pickers follow that default, so Bedrock serves only requests where a user explicitly picks it. After your quality check, set AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS to amazon-bedrock (and AI_DEFAULT_MODEL to a listed profile, or leave it \"\" for the first) in k8s/pipeline.yaml, k8s/plugin.yaml and k8s/ask-agent.yaml. Don't set them in .env: the manifest entries win over .env, and .env also reaches message and reporting, which have no Bedrock route, so phase 4 refuses them there. Then set ASK_SCHEDULE_ENABLED=false so the business-hours schedule stops waking ask-model, and scale it to 0 (kubectl scale deploy/ask-model --replicas=0 -n pipeline-builder). Its Deployment sets no replicas, so the scale survives later applies."
         },
         {
           "type": "text",

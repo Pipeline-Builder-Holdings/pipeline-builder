@@ -419,6 +419,11 @@ echo "  cert ready: $ACM_CERT_ARN"
 
 # ---- Phase 4: .env + namespace + secrets/configmaps ------------------------
 fi
+# Caller identity (ACCOUNT_ID + AWS_PARTITION) is looked up once, on first use,
+# by pb_aws_identity (deploy/bin/common.sh): every ARN below takes its partition
+# from it, never a literal `aws`.
+ACCOUNT_ID=""; AWS_PARTITION=""
+
 # ---- Phase 1-3 outputs, when those phases were skipped -----------------------
 # Phases 4-8 consume four values that phases 1-3 compute. Running a subset
 # (bin/startup.sh, or --from-phase 4) must therefore LOOK THEM UP rather than
@@ -522,6 +527,9 @@ set +a
 # still a placeholder — alerting that 404s into nothing is indistinguishable
 # from healthy alerting, so it has to be caught here and not at 3am.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
+# AI provider pre-flight: AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL belong in the
+# manifests, not .env, and BEDROCK_ENABLED has no grant here (see pb_check_ai_env).
+pb_check_ai_env "$ENV_FILE" eks || exit 1
 
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
 
@@ -541,7 +549,8 @@ grep -Ev '^[[:space:]]*(#|$)' "$ENV_FILE" | sed "s|[\$]{PLATFORM_FRONTEND_URL}|$
 # derived here rather than kept in .env, where an operator could let it drift.
 if [ "${BILLING_PROVIDER:-stub}" = "aws-marketplace" ]; then
   grep -v '^AWS_MARKETPLACE_EVENTS_TOPIC_ARN=' "$CLEAN_ENV" > "$CLEAN_ENV.mp" && mv "$CLEAN_ENV.mp" "$CLEAN_ENV"
-  echo "AWS_MARKETPLACE_EVENTS_TOPIC_ARN=arn:aws:sns:${AWS_MARKETPLACE_REGION:-us-east-1}:$(aws sts get-caller-identity --query Account --output text):${MP_EVENTS_NAME}" >> "$CLEAN_ENV"
+  pb_aws_identity
+  echo "AWS_MARKETPLACE_EVENTS_TOPIC_ARN=arn:${AWS_PARTITION}:sns:${AWS_MARKETPLACE_REGION:-us-east-1}:${ACCOUNT_ID}:${MP_EVENTS_NAME}" >> "$CLEAN_ENV"
 fi
 # Split into the app-env ConfigMap (settings) + app-secrets Secret (credentials);
 # superuser/admin creds go to neither (see pb_split_app_env).
@@ -629,7 +638,19 @@ pb_create_config_maps "$DEPLOY_DIR" "$CONFIG_DIR" "$NGINX_DIR"
 fi
 if pb_phase 5; then
 log "Phase 5: SES email + Pod Identity IAM"
-ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+# Phase 5 reads .env (EMAIL_ENABLED, BILLING_PROVIDER, the KMS modes,
+# AI_BEDROCK_PROFILES …), which phase 4 sources. When phase 4 did not run in this
+# invocation (`--only-phase 5`, `--from-phase 5`), source it here — the same
+# recovery the phase 1-3 block above does for their outputs — or every opt-in
+# reads as unset and the phase silently grants nothing.
+if ! pb_phase 4; then
+  [ -f "$ENV_FILE" ] || { echo "ERROR: $ENV_FILE not found — run phase 4 (--from-phase 4) first" >&2; exit 1; }
+  set -a
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  set +a
+fi
+pb_aws_identity
 
 # Associate a ServiceAccount with a scoped policy via Pod Identity: create the
 # association (SA → role carrying the policy) if absent, else back-fill the policy
@@ -679,7 +700,7 @@ associate_pod_identity() {
 grant_pod_identity() {
   local sa="$1" suffix="$2" doc="$3" what="$4"
   local name="${CLUSTER_NAME}-eks-${suffix}"
-  local arn="arn:aws:iam::${ACCOUNT_ID}:policy/${name}"
+  local arn="arn:${AWS_PARTITION}:iam::${ACCOUNT_ID}:policy/${name}"
   if aws iam get-policy --policy-arn "$arn" >/dev/null 2>&1; then
     echo "  reusing IAM policy $name — delete it to rebuild from changed inputs ($what)"
   else
@@ -731,7 +752,7 @@ if [ "${EMAIL_ENABLED:-false}" = true ]; then
   #     sandbox that includes each RECIPIENT's identity, not just the sender's.
   #   - the configuration set: every send routes through $SES_CONFIG_SET.
   grant_pod_identity platform ses \
-    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"SesSendEmail\",\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\",\"ses:SendRawEmail\"],\"Resource\":[\"arn:aws:ses:${REGION}:${ACCOUNT_ID}:identity/*\",\"arn:aws:ses:${REGION}:${ACCOUNT_ID}:configuration-set/${SES_CONFIG_SET}\"],\"Condition\":{\"StringEquals\":{\"ses:FromAddress\":\"${EMAIL_FROM}\"}}}]}" \
+    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"SesSendEmail\",\"Effect\":\"Allow\",\"Action\":[\"ses:SendEmail\",\"ses:SendRawEmail\"],\"Resource\":[\"arn:${AWS_PARTITION}:ses:${REGION}:${ACCOUNT_ID}:identity/*\",\"arn:${AWS_PARTITION}:ses:${REGION}:${ACCOUNT_ID}:configuration-set/${SES_CONFIG_SET}\"],\"Condition\":{\"StringEquals\":{\"ses:FromAddress\":\"${EMAIL_FROM}\"}}}]}" \
     "ses:SendEmail/SendRawEmail as $EMAIL_FROM via $SES_CONFIG_SET"
 else
   echo "  EMAIL_ENABLED!=true — skipping SES resources"
@@ -901,123 +922,14 @@ else
 fi
 
 # ---- Amazon Bedrock for AI drafts (opt-in) ----------------------------------
-# The services that make AI calls (pipeline: Generate; plugin: AI plugin drafts;
-# ask-agent: Ask) reach Bedrock on their OWN role, never an API key. Opt in by
-# listing inference profiles in AI_BEDROCK_PROFILES (e.g. us.anthropic.claude-haiku-5-5).
-# The same .env value reaches every pod through app-env (phase 4), where it is the
-# services' opt-in AND their model list (ai-core offers exactly these profiles):
-# change it with phases 4-5 together (--from-phase 4 --to-phase 5), then restart
-# pipeline, plugin and ask-agent.
-#
-# The policy is built from AWS's own description of each profile
-# (`get-inference-profile`), not from a hand-kept region list: a cross-region
-# (`us.`) profile routes to the foundation model in SEVERAL regions, and Bedrock
-# authorizes the call against the profile ARN AND the model in whichever region
-# serves it — list only the profile and calls fail with AccessDenied. The model
-# ARNs are allowed only THROUGH these profiles (bedrock:InferenceProfileArn), so
-# the role cannot call a model directly or through any other profile, global
-# routing included. No aws-marketplace permissions: enabling an Anthropic model
-# (accepting its agreement) is a one-time console step for an operator, and the
-# callers never need them (Bedrock user guide, "Access Amazon Bedrock foundation
-# models").
-#
-# The three manifests pin AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS (checked
-# below): an EMPTY failover list means "every configured provider", so without
-# the pin every failover from a scaled-down self-hosted model would move to
-# Bedrock, and the default pin is what the dashboard's pickers follow. Switch the
-# default to Bedrock by changing both in the manifests, after a quality check.
-#
-# Read from .env when unset: .env is sourced in phase 4, so `--only-phase 5`
-# would otherwise skip the grant with a harmless-looking message.
-AI_BEDROCK_PROFILES="${AI_BEDROCK_PROFILES:-$(pb_env_value AI_BEDROCK_PROFILES "$ENV_FILE")}"
-_bedrock_policy_prefix="${CLUSTER_NAME}-eks-bedrock-"
-if [ -n "${AI_BEDROCK_PROFILES:-}" ]; then
-  for _sa in pipeline plugin ask-agent; do
-    for _key in AI_DEFAULT_PROVIDER AI_FAILOVER_PROVIDERS; do
-      if ! grep -qE "^[[:space:]]+- name: ${_key}\$" "$DEPLOY_DIR/k8s/${_sa}.yaml"; then
-        echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml does not set ${_key}." >&2
-        echo "       The Bedrock role would silently make Bedrock the default and the failover target." >&2
-        exit 1
-      fi
-    done
-  done
-  _profile_arns='[]'; _model_arns='[]'; _cli_err=$(mktemp)
-  for _profile in $(printf '%s' "$AI_BEDROCK_PROFILES" | tr ',' ' '); do
-    # stderr kept apart: a CLI warning on a SUCCESSFUL call would otherwise be
-    # parsed as part of the JSON below.
-    if ! _desc=$(aws bedrock get-inference-profile --region "$REGION" --inference-profile-identifier "$_profile" \
-        --query '{arn:inferenceProfileArn,models:models[].modelArn}' --output json 2>"$_cli_err"); then
-      echo "ERROR: AI_BEDROCK_PROFILES: cannot read inference profile '$_profile' in $REGION — $(tail -1 "$_cli_err")" >&2
-      rm -f "$_cli_err"; exit 1
-    fi
-    _profile_arns=$(jq -c --argjson d "$_desc" '. + [$d.arn]' <<<"$_profile_arns")
-    _model_arns=$(jq -c --argjson d "$_desc" '(. + $d.models) | unique' <<<"$_model_arns")
-  done
-  rm -f "$_cli_err"
-  if [ "$(jq 'length' <<<"$_model_arns")" -eq 0 ]; then
-    echo "ERROR: AI_BEDROCK_PROFILES resolved to no foundation models — refusing an empty grant" >&2
-    exit 1
-  fi
-  _bedrock_doc=$(jq -nc --argjson p "$_profile_arns" --argjson m "$_model_arns" '{
-    Version: "2012-10-17",
-    Statement: [
-      { Sid: "InvokeThroughProfiles", Effect: "Allow",
-        Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource: $p },
-      { Sid: "ModelsBehindProfilesOnly", Effect: "Allow",
-        Action: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], Resource: $m,
-        Condition: { StringLike: { "bedrock:InferenceProfileArn": $p } } }
-    ] }')
-  for _sa in pipeline plugin ask-agent; do
-    _name="${_bedrock_policy_prefix}${_sa}"
-    _arn="arn:aws:iam::${ACCOUNT_ID}:policy/${_name}"
-    _cli_err=$(mktemp)
-    if _current=$(aws iam get-policy --policy-arn "$_arn" --query Policy.DefaultVersionId --output text 2>"$_cli_err"); then
-      # UPDATE, unlike grant_pod_identity's reuse: a changed profile list must
-      # change the grant, and an attached policy cannot be deleted to rebuild it.
-      _live=$(aws iam get-policy-version --policy-arn "$_arn" --version-id "$_current" --query PolicyVersion.Document --output json)
-      if [ "$(jq -S . <<<"$_live")" = "$(jq -S . <<<"$_bedrock_doc")" ]; then
-        echo "  Bedrock policy $_name is current"
-      else
-        # A managed policy keeps at most 5 versions: drop the oldest non-default
-        # first. --output text separates the ids with TABS: take the first word.
-        _old=$(aws iam list-policy-versions --policy-arn "$_arn" \
-          --query 'sort_by(Versions[?IsDefaultVersion==`false`], &CreateDate)[].VersionId' --output text)
-        if [ "$(wc -w <<<"$_old")" -ge 4 ]; then
-          read -r _oldest _ <<<"$_old"
-          aws iam delete-policy-version --policy-arn "$_arn" --version-id "$_oldest"
-        fi
-        aws iam create-policy-version --policy-arn "$_arn" --policy-document "$_bedrock_doc" --set-as-default >/dev/null
-        echo "  updated Bedrock policy $_name to the profiles in AI_BEDROCK_PROFILES"
-      fi
-    elif grep -q 'NoSuchEntity' "$_cli_err"; then
-      aws iam create-policy --policy-name "$_name" --policy-document "$_bedrock_doc" >/dev/null
-      echo "  created scoped IAM policy $_name (bedrock:InvokeModel* through ${AI_BEDROCK_PROFILES} only)"
-    else
-      # Throttling, a missing iam:GetPolicy, an expired session: NOT "absent" —
-      # creating would fail with EntityAlreadyExists and hide the real cause.
-      echo "ERROR: cannot read IAM policy $_name — $(tail -1 "$_cli_err")" >&2
-      rm -f "$_cli_err"; exit 1
-    fi
-    rm -f "$_cli_err"
-    associate_pod_identity "$_sa" "$_arn"
-  done
-  unset _profile _desc _profile_arns _model_arns _bedrock_doc _sa _key _name _arn _current _live _old _oldest _cli_err
-else
-  echo "  AI_BEDROCK_PROFILES unset — no Bedrock grant (AI drafts use the self-hosted model or an org's own key)"
-  # Opting OUT leaves an earlier grant attached. Harmless for routing — without
-  # AI_BEDROCK_PROFILES (or BEDROCK_ENABLED) in app-env no service offers Bedrock —
-  # but it is still a permission the services no longer need: say how to remove it.
-  _leftover=$(aws iam list-policies --scope Local \
-    --query "Policies[?starts_with(PolicyName, '${_bedrock_policy_prefix}')].Arn" --output text 2>/dev/null || true)
-  if [ -n "$_leftover" ] && [ "$_leftover" != "None" ]; then
-    echo "  WARNING: Bedrock grants from an earlier run are still attached:" >&2
-    for _arn in $_leftover; do
-      echo "    $_arn — remove with: aws iam list-entities-for-policy --policy-arn $_arn (then detach-role-policy per role) && aws iam delete-policy --policy-arn $_arn" >&2
-    done
-  fi
-  unset _leftover _arn
-fi
-unset _bedrock_policy_prefix
+# AI_BEDROCK_PROFILES in .env grants pipeline, plugin and ask-agent a scoped
+# Pod Identity role (invoke only, models only THROUGH the listed profiles; a
+# `global.` profile is refused); unset, an earlier grant is detached and deleted.
+# The whole step lives in bin/bedrock-grant.sh — see its header — so the contract
+# suite can drive every path of it against a stub `aws`.
+# shellcheck source=bedrock-grant.sh
+. "$SCRIPT_DIR/bedrock-grant.sh"
+pb_bedrock_phase5
 
 # ---- Phase 6: KEDA (plugin ScaledObject CRD) -------------------------------
 fi
@@ -1374,7 +1286,8 @@ if [ "${BILLING_PROVIDER:-stub}" = "aws-marketplace" ]; then
       sleep 10
     done
     MP_REGION="${AWS_MARKETPLACE_REGION:-us-east-1}"
-    MP_TOPIC_ARN="arn:aws:sns:${MP_REGION}:$(aws sts get-caller-identity --query Account --output text):${MP_EVENTS_NAME}"
+    pb_aws_identity
+    MP_TOPIC_ARN="arn:${AWS_PARTITION}:sns:${MP_REGION}:${ACCOUNT_ID}:${MP_EVENTS_NAME}"
     if _sub=$(aws sns subscribe --topic-arn "$MP_TOPIC_ARN" --region "$MP_REGION" --protocol https \
         --notification-endpoint "$MP_SNS_ENDPOINT" --return-subscription-arn --query SubscriptionArn --output text 2>&1); then
       sleep 15

@@ -105,6 +105,9 @@ set +a
 # still a placeholder — alerting that 404s into nothing is indistinguishable
 # from healthy alerting, so it has to be caught here and not at 3am.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
+# AI provider pre-flight (pb_check_ai_env): AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL
+# belong in the manifests, and this target has NO Bedrock grant.
+pb_check_ai_env "$ENV_FILE" ec2 || exit 1
 
 # TOKEN-SIGNING PRE-FLIGHT, for the same reason: under TOKEN_SIGNING_MODE=kms
 # (the AWS default) the key is created out of band, and without this the first

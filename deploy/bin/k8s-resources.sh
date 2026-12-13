@@ -602,9 +602,11 @@ pb_install_istio_ambient() {
 # registers a provider, so every Ask turn would dial a Service that no longer
 # exists instead of falling back to a cloud key (or reporting "AI is not
 # configured"); OPENAI_COMPATIBLE_CONTEXT_TOKENS describes that model's window;
-# AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS go when they pin exactly that model,
-# which no longer exists — left in, every AI call would fail with
-# "AI_DEFAULT_PROVIDER … not configured" — but a pin to another provider stays;
+# AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS go when they pin exactly that model
+# (case-insensitively, as ai-core compares), which no longer exists — left in,
+# every AI call would fail with "AI_DEFAULT_PROVIDER … not configured" — and the
+# AI_DEFAULT_MODEL pin goes with a stripped default; a pin to another provider
+# stays, with its model;
 # AI_REQUEST_TIMEOUT_MS / SSE_STREAM_TIMEOUT_MS are raised there
 # for the self-hosted model's CPU speed, and a cloud provider should keep the
 # code defaults. Unambiguous at that point in the pipe — ask-model.yaml, the
@@ -637,9 +639,18 @@ pb_lean_filter() {
           # The default / failover pins go ONLY when they name exactly the dropped
           # model: an operator pin to amazon-bedrock (or a multi-provider chain)
           # must survive, or LEAN would silently reopen the implicit default.
+          # Matched case-insensitively, as ai-core compares provider ids. The
+          # AI_DEFAULT_MODEL pin (the next entry after AI_DEFAULT_PROVIDER) goes
+          # with a stripped default and stays with a kept one.
+          /^---$/ || (/- name: / && !/- name: AI_DEFAULT_MODEL$/) { drop_model=0 }
+          /- name: AI_DEFAULT_MODEL$/ && drop_model { skip=1; drop_model=0; next }
           /- name: (AI_DEFAULT_PROVIDER|AI_FAILOVER_PROVIDERS)$/ { held=$0; next }
           held != "" {
-            if ($0 ~ /^[[:space:]]*value:[[:space:]]*"?openai-compatible"?[[:space:]]*$/) { held=""; next }
+            if (tolower($0) ~ /^[[:space:]]*value:[[:space:]]*"?openai-compatible"?[[:space:]]*$/) {
+              if (held ~ /AI_DEFAULT_PROVIDER$/) drop_model=1
+              held=""; next
+            }
+            if (held ~ /AI_DEFAULT_PROVIDER$/) drop_model=0
             print held; held=""
           }
           { skip=0; print }

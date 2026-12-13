@@ -14,10 +14,10 @@
  * and no audit row).
  */
 
-import type { AiKeySource, AiQuotaSettlement } from '@pipeline-builder/api-core';
+import { isKeylessProviderId, type AiKeySource, type AiQuotaSettlement } from '@pipeline-builder/api-core';
 import type { LanguageModelUsage, SystemModelMessage } from 'ai';
 
-import { aiCoreConfig } from './config.js';
+import { aiCoreConfig, withinFailoverPin } from './config.js';
 import { getAvailableProviders, resolveModel, type ResolvedModelSelection } from './provider-registry.js';
 
 // -- Limits ------------------------------------------------------------------
@@ -206,14 +206,22 @@ export function isRetryableAIError(error: unknown): boolean {
 }
 
 /**
- * The platform's provider failover chain (`AI_FAILOVER_PROVIDERS`, comma-separated
- * provider ids), else every platform-configured provider in registry order.
+ * The platform's provider failover chain: `AI_FAILOVER_PROVIDERS` (comma-separated
+ * provider ids, those configured here) when set. Otherwise an IMPLICIT chain, which
+ * only ever goes where an operator already sent requests:
+ *  - with `AI_DEFAULT_PROVIDER` set, EMPTY — the operator chose where requests go, so
+ *    failover goes only to providers they also listed;
+ *  - else every configured provider in registry order EXCEPT keyless ones (Bedrock):
+ *    their credentials come from an AWS role, not an operator-supplied key, and an
+ *    implicit chain that included them re-ran a request refused by the scaled-down
+ *    self-hosted model on Bedrock — repository data to a provider nobody listed.
  */
 export function platformFailoverChain(): string[] {
   const configured = getAvailableProviders().map((p) => p.id);
   const chain = aiCoreConfig.failoverProviders;
-  if (chain.length === 0) return configured;
-  return chain.filter((id) => configured.includes(id));
+  if (chain.length > 0) return chain.filter((id) => configured.includes(id));
+  if (aiCoreConfig.defaultProvider) return [];
+  return configured.filter((id) => !isKeylessProviderId(id));
 }
 
 /** What {@link runWithFailover} reports about the call that answered. */
@@ -232,7 +240,11 @@ export interface FailoverOptions {
    * paid work and any tool side effects. Omit for one-shot calls.
    */
   contacted?: () => boolean;
-  /** Override the chain (default {@link platformFailoverChain}). */
+  /**
+   * The request's own chain (default {@link platformFailoverChain}). Bounded by the
+   * operator's `AI_FAILOVER_PROVIDERS` pin when one is set ({@link withinFailoverPin}):
+   * a request can narrow failover, never route past the pin.
+   */
   chain?: string[];
   /** Called once per failover, for a log line / metric. */
   onFailover?: (from: string, to: string, error: unknown) => void;
@@ -254,7 +266,7 @@ export async function runWithFailover<T>(
 ): Promise<FailoverOutcome<T>> {
   const failedOver: string[] = [];
   let current = selection;
-  const chain = (opts.chain ?? platformFailoverChain()).filter((id) => id !== selection.provider);
+  const chain = (opts.chain ? withinFailoverPin(opts.chain) : platformFailoverChain()).filter((id) => id !== selection.provider);
   for (;;) {
     try {
       return { value: await attempt(current), selection: current, failedOver };

@@ -64,7 +64,7 @@ beforeEach(() => {
   // The org identity is a cached read; each test sets its own.
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }] } });
+  apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
   apiFn('getAskProviders').mockResolvedValue({ success: true, data: { providers: [] } });
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
@@ -278,7 +278,7 @@ describe('GitUrlTab default provider: Local model, routed by a live check of the
   });
 
   it('warns, and selects another provider, when the check fails and no local provider is configured', async () => {
-    apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }] } });
+    apiFn('getAIProviders').mockResolvedValue({ success: true, data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm1', name: 'M1' }] }], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
     apiFn('getAskAvailability').mockRejectedValue(new Error('network'));
     renderModal();
     await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('anthropic'));

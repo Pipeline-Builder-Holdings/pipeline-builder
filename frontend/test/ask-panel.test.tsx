@@ -74,7 +74,7 @@ describe('AskPanel', () => {
     // A viewer holding every write permission, unless a test says otherwise.
     mockAuthGuard({ can: () => true });
     getAskProviders.mockResolvedValue({
-      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }] },
+      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }], default: { provider: 'anthropic', model: 'claude-x', available: true, configured: false } },
     });
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
@@ -307,7 +307,7 @@ describe('AskPanel model + repository controls', () => {
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
     getAskProviders.mockResolvedValue({
-      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }] },
+      data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }] }], default: { provider: 'anthropic', model: 'claude-x', available: true, configured: false } },
     });
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     askAgentStream.mockReturnValue(gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));

@@ -726,18 +726,30 @@ Two things move this number far more than any tuning:
      accept the agreement), and check their **tokens-per-minute quota** in
      Service Quotas is above 0 — a new account can show 0.
   2. Set `AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5` in `.env`, run
-     setup with `--from-phase 4 --to-phase 5`, and restart pipeline, plugin and
-     ask-agent. Each service gets a scoped role: invoke only, on those profiles,
-     and on the models behind them only *through* them — so requests stay in the
-     profile's US regions and a `global.` profile is refused. The services offer
-     exactly those profiles.
-  3. Nothing changes yet: the manifests pin `AI_DEFAULT_PROVIDER` and
-     `AI_FAILOVER_PROVIDERS` to the self-hosted model, and the dashboard's AI
-     pickers follow that default, so Bedrock serves only requests where a user
-     explicitly picks it. After your quality check, set both to `amazon-bedrock`
-     in the three manifests to make it the default; then set
-     `ASK_SCHEDULE_ENABLED=false` so the business-hours schedule stops waking
-     `ask-model`, and scale it to 0 (or drop it with `LEAN=1 … ask-model`).
+     setup with `--from-phase 4 --to-phase 5` (`--only-phase 5` works too: it
+     reads `.env` itself), and restart pipeline, plugin and ask-agent. Each
+     service gets a scoped role: invoke only, on those profiles, and on the
+     models behind them only *through* them — so requests stay in the profile's
+     US regions. The profiles are resolved in `.env`'s `AWS_REGION`, the region
+     the services call Bedrock in. A `global.` profile, or one whose models
+     resolve with no region, is refused and the phase stops. The services offer
+     exactly those profiles. Removing `AI_BEDROCK_PROFILES` and re-running
+     phase 5 detaches and deletes the grant. This is EKS only: the ec2 target
+     has no Bedrock grant, and its bootstrap and startup refuse
+     `AI_BEDROCK_PROFILES` / `BEDROCK_ENABLED`.
+  3. Nothing changes yet: the manifests pin `AI_DEFAULT_PROVIDER`,
+     `AI_DEFAULT_MODEL` and `AI_FAILOVER_PROVIDERS` to the self-hosted model,
+     and the dashboard's AI pickers follow that default, so Bedrock serves only
+     requests where a user explicitly picks it. After your quality check, set
+     `AI_DEFAULT_PROVIDER` and `AI_FAILOVER_PROVIDERS` to `amazon-bedrock` (and
+     `AI_DEFAULT_MODEL` to a listed profile, or leave it `""` for the first) in
+     `k8s/pipeline.yaml`, `k8s/plugin.yaml` and `k8s/ask-agent.yaml`. Don't set
+     them in `.env`: the manifest entries win over `.env`, and `.env` also
+     reaches message and reporting, which have no Bedrock route, so phase 4
+     refuses them there. Then set `ASK_SCHEDULE_ENABLED=false` so the
+     business-hours schedule stops waking `ask-model`, and scale it to 0
+     (`kubectl scale deploy/ask-model --replicas=0 -n pipeline-builder`). Its
+     Deployment sets no `replicas`, so the scale survives later applies.
 
   See [Environment Variables](environment-variables.md) (`AI_BEDROCK_PROFILES`,
   `AI_DEFAULT_PROVIDER`, `AI_DEFAULT_MODEL`).

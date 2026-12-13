@@ -29,6 +29,8 @@ const mockGetAvailableProviders = jest.fn<(...a: any[]) => any>(() => [{ id: 'an
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
   platformDefault: jest.fn(() => null),
+  // Why a configured default cannot serve (tenant-safe message); none here.
+  platformDefaultProblem: jest.fn(() => null),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
@@ -195,7 +197,7 @@ describe('GET /ask-agent/providers', () => {
     // Without it the panel chose by its own ordering — "Amazon Bedrock" sorts first —
     // and sent that provider explicitly, so the server-side default never applied.
     const { platformDefault } = await import('@pipeline-builder/ai-core');
-    const pinned = { provider: 'openai-compatible', model: 'qwen', available: true };
+    const pinned = { provider: 'openai-compatible', model: 'qwen', available: true, configured: true };
     (platformDefault as unknown as jest.Mock).mockReturnValueOnce(pinned);
     const res = mockRes();
     await getHandler('get', '/providers')(mockReq(undefined), res);
@@ -220,6 +222,21 @@ describe('GET /ask-agent/availability', () => {
     expect(await availability()).toEqual({ available: true });
     mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
     expect(await availability()).toEqual({ available: true });
+  });
+
+  it('REGRESSION: a misconfigured default is reported as `misconfigured`, naming only the setting — not "No AI provider is configured"', async () => {
+    const ai = await import('@pipeline-builder/ai-core');
+    (ai.resolveModelSelection as unknown as jest.Mock).mockImplementationOnce(() => { throw new Error('refused'); });
+    (ai.platformDefaultProblem as unknown as jest.Mock).mockReturnValueOnce({
+      setting: 'AI_DEFAULT_MODEL',
+      message: 'The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL.',
+      detail: 'AI_DEFAULT_MODEL is "us.anthropic.claude-typo", which provider "amazon-bedrock" does not offer (us.anthropic.claude-haiku-5-5).',
+    });
+    mockFetchOrgAIAccess.mockResolvedValue({ aiEnabled: true, providers: [] });
+    const answer = await availability();
+    expect(answer).toMatchObject({ available: false, reason: 'misconfigured' });
+    expect(answer.message).toContain('AI_DEFAULT_MODEL');
+    expect(answer.message).not.toMatch(/No AI provider is configured|bedrock|claude/i);
   });
 
   it('falls back to the platform-default prediction when the org settings cannot be read', async () => {

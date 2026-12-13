@@ -114,6 +114,8 @@ export class GenerationRun {
       return attempt(sel);
     }, {
       contacted: () => this.responded,
+      // The request's own list, which ai-core bounds by the operator's
+      // AI_FAILOVER_PROVIDERS pin when one is set (it can narrow, never widen).
       ...(request.fallbackProviders?.length ? { chain: [...request.fallbackProviders] } : {}),
       onFailover: (from, to, error) => {
         this.init.log('WARN', 'AI plugin generation failed over', { from, to, error: errorMessage(error) });

@@ -100,13 +100,12 @@ export const AI_PROVIDER_CATALOG: Record<string, AIProviderInfo> = {
     // is the lowest-cost current Claude (us-east-1 `us.` profile, Pricing API
     // 2026-12-13: $0.11 / $0.55 per 1M input / output tokens, against Sonnet
     // 5.5's $2.20 / $11), so naming Bedrock never silently means the expensive
-    // model. Haiku 4.5 stays listed last so a saved selection keeps resolving.
+    // model. Haiku 5.5 supersedes Haiku 4.5, which is not offered.
     models: [
       { id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' },
       { id: 'us.anthropic.claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
       { id: 'us.anthropic.claude-opus-5-5', name: 'Claude Opus 5.5' },
       { id: 'us.amazon.nova-pro-v1:0', name: 'Amazon Nova Pro' },
-      { id: 'us.anthropic.claude-haiku-4-5-20251001-v1:0', name: 'Claude Haiku 4.5' },
     ],
   },
 };

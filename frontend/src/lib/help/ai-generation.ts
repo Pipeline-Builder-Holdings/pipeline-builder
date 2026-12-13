@@ -33,7 +33,7 @@ export const aiGenerationTopic: HelpTopic = {
             ['OpenAI', 'GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna', 'OPENAI_API_KEY'],
             ['Google', 'Gemini 3.7 Flash, Gemini 3.1 Pro', 'GOOGLE_GENERATIVE_AI_API_KEY'],
             ['xAI (Grok)', 'Grok 4.6, Grok 4.5, Grok 4.3', 'XAI_API_KEY'],
-            ['Amazon Bedrock', 'Claude Sonnet 5.5, Claude Opus 5.5, Claude Haiku 4.5, Amazon Nova Pro', 'AWS_ACCESS_KEY_ID'],
+            ['Amazon Bedrock', 'Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5, Amazon Nova Pro', 'AWS_ACCESS_KEY_ID'],
           ],
         },
         {

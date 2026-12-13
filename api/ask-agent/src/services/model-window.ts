@@ -257,6 +257,11 @@ export type AskUnavailableReason =
   | 'scheduled-off'
   /** No AI provider is configured at all. Does NOT come back by itself. */
   | 'not-configured'
+  /**
+   * The operator's configured default (AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL) cannot
+   * serve. Does NOT come back by itself: an operator must correct the setting.
+   */
+  | 'misconfigured'
   /** The organization's administrators switched AI features off. */
   | 'disabled'
   /**
@@ -318,6 +323,20 @@ export function askModelAvailability(providerId: string | undefined, now: Date =
     message: scheduledOffMessage(state),
     resumesAt: state.resumesAt,
     window: state.when,
+  };
+}
+
+/**
+ * The availability answer for a configured default the server refuses.
+ *
+ * @param problem - ai-core's tenant-safe sentence (`platformDefaultProblem().message`),
+ *   which names only the setting — never the provider, model or granted profiles.
+ */
+export function askDefaultMisconfigured(problem: string): AskAvailability {
+  return {
+    available: false,
+    reason: 'misconfigured',
+    message: `The assistant cannot answer: ${problem} The help topics below cover the same material.`,
   };
 }
 

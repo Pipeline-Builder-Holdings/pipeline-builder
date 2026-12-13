@@ -404,6 +404,29 @@ describe('analyzeGitHubRepo through an injected reader (the runner path)', () =>
   });
 });
 
+describe('analyzeRepository masks the repository\'s free text for EVERY consumer', () => {
+  // The analysis reaches models outside buildEnhancedPrompt too: the from-URL routes
+  // return it (summarizeAnalysis), and Ask's propose_plugin_from_repo puts it in the
+  // plugin generator's prompt and the agent's tool result. Built like a token, never
+  // a literal one (secret scanners).
+  const token = 'ghp_' + 'x'.repeat(36);
+
+  it('REGRESSION: masks secrets in the description, topics, language names and project directories', async () => {
+    const parsed = { host: 'github.com', owner: 'acme', repo: 'web', provider: 'github' } as any;
+    const reader = {
+      authenticated: false,
+      repo: async () => ({ ok: true, status: 200, statusText: 'OK', json: <T>() => ({ default_branch: 'main', description: `Release token ${token} lives here`, topics: ['cdk', token] }) as T }),
+      languages: async () => ({ ok: true, status: 200, statusText: 'OK', json: <T>() => ({ [token]: 10, TypeScript: 30 }) as T }),
+      contents: async () => ({ ok: true, status: 200, statusText: 'OK', json: <T>() => [] as T }),
+    };
+    const a = await analyzeRepository(parsed, {}, { githubReader: reader as any });
+    expect(JSON.stringify(a)).not.toContain(token);
+    expect(a.description).toBe('Release token [REDACTED] lives here');
+    expect(a.topics).toEqual(['cdk', '[REDACTED]']);
+    expect(Object.keys(a.languages).sort()).toEqual(['TypeScript', '[REDACTED]']);
+  });
+});
+
 describe('analyzeRepository without inspecting (repoRead: skip)', () => {
   it('answers from the URL alone — no provider call — keeping the provider, branch and directory', async () => {
     const parsed = { host: 'github.com', owner: 'acme', repo: 'web', provider: 'github', ref: 'dev', subpath: 'svc' } as any;
