@@ -291,6 +291,23 @@ describe('maskRepositoryText', () => {
     expect(maskRepositoryText('key: |\n  -----BEGIN PRIVATE KEY-----\n  MIIabc\n  MIIdef')).toBe('key: |\n  [REDACTED]');
   });
 
+  it('REGRESSION (CodeQL js/polynomial-redos): many BEGIN lines without an END cost linear time', () => {
+    const text = '-----BEGIN PRIVATE KEY-----\n'.repeat(20_000);
+    const started = Date.now();
+    expect(maskRepositoryText(text)).toBe('[REDACTED]');
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('masks two private key blocks and keeps the text between them', () => {
+    const k = '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----';
+    expect(maskRepositoryText(`a: ${k}\nb: \${{ secrets.B }}\nc: ${k}`)).toBe('a: [REDACTED]\nb: ${{ secrets.B }}\nc: [REDACTED]');
+  });
+
+  it('REGRESSION (CodeQL js/redos): a quoted run of many references is kept, fast', () => {
+    const line = `  password: "${Array.from({ length: 30 }, () => '${{ secrets.P }}').join(' ')}"`;
+    expect(maskRepositoryText(line)).toBe(line);
+  });
+
   it('keeps references after a masked private key block', () => {
     const text = 'key: |\n  -----BEGIN PRIVATE KEY-----\n  abc\n  -----END PRIVATE KEY-----\nnext: ${{ secrets.X }}';
     expect(maskRepositoryText(text)).toBe('key: |\n  [REDACTED]\nnext: ${{ secrets.X }}');

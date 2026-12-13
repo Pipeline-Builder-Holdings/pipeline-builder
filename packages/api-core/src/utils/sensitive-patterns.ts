@@ -260,7 +260,6 @@ const REFERENCE_AFTER = /^(?:|[\s"'`,;)\]}&])$/;
  */
 const refStandIn = (i: number): string => ` }\u0001${i}\u0001{`;
 const REF_STAND_IN = / ?\}\u0001(\d+)\u0001\{/g;
-const ONLY_STAND_INS = /^(?:\s*\}\u0001\d+\u0001\{\s*)+$/;
 /**
  * A quoted value after a secret-named key — single quotes, or a double-quoted value
  * with spaces — which the shared pattern (unquoted / one `"`, stops at a space) misses.
@@ -271,9 +270,28 @@ const QUOTED_SECRET_VALUE = new RegExp(`(${SECRET_KEY_TERMS}['"]?\\s*[=:]\\s*)([
  * `permissions: { id-token: write }` or `token: false` must reach the model as-is.
  */
 const SETTING_WORD_VALUE = new RegExp(`(${SECRET_KEY_TERMS}['"]?\\s*[=:]\\s*['"]?)(true|false|null|none|read|write)(?=$|[\\s"',;}&])`, 'gi');
-const PEM_PRIVATE_KEY_BLOCK = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g;
-/** A private key whose END line is missing (cut off by a size cap): masked to the end. */
-const PEM_PRIVATE_KEY_UNTERMINATED = /-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*$/;
+const PEM_BEGIN = /-----BEGIN[A-Z ]{0,40}PRIVATE KEY-----/;
+const PEM_END = /-----END[A-Z ]{0,40}PRIVATE KEY-----/;
+
+/**
+ * Mask every private key block whole (BEGIN line to END line, spanning lines), and a
+ * block whose END line is missing — cut off by a size cap — to the end of the text.
+ * A forward scan, not one `[\s\S]*?` pattern, so many BEGIN lines without an END
+ * cost linear time.
+ */
+function maskPrivateKeys(text: string): string {
+  let out = '';
+  let rest = text;
+  for (;;) {
+    const begin = PEM_BEGIN.exec(rest);
+    if (!begin) return out + rest;
+    out += rest.slice(0, begin.index) + REDACTED;
+    const after = rest.slice(begin.index + begin[0].length);
+    const end = PEM_END.exec(after);
+    if (!end) return out;
+    rest = after.slice(end.index + end[0].length);
+  }
+}
 
 /**
  * What a reference becomes in the masked text, or null to leave it to the shared
@@ -314,7 +332,7 @@ function maskRepositoryLine(line: string): string {
   });
   out = out.replace(SETTING_WORD_VALUE, (_m, before: string, word: string) => before + standIn(word));
   out = out.replace(QUOTED_SECRET_VALUE, (match: string, before: string, quote: string, value: string) =>
-    ONLY_STAND_INS.test(value) ? match : `${before}${quote}${REDACTED}${quote}`);
+    value.replace(REF_STAND_IN, '').trim() === '' ? match : `${before}${quote}${REDACTED}${quote}`);
   const masked = maskLine(out);
   const restored = refs.length === 0 ? masked : masked.replace(REF_STAND_IN, (_, i: string) => refs[Number(i)] ?? '');
   // A stand-in a pattern masked part of loses its reference (masked, never leaked):
@@ -340,9 +358,7 @@ function maskRepositoryLine(line: string): string {
  */
 export function maskRepositoryText(input: string): string {
   if (!input) return input;
-  const text = (input.includes('\u0001') ? input.replace(/\u0001/g, '') : input)
-    .replace(PEM_PRIVATE_KEY_BLOCK, REDACTED)
-    .replace(PEM_PRIVATE_KEY_UNTERMINATED, REDACTED);
+  const text = maskPrivateKeys(input.includes('\u0001') ? input.replace(/\u0001/g, '') : input);
   return text.split('\n').map(maskRepositoryLine).join('\n');
 }
 
