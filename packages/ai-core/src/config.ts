@@ -12,7 +12,10 @@
  * between cases.
  */
 
-import { envBool, envInt, MAX_TIMER_MS, envList, envStr, readConfigTree } from '@pipeline-builder/api-core';
+import { AI_PROVIDER_CATALOG, envBool, envInt, envOneOf, MAX_TIMER_MS, envList, envStr, OPENAI_COMPATIBLE_PROVIDER_ID, readConfigTree } from '@pipeline-builder/api-core';
+
+/** Every provider id `AI_DEFAULT_PROVIDER` may name: the catalog plus the self-hosted OpenAI-compatible one. */
+const DEFAULT_PROVIDER_CHOICES: readonly string[] = [...Object.keys(AI_PROVIDER_CATALOG), OPENAI_COMPATIBLE_PROVIDER_ID];
 
 export interface AiCoreConfig {
   /** Wall-clock bound on one AI call, retries included, ms (`AI_REQUEST_TIMEOUT_MS`). */
@@ -31,8 +34,29 @@ export interface AiCoreConfig {
    *  Must match the server's own window (Ollama `num_ctx`). With it, generation
    *  fits its prompt to the window and names an overflow for what it is. */
   readonly openAiCompatibleContextTokens: number;
-  /** Advertise Bedrock on an EC2 instance profile, which has no env marker (`BEDROCK_ENABLED`). */
+  /**
+   * Opt Bedrock in with its full catalog (`BEDROCK_ENABLED`). Bedrock is offered only
+   * on an explicit opt-in — this or {@link bedrockProfiles} — never merely because
+   * the runtime holds AWS credentials (it does on EKS for unrelated grants). Also the
+   * credential marker for an EC2 instance profile, which has no env marker of its own.
+   */
   readonly bedrockEnabled: boolean;
+  /**
+   * The Bedrock inference profiles this deployment granted (`AI_BEDROCK_PROFILES`,
+   * comma-separated, e.g. `us.anthropic.claude-haiku-5-5`). Opts Bedrock in AND limits
+   * its models to exactly these, in this order: the IAM grant (eks setup.sh) covers
+   * only these profiles, so offering any other model would fail with AccessDenied.
+   */
+  readonly bedrockProfiles: readonly string[];
+  /**
+   * The provider that serves a request naming none (`AI_DEFAULT_PROVIDER`); `''` =
+   * the first configured provider in registry order (the self-hosted model first).
+   * Also what the dashboard's AI pickers select (reported on `GET …/providers`).
+   * A typo refuses the boot.
+   */
+  readonly defaultProvider: string;
+  /** The model of {@link defaultProvider} to use; `''` = that provider's first model. Ignored without it (`AI_DEFAULT_MODEL`). */
+  readonly defaultModel: string;
 }
 
 export const aiCoreConfig: AiCoreConfig = {
@@ -44,6 +68,12 @@ export const aiCoreConfig: AiCoreConfig = {
   get openAiCompatibleApiKey() { return envStr('OPENAI_COMPATIBLE_API_KEY', ''); },
   get openAiCompatibleContextTokens() { return envInt('OPENAI_COMPATIBLE_CONTEXT_TOKENS', 0, { min: 0 }); },
   get bedrockEnabled() { return envBool('BEDROCK_ENABLED', false); },
+  get bedrockProfiles() { return envList('AI_BEDROCK_PROFILES'); },
+  get defaultProvider() { return envOneOf<string>('AI_DEFAULT_PROVIDER', DEFAULT_PROVIDER_CHOICES, ''); },
+  // Only meaningful with AI_DEFAULT_PROVIDER, and IGNORED without it — not a boot
+  // refusal: .env reaches every pod through app-env, while the provider pin sits on
+  // three manifests only, so refusing would crash-loop every other AI service.
+  get defaultModel() { return envStr('AI_DEFAULT_MODEL', '').trim(); },
 };
 
 /**

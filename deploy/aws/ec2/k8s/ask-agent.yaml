@@ -96,6 +96,18 @@ spec:
             # generation fits its prompt to it instead of overflowing it.
             - name: OPENAI_COMPATIBLE_CONTEXT_TOKENS
               value: "16384"
+            # The self-hosted model stays the DEFAULT and the ONLY failover target.
+            # This service can be given Bedrock (eks setup.sh AI_BEDROCK_PROFILES;
+            # ec2 BEDROCK_ENABLED). An EMPTY AI_FAILOVER_PROVIDERS means "every
+            # configured provider", so a refused connection to a scaled-down
+            # ask-model would re-run the request on Bedrock; the default pin makes
+            # the choice explicit (the dashboard pickers follow it). Change both
+            # together to switch the default. LEAN=1 strips a pin that names
+            # exactly openai-compatible, with ask-model.
+            - name: AI_DEFAULT_PROVIDER
+              value: "openai-compatible"
+            - name: AI_FAILOVER_PROVIDERS
+              value: "openai-compatible"
           resources:
             limits:
               cpu: "350m"

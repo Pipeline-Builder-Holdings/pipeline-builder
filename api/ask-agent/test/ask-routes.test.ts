@@ -27,6 +27,8 @@ const mockStreamHowTo = jest.fn<(...a: any[]) => any>();
 const mockGetAvailableProviders = jest.fn<(...a: any[]) => any>(() => [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5', name: 'Claude Sonnet 5' }] }]);
 
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
+  // GET /providers reports the operator's default (AI_DEFAULT_PROVIDER); none here.
+  platformDefault: jest.fn(() => null),
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   resolveModelSelection: jest.fn(() => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
   // Per-call helpers, reduced to pass-throughs (their behaviour is ai-core's suite).
@@ -187,6 +189,17 @@ describe('GET /ask-agent/providers', () => {
     await getHandler('get', '/providers')(mockReq(undefined), res);
     expect(res.status).toHaveBeenCalledWith(200);
     expect(mockGetAvailableProviders).toHaveBeenCalled();
+  });
+
+  it('reports the operator\'s default, which the Ask panel\'s picker follows', async () => {
+    // Without it the panel chose by its own ordering — "Amazon Bedrock" sorts first —
+    // and sent that provider explicitly, so the server-side default never applied.
+    const { platformDefault } = await import('@pipeline-builder/ai-core');
+    const pinned = { provider: 'openai-compatible', model: 'qwen', available: true };
+    (platformDefault as unknown as jest.Mock).mockReturnValueOnce(pinned);
+    const res = mockRes();
+    await getHandler('get', '/providers')(mockReq(undefined), res);
+    expect(res.json.mock.calls[0]?.[0]?.data?.default).toEqual(pinned);
   });
 });
 

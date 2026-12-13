@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: e22b2c773e3ae44925823ce86e670b869e0761645e807134cae7aa6a0d7d9db5
+// SOURCE-SHA256: 466eb0b7c642980f323b53cd4c277fa48d6e3eb6b21c28d3f5908020295c78be
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -5400,7 +5400,12 @@ export const envVariablesTopic: HelpTopic = {
             [
               "BEDROCK_ENABLED",
               "false",
-              "Opt AWS Bedrock in when nothing else in the environment reveals that AWS credentials exist. Bedrock is keyless — it authenticates with the runtime's IAM role — so it is advertised when a region is set (AWS_REGION or AWS_DEFAULT_REGION) and a credential source is detectable: any of AWS_ACCESS_KEY_ID, AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, AWS_WEB_IDENTITY_TOKEN_FILE, AWS_PROFILE — or this flag. It is therefore not the only way to enable Bedrock, and on its own it is not enough: the EC2 instance profile is the one source with no environment marker (its credentials come from IMDS at call time), which is exactly the case this exists for. Set it there, with a region"
+              "Opt AWS Bedrock in with its full model catalog. Bedrock is keyless — it authenticates with the runtime's IAM role — and is offered only when all three hold: a region (AWS_REGION or AWS_DEFAULT_REGION); an explicit opt-in (this flag, or AI_BEDROCK_PROFILES); and a credential source (any of AWS_ACCESS_KEY_ID, AWS_CONTAINER_CREDENTIALS_FULL_URI, AWS_CONTAINER_CREDENTIALS_RELATIVE_URI, AWS_WEB_IDENTITY_TOKEN_FILE, AWS_PROFILE — or this flag, for an EC2 instance profile, whose credentials come from IMDS with no environment marker). Holding AWS credentials is not an opt-in: on aws/eks a service gets a Pod Identity role for unrelated grants (KMS secret encryption, SES), and Bedrock used to appear — first in every list — on a role never granted it. Prefer AI_BEDROCK_PROFILES, which also limits the models to what the role may call."
+            ],
+            [
+              "AI_BEDROCK_PROFILES",
+              "—",
+              "Comma-separated Bedrock inference profile ids, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. Two effects. Services (via app-env): it is the explicit opt-in for Bedrock (see BEDROCK_ENABLED) and Bedrock's model list — exactly these profiles, in this order, so a picker can never offer a model the role cannot invoke. aws/eks setup.sh phase 5: grants the pipeline, plugin and ask-agent service accounts a Pod Identity role allowing only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through them (bedrock:InferenceProfileArn), with the model ARNs taken from aws bedrock get-inference-profile so a us. profile's every destination region is covered and a global. profile is refused. A changed list updates the policy (a new default version); unsetting it leaves the earlier grant attached and setup.sh prints how to remove it. Change it with --from-phase 4 --to-phase 5, then restart those three services. No Marketplace permissions: enable the Anthropic models (accept the agreement) once in the Bedrock console, and check the account's per-model tokens-per-minute quota is above 0. setup.sh refuses the grant if a manifest lacks AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS."
             ],
             [
               "AI_MODEL",
@@ -5453,6 +5458,16 @@ export const envVariablesTopic: HelpTopic = {
               "AI_FAILOVER_PROVIDERS",
               "(every configured provider)",
               "Comma-separated platform providers to fail over to, in order, when a provider fails retryably (5xx/529 or a connection failure, including after the SDK's own retries are spent) before responding. The call's own timeout (AI_REQUEST_TIMEOUT_MS) is not failed over: it bounds the whole call. Applies only to calls on the platform's keys — a bring-your-own or organization key is never retried on another provider."
+            ],
+            [
+              "AI_DEFAULT_PROVIDER",
+              "(unset — the first configured provider)",
+              "The provider that serves an AI request naming none: a catalog provider id (anthropic, openai, google, xai, amazon-bedrock) or openai-compatible (the self-hosted model). Matched case-insensitively; any other value refuses the boot. When set, there is no fallback: if that provider is not configured in the service (no key, no AWS role for Bedrock, no OPENAI_COMPATIBLE_BASE_URL), the request fails with a clear configuration error instead of going to another provider. Unset, the first configured provider in registry order serves: the self-hosted model first, then the catalog order (Anthropic, OpenAI, Google, xAI, Bedrock). Set it whenever a service can have more than one provider, so the choice is explicit. The aws/eks and aws/ec2 manifests pin it to openai-compatible on pipeline, plugin and ask-agent (with AI_FAILOVER_PROVIDERS); LEAN=1 … ask-model strips both with the self-hosted model. Each service's GET …/providers reports it as default ({ provider, model, available }), and the dashboard's AI pickers select it — and never swap in another platform provider when it cannot serve (an organization's own key may stand in). Requests that name a provider, an organization's own key, and bring-your-own keys are unaffected."
+            ],
+            [
+              "AI_DEFAULT_MODEL",
+              "(unset — the default provider's first model)",
+              "The model of AI_DEFAULT_PROVIDER to serve, e.g. us.anthropic.claude-haiku-5-5. Must be one the provider lists; otherwise every default request fails naming the models it does offer. Ignored without AI_DEFAULT_PROVIDER. For amazon-bedrock the first model is Claude Haiku 5.5, the lowest-cost current Claude."
             ],
             [
               "AI_MODEL_WEIGHTS",
