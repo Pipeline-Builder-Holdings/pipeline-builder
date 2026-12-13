@@ -175,8 +175,7 @@ describe('pickDefaultProvider: the server default', () => {
   const withDefault = (providers: unknown[], d: unknown) => ({ data: { providers, default: d } }) as never;
 
   it('REGRESSION (Ask panel): Bedrock sorts first, but the pinned local model is selected', () => {
-    const server = withDefault([bedrock, compat], pinnedLocal);
-    const merged = mergeAIProviders(server, null);
+    const merged = mergeAIProviders(withDefault([bedrock, compat], pinnedLocal), null);
     expect(merged[0]!.id).toBe('amazon-bedrock'); // the ordering that used to decide
     expect(pickDefaultProvider(merged)!.id).toBe('amazon-bedrock'); // and still does with no default
     expect(pickDefaultProvider(merged, pinnedLocal)!.id).toBe('openai-compatible');
