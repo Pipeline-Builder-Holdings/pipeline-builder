@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { asPromptData, asPromptDataBlock } from '@pipeline-builder/ai-core';
-import { createLogger, providerForHost, type GitProvider } from '@pipeline-builder/api-core';
+import { maskRepositoryText, createLogger, providerForHost, type GitProvider } from '@pipeline-builder/api-core';
 import { gitUrlCredentialProblem } from '@pipeline-builder/api-core/pipeline-source';
 import { resolveTarget, type AnalysisTarget, type ParsedGitUrl, type RepoAnalysis } from './git-analysis/analysis-core.js';
 import { analyzeBitbucketRepo } from './git-analysis/bitbucket-analyzer.js';
@@ -262,14 +262,16 @@ export function buildEnhancedPrompt(analysis: RepoAnalysis, opts: { maxChars?: n
   }
 
   if (analysis.description) {
-    lines.push(`Repository description: ${asPromptData(analysis.description, 500)}`);
+    // Owner-written free text (as are topics and Bitbucket's language names below):
+    // secret values masked like the files' (maskRepositoryText), on a bounded slice.
+    lines.push(`Repository description: ${asPromptData(maskRepositoryText(analysis.description.slice(0, 2_000)), 500)}`);
   }
 
   lines.push(`Project type: ${analysis.projectType}`);
 
   if (Object.keys(analysis.languages).length > 0) {
     const sorted = Object.entries(analysis.languages).sort(([, a], [, b]) => b - a);
-    lines.push(`Languages: ${sorted.map(([lang, pct]) => `${asPromptData(lang, 50)} (${pct}%)`).join(', ')}`);
+    lines.push(`Languages: ${sorted.map(([lang, pct]) => `${asPromptData(maskRepositoryText(lang.slice(0, 200)), 50)} (${pct}%)`).join(', ')}`);
   }
 
   if (analysis.frameworks.length > 0) {
@@ -289,7 +291,7 @@ export function buildEnhancedPrompt(analysis: RepoAnalysis, opts: { maxChars?: n
   }
 
   if (analysis.topics.length > 0) {
-    lines.push(`Topics: ${analysis.topics.slice(0, 20).map((t) => asPromptData(t, 50)).join(', ')}`);
+    lines.push(`Topics: ${analysis.topics.slice(0, 20).map((t) => asPromptData(maskRepositoryText(t.slice(0, 200)), 50)).join(', ')}`);
   }
 
   // Repository-aware plugin recommendations based on detected files.

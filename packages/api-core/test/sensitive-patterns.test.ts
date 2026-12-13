@@ -14,6 +14,7 @@ import { describe, it, expect } from '@jest/globals';
 
 import { SENSITIVE_KEY_PATTERN } from '../src/types/sensitive-keys.js';
 import {
+  maskRepositoryText,
   SENSITIVE_VALUE_PATTERNS,
   looksSensitive,
   maskLine,
@@ -170,5 +171,132 @@ describe('promtail portability', () => {
     ]) {
       expect(named).toContain(required);
     }
+  });
+});
+
+/**
+ * maskRepositoryText: what a model may see of a repository's build / CI file.
+ * Literal secret values are masked as maskLine masks them (plus repository forms:
+ * quoted values, reference defaults, cut-off keys); a reference that is only a
+ * NAME (`${{ secrets.X }}`, `${VAR}`) survives whole — the shared
+ * inline_secret_assignment pattern used to leave `NPM_TOKEN: [REDACTED] secrets.NPM_TOKEN }}`.
+ */
+describe('maskRepositoryText', () => {
+  it.each([
+    ['a GitHub Actions secret reference', '      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}'],
+    ['a reference under a sensitive key', '        password: ${{ secrets.DOCKERHUB_PASSWORD }}'],
+    ['two references on one line', '      token: ${{ secrets.A }} secret: ${{ secrets.B }}'],
+    ['a shell / compose interpolation', '  API_KEY=${API_KEY}'],
+    ['an empty templated default', '  password: ${DB_PASSWORD:-}'],
+    ['a non-secret default', '  PORT: ${PORT:-8080}'],
+    ['a dashed workflow name', '  node-version: ${{ matrix.node-version }}'],
+    ['a workflow condition with a quoted literal', "  if: ${{ github.ref == 'refs/heads/main' }}"],
+    ['Terraform interpolation', '  bucket = "${aws_s3_bucket.logs.arn}/${var.prefix}"'],
+    ['a reference as a query parameter', '  - run: curl "https://h/api?token=${{ secrets.T }}&page=2"'],
+    ['a quoted reference under a sensitive key', '  password: "${{ secrets.DB_PASSWORD }}"'],
+    ['a workflow permission', '  id-token: write'],
+    ['a boolean setting', '  token: false'],
+    ['ordinary build text', '        run: mvn -B verify -Dtoken.skip=true'],
+    ['package.json scripts', '{"scripts":{"build":"tsc -p .","test":"jest --coverage"}}'],
+  ])('REGRESSION: keeps %s intact', (_label, line) => {
+    expect(maskRepositoryText(line)).toBe(line);
+  });
+
+  it('documents the corruption it avoids: maskLine alone mangles the reference', () => {
+    expect(maskLine('      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}')).toBe('      NPM_TOKEN: [REDACTED] secrets.NPM_TOKEN }}');
+  });
+
+  it.each([
+    ['an AWS access key id', '  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE', '  AWS_ACCESS_KEY_ID: [REDACTED]'],
+    ['a GitHub token', '  token: ghp_1234567890abcdefghijklmnopqrstuvwxyzAB', '  token: [REDACTED]'],
+    ['credentials in a URL', '  - git clone https://user:s3cr3tP4ss@github.com/acme/app.git', '  - git clone https://[REDACTED]@github.com/acme/app.git'],
+    ['an inline assignment', '  API_KEY=sk9f8d7s6a5d4f3g2h1j0klmnbvcxz', '  API_KEY=[REDACTED]'],
+    ['a literal YAML password', '      password: hunter2-very-secret', '      password: [REDACTED]'],
+    ['a bearer header', '  curl -H "Authorization: Bearer abc.def.ghi" https://x', '  curl -H "Authorization: Bearer [REDACTED]" https://x'],
+  ])('masks %s exactly as maskLine does', (_label, line, expected) => {
+    expect(maskRepositoryText(line)).toBe(expected);
+    expect(maskRepositoryText(line)).toBe(maskLine(line));
+  });
+
+  it('masks a literal next to a kept reference, on one line and across lines', () => {
+    expect(maskRepositoryText('  token: ${{ secrets.T }} password: hunter2-x'))
+      .toBe('  token: ${{ secrets.T }} password: [REDACTED]');
+    const file = ['env:', '  NPM_TOKEN: ${{ secrets.NPM_TOKEN }}', '  REGISTRY_PASSWORD: plaintext-oops', ''].join('\n');
+    expect(maskRepositoryText(file)).toBe(['env:', '  NPM_TOKEN: ${{ secrets.NPM_TOKEN }}', '  REGISTRY_PASSWORD: [REDACTED]', ''].join('\n'));
+  });
+
+  it('masks a private key block whole, references inside it included', () => {
+    const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEow${X}abc\n-----END RSA PRIVATE KEY-----';
+    expect(maskRepositoryText(pem)).toBe('[REDACTED]');
+  });
+
+  it('REGRESSION: text that already holds the stand-in shape is never shortened or confused with a reference', () => {
+    // Restoring by index used to turn a pre-existing `}\u00019\u0001{` into '' (no ref 9).
+    // Control characters are dropped first, so nothing in the input can pose as a stand-in.
+    const odd = 'a\u0001b ${{ secrets.X }} }\u00019\u0001{ password: hunter2-x';
+    expect(maskRepositoryText(odd)).toBe('ab ${{ secrets.X }} }9{ password: [REDACTED]');
+  });
+
+  it('never leaks its stand-in into the output', () => {
+    expect(maskRepositoryText('token: ${{ secrets.X }} and ${Y}')).not.toMatch(/\u0001/);
+  });
+
+  it('does not let a stray `${` swallow the rest of a file (single-line, bounded)', () => {
+    const text = 'echo ${unterminated\npassword: hunter2-x';
+    expect(maskRepositoryText(text)).toBe('echo ${unterminated\npassword: [REDACTED]');
+  });
+
+  // Found by review: anything a reference carries besides a name is a literal.
+  it.each([
+    ['a compose default under a secret key', '  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-SuperS3cretValue}', '  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-[REDACTED]}'],
+    ['a token-shaped default', '  GH: ${GH_TOKEN:-ghp_1234567890abcdefghijklmnopqrstuvwxyzAB}', '  GH: ${GH_TOKEN:-[REDACTED]}'],
+    ['an access key as an assigned default', '  K: ${AWS_KEY:=AKIAIOSFODNN7EXAMPLE}', '  K: ${AWS_KEY:=[REDACTED]}'],
+    ['URL credentials in a default', '  R: ${REPO_URL:-https://ci:s3cr3tP4ss@github.com/a/b.git}', '  R: ${REPO_URL:-https://[REDACTED]@github.com/a/b.git}'],
+    ['a shell default without a colon', '  secret=${SECRET-hunter2}', '  secret=${SECRET-[REDACTED]}'],
+    ['a Spring placeholder default', '  password: ${DB_PASSWORD:hunter2}', '  password: ${DB_PASSWORD:[REDACTED]}'],
+    ['an account id as a default', '  ACCOUNT=${CDK_DEFAULT_ACCOUNT:-123456789012}', '  ACCOUNT=${CDK_DEFAULT_ACCOUNT:-[REDACTED]}'],
+    ['an account id in an expression literal', "  role: ${{ 'arn:aws:iam::123456789012:role/deploy' }}", "  role: ${{ 'arn:aws:iam::[REDACTED]:role/deploy' }}"],
+    ['a token where a name belongs', '  TOKEN=${{ ghp_1234567890abcdefghijklmnopqrstuvwxyzAB }}', '  TOKEN=[REDACTED] [REDACTED] }}'],
+    ['a single-quoted secret', "  password: 'hunter2-very-secret'", "  password: '[REDACTED]'"],
+    ['a double-quoted secret with a space', '  password: "hunter two"', '  password: "[REDACTED]"'],
+    ['a secret quoted after a reference', '  password: "${{ secrets.P }}-and-literal"', '  password: "[REDACTED]"'],
+  ])('REGRESSION: masks %s', (_label, line, expected) => {
+    expect(maskRepositoryText(line)).toBe(expected);
+  });
+
+  // Found by security review: a reference joined to a literal must not hide the literal.
+  it.each([
+    ['a variable user before a literal URL password', '  DATABASE_URL: postgres://${POSTGRES_USER}:Pr0dDbPassw0rd@db:5432/app', '  DATABASE_URL: postgres://[REDACTED]@db:5432/app'],
+    ['a literal URL password ending in a variable', '  URL: postgres://admin:Sup3rS3cretPw${SUFFIX}@db:5432/app', '  URL: postgres://[REDACTED]@db:5432/app'],
+    ['a query token continuing after a variable', '  - run: curl https://api.x.com/v1?token=${X}abcdef123456', '  - run: curl https://api.x.com/v1?token=[REDACTED]'],
+    // Joined to the URL, the reference is left to the shared patterns: garbled, never leaked.
+    ['a reference as a URL password', '  - run: git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/o/r.git', '  - run: git push https://x-access-token:[REDACTED] secrets.GITHUB_TOKEN }}@github.com/o/r.git'],
+  ])('REGRESSION: masks %s exactly as maskLine does', (_label, line, expected) => {
+    expect(maskRepositoryText(line)).toBe(expected);
+    expect(maskRepositoryText(line)).toBe(maskLine(line));
+  });
+
+  it('masks a reference with nested braces under a secret key (masked, never kept)', () => {
+    expect(maskRepositoryText("  password: ${{ format('{0}', secrets.P) }}")).toMatch(/^ {2}password: \[REDACTED\]/);
+  });
+
+  it('REGRESSION: never reads a key at the end of one line as assigned the next line', () => {
+    const action = ['inputs:', '  token:', '    description: GitHub token', '    required: true'].join('\n');
+    expect(maskRepositoryText(action)).toBe(action);
+    const perms = ['permissions:', '  id-token: write', '  contents: read'].join('\n');
+    expect(maskRepositoryText(perms)).toBe(perms);
+  });
+
+  it('masks a private key cut off before its END line to the end of the text', () => {
+    expect(maskRepositoryText('key: |\n  -----BEGIN PRIVATE KEY-----\n  MIIabc\n  MIIdef')).toBe('key: |\n  [REDACTED]');
+  });
+
+  it('keeps references after a masked private key block', () => {
+    const text = 'key: |\n  -----BEGIN PRIVATE KEY-----\n  abc\n  -----END PRIVATE KEY-----\nnext: ${{ secrets.X }}';
+    expect(maskRepositoryText(text)).toBe('key: |\n  [REDACTED]\nnext: ${{ secrets.X }}');
+  });
+
+  it('returns empty input unchanged', () => {
+    expect(maskRepositoryText('')).toBe('');
   });
 });

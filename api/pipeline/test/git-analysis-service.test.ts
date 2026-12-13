@@ -290,6 +290,21 @@ describe('buildEnhancedPrompt', () => {
     expect(prompt).toContain('facebook/react');
   });
 
+  it('REGRESSION: masks a secret value in the owner-written description, keeping the rest', () => {
+    const prompt = buildEnhancedPrompt({ ...baseAnalysis, description: 'Demo app. CI token: ghp_1234567890abcdefghijklmnopqrstuvwxyzAB for releases' });
+    expect(prompt).not.toContain('ghp_1234567890abcdefghijklmnopqrstuvwxyzAB');
+    expect(prompt).toContain('Demo app.');
+    expect(prompt).toContain('[REDACTED]');
+  });
+
+  it('REGRESSION: masks secret values in owner-written topics and host language names', () => {
+    const token = 'ghp_1234567890abcdefghijklmnopqrstuvwxyzAB';
+    const prompt = buildEnhancedPrompt({ ...baseAnalysis, topics: ['react', token], languages: { [token]: 60, TypeScript: 40 } });
+    expect(prompt).not.toContain(token);
+    expect(prompt).toContain('"react"');
+    expect(prompt).toContain('"TypeScript" (40%)');
+  });
+
   it('includes project type', () => {
     const prompt = buildEnhancedPrompt(baseAnalysis);
     expect(prompt).toContain('Project type: nodejs');
