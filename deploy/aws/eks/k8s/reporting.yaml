@@ -45,7 +45,7 @@ spec:
       labels:
         app: reporting
         app.kubernetes.io/component: backend
-        version: "6.8.2"
+        version: "6.8.3"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -89,7 +89,7 @@ spec:
               echo "Dependencies ready"
       containers:
         - name: reporting
-          image: ghcr.io/mwashburn160/reporting:6.8.2@sha256:1257c7f7b3a5c7ce7a43e1827fa367b037f32fbf008526f55e7910139d2c0123
+          image: ghcr.io/mwashburn160/reporting:6.8.3@sha256:c825d2b2147786dab9538e468f25d35dcf805d59dac0e0fc3ae04c960db1bbc4
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000

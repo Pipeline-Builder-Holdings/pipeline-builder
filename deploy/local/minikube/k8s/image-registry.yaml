@@ -63,7 +63,7 @@ spec:
       labels:
         app: image-registry
         app.kubernetes.io/component: backend
-        version: "6.8.2"
+        version: "6.8.3"
         track: stable
       annotations:
         prometheus.io/scrape: "true"
@@ -107,7 +107,7 @@ spec:
               echo "Registry ready"
       containers:
         - name: image-registry
-          image: ghcr.io/mwashburn160/image-registry:6.8.2@sha256:05862bf7a6a67769a28cdc02f0b5ad4ea7c25387b9709b9c10287e4b02047b4e
+          image: ghcr.io/mwashburn160/image-registry:6.8.3@sha256:1ad1d214b5da21093bbde76102cf22770b0e3247bdde6c9092fb5f29065df26c
           securityContext:
             runAsNonRoot: true
             runAsUser: 1000
