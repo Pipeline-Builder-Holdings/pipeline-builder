@@ -123,6 +123,7 @@ export {
 } from './dsse.js';
 export {
   maskLine,
+  maskRepositoryText,
   looksSensitive,
   REDACTED,
   SENSITIVE_VALUE_PATTERNS,

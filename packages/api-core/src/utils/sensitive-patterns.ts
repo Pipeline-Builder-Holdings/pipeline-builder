@@ -229,6 +229,139 @@ export function maskLine(input: string): string {
   return scrubAwsIdentifiersFromString(out);
 }
 
+/** The key words `inline_secret_assignment` treats as naming a secret. */
+const SECRET_KEY_TERMS = '(?:secret_access_key|client_secret|api[_-]?key|apikey|password|passwd|secret|token)';
+/** A secret-named key and its `:` / `=` end the text before a value (`password: "`). */
+const SECRET_KEY_BEFORE = new RegExp(`${SECRET_KEY_TERMS}['"]?\\s*[=:]\\s*['"]?$`, 'i');
+/** A variable whose NAME says it holds a secret (`DB_PASSWORD`, `NPM_TOKEN`). */
+const SECRET_NAME = new RegExp(SECRET_KEY_TERMS, 'i');
+/**
+ * `${{ … }}` (GitHub Actions / workflow expressions) and `${ … }` (shell, compose,
+ * Terraform, Spring placeholders). Single-line, bounded, no nested braces, so a stray
+ * `${` cannot swallow a file. Bare `$VAR` is deliberately NOT a reference here: in a
+ * properties or `.env` file `$up3rS3cret` is a literal password.
+ */
+const EXPRESSION_REFERENCE = /\$\{\{[^{}\n]{1,200}\}\}|\$\{[^{}\n]{1,200}\}/g;
+/** A workflow expression made only of names and operators: no literal it could carry. */
+const PURE_EXPRESSION_BODY = /^[\w.\s|&!()[\]*-]*$/;
+/** `${NAME}` / `${var.x}` / `${a.b[0]}`: a name only (no `-`, which is a shell default). */
+const PURE_VARIABLE_BODY = /^\s*[A-Za-z_][\w.[\]]*\s*$/;
+/** `${NAME:-default}`, `${NAME-default}`, `:=`, `:?`, `:+` and Spring's `${NAME:default}`. */
+const VARIABLE_WITH_DEFAULT = /^([A-Za-z_][\w.]*)(:[-=?+]?|[-=?+])([^]*)$/;
+const ACCOUNT_ID_RUN = /\d{12}/;
+/** What may stand right before / after a reference that is a value on its own ('' = line edge). */
+const REFERENCE_BEFORE = /^(?:|[\s"'`=:([{,])$/;
+const REFERENCE_AFTER = /^(?:|[\s"'`,;)\]}&])$/;
+/**
+ * Stand-in for a set-aside reference. Its leading space ends every URL and query
+ * value pattern (`?token=`, `user:pass@`), and the `}` after it is excluded from the
+ * first character of an assignment's value, so `TOKEN: <stand-in>` is never read as
+ * a value. The control characters are stripped from the input first.
+ */
+const refStandIn = (i: number): string => ` }\u0001${i}\u0001{`;
+const REF_STAND_IN = / ?\}\u0001(\d+)\u0001\{/g;
+/**
+ * A quoted value after a secret-named key — single quotes, or a double-quoted value
+ * with spaces — which the shared pattern (unquoted / one `"`, stops at a space) misses.
+ */
+const QUOTED_SECRET_VALUE = new RegExp(`(${SECRET_KEY_TERMS}['"]?\\s*[=:]\\s*)(['"])([^'"\\n]{1,500})\\2`, 'gi');
+/**
+ * Words that are settings, never secrets, after a secret-named key: a workflow's
+ * `permissions: { id-token: write }` or `token: false` must reach the model as-is.
+ */
+const SETTING_WORD_VALUE = new RegExp(`(${SECRET_KEY_TERMS}['"]?\\s*[=:]\\s*['"]?)(true|false|null|none|read|write)(?=$|[\\s"',;}&])`, 'gi');
+const PEM_BEGIN = /-----BEGIN[A-Z ]{0,40}PRIVATE KEY-----/;
+const PEM_END = /-----END[A-Z ]{0,40}PRIVATE KEY-----/;
+
+/**
+ * Mask every private key block whole (BEGIN line to END line, spanning lines), and a
+ * block whose END line is missing — cut off by a size cap — to the end of the text.
+ * A forward scan, not one `[\s\S]*?` pattern, so many BEGIN lines without an END
+ * cost linear time.
+ */
+function maskPrivateKeys(text: string): string {
+  let out = '';
+  let rest = text;
+  for (;;) {
+    const begin = PEM_BEGIN.exec(rest);
+    if (!begin) return out + rest;
+    out += rest.slice(0, begin.index) + REDACTED;
+    const after = rest.slice(begin.index + begin[0].length);
+    const end = PEM_END.exec(after);
+    if (!end) return out;
+    rest = after.slice(end.index + end[0].length);
+  }
+}
+
+/**
+ * What a reference becomes in the masked text, or null to leave it to the shared
+ * patterns (masked like any value). Kept whole only when it is a pure name and
+ * masking leaves it unchanged; a default's literal is masked (or hidden outright
+ * when the variable or the key it is assigned to names a secret).
+ */
+function keptReference(ref: string, secretContext: boolean): string | null {
+  if (ACCOUNT_ID_RUN.test(ref)) return null;
+  const expression = ref.startsWith('${{');
+  const body = expression ? ref.slice(3, -2) : ref.slice(2, -1);
+  if ((expression ? PURE_EXPRESSION_BODY : PURE_VARIABLE_BODY).test(body)) {
+    return maskLine(ref) === ref ? ref : null;
+  }
+  const withDefault = expression ? null : VARIABLE_WITH_DEFAULT.exec(body);
+  if (withDefault) {
+    const [, name, operator, fallback] = withDefault;
+    const shown = fallback === '' ? '' : secretContext || SECRET_NAME.test(name) ? REDACTED : maskLine(fallback);
+    return `\${${name}${operator}${shown}}`;
+  }
+  // Any other expression may hold a literal: masked in place, or — as a secret's
+  // value — left to the shared patterns, which mask it whole.
+  return secretContext ? null : maskLine(ref);
+}
+
+/** {@link maskRepositoryText} for one line (no PEM block left in it). */
+function maskRepositoryLine(line: string): string {
+  const refs: string[] = [];
+  const standIn = (kept: string): string => refStandIn(refs.push(kept) - 1);
+  let out = line.replace(EXPRESSION_REFERENCE, (ref: string, offset: number) => {
+    // Only a reference standing on its own is set aside: one joined to other text
+    // (`://${USER}:literal@`, `?token=${X}literal`, `pw${SUFFIX}@`) is part of a
+    // larger value, and taking it out would hide that value's literal part from
+    // the patterns — so it is left to them, masked with its value.
+    if (!REFERENCE_BEFORE.test(line[offset - 1] ?? '') || !REFERENCE_AFTER.test(line[offset + ref.length] ?? '')) return ref;
+    const kept = keptReference(ref, SECRET_KEY_BEFORE.test(line.slice(0, offset)));
+    return kept === null ? ref : standIn(kept);
+  });
+  out = out.replace(SETTING_WORD_VALUE, (_m, before: string, word: string) => before + standIn(word));
+  out = out.replace(QUOTED_SECRET_VALUE, (match: string, before: string, quote: string, value: string) =>
+    value.replace(REF_STAND_IN, '').trim() === '' ? match : `${before}${quote}${REDACTED}${quote}`);
+  const masked = maskLine(out);
+  const restored = refs.length === 0 ? masked : masked.replace(REF_STAND_IN, (_, i: string) => refs[Number(i)] ?? '');
+  // A stand-in a pattern masked part of loses its reference (masked, never leaked):
+  // drop its leftover control characters.
+  return restored.includes('\u0001') ? restored.replace(/\u0001/g, '') : restored;
+}
+
+/**
+ * Mask a REPOSITORY file's text before a model sees it: {@link maskLine}'s secret
+ * values plus repository forms (single-quoted and spaced values, shell/Spring
+ * defaults, cut-off private keys), with pure references kept intact.
+ *
+ * Build and CI files refer to secrets constantly — `NPM_TOKEN: ${{ secrets.NPM_TOKEN }}`
+ * — and those names are exactly what a drafted pipeline needs, while the shared
+ * `inline_secret_assignment` pattern reads `${{` as the start of a literal value and
+ * leaves `NPM_TOKEN: [REDACTED] secrets.NPM_TOKEN }}`: nothing hidden, the file
+ * corrupted. Not fixed in the shared pattern itself: log masking would then pass a
+ * real value that happens to start with `$`. Here a reference that is only a name
+ * is set aside, the UNCHANGED shared patterns run, and it comes back; anything a
+ * reference carries besides a name (`${DB_PASSWORD:-hunter2}`, a quoted literal) is
+ * masked. Line by line — the shared patterns are written for one log line, and
+ * across a newline `token:\n  description:` would read as an assignment.
+ */
+export function maskRepositoryText(input: string): string {
+  if (!input) return input;
+  const text = maskPrivateKeys(input.includes('\u0001') ? input.replace(/\u0001/g, '') : input);
+  return text.split('\n').map(maskRepositoryLine).join('\n');
+}
+
 /**
  * Does this string look like it CONTAINS a secret? Used to reject log-search
  * terms, closing the other end of the oracle described at the top of this file:

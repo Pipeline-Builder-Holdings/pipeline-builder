@@ -1,6 +1,6 @@
 // GENERATED FROM docs/developer-guide.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 4e0ff3686a2a0a5d89f84c7ab3c78f2f47d0a7989f5a1ad71900cca73e7438e6
+// SOURCE-SHA256: 6103a5f42e0e0061118dc975117b88a74a734b1413b6e01782e291b36b5175b7
 // SPDX-License-Identifier: Apache-2.0
 import { Code2 } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -136,6 +136,10 @@ export const developerGuideTopic: HelpTopic = {
             "Paste a token for this one inspection — used for this read only: never stored, never used to deploy;",
             "Generate without inspecting (less accurate) — from the URL alone; the review says Not inspected — generated from the URL alone; check the plugins."
           ]
+        },
+        {
+          "type": "text",
+          "content": "What the model is shown: the repository's description and topics, its detected languages and project type, and up to 8 build and CI files (manifests such as pom.xml — for package.json its scripts only — and CI workflows), each cut to 6,000 characters. Never application source code. Secret values in those files, the description and the topics are masked before any model sees them: access keys, tokens (GitHub, GitLab, Slack, Stripe, the platform's own), JWTs and bearer headers, credentials in URLs, private keys, account IDs, and the values of password: / token=-style settings (quoted or not). A reference that only names a secret, such as ${{ secrets.NPM_TOKEN }} or ${API_KEY}, is kept, since it names what the drafted pipeline will need. A default written into a reference is hidden when the variable or the setting names a secret (${DB_PASSWORD:-hunter2} reaches the model as ${DB_PASSWORD:-[REDACTED]}), and otherwise masked like any other value (${PORT:-8080} stays as written). Masking is pattern-based, so a secret in an unusual format can still get through. Keep secrets out of the repository."
         },
         {
           "type": "text",

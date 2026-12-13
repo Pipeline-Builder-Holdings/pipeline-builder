@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { maskRepositoryText } from '@pipeline-builder/api-core';
 import { REPOSITORY_BUILD_FILES, REPOSITORY_MAX_WORKFLOWS, REPOSITORY_WORKFLOWS_DIR } from '@pipeline-builder/api-core/pipeline-source';
 import { isProjectManifest, type RepoFile } from './analysis-core.js';
 
@@ -23,6 +24,12 @@ export const MAX_FILES = 8;
 export const MAX_FILE_RESPONSE_BYTES = 128 * 1024;
 /** Characters of one file's summary that reach the prompt. */
 const MAX_FILE_CHARS = 6_000;
+/**
+ * Characters past the cut that are masked with it: longer than any single secret
+ * the patterns match in practice (a JWT is typically under 2 KiB), and it bounds the
+ * masking work per file regardless of the file's size.
+ */
+const MASK_MARGIN_CHARS = 4_096;
 
 
 /** An entry of a directory listing. */
@@ -68,21 +75,35 @@ export function filesToRead(input: {
  * The part of a file the prompt needs: a package.json's `scripts` only (its
  * dependency lists are noise and can be huge), any other file as text — both
  * capped at {@link MAX_FILE_CHARS}. Null when there is nothing usable.
+ *
+ * Secret VALUES are masked first ({@link maskRepositoryText}: the shared log
+ * patterns, keeping `${{ secrets.X }}`-style references whole), because this is
+ * the one place repository text enters every AI prompt — the public-host read and
+ * the CodeConnections snapshot alike — and a committed token in a workflow must
+ * never reach a model provider. Each package.json script is masked as its own
+ * value, before JSON escaping (`\"`) can hide a quoted secret from the patterns.
+ * Only the kept part plus {@link MASK_MARGIN_CHARS} is masked — a secret straddling
+ * the cut is still whole there, so no unmasked prefix of it survives, and a
+ * private key cut off before its END line is masked to the end — then cut.
  */
-function summarizeFile(path: string, text: string): string | null {
+export function summarizeFile(path: string, text: string): string | null {
   if (!text.trim()) return null;
   if (path === 'package.json' || path.endsWith('/package.json')) {
     try {
       const pkg = JSON.parse(text) as { scripts?: unknown };
       const scripts = pkg.scripts && typeof pkg.scripts === 'object' && !Array.isArray(pkg.scripts) ? pkg.scripts as Record<string, unknown> : {};
-      const kept = Object.fromEntries(Object.entries(scripts).filter(([, v]) => typeof v === 'string').slice(0, 40));
+      const kept = Object.fromEntries(Object.entries(scripts)
+        .filter((e): e is [string, string] => typeof e[1] === 'string')
+        .slice(0, 40)
+        .map(([name, command]) => [maskRepositoryText(name), maskRepositoryText(command.slice(0, MAX_FILE_CHARS + MASK_MARGIN_CHARS))]));
       const json = JSON.stringify({ scripts: kept });
       return json.length > MAX_FILE_CHARS ? json.slice(0, MAX_FILE_CHARS) : json;
     } catch {
       return null;
     }
   }
-  return text.length > MAX_FILE_CHARS ? `${text.slice(0, MAX_FILE_CHARS)}\n…[truncated]` : text;
+  const masked = maskRepositoryText(text.slice(0, MAX_FILE_CHARS + MASK_MARGIN_CHARS));
+  return text.length > MAX_FILE_CHARS || masked.length > MAX_FILE_CHARS ? `${masked.slice(0, MAX_FILE_CHARS)}\n…[truncated]` : masked;
 }
 
 /**
