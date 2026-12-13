@@ -401,6 +401,20 @@ export function platformImageRegistryEnv(orgId: string): Record<string, string> 
 export const curatedSelfMutationImage = (): IBuildImage => LinuxBuildImage.fromCodeBuildImageId(CURATED_SELF_MUTATION_IMAGE);
 
 /**
+ * The directory a step uploads as its output artifact. CodeBuild reads it as the
+ * artifact `base-directory`, where a glob (`**\/*`, the language plugins' old
+ * "everything") must match a SUBDIRECTORY: a project with every file at the repository
+ * root has none, so the step failed in UPLOAD_ARTIFACTS after a successful build
+ * ("no matching base directory path found"). A glob means "the whole workspace", so it
+ * becomes `.`, which always exists. Normalized here, not in the plugin specs: published
+ * plugin versions are immutable, and artifact keys carry the declared directory.
+ */
+export function stepOutputDirectory(dir: string | null | undefined): string | undefined {
+  if (!dir) return undefined;
+  return /[*?[]/.test(dir) ? '.' : dir;
+}
+
+/**
  * Create a CodeBuild step or Shell step based on plugin configuration.
  *
  * Metadata merge order (last wins):
@@ -494,8 +508,8 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     PIPELINE_EXECUTION_ID: '#{codepipeline.PipelineExecutionId}',
   };
 
-  const outputDir = plugin.primaryOutputDirectory;
-  const ensureOutputDir = (outputDir && !outputDir.includes('*'))
+  const outputDir = stepOutputDirectory(plugin.primaryOutputDirectory);
+  const ensureOutputDir = (outputDir && outputDir !== '.')
     ? [`mkdir -p "${outputDir}" && touch "${outputDir}/.gitkeep"`]
     : [];
 
@@ -558,6 +572,8 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
         stageAlias: stageAlias ?? codePipelineStageNameOf({ stageName }),
         pluginName: plugin.name,
         pluginAlias: pluginAlias ?? pluginArtifactAlias(plugin),
+        // The plugin's DECLARED directory: artifact keys (stage:alias:plugin:alias:dir)
+        // are referenced by saved pipelines, so normalizing it would break them.
         outputDirectory: plugin.primaryOutputDirectory,
       };
       artifactManager.add(artifactKey, step);
@@ -585,7 +601,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
         ...programmatic,
         ...(additionalInputs && { additionalInputs }),
         env: { ...env, ...actionEnv },
-        primaryOutputDirectory: plugin.primaryOutputDirectory ?? undefined,
+        primaryOutputDirectory: outputDir ?? undefined,
         ...metadataForShellStep(merged),
       }));
     }
@@ -647,7 +663,7 @@ export function createCodeBuildStep(options: CodeBuildStepOptions): ShellStep | 
     // A metadata `env` MERGES under the action env: spread whole it replaced it,
     // dropping PIPELINE_EXECUTION_ID.
     env: { ...(toObject(metaStepEnv, 'env', id) as Record<string, string> | undefined), ...actionEnv },
-    primaryOutputDirectory: plugin.primaryOutputDirectory ?? undefined,
+    primaryOutputDirectory: outputDir ?? undefined,
     // Pin the buildspec shell to POSIX /bin/sh so execution is identical to
     // CodeBuild's default and portable across minimal base images (no bash
     // dependency). Plugin specs are authored POSIX-clean to match — no bash-only

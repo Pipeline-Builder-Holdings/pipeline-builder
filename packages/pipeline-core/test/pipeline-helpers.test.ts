@@ -61,7 +61,7 @@ jest.unstable_mockModule('../src/core/network.js', () => ({
 }));
 
 const { merge, replaceNonAlphanumeric, extractMetadataEnv } = await import('../src/core/metadata-helpers.js');
-const { createCodeBuildStep, resolvePluginImage, getComputeType } = await import('../src/core/pipeline-helpers.js');
+const { createCodeBuildStep, resolvePluginImage, getComputeType, stepOutputDirectory } = await import('../src/core/pipeline-helpers.js');
 
 describe('merge', () => {
   it('should merge multiple metadata objects', () => {
@@ -623,5 +623,90 @@ describe('resolvePluginImage — guard rails', () => {
 
   it('skips without an orgId (the Basic-auth secret is per org)', () => {
     expect(resolvePluginImage(scope, base, undefined)).toBeUndefined();
+  });
+});
+
+describe('stepOutputDirectory — the CodeBuild artifact base-directory', () => {
+  it('turns a glob into the workspace root', () => {
+    expect(stepOutputDirectory('**/*')).toBe('.');
+    expect(stepOutputDirectory('build/*')).toBe('.');
+    expect(stepOutputDirectory('out?')).toBe('.');
+  });
+
+  it('keeps a plain directory and passes "no directory" through', () => {
+    expect(stepOutputDirectory('trivy-reports')).toBe('trivy-reports');
+    expect(stepOutputDirectory('.')).toBe('.');
+    expect(stepOutputDirectory(null)).toBeUndefined();
+    expect(stepOutputDirectory(undefined)).toBeUndefined();
+    expect(stepOutputDirectory('')).toBeUndefined();
+  });
+});
+
+describe('createCodeBuildStep — output directory', () => {
+  const plugin = (primaryOutputDirectory: string | null) => ({
+    id: '00000000-0000-0000-0000-000000000001',
+    orgId: '000000000000000000000001',
+    name: 'go',
+    version: '1.0.4',
+    description: null,
+    keywords: [],
+    category: 'language',
+    pluginType: 'ShellStep',
+    computeType: 'SMALL',
+    timeout: null,
+    failureBehavior: 'fail',
+    secrets: [],
+    primaryOutputDirectory,
+    env: {},
+    metadata: {},
+    buildArgs: {},
+    installCommands: [],
+    commands: ['go build ./...'],
+    dockerfile: null,
+    buildType: 'metadata_only',
+    visibility: 'public',
+    isDefault: true,
+    isActive: true,
+    createdBy: 'system',
+    createdAt: new Date(),
+    updatedBy: 'system',
+    updatedAt: new Date(),
+    deletedAt: null,
+    deletedBy: null,
+    purgeAfter: null,
+  });
+  const build = (dir: string | null, artifactManager?: { add: (k: unknown, s: unknown) => void }) => {
+    mockShellStep.mockClear();
+    createCodeBuildStep({
+      id: 'step',
+      plugin: plugin(dir),
+      metadata: {},
+      scope: undefined,
+      pipelineScope: { pipeline: {} },
+      ...(artifactManager ? { artifactManager, stageName: 'Build' } : {}),
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    } as any);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return mockShellStep.mock.calls[0][1] as any;
+  };
+
+  it('REGRESSION: a glob output directory becomes "." so a flat repository can upload its artifact', () => {
+    // `**/*` as base-directory matched no subdirectory in a project with every file at the
+    // repository root: the step failed in UPLOAD_ARTIFACTS after a successful build.
+    const props = build('**/*');
+    expect(props.primaryOutputDirectory).toBe('.');
+    expect((props.installCommands as string[]).join('\n')).not.toContain('.gitkeep');
+  });
+
+  it('creates a plain output directory before the plugin runs', () => {
+    const props = build('reports');
+    expect(props.primaryOutputDirectory).toBe('reports');
+    expect(props.installCommands as string[]).toContain('mkdir -p "reports" && touch "reports/.gitkeep"');
+  });
+
+  it('keeps the DECLARED directory in the artifact key that saved pipelines reference', () => {
+    const add = jest.fn();
+    build('**/*', { add });
+    expect(add).toHaveBeenCalledWith(expect.objectContaining({ outputDirectory: '**/*' }), expect.anything());
   });
 });
