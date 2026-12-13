@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from 'react';
-import { isKeylessProviderId } from '@pipeline-builder/api-core/ai-catalog';
+import { AI_PROVIDER_CATALOG, isKeylessProviderId } from '@pipeline-builder/api-core/ai-catalog';
 import {
   type AIProviderInfo,
   ASK_AGENT_PROVIDER_ID,
@@ -86,7 +86,23 @@ export interface UseAIProvidersOptions {
   askAgent?: boolean;
 }
 
-type ProvidersResponse = { data?: { providers?: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }> } };
+/**
+ * The operator's configured default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`) as a
+ * service's `GET …/providers` reports it: null/absent when none is set.
+ */
+export interface ServerDefault {
+  provider: string;
+  model: string | null;
+  /** Whether it can serve right now (configured on the service, model offered). */
+  available: boolean;
+}
+
+type ProvidersResponse = {
+  data?: {
+    providers?: Array<{ id: string; name: string; models: Array<{ id: string; name: string }> }>;
+    default?: ServerDefault | null;
+  };
+};
 
 /**
  * The Ask agent's SELF-HOSTED models, as composite `provider|model` ids (see
@@ -212,9 +228,56 @@ export function mergeAIProviders(
  * Exported for the test that pins this: the fallback makes the wrong behaviour
  * invisible in the UI, because something is always selected either way.
  */
-export function pickDefaultProvider(merged: AIProviderInfo[]): AIProviderInfo | undefined {
-  return merged.find((p) => p.source !== 'none' && !p.unavailable && p.models.length > 0)
-    ?? merged.find((p) => !p.unavailable);
+export function pickDefaultProvider(merged: AIProviderInfo[], serverDefault?: ServerDefault | null): AIProviderInfo | undefined {
+  const canServe = (p: AIProviderInfo) => p.source !== 'none' && !p.unavailable && p.models.length > 0;
+  if (serverDefault) {
+    // The operator chose a default. Pick exactly what the SERVER serves a request
+    // that names no provider (ai-core resolveOrgModelSelection): the organization's
+    // own key first — the first it configured, in catalog order — then the platform
+    // default. NEVER silently swap in another platform provider: the server's
+    // default only covers requests that name none, so a picker that chose by its
+    // own ordering — Bedrock sorts first alphabetically — or fell through to "the
+    // next configured one" while the local model slept sent repository data to a
+    // provider nobody chose.
+    const orgOwn = Object.keys(AI_PROVIDER_CATALOG)
+      .map((id) => merged.find((p) => p.id === id && p.source === 'org'))
+      .find((p): p is AIProviderInfo => !!p && canServe(p));
+    if (orgOwn) return orgOwn;
+    // `available: false`: the server refuses this default (not configured there, or
+    // AI_DEFAULT_MODEL not offered) — selecting it with some other model would serve
+    // what the operator did not configure.
+    const entry = serverDefault.available ? defaultEntry(merged, serverDefault) : undefined;
+    return entry && canServe(entry) ? entry : undefined;
+  }
+  return merged.find(canServe) ?? merged.find((p) => !p.unavailable);
+}
+
+/**
+ * The picker entry the server's default refers to. The self-hosted provider is
+ * folded into the single "Local model" entry (`source: 'local'`, id: the Ask agent's
+ * or `openai-compatible`), so the default `openai-compatible` maps to that entry.
+ */
+function defaultEntry(merged: AIProviderInfo[], serverDefault: ServerDefault): AIProviderInfo | undefined {
+  if (serverDefault.provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+    return merged.find((p) => p.source === 'local') ?? merged.find((p) => p.id === OPENAI_COMPATIBLE_PROVIDER_ID);
+  }
+  return merged.find((p) => p.id === serverDefault.provider && p.source !== 'org');
+}
+
+/**
+ * The model to select in `entry`: the server default's model when `entry` is the
+ * default (matching the Local model entry's composite `provider|model` ids too),
+ * else the entry's first model.
+ */
+export function pickDefaultModel(entry: AIProviderInfo, serverDefault?: ServerDefault | null): string | undefined {
+  const wanted = serverDefault?.model;
+  const isDefault = !!serverDefault && (entry.id === serverDefault.provider
+    || (serverDefault.provider === OPENAI_COMPATIBLE_PROVIDER_ID && entry.source === 'local'));
+  if (wanted && isDefault) {
+    const hit = entry.models.find((m) => m.id === wanted || m.id === askAgentModelId(serverDefault.provider, wanted));
+    if (hit) return hit.id;
+  }
+  return entry.models[0]?.id;
 }
 
 /** Shown when the availability check itself could not be completed and nothing else can serve the local model. */
@@ -254,14 +317,27 @@ export function useAIProviders(
     const providers = mergeAIProviders(value(server), value(org), options.askAgent
       ? { agent: value(ask), agentAnswering: availability?.available === true }
       : undefined);
+    const serverDefault = value(server)?.data?.default ?? null;
+    const picked = pickDefaultProvider(providers, serverDefault);
 
     // Said only when NEITHER route can serve — the direct route taking over is
-    // not worth a warning.
+    // not worth a warning. With an operator default nothing else is swapped in
+    // (see pickDefaultProvider), so the sentence must not claim otherwise.
+    const defaultName = serverDefault && (serverDefault.provider === OPENAI_COMPATIBLE_PROVIDER_ID
+      ? 'the local model'
+      : (AI_PROVIDER_NAMES[serverDefault.provider] ?? serverDefault.provider));
+    const swapped = picked
+      ? 'Another provider was selected instead.'
+      : `No other provider was selected: ${defaultName ?? 'the local model'} is this platform's default.`;
     const localModelUnavailable = providers.some((p) => p.source === 'local' && p.unavailable)
-      ? (availability?.available === false ? `${availability.message} Another provider was selected instead.` : LOCAL_MODEL_CHECK_FAILED)
+      ? (availability?.available === false
+        ? `${availability.message} ${swapped}`
+        : (picked ? LOCAL_MODEL_CHECK_FAILED : `Could not confirm the local model is available. ${swapped}`))
       : null;
     return {
       providers,
+      picked,
+      pickedModel: picked ? pickDefaultModel(picked, serverDefault) : undefined,
       localModelUnavailable,
       degraded: [server, org, ask].some((r) => r.status === 'rejected'),
       // Explicitly `false` only: an unreadable org config must not lock the UI —
@@ -269,12 +345,10 @@ export function useAIProviders(
       aiDisabled: value(org)?.data?.aiEnabled === false,
     };
   }, [], {
-    onSuccess: ({ providers: merged }) => {
-      const first = pickDefaultProvider(merged);
+    onSuccess: ({ picked: first, pickedModel }) => {
       if (!first) return;
       setSelectedProviderState(first.id);
-      const [firstModel] = first.models;
-      if (firstModel) setSelectedModel(firstModel.id);
+      if (pickedModel) setSelectedModel(pickedModel);
       // Nothing configured: the only route to an answer is the user's own key,
       // so open that field rather than leaving them to find it.
       if (first.source === 'none') setShowKeyOverride(true);

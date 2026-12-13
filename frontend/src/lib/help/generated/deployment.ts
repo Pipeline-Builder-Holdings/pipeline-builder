@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: bf659da559da4ade66ec919f18343f8bf8e2c1c430b004d25dc506b25a5f775c
+// SOURCE-SHA256: 27b6d6e1f27da1b1c99417ee789a85b70e77c0ed9f61f04ed5939ac8dcd40f24
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1422,6 +1422,50 @@ export const deploymentTopic: HelpTopic = {
         {
           "type": "text",
           "content": "Most of that is recoverable without giving the feature up. ask-model is scheduled to business hours by default on this target (k8s/ask-model-schedule.yaml): two CronJobs scale it to 0 outside the window, which is what lets Karpenter deprovision the node, taking the line to roughly $162/mo (g6.xlarge) for the default Mon-Fri 07:45-17:00 window (201 h/month against 730); every day instead of weekdays is ~$226/mo (ASK_SCHEDULE_UP / ASK_SCHEDULE_DOWN / ASK_SCHEDULE_ENABLED in .env — see Environment Variables). Outside the window Ask's model calls fail rather than queue — answered as a 503 naming the window, not a raw connection error — so set ASK_SCHEDULE_ENABLED=false if out-of-hours use matters."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Amazon Bedrock instead of the GPU (pay per use, opt-in). The pipeline,"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "plugin and ask-agent services can call Claude on Bedrock with their own IAM role: no API key, no GPU node, no model to wake. Claude Haiku 5.5 through the us. inference profile is $0.11 / $0.55 per 1M input / output tokens in us-east-1 (AWS Pricing API, 2026-12-13) — at roughly 15k input and 3k output tokens per AI draft (an estimate; measure yours from the usage ledger), about $0.003 a draft."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Enable the Anthropic models once in the Bedrock console (Model access:"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "accept the agreement), and check their tokens-per-minute quota in Service Quotas is above 0 — a new account can show 0."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Set AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5 in .env, run"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "setup with --from-phase 4 --to-phase 5, and restart pipeline, plugin and ask-agent. Each service gets a scoped role: invoke only, on those profiles, and on the models behind them only through them — so requests stay in the profile's US regions and a global. profile is refused. The services offer exactly those profiles."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Nothing changes yet: the manifests pin AI_DEFAULT_PROVIDER and"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "AI_FAILOVER_PROVIDERS to the self-hosted model, and the dashboard's AI pickers follow that default, so Bedrock serves only requests where a user explicitly picks it. After your quality check, set both to amazon-bedrock in the three manifests to make it the default; then set ASK_SCHEDULE_ENABLED=false so the business-hours schedule stops waking ask-model, and scale it to 0 (or drop it with LEAN=1 … ask-model)."
+        },
+        {
+          "type": "text",
+          "content": "See Environment Variables (AI_BEDROCK_PROFILES, AI_DEFAULT_PROVIDER, AI_DEFAULT_MODEL)."
         },
         {
           "type": "text",

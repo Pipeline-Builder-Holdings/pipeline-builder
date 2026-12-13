@@ -5,7 +5,7 @@ import {
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
-  getAvailableProviders,
+  getAvailableProviders, platformDefault,
   resolveModelSelection,
   resolveOrgModelSelection,
   runWithFailover,
@@ -159,7 +159,8 @@ export function createAskRoutes(quotaService: QuotaService): Router {
 
   // -- GET /ask-agent/providers  list configured AI providers ----------------------
   router.get('/providers', requireAskAccess, requireFeature('ai_generation'), withRoute(async ({ res }) => {
-    return sendSuccess(res, 200, { providers: getAvailableProviders() });
+    // `default`: the operator's AI_DEFAULT_PROVIDER, which a picker must follow (see platformDefault).
+    return sendSuccess(res, 200, { providers: getAvailableProviders(), default: platformDefault() });
   }));
 
   // -- GET /ask-agent/availability  can the assistant answer right now? ------------

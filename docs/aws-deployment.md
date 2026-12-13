@@ -715,6 +715,33 @@ Two things move this number far more than any tuning:
   window, not a raw connection error — so set `ASK_SCHEDULE_ENABLED=false` if
   out-of-hours use matters.
 
+- **Amazon Bedrock instead of the GPU (pay per use, opt-in).** The pipeline,
+  plugin and ask-agent services can call Claude on Bedrock with their own IAM
+  role: no API key, no GPU node, no model to wake. Claude Haiku 5.5 through the
+  `us.` inference profile is **$0.11 / $0.55 per 1M input / output tokens** in
+  us-east-1 (AWS Pricing API, 2026-12-13) — at roughly 15k input and 3k output
+  tokens per AI draft (an estimate; measure yours from the usage ledger), about
+  **$0.003 a draft**.
+  1. Enable the Anthropic models once in the Bedrock console (Model access:
+     accept the agreement), and check their **tokens-per-minute quota** in
+     Service Quotas is above 0 — a new account can show 0.
+  2. Set `AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5` in `.env`, run
+     setup with `--from-phase 4 --to-phase 5`, and restart pipeline, plugin and
+     ask-agent. Each service gets a scoped role: invoke only, on those profiles,
+     and on the models behind them only *through* them — so requests stay in the
+     profile's US regions and a `global.` profile is refused. The services offer
+     exactly those profiles.
+  3. Nothing changes yet: the manifests pin `AI_DEFAULT_PROVIDER` and
+     `AI_FAILOVER_PROVIDERS` to the self-hosted model, and the dashboard's AI
+     pickers follow that default, so Bedrock serves only requests where a user
+     explicitly picks it. After your quality check, set both to `amazon-bedrock`
+     in the three manifests to make it the default; then set
+     `ASK_SCHEDULE_ENABLED=false` so the business-hours schedule stops waking
+     `ask-model`, and scale it to 0 (or drop it with `LEAN=1 … ask-model`).
+
+  See [Environment Variables](environment-variables.md) (`AI_BEDROCK_PROFILES`,
+  `AI_DEFAULT_PROVIDER`, `AI_DEFAULT_MODEL`).
+
 Node cost is the dominant, workload-dependent term: Karpenter scales nodes to
 fit scheduled pods, and the NodePool ceiling in `cluster/nodepool.yaml`
 (48 vCPU / 96Gi) is what bounds the worst case rather than the typical one.

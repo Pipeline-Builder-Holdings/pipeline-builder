@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AI_ROUTE_TIMEOUT_MS, getAvailableProviders } from '@pipeline-builder/ai-core';
+import { AI_ROUTE_TIMEOUT_MS, getAvailableProviders, platformDefault } from '@pipeline-builder/ai-core';
 import {
   audited,
   clientAbortSignal,
@@ -519,7 +519,8 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
     requireFeature('ai_generation'),
     withRoute(async ({ res }) => {
       const providers = getAvailableProviders();
-      return sendSuccess(res, 200, { providers });
+      // `default`: the operator's AI_DEFAULT_PROVIDER, which a picker must follow (see platformDefault).
+      return sendSuccess(res, 200, { providers, default: platformDefault() });
     }),
   );
 

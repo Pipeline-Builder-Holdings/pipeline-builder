@@ -188,6 +188,36 @@ describe('edge branches', () => {
     expect(attempt).toHaveBeenCalledTimes(2); // anthropic, then openai, then nothing left
   });
 
+  it('REGRESSION: a chain pinned to the self-hosted provider never fails over to Bedrock', async () => {
+    // The EKS install: Bedrock registers as soon as a pod gets an AWS role, and an
+    // EMPTY AI_FAILOVER_PROVIDERS means "every configured provider" — so a refused
+    // connection to the scaled-down self-hosted model re-ran the request on Bedrock.
+    getAvailableProviders.mockReturnValue([
+      { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'H' }] },
+      { id: 'openai-compatible', name: 'Local', models: [{ id: 'qwen', name: 'Q' }] },
+    ]);
+    try {
+      const local = { model: {} as never, provider: 'openai-compatible', modelId: 'qwen', keySource: 'platform' as const };
+      const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+      const attempt = jest.fn(async (_selection: { provider: string }) => { throw refused; });
+
+      delete process.env.AI_FAILOVER_PROVIDERS;
+      await expect(runWithFailover(local, attempt)).rejects.toThrow();
+      expect(attempt.mock.calls.map(([selection]) => selection.provider)).toEqual(['openai-compatible', 'amazon-bedrock']);
+
+      attempt.mockClear();
+      process.env.AI_FAILOVER_PROVIDERS = 'openai-compatible';
+      await expect(runWithFailover(local, attempt)).rejects.toThrow('ECONNREFUSED');
+      expect(attempt).toHaveBeenCalledTimes(1);
+    } finally {
+      getAvailableProviders.mockReset();
+      getAvailableProviders.mockImplementation(() => [
+        { id: 'anthropic', name: 'Anthropic', models: [{ id: 'claude-sonnet-5-5', name: 'S' }] },
+        { id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-5.6-sol', name: 'G' }] },
+      ]);
+    }
+  });
+
   it('skips chain entries that have no model or fail to resolve', async () => {
     resolveModel.mockImplementationOnce(() => { throw new Error('no key'); });
     const attempt = jest.fn(async () => { throw overloaded(); });

@@ -117,7 +117,44 @@ function awsCredentialSourceConfigured(): boolean {
  * {@link awsCredentialSourceConfigured} for why the region alone is not enough.
  */
 function keylessProviderAvailable(): boolean {
-  return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')) !== '' && awsCredentialSourceConfigured();
+  return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')) !== ''
+    && bedrockOptedIn()
+    && awsCredentialSourceConfigured();
+}
+
+/**
+ * Whether the operator chose Bedrock: `AI_BEDROCK_PROFILES` (the granted profiles) or
+ * `BEDROCK_ENABLED`. Required on top of a credential source, because holding AWS
+ * credentials is NOT a choice of AI provider: on EKS a service gets a Pod Identity
+ * role for unrelated grants (KMS secret encryption, SES), and Bedrock — then
+ * registered ahead of the self-hosted model — became every picker's choice and every
+ * default request's provider, and its calls failed with AccessDenied on a role that
+ * was never granted Bedrock.
+ */
+function bedrockOptedIn(): boolean {
+  return aiCoreConfig.bedrockEnabled || aiCoreConfig.bedrockProfiles.length > 0;
+}
+
+/**
+ * The provider info a keyless/key provider registers with. For Bedrock with
+ * `AI_BEDROCK_PROFILES` set, exactly those profiles (in that order, catalog names
+ * where known): the IAM grant covers nothing else.
+ */
+function registeredInfo(id: string, info: AIProviderInfo): AIProviderInfo {
+  return { ...info, models: offeredModels(id, info.models) };
+}
+
+/**
+ * The models a provider offers here: the catalog's, except Bedrock with
+ * `AI_BEDROCK_PROFILES`, which offers exactly those profiles. Pure — it never
+ * initializes the registry, so reading a model list cannot freeze the registry
+ * before the environment is complete.
+ */
+function offeredModels(id: string, catalog: AIModelInfo[]): AIModelInfo[] {
+  const profiles = id === 'amazon-bedrock' ? aiCoreConfig.bedrockProfiles : [];
+  if (profiles.length === 0) return catalog;
+  const byId = new Map(catalog.map((m) => [m.id, m] as const));
+  return [...new Set(profiles)].map((p) => byId.get(p) ?? { id: p, name: p });
 }
 
 /**
@@ -129,6 +166,25 @@ function keylessProviderAvailable(): boolean {
 function initRegistry(): void {
   if (initialized) return;
   initialized = true;
+
+  // The self-hosted provider registers FIRST. Registry order decides the implicit
+  // default (a request naming no provider, with no AI_DEFAULT_PROVIDER) and the
+  // implicit failover chain: listed last, a deployment that had the self-hosted
+  // model AND a cloud provider (an API key, or Bedrock on an AWS role) sent every
+  // default request off-cluster — on every service that did not pin
+  // AI_DEFAULT_PROVIDER (reporting, message, compose, minikube). In-cluster first
+  // is the private choice when nobody chose.
+  //
+  // The OpenAI-compatible (local / self-hosted) provider is not in the static
+  // catalog — its endpoint and models are deployment-defined. Register it when a
+  // base URL is configured; its "is configured" signal is the base URL, not a key.
+  const compat = getOpenAICompatibleProvider();
+  if (compat) {
+    registry.set(compat.id, {
+      info: compat,
+      createModel: PROVIDER_FACTORIES[OPENAI_COMPATIBLE_PROVIDER_ID](aiCoreConfig.openAiCompatibleApiKey || undefined),
+    });
+  }
 
   for (const [id, info] of Object.entries(AI_PROVIDER_CATALOG)) {
     const factory = PROVIDER_FACTORIES[id];
@@ -142,19 +198,8 @@ function initRegistry(): void {
     // provider that fails at call time for want of a region.
     const usable = isKeylessProviderId(id) ? keylessProviderAvailable() : !!apiKey;
     if (usable) {
-      registry.set(id, { info, createModel: factory(apiKey) });
+      registry.set(id, { info: registeredInfo(id, info), createModel: factory(apiKey) });
     }
-  }
-
-  // The OpenAI-compatible (local / self-hosted) provider is not in the static
-  // catalog — its endpoint and models are deployment-defined. Register it when a
-  // base URL is configured; its "is configured" signal is the base URL, not a key.
-  const compat = getOpenAICompatibleProvider();
-  if (compat) {
-    registry.set(compat.id, {
-      info: compat,
-      createModel: PROVIDER_FACTORIES[OPENAI_COMPATIBLE_PROVIDER_ID](aiCoreConfig.openAiCompatibleApiKey || undefined),
-    });
   }
 }
 
@@ -188,7 +233,9 @@ export function modelContextWindow(providerId: string): number | undefined {
  * @returns Array of models, or empty array if provider is unknown
  */
 export function getProviderModels(providerId: string): AIModelInfo[] {
-  return getAIProviderModels(providerId);
+  // For Bedrock with AI_BEDROCK_PROFILES, the granted profiles rather than the whole
+  // catalog — so "provider only" resolves to a model this deployment can call.
+  return offeredModels(providerId, getAIProviderModels(providerId));
 }
 
 /**
@@ -282,13 +329,82 @@ export interface ResolvedModelSelection {
   fallbackFrom?: string;
 }
 
+/** The operator's configured default as clients see it (`GET …/providers` → `default`). */
+export interface PlatformDefault {
+  /** `AI_DEFAULT_PROVIDER`. */
+  provider: string;
+  /** `AI_DEFAULT_MODEL`, else the provider's first registered model; null when it has none. */
+  model: string | null;
+  /** Whether it can serve right now (configured here, and the model is one it offers). */
+  available: boolean;
+}
+
+/**
+ * The ONE resolution of `AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`, shared by what the
+ * server enforces ({@link platformDefaultSelection}) and what it reports to clients
+ * ({@link platformDefault}) so the two cannot drift. `null` when no default is set;
+ * otherwise the provider, the model, and — when it cannot serve — why not.
+ */
+function configuredDefault(): { provider: string; model: string | null; problem: string | null } | null {
+  const provider = aiCoreConfig.defaultProvider;
+  if (!provider) return null;
+  const info = getAvailableProviders().find((p) => p.id === provider);
+  const wanted = aiCoreConfig.defaultModel;
+  const model = wanted || info?.models[0]?.id || null;
+  let problem: string | null = null;
+  if (!info) {
+    problem = `AI_DEFAULT_PROVIDER is "${provider}", but that provider is not configured in this deployment `
+      + '(no API key, no AWS role and Bedrock opt-in for a keyless provider, or no OPENAI_COMPATIBLE_BASE_URL). '
+      + 'Configure it, or change AI_DEFAULT_PROVIDER.';
+  } else if (wanted && !info.models.some((m) => m.id === wanted)) {
+    problem = `AI_DEFAULT_MODEL is "${wanted}", which provider "${provider}" does not offer (${info.models.map((m) => m.id).join(', ') || 'no models'}).`;
+  } else if (!model) {
+    problem = `AI provider "${provider}" (AI_DEFAULT_PROVIDER) has no configured models.`;
+  }
+  return { provider, model, problem };
+}
+
+/**
+ * The configured default for display, never throwing — `null` when none is set. A
+ * client that picks a provider itself (the dashboard's AI pickers) must follow this
+ * rather than its own ordering, or it routes requests to a provider the operator did
+ * not choose: the server-side default applies only to requests that name none.
+ */
+export function platformDefault(): PlatformDefault | null {
+  const d = configuredDefault();
+  return d ? { provider: d.provider, model: d.model, available: d.problem === null } : null;
+}
+
+/**
+ * The operator's configured default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`) for a
+ * request that names no provider, or `null` when none is configured.
+ *
+ * Deliberately NO fallback to another provider: a configured default that is not
+ * available (its key unset, the runtime without an AWS role, the self-hosted URL
+ * unset) or a model it does not list is a misconfiguration, and quietly serving the
+ * request elsewhere is exactly what the setting exists to prevent — it would send
+ * an organization's repository data to a provider the operator did not choose.
+ *
+ * @throws AIConfigurationError (500) when the configured default cannot serve
+ */
+export function platformDefaultSelection(): ResolvedModelSelection | null {
+  const d = configuredDefault();
+  if (!d) return null;
+  if (d.problem !== null || !d.model) {
+    throw new AIConfigurationError(d.problem ?? `AI provider "${d.provider}" has no configured models.`, 500, ErrorCode.INTERNAL_ERROR);
+  }
+  return { model: resolveModel(d.provider, d.model), provider: d.provider, modelId: d.model, keySource: 'platform' };
+}
+
 /**
  * Resolve a LanguageModel for a request:
  * - `provider` + `model` → use them (with an optional ephemeral BYO key);
  * - `provider` only → the provider's first catalog model;
  * - `model` only → error (ambiguous — the provider is unknown);
- * - neither → the first env-configured provider (a cloud key or the local
- *   OpenAI-compatible endpoint) so AI features work out of the box.
+ * - neither → the operator's default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`,
+ *   see {@link platformDefaultSelection}) when one is configured; otherwise the
+ *   first env-configured provider (a cloud key, Bedrock on an AWS role, or the
+ *   local OpenAI-compatible endpoint) so AI features work out of the box.
  *
  * If the requested provider/model can't be resolved, `fallbacks` are tried in
  * order with each provider's first model — EXCEPT for a BYO-key request: the
@@ -310,6 +426,8 @@ export function resolveModelSelection(selection: ModelSelection): ResolvedModelS
       // and the request served (and billed) as keySource 'platform'.
       throw new AIConfigurationError('An `apiKey` was supplied without a `provider` — name the provider the key belongs to.', 400, ErrorCode.VALIDATION_ERROR);
     }
+    const operatorDefault = platformDefaultSelection();
+    if (operatorDefault) return operatorDefault;
     const first = getAvailableProviders()[0];
     const firstModel = first?.models[0]?.id;
     if (!first || !firstModel) {
