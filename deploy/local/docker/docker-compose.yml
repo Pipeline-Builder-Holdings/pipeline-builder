@@ -279,8 +279,9 @@ x-plan-tier-developer-env: &plan-tier-developer-env
 # -- Env for services that use AI generation --
 # Everything the shared AI provider registry (packages/ai-core) reads: the
 # per-provider keys, the Bedrock opt-in and the self-hosted OpenAI-compatible
-# endpoint. Used by ask-agent, pipeline, plugin and reporting (report summaries) alike,
-# so a provider configured once in .env is available to every AI surface.
+# endpoint. Used by every service that runs ai-core — ask-agent, pipeline, plugin,
+# reporting (report summaries) and message (support-case sentiment) — so a
+# provider configured once in .env is available to every AI surface.
 x-ai-env: &ai-env
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -1647,7 +1648,9 @@ services:
     restart: always
     stop_grace_period: 10s
     environment:
-      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *tunables-env]
+      # *ai-env: support-case sentiment (offers-sentiment) resolves its model
+      # through ai-core; without it message never has a provider on this target.
+      <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *tunables-env]
       SERVICE_NAME: message
       # Service tunables (blank = code default; see .env.example).
       MESSAGE_SEND_RATE_MAX: ${MESSAGE_SEND_RATE_MAX:-}

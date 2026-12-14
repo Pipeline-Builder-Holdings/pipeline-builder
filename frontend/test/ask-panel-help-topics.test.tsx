@@ -155,6 +155,23 @@ describe('Ask drawer — the model is scheduled off', () => {
     expect(screen.getByText(/AI is turned off for this organization · help topics/)).toBeInTheDocument();
     expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
   });
+
+  it('says a misconfigured platform default needs an operator, naming the setting — not "no provider is configured"', async () => {
+    getAskAvailability.mockResolvedValue({
+      success: true,
+      data: {
+        available: false,
+        reason: 'misconfigured',
+        message: 'The assistant cannot answer: The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL. The help topics below cover the same material.',
+      },
+    });
+    render(<AskPanel onClose={jest.fn<AnyFn>()} />);
+
+    expect(await screen.findByText(/An operator must correct AI_DEFAULT_MODEL/)).toBeInTheDocument();
+    expect(screen.getByText(/AI needs an operator's attention · help topics/)).toBeInTheDocument();
+    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Ask a question')).not.toBeInTheDocument();
+  });
 });
 
 describe('Ask drawer — the probe fails open', () => {

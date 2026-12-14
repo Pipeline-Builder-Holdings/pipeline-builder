@@ -235,7 +235,9 @@ export function AskPanel({ onClose }: { onClose: () => void }) {
             Ask
           </span>
         )}
-        subtitle={blocked?.reason === 'disabled' ? 'AI is turned off for this organization · help topics' : 'Help topics · read-only'}
+        subtitle={blocked?.reason === 'disabled'
+          ? 'AI is turned off for this organization · help topics'
+          : blocked?.reason === 'misconfigured' ? 'AI needs an operator\'s attention · help topics' : 'Help topics · read-only'}
         ariaLabel="Ask the platform assistant"
         onClose={onClose}
       >

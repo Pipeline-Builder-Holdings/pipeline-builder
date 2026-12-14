@@ -712,10 +712,10 @@ describe('Bedrock credentials', () => {
  * The operator's default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`).
  *
  * Mirrors the EKS install: every pod has `AWS_REGION` (app-env) and the self-hosted
- * model's URL. Granting a service an AWS role (Pod Identity injects
- * `AWS_CONTAINER_CREDENTIALS_FULL_URI`) registers Bedrock, and the registry lists
- * catalog providers BEFORE the self-hosted one — so without a configured default,
- * granting the role silently moved every request that names no provider to Bedrock.
+ * model's URL. Opting Bedrock in (`AI_BEDROCK_PROFILES` plus a Pod Identity role,
+ * which injects `AWS_CONTAINER_CREDENTIALS_FULL_URI`) registers it AFTER the
+ * self-hosted provider, so without a configured default the self-hosted model stays
+ * the effective default; these pin that, and what a configured default changes.
  */
 describe('platform default provider (AI_DEFAULT_PROVIDER)', () => {
   const ENV = process.env;
@@ -738,6 +738,7 @@ describe('platform default provider (AI_DEFAULT_PROVIDER)', () => {
       'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'XAI_API_KEY',
       'AWS_ACCESS_KEY_ID', 'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
       'AWS_WEB_IDENTITY_TOKEN_FILE', 'AWS_PROFILE', 'BEDROCK_ENABLED', 'AI_BEDROCK_PROFILES', 'AI_DEFAULT_PROVIDER', 'AI_DEFAULT_MODEL',
+      'AI_FAILOVER_PROVIDERS',
     ]) delete process.env[k];
   });
   afterAll(() => { process.env = ENV; });
@@ -784,42 +785,107 @@ describe('platform default provider (AI_DEFAULT_PROVIDER)', () => {
     // Bedrock named, but this runtime has no AWS role: refusing beats quietly sending
     // the request to the self-hosted model (or anywhere else) the operator did not pick.
     Object.assign(process.env, { AI_DEFAULT_PROVIDER: 'amazon-bedrock' });
-    const { resolveModelSelection } = await freshImport();
-    expect(() => resolveModelSelection({})).toThrow('AI_DEFAULT_PROVIDER is "amazon-bedrock", but that provider is not configured');
+    const { resolveModelSelection, platformDefaultProblem } = await freshImport();
+    expect(() => resolveModelSelection({})).toThrow(/AI_DEFAULT_PROVIDER/);
+    expect(platformDefaultProblem()).toMatchObject({
+      setting: 'AI_DEFAULT_PROVIDER',
+      detail: expect.stringContaining('AI_DEFAULT_PROVIDER is "amazon-bedrock", but that provider is not configured'),
+    });
   });
 
-  it('FAILS when AI_DEFAULT_MODEL is not offered by the default provider, naming what is', async () => {
+  it('FAILS when AI_DEFAULT_MODEL is not offered by the default provider; the details (what is) are logged, not sent', async () => {
     Object.assign(process.env, POD_IDENTITY, { AI_DEFAULT_PROVIDER: 'amazon-bedrock', AI_DEFAULT_MODEL: 'anthropic.claude-typo' });
-    const { resolveModelSelection } = await freshImport();
-    expect(() => resolveModelSelection({})).toThrow(/AI_DEFAULT_MODEL is "anthropic\.claude-typo".*us\.anthropic\.claude-haiku-5-5/);
+    const { resolveModelSelection, platformDefaultProblem } = await freshImport();
+    expect(() => resolveModelSelection({})).toThrow(/AI_DEFAULT_MODEL/);
+    expect(platformDefaultProblem()!.detail).toMatch(/AI_DEFAULT_MODEL is "anthropic\.claude-typo".*us\.anthropic\.claude-haiku-5-5/);
   });
 
   it('FAILS when AI_DEFAULT_MODEL is a catalog model the deployment did not grant', async () => {
     Object.assign(process.env, POD_IDENTITY, { AI_DEFAULT_PROVIDER: 'amazon-bedrock', AI_DEFAULT_MODEL: 'us.anthropic.claude-opus-5-5' });
-    const { resolveModelSelection } = await freshImport();
-    expect(() => resolveModelSelection({})).toThrow('AI_DEFAULT_MODEL is "us.anthropic.claude-opus-5-5"');
+    const { resolveModelSelection, platformDefaultProblem } = await freshImport();
+    expect(() => resolveModelSelection({})).toThrow(/AI_DEFAULT_MODEL/);
+    expect(platformDefaultProblem()!.detail).toContain('AI_DEFAULT_MODEL is "us.anthropic.claude-opus-5-5"');
+  });
+
+  it('REGRESSION: the tenant-facing error names ONLY the env var — no provider ids, model ids or granted profiles', async () => {
+    // classifyAIError passes an AIConfigurationError's message to the tenant verbatim.
+    const caught = (fn: () => unknown): Error => {
+      try { fn(); } catch (err) { return err as Error; }
+      throw new Error('expected a throw');
+    };
+    Object.assign(process.env, POD_IDENTITY, { AI_DEFAULT_PROVIDER: 'amazon-bedrock', AI_DEFAULT_MODEL: 'anthropic.claude-typo' });
+    let mod = await freshImport();
+    let err = caught(() => mod.resolveModelSelection({}));
+    expect(err).toMatchObject({ name: 'AIConfigurationError', statusCode: 500 });
+    expect(err.message).toContain('AI_DEFAULT_MODEL');
+    expect(err.message).not.toMatch(/claude|bedrock|haiku|sonnet|typo/i);
+    expect(mod.platformDefaultProblem()!.message).toBe(err.message);
+
+    delete process.env.AI_DEFAULT_MODEL;
+    delete process.env.AI_BEDROCK_PROFILES;
+    delete process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI;
+    mod = await freshImport();
+    err = caught(() => mod.resolveModelSelection({}));
+    expect(err.message).toContain('AI_DEFAULT_PROVIDER');
+    expect(err.message).not.toMatch(/bedrock/i);
+  });
+
+  it('warnOnMisconfiguredAiDefault() reports the problem at boot, and nothing when the default can serve', async () => {
+    Object.assign(process.env, POD_IDENTITY, { AI_DEFAULT_PROVIDER: 'amazon-bedrock', AI_DEFAULT_MODEL: 'us.anthropic.claude-opus-5-5' });
+    expect((await freshImport()).warnOnMisconfiguredAiDefault()).toContain('AI_DEFAULT_MODEL is "us.anthropic.claude-opus-5-5"');
+    process.env.AI_DEFAULT_MODEL = 'us.anthropic.claude-sonnet-5-5';
+    expect((await freshImport()).warnOnMisconfiguredAiDefault()).toBeNull();
+    delete process.env.AI_DEFAULT_PROVIDER;
+    expect((await freshImport()).warnOnMisconfiguredAiDefault()).toBeNull();
   });
 
   it('platformDefault() reports the SAME resolution the server enforces, never throwing', async () => {
-    const { platformDefault } = await freshImport();
-    expect(platformDefault()).toBeNull();
-
     process.env.AI_DEFAULT_PROVIDER = 'openai-compatible';
-    expect((await freshImport()).platformDefault()).toEqual({ provider: 'openai-compatible', model: 'qwen2.5:32b-instruct-ctx16k', available: true });
+    expect((await freshImport()).platformDefault()).toEqual({ provider: 'openai-compatible', model: 'qwen2.5:32b-instruct-ctx16k', available: true, configured: true });
 
     // Named but not configured here (no AWS role): reported, flagged unavailable.
     process.env.AI_DEFAULT_PROVIDER = 'amazon-bedrock';
-    expect((await freshImport()).platformDefault()).toEqual({ provider: 'amazon-bedrock', model: null, available: false });
+    expect((await freshImport()).platformDefault()).toEqual({ provider: 'amazon-bedrock', model: null, available: false, configured: true });
 
     Object.assign(process.env, POD_IDENTITY, { AI_DEFAULT_MODEL: 'us.anthropic.claude-opus-5-5' });
     const m = await freshImport();
-    expect(m.platformDefault()).toEqual({ provider: 'amazon-bedrock', model: 'us.anthropic.claude-opus-5-5', available: false });
-    expect(() => m.resolveModelSelection({})).toThrow('AI_DEFAULT_MODEL is "us.anthropic.claude-opus-5-5"');
+    expect(m.platformDefault()).toEqual({ provider: 'amazon-bedrock', model: 'us.anthropic.claude-opus-5-5', available: false, configured: true });
+    expect(() => m.resolveModelSelection({})).toThrow(/AI_DEFAULT_MODEL/);
 
     process.env.AI_DEFAULT_MODEL = 'us.anthropic.claude-sonnet-5-5';
     const ok = await freshImport();
-    expect(ok.platformDefault()).toEqual({ provider: 'amazon-bedrock', model: 'us.anthropic.claude-sonnet-5-5', available: true });
+    expect(ok.platformDefault()).toEqual({ provider: 'amazon-bedrock', model: 'us.anthropic.claude-sonnet-5-5', available: true, configured: true });
     expect(ok.resolveModelSelection({}).modelId).toBe('us.anthropic.claude-sonnet-5-5');
+  });
+
+  it('REGRESSION: with no AI_DEFAULT_PROVIDER, platformDefault() reports the EFFECTIVE default (configured: false), never null', async () => {
+    // `default: null` let the dashboard's pickers choose by their own ordering —
+    // "Amazon Bedrock" sorts first — and send it explicitly with the repo token.
+    Object.assign(process.env, POD_IDENTITY);
+    const m = await freshImport();
+    expect(m.platformDefault()).toEqual({ provider: 'openai-compatible', model: 'qwen2.5:32b-instruct-ctx16k', available: true, configured: false });
+    // Exactly what a request naming no provider is served by.
+    expect(m.resolveModelSelection({})).toMatchObject({ provider: 'openai-compatible', modelId: 'qwen2.5:32b-instruct-ctx16k' });
+    expect(m.platformDefaultProblem()).toBeNull();
+  });
+
+  it('platformDefault() is null only when no provider is available at all', async () => {
+    delete process.env.OPENAI_COMPATIBLE_BASE_URL;
+    expect((await freshImport()).platformDefault()).toBeNull();
+  });
+
+  it('a request\'s fallbacks are INTERSECTED with AI_FAILOVER_PROVIDERS, never a replacement for the pin', async () => {
+    // The operator pinned failover to the self-hosted model; a request listing
+    // Bedrock must not route there on its own say-so.
+    Object.assign(process.env, POD_IDENTITY, { AI_FAILOVER_PROVIDERS: 'openai-compatible' });
+    let m = await freshImport();
+    expect(() => m.resolveModelSelection({ provider: 'anthropic', fallbacks: ['amazon-bedrock'] })).toThrow('AI provider "anthropic" is not configured');
+    expect(m.resolveModelSelection({ provider: 'anthropic', fallbacks: ['amazon-bedrock', 'openai-compatible'] }))
+      .toMatchObject({ provider: 'openai-compatible', fallbackFrom: 'anthropic' });
+
+    delete process.env.AI_FAILOVER_PROVIDERS;
+    m = await freshImport();
+    expect(m.resolveModelSelection({ provider: 'anthropic', fallbacks: ['amazon-bedrock'] })).toMatchObject({ provider: 'amazon-bedrock' });
   });
 
   it('applies only when no provider is named: an explicit provider still wins', async () => {

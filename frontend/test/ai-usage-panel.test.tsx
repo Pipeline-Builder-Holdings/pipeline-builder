@@ -42,13 +42,13 @@ jest.mock('@/lib/api', () => {
     recordAiDraftOutcome: (...a: unknown[]) => recordAiDraftOutcome(...a),
     // PromptGenerateTab's own reads.
     getOwnQuotas: async () => ({ success: true, data: { quota: { quotas: {} } } }),
-    getAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }] } }),
+    getAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }], default: { provider: 'anthropic', model: 'm', available: true, configured: false } } }),
     getAskProviders: async () => ({ data: { providers: [] } }),
     getOrgAIConfig: async () => ({ data: { providers: {}, aiEnabled: true } }),
     getAskAvailability: async () => ({ success: true, data: { available: true } }),
     streamPipelineFromPrompt: (...a: unknown[]) => streamPipelineFromPrompt(...a),
     // AIPluginBuilderTab's own reads.
-    getPluginAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }] } }),
+    getPluginAIProviders: async () => ({ data: { providers: [{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'm', name: 'M' }] }], default: { provider: 'anthropic', model: 'm', available: true, configured: false } } }),
     streamPluginGeneration: (...a: unknown[]) => streamPluginGeneration(...a),
     deployGeneratedPlugin: (...a: unknown[]) => deployGeneratedPlugin(...a),
     isAuthenticated: () => false,

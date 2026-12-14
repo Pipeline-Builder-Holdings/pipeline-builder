@@ -350,6 +350,10 @@ done
 # it, because this script is `set -e`. startup.sh keeps its own call for the
 # standalone path; running it twice is free.
 pb_check_alert_delivery "$DEPLOY_DIR/.env" "$DEPLOY_DIR/config/alertmanager/alertmanager.yml" || exit 1
+# AI provider pre-flight, same reasoning: a pure .env check. AI_DEFAULT_PROVIDER /
+# AI_DEFAULT_MODEL belong in k8s/{pipeline,plugin,ask-agent}.yaml, and this target
+# has NO Bedrock grant, so BEDROCK_ENABLED / AI_BEDROCK_PROFILES are refused.
+pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1
 
 # Deploy mode + VPC identity (exported by template.yaml UserData). In PRIVATE mode the
 # pipeline service builds VPC-attached CodeBuild projects from PIPELINE_VPC_ID/SUBNET_IDS,

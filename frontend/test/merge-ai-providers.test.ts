@@ -65,15 +65,19 @@ describe('mergeAIProviders', () => {
  * user had never chosen for a problem that was not vendor-specific.
  */
 describe('pickDefaultProvider', () => {
+  /** What the server reports for a deployment whose only provider is OpenAI (no AI_DEFAULT_PROVIDER). */
+  const openaiDefault = { provider: 'openai', model: 'gpt', available: true, configured: false };
+
   it('skips unconfigured providers that merely sort first', () => {
     const merged = mergeAIProviders(server, null);
     // Bedrock is in the list, and ahead of everything else unconfigured.
     expect(merged.some((p) => p.id === 'amazon-bedrock' && p.source === 'none')).toBe(true);
-    expect(pickDefaultProvider(merged)!.id).toBe('openai');
+    expect(pickDefaultProvider(merged, openaiDefault)!.id).toBe('openai');
   });
 
-  it('prefers Local model when it is available', () => {
-    expect(pickDefaultProvider(mergeAIProviders(server, org, answering))!.source).toBe('local');
+  it('prefers Local model when it is available — after the organization\'s own key, as the server does', () => {
+    expect(pickDefaultProvider(mergeAIProviders(server, null, answering))!.source).toBe('local');
+    expect(pickDefaultProvider(mergeAIProviders(server, org, answering))).toMatchObject({ id: 'anthropic', source: 'org' });
   });
 
   it('skips a configured provider that has no models, since it cannot be selected', () => {
@@ -90,6 +94,12 @@ describe('pickDefaultProvider', () => {
     const merged = mergeAIProviders(null, null);
     expect(merged.every((p) => p.source === 'none')).toBe(true);
     expect(pickDefaultProvider(merged)).toBeDefined();
+  });
+
+  it('REGRESSION: with nothing configured, never pre-selects keyless Bedrock (it takes no key) just because it sorts first', () => {
+    const picked = pickDefaultProvider(mergeAIProviders(null, null))!;
+    expect(picked.source).toBe('none');
+    expect(picked.id).not.toBe('amazon-bedrock');
   });
 });
 
@@ -129,7 +139,8 @@ describe('mergeAIProviders: the combined Local model option', () => {
     const merged = mergeAIProviders(server, null, { agent: askLocal, agentAnswering: false });
     const entry = merged.find((p) => p.source === 'local')!;
     expect(entry).toMatchObject({ id: 'ask-agent', name: 'Local model', unavailable: true });
-    expect(pickDefaultProvider(merged)!.id).toBe('openai');
+    expect(pickDefaultProvider(merged)).toBeUndefined();
+    expect(pickDefaultProvider(merged, { provider: 'openai', model: 'gpt', available: true, configured: false })!.id).toBe('openai');
   });
 
   it('is never selected when unavailable, even when nothing else is configured', () => {
@@ -171,21 +182,33 @@ describe('mergeAIProviders: the combined Local model option', () => {
 describe('pickDefaultProvider: the server default', () => {
   const bedrock = { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }] };
   const compat = { id: 'openai-compatible', name: 'Local model (OpenAI-compatible)', models: [{ id: 'qwen', name: 'Qwen' }, { id: 'qwen-big', name: 'Qwen Big' }] };
-  const pinnedLocal = { provider: 'openai-compatible', model: 'qwen-big', available: true };
+  const pinnedLocal = { provider: 'openai-compatible', model: 'qwen-big', available: true, configured: true };
+  /** No AI_DEFAULT_PROVIDER: the server reports its registry's first provider — the self-hosted one. */
+  const implicitLocal = { provider: 'openai-compatible', model: 'qwen', available: true, configured: false };
   const withDefault = (providers: unknown[], d: unknown) => ({ data: { providers, default: d } }) as never;
 
-  it('REGRESSION (Ask panel): Bedrock sorts first, but the pinned local model is selected', () => {
+  it('REGRESSION (Ask panel): Bedrock sorts first, but the local model is selected — pinned or not', () => {
     const merged = mergeAIProviders(withDefault([bedrock, compat], pinnedLocal), null);
     expect(merged[0]!.id).toBe('amazon-bedrock'); // the ordering that used to decide
-    expect(pickDefaultProvider(merged)!.id).toBe('amazon-bedrock'); // and still does with no default
+    expect(pickDefaultProvider(merged)!.id).toBe('openai-compatible'); // no default reported: still not Bedrock
     expect(pickDefaultProvider(merged, pinnedLocal)!.id).toBe('openai-compatible');
+    expect(pickDefaultProvider(merged, implicitLocal)!.id).toBe('openai-compatible');
   });
 
   it('REGRESSION (create dialogs): the local model asleep does NOT fall through to Bedrock', () => {
     const merged = mergeAIProviders(withDefault([bedrock], pinnedLocal), null, { agent: askLocal, agentAnswering: false });
     expect(merged.find((p) => p.source === 'local')!.unavailable).toBe(true);
-    expect(pickDefaultProvider(merged)!.id).toBe('amazon-bedrock'); // the old fall-through
+    expect(pickDefaultProvider(merged)).toBeUndefined(); // no alphabetical fall-through
     expect(pickDefaultProvider(merged, pinnedLocal)).toBeUndefined();
+    expect(pickDefaultProvider(merged, implicitLocal)).toBeUndefined();
+  });
+
+  it('REGRESSION: the platform default\'s model is never applied to the organization\'s OWN key', () => {
+    // Both are "anthropic", but the org's key serves the org's own choice of model.
+    const anthropicDefault = { provider: 'anthropic', model: 'claude-not-in-org-list', available: true, configured: true };
+    const orgEntry = { id: 'anthropic', name: 'Anthropic', source: 'org' as const, models: [{ id: 'claude-a', name: 'A' }, { id: 'claude-not-in-org-list', name: 'B' }] };
+    expect(pickDefaultModel(orgEntry, anthropicDefault)).toBe('claude-a');
+    expect(pickDefaultModel({ ...orgEntry, source: 'server' }, anthropicDefault)).toBe('claude-not-in-org-list');
   });
 
   it('picks the organization\'s OWN key first — exactly what the server serves a request naming none', () => {
@@ -200,7 +223,7 @@ describe('pickDefaultProvider: the server default', () => {
   });
 
   it('selects nothing when the server reports its default unusable (available: false), rather than another model', () => {
-    const misconfigured = { provider: 'openai-compatible', model: 'not-offered', available: false };
+    const misconfigured = { provider: 'openai-compatible', model: 'not-offered', available: false, configured: true };
     const merged = mergeAIProviders(withDefault([bedrock, compat], misconfigured), null, { agent: askLocal, agentAnswering: true });
     expect(pickDefaultProvider(merged, misconfigured)).toBeUndefined();
   });
@@ -213,7 +236,7 @@ describe('pickDefaultProvider: the server default', () => {
   });
 
   it('follows a Bedrock default once the operator switches to it', () => {
-    const d = { provider: 'amazon-bedrock', model: 'us.anthropic.claude-haiku-5-5', available: true };
+    const d = { provider: 'amazon-bedrock', model: 'us.anthropic.claude-haiku-5-5', available: true, configured: true };
     const merged = mergeAIProviders(withDefault([bedrock, compat], d), null, { agent: askLocal, agentAnswering: true });
     expect(merged[0]!.source).toBe('local'); // Local model still leads the list
     expect(pickDefaultProvider(merged, d)!.id).toBe('amazon-bedrock');

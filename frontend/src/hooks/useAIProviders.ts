@@ -87,14 +87,19 @@ export interface UseAIProvidersOptions {
 }
 
 /**
- * The operator's configured default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`) as a
- * service's `GET …/providers` reports it: null/absent when none is set.
+ * The platform's EFFECTIVE default as a service's `GET …/providers` reports it — what
+ * a request naming no provider is served by: the operator's `AI_DEFAULT_PROVIDER` /
+ * `AI_DEFAULT_MODEL` (`configured: true`), else the service's first configured
+ * provider, the self-hosted one when there is one (`configured: false`). Null only
+ * when the service has no provider at all.
  */
 export interface ServerDefault {
   provider: string;
   model: string | null;
   /** Whether it can serve right now (configured on the service, model offered). */
   available: boolean;
+  /** Whether an operator chose it (`AI_DEFAULT_PROVIDER`) rather than it being the registry's first provider. */
+  configured: boolean;
 }
 
 type ProvidersResponse = {
@@ -211,45 +216,41 @@ export function mergeAIProviders(
  * @returns Provider state and selection handlers
  */
 /**
- * The provider to select by default: the first that can actually serve a
- * request, falling back to the first listed when none can.
+ * The provider to select by default: exactly what the SERVER serves a request that
+ * names no provider (ai-core resolveOrgModelSelection), never a choice of the picker's
+ * own. The server-side default only covers requests that name none, so a picker that
+ * chose by its own ordering — "Amazon Bedrock" sorts first alphabetically — or fell
+ * through to "the next configured one" while the local model slept, then sent that
+ * provider EXPLICITLY, routing repository data to a provider nobody chose.
  *
- * This used to be `merged[0]` outright. `mergeAIProviders` sorts configured
- * providers first and then ALPHABETICALLY, so on a deployment with nothing
- * configured `merged[0]` is whichever unconfigured provider happens to sort
- * first — "Amazon Bedrock", ahead of Anthropic, Google, OpenAI and xAI. The Ask
- * panel then sent `provider: amazon-bedrock` and the user got
- * `AI provider "amazon-bedrock" is not configured`: a message about one vendor,
- * for a deployment-wide problem, naming a vendor they never chose.
+ *  1. The organization's own key — the first it configured, in catalog order.
+ *  2. The platform default the server reports (`serverDefault`, always present when the
+ *     service has any provider) — or nothing, when the server reports it unusable
+ *     (`available: false`) or its entry cannot serve right now (the local model asleep).
+ *  3. No default reported: the self-hosted model, the server's implicit first, when it
+ *     can serve. Otherwise, only when the platform serves NOTHING, a provider the user
+ *     can bring a key for (never keyless Bedrock, which takes no key), so the picker
+ *     renders and the key field opens; the panel blocks sending in that state.
  *
- * A provider needs a model as well as a source to be selectable, so both are
- * required rather than assuming the catalog filled models in.
- *
- * Exported for the test that pins this: the fallback makes the wrong behaviour
- * invisible in the UI, because something is always selected either way.
+ * A provider needs a model as well as a source to be selectable, so both are required.
  */
 export function pickDefaultProvider(merged: AIProviderInfo[], serverDefault?: ServerDefault | null): AIProviderInfo | undefined {
   const canServe = (p: AIProviderInfo) => p.source !== 'none' && !p.unavailable && p.models.length > 0;
+  const orgOwn = Object.keys(AI_PROVIDER_CATALOG)
+    .map((id) => merged.find((p) => p.id === id && p.source === 'org'))
+    .find((p): p is AIProviderInfo => !!p && canServe(p));
+  if (orgOwn) return orgOwn;
   if (serverDefault) {
-    // The operator chose a default. Pick exactly what the SERVER serves a request
-    // that names no provider (ai-core resolveOrgModelSelection): the organization's
-    // own key first — the first it configured, in catalog order — then the platform
-    // default. NEVER silently swap in another platform provider: the server's
-    // default only covers requests that name none, so a picker that chose by its
-    // own ordering — Bedrock sorts first alphabetically — or fell through to "the
-    // next configured one" while the local model slept sent repository data to a
-    // provider nobody chose.
-    const orgOwn = Object.keys(AI_PROVIDER_CATALOG)
-      .map((id) => merged.find((p) => p.id === id && p.source === 'org'))
-      .find((p): p is AIProviderInfo => !!p && canServe(p));
-    if (orgOwn) return orgOwn;
     // `available: false`: the server refuses this default (not configured there, or
     // AI_DEFAULT_MODEL not offered) — selecting it with some other model would serve
     // what the operator did not configure.
-    const entry = serverDefault.available ? defaultEntry(merged, serverDefault) : undefined;
+    const entry = serverDefault.available ? defaultEntry(merged, serverDefault.provider) : undefined;
     return entry && canServe(entry) ? entry : undefined;
   }
-  return merged.find(canServe) ?? merged.find((p) => !p.unavailable);
+  const selfHosted = defaultEntry(merged, OPENAI_COMPATIBLE_PROVIDER_ID);
+  if (selfHosted && canServe(selfHosted)) return selfHosted;
+  if (merged.some((p) => p.source !== 'org' && canServe(p))) return undefined;
+  return merged.find((p) => p.source === 'none' && !p.unavailable && !isKeylessProviderId(p.id));
 }
 
 /**
@@ -257,21 +258,23 @@ export function pickDefaultProvider(merged: AIProviderInfo[], serverDefault?: Se
  * folded into the single "Local model" entry (`source: 'local'`, id: the Ask agent's
  * or `openai-compatible`), so the default `openai-compatible` maps to that entry.
  */
-function defaultEntry(merged: AIProviderInfo[], serverDefault: ServerDefault): AIProviderInfo | undefined {
-  if (serverDefault.provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
+function defaultEntry(merged: AIProviderInfo[], provider: string): AIProviderInfo | undefined {
+  if (provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
     return merged.find((p) => p.source === 'local') ?? merged.find((p) => p.id === OPENAI_COMPATIBLE_PROVIDER_ID);
   }
-  return merged.find((p) => p.id === serverDefault.provider && p.source !== 'org');
+  return merged.find((p) => p.id === provider && p.source !== 'org');
 }
 
 /**
  * The model to select in `entry`: the server default's model when `entry` is the
- * default (matching the Local model entry's composite `provider|model` ids too),
- * else the entry's first model.
+ * PLATFORM default (matching the Local model entry's composite `provider|model` ids
+ * too), else the entry's first model. Never on the organization's own key: the
+ * platform default names a platform model, and the org's key for the same provider
+ * id serves the org's own choice.
  */
 export function pickDefaultModel(entry: AIProviderInfo, serverDefault?: ServerDefault | null): string | undefined {
   const wanted = serverDefault?.model;
-  const isDefault = !!serverDefault && (entry.id === serverDefault.provider
+  const isDefault = !!serverDefault && entry.source !== 'org' && (entry.id === serverDefault.provider
     || (serverDefault.provider === OPENAI_COMPATIBLE_PROVIDER_ID && entry.source === 'local'));
   if (wanted && isDefault) {
     const hit = entry.models.find((m) => m.id === wanted || m.id === askAgentModelId(serverDefault.provider, wanted));

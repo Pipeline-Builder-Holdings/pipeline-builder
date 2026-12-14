@@ -144,6 +144,21 @@ describe('BYO key must not fall back to platform provider keys', () => {
     expect(run.served).toMatchObject({ provider: 'openai', fallbackFrom: 'anthropic' });
   });
 
+  it('a request\'s fallbackProviders never route past the operator\'s AI_FAILOVER_PROVIDERS pin', async () => {
+    process.env.AI_FAILOVER_PROVIDERS = 'anthropic';
+    try {
+      // Resolution: the request's fallback (openai) is outside the pin, so it is not used.
+      await expect(newRun().run({ provider: 'anthropic', model: 'nonexistent-model', fallbackProviders: ['openai'] }, jest.fn<AnyFn>()))
+        .rejects.toThrow(/not available for provider/);
+      // Run time: a retryable failure is not re-run on openai either.
+      const attempt = jest.fn<AnyFn>().mockRejectedValue(overloaded());
+      await expect(newRun().run({ provider: 'anthropic', model: 'claude-sonnet-5', fallbackProviders: ['openai'] }, attempt)).rejects.toThrow('overloaded');
+      expect(attempt).toHaveBeenCalledTimes(1);
+    } finally {
+      delete process.env.AI_FAILOVER_PROVIDERS;
+    }
+  });
+
   it('a platform call that fails AFTER the provider responded is final — the paid work is not repeated', async () => {
     const run = newRun();
     const attempt = jest.fn<AnyFn>().mockImplementation(async () => {

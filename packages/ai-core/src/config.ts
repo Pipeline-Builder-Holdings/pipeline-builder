@@ -24,7 +24,13 @@ export interface AiCoreConfig {
   readonly maxOutputTokens: number;
   /** SDK-level retries on the same provider (`AI_MAX_RETRIES`). */
   readonly maxRetries: number;
-  /** Provider failover chain, in order; empty = every configured provider (`AI_FAILOVER_PROVIDERS`, comma-separated). */
+  /**
+   * Provider failover chain, in order (`AI_FAILOVER_PROVIDERS`, comma-separated). Empty =
+   * an IMPLICIT chain: no failover at all when {@link defaultProvider} is set, else every
+   * configured key-based / self-hosted provider — never a keyless one (Bedrock), which
+   * fails over only when listed here. When set, it also bounds a request's own
+   * `fallbackProviders` ({@link withinFailoverPin}).
+   */
   readonly failoverProviders: readonly string[];
   /** Base URL of the self-hosted OpenAI-compatible endpoint; `''` = not configured (`OPENAI_COMPATIBLE_BASE_URL`). */
   readonly openAiCompatibleBaseUrl: string;
@@ -75,6 +81,17 @@ export const aiCoreConfig: AiCoreConfig = {
   // three manifests only, so refusing would crash-loop every other AI service.
   get defaultModel() { return envStr('AI_DEFAULT_MODEL', '').trim(); },
 };
+
+/**
+ * A request's own failover list (`fallbackProviders`) bounded by the operator's
+ * `AI_FAILOVER_PROVIDERS` pin: when the pin is set, only the providers it lists, in the
+ * request's order; unpinned, the request's list as given. A request may narrow where
+ * its data goes, never widen it past what the operator allowed.
+ */
+export function withinFailoverPin(requested: readonly string[]): string[] {
+  const pinned = aiCoreConfig.failoverProviders;
+  return pinned.length === 0 ? [...requested] : requested.filter((id) => pinned.includes(id));
+}
 
 /**
  * Read every {@link aiCoreConfig} value once, so a bad value of a getter read

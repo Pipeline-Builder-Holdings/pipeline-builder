@@ -238,7 +238,7 @@ export function registerPluginRoutes(): void {
     method: 'get',
     path: '/plugins/providers',
     summary: 'List AI providers',
-    description: 'List AI providers configured for plugin generation, and `default`: the operator\'s AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL with whether it can serve now (null when unset). A client that picks a provider must follow `default`.',
+    description: 'List AI providers configured for plugin generation, and `default`: `{ provider, model, available, configured }`, the EFFECTIVE default a request naming no provider is served by — the operator\'s AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL (`configured: true`), else the first configured provider (`configured: false`) — with whether it can serve now; null only when no provider is configured. A client that picks a provider must follow `default`.',
     tags,
     security: auth,
     responses: { 200: { description: 'List of available AI providers with models' } },

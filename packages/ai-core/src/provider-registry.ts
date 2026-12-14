@@ -20,10 +20,13 @@ import {
   type AIProviderInfo,
   type AIModelInfo,
   envStr,
+  createLogger,
   type AiKeySource,
 } from '@pipeline-builder/api-core';
 import type { LanguageModel } from 'ai';
-import { aiCoreConfig } from './config.js';
+import { aiCoreConfig, withinFailoverPin } from './config.js';
+
+const logger = createLogger('ai-core');
 
 // Provider Registry
 
@@ -329,50 +332,120 @@ export interface ResolvedModelSelection {
   fallbackFrom?: string;
 }
 
-/** The operator's configured default as clients see it (`GET …/providers` → `default`). */
+/** The platform's effective default as clients see it (`GET …/providers` → `default`). */
 export interface PlatformDefault {
-  /** `AI_DEFAULT_PROVIDER`. */
+  /** `AI_DEFAULT_PROVIDER` when set, else the registry's first provider (the self-hosted one when configured). */
   provider: string;
   /** `AI_DEFAULT_MODEL`, else the provider's first registered model; null when it has none. */
   model: string | null;
   /** Whether it can serve right now (configured here, and the model is one it offers). */
   available: boolean;
+  /** True when an operator chose it (`AI_DEFAULT_PROVIDER`); false for the registry's implicit first provider. */
+  configured: boolean;
 }
 
 /**
- * The ONE resolution of `AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`, shared by what the
- * server enforces ({@link platformDefaultSelection}) and what it reports to clients
- * ({@link platformDefault}) so the two cannot drift. `null` when no default is set;
- * otherwise the provider, the model, and — when it cannot serve — why not.
+ * Why the platform default cannot serve. `message` is what a tenant may read — it names
+ * only the setting, because `classifyAIError` hands an AIConfigurationError's text to
+ * the caller verbatim and the provider / model / granted-profile values are the
+ * deployment's business. `detail` carries those values, for the server log only.
  */
-function configuredDefault(): { provider: string; model: string | null; problem: string | null } | null {
+export interface PlatformDefaultProblem {
+  setting: 'AI_DEFAULT_PROVIDER' | 'AI_DEFAULT_MODEL';
+  message: string;
+  detail: string;
+}
+
+interface EffectiveDefault {
+  provider: string;
+  model: string | null;
+  configured: boolean;
+  problem: PlatformDefaultProblem | null;
+}
+
+/**
+ * The ONE resolution of the platform default, shared by what the server enforces
+ * ({@link platformDefaultSelection}, {@link resolveModelSelection}) and what it reports
+ * to clients ({@link platformDefault}) so the two cannot drift: `AI_DEFAULT_PROVIDER` /
+ * `AI_DEFAULT_MODEL` when set (with why it cannot serve, if it cannot), else the
+ * registry's first provider and its first model. `null` only when no provider is
+ * available at all.
+ */
+function effectiveDefault(): EffectiveDefault | null {
   const provider = aiCoreConfig.defaultProvider;
-  if (!provider) return null;
+  if (!provider) {
+    const first = getAvailableProviders()[0];
+    return first ? { provider: first.id, model: first.models[0]?.id ?? null, configured: false, problem: null } : null;
+  }
   const info = getAvailableProviders().find((p) => p.id === provider);
   const wanted = aiCoreConfig.defaultModel;
   const model = wanted || info?.models[0]?.id || null;
-  let problem: string | null = null;
+  let problem: PlatformDefaultProblem | null = null;
   if (!info) {
-    problem = `AI_DEFAULT_PROVIDER is "${provider}", but that provider is not configured in this deployment `
-      + '(no API key, no AWS role and Bedrock opt-in for a keyless provider, or no OPENAI_COMPATIBLE_BASE_URL). '
-      + 'Configure it, or change AI_DEFAULT_PROVIDER.';
+    problem = {
+      setting: 'AI_DEFAULT_PROVIDER',
+      message: 'The platform\'s default AI provider (AI_DEFAULT_PROVIDER) is not available in this deployment. An operator must configure it or change AI_DEFAULT_PROVIDER.',
+      detail: `AI_DEFAULT_PROVIDER is "${provider}", but that provider is not configured in this deployment `
+        + '(no API key, no AWS role and Bedrock opt-in for a keyless provider, or no OPENAI_COMPATIBLE_BASE_URL). '
+        + 'Configure it, or change AI_DEFAULT_PROVIDER.',
+    };
   } else if (wanted && !info.models.some((m) => m.id === wanted)) {
-    problem = `AI_DEFAULT_MODEL is "${wanted}", which provider "${provider}" does not offer (${info.models.map((m) => m.id).join(', ') || 'no models'}).`;
+    problem = {
+      setting: 'AI_DEFAULT_MODEL',
+      message: 'The platform\'s default AI model (AI_DEFAULT_MODEL) is not offered by its default provider. An operator must correct AI_DEFAULT_MODEL.',
+      detail: `AI_DEFAULT_MODEL is "${wanted}", which provider "${provider}" does not offer (${info.models.map((m) => m.id).join(', ') || 'no models'}).`,
+    };
   } else if (!model) {
-    problem = `AI provider "${provider}" (AI_DEFAULT_PROVIDER) has no configured models.`;
+    problem = {
+      setting: 'AI_DEFAULT_PROVIDER',
+      message: 'The platform\'s default AI provider (AI_DEFAULT_PROVIDER) has no models configured. An operator must fix it.',
+      detail: `AI provider "${provider}" (AI_DEFAULT_PROVIDER) has no configured models.`,
+    };
   }
-  return { provider, model, problem };
+  return { provider, model, configured: true, problem };
 }
 
 /**
- * The configured default for display, never throwing — `null` when none is set. A
- * client that picks a provider itself (the dashboard's AI pickers) must follow this
- * rather than its own ordering, or it routes requests to a provider the operator did
- * not choose: the server-side default applies only to requests that name none.
+ * The platform's EFFECTIVE default for display, never throwing: the operator's
+ * `AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`, else the registry's first provider
+ * (`configured: false`); `null` only when no provider is available at all. A client
+ * that picks a provider itself (the dashboard's AI pickers) must follow this rather
+ * than its own ordering, or it routes requests to a provider the operator did not
+ * choose: the server-side default applies only to requests that name none.
  */
 export function platformDefault(): PlatformDefault | null {
-  const d = configuredDefault();
-  return d ? { provider: d.provider, model: d.model, available: d.problem === null } : null;
+  const d = effectiveDefault();
+  return d ? { provider: d.provider, model: d.model, available: d.problem === null && d.model !== null, configured: d.configured } : null;
+}
+
+/** Why the configured platform default cannot serve, or null when it can (or none is configured). */
+export function platformDefaultProblem(): PlatformDefaultProblem | null {
+  return effectiveDefault()?.problem ?? null;
+}
+
+/** Details already logged, so a misconfigured default logs once per process rather than per request. */
+const loggedProblems = new Set<string>();
+
+function logProblemOnce(problem: PlatformDefaultProblem): void {
+  if (loggedProblems.has(problem.detail)) return;
+  loggedProblems.add(problem.detail);
+  logger.warn('The platform AI default is misconfigured: requests that name no provider are refused', { setting: problem.setting, detail: problem.detail });
+}
+
+/**
+ * Log a WARN at boot when the configured default cannot serve (`AI_DEFAULT_PROVIDER`
+ * not available here, or `AI_DEFAULT_MODEL` not offered by it), so a misconfiguration
+ * shows when the service starts rather than on the first AI request. Not a boot
+ * refusal: the rest of the service works, and an explicit provider still resolves.
+ * Every service using ai-core calls it once its environment is read.
+ *
+ * @returns the logged detail, or null when there is nothing to report
+ */
+export function warnOnMisconfiguredAiDefault(): string | null {
+  const problem = platformDefaultProblem();
+  if (!problem) return null;
+  logProblemOnce(problem);
+  return problem.detail;
 }
 
 /**
@@ -385,13 +458,16 @@ export function platformDefault(): PlatformDefault | null {
  * request elsewhere is exactly what the setting exists to prevent — it would send
  * an organization's repository data to a provider the operator did not choose.
  *
- * @throws AIConfigurationError (500) when the configured default cannot serve
+ * @throws AIConfigurationError (500) when the configured default cannot serve — its
+ *   message names only the setting; the details go to the server log
  */
 export function platformDefaultSelection(): ResolvedModelSelection | null {
-  const d = configuredDefault();
-  if (!d) return null;
+  const d = effectiveDefault();
+  if (!d?.configured) return null;
   if (d.problem !== null || !d.model) {
-    throw new AIConfigurationError(d.problem ?? `AI provider "${d.provider}" has no configured models.`, 500, ErrorCode.INTERNAL_ERROR);
+    const problem = d.problem!;
+    logProblemOnce(problem);
+    throw new AIConfigurationError(problem.message, 500, ErrorCode.INTERNAL_ERROR);
   }
   return { model: resolveModel(d.provider, d.model), provider: d.provider, modelId: d.model, keySource: 'platform' };
 }
@@ -407,7 +483,9 @@ export function platformDefaultSelection(): ResolvedModelSelection | null {
  *   local OpenAI-compatible endpoint) so AI features work out of the box.
  *
  * If the requested provider/model can't be resolved, `fallbacks` are tried in
- * order with each provider's first model — EXCEPT for a BYO-key request: the
+ * order with each provider's first model — bounded by the operator's
+ * `AI_FAILOVER_PROVIDERS` pin when one is set (a request can narrow where its data
+ * goes, never widen it past the pin) — EXCEPT for a BYO-key request: the
  * fallbacks resolve through the platform's env-configured keys, which would
  * silently spend the platform's AI budget on a request the caller meant to bill
  * to their own key. A BYO failure is terminal.
@@ -428,12 +506,11 @@ export function resolveModelSelection(selection: ModelSelection): ResolvedModelS
     }
     const operatorDefault = platformDefaultSelection();
     if (operatorDefault) return operatorDefault;
-    const first = getAvailableProviders()[0];
-    const firstModel = first?.models[0]?.id;
-    if (!first || !firstModel) {
+    const implicit = effectiveDefault();
+    if (!implicit?.model) {
       throw new AIConfigurationError('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.', 500, ErrorCode.INTERNAL_ERROR);
     }
-    return { model: resolveModel(first.id, firstModel), provider: first.id, modelId: firstModel, keySource: 'platform' };
+    return { model: resolveModel(implicit.provider, implicit.model), provider: implicit.provider, modelId: implicit.model, keySource: 'platform' };
   }
 
   try {
@@ -446,7 +523,7 @@ export function resolveModelSelection(selection: ModelSelection): ResolvedModelS
   } catch (primaryError) {
     if (apiKey || !fallbacks?.length) throw primaryError;
 
-    for (const fallbackProvider of fallbacks) {
+    for (const fallbackProvider of withinFailoverPin(fallbacks)) {
       const fallbackModel = getAvailableProviders().find((p) => p.id === fallbackProvider)?.models[0]?.id;
       if (!fallbackModel) continue;
       try {

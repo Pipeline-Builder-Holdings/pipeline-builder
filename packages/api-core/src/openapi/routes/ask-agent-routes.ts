@@ -17,7 +17,7 @@ export function registerAskAgentRoutes(): void {
     method: 'get',
     path: '/ask-agent/providers',
     summary: 'List configured AI providers',
-    description: 'The AI providers/models available to the Ask assistant (from server env — cloud keys, Bedrock on an opted-in AWS role, and/or the OpenAI-compatible local endpoint), and `default`: the operator\'s AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL with whether it can serve now (null when unset). A client that picks a provider must follow `default`.',
+    description: 'The AI providers/models available to the Ask assistant (from server env — cloud keys, Bedrock on an opted-in AWS role, and/or the OpenAI-compatible local endpoint), and `default`: `{ provider, model, available, configured }`, the EFFECTIVE default a request naming no provider is served by — the operator\'s AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL (`configured: true`), else the first configured provider (`configured: false`) — with whether it can serve now; null only when no provider is configured. A client that picks a provider must follow `default`.',
     tags,
     security: auth,
     responses: { 200: { description: 'Configured providers' }, 403: { description: 'ai_generation feature required' } },

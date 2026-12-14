@@ -26,6 +26,7 @@ deploy/aws/eks/
   bin/setup.sh           # orchestrates: cluster → EFS → ACM → secrets → IAM → apply → Route 53
   bin/startup.sh         # re-apply config + workloads only (setup.sh phases 4-8, ~2 min)
   bin/shutdown.sh        # teardown, in dependency order (see its header)
+  bin/bedrock-grant.sh   # phase 5's opt-in Bedrock grant (AI_BEDROCK_PROFILES); sourced by setup.sh
   bin/backup.sh restore.sh  # thin wrappers over deploy/bin/{backup,restore}.sh --connect k8s
   cluster/cluster.yaml   # eksctl ClusterConfig (Auto Mode; addons deliberately NOT here)
   cluster/addons.yaml    # aws-efs-csi-driver, applied AFTER the NodePool exists

@@ -17,6 +17,7 @@ import { AI_PROVIDER_ENV_VARS, REDACTED, SENSITIVE_VALUE_PATTERNS, isKeylessProv
 import { z } from 'zod';
 import { cliEnv } from '../config/cli.constants.js';
 import { envAwsRegion } from '../utils/aws-env.js';
+import { printWarning } from '../utils/output-utils.js';
 
 export interface AiOptions {
   readonly provider?: string;
@@ -35,11 +36,16 @@ const PROVIDER_ALIASES: Record<string, string> = {
 /**
  * Model used when neither --ai-model nor AI_MODEL names one. Taking the first
  * entry of ai-core's catalog made the default whatever happened to be listed
- * first; for Anthropic that is pinned here to the current Sonnet. Other
- * providers still fall back to their catalog head.
+ * first — a catalog reorder for the PLATFORM's cost (Haiku 5.5 now leads
+ * Bedrock's list) silently changed the CLI's model. Diagnosing an arbitrary
+ * CloudFormation failure wants the stronger model, so both Claude providers are
+ * pinned to the current Sonnet. Other providers still fall back to their catalog
+ * head; Bedrock with `AI_BEDROCK_PROFILES` that does not grant the pinned profile
+ * uses the first granted one (see {@link defaultModelId}).
  */
 const DEFAULT_MODELS: Record<string, string> = {
-  anthropic: 'claude-sonnet-5-5',
+  'anthropic': 'claude-sonnet-5-5',
+  'amazon-bedrock': 'us.anthropic.claude-sonnet-5-5',
 };
 
 /** Resolve the canonical provider id from options/env, defaulting to anthropic. */
@@ -53,10 +59,10 @@ function providerId(opts: AiOptions): string {
  * role (no API key), so an AWS region — set by every AWS runtime — is the "running
  * in / configured for AWS" signal. Gating it on AWS_ACCESS_KEY_ID (which it never
  * uses) left it permanently unavailable on instance-role EC2/EKS despite valid IAM
- * creds. Deliberately LOOSER than ai-core's `keylessProviderAvailable()`, which
- * also wants an explicit credential source (or `BEDROCK_ENABLED=true`): when
- * ai-core declines to register Bedrock, `resolveModel` throws and {@link resolve}
- * degrades to the deterministic path, so over-reporting here costs nothing.
+ * creds. ai-core registers Bedrock only on an explicit opt-in (`BEDROCK_ENABLED` /
+ * `AI_BEDROCK_PROFILES`); naming it with `--ai-provider` / `AI_PROVIDER` IS that
+ * opt-in, which {@link optInChosenBedrock} hands to ai-core. If ai-core still
+ * cannot resolve it, {@link resolve} says why and the deterministic path runs.
  */
 function keylessProviderAvailable(): boolean {
   return envAwsRegion() !== undefined;
@@ -85,17 +91,65 @@ async function loadAiCore(): Promise<typeof import('@pipeline-builder/ai-core') 
   }
 }
 
+/**
+ * Naming Bedrock on the command line (`--ai-provider bedrock`, or `AI_PROVIDER`) is
+ * the operator's explicit choice, so it is passed to ai-core as its opt-in
+ * (`BEDROCK_ENABLED=true`, also its credential marker for an instance role) unless
+ * the environment already states one (`AI_BEDROCK_PROFILES`, or `BEDROCK_ENABLED`
+ * either way — an explicit `false` wins). The CLI's region resolution also accepts
+ * `CDK_DEFAULT_REGION`, which ai-core does not read, so that region is handed over
+ * as `AWS_REGION`. Set for this process only, before ai-core builds its registry.
+ */
+function optInChosenBedrock(provider: string): void {
+  if (provider !== 'amazon-bedrock') return;
+  if (process.env.BEDROCK_ENABLED === undefined && !process.env.AI_BEDROCK_PROFILES) process.env.BEDROCK_ENABLED = 'true';
+  if (!process.env.AWS_REGION && !process.env.AWS_DEFAULT_REGION) {
+    const region = envAwsRegion();
+    if (region) process.env.AWS_REGION = region;
+  }
+}
+
+/**
+ * The model when none is named: the pinned default ({@link DEFAULT_MODELS}) — for
+ * Bedrock only when the deployment's granted profiles (`AI_BEDROCK_PROFILES`, which
+ * ai-core's model list then holds) include it, else the first granted — and
+ * otherwise the provider's catalog head.
+ */
+function defaultModelId(provider: string, offered: ReadonlyArray<{ id: string }>): string | undefined {
+  const pinned = DEFAULT_MODELS[provider];
+  const narrowed = provider === 'amazon-bedrock' && !!process.env.AI_BEDROCK_PROFILES;
+  if (pinned && (!narrowed || offered.some((m) => m.id === pinned))) return pinned;
+  return offered[0]?.id;
+}
+
+/** Providers already explained, so a run that asks the model twice says it once. */
+const explained = new Set<string>();
+
+/** Say why the chosen provider cannot be used, instead of silently skipping AI. */
+function explainUnresolved(provider: string, error: unknown): void {
+  if (explained.has(provider)) return;
+  explained.add(provider);
+  const reason = error instanceof Error ? error.message : String(error);
+  const hint = isKeylessProviderId(provider)
+    ? ' Bedrock needs an AWS region (AWS_REGION) and AWS credentials the default chain can resolve (a profile, static keys or an instance role);'
+      + ' set AI_BEDROCK_PROFILES to the inference profiles your role is granted, or name one with --ai-model.'
+    : ` Check its API key (${AI_PROVIDER_ENV_VARS[provider] ?? 'the provider\'s key variable'}) and --ai-model.`;
+  printWarning(`AI provider "${provider}" could not be used, so AI assistance is skipped: ${reason}${hint}`);
+}
+
 /** Resolve a model, or null if the provider/model/key can't be resolved. */
 async function resolve(opts: AiOptions): Promise<{ ai: NonNullable<Awaited<ReturnType<typeof loadAiCore>>>; model: unknown } | null> {
   if (!isAiConfigured(opts)) return null;
+  const provider = providerId(opts);
+  optInChosenBedrock(provider);
   const ai = await loadAiCore();
   if (!ai) return null;
   try {
-    const provider = providerId(opts);
-    const modelId = opts.model || cliEnv('AI_MODEL') || DEFAULT_MODELS[provider] || ai.getProviderModels(provider)[0]?.id;
-    if (!modelId) return null;
+    const modelId = opts.model || cliEnv('AI_MODEL') || defaultModelId(provider, ai.getProviderModels(provider));
+    if (!modelId) throw new Error(`no model is known for provider "${provider}"`);
     return { ai, model: ai.resolveModel(provider, modelId) };
-  } catch {
+  } catch (error) {
+    explainUnresolved(provider, error);
     return null;
   }
 }

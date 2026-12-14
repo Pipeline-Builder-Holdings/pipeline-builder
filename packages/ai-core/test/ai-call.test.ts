@@ -188,27 +188,32 @@ describe('edge branches', () => {
     expect(attempt).toHaveBeenCalledTimes(2); // anthropic, then openai, then nothing left
   });
 
-  it('REGRESSION: a chain pinned to the self-hosted provider never fails over to Bedrock', async () => {
-    // The EKS install: Bedrock registers as soon as a pod gets an AWS role, and an
-    // EMPTY AI_FAILOVER_PROVIDERS means "every configured provider" — so a refused
-    // connection to the scaled-down self-hosted model re-ran the request on Bedrock.
+  it('REGRESSION: an IMPLICIT chain (AI_FAILOVER_PROVIDERS empty) never fails over to Bedrock', async () => {
+    // The EKS install: Bedrock registers once an operator opts in, and an EMPTY
+    // AI_FAILOVER_PROVIDERS used to mean "every configured provider" — so a refused
+    // connection to the scaled-down self-hosted model re-ran the request (and its
+    // repository data) on Bedrock, which nobody had listed for failover. Keyless
+    // providers join a chain only when the operator lists them.
     getAvailableProviders.mockReturnValue([
-      { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'H' }] },
       { id: 'openai-compatible', name: 'Local', models: [{ id: 'qwen', name: 'Q' }] },
+      { id: 'amazon-bedrock', name: 'Amazon Bedrock', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'H' }] },
     ]);
     try {
+      const { platformFailoverChain } = await import('../src/ai-call.js');
       const local = { model: {} as never, provider: 'openai-compatible', modelId: 'qwen', keySource: 'platform' as const };
       const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
       const attempt = jest.fn(async (_selection: { provider: string }) => { throw refused; });
 
       delete process.env.AI_FAILOVER_PROVIDERS;
-      await expect(runWithFailover(local, attempt)).rejects.toThrow();
-      expect(attempt.mock.calls.map(([selection]) => selection.provider)).toEqual(['openai-compatible', 'amazon-bedrock']);
-
-      attempt.mockClear();
-      process.env.AI_FAILOVER_PROVIDERS = 'openai-compatible';
+      expect(platformFailoverChain()).toEqual(['openai-compatible']);
       await expect(runWithFailover(local, attempt)).rejects.toThrow('ECONNREFUSED');
-      expect(attempt).toHaveBeenCalledTimes(1);
+      expect(attempt.mock.calls.map(([selection]) => selection.provider)).toEqual(['openai-compatible']);
+
+      // Listed explicitly, Bedrock IS a failover target: the operator chose it.
+      attempt.mockClear();
+      process.env.AI_FAILOVER_PROVIDERS = 'openai-compatible,amazon-bedrock';
+      await expect(runWithFailover(local, attempt)).rejects.toThrow('ECONNREFUSED');
+      expect(attempt.mock.calls.map(([selection]) => selection.provider)).toEqual(['openai-compatible', 'amazon-bedrock']);
     } finally {
       getAvailableProviders.mockReset();
       getAvailableProviders.mockImplementation(() => [
@@ -216,6 +221,36 @@ describe('edge branches', () => {
         { id: 'openai', name: 'OpenAI', models: [{ id: 'gpt-5.6-sol', name: 'G' }] },
       ]);
     }
+  });
+
+  it('with AI_DEFAULT_PROVIDER set, an implicit chain is EMPTY: failover goes only where the operator listed', async () => {
+    process.env.AI_DEFAULT_PROVIDER = 'anthropic';
+    try {
+      const { platformFailoverChain } = await import('../src/ai-call.js');
+      expect(platformFailoverChain()).toEqual([]);
+      const attempt = jest.fn(async () => { throw overloaded(); });
+      await expect(runWithFailover(platformSel, attempt)).rejects.toThrow('overloaded');
+      expect(attempt).toHaveBeenCalledTimes(1);
+
+      process.env.AI_FAILOVER_PROVIDERS = 'anthropic,openai';
+      expect(platformFailoverChain()).toEqual(['anthropic', 'openai']);
+    } finally {
+      delete process.env.AI_DEFAULT_PROVIDER;
+    }
+  });
+
+  it('a request\'s own chain is INTERSECTED with the operator\'s AI_FAILOVER_PROVIDERS pin, never a replacement for it', async () => {
+    process.env.AI_FAILOVER_PROVIDERS = 'anthropic';
+    const attempt = jest.fn(async () => { throw overloaded(); });
+    // The request lists openai, which the operator did not pin: not tried.
+    await expect(runWithFailover(platformSel, attempt, { chain: ['openai'] })).rejects.toThrow('overloaded');
+    expect(attempt).toHaveBeenCalledTimes(1);
+
+    // Unpinned, the request's list stands as given.
+    delete process.env.AI_FAILOVER_PROVIDERS;
+    attempt.mockClear();
+    await expect(runWithFailover(platformSel, attempt, { chain: ['openai'] })).rejects.toThrow('overloaded');
+    expect(attempt).toHaveBeenCalledTimes(2);
   });
 
   it('skips chain entries that have no model or fail to resolve', async () => {

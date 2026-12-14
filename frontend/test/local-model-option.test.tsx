@@ -97,7 +97,7 @@ beforeEach(() => {
 
 describe.each(SURFACES)('$name: the single "Local model" option', (s) => {
   beforeEach(() => {
-    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [LOCAL, ANTHROPIC] } });
+    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [LOCAL, ANTHROPIC], default: { provider: 'openai-compatible', model: 'qwen', available: true, configured: false } } });
   });
 
   it('is the first option and the default; no separate Ask agent / OpenAI-compatible entries', async () => {
@@ -139,7 +139,7 @@ describe.each(SURFACES)('$name: the single "Local model" option', (s) => {
   });
 
   it('is unavailable, with a warning, and the default moves on when neither path can serve', async () => {
-    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [ANTHROPIC] } });
+    apiFn(s.serverProviders).mockResolvedValue({ success: true, data: { providers: [ANTHROPIC], default: { provider: 'anthropic', model: 'm1', available: true, configured: false } } });
     apiFn('getAskAvailability').mockResolvedValue(NOT_ANSWERING);
     s.mount();
     await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('anthropic'));

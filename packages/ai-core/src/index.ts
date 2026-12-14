@@ -9,10 +9,12 @@ export {
   getProviderModels,
   modelContextWindow,
   platformDefault,
+  platformDefaultProblem,
   resolveModel,
   resolveModelSelection,
+  warnOnMisconfiguredAiDefault,
 } from './provider-registry.js';
-export type { ModelSelection, PlatformDefault, ResolvedModelSelection } from './provider-registry.js';
+export type { ModelSelection, PlatformDefault, PlatformDefaultProblem, ResolvedModelSelection } from './provider-registry.js';
 
 // Org-aware selection: request BYO key > the org's own provider key > platform key,
 // honouring the org's AI switch, never silently downgrading to the platform key.

@@ -90,7 +90,7 @@ It is multi-tenant from the ground up, which is what makes running many factorie
 | OpenAI | GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna |
 | Google | Gemini 3.7 Flash, Gemini 3.1 Pro |
 | xAI | Grok 4.6, Grok 4.5, Grok 4.3 |
-| Amazon Bedrock | Claude Sonnet 5.5, Claude Opus 5.5, Claude Haiku 4.5, Amazon Nova Pro |
+| Amazon Bedrock | Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5, Amazon Nova Pro |
 | Self-hosted (OpenAI-compatible) | Qwen 2.5 32B Instruct on EKS (GPU); Qwen 2.5 1.5B Instruct on EC2, Docker and Minikube — or any model you point it at |
 
 - **Pipeline generation** from a Git URL or natural language. It draws on the plugins your org can actually use and prefers your own, Official, and Verified plugins. A private repository is read with a token you paste, the stored GitHub token (through your account connector, so it never leaves your account) or a CodeConnections connection; the review then picks the source connection the pipeline deploys with.

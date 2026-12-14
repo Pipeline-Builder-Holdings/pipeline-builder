@@ -263,6 +263,25 @@ pb_env_value() {
 }
 
 # ---------------------------------------------------------------------------
+# pb_aws_identity — set ACCOUNT_ID and AWS_PARTITION from ONE
+# `sts get-caller-identity` (memoized: a no-op once both are set). The partition
+# is taken from the caller's own ARN (arn:<partition>:…), so an ARN built from
+# it is right in aws-us-gov and aws-cn too — a literal `arn:aws:` names nothing
+# there, and the grant or lookup fails far from the cause. Exits on a caller ARN
+# it cannot read.
+# ---------------------------------------------------------------------------
+pb_aws_identity() {
+  [ -n "${ACCOUNT_ID:-}" ] && [ -n "${AWS_PARTITION:-}" ] && return 0
+  local _caller_arn
+  read -r ACCOUNT_ID _caller_arn <<<"$(aws sts get-caller-identity --query '[Account,Arn]' --output text)"
+  AWS_PARTITION="${_caller_arn#arn:}"; AWS_PARTITION="${AWS_PARTITION%%:*}"
+  case "$AWS_PARTITION" in
+    aws|aws-*) ;;
+    *) echo "ERROR: cannot derive the AWS partition from the caller ARN '${_caller_arn}'" >&2; exit 1 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
 # pb_ensure_token_signing_kms_key <owner> — create the KMS signing key if the
 # alias does not resolve yet, then prove it is usable.
 #

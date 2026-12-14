@@ -56,13 +56,15 @@ export type AskAvailability =
   | {
     available: false;
     /**
-     * `scheduled-off` returns by itself; `not-configured` does not; `disabled`
-     * means the organization's administrators turned AI off (`AI_DISABLED`) —
-     * it returns only when one turns it back on in Settings; `unreachable` comes
-     * only from a live probe (`probe: true`) that found the self-hosted model
-     * not answering.
+     * `scheduled-off` returns by itself; `not-configured` does not; `misconfigured`
+     * means the operator's default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`)
+     * cannot serve — it returns once an operator corrects the setting the message
+     * names; `disabled` means the organization's administrators turned AI off
+     * (`AI_DISABLED`) — it returns only when one turns it back on in Settings;
+     * `unreachable` comes only from a live probe (`probe: true`) that found the
+     * self-hosted model not answering.
      */
-    reason: 'scheduled-off' | 'not-configured' | 'disabled' | 'unreachable';
+    reason: 'scheduled-off' | 'not-configured' | 'misconfigured' | 'disabled' | 'unreachable';
     /** A ready sentence for the user, with times already stated as UTC. */
     message: string;
     /** When it returns, e.g. `07:45 UTC`. */
