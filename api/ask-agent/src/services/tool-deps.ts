@@ -38,25 +38,22 @@ export interface AgentToolDeps {
    */
   emailStatus: () => Promise<EmailSwitch>;
   /**
-   * The turn's resolved model selection — the model the tools that generate
+   * The turn's CURRENT model selection — the model the tools that generate
    * IN-PROCESS use, plus who serves it (provider, model id, whose key) for the
-   * per-call settings and the platform failover.
+   * per-call settings, the platform failover and the provider/model a delegated
+   * generator is asked for. A getter, not a value: after a platform failover the
+   * turn is served by the next provider, and a tool must follow it rather than
+   * stay pinned to the one that failed.
    */
-  selection: ResolvedModelSelection;
+  selection: () => ResolvedModelSelection;
   /**
-   * Out-of-band values for delegated generation: the RESOLVED provider/model, the
-   * caller's own bring-your-own key (`apiKey`, from the request) and a private-repo
-   * token for the from-repo tools. Never exposed to the model as tool input, never
-   * logged — they ride only in the body of the delegated generator call.
-   */
-  /**
-   * Out-of-band request values a tool adds to its peer call — never model input.
-   * `repoRead` / `connectionArn` / `runnerId` / `region`: how a repository that
-   * can't be read anonymously is read (see `AskBodySchema`).
+   * Out-of-band request values a tool adds to its peer call — never model input,
+   * never logged: the caller's own bring-your-own key (`apiKey`), a private-repo
+   * token for the from-repo tools, and `repoRead` / `connectionArn` / `runnerId` /
+   * `region` — how a repository that can't be read anonymously is read (see
+   * `AskBodySchema`).
    */
   defaults: {
-    provider?: string;
-    model?: string;
     apiKey?: string;
     repoToken?: string;
     repoRead?: RepositoryReadMode;
@@ -95,6 +92,16 @@ export interface AgentToolDeps {
   generations: TurnGenerations;
   /** Output-token cap for in-process generations. */
   maxOutputTokens: number;
+  /**
+   * The prompt characters `answer_how_to` may spend on retrieved docs, when the
+   * serving model declares a context window (see ai-core `fitAskPrompt`): the
+   * lowest-ranked chunks are dropped to fit. Undefined ⇒ no trimming.
+   */
+  retrievalBudgetChars?: () => number | undefined;
+  /** A retrieval happened (`answer_how_to`): how many chunks it returned, for `ask_retrieval_hits`. */
+  onRetrieval?: (hits: number) => void;
+  /** An in-process generation failed over from one provider to the next, for `ai_failover_total`. */
+  onFailover?: (from: string, to: string) => void;
   /**
    * Whether the CALLER holds a permission. Advisory, never a gate: the tools
    * still draft what the caller cannot apply, because a draft they hand to an
@@ -137,6 +144,13 @@ export interface TurnGenerations {
 export interface AiToolCharge {
   /** The request is being SENT to the provider: the call is paid for from here on. */
   markConsumed(): void;
+  /**
+   * A platform failover moved the generation to `selection`: that is a second AI
+   * call, so it reserves a slot of its own at that model's weight (the previous
+   * slot's request was already sent). Rejects with api-server's
+   * `AiCallQuotaDeniedError` when the org has no unit left for it.
+   */
+  failover(selection: ResolvedModelSelection): Promise<void>;
   /** Settle once: refund unless consumed, and record the tokens the provider reported. */
   settle(usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | undefined): void;
 }

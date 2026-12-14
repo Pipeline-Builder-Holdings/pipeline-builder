@@ -9,9 +9,10 @@
  * retries instead of leaving every answer ungrounded for the process lifetime.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { stubModule, type AnyFn } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
@@ -26,6 +27,8 @@ const buildDocsIndexFromFiles = jest.fn<AnyFn>((files: Array<{ id: string; url: 
   return { size: files.length, search: () => [] };
 });
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', { buildDocsIndexFromFiles }));
+const setGauge = jest.fn<AnyFn>();
+jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipeline-builder/api-server', { setGauge }));
 
 afterAll(() => rmSync(DIR, { recursive: true, force: true }));
 
@@ -33,6 +36,8 @@ beforeEach(() => {
   jest.resetModules();
   built.length = 0;
   buildDocsIndexFromFiles.mockClear();
+  setGauge.mockClear();
+  process.env.ASK_DOCS_DIR = join(DIR, 'docs');
   rmSync(join(DIR, 'docs'), { recursive: true, force: true });
 });
 
@@ -64,12 +69,71 @@ describe('getDocsIndex', () => {
     expect(buildDocsIndexFromFiles).toHaveBeenCalledTimes(1);
   });
 
-  it('never caches an EMPTY corpus: a missing docs dir is retried on the next call', async () => {
+  it('never caches an EMPTY corpus, but backs off 60s before rebuilding it', async () => {
+    let now = 1_000_000;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const getDocsIndex = await load();
+      expect((await getDocsIndex()).size).toBe(0);
+      mkdirSync(join(DIR, 'docs'), { recursive: true });
+      writeFileSync(join(DIR, 'docs', 'late.md'), '# Late');
+      // Within the back-off: the empty index is served, no rebuild (a hot loop of
+      // directory walks per question on a broken image).
+      now += 59_000;
+      expect((await getDocsIndex()).size).toBe(0);
+      expect(buildDocsIndexFromFiles).toHaveBeenCalledTimes(1);
+      now += 2_000;
+      expect((await getDocsIndex()).size).toBe(1);
+      expect(buildDocsIndexFromFiles).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('publishes the chunk count as ask_docs_index_chunks, zero included', async () => {
     const getDocsIndex = await load();
-    expect((await getDocsIndex()).size).toBe(0);
+    await getDocsIndex();
+    expect(setGauge).toHaveBeenLastCalledWith('ask_docs_index_chunks', {}, 0);
+    jest.resetModules();
     mkdirSync(join(DIR, 'docs'), { recursive: true });
-    writeFileSync(join(DIR, 'docs', 'late.md'), '# Late');
-    expect((await getDocsIndex()).size).toBe(1);
-    expect(buildDocsIndexFromFiles).toHaveBeenCalledTimes(2);
+    writeFileSync(join(DIR, 'docs', 'a.md'), '# A');
+    await (await load())();
+    expect(setGauge).toHaveBeenLastCalledWith('ask_docs_index_chunks', {}, 1);
+  });
+
+  it('links a README to its FOLDER (docs/plugins/), as the docs site serves it', async () => {
+    mkdirSync(join(DIR, 'docs', 'plugins'), { recursive: true });
+    writeFileSync(join(DIR, 'docs', 'plugins', 'README.md'), '# Plugins');
+    writeFileSync(join(DIR, 'docs', 'plugins', 'ai.md'), '# AI');
+    await (await load())();
+    expect(built[0]!.map((f) => [f.id, f.url]).sort()).toEqual([
+      ['plugins/README.md', 'docs/plugins/'],
+      ['plugins/ai.md', 'docs/plugins/ai'],
+    ]);
+  });
+});
+
+describe('the REAL docs corpus (drift guard)', () => {
+  const REPO_DOCS = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'docs');
+  /** Repository docs, not product docs: excluded from grounding, and nothing else is. */
+  const EXCLUDED = ['README.md', 'content-index.md', 'permission-contract.md', 'testing.md'];
+
+  const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) return walk(full);
+    return e.isFile() && e.name.endsWith('.md') ? [relative(REPO_DOCS, full).split(sep).join('/')] : [];
+  });
+
+  it('indexes exactly docs/**/*.md minus the non-product docs, every runbook included', async () => {
+    process.env.ASK_DOCS_DIR = REPO_DOCS;
+    const { NON_PRODUCT_DOCS, getDocsIndex } = await import('../src/services/docs-index.js');
+    expect([...NON_PRODUCT_DOCS].sort()).toEqual(EXCLUDED);
+    await getDocsIndex();
+    const ids = built[0]!.map((f) => f.id).sort();
+    const onDisk = walk(REPO_DOCS);
+    expect(ids).toEqual(onDisk.filter((id) => !EXCLUDED.includes(id)).sort());
+    const runbooks = onDisk.filter((id) => id.startsWith('runbooks/'));
+    expect(runbooks.length).toBeGreaterThan(0);
+    for (const r of runbooks) expect(ids).toContain(r);
   });
 });

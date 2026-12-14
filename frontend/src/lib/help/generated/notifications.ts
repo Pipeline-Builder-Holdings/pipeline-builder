@@ -19,7 +19,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Every way Pipeline Builder tells a human something: email, Slack, outbound webhooks, and the in-app inbox."
         }
-      ]
+      ],
+      "anchor": "notifications"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const notificationsTopic: HelpTopic = {
             "DKIM verification is asynchronous. The stack reaches CREATE_COMPLETE before email actually works."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -69,7 +71,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "note",
           "content": "Read this first. The two halves are not connected in the product. The one place the platform switch surfaces to an org admin is the Send test button on an email alert destination, which reports email-disabled. If you operate an instance, tell your org admins which channels actually work."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -86,7 +89,8 @@ export const notificationsTopic: HelpTopic = {
             "The in-app inbox is always on, so it is the one channel that cannot be misconfigured into silence."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -138,7 +142,8 @@ export const notificationsTopic: HelpTopic = {
             "Check Order of operations before assuming a missing notification is a bug; Symptoms lists what each misconfiguration looks like."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "the-channels",
@@ -188,7 +193,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "In-app is the source of truth for ecosystem notices; email is the courtesy copy. Turning email off never loses an in-app message."
         }
-      ]
+      ],
+      "anchor": "the-channels"
     },
     {
       "id": "platform-outbound-email",
@@ -412,6 +418,12 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "It skips when EMAIL_ENABLED is not true, and skips when neither SMOKE_EMAIL_TO nor ALERT_EMAIL is set. A failure points at EMAIL_* in .env and at the platform egress NetworkPolicy."
         }
+      ],
+      "anchor": "platform-outbound-email",
+      "subAnchors": [
+        "where-it-is-off-and-where-it-is-on",
+        "ses-on-the-aws-targets",
+        "verifying-it"
       ]
     },
     {
@@ -524,6 +536,12 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "With no instances configured the relay answers 503 and no per-org alert destination ever fires. An unknown instance id or a mismatched token is rejected. ALERT_WEBHOOK_INSTANCE_TOKEN_PREVIOUS exists only for a rotation overlap — ops-center accepts both while it is set, so Alertmanager can be restarted on the new token without dropping alerts. See Secret Rotation."
         }
+      ],
+      "anchor": "platform-alertmanager-and-ops-team-slack",
+      "subAnchors": [
+        "the-two-slack-webhooks",
+        "the-provision-fails-on-a-placeholder-webhook-on-purpose",
+        "the-alert-relay-token"
       ]
     },
     {
@@ -596,6 +614,10 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Be aware of the gap: those authored rules are rendered by GET /observability/alert-rules/materialized.yml (platform:read), and no shipped deploy target fetches that document into Prometheus. Every target's prometheus.yml lists exactly one rule_files entry, /etc/prometheus/alert-rules.yml. Until an operator wires the materialized document in, org-authored rules are stored and previewable but never evaluated."
         }
+      ],
+      "anchor": "organization-alert-destinations",
+      "subAnchors": [
+        "what-actually-fires-per-org"
       ]
     },
     {
@@ -779,7 +801,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Send test fires one notice on every configured channel and reports per channel: the relay (in-app + email), the webhook (with the HTTP code on failure), and the external address — which is reported as pending, and skipped, when it has not been confirmed. The button is disabled while you have unsaved changes."
         }
-      ]
+      ],
+      "anchor": "organization-plugin-security-notifications"
     },
     {
       "id": "organization-compliance-notifications",
@@ -842,7 +865,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "Compliance owns no SMTP or SES stack. Its email channel posts to platform's /internal/notify-email with a service token scoped to the tenant the email is for; platform resolves targetUsers (intersected with active membership) or falls back to every active admin/owner, and sends."
         }
-      ]
+      ],
+      "anchor": "organization-compliance-notifications"
     },
     {
       "id": "organization-paid-plan-could-not-be-set-up",
@@ -865,7 +889,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "It is sent once per refusal, since a refused signup is never retried. A failure to send is logged and never changes the signup or the provisioning outcome. No preference turns it off."
         }
-      ]
+      ],
+      "anchor": "organization-paid-plan-could-not-be-set-up"
     },
     {
       "id": "per-user-preferences",
@@ -987,6 +1012,10 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "To: line."
         }
+      ],
+      "anchor": "per-user-preferences",
+      "subAnchors": [
+        "the-ecosystem-notice-catalog"
       ]
     },
     {
@@ -1107,7 +1136,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "ecosystem email never turns off the in-app copy."
         }
-      ]
+      ],
+      "anchor": "order-of-operations"
     },
     {
       "id": "symptoms",
@@ -1193,7 +1223,8 @@ export const notificationsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "symptoms"
     },
     {
       "id": "limits-worth-knowing",
@@ -1249,7 +1280,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "repeat_interval 4 h. A test alert can take up to two minutes to appear."
         }
-      ]
+      ],
+      "anchor": "limits-worth-knowing"
     },
     {
       "id": "see-also",
@@ -1287,7 +1319,8 @@ export const notificationsTopic: HelpTopic = {
           "type": "text",
           "content": "bearer with an overlap window."
         }
-      ]
+      ],
+      "anchor": "see-also"
     }
   ],
   "sourceDoc": "docs/notifications.md"

@@ -17,9 +17,11 @@
  * — `resolveModelSelection` never opens a socket, and
  * `OPENAI_COMPATIBLE_BASE_URL` is still set while the Deployment sits at zero —
  * so the provider resolves happily and the failure surfaces much later, inside
- * the stream. The registry's `fallbacks` do not help either: they are consulted
- * when a provider cannot be RESOLVED, never when a resolved one is unreachable
- * (and the Ask routes pass none).
+ * the stream. What CAN rescue the turn is the platform failover chain
+ * (`runWithFailover`, `AI_FAILOVER_PROVIDERS`): a platform-key turn whose model
+ * is unreachable is retried on the next configured provider. So the notice below
+ * is reached only when failover had nowhere to go, and `askModelAvailability`
+ * reports the assistant available when the chain names a hosted provider.
  *
  * Deliberately narrow. A notice is produced only when both hold:
  *   1. the failing provider is the self-hosted one — a cloud provider's
@@ -42,6 +44,7 @@
  * abbreviation, so they say EDT in summer and EST in winter.
  */
 
+import { platformFailoverChain } from '@pipeline-builder/ai-core';
 import {
   ErrorCode, OPENAI_COMPATIBLE_PROVIDER_ID, civilIn, errorMessage, handleAIError, isUsableTimeZone, parseCron, sendError,
   timeZoneAbbreviation, weekdayOf, type CronField,
@@ -317,6 +320,10 @@ export function askModelAvailability(providerId: string | undefined, now: Date =
   // 'inside' and 'unreadable' both mean "no reason to think it is off". If it
   // turns out to be down, the call fails and sendAskFailure explains it.
   if (state.kind !== 'outside') return { available: true };
+  // Scheduled off, but a platform turn fails over to the next configured
+  // provider (runWithFailover) — a hosted one in the chain answers instead, so
+  // switching the panel to help topics would hide a working assistant.
+  if (platformFailoverChain().some((id) => id !== OPENAI_COMPATIBLE_PROVIDER_ID)) return { available: true };
   return {
     available: false,
     reason: 'scheduled-off',

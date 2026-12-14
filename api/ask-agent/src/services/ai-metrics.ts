@@ -16,8 +16,16 @@ export interface AiMetricLabels {
   model?: string;
 }
 
+/**
+ * How a turn ended. `scheduled_off`: the self-hosted model was unreachable and
+ * `askModelScheduleNotice` explained it (its business-hours window, or switched
+ * off) — a deliberate setting, kept apart from `error` so an error-ratio alert
+ * does not page every evening.
+ */
+export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off';
+
 /** Emit AI request metrics for one turn, so on-call can see provider brownouts and spend. */
-export function recordAi(route: string, served: AiMetricLabels, outcome: 'success' | 'error' | 'aborted', startedAt: number): void {
+export function recordAi(route: string, served: AiMetricLabels, outcome: AiOutcome, startedAt: number): void {
   const provider = served.provider ?? 'unresolved';
   const model = served.model ?? 'unresolved';
   incCounter('ai_requests_total', { route, provider, model, outcome });
@@ -82,4 +90,28 @@ export function recordAskFeedback(rating: 'up' | 'down', grounded: boolean): voi
  */
 export function recordHelpSearchMiss(): void {
   incCounter('help_search_miss_total', {});
+}
+
+/**
+ * A platform failover: `from` failed retryably before responding and `to` was
+ * tried next. Provider ids only (bounded by the catalog).
+ */
+export function recordFailover(route: string, from: string, to: string): void {
+  incCounter('ai_failover_total', { route, from, to });
+}
+
+/**
+ * How many doc chunks one retrieval grounded a turn in (`ask_retrieval_hits`),
+ * and a separate count of retrievals that found NOTHING
+ * (`ask_retrieval_empty_total`) — the answer then had no documentation to stand
+ * on, which is the corpus gap worth alerting on.
+ */
+export function recordRetrieval(route: string, hits: number): void {
+  observe('ask_retrieval_hits', { route }, hits);
+  if (hits === 0) incCounter('ask_retrieval_empty_total', { route });
+}
+
+/** Seconds from the turn's start to the first answer token (`ai_ttft_seconds`) — what the reader waits on. */
+export function recordTtft(route: string, served: AiMetricLabels, startedAt: number): void {
+  observe('ai_ttft_seconds', { route, provider: served.provider ?? 'unresolved', model: served.model ?? 'unresolved' }, (Date.now() - startedAt) / 1000);
 }

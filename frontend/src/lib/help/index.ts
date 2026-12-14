@@ -28,12 +28,10 @@ export interface HelpTopicGroup {
 let corpus: Promise<HelpTopicGroup[]> | null = null;
 
 /**
- * Help topics organized into categories. Each topic mirrors a doc under
- * `docs/` (the source of truth). Order within a group goes overview → detail.
- *
- * Hand-authored topics (getting-started, pipelines, plugins, ai-generation,
- * registry, pipeline-toolchain) have no 1:1 doc; the rest are produced from `docs/*.md` by
- * `npm run generate:help` and must not be edited under `./generated/`.
+ * Help topics organized into categories. Every topic is produced from a doc
+ * under `docs/` (the source of truth, and what the Ask agent grounds on) by
+ * `npm run generate:help`; edit the doc, never `./generated/`. Order within a
+ * group goes overview → detail.
  */
 export function loadHelpGroups(): Promise<HelpTopicGroup[]> {
   corpus ??= (async () => {
@@ -48,12 +46,12 @@ export function loadHelpGroups(): Promise<HelpTopicGroup[]> {
       support, rbFailover, rbScaling, rbSecrets, rbAccessKeys, rbModeration,
       releaseNotes,
     ] = await Promise.all([
-      import('./getting-started'),
-      import('./pipelines'),
-      import('./plugins'),
-      import('./ai-generation'),
-      import('./registry'),
-      import('./pipeline-toolchain'),
+      import('./generated/getting-started'),
+      import('./generated/pipelines'),
+      import('./generated/plugins'),
+      import('./generated/ai-generation'),
+      import('./generated/registry'),
+      import('./generated/pipeline-toolchain'),
       import('./generated/organization-benefits'),
       import('./generated/onboarding'),
       import('./generated/architecture-flow'),

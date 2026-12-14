@@ -19,6 +19,13 @@ export interface ChatMessage {
    *  that must not read as a failed write. */
   proposalStatus?: 'creating' | 'created' | 'error' | 'stale';
   proposalError?: string;
+  /**
+   * Org-settings surfaces that already landed in an earlier, PARTIAL apply of
+   * this proposal. A retry skips them in both the staleness check (they now
+   * hold the proposed value, so they would read as moved) and the requests (so
+   * nothing is written twice).
+   */
+  proposalApplied?: string[];
   /** True while the assistant message is still streaming. */
   pending?: boolean;
   /** Who answered (after org-key selection and any failover) and what it cost — from the `done` event. */
@@ -53,6 +60,19 @@ export function persistable(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages
     .filter((m) => !m.pending && m.content)
     .map(({ role, content, sources, rated }) => ({ role, content, sources, rated }));
+}
+
+/** Appended to an answer the reader stopped (or that a close cut short). */
+export const STOPPED_SUFFIX = ' (stopped)';
+
+/**
+ * A pending answer as it stands when its turn ends early: kept, with what
+ * streamed so far and the stopped marker, rather than dropped — the reader
+ * saw it, and it is the context their next question builds on.
+ */
+export function settleStopped(m: ChatMessage): ChatMessage {
+  if (!m.pending) return m;
+  return { ...m, pending: false, content: `${m.content}${STOPPED_SUFFIX}`.trimStart() };
 }
 
 /** Example questions offered on an empty transcript. */

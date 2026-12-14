@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from 'react';
-import { BookOpen, Clock, Search, Sparkles } from 'lucide-react';
+import { BookOpen, Clock, KeyRound, Search, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { HelpSearchResultCard } from '@/components/help/HelpSearchResult';
@@ -19,6 +19,12 @@ export interface AskHelpTopicsProps {
   notice?: string;
   /** `scheduled-off` is temporary and says when it returns; the rest are not. */
   temporary?: boolean;
+  /**
+   * Offered when the platform's model is the only thing missing (scheduled off,
+   * not configured, unreachable): opens the agent with the model settings open,
+   * so a reader with their own vendor key is not stuck on the docs.
+   */
+  onUseOwnKey?: () => void;
   /** Closes the drawer when the reader leaves for the full help page. */
   onClose: () => void;
 }
@@ -32,10 +38,13 @@ export interface AskHelpTopicsProps {
  *   1. `ASK_UI_MODE=help-topics` — the deployment never offers the agent. No
  *      notice: nothing is wrong, and saying "the assistant is unavailable"
  *      about a deliberate configuration invites a support ticket.
- *   2. The agent is enabled but cannot answer right now — its self-hosted model
- *      is outside its business-hours window, or no provider is configured.
+ *   2. The agent is enabled but cannot answer right now on the platform
+ *      default (self-hosted or Bedrock) — no provider is configured, the default
+ *      is misconfigured, the org turned AI off, or (self-hosted only) the model
+ *      is outside its business-hours window or not answering.
  *      `GET /ask-agent/availability` supplies the sentence, which already states
- *      times as UTC and, when the schedule is the cause, when it returns.
+ *      times in the schedule's timezone and, when the schedule is the cause,
+ *      when it returns.
  *
  * The corpus is ~1 MB of generated source behind a dynamic import, so it is
  * fetched on mount rather than imported at module scope — the drawer paints its
@@ -43,7 +52,7 @@ export interface AskHelpTopicsProps {
  * is only ever reached from the lazily-loaded AskPanel, so neither the corpus
  * nor this file touches the signed-out landing page's chunk.
  */
-export function AskHelpTopics({ notice, temporary, onClose }: AskHelpTopicsProps) {
+export function AskHelpTopics({ notice, temporary, onUseOwnKey, onClose }: AskHelpTopicsProps) {
   const [query, setQuery] = useState('');
   // The same corpus load, search and miss reporting the Help page runs — a
   // reader who lands here because the assistant is off is exactly whose unmet
@@ -57,7 +66,18 @@ export function AskHelpTopics({ notice, temporary, onClose }: AskHelpTopicsProps
           {temporary
             ? <Clock className="w-4 h-4 mt-0.5 shrink-0 text-warning" aria-hidden="true" />
             : <Sparkles className="w-4 h-4 mt-0.5 shrink-0 text-fg-subtle" aria-hidden="true" />}
-          <span>{notice}</span>
+          <span className="flex-1">
+            {notice}
+            {onUseOwnKey && (
+              <button
+                type="button"
+                onClick={onUseOwnKey}
+                className="mt-2 flex items-center gap-1 text-xs font-medium action-link"
+              >
+                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" /> Use your own API key
+              </button>
+            )}
+          </span>
         </div>
       )}
 

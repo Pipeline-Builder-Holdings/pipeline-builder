@@ -10,6 +10,7 @@ import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
   ORG_PROVIDER_MODELS,
   AI_PROVIDER_NAMES,
+  acceptsApiKey,
   askAgentModelId,
 } from '@/lib/ai-constants';
 import api from '@/lib/api';
@@ -373,15 +374,15 @@ export function useAIProviders(
     } else {
       setSelectedModel('');
     }
-    // Auto-expand API key field for unconfigured providers
-    if (provider?.source === 'none') {
-      setShowKeyOverride(true);
-    }
-    // Neither Local model route takes a per-request key: drop one typed for
-    // another provider so the direct route never forwards it.
-    if (provider?.source === 'local') {
+    // A provider that takes no per-request key (the Local model's routes, the
+    // self-hosted provider, keyless Bedrock): drop one typed for another
+    // provider, so it is never forwarded to a route it was not typed for.
+    if (provider?.source === 'local' || !acceptsApiKey(providerId)) {
       setCustomApiKey('');
       setShowKeyOverride(false);
+    } else if (provider?.source === 'none') {
+      // Auto-expand the API key field for an unconfigured provider that takes one.
+      setShowKeyOverride(true);
     }
   };
 

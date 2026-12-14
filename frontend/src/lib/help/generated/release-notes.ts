@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: fa30b3a3bdbd6f8efa833a26603ef47c3d44d127f0471d193e283d29f522457a
+// SOURCE-SHA256: 3428f619cde812f014f409251a6d976b721da10125a5e0cd995fc60bb3cc30ff
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "text",
           "content": "Changes that move a number you already watch, or change how you create and deploy. Each entry says what changed, why, and what you will see."
         }
-      ]
+      ],
+      "anchor": "release-notes"
     },
     {
       "id": "highlights",
@@ -39,7 +40,8 @@ export const releaseNotesTopic: HelpTopic = {
             "Unused plugin versions are tidied: a weekly digest lists plugin versions nobody has used for 90 days, each with a Keep link. Turn on automatic tidying to deactivate and later delete them; nothing changes until you do."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "before-you-deploy-this-release",
@@ -61,6 +63,58 @@ export const releaseNotesTopic: HelpTopic = {
             "After deploying, watch for the first successful storage snapshot. The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap cannot push images (the gate fails closed). Confirm that registry_storage_snapshot_last_success_timestamp_seconds appears and advances, and that RegistryStorageSnapshotStale does not fire. See Deploy Operations for the snapshot's signals."
           ]
         }
+      ],
+      "anchor": "before-you-deploy-this-release"
+    },
+    {
+      "id": "december-2026-a-more-reliable-ask-assistant-and-help-search",
+      "title": "December 2026: a more reliable Ask assistant and help search",
+      "blocks": [
+        {
+          "type": "text",
+          "content": "Ask could report a timed-out answer as a success, kept using a provider that had already failed, and cited a document once per matching section. Help search found nothing for a question typed the way people ask it. This release fixes those and adds alerts for when Ask is unhealthy."
+        },
+        {
+          "type": "text",
+          "content": "What changed"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Bedrock works on EKS for Ask and AI plugin drafts. The opt-in Bedrock grant (AI_BEDROCK_PROFILES, setup.sh phase 5) gave the ask-agent and plugin service accounts a Pod Identity role, but their network policy blocked the node's Pod Identity agent, so every Bedrock call timed out fetching credentials. Both pods can now reach the agent (169.254.170.23, TCP 80), as pipeline already could; the instance metadata endpoint stays closed.",
+            "Pinning a default no longer requires a failover list. Phase 5 accepts an empty AI_FAILOVER_PROVIDERS when AI_DEFAULT_PROVIDER is pinned (no failover at all); it still refuses an empty default.",
+            "Switching Ask to Bedrock is documented. Switch Ask to Bedrock lists the steps: the pins, the timeouts to reset, and removing the self-hosted model. On Bedrock (weight 1) a how-to answer costs 1 aiCalls and an agent turn at most 3, so the Developer tier's 20 aiCalls is about 7 agent turns a period. See AI calls.",
+            "A timed-out answer is an error. An agent turn that runs out of time is reported and recorded as a failure, not as a finished answer, and the tools it was running stop with it.",
+            "Failover is billed and followed. When a provider fails and Ask moves to the next one, the attempt reserves its own AI call, usage is recorded against the model that answered, and the tools in that turn (drafting a pipeline, generating a template) use the new provider instead of the failed one.",
+            "Long conversations fit the model. Ask trims the oldest history, then the least relevant documentation, to fit the model's context window, and answers 400 only when the question alone is too long. A conversation that starts with an assistant turn, or repeats a role, is tidied before it is sent.",
+            "Better grounding. Ask searches your question together with your last message, splits long sections, and drops weak matches. The docs indexes are no longer cited.",
+            "One citation per document. Sources list each document once and open the matching Help topic, at the section when the topic has it.",
+            "Stop an answer. A Stop button ends an answer in progress and keeps what was written so far, marked \"(stopped)\". A question that failed goes back into the box, and closing the panel keeps the conversation.",
+            "Ask stays usable when the platform model is off. If the self-hosted model is outside its hours or unreachable, the conversation stays on screen with a notice, and Use your own API key lets you continue with a provider that accepts a key. The key field is hidden for providers that use the platform's AWS role.",
+            "Accessibility. The message box keeps focus while an answer streams, Enter no longer sends while an input method is composing, and errors are announced to screen readers.",
+            "Org settings changes that partly applied retry only the parts that failed. A proposal that would copy a stored secret to a new place says so.",
+            "Help search understands questions. Filler words (\"how\", \"do\", \"my\") are ignored, words match at their start, plurals and -ing/-ed/-ion endings fold together, and when no topic has every word the closest ones are shown. A title match ranks above a heading or body match. A short term such as ci matches only the whole word.",
+            "Every Help topic comes from the docs. Getting Started, Pipelines, Pipeline toolchain, Plugins, AI Generation and Registry are now docs (Getting Started, Pipelines, Pipeline Toolchain, Plugins, AI Generation, Registry), so Ask can cite them, and their content was brought up to date. The Help page's What's new feed is built from these release notes.",
+            "New alerts. AskErrorRatioHigh (more than a quarter of Ask turns failing), AskLatencyHigh (slow answers), AiCallsQuotaDenialsHigh (many AI calls refused by quota), AskFailoverHigh (Ask often failing over to another provider) and, on aws/eks and aws/ec2 where the self-hosted model runs, AskModelNotReady. A turn refused because the self-hosted model is scheduled off is recorded as scheduled_off, not as an error, so it does not trip the error alert. New metrics: ai_failover_total, ask_retrieval_hits, ask_retrieval_empty_total, ai_ttft_seconds and ask_docs_index_chunks. See Ask metrics and alerts."
+          ]
+        },
+        {
+          "type": "text",
+          "content": "What you will see"
+        },
+        {
+          "type": "list",
+          "items": [
+            "A Stop button while Ask is answering, and one source row per document.",
+            "Help search results for questions such as \"How do I generate a pipeline from a Git URL?\".",
+            "New Ask and AI quota alerts in Alertmanager, and an Ask health row on the Product health dashboard (Ask requests by outcome, aiCalls quota denials and failovers)."
+          ]
+        }
+      ],
+      "anchor": "december-2026-a-more-reliable-ask-assistant-and-help-search",
+      "subAnchors": [
+        "what-changed",
+        "what-you-will-see"
       ]
     },
     {
@@ -102,6 +156,10 @@ export const releaseNotesTopic: HelpTopic = {
             "To ship past a failing scan, exempt the step: one security step of one pipeline, for at most 14 days, with a reason, approved by a second person with compliance:write (the sole member of a single-seat account may approve their own). The scan keeps running and reporting; its failure stops blocking from the next run until the exemption expires or is revoked. An exempted step page shows an Exempt until badge. The exemption covers the plugin, version and image the step ran when it was requested: change any of them and the step blocks again. See Getting past a failing scan."
           ]
         }
+      ],
+      "anchor": "what-changed-1",
+      "subAnchors": [
+        "what-you-will-see-1"
       ]
     },
     {
@@ -148,6 +206,11 @@ export const releaseNotesTopic: HelpTopic = {
             "docker-build pushes to the platform image registry by default. REGISTRY_TYPE now defaults to platform (it was ecr). The image goes to your org's namespace in the platform registry as apps/<IMAGE_NAME>, using the org's registry-push key, so it needs no registry or credentials of your own. A mistyped type such as DOCKER_HUB is read as dockerhub. An unknown type or missing credentials now fail the step before the build, instead of at docker push."
           ]
         }
+      ],
+      "anchor": "december-2026-upgrade-account-connectors-from-the-dashboard",
+      "subAnchors": [
+        "what-changed-2",
+        "what-you-will-see-2"
       ]
     },
     {
@@ -187,6 +250,11 @@ export const releaseNotesTopic: HelpTopic = {
             "Make default on each connector on the Account connectors page."
           ]
         }
+      ],
+      "anchor": "december-2026-create-and-deploy-from-the-dashboard",
+      "subAnchors": [
+        "what-changed-3",
+        "what-you-will-see-3"
       ]
     },
     {
@@ -230,6 +298,12 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "text",
           "content": "PLUGIN_AUTO_TIDY_ENABLED (default true; only false, in any case, turns it off) stops the daily job for every organization. Failures are counted on plugin_tidy_failed_total{stage} and alert as PluginTidyFailing. The new plugins columns and the plugin_retention_settings table are created by postgres-init on a new install. See Environment Variables."
         }
+      ],
+      "anchor": "november-2026-automatic-plugin-version-tidying",
+      "subAnchors": [
+        "what-changed-4",
+        "what-you-will-see-4",
+        "for-operators"
       ]
     },
     {
@@ -275,6 +349,12 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "text",
           "content": "PLUGIN_REMEDIATION_ENABLED (default true; only false, in any case, turns it off) and PLUGIN_REMEDIATION_SEVERITIES (default critical, set critical,high to also target Highs; KEV findings are always targeted) control the feature for the whole instance. The new plugin-sources bucket is created by rustfs-init on every target and belongs in your backups. See Environment Variables."
         }
+      ],
+      "anchor": "november-2026-nightly-plugin-cve-remediation",
+      "subAnchors": [
+        "what-changed-5",
+        "what-you-will-see-5",
+        "for-operators-1"
       ]
     },
     {
@@ -328,6 +408,13 @@ export const releaseNotesTopic: HelpTopic = {
           "type": "text",
           "content": "When lead time cannot be measured, the DORA card now names the reason recorded for those deploys: no SCM token, rate-limited, a source with no commit-range API, or no commit data. The card's tooltip gives the fix for each. See DORA Metrics: Why lead time is unknown."
         }
+      ],
+      "anchor": "november-2026-reporting-accuracy",
+      "subAnchors": [
+        "what-changed-6",
+        "what-did-not-change",
+        "new-on-the-pipelines-tab",
+        "unknown-lead-time-explained"
       ]
     },
     {
@@ -341,7 +428,8 @@ export const releaseNotesTopic: HelpTopic = {
             "Stakeholder Reports: frozen snapshots, versions and regeneration"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/release-notes.md"

@@ -19,7 +19,8 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "A minimal {{ path.to.value }} syntax in both pipeline configs (pipeline.json) and plugin specs (plugin-spec.yaml)."
         }
-      ]
+      ],
+      "anchor": "template-syntax-synth-time-scripting"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const templatesTopic: HelpTopic = {
             "What is deliberately unsupported is listed, so you can stop looking for loops and conditionals."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "Two uses drive the design: one plugin serving many environments, and one pipeline template serving many deployments via self-references."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -67,7 +70,8 @@ export const templatesTopic: HelpTopic = {
             "Unresolvable tokens fail with a named error rather than rendering empty — see the error catalog."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -84,7 +88,8 @@ export const templatesTopic: HelpTopic = {
             "Migrating an existing plugin? Migrating an existing plugin is the ordered checklist."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "grammar",
@@ -113,7 +118,8 @@ export const templatesTopic: HelpTopic = {
             "default may appear once; at most one coercion filter per expression."
           ]
         }
-      ]
+      ],
+      "anchor": "grammar"
     },
     {
       "id": "scope-reference",
@@ -237,6 +243,12 @@ export const templatesTopic: HelpTopic = {
             "Host env vars (process.env) are not in scope — they will never leak into a template."
           ]
         }
+      ],
+      "anchor": "scope-reference",
+      "subAnchors": [
+        "in-a-pipeline-config-pipeline-json",
+        "in-a-plugin-spec-plugin-spec-yaml",
+        "reserved-paths"
       ]
     },
     {
@@ -249,7 +261,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "name: kubectl-deploy\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\nrequiredMetadata: [env, namespace, clusterName, region]\nrequiredVars: []\n\nenv:\n  KUBECONFIG: /tmp/{{ pipeline.metadata.env }}-kubeconfig\ninstallCommands:\n  - \"aws eks update-kubeconfig --name {{ pipeline.metadata.clusterName }} --region {{ pipeline.metadata.region }}\"\ncommands:\n  - \"kubectl apply -f k8s/{{ pipeline.metadata.env }}/ -n {{ pipeline.metadata.namespace }}\"",
+          "content": "name: kubectl-deploy\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\n# Contract — pipelines using this plugin must set these metadata keys\nrequiredMetadata: [env, namespace, clusterName, region]\nrequiredVars: []\n\nenv:\n  KUBECONFIG: /tmp/{{ pipeline.metadata.env }}-kubeconfig\ninstallCommands:\n  - \"aws eks update-kubeconfig --name {{ pipeline.metadata.clusterName }} --region {{ pipeline.metadata.region }}\"\ncommands:\n  - \"kubectl apply -f k8s/{{ pipeline.metadata.env }}/ -n {{ pipeline.metadata.namespace }}\"",
           "language": "yaml"
         },
         {
@@ -302,6 +314,11 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "publisher, name and filter are identity fields and aren't templatable. See Plugin Installing."
         }
+      ],
+      "anchor": "plugin-contract-declare-your-requirements",
+      "subAnchors": [
+        "how-the-contract-is-enforced-on-pipelines",
+        "plugin-references-publisher-and-version-ranges"
       ]
     },
     {
@@ -334,7 +351,8 @@ export const templatesTopic: HelpTopic = {
           "type": "code",
           "content": "POST /api/pipelines  →  400 TEMPLATE_VALIDATION_FAILED\n\nPipeline has circular template references:\n  • Template cycle detected: metadata.a -> metadata.b -> metadata.a"
         }
-      ]
+      ],
+      "anchor": "example-pipeline-level-self-references"
     },
     {
       "id": "example-plugin-spec-with-pipeline-interpolation",
@@ -346,7 +364,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "name: kubectl-deploy-prod\ncommands:\n  - \"kubectl apply -f k8s/prod/ -n checkout-prod\"\n  - \"kubectl scale deployment checkout --replicas=3 -n checkout-prod\"",
+          "content": "# plugins/deploy/kubectl-deploy-prod/plugin-spec.yaml\nname: kubectl-deploy-prod\ncommands:\n  - \"kubectl apply -f k8s/prod/ -n checkout-prod\"\n  - \"kubectl scale deployment checkout --replicas=3 -n checkout-prod\"",
           "language": "yaml"
         },
         {
@@ -355,10 +373,11 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "name: kubectl-deploy\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\nrequiredMetadata: [env, namespace, replicas]\nrequiredVars: []\n\nenv:\n  NAMESPACE: \"{{ pipeline.metadata.namespace }}\"\ninstallCommands:\n  - \"kubectl config use-context {{ pipeline.metadata.env }}\"\ncommands:\n  - \"kubectl apply -f k8s/{{ pipeline.metadata.env }}/ -n {{ env.NAMESPACE }}\"\n  - \"kubectl scale deployment {{ pipeline.projectName }} --replicas={{ pipeline.metadata.replicas | default: '1' }} -n {{ env.NAMESPACE }}\"",
+          "content": "# plugins/deploy/kubectl-deploy/plugin-spec.yaml\nname: kubectl-deploy\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\nrequiredMetadata: [env, namespace, replicas]\nrequiredVars: []\n\nenv:\n  NAMESPACE: \"{{ pipeline.metadata.namespace }}\"\ninstallCommands:\n  - \"kubectl config use-context {{ pipeline.metadata.env }}\"\ncommands:\n  - \"kubectl apply -f k8s/{{ pipeline.metadata.env }}/ -n {{ env.NAMESPACE }}\"\n  - \"kubectl scale deployment {{ pipeline.projectName }} --replicas={{ pipeline.metadata.replicas | default: '1' }} -n {{ env.NAMESPACE }}\"",
           "language": "yaml"
         }
-      ]
+      ],
+      "anchor": "example-plugin-spec-with-pipeline-interpolation"
     },
     {
       "id": "example-notification-plugin",
@@ -366,10 +385,11 @@ export const templatesTopic: HelpTopic = {
       "blocks": [
         {
           "type": "code",
-          "content": "name: slack-notify\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\nrequiredMetadata: [env]\nrequiredVars: [slackChannel]\n\nsecrets:\n  - name: SLACK_WEBHOOK_URL\n    required: true\n\ncommands:\n  - |\n    curl -X POST \"$SLACK_WEBHOOK_URL\" \\\n      -H 'Content-Type: application/json' \\\n      -d '{\n        \"channel\": \"{{ pipeline.vars.slackChannel }}\",\n        \"text\": \"✅ {{ pipeline.projectName }} deployed to {{ pipeline.metadata.env }} from {{ pipeline.vars.branch | default: 'unknown' }}\"\n      }'",
+          "content": "# plugins/notification/slack-notify/plugin-spec.yaml\nname: slack-notify\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: SMALL\n\nrequiredMetadata: [env]\nrequiredVars: [slackChannel]\n\nsecrets:\n  - name: SLACK_WEBHOOK_URL\n    required: true\n\ncommands:\n  - |\n    curl -X POST \"$SLACK_WEBHOOK_URL\" \\\n      -H 'Content-Type: application/json' \\\n      -d '{\n        \"channel\": \"{{ pipeline.vars.slackChannel }}\",\n        \"text\": \"✅ {{ pipeline.projectName }} deployed to {{ pipeline.metadata.env }} from {{ pipeline.vars.branch | default: 'unknown' }}\"\n      }'",
           "language": "yaml"
         }
-      ]
+      ],
+      "anchor": "example-notification-plugin"
     },
     {
       "id": "example-build-plugin-with-buildargs",
@@ -377,14 +397,15 @@ export const templatesTopic: HelpTopic = {
       "blocks": [
         {
           "type": "code",
-          "content": "name: docker-build-push\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: MEDIUM\n\nrequiredMetadata: [region, ecrRepoName]\nrequiredVars: []\n\nbuildArgs:\n  BUILD_ENV: \"{{ pipeline.metadata.env | default: 'staging' }}\"\n  COMMIT_SHA: \"$CODEBUILD_RESOLVED_SOURCE_VERSION\"   # literal — runtime var\n\ncommands:\n  - \"aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.metadata.accountId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com\"\n  - \"docker build --build-arg BUILD_ENV=$BUILD_ENV -t {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA .\"\n  - \"docker push {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA\"",
+          "content": "# plugins/artifact/docker-build-push/plugin-spec.yaml\nname: docker-build-push\nversion: 2.0.0\npluginType: CodeBuildStep\ncomputeType: MEDIUM\n\nrequiredMetadata: [region, ecrRepoName]\nrequiredVars: []\n\nbuildArgs:\n  BUILD_ENV: \"{{ pipeline.metadata.env | default: 'staging' }}\"\n  COMMIT_SHA: \"$CODEBUILD_RESOLVED_SOURCE_VERSION\"   # literal — runtime var\n\ncommands:\n  - \"aws ecr get-login-password --region {{ pipeline.metadata.region }} | docker login --password-stdin {{ pipeline.metadata.accountId }}.dkr.ecr.{{ pipeline.metadata.region }}.amazonaws.com\"\n  - \"docker build --build-arg BUILD_ENV=$BUILD_ENV -t {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA .\"\n  - \"docker push {{ pipeline.metadata.ecrRepoName }}:$COMMIT_SHA\"",
           "language": "yaml"
         },
         {
           "type": "text",
           "content": "Note the mix: {{ ... }} is resolved at synth time, while $CODEBUILD_* variables stay literal and are evaluated at runtime by the shell."
         }
-      ]
+      ],
+      "anchor": "example-build-plugin-with-buildargs"
     },
     {
       "id": "filters",
@@ -421,7 +442,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "metadata:\n  replicas:  \"{{ vars.count | number }}\"        # → 3 (number)\n  isProd:    \"{{ vars.env | bool }}\"             # → true\n  features:  \"{{ vars.featureJson | json }}\"     # → parsed JSON\n\nenv:\n  MSG: \"count={{ vars.count | number }}\"         # → \"count=3\" (string)",
+          "content": "# Whole-field template — produces native types\nmetadata:\n  replicas:  \"{{ vars.count | number }}\"        # → 3 (number)\n  isProd:    \"{{ vars.env | bool }}\"             # → true\n  features:  \"{{ vars.featureJson | json }}\"     # → parsed JSON\n\n# Mixed with literal text — stays a string (the filter is ignored)\nenv:\n  MSG: \"count={{ vars.count | number }}\"         # → \"count=3\" (string)",
           "language": "yaml"
         },
         {
@@ -474,6 +495,10 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "Unparseable values (e.g. \"abc\" | number) throw TEMPLATE_TYPE_MISMATCH at synth time."
         }
+      ],
+      "anchor": "default-fallback-value",
+      "subAnchors": [
+        "number-bool-json-type-coercion"
       ]
     },
     {
@@ -486,7 +511,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager pipeline deploy --id <uuid> --show-resolved\npipeline-manager pipeline synth  --id <uuid> --show-resolved",
+          "content": "# Print the props as synth sees them (self-references expanded); no CDK run\npipeline-manager pipeline deploy --id <uuid> --show-resolved\npipeline-manager pipeline synth  --id <uuid> --show-resolved",
           "language": "bash"
         },
         {
@@ -495,9 +520,13 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager template validate --file ./plugin-spec.yaml\n\npipeline-manager template validate --pipeline <uuid>\n\npipeline-manager template validate --plugin kubectl-deploy:2.0.0",
+          "content": "# Validate a local plugin-spec.yaml, or a pipeline properties JSON (BuilderProps), before upload\npipeline-manager template validate --file ./plugin-spec.yaml\n\n# Validate a pipeline by ID against the platform\npipeline-manager template validate --pipeline <uuid>\n\n# Validate a published plugin\npipeline-manager template validate --plugin kubectl-deploy:2.0.0",
           "language": "bash"
         }
+      ],
+      "anchor": "preview-resolved-output",
+      "subAnchors": [
+        "validate-templates-without-uploading"
       ]
     },
     {
@@ -538,7 +567,8 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "No rich editor, no auto-escape — what you type is saved verbatim. Template resolution is a server-side concern; the client only parses for diagnostics + preview."
         }
-      ]
+      ],
+      "anchor": "frontend-editor-integration"
     },
     {
       "id": "api-resolve-true",
@@ -553,7 +583,8 @@ export const templatesTopic: HelpTopic = {
           "content": "GET /api/pipelines/{id}            # source form (for editing)\nGET /api/pipelines/{id}?resolve=true  # resolved form (for preview/inspection)",
           "language": "http"
         }
-      ]
+      ],
+      "anchor": "api-resolve-true"
     },
     {
       "id": "error-catalog",
@@ -621,7 +652,8 @@ export const templatesTopic: HelpTopic = {
             "Synth: the first resolution error fails the step, naming the plugin and field."
           ]
         }
-      ]
+      ],
+      "anchor": "error-catalog"
     },
     {
       "id": "what-s-not-supported-by-design",
@@ -639,7 +671,8 @@ export const templatesTopic: HelpTopic = {
             "Recursive resolution — resolved values are never re-scanned for {{ ... }} tokens (prevents template-injection through user-supplied metadata)"
           ]
         }
-      ]
+      ],
+      "anchor": "what-s-not-supported-by-design"
     },
     {
       "id": "migrating-an-existing-plugin",
@@ -655,7 +688,7 @@ export const templatesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "requiredMetadata: []   # pipeline.metadata keys you require (empty if all optional)\nrequiredVars: []\nmetadataTypes:         # type hints enable coercion safety\n  replicas: number\n  isProd: bool\nvarsTypes:\n  branch: string",
+          "content": "# plugin-spec.yaml\nrequiredMetadata: []   # pipeline.metadata keys you require (empty if all optional)\nrequiredVars: []\nmetadataTypes:         # type hints enable coercion safety\n  replicas: number\n  isProd: bool\nvarsTypes:\n  branch: string",
           "language": "yaml"
         },
         {
@@ -729,6 +762,13 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "All pipelines continue to work unchanged; when they start supplying metadata keys, the plugin auto-populates the env vars."
         }
+      ],
+      "anchor": "migrating-an-existing-plugin",
+      "subAnchors": [
+        "1-add-the-contract-block",
+        "2-replace-hardcoded-env-defaults-with-templates",
+        "3-bump-the-plugin-version",
+        "reference-conversions-in-this-repo"
       ]
     },
     {
@@ -751,7 +791,8 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "\"Template cycle detected\" → One of your metadata.* or vars.* fields references another that references back to the first. The error message includes the full cycle chain."
         }
-      ]
+      ],
+      "anchor": "troubleshooting"
     },
     {
       "id": "golden-pipeline-templates",
@@ -846,6 +887,10 @@ export const templatesTopic: HelpTopic = {
           "type": "text",
           "content": "Related docs: Metadata Keys | CDK Usage | Plugin Catalog | API Reference"
         }
+      ],
+      "anchor": "golden-pipeline-templates",
+      "subAnchors": [
+        "example-a-node-build-test-deploy-starter-with-a-deploy-notification-channel"
       ]
     }
   ],

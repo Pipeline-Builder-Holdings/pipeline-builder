@@ -17,8 +17,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import type { AnyFn } from '@pipeline-builder/api-core/testing';
+import { stubModule, type AnyFn } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
+
+/** The platform failover chain (its own rules are ai-core's suite). Empty unless a case sets it. */
+const platformFailoverChain = jest.fn<() => string[]>(() => []);
+jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', { platformFailoverChain }));
 
 const handleAIError = jest.fn<AnyFn>();
 const sendError = jest.fn<AnyFn>();
@@ -41,6 +45,7 @@ const saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   jest.clearAllMocks();
+  platformFailoverChain.mockReturnValue([]);
   for (const k of ENV_KEYS) saved[k] = process.env[k];
   process.env.ASK_SCHEDULE_ENABLED = 'true';
   process.env.ASK_SCHEDULE_UP = '45 7 * * *';
@@ -359,5 +364,17 @@ describe('askModelAvailability — reads the window in the configured zone', () 
     expect(askModelAvailability(SELF_HOSTED, at('2026-07-15T06:00:00Z')).available).toBe(true);
     const notice = askModelScheduleNotice(SELF_HOSTED, UNREACHABLE, at('2026-07-15T06:00:00Z'));
     expect(notice).toContain('may be switched off right now');
+  });
+});
+
+describe('askModelAvailability — a scheduled-off model that failover covers', () => {
+  it('reports AVAILABLE outside the window when the chain holds a configured hosted provider', () => {
+    platformFailoverChain.mockReturnValue(['bedrock']);
+    expect(askModelAvailability(SELF_HOSTED, at('2026-10-09T02:00:00Z'))).toEqual({ available: true });
+  });
+
+  it('still reports scheduled-off when the chain holds only the self-hosted model itself', () => {
+    platformFailoverChain.mockReturnValue([SELF_HOSTED]);
+    expect(askModelAvailability(SELF_HOSTED, at('2026-10-09T02:00:00Z'))).toMatchObject({ available: false, reason: 'scheduled-off' });
   });
 });

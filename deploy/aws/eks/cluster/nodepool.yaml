@@ -178,7 +178,8 @@ spec:
 # (OLLAMA_KEEP_ALIVE=24h), so while it has a replica Karpenter cannot
 # consolidate this node away — scaling the Deployment to 0 is the only thing
 # that releases it. Two CronJobs do that outside the ASK_SCHEDULE_* window,
-# which on the default Mon-Fri 07:45-17:00 UTC is ~201 h/month instead of 730:
+# which on the default Mon-Fri 07:45-17:00 (in ASK_SCHEDULE_TIMEZONE, default
+# America/New_York) is ~201 h/month instead of 730:
 #
 #   24/7                            730 h/mo   ~$587/mo   (g6.xlarge; see COST above)
 #   07:45-17:00 every day           281 h/mo   ~$226/mo

@@ -1,6 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { useMemo } from 'react';
 import { CodeBlock } from '@/components/ui/CodeBlock';
 import { DescriptionList, type DescriptionItem } from '@/components/ui/DescriptionList';
 import type { Proposal } from './proposal';
@@ -16,8 +17,12 @@ import { ProposalDiffView } from './ProposalDiffView';
  */
 export function ProposalDetails({ p }: { p: Proposal }) {
   const json = (v: unknown) => JSON.stringify(v ?? {}, null, 2);
+  // The diff walks both sides of the entity; computed once per proposal, not on
+  // every render of the card (its commit state, a parent re-render).
+  const diffKind = isDiffProposal(p);
+  const diff = useMemo(() => (diffKind ? proposalDiff(p) : null), [diffKind, p]);
 
-  if (isDiffProposal(p)) return <ProposalDiffView diff={proposalDiff(p)} />;
+  if (diff) return <ProposalDiffView diff={diff} />;
 
   if (p.kind === 'plugin') {
     const c = (p.config ?? {});

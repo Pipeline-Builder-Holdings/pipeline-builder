@@ -19,7 +19,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "For Ecosystem Managers and superadmins: the people in the system organization who decide everything that enters or changes the plugin ecosystem."
         }
-      ]
+      ],
+      "anchor": "ecosystem-moderation-runbook"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
             "Everything is audited with orgId = the system org, so the system org's audit view is the complete record of every ecosystem decision."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -52,7 +54,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Publisher-facing behaviour, and the reasoning behind the governance model, is in Plugin Publishing. The consumer side is Plugin Installing."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -70,7 +73,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
             "Every decision is audited against the system org, and the console's dashboards and alerts watch the queue depth, SLA breaches and re-sign failures."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -88,7 +92,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
             "Wire the alerts. The Grafana Plugin ecosystem dashboard and the Ecosystem* alert rules are in every target; see Alerts and SLA breaches."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "before-you-start",
@@ -124,7 +129,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Ecosystem Manager (plugins:moderate) and Publisher Verifier (publishers:verify). Keep at least three holders of each so two-person approval and holiday cover always work. The queue overview shows the headcount platform reports (holders of plugins:moderate in the system org) and warns below three, and more strongly below two, when a superadmin has to be every second approver. Each open request also says how many managers can still decide it, after its conflicts of interest (members of the requesting, publishing and receiving orgs, the submitter, and the first approver) are taken out."
         }
-      ]
+      ],
+      "anchor": "before-you-start"
     },
     {
       "id": "queues-and-slas",
@@ -244,6 +250,10 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "The Plugin ecosystem Grafana dashboard (/grafana/, folder Pipeline Builder) shows queue depth by kind and status, oldest pending request per lane, decisions and their latency, auto-approvals per rule (a sudden jump in one rule is the \"auto-approval rate anomaly\"), refusals, headcount, re-sign progress and notice sends."
         }
+      ],
+      "anchor": "queues-and-slas",
+      "subAnchors": [
+        "alerts-and-sla-breaches"
       ]
     },
     {
@@ -411,6 +421,12 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "The first approval moves the request to awaiting second approval and notifies the other managers (N28). Unsuspend, unyank, relist and tier changes started from the console are created that way: your action is the first approval."
         }
+      ],
+      "anchor": "deciding-a-request",
+      "subAnchors": [
+        "verified-applications",
+        "separation-of-duties",
+        "two-person-approval"
       ]
     },
     {
@@ -459,7 +475,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Changes. Disabling, deleting or tightening a rule applies at once. Creating a rule, enabling it again or widening it (more kinds, tiers or bumps, higher caps, dropping the submitter pin or text-only restriction) becomes a pending change that a second manager applies. Watch the per-rule \"approved today\" count: a sudden jump is the \"auto-approval rate anomaly\" alert."
         }
-      ]
+      ],
+      "anchor": "auto-approval-rules"
     },
     {
       "id": "bootstrap-exception",
@@ -505,6 +522,10 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Fix the cause and re-run load-plugins.sh --category <c> (a listed version answers 409 and is skipped; an unlisted one is re-uploaded and requested again)."
         }
+      ],
+      "anchor": "bootstrap-exception",
+      "subAnchors": [
+        "an-official-plugin-is-missing-after-a-load"
       ]
     },
     {
@@ -574,7 +595,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Reserved names (the Reserved names tab, plugins:moderate). Hold back a handle or listing name (a vendor's brand, a confusable). A name reserved for a publisher is claimable by that publisher only; a name reserved for nobody refuses everyone, and claims come to the queue. Adding and removing apply at once, are audited as ecosystem.reserved-name.update, and both ask for a step-up — freeing a name is the one that matters, because it lets the next caller register what the reservation was holding back. The built-in reserved words (official, pipeline-builder, …) aren't listed; they can't be removed."
         }
-      ]
+      ],
+      "anchor": "publishers-and-listings"
     },
     {
       "id": "re-sign-job",
@@ -588,7 +610,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "After rotating the plugin-signing key, nothing in public/* is re-signed by itself: run Re-sign all published images (POST /api/plugins/ecosystem/resign, with a reason) so every listed version is signed with the new key."
         }
-      ]
+      ],
+      "anchor": "re-sign-job"
     },
     {
       "id": "plan-effects",
@@ -618,7 +641,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "listed and only the security lane accepts new versions until it is back under."
         }
-      ]
+      ],
+      "anchor": "plan-effects"
     },
     {
       "id": "review-moderation",
@@ -719,7 +743,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "To make reviews read-only instance-wide (an abuse wave), set PLUGIN_REVIEWS_ENABLED=false on the plugin service; moderation keeps working."
         }
-      ]
+      ],
+      "anchor": "review-moderation"
     },
     {
       "id": "anonymous-submissions",
@@ -846,7 +871,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Never loosen the quarantine builder's isolation to fix a build. It has no env, no secrets, no token, and a narrow NetworkPolicy and mesh policy. test/deploy-contracts/test/quarantine-builder-contract.test.ts fails if any of that changes."
         }
-      ]
+      ],
+      "anchor": "anonymous-submissions"
     },
     {
       "id": "audit",
@@ -856,7 +882,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Every decision is recorded with orgId = the system org and affectedOrgId = the publisher's org, so the system org's audit view is the complete record. Use the Ecosystem and Moderation quick filters. Key actions: plugin.request.approve, plugin.request.second-approve, plugin.request.reject, plugin.request.auto-approve, plugin.listing.publish, plugin.listing.state.change, plugin.version.yank, plugin.version.unyank, publisher.suspend, publisher.tier.change, ecosystem.auto-approval-rule.*, ecosystem.reserved-name.update, plugin.review.hold, plugin.review.release, plugin.review.remove, plugin.submission.approve, plugin.submission.reject, plugin.submission.gate-fail, plugin.submission.expire, plugin.submission.claim, and registry.gc for quarantine cleanup."
         }
-      ]
+      ],
+      "anchor": "audit"
     },
     {
       "id": "kill-switches",
@@ -905,7 +932,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "Full descriptions: Environment Variables."
         }
-      ]
+      ],
+      "anchor": "kill-switches"
     },
     {
       "id": "staffing",
@@ -915,7 +943,8 @@ export const runbookEcosystemModerationTopic: HelpTopic = {
           "type": "text",
           "content": "At launch, plan for about 0.5 FTE of Ecosystem Managers for roughly 100 requests a week with at least half auto-approved, and at least three role holders. Revisit monthly from the queue depth and decision-latency panels of the Plugin ecosystem dashboard (ecosystem_requests_pending, ecosystem_decision_latency_seconds, ecosystem_auto_approvals_total)."
         }
-      ]
+      ],
+      "anchor": "staffing"
     }
   ],
   "sourceDoc": "docs/runbooks/ecosystem-moderation.md"

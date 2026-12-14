@@ -96,10 +96,15 @@ Author and ship pipelines and plugins.
 
 | Document | Description |
 |----------|-------------|
+| [Getting Started](getting-started.md) | What Pipeline Builder is, browsing plugins, your first pipeline from the dashboard or CLI, the services |
+| [Pipelines](pipelines.md) | Creating pipelines (dashboard, CLI, REST), deploying, the config structure, plugin references and contracts, metadata |
 | [Developer Guide](developer-guide.md) | Five ways to create a pipeline + cut-and-paste plugin patterns for 7 languages |
+| [AI Generation](ai-generation.md) | Supported AI providers, generating pipelines and plugins, the Git URL analysis events |
+| [Pipeline Toolchain](pipeline-toolchain.md) | Which toolchain release a pipeline runs: release pins, the org default, the platform default and canary |
 | [CDK Usage](cdk-usage.md) | `PipelineBuilder` construct, sources, stages, VPC, IAM, secrets |
 | [Template Syntax](templates.md) | `{{ ... }}` synth-time interpolation for pipeline configs + plugin specs, and golden-path templates |
 | [Metadata Keys](metadata-keys.md) | Typed CodePipeline / CodeBuild / networking / IAM configuration keys |
+| [Plugins](plugins.md) | Plugin categories, installs, consumption policy, publisher references, reviews, structure, spec fields, lifecycle, supply chain, secrets |
 | [Plugin Catalog](plugins/README.md) | 118 pre-built plugins across 10 categories, and how to author your own |
 | [Installing Plugins](plugin-installing.md) | Trust tiers, installs and version policies, the per-org consumption policy, reviews and reporting |
 | [Publishing Plugins](plugin-publishing.md) | Publisher profiles, publish requests and moderation, catalog metadata, pausing a plugin |
@@ -137,11 +142,12 @@ Run, secure, and observe the platform.
 | [Access Keys and Machine Credentials](runbooks/access-key-cutover.md) | Issuing personal keys, provisioning the `platform-automation` / `registry-push` / `pipeline-register` / `reporting-ingest` service accounts, what to watch |
 | [Postgres Failover](runbooks/postgres-failover.md) | Deciding to promote, recording the asynchronous loss window, stopping the old primary, repointing the write path, re-seeding |
 | [Postgres Scaling](runbooks/postgres-scaling.md) | Three resource rungs, KEDA read replicas, why memory is the dangerous axis, the slot that threatens writes |
+| [Registry](registry.md) | The image registry console: namespaces, browsing, copying (promoting) and deleting tags |
 | [Service Mesh](service-mesh.md) | Istio ambient — STRICT mTLS + identity-based L4 authZ, plus per-internal-route L7 policies via a waypoint (local, EC2, EKS) |
 | [Environment Variables](environment-variables.md) | Every configuration variable, by subsystem |
 | [DORA Metrics](dora-metrics.md) | Deploy frequency, change-failure rate, MTTR, measured lead time, build health (Enterprise / Advanced Reporting) |
 | [Stakeholder Reports](stakeholder-reports.md) | Scheduled manager-facing reports — frozen period snapshots, review and publish, recipients, share links (Pro+ add-on) |
-| [Release Notes](release-notes.md) | What changed and what you will see — December 2026 create-and-deploy from the dashboard, November 2026 plugin remediation, version tidying and reporting accuracy |
+| [Release Notes](release-notes.md) | What changed and what you will see — December 2026 Ask reliability and help search, create-and-deploy from the dashboard, November 2026 plugin remediation, version tidying and reporting accuracy |
 | [Incident Webhook](incidents-webhook.md) | Point PagerDuty/Datadog/Alertmanager at the platform (native Alertmanager adapter, self-serve token, per-org window, admin UI) for automated post-deploy CFR + real MTTR |
 | [Notifications](notifications.md) | Email, Slack, webhooks and the in-app inbox — the operator switches (`EMAIL_ENABLED`, SES, `SLACK_*`, the alert relay) and the per-org settings that ride on them |
 | [On-call Paging](oncall-paging.md) | PagerDuty paging for support criticals and alert-delivery meta-alerts — off by default (`ONCALL_ENABLED`) |

@@ -19,7 +19,8 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "Four ways to sign in, one optional second factor, and the machine credentials that never sign in at all."
         }
-      ]
+      ],
+      "anchor": "authentication-sso"
     },
     {
       "id": "highlights",
@@ -39,7 +40,8 @@ export const authenticationTopic: HelpTopic = {
             "Assurance levels are enforced, not advisory — aal2 gates the consequential actions, with one narrow, time-bounded bootstrap exception."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -110,6 +112,10 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "The CLI does not add a fourth way: pipeline-manager auth login hands the sign-in to a browser through the device authorization grant, so it inherits whichever method the account uses — see CLI sign-in by device authorization."
         }
+      ],
+      "anchor": "overview",
+      "subAnchors": [
+        "the-four-ways-to-sign-in"
       ]
     },
     {
@@ -128,7 +134,8 @@ export const authenticationTopic: HelpTopic = {
             "Services authenticate to each other separately, with per-service signing keys and 5-minute internal tokens."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -174,7 +181,8 @@ export const authenticationTopic: HelpTopic = {
             "Rotate on a schedule. Unattended rotators can replace their own credential; see Access keys."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "passwords",
@@ -336,6 +344,13 @@ export const authenticationTopic: HelpTopic = {
           "content": "docker compose exec platform node scripts/rate-limit-unlock.js --ip 203.0.113.7 --identifier admin@internal\nkubectl exec -n pipeline-builder deploy/platform -- node scripts/rate-limit-unlock.js --ip 203.0.113.7",
           "language": "bash"
         }
+      ],
+      "anchor": "passwords",
+      "subAnchors": [
+        "forgot-password",
+        "breached-password-check",
+        "org-password-policy",
+        "sign-in-throttling"
       ]
     },
     {
@@ -664,7 +679,7 @@ export const authenticationTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "OAUTH_GITLAB_CLIENT_ID=your-application-id\nOAUTH_GITLAB_CLIENT_SECRET=your-secret\nOAUTH_GITLAB_BASE_URL=https://gitlab.example.com",
+          "content": "OAUTH_GITLAB_CLIENT_ID=your-application-id\nOAUTH_GITLAB_CLIENT_SECRET=your-secret\n# Self-hosted GitLab only (defaults to https://gitlab.com):\nOAUTH_GITLAB_BASE_URL=https://gitlab.example.com",
           "language": "bash"
         },
         {
@@ -814,6 +829,23 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "Apple, X (Twitter), Amazon, Discord, and Slack are not named social-login buttons today. Where they are OIDC-compliant they can be wired up as a per-org enterprise SSO provider through generic OIDC (below). Apple is not a native button: it needs an ES256 signed-JWT client secret and a form_post callback, so it does not fit the standard OAuth handler."
         }
+      ],
+      "anchor": "oauth-social-login-platform-wide",
+      "subAnchors": [
+        "redis-dependency",
+        "supported-providers",
+        "registering-the-callback-url",
+        "per-provider-setup-walkthroughs",
+        "google",
+        "github",
+        "facebook",
+        "microsoft-entra-azure-ad",
+        "gitlab",
+        "linkedin",
+        "apply-and-verify",
+        "what-happens-on-first-sign-in-account-org-creation",
+        "pkce-on-every-authorization-code-flow",
+        "providers-reachable-via-generic-oidc"
       ]
     },
     {
@@ -2058,6 +2090,39 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "On the self-service page a new connection is created with PUT (the full body its protocol needs); every later save is a PATCH carrying only the fields that changed, so saving the SAML side never re-sends the OIDC side or its secret. Disconnect SSO (DELETE) removes the connection outright — members fall back to their other sign-in methods (password, passkey, a linked social login); anyone who has only ever signed in through SSO has none until an administrator sets one. Each of the three is confirmed in one step-up dialog that takes a passkey or authenticator code, and removes the test result and the SSO-required policy with it. To pause SSO without losing the settings, switch it off (Enable single sign-on) instead."
         }
+      ],
+      "anchor": "per-org-enterprise-sso",
+      "subAnchors": [
+        "how-it-works-1",
+        "signing-in-with-sso",
+        "sso-required",
+        "setting-up-sso-the-wizard",
+        "test-connection-dry-run",
+        "supported-idp-providers",
+        "just-in-time-membership-and-group-role-mapping",
+        "scim-2-0-provisioning",
+        "idp-setup-walkthroughs-oidc",
+        "okta-generic-oidc",
+        "microsoft-entra-id-generic-oidc",
+        "google-workspace-google",
+        "auth0-generic-oidc",
+        "keycloak-generic-oidc",
+        "aws-cognito-cognito",
+        "saml-2-0",
+        "what-to-give-your-identity-provider",
+        "service-provider-keys",
+        "what-to-configure-here",
+        "importing-idp-metadata",
+        "what-an-assertion-has-to-satisfy",
+        "how-the-browser-gets-its-session",
+        "single-logout-slo",
+        "rotating-the-idp-signing-certificate",
+        "saml-is-not-a-step-up-factor",
+        "idp-setup-walkthroughs-saml",
+        "okta",
+        "microsoft-entra-id",
+        "google-workspace",
+        "two-config-surfaces"
       ]
     },
     {
@@ -2205,6 +2270,11 @@ export const authenticationTopic: HelpTopic = {
           "type": "note",
           "content": "Operators: the re-auth popup reuses the sign-in redirect_uri you already registered — no new provider configuration. The SSO popup needs the frontend page at /auth/sso/:orgId/callback, which is the URL the IdP already has. Redis is what makes the state visible across platform replicas (see Environment Variables)."
         }
+      ],
+      "anchor": "step-up-re-authentication-every-account",
+      "subAnchors": [
+        "how-provider-re-auth-works",
+        "recency-per-provider"
       ]
     },
     {
@@ -2365,6 +2435,16 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "user.passkey.register (with details.aaguid and attestationVerified; a policy refusal is the same action with outcome: failure and the reason), user.passkey.rename, user.passkey.remove, user.passkey.clone_suspected and org.authenticator_policy.update (models added / removed); sign-in and step-up carry details.method: 'webauthn', and failures are user.login.failed with the refusal reason the caller is deliberately not told — on sign-in, targeted at the account whose credential was presented once the service has resolved it (so is clone_suspected). A passkey counted as aal: 1 by a list increments platform_authenticator_policy_demotions_total."
         }
+      ],
+      "anchor": "passkeys-webauthn",
+      "subAnchors": [
+        "adding-one",
+        "removing-one",
+        "signing-in",
+        "the-relying-party",
+        "cloned-credential-detection",
+        "approved-authenticators-aaguid-allowlist",
+        "what-gets-recorded"
       ]
     },
     {
@@ -2465,7 +2545,8 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "account that has a password. Sign in with your password (and second factor, if you have one). Then open Dashboard → Security → Factors to check your passkeys, or add one on this device."
         }
-      ]
+      ],
+      "anchor": "passkey-sign-in-troubleshooting"
     },
     {
       "id": "authenticator-app-totp",
@@ -2673,6 +2754,19 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "user.totp.enrol (twice — details.stage is started then activated), user.totp.disable, user.mfa.recovery_regenerate and user.mfa.recovery_used (details.context is login or step-up). Sign-in records details.method: 'pwd+totp' with details.via saying whether a generated or a recovery code was used; wrong codes are user.login.failed with details.method: 'totp', so brute-force shows up on the same trail as password guessing. Verifications are metered as platform_totp_verifications_total{stage,outcome} (stage is activate, stepup or login; outcome is success, recovery, failure or locked), step-ups also land in platform_step_up_total{method='totp',outcome}, and every issued sign-in challenge counts in platform_mfa_challenges_total — comparing it with the login successes is how a stuck second leg shows up."
         }
+      ],
+      "anchor": "authenticator-app-totp",
+      "subAnchors": [
+        "what-it-does",
+        "the-parameters-are-fixed",
+        "turning-it-on",
+        "the-secret-at-rest",
+        "signing-in-1",
+        "replay-drift-and-lockout",
+        "recovery-codes",
+        "turning-it-off",
+        "assurance",
+        "what-gets-recorded-1"
       ]
     },
     {
@@ -3276,6 +3370,18 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "auth.mfa.bootstrap_session (every exception sign-in; details.late), auth.mfa.bootstrap_closed (the first enrolment closed it), auth.mfa.reset_requested / auth.mfa.reset_approved / auth.mfa.reset_denied (the two-person reset, each under the real signed-in actor; the approval also records the requester, what was removed and the grace), auth.mfa.direct_reset (a sysadmin's single-person reset), auth.mfa.operator_reset (the recovery command, operator self-asserted) and org.mfa_policy.update (both sides of each transition, plus sessionsRefreshed). Refusals are metered as platform_mfa_enforcement_refused_total{reason} on platform and mfa_enforcement_refused_total{service,reason} elsewhere — reason is weak_session, stale_session, machine_principal, bootstrap_session, or org_admin_weak_session / org_admin_machine_principal for the admin-actions policy. Policy changes count in platform_mfa_policy_changes_total{requireMfa}; resets in platform_mfa_resets_total{stage}."
         }
+      ],
+      "anchor": "assurance-levels-and-required-mfa",
+      "subAnchors": [
+        "what-the-levels-mean",
+        "requiring-it-on-a-route",
+        "where-it-is-enforced-today",
+        "administrative-actions-require-mfa",
+        "requiring-it-for-an-organization",
+        "asking-an-account-with-no-factor-at-all",
+        "the-bootstrap-administrator-exception",
+        "recovery-when-every-factor-is-lost",
+        "what-gets-recorded-2"
       ]
     },
     {
@@ -3354,7 +3460,8 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "GET /user/organizations lists the membership rows first, then one row per live team the caller may open on inherited authority, marked viaAncestor: true with role: 'admin'; each team row carries parentOrgName. The switch is audited as org.switch; an inherited-authority switch adds details.via: 'ancestor' and details.inheritedFromOrgId."
         }
-      ]
+      ],
+      "anchor": "switching-organizations-and-parent-admin-access-to-teams"
     },
     {
       "id": "domain-based-org-join-p2b",
@@ -3474,6 +3581,12 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "definitively removed, the domain is auto-un-verified and its join disabled."
         }
+      ],
+      "anchor": "domain-based-org-join-p2b",
+      "subAnchors": [
+        "admin-setup-settings-organization-general-email-domains",
+        "what-the-joining-user-sees",
+        "behavior-worth-knowing"
       ]
     },
     {
@@ -3593,6 +3706,10 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "deploy done: every verifier depends on it, and a target whose nginx does not proxy that path cannot verify any token."
         }
+      ],
+      "anchor": "how-tokens-are-signed-and-who-can-sign-one",
+      "subAnchors": [
+        "install-signing-keys-must-exist-before-anything-starts"
       ]
     },
     {
@@ -3823,6 +3940,12 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "On minikube, EC2 and EKS an Istio AuthorizationPolicy per internal route names the same calling service accounts, as a second, independent refusal (deploy///k8s/istio-internal-routes.yaml). It is defence in depth, never the enforcement: docker compose runs no mesh at all, so the token check has to hold on its own there — which packages/api-core/test/internal-route-mesh-less.test.ts proves by running the mesh-less configuration against a real HTTP server and real keys."
         }
+      ],
+      "anchor": "internal-service-tokens-one-key-per-service",
+      "subAnchors": [
+        "what-a-service-token-may-claim",
+        "the-deploy-bootstrap-signer-opt-in-only",
+        "internal-routes"
       ]
     },
     {
@@ -3893,6 +4016,10 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "Services reject a token that lacks these claims (an unknown principalType, a user principal with no assurance claims, a service principal whose subject doesn't name a service). There are no personal access tokens: machine credentials are access keys."
         }
+      ],
+      "anchor": "token-claims-what-a-request-proves",
+      "subAnchors": [
+        "the-tenant-a-request-acts-in"
       ]
     },
     {
@@ -4040,6 +4167,13 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "PAT scoping vs. service-account Roles. A scoped personal key still is you: it is attributed to you in the audit trail, dies with your account, and shrinks when your Roles do. A service account is an org-owned identity whose authority is the org Roles assigned to it — the right choice when the automation should outlive (or not depend on) any one person, needs an IP allowlist, or is managed by service_accounts:manage holders rather than by you. Service-account keys take no permission subset: to narrow one, give the account a narrower Role."
         }
+      ],
+      "anchor": "access-keys-opaque-verified-by-exchange",
+      "subAnchors": [
+        "how-a-request-with-a-key-is-authenticated",
+        "the-exchange-endpoint",
+        "managing-keys",
+        "scoping-a-personal-key-to-selected-permissions"
       ]
     },
     {
@@ -4465,6 +4599,15 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "The gate is the ordinary any-factor requireStepUp, so any step-up token works — password, passkey, authenticator code, provider re-auth, or the step_up_token the device flow returns when started with { step_up: true } (minted as method: 'reauth'). That last one is how an account with no password (SSO, social sign-in, passkey-only) provisions from the CLI: the browser approval is the re-verification."
         }
+      ],
+      "anchor": "service-accounts",
+      "subAnchors": [
+        "the-ip-allowlist-precisely",
+        "setup-automation-uses-one",
+        "scoped-keys-one-capability-no-roles",
+        "self-rotation-how-an-unattended-machine-replaces-its-own-key",
+        "stored-machine-credentials-aws",
+        "one-step-up-for-the-whole-provisioning-provision-key"
       ]
     },
     {
@@ -4549,7 +4692,8 @@ export const authenticationTopic: HelpTopic = {
           "type": "note",
           "content": "The CLI has no password or refresh-token login (auth login -u/-p, auth login --refresh). Scripts use an access key (auth pat, exported as PLATFORM_TOKEN), since a session token expires in minutes. init-platform.sh and infra provision --admin-password register and log in the bootstrap admin with a password over curl: that is a genuinely non-interactive first-boot step with no browser to approve anything in, and it is the only password path."
         }
-      ]
+      ],
+      "anchor": "cli-sign-in-by-device-authorization-rfc-8628"
     },
     {
       "id": "where-the-refresh-token-lives",
@@ -4606,7 +4750,8 @@ export const authenticationTopic: HelpTopic = {
           "type": "note",
           "content": "Operators: the cookie is same-origin only — the UI and the API must be served from one origin (they are: the browser calls /api/... on the gateway that fronts both), and PLATFORM_FRONTEND_URL must name that origin so CORS and the OAuth callbacks agree. nginx passes Cookie/Set-Cookie through untouched on every shipped target and needs no proxy_cookie_path: the platform stamps the public path (/api/auth/refresh) even though nginx strips /api before proxying. Secure is set by default and every target terminates TLS in front of the gateway (docker and minikube on :8443, EC2 and EKS at the load balancer); browsers also accept Secure on http://localhost. Only a plain-http deployment on a non-localhost hostname needs AUTH_COOKIE_SECURE=false, and AUTH_REFRESH_COOKIE_PATH only if the UI is served under a different public prefix."
         }
-      ]
+      ],
+      "anchor": "where-the-refresh-token-lives"
     },
     {
       "id": "sessions-devices-and-machine-credentials",
@@ -4785,6 +4930,10 @@ export const authenticationTopic: HelpTopic = {
           "type": "text",
           "content": "Machine slots (generate-token) are never idle-timed — they renew unattended — and are not bound by the interactive maximum age; they end at their own fixed expiresAt, after which a renewal is refused with the same SESSION_EXPIRED. Rows are purged by a TTL index on purgeAt: the latest moment the slot could still renew under the platform ceiling (interactive: the earlier of authTime + the platform maximum age and the current refresh token's end; machine: expiresAt, or the refresh token's end)."
         }
+      ],
+      "anchor": "sessions-devices-and-machine-credentials",
+      "subAnchors": [
+        "session-validity"
       ]
     },
     {
@@ -4801,7 +4950,8 @@ export const authenticationTopic: HelpTopic = {
             "Access Keys and Machine Credentials — issuing personal keys and provisioning the three stored machine credentials."
           ]
         }
-      ]
+      ],
+      "anchor": "see-also"
     }
   ],
   "sourceDoc": "docs/authentication.md"

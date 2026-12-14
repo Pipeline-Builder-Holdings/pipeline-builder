@@ -13,6 +13,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadHelpGroups, loadHelpTopics, type HelpTopic, type HelpTopicGroup } from '../src/lib/help';
 import { HELP_TOPIC_BY_DOC } from '../src/lib/help/generated/doc-map';
+import { WHATS_NEW } from '../src/lib/help/whats-new';
+import {
+  CATEGORY_DESCRIPTIONS, CATEGORY_DISPLAY_NAMES, CATEGORY_STAGES, PLUGIN_CATEGORIES,
+} from '../src/lib/plugin-categories';
 import { at } from './helpers/at';
 
 describe('help corpus', () => {
@@ -49,17 +53,46 @@ describe('help corpus', () => {
     for (const t of generated) expect(t.sourceDoc).toMatch(/^docs\/.+\.md$/);
   });
 
+  it('every topic is generated from a doc (no hand-written topics)', () => {
+    // A hand-written topic is invisible to the Ask agent, which grounds on
+    // docs/ only, and it drifted: the six that existed still named dialog
+    // tabs and CLI flags the product had dropped.
+    const handWritten = HELP_TOPICS.filter((t) => !t.sourceDoc).map((t) => t.id);
+    expect(handWritten).toEqual([]);
+  });
+
+  it("the plugins topic's category table matches the category vocabulary", () => {
+    // The table used to be built from these constants at runtime; now that the
+    // topic comes from docs/plugins.md, this keeps the static copy honest.
+    const plugins = HELP_TOPICS.find((t) => t.id === 'plugins')!;
+    const table = plugins.sections.flatMap((s) => s.blocks)
+      .find((b) => b.type === 'table' && b.rows.some((r) => r[0] === CATEGORY_DISPLAY_NAMES[PLUGIN_CATEGORIES[0]!]));
+    expect(table && table.type === 'table' ? table.rows : null).toEqual(
+      PLUGIN_CATEGORIES.map((id) => [CATEGORY_DISPLAY_NAMES[id], CATEGORY_DESCRIPTIONS[id], CATEGORY_STAGES[id]]),
+    );
+    // HelpAccordionTopic hangs the directory links off this section id.
+    expect(plugins.sections.map((s) => s.id)).toContain('plugin-catalog');
+  });
+
+  it("what's new lists the newest dated release-notes entries, newest first", () => {
+    const notes = readFileSync(join(__dirname, '..', '..', 'docs', 'release-notes.md'), 'utf8');
+    const dated = [...notes.matchAll(/^## ([A-Z][a-z]+ \d{4}): (.+)$/gm)].map((m) => at(m, 2));
+    expect(WHATS_NEW.length).toBeGreaterThan(0);
+    expect(WHATS_NEW.map((e) => e.title.toLowerCase())).toEqual(dated.slice(0, WHATS_NEW.length).map((t) => t.toLowerCase()));
+  });
+
   it('every group topic is also in the flat list', () => {
     const flat = new Set(HELP_TOPICS.map((t) => t.id));
     for (const g of HELP_GROUPS) for (const t of g.topics) expect(flat.has(t.id)).toBe(true);
   });
 
-  // DRIFT GUARD. A new doc under docs/ is invisible in the help center until the
-  // generator's MANIFEST maps it AND `loadHelpGroups` puts it in a category — two
-  // edits nothing else forces. This fails on the first of them that is missed, so
-  // the answer is either "map it" or "add it to the exclusion list below, with a
-  // reason". Sub-directory docs (plugins/, runbooks/) are out of scope by the
-  // same decision recorded in the generator.
+  // DRIFT GUARD. A new doc under docs/ or docs/runbooks/ is invisible in the
+  // help center until the generator's MANIFEST maps it AND `loadHelpGroups`
+  // puts it in a category — two edits nothing else forces. This fails on the
+  // first of them that is missed, so the answer is either "map it" or "add it
+  // to the exclusion list below, with a reason". The per-category plugin docs
+  // under docs/plugins/ are the one deliberate gap, recorded in the generator:
+  // the `plugins` topic covers them and Ask citations link out to them.
   const NOT_IN_HELP = new Set([
     'README.md',           // the docs index — a list of links to the topics below
     'content-index.md',    // the A–Z keyword index — likewise all links
@@ -68,7 +101,11 @@ describe('help corpus', () => {
   ]);
 
   it('every product doc under docs/ is a help topic (or explicitly excluded)', () => {
-    const docs = readdirSync(join(__dirname, '..', '..', 'docs')).filter((f) => f.endsWith('.md'));
+    const root = join(__dirname, '..', '..', 'docs');
+    const docs = [
+      ...readdirSync(root).filter((f) => f.endsWith('.md')),
+      ...readdirSync(join(root, 'runbooks')).filter((f) => f.endsWith('.md')).map((f) => `runbooks/${f}`),
+    ];
     const sourced = new Set(HELP_TOPICS.map((t) => t.sourceDoc?.replace(/^docs\//, '')).filter(Boolean));
     const unmapped = docs.filter((d) => !NOT_IN_HELP.has(d) && !sourced.has(d));
     expect(unmapped).toEqual([]);
@@ -180,6 +217,44 @@ describe('help corpus', () => {
       }
     }
     expect(broken.sort()).toEqual([]);
+  });
+
+  /**
+   * A JSON example handed to `pipeline create --file` is the pipeline's PROPS.
+   *
+   * The CLI reads the whole file as `props` and builds the request around it
+   * (packages/pipeline-manager create-pipeline.ts), taking project, name and
+   * visibility from flags. The developer guide's complete example was a REST
+   * request body instead — `{ project, visibility, props: { … } }` — so
+   * following it created a pipeline whose props held a second `props` and no
+   * synth. Checked: every ```json block followed by a fenced block that runs
+   * `pipeline create --file`.
+   */
+  it('every JSON example fed to `pipeline create --file` is a props object, not a request body', () => {
+    const root = join(__dirname, '..', '..', 'docs');
+    const files = [
+      ...readdirSync(root).filter((f) => f.endsWith('.md')),
+      ...readdirSync(join(root, 'runbooks')).filter((f) => f.endsWith('.md')).map((f) => `runbooks/${f}`),
+    ];
+    const checked: string[] = [];
+    const wrong: string[] = [];
+    for (const file of files) {
+      const fences = [...readFileSync(join(root, file), 'utf8').matchAll(/^```(\w*)\n([\s\S]*?)^```$/gm)]
+        .map((m) => ({ lang: at(m, 1), body: at(m, 2), index: m.index }));
+      fences.forEach((fence, i) => {
+        const next = fences[i + 1];
+        if (fence.lang !== 'json' || !next || !/pipeline create\b[^\n]*--file/.test(next.body)) return;
+        const where = `${file} @${fence.index}`;
+        checked.push(where);
+        let parsed: Record<string, unknown>;
+        try { parsed = JSON.parse(fence.body) as Record<string, unknown>; } catch { wrong.push(`${where}: not valid JSON`); return; }
+        if ('props' in parsed) wrong.push(`${where}: wraps the config in "props" (the file IS the props)`);
+        if ('visibility' in parsed) wrong.push(`${where}: "visibility" is the --visibility flag, not a props key`);
+        if (!('synth' in parsed)) wrong.push(`${where}: no "synth"`);
+      });
+    }
+    expect(checked.length).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
   });
 
   it('every generated topic is reachable from a category group', () => {

@@ -85,7 +85,8 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "primary until its standby consumes it, so a stuck standby fills the primary's volume and stops writes."
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -126,7 +127,8 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "Neither helps the other. Adding standbys does nothing for write throughput; raising the primary's rung does nothing for read capacity once the read path is actually offloaded."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -235,6 +237,11 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "Container max is cpu \"4\" on every k8s target; memory is 10Gi on eks, 16Gi on ec2, and ${BUILDKIT_MEMORY_LIMIT} on minikube. So the top rung is admissible with zero headroom on CPU: 4 == 4. The Pod-level cap (cpu 6; memory 10Gi on eks and minikube, 16Gi on ec2) is not breached — the ceiling rung plus the postgres-exporter sidecar (100m/128Mi) totals 4.1 CPU and ~8.1Gi — but any future sidecar eats that margin."
         }
+      ],
+      "anchor": "the-resource-ladder",
+      "subAnchors": [
+        "why-memory-is-the-dangerous-axis",
+        "why-4-cpu-and-not-5"
       ]
     },
     {
@@ -506,6 +513,13 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "The answer is no longer \"add a replica\". It is a query or an index, exactly as at the CPU ceiling."
         }
+      ],
+      "anchor": "automatic-rung-changes-postgres-rung-enabled-true",
+      "subAnchors": [
+        "moving-the-primary-up-a-rung-by-hand",
+        "at-the-ceiling",
+        "adding-a-read-replica-aws-targets-1-2",
+        "at-the-replica-ceiling"
       ]
     },
     {
@@ -544,7 +558,8 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "hot_standby_feedback=on stops the primary vacuuming rows a standby's open query still needs, which is the other half of that interaction."
         }
-      ]
+      ],
+      "anchor": "lag-is-not-a-capacity-signal"
     },
     {
       "id": "troubleshooting",
@@ -750,6 +765,13 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "A restore invalidates every standby. It rewrites the primary and starts a new timeline; a standby still streaming may keep serving its pre-restore copy with no error at all. deploy/bin/restore.sh prints the re-seed commands when it finishes — follow them, including the per-target volume step (on ec2 and minikube, empty the hostPath and clear the PV's claim, as in A standby that is healthy and empty), then drop the old slots."
         }
+      ],
+      "anchor": "reads-are-not-reaching-the-replica",
+      "subAnchors": [
+        "reads-are-slow-but-the-standby-looks-idle",
+        "postgresreplicationslotretainedbytes-the-one-that-threatens-writes",
+        "a-standby-that-is-healthy-and-empty",
+        "after-a-restore"
       ]
     },
     {
@@ -909,7 +931,8 @@ export const runbookPostgresScalingTopic: HelpTopic = {
           "type": "text",
           "content": "Design rationale, decisions and what this does not buy: the manifests themselves — postgres.yaml, postgres-replica.yaml and pgbouncer.yaml on each target — whose comments carry the decisions the retired plan held. Promotion is Postgres Failover."
         }
-      ]
+      ],
+      "anchor": "reference"
     }
   ],
   "sourceDoc": "docs/runbooks/postgres-scaling.md"

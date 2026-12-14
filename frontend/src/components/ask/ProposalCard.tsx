@@ -67,6 +67,18 @@ export function ProposalCard({ proposal, status, error, commitAllowed, isReadOnl
           Not proposable, and left out of this draft: {proposal.refusedFields.join(', ')}.
         </p>
       )}
+      {/* A redacted secret's placeholder restored at a DIFFERENT path: applying
+          copies the stored secret to that field. Not refused (moving a secret
+          can be the point), but never something to apply without noticing. */}
+      {proposal.relocatedSecrets && proposal.relocatedSecrets.length > 0 && (
+        <p className="mt-1 flex items-start gap-1 text-2xs text-warning-strong" data-testid="ask-relocated-secrets">
+          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>
+            A stored secret would be copied to a new place: {proposal.relocatedSecrets.join(', ')}.
+            Apply only if you meant to move it there.
+          </span>
+        </p>
+      )}
       {/* Drafted but not appliable: a value outside the setting's
           declared domain, or one whose current value could not be
           read — so there is no baseline to re-read against. */}

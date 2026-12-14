@@ -16,17 +16,17 @@ import { loadHelpTopics } from '../src/lib/help';
 import type { HelpTopic } from '../src/lib/help/types';
 
 const topic = (id: string, title: string, description: string, sections: HelpTopic['sections']): HelpTopic => ({
-  id, title, description, icon: Boxes, sections,
+  id, title, description, icon: Boxes, sections, sourceDoc: `docs/${id}.md`,
 });
 
 const CORPUS: HelpTopic[] = [
   topic('alpha', 'Widget Deployment', 'How to deploy widgets', [
-    { id: 's1', title: 'Overview', blocks: [{ type: 'text', content: 'Deploy a widget to production.' }] },
-    { id: 's2', title: 'Troubleshooting', blocks: [{ type: 'text', content: 'If the sprocket jams, restart it.' }] },
+    { id: 's1', anchor: 's1', title: 'Overview', blocks: [{ type: 'text', content: 'Deploy a widget to production.' }] },
+    { id: 's2', anchor: 's2', title: 'Troubleshooting', blocks: [{ type: 'text', content: 'If the sprocket jams, restart it.' }] },
   ]),
   topic('beta', 'Sprocket Reference', 'Every sprocket setting', [
-    { id: 's1', title: 'Sprocket tuning', blocks: [{ type: 'text', content: 'Tune the widget carefully.' }] },
-    { id: 's2', title: 'Limits', blocks: [{ type: 'table', headers: ['Key', 'Value'], rows: [['SPROCKET_MAX', '10']] }] },
+    { id: 's1', anchor: 's1', title: 'Sprocket tuning', blocks: [{ type: 'text', content: 'Tune the widget carefully.' }] },
+    { id: 's2', anchor: 's2', title: 'Limits', blocks: [{ type: 'table', headers: ['Key', 'Value'], rows: [['SPROCKET_MAX', '10']] }] },
   ]),
 ];
 
@@ -71,6 +71,40 @@ describe('searchHelp', () => {
     expect(searchHelp(CORPUS, 'SPROCKET').length).toBe(searchHelp(CORPUS, 'sprocket').length);
   });
 
+  it('ignores filler words', () => {
+    expect(searchHelp(CORPUS, 'how do I deploy the widget').map((r) => r.topic.id))
+      .toEqual(searchHelp(CORPUS, 'deploy widget').map((r) => r.topic.id));
+    expect(searchHelp(CORPUS, 'how do I deploy the widget').length).toBeGreaterThan(0);
+  });
+
+  it('matches at word starts, not inside words', () => {
+    // "ock" is inside "sprocket" but starts no word.
+    expect(searchHelp(CORPUS, 'ocket')).toEqual([]);
+    expect(searchHelp(CORPUS, 'sprock').map((r) => r.topic.id)).toEqual(['beta', 'alpha']);
+  });
+
+  it('folds plural and -ing/-ed/-ion endings', () => {
+    expect(searchHelp(CORPUS, 'widgets').map((r) => r.topic.id).sort()).toEqual(['alpha', 'beta']);
+    expect(searchHelp(CORPUS, 'deploying').map((r) => r.topic.id)).toContain('alpha');
+    expect(searchHelp(CORPUS, 'deployed').map((r) => r.topic.id)).toContain('alpha');
+    expect(searchHelp(CORPUS, 'restarting').map((r) => r.topic.id)).toContain('alpha');
+  });
+
+  it('falls back to the most terms matched when no topic has them all', () => {
+    // Nothing contains "zzzz", so AND finds nothing; the topic with both real
+    // terms outranks the one with only one.
+    const ids = searchHelp(CORPUS, 'restart sprocket zzzz').map((r) => r.topic.id);
+    expect(ids).toEqual(['alpha', 'beta']);
+  });
+
+  it('scores by term coverage: a title holding every term beats one holding some', () => {
+    const corpus = [
+      topic('one', 'Widget', 'x', [{ id: 's', anchor: 's', title: 'S', blocks: [{ type: 'text', content: 'deploy' }] }]),
+      topic('two', 'Widget Deploy', 'x', [{ id: 's', anchor: 's', title: 'S', blocks: [{ type: 'text', content: 'nothing' }] }]),
+    ];
+    expect(searchHelp(corpus, 'widget deploy').map((r) => r.topic.id)).toEqual(['two', 'one']);
+  });
+
   it('finds nothing for a term absent from the corpus', () => {
     expect(searchHelp(CORPUS, 'zzzznope')).toEqual([]);
   });
@@ -110,6 +144,27 @@ describe('against the real corpus', () => {
     }
   });
 
+  // The three questions the Ask drawer offers as examples. A reader who types
+  // one into Help search must land on the topic that answers it: requiring
+  // every word ("how", "do", "my", …) used to return nothing at all.
+  it.each([
+    ['How do I point my incident tooling at in-cluster Alertmanager?', ['incidents-webhook', 'oncall-paging']],
+    ['How do I generate a pipeline from a Git URL?', ['ai-generation', 'developer-guide', 'pipelines']],
+    ['What environment variables configure billing?', ['env-variables', 'billing-providers']],
+  ])('answers the Ask example %p with a relevant topic near the top', (question, wanted) => {
+    const top = searchHelp(HELP_TOPICS, question).slice(0, 3).map((r) => r.topic.id);
+    expect(top.some((id) => wanted.includes(id))).toBe(true);
+  });
+
+  it('matches a short term as a whole word, not inside other words', () => {
+    // "ci" used to match every topic through "specific", "decision", …
+    const results = searchHelp(HELP_TOPICS, 'ci');
+    expect(results.length).toBeGreaterThan(0);
+    expect(results.length).toBeLessThan(HELP_TOPICS.length);
+    const text = (t: HelpTopic) => [t.title, t.description, ...t.sections.map(sectionText)].join(' ');
+    for (const r of results) expect(text(r.topic)).toMatch(/(^|[^a-z0-9])ci([^a-z0-9]|$)/i);
+  });
+
   it('every section match carries a non-empty snippet', () => {
     for (const r of searchHelp(HELP_TOPICS, 'deploy')) {
       for (const s of r.sections) expect(s.snippet.length).toBeGreaterThan(0);
@@ -128,7 +183,7 @@ describe('block flattening', () => {
   });
 
   it('sectionText includes the heading', () => {
-    expect(sectionText({ id: 'x', title: 'Heading', blocks: [{ type: 'text', content: 'body' }] }))
+    expect(sectionText({ id: 'x', anchor: 'x', title: 'Heading', blocks: [{ type: 'text', content: 'body' }] }))
       .toBe('Heading body');
   });
 });

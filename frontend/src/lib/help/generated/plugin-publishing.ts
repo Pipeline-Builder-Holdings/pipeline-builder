@@ -19,7 +19,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Putting a plugin in the plugin ecosystem: the public, searchable directory every organization on this instance can browse and install from."
         }
-      ]
+      ],
+      "anchor": "plugin-publishing"
     },
     {
       "id": "highlights",
@@ -41,7 +42,8 @@ export const pluginPublishingTopic: HelpTopic = {
             "Delete plugin removes every version of a name at once, restorable as one batch. See Deleting plugins and versions."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -59,7 +61,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Managing the publisher profile requires publishers:manage. Submitting listing and version requests, and pausing, requires plugins:publish. Owners and admins hold both."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -77,7 +80,8 @@ export const pluginPublishingTopic: HelpTopic = {
             "You keep unilateral control of reach. Pausing a listing or a version takes effect immediately without anyone's approval."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -95,7 +99,8 @@ export const pluginPublishingTopic: HelpTopic = {
             "Apply for Verified if you are eligible: it needs a Team-or-above plan, a DNS-verified domain and an owner with a second factor. The badge is awarded after review, never bought."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "your-publisher-profile",
@@ -119,7 +124,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Managing the publisher profile requires publishers:manage. Submitting listing and version requests, and pausing, requires plugins:publish. Owners and admins hold both."
         }
-      ]
+      ],
+      "anchor": "your-publisher-profile"
     },
     {
       "id": "trust-tiers",
@@ -159,7 +165,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "The tier travels with every published image as a signed annotation (pb.trust), so changing a tier re-signs every image the publisher has published."
         }
-      ]
+      ],
+      "anchor": "trust-tiers"
     },
     {
       "id": "plans-and-limits",
@@ -254,6 +261,10 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Combined with the downgrade rule above: a plan change that would leave you over either limit is handled rather than silently breaking you — listings stay listed, and a Storage Pack cancellation that would strand you over the storage cap is refused outright."
         }
+      ],
+      "anchor": "plans-and-limits",
+      "subAnchors": [
+        "registry-storage-which-a-publisher-spends"
       ]
     },
     {
@@ -686,6 +697,16 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "See Environment Variables for every remediation setting. Every stage is audited (plugin.remediation.*)."
         }
+      ],
+      "anchor": "scan-gates",
+      "subAnchors": [
+        "automatic-remediation",
+        "upgrade-levels",
+        "propose-or-apply",
+        "kept-build-sources",
+        "who-may-be-remediated",
+        "remediation-toolchains",
+        "limits-and-operator-controls"
       ]
     },
     {
@@ -820,9 +841,16 @@ export const pluginPublishingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "summary: Lints Terraform with tflint and the AWS ruleset.\nhomepageUrl: https://github.com/acme/tflint-plugin\nkeywords: [terraform, lint, aws]\ndocumentationUrl: null   # null clears a detected value",
+          "content": "# catalog.yaml, for plugin publish --metadata catalog.yaml\nsummary: Lints Terraform with tflint and the AWS ruleset.\nhomepageUrl: https://github.com/acme/tflint-plugin\nkeywords: [terraform, lint, aws]\ndocumentationUrl: null   # null clears a detected value",
           "language": "yaml"
         }
+      ],
+      "anchor": "requests",
+      "subAnchors": [
+        "what-a-version-request-needs",
+        "the-digest-is-pinned",
+        "publishing-from-a-script-or-the-loader",
+        "publishing-from-the-cli"
       ]
     },
     {
@@ -894,7 +922,8 @@ export const pluginPublishingTopic: HelpTopic = {
             "New versions offer a listing update. When a new version's detected metadata differs from the live listing, the form offers a listing update with only the changed fields: Accept, Keep current or Edit each one. Nothing reaches the listing unless you submit it."
           ]
         }
-      ]
+      ],
+      "anchor": "catalog-metadata-accept-or-edit"
     },
     {
       "id": "how-requests-are-decided",
@@ -927,7 +956,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "You're told about every decision in-app and by email (notice N25; N7 for a Verified application; N9 and N10 for transfers)."
         }
-      ]
+      ],
+      "anchor": "how-requests-are-decided"
     },
     {
       "id": "pausing",
@@ -952,7 +982,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Deprecating a listed version works the same way: from the Listings tab (POST /api/plugins/publisher/listings/:listingId/deprecate, plugins:publish) it takes effect at once, without review, because it only narrows — lookup warns, AI selection skips the version, and installers get N14. There is no publisher-side un-deprecate."
         }
-      ]
+      ],
+      "anchor": "pausing"
     },
     {
       "id": "reviews-of-your-listings",
@@ -975,7 +1006,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Review and reply actions are audited with affectedOrgId = your organization: plugin.review.* and plugin.review.reply.*."
         }
-      ]
+      ],
+      "anchor": "reviews-of-your-listings"
     },
     {
       "id": "submitting-without-an-account",
@@ -1148,6 +1180,14 @@ export const pluginPublishingTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "submitting-without-an-account",
+      "subAnchors": [
+        "how-it-works-1",
+        "names-and-updates",
+        "claiming-your-listing",
+        "limits-and-privacy",
+        "submission-api"
       ]
     },
     {
@@ -1271,7 +1311,8 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "Out of scope: running plugins anywhere but CodeBuild, importing from other ecosystems (GitHub Actions, npm), paid listings, and syncing between instances."
         }
-      ]
+      ],
+      "anchor": "why-the-ecosystem-works-this-way"
     },
     {
       "id": "deleting-plugins-and-versions",
@@ -1469,6 +1510,10 @@ export const pluginPublishingTopic: HelpTopic = {
           "type": "text",
           "content": "The job runs once a day on one replica. The operator can stop it for every organization with PLUGIN_AUTO_TIDY_ENABLED=false (Environment Variables); the preview still answers. The system organization's own catalogue is not tidied here; it has the superseded-version retention pass. Each step is audited: plugin.tidy.warned, plugin.tidy.deactivated, plugin.tidy.retired (with the batch id) and plugin.tidy.kept, and settings changes as plugin.tidy.settings.update."
         }
+      ],
+      "anchor": "deleting-plugins-and-versions",
+      "subAnchors": [
+        "automatic-tidying"
       ]
     },
     {
@@ -1548,7 +1593,8 @@ export const pluginPublishingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "errors-you-may-see"
     }
   ],
   "sourceDoc": "docs/plugin-publishing.md"

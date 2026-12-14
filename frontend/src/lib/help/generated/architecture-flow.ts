@@ -19,7 +19,8 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "How a pipeline gets from a definition in the UI to a running CodePipeline, traced end to end."
         }
-      ]
+      ],
+      "anchor": "architecture-flow"
     },
     {
       "id": "highlights",
@@ -36,7 +37,8 @@ export const architectureFlowTopic: HelpTopic = {
             "The four flows are independent. Uploading a plugin, creating a pipeline, synthesizing it and executing it each have their own failure modes and their own trail."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -54,7 +56,8 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "This page is for engineers who need the mechanism rather than the product story. For the latter, see Organization Benefits."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -103,7 +106,8 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "Each flow below is drawn as a sequence, then broken down into the structures it reads and writes."
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -123,7 +127,8 @@ export const architectureFlowTopic: HelpTopic = {
             "Set the guardrails — Compliance validates at Flow 2, before anything is created."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "system-architecture",
@@ -171,6 +176,10 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "Why ops-center is separate. Platform is the one service everyone depends on to sign in; it should hold no Kubernetes API rights, take no Alertmanager webhook traffic and run no upstream-proxy load. The split moved every /observability/* and /dashboards* route unchanged (nginx routes those prefixes to ops-center, so the browser and CLI call the same /api/... paths), together with the Roles bound for postgres-rung / pvc-autoexpand, the Alertmanager receivers and the ops metrics. What ops-center still needs from identity data goes through typed internal contracts served by platform (api-core PLATFORM_INTERNAL): orgAccountRoot (feature-quota reservations bind to the account root), auditActivity (the Audit Activity panels aggregate platform's Mongo audit trail), liveOrgIds (a sysadmin's orgs=all log view), and the notifyEmail relay (alert leg for email destinations, tenant leg for the failing-destination notice). An org purge reaches its tables through the cascade outbox's ops-center leg (OPS_CENTER_INTERNAL.purgeOrg)."
         }
+      ],
+      "anchor": "system-architecture",
+      "subAnchors": [
+        "services"
       ]
     },
     {
@@ -208,6 +217,11 @@ export const architectureFlowTopic: HelpTopic = {
           "content": "flowchart LR\n    subgraph build_image\n        DF2[Dockerfile] --> Build[buildctl build<br/>+ provenance] --> Push1[buildkit push] --> Sign1[SBOM + sign] --> R1[Registry]\n    end\n\n    subgraph prebuilt\n        TAR2[image.tar] --> Push2[crane push] --> Sign2[SBOM + sign] --> R2[Registry]\n    end\n\n    subgraph metadata_only\n        Spec2[plugin-spec.yaml] --> Direct[Deploy directly<br/>No Docker build]\n    end",
           "language": "mermaid"
         }
+      ],
+      "anchor": "flow-1-plugin-upload-build",
+      "subAnchors": [
+        "plugin-zip-structure",
+        "build-types"
       ]
     },
     {
@@ -253,7 +267,8 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "re-signs every published image with the new annotations, then drops the lookup verify cache."
         }
-      ]
+      ],
+      "anchor": "flow-1b-publishing-to-the-plugin-ecosystem"
     },
     {
       "id": "flow-2-pipeline-creation",
@@ -277,6 +292,10 @@ export const architectureFlowTopic: HelpTopic = {
           "content": "{\n  \"project\": \"my-app\",\n  \"organization\": \"acme-corp\",\n  \"pipelineName\": \"main-pipeline\",\n  \"synth\": {\n    \"source\": { \"repo\": \"owner/repo\", \"branch\": \"main\" },\n    \"plugin\": { \"name\": \"cdk-synth\" }\n  },\n  \"stages\": [\n    {\n      \"stageName\": \"Test\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"jest\" } },\n        { \"plugin\": { \"name\": \"eslint\" } }\n      ]\n    },\n    {\n      \"stageName\": \"Security\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"snyk-nodejs\" } },\n        { \"plugin\": { \"name\": \"trivy\" } }\n      ]\n    },\n    {\n      \"stageName\": \"Deploy\",\n      \"steps\": [\n        { \"plugin\": { \"name\": \"cdk-deploy\" } }\n      ]\n    }\n  ]\n}",
           "language": "json"
         }
+      ],
+      "anchor": "flow-2-pipeline-creation",
+      "subAnchors": [
+        "builderprops-structure-stored-as-json-in-props-column"
       ]
     },
     {
@@ -313,6 +332,10 @@ export const architectureFlowTopic: HelpTopic = {
           "content": "flowchart TB\n    CFN[CloudFormation Template]\n    CFN --> CP[AWS::CodePipeline::Pipeline]\n    CFN --> CB1[AWS::CodeBuild::Project x N]\n    CFN --> IAM[AWS::IAM::Role<br/>Pipeline + CodeBuild]\n    CFN --> S3[AWS::S3::Bucket<br/>Artifacts]\n\n    CB1 --> BE[BuildEnvironment]\n    BE --> IMG[Image: plugin or AWS default]\n    BE --> CT[ComputeType: from plugin]\n    BE --> ENV[EnvironmentVariables:<br/>plugin.env + metadata + secrets]",
           "language": "mermaid"
         }
+      ],
+      "anchor": "flow-3-cdk-synthesis-pipeline-to-cloudformation",
+      "subAnchors": [
+        "generated-cloudformation-resources"
       ]
     },
     {
@@ -341,6 +364,10 @@ export const architectureFlowTopic: HelpTopic = {
           "content": "flowchart LR\n    subgraph Database\n        Plugin[Plugin Record<br/>name: eslint<br/>version: 1.0.0<br/>imageDigest: sha256:…<br/>commands: npx eslint .<br/>computeType: SMALL]\n    end\n\n    subgraph \"CDK Synth Time\"\n        CBS[CodeBuildStep<br/>Image: registry/org-acme/eslint@sha256:…<br/>ComputeType: BUILD_GENERAL1_SMALL<br/>BuildSpec: npx eslint .]\n    end\n\n    subgraph \"CodePipeline Runtime\"\n        CB2[CodeBuild pulls image<br/>Runs install + build commands<br/>In plugin container]\n    end\n\n    Plugin --> CBS --> CB2",
           "language": "mermaid"
         }
+      ],
+      "anchor": "flow-4-codepipeline-execution",
+      "subAnchors": [
+        "how-plugin-images-are-used-at-runtime"
       ]
     },
     {
@@ -412,7 +439,8 @@ export const architectureFlowTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "key-components"
     },
     {
       "id": "multi-team-isolation",
@@ -427,7 +455,8 @@ export const architectureFlowTopic: HelpTopic = {
           "type": "text",
           "content": "Org → team hierarchy. A team is a nested Organization (a doc with parentOrgId set, sharing the same schema/collection). Resource scoping is per org/team by orgId — but seats, quotas, and billing pool at the root organization (a person on several teams counts as one seat; usage sums across the subtree). Roles (permission sets) and the derived per-org label are per org/team; a user's effective permissions are the union of their assigned Roles, resolved in whichever org/team is active. A root-org admin can administer its child teams via the hierarchy (canAdministerOrg), while super-admins span everything."
         }
-      ]
+      ],
+      "anchor": "multi-team-isolation"
     }
   ],
   "sourceDoc": "docs/architecture-flow.md"

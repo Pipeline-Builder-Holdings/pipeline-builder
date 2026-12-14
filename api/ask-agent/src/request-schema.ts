@@ -44,11 +44,20 @@ export const AskBodySchema = z.object({
    */
   ...RepositoryReadShape,
   history: z
-    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) }))
+    // min(1): a provider refuses an empty turn, and an empty one carries nothing.
+    .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) }))
     .max(20)
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
 }).superRefine(oneReadMode);
+
+/**
+ * A cited doc id: a path under `docs/` ending `.md`, optionally with a section
+ * anchor. Upper case is allowed in the PATH because `plugins/README.md` is a doc
+ * id; the anchor is a slug. Nothing else — no spaces, no prose — so the field
+ * cannot carry a question or a search term.
+ */
+export const ASK_DOC_ID_PATTERN = /^[A-Za-z0-9/_.-]+\.md(#[a-z0-9-]+)?$/;
 
 /**
  * `POST /ask-agent/feedback` — a reader rating an answer, or a help search that found
@@ -64,7 +73,7 @@ export const AskFeedbackSchema = z.object({
   /** Required for `answer`; meaningless for a search miss. */
   rating: z.enum(['up', 'down']).optional(),
   /** Doc ids the rated answer cited. Bounded — an answer cites a handful. */
-  sources: z.array(z.string().max(200)).max(20).optional(),
+  sources: z.array(z.string().max(200).regex(ASK_DOC_ID_PATTERN, 'each source must be a doc id (e.g. authentication.md)')).max(20).optional(),
 }).refine((v) => v.kind !== 'answer' || v.rating !== undefined, {
   message: 'rating is required when kind is "answer"',
   path: ['rating'],

@@ -19,7 +19,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "Strongly-typed configuration keys for customizing CodePipeline and CodeBuild resources at synth time. Import from @pipeline-builder/pipeline-core."
         }
-      ]
+      ],
+      "anchor": "metadata-keys"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const metadataKeysTopic: HelpTopic = {
             "The merged pipeline metadata is also the {{ metadata.* }} template scope, and the scope a plugin's requiredMetadata contract is checked against — at pipeline create and again at synth."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "It is for authors building pipelines who need to override defaults — compute, VPC networking, IAM roles, security groups, notifications, operations and encryption — at the pipeline or step scope. Keys are grouped by the construct they target."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -123,6 +126,10 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "There is no stage-level metadata: a stage groups steps (stageName, steps, optional environment), and each step carries its own. The merged pipeline metadata is also the {{ metadata.* }} template scope, and the scope a plugin's requiredMetadata contract is checked against at pipeline create and at synth."
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "scope-levels"
       ]
     },
     {
@@ -166,6 +173,10 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "See Samples for more complete examples, including VPC-isolated builds, cross-account deployments and custom IAM role configurations."
         }
+      ],
+      "anchor": "configuration",
+      "subAnchors": [
+        "a-worked-example"
       ]
     },
     {
@@ -176,7 +187,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "Each group below states which of the three consumption mechanisms applies."
         }
-      ]
+      ],
+      "anchor": "the-key-catalog"
     },
     {
       "id": "codepipeline-configuration",
@@ -291,7 +303,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "note",
           "content": "Note: PIPELINE_NAME cannot rename the pipeline. A value that differs from the pipeline's own name (pipelineName, or the derived <organization>-<project>-pipeline) is refused at synth; set the pipeline's name instead."
         }
-      ]
+      ],
+      "anchor": "codepipeline-configuration"
     },
     {
       "id": "codebuild-step-configuration",
@@ -378,7 +391,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "codebuild-step-configuration"
     },
     {
       "id": "shell-step-configuration",
@@ -425,7 +439,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "shell-step-configuration"
     },
     {
       "id": "build-environment",
@@ -476,7 +491,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "text",
           "content": "BUILD_IMAGE (and a buildImage inside aws:cdk:pipelines:codebuildstep:buildenvironment) is refused at synth: metadata can only name an unpinned tag, and every CodeBuild image is pinned by its signed digest. Publish the image as a plugin instead."
         }
-      ]
+      ],
+      "anchor": "build-environment"
     },
     {
       "id": "network-configuration",
@@ -539,7 +555,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "note",
           "content": "Note: VPC builds require a NAT Gateway or VPC endpoints for pulling dependencies and reporting status back to CodePipeline."
         }
-      ]
+      ],
+      "anchor": "network-configuration"
     },
     {
       "id": "iam-role-configuration",
@@ -574,7 +591,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "iam-role-configuration"
     },
     {
       "id": "security-group-configuration",
@@ -613,7 +631,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "security-group-configuration"
     },
     {
       "id": "notification-configuration",
@@ -643,7 +662,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "notification-configuration"
     },
     {
       "id": "pipeline-operations",
@@ -688,7 +708,8 @@ export const metadataKeysTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-operations"
     },
     {
       "id": "encryption",
@@ -717,7 +738,8 @@ export const metadataKeysTopic: HelpTopic = {
           "type": "note",
           "content": "Note: ARTIFACT_RETENTION_DAYS and/or KMS_KEY_ARN cause PipelineBuilder to create a dedicated artifact bucket (enforceSSL, public access blocked, RemovalPolicy.DESTROY + autoDeleteObjects) and pass it as CodePipelineProps.artifactBucket. With neither key set, CDK auto-creates the default artifact bucket."
         }
-      ]
+      ],
+      "anchor": "encryption"
     },
     {
       "id": "related",
@@ -733,7 +755,8 @@ export const metadataKeysTopic: HelpTopic = {
             "API Reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/metadata-keys.md"

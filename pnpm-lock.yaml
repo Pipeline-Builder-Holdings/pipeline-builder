@@ -883,6 +883,9 @@ importers:
       '@lhci/cli':
         specifier: 0.16.1
         version: 0.16.1(@types/node@26.6.11)(supports-color@8.1.1)(yauzl@3.4.0)
+      '@pipeline-builder/ai-core':
+        specifier: workspace:*
+        version: link:../packages/ai-core
       '@playwright/test':
         specifier: 1.65.2
         version: 1.65.2

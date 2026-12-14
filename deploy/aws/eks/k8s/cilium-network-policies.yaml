@@ -161,6 +161,15 @@ spec:
     - toEndpoints:
         - matchLabels:
             "k8s:io.kubernetes.pod.namespace": pipeline-builder
+    # The EKS Pod Identity agent, for the opt-in Bedrock role (bin/bedrock-grant.sh)
+    # — the same /32 networkpolicy.yaml's allow-plugin-external-egress opens. The
+    # tenant plugin pod only: the quarantine builder holds no AWS grant.
+    - toCIDR:
+        - 169.254.170.23/32
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
 
 ---
 # The quarantine builder's in-cluster reach: the registry (push

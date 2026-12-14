@@ -148,6 +148,11 @@ export function editTools(deps: AgentToolDeps): ToolSet {
         `A redacted secret value can only stay where a secret belongs (${secrets.misplacedPlaceholders.join(', ')}). `
         + 'Leave each [REDACTED:…] placeholder in a secret field (env, buildArgs, a token/secret/password key); it is never copied into another field.');
     }
+    if (secrets.duplicatedPlaceholders.length > 0) {
+      return declined(opts.kind,
+        `A redacted secret value was copied into more places than it occurs in the current ${noun} (${secrets.duplicatedPlaceholders.join(', ')}). `
+        + 'Each [REDACTED:…] placeholder may stay where it was or move with its step, never be duplicated into another field; the user adds a secret in the editor.');
+    }
     if (secrets.overwrittenSecrets.length > 0) {
       return declined(opts.kind,
         `Secret values cannot be changed through the assistant (${secrets.overwrittenSecrets.join(', ')}). `
@@ -185,6 +190,7 @@ export function editTools(deps: AgentToolDeps): ToolSet {
       description: opts.reason,
       refusedFields: diff.refusedFields,
       ...(secrets.addedSecrets.length > 0 ? { addedSecrets: secrets.addedSecrets } : {}),
+      ...(secrets.relocatedSecrets.length > 0 ? { relocatedSecrets: secrets.relocatedSecrets } : {}),
       ...baseUpdatedAtOf(current),
       provenance: ASK_PROVENANCE,
     };

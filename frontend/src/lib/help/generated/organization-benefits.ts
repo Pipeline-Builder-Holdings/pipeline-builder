@@ -19,7 +19,8 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "Why Pipeline Builder exists, and what an engineering organization gets from it."
         }
-      ]
+      ],
+      "anchor": "organization-benefits"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const organizationBenefitsTopic: HelpTopic = {
             "Service accounts take no seat. They are machine principals with their own token-exchange budget, so automation is bounded on its own allowance rather than the people's."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "If you want the full caps model rather than the rationale, skip to Organizations, Teams & Billing. If you want to see it working, Getting started is three commands."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "the-problem",
@@ -71,7 +74,8 @@ export const organizationBenefitsTopic: HelpTopic = {
             "Vendor lock-in. Third-party CI/CD platforms own the execution environment. Migrating away means rebuilding everything."
           ]
         }
-      ]
+      ],
+      "anchor": "the-problem"
     },
     {
       "id": "how-it-works",
@@ -300,6 +304,15 @@ export const organizationBenefitsTopic: HelpTopic = {
             "Plugin build success rates and durations across the catalog."
           ]
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "1-self-service-pipeline-creation",
+        "2-shared-plugin-catalog",
+        "3-compliance-enforcement",
+        "4-multi-team-isolation",
+        "5-zero-vendor-lock-in",
+        "6-execution-analytics"
       ]
     },
     {
@@ -323,7 +336,8 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "For a real deployment rather than an evaluation, see AWS Deployment; for the full first-admin flow, Onboarding."
         }
-      ]
+      ],
+      "anchor": "getting-started"
     },
     {
       "id": "organizations-teams-billing",
@@ -680,6 +694,13 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "Enforcement. Billing computes the effective entitlement and syncs it to the enforcing services — quota limits to the quota service, seats and purchased features to the platform service — always against the account root. Removing a bundle can't drop a cap below current pooled usage."
         }
+      ],
+      "anchor": "organizations-teams-billing",
+      "subAnchors": [
+        "organizations",
+        "teams",
+        "pipeline-toolchain-default",
+        "billing"
       ]
     },
     {
@@ -734,6 +755,12 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "After: Dashboards show pipeline health across the organization. Per-org billing tracks subscription and usage. Compliance reports prove security posture."
         }
+      ],
+      "anchor": "developers",
+      "subAnchors": [
+        "platform-engineers",
+        "security-teams",
+        "engineering-leadership"
       ]
     },
     {
@@ -774,7 +801,8 @@ export const organizationBenefitsTopic: HelpTopic = {
           "type": "text",
           "content": "All deployment targets run the same services with the same configuration — .env files and K8s manifests are consistent across targets."
         }
-      ]
+      ],
+      "anchor": "deployment-flexibility"
     },
     {
       "id": "quantified-benefits",
@@ -825,7 +853,8 @@ export const organizationBenefitsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "quantified-benefits"
     },
     {
       "id": "related",
@@ -841,7 +870,8 @@ export const organizationBenefitsTopic: HelpTopic = {
             "Billing Add-on Bundles — the full add-on catalog and pooling rules"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/organization-benefits.md"

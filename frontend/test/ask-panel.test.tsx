@@ -88,7 +88,7 @@ describe('AskPanel', () => {
 
   it('streams a grounded answer: sources up-front, then tokens', async () => {
     askAgentStream.mockReturnValue(gen([
-      { type: 'sources', data: [{ id: 'deployment.md#alertmanager', title: 'Alertmanager' }] },
+      { type: 'sources', data: [{ id: 'deployment.md#alertmanager', doc: 'deployment.md', title: 'Alertmanager', url: 'docs/deployment#alertmanager' }] },
       { type: 'token', data: 'Point your ' },
       { type: 'token', data: 'tooling there.' },
       { type: 'done' },
@@ -152,7 +152,8 @@ describe('AskPanel', () => {
     fireEvent.change(screen.getByPlaceholderText(/Ask a question/i), { target: { value: 'anything at all' } });
     fireEvent.click(screen.getByLabelText('Send'));
 
-    await waitFor(() => expect(screen.getByText(/model unavailable/i)).toBeInTheDocument());
+    // The alert, not the screen-reader status line (which repeats it as "Assistant failed: …").
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/model unavailable/i));
   });
 
   it('renders a pipeline proposal and commits it as a proper create envelope on confirm', async () => {

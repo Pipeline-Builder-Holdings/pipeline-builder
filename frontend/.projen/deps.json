@@ -16,6 +16,11 @@
       "type": "build"
     },
     {
+      "name": "@pipeline-builder/ai-core",
+      "version": "workspace:*",
+      "type": "build"
+    },
+    {
       "name": "@playwright/test",
       "version": "1.65.2",
       "type": "build"

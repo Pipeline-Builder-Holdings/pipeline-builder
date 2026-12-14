@@ -19,7 +19,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "The four DevOps Research and Assessment delivery-performance indicators, computed from real deploy-stage executions."
         }
-      ]
+      ],
+      "anchor": "dora-metrics"
     },
     {
       "id": "highlights",
@@ -40,7 +41,8 @@ export const doraMetricsTopic: HelpTopic = {
             "Retention is split, tier-aware and bundle-extendable, and the query window tracks it — so you can't request a range past your own retention."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -58,7 +60,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "note",
           "content": "These metrics are DEPLOY-BASIS ONLY. There is no run-based mode: frequency, lead time, CFR and time-to-restore are all computed from deploy rows."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -74,7 +77,8 @@ export const doraMetricsTopic: HelpTopic = {
             "Surface — results render as per-environment Reports-page cards, with production as the headline, or are consumed via the endpoints."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -137,6 +141,13 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "The correlation window is per-org, self-serve from Settings → Incident reporting (org-admin), or via PUT /api/reports/settings/incidents. Retention is set by the plan and any retention packs bought in billing; see Retention."
         }
+      ],
+      "anchor": "1-set-an-environment-on-every-deploy-stage",
+      "subAnchors": [
+        "2-re-synth-the-pipelines",
+        "3-turn-on-lead-time-if-you-want-it",
+        "4-wire-your-incident-tooling",
+        "5-tune-the-correlation-window-and-size-retention"
       ]
     },
     {
@@ -176,7 +187,8 @@ export const doraMetricsTopic: HelpTopic = {
             "isDeploy is not a field — it is derived server-side as \"environment IS NOT NULL on a STAGE event\"."
           ]
         }
-      ]
+      ],
+      "anchor": "declaring-deployments"
     },
     {
       "id": "registration",
@@ -214,7 +226,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "When the registration or the link can't be read, or the person can't register pipelines, Run starts the run and the server finds the connector."
         }
-      ]
+      ],
+      "anchor": "registration"
     },
     {
       "id": "how-each-metric-is-defined",
@@ -368,6 +381,16 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "A stakeholder report's DORA sections run the same queries as /dora and /dora/trend with the org's incident correlation window (Settings → Incident reporting), read once per report run — so a report's change failure rate and time to restore match the dashboard for the same period, including for an org with a custom window. The window the report used is stored in its frozen snapshot (incidentWindowHours) and stated in its methodology footer, so a report re-opened after an admin changes the setting still says which window its numbers came from — and its numbers do not change."
         }
+      ],
+      "anchor": "how-each-metric-is-defined",
+      "subAnchors": [
+        "deployment-frequency",
+        "change-failure-rate",
+        "lead-time",
+        "why-lead-time-is-unknown",
+        "median-time-to-restore",
+        "coverage",
+        "how-the-stakeholder-report-computes-them"
       ]
     },
     {
@@ -464,6 +487,10 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "An insufficient band shows \"Not enough data (n = X)\" on the DORA cards, the per-pipeline view and the scorecard, and as a note on the stakeholder report's DORA section. The maturity scorecard treats it as unscored, exactly like null — never as low. The figure itself (rate, median) is still reported."
         }
+      ],
+      "anchor": "performance-levels",
+      "subAnchors": [
+        "minimum-sample"
       ]
     },
     {
@@ -483,7 +510,8 @@ export const doraMetricsTopic: HelpTopic = {
             "Flake rate over time — GET /api/reports/execution/flaky-stages/trend (advanced_reporting): the flake rate per interval bucket, honouring ?tz= / ?weekStart= like the other trends, optionally narrowed with ?pipelineId=&stageName=."
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-failure-insights"
     },
     {
       "id": "endpoints",
@@ -761,6 +789,17 @@ export const doraMetricsTopic: HelpTopic = {
             "Gates. All four need advanced_reporting. The per-pipeline card and its history are on pipelines:read, because roles that hold pipelines:read without reports:read see the pipeline page today. The org leaderboard and its history are reporting data and use reports:read. See Permission Contract."
           ]
         }
+      ],
+      "anchor": "dora-metrics-1",
+      "subAnchors": [
+        "dora-trend",
+        "deploy-environments",
+        "post-deploy-outcomes",
+        "ingest-health",
+        "prometheus-metrics",
+        "incidents-automated-post-deploy-failures",
+        "build-health",
+        "maturity-scorecard-range-and-grade-history"
       ]
     },
     {
@@ -821,7 +860,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "Sweep tuning. Cadence and batching are env-tuned (REPORTING_RETENTION_INTERVAL_HOURS, REPORTING_RETENTION_BATCH_SIZE, …); disable entirely with REPORTING_RETENTION_ENABLED=false. The sweep only runs when the reporting service is running, and — with Redis configured — only on the pod holding the leader lock."
         }
-      ]
+      ],
+      "anchor": "retention"
     },
     {
       "id": "response",
@@ -889,7 +929,8 @@ export const doraMetricsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "response"
     },
     {
       "id": "delivery",
@@ -953,6 +994,12 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "runners needs reports:read; calendar needs reports:read and advanced_reporting. Both answer 400 for a bad interval, timezone or week start, or a range past retention (event retention for runners, DORA retention for calendar). Date-only bounds are local midnights in tz."
         }
+      ],
+      "anchor": "delivery",
+      "subAnchors": [
+        "run-latency-and-connector-reliability",
+        "deployment-calendar-and-change-volume",
+        "delivery-endpoints"
       ]
     },
     {
@@ -1020,6 +1067,12 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "queue needs reports:read; queue/trend and approvals also need advanced_reporting. All answer 400 for a bad interval, timezone or week start, or a range past event retention. Date-only bounds are local midnights in tz."
         }
+      ],
+      "anchor": "flow",
+      "subAnchors": [
+        "queue-and-wait-time",
+        "approval-wait-time",
+        "flow-endpoints"
       ]
     },
     {
@@ -1046,7 +1099,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "Stakeholder reports compare differently. A saved report compares each period against the previous calendar period (last month against the month before, last week against the week before, in the report's timezone and week start), not against an equal-length rolling window, so a report's trend column and a dashboard chip over a similar range can differ."
         }
-      ]
+      ],
+      "anchor": "period-over-period-comparison"
     },
     {
       "id": "team-benchmarking",
@@ -1073,7 +1127,8 @@ export const doraMetricsTopic: HelpTopic = {
           "type": "text",
           "content": "Needs reports:read, reports:rollup (looking down into the teams, the same capability a rollup read needs) and advanced_reporting. Without the entitlement the tab shows the upsell; without reports:rollup it explains the permission. Neither makes a request. The subtree is resolved strictly: if the platform cannot answer, the route returns 503 rather than a one-row table. 400 for a bad interval, timezone or week start, or a range past retention. The body is data.benchmark: { hasTeams, window: { dora, events, tz, weekStart }, rows }, each row { orgId, name, role: 'parent' | 'team', state: 'ok' | 'failed', environment, deploymentFrequency, changeFailureRate, leadTime, timeToRestore, successRate }, the DORA cells as { value, level, n }."
         }
-      ]
+      ],
+      "anchor": "team-benchmarking"
     },
     {
       "id": "related",
@@ -1090,7 +1145,8 @@ export const doraMetricsTopic: HelpTopic = {
             "Stakeholder Reports — the scheduled, manager-facing reports these metrics feed"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/dora-metrics.md"

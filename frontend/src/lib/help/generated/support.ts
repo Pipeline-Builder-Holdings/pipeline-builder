@@ -19,7 +19,8 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "Support cases with a response target you can hold us to, raised by named contacts from inside the dashboard. Three levels, bought per contact, available on every tier."
         }
-      ]
+      ],
+      "anchor": "support"
     },
     {
       "id": "highlights",
@@ -76,7 +77,8 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "the dashboard; the case history is a thread you keep."
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -131,7 +133,8 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "One-time incidents are the second door: a concession the support desk grants (never sold) that lets an organisation with no contact of its own open one case. The balance belongs to the account — a grant typed against a team lands on its root, and a case opened from any team in the account spends from it. A case opened this way is always filed at level support_incident, which carries no response target, even when the account holds a baseline it could not open against from that team. Members read the remaining balance with GET /billing/support-incidents (messages:read); staff grant them from the operator org page (Entitlements → Support incidents), which calls POST /billing/admin/orgs/:orgId/support-incidents (support_cases:write in the system org, step-up, audited as billing.support-incident.grant)."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -295,6 +298,16 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "It never refuses a case. Crossing it raises a metric and flags the audit row, and anything beyond that is a conversation. \"We have stopped answering you\" is not a sendable message."
         }
+      ],
+      "anchor": "contacts-are-the-entitlement",
+      "subAnchors": [
+        "the-response-clock",
+        "first-response-is-measured",
+        "severity-and-who-sets-it",
+        "the-case-lifecycle",
+        "replying-to-an-announcement",
+        "rating-a-case",
+        "fair-use"
       ]
     },
     {
@@ -359,7 +372,8 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "Premium's target runs overnight, so pair it with a pager. SUPPORT_PREMIUM_ENABLED ships on while on-call paging ships off, which means a fresh deployment offers a 24×7 target with nothing rostered against it. That is a reasonable choice for a vendor already on call elsewhere, and OnCallCasesBreachingUnpaged makes it a visible one. See On-call Paging."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "what-is-audited",
@@ -377,7 +391,8 @@ export const supportTopic: HelpTopic = {
           "type": "text",
           "content": "See Audit Events for the full list."
         }
-      ]
+      ],
+      "anchor": "what-is-audited"
     },
     {
       "id": "related",
@@ -392,7 +407,8 @@ export const supportTopic: HelpTopic = {
             "Notifications — how case activity reaches you"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/support.md"

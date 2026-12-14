@@ -19,7 +19,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "Using plugins other organizations published: what an install is, which versions it lets resolve, and the policy that decides what your org may install at all."
         }
-      ]
+      ],
+      "anchor": "plugin-installing"
     },
     {
       "id": "highlights",
@@ -39,7 +40,8 @@ export const pluginInstallingTopic: HelpTopic = {
             "Pipeline create and update check installs per step, and report every unresolvable reference at once."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -57,7 +59,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "This page is for pipeline authors and org admins. To put your own plugin in the directory, see Plugin Publishing."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -75,7 +78,8 @@ export const pluginInstallingTopic: HelpTopic = {
             "Nightly rescans keep watching. A version that later picks up a fixable Critical is flagged, which warns by default and can be made to block."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -107,7 +111,8 @@ export const pluginInstallingTopic: HelpTopic = {
             "Read the errors literally if create refuses — Errors you may see maps each code to the fix."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "finding-plugins",
@@ -124,7 +129,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "A listing is a plugin name published by a publisher, written @acme/terraform-plan in the UI and { publisher: acme, name: terraform-plan } in a pipeline."
         }
-      ]
+      ],
+      "anchor": "finding-plugins"
     },
     {
       "id": "trust-tiers",
@@ -205,6 +211,10 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "A pipeline references a community plugin with the community publisher: plugin: { publisher: community, name: <name> }. If the submitter later claims the listing with an account, it moves to their publisher like a transfer and its images are re-signed with the new publisher."
         }
+      ],
+      "anchor": "trust-tiers",
+      "subAnchors": [
+        "community-submissions-unverified"
       ]
     },
     {
@@ -533,6 +543,14 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "When the rollout finishes or pauses — or never starts and is no longer retried — your plugin security recipients are told (N37)."
         }
+      ],
+      "anchor": "installs",
+      "subAnchors": [
+        "version-policies",
+        "upgrading",
+        "which-versions-never-resolve",
+        "vulnerability-scans-and-rescans",
+        "remediation-upgrades"
       ]
     },
     {
@@ -554,7 +572,8 @@ export const pluginInstallingTopic: HelpTopic = {
             "An org whose policy sets officialInstalls: explicit has no implicit installs. Its pipelines resolve only the Official listings it installed (PLUGIN_NOT_INSTALLED, reason official_explicit, otherwise)."
           ]
         }
-      ]
+      ],
+      "anchor": "implicit-official-installs"
     },
     {
       "id": "referencing-plugins",
@@ -566,7 +585,7 @@ export const pluginInstallingTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "plugin: { name: trivy }\n\nplugin: { publisher: acme, name: terraform-plan, filter: { version: '^1' } }\n\nplugin: { publisher: pipeline-builder, name: trivy }",
+          "content": "# Your org's plugin, else your parent org's, else the Official listing\nplugin: { name: trivy }\n\n# Only acme's listing, only through your install, narrowed to 1.x\nplugin: { publisher: acme, name: terraform-plan, filter: { version: '^1' } }\n\n# The Official listing, named explicitly\nplugin: { publisher: pipeline-builder, name: trivy }",
           "language": "yaml"
         },
         {
@@ -666,6 +685,13 @@ export const pluginInstallingTopic: HelpTopic = {
             "CDK construct IDs and artifact-key aliases include the publisher. A qualified reference's default alias is <publisher>-<name>-alias, and its step construct id is <publisher>-<name> when the step has no alias. Unqualified references are unchanged."
           ]
         }
+      ],
+      "anchor": "referencing-plugins",
+      "subAnchors": [
+        "resolution-order",
+        "shadowing",
+        "what-pipeline-create-and-update-check",
+        "at-synth"
       ]
     },
     {
@@ -743,7 +769,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "A compliance rule can express the same limits, when you need an audited \"never\" rather than a setting."
         }
-      ]
+      ],
+      "anchor": "consumption-policy"
     },
     {
       "id": "teams",
@@ -798,7 +825,8 @@ export const pluginInstallingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "teams"
     },
     {
       "id": "approvals",
@@ -812,7 +840,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "For a team, the approvers are the team's holders of plugin_installs:manage; if there are none, the root org's; if nobody holds it, the owners."
         }
-      ]
+      ],
+      "anchor": "approvals"
     },
     {
       "id": "notifications",
@@ -992,6 +1021,10 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "Send test sends a test notice to every configured channel, so you can check the webhook and the addresses before a real notice."
         }
+      ],
+      "anchor": "notifications",
+      "subAnchors": [
+        "plugin-security-notifications"
       ]
     },
     {
@@ -1070,6 +1103,11 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "PLUGIN_REVIEWS_ENABLED=false makes reviews read-only on an instance (PLUGIN_REVIEWS_DISABLED)."
         }
+      ],
+      "anchor": "reviews-and-ratings",
+      "subAnchors": [
+        "how-the-score-works",
+        "limits-and-moderation"
       ]
     },
     {
@@ -1139,7 +1177,8 @@ export const pluginInstallingTopic: HelpTopic = {
             "Publishers see each listing's score and breakdown, installs, active organizations (shown as \"<5\" below five), 30-day success rate, 12-month rating trend, open review reports and open advisories on the publisher page's Insights tab (GET /api/plugins/publisher/insights, plugins:read). A publisher's own score is the install-weighted average of its live listings."
           ]
         }
-      ]
+      ],
+      "anchor": "health-score"
     },
     {
       "id": "audit",
@@ -1149,7 +1188,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "Install and policy actions are recorded in your organization's audit log, with affectedOrgId = your organization: plugin.install.create (no approval needed), plugin.install.request, plugin.install.approve, plugin.install.deny, plugin.install.upgrade (details.from / details.to), plugin.install.change-request, plugin.install.change-approve / plugin.install.change-reject (an approval-gated change a member asked for, and its decision), plugin.install.remove (details.withdrawn for a withdrawn request) and org.plugin-install-policy.update (the changed fields, before and after). The audit page's Ecosystem quick filter shows them. See Audit Events."
         }
-      ]
+      ],
+      "anchor": "audit"
     },
     {
       "id": "api",
@@ -1311,7 +1351,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "GET /plugins/plugin-usage counts unqualified references by name and qualified ones by publisher/name."
         }
-      ]
+      ],
+      "anchor": "api"
     },
     {
       "id": "ai-pipeline-generation",
@@ -1321,7 +1362,8 @@ export const pluginInstallingTopic: HelpTopic = {
           "type": "text",
           "content": "AI generation offers your installed listings and the implicit Official ones. It writes publisher on a step for any non-Official listing. Plugins it creates on the fly never take the name of a listed plugin; install the listing instead."
         }
-      ]
+      ],
+      "anchor": "ai-pipeline-generation"
     },
     {
       "id": "errors-you-may-see",
@@ -1407,7 +1449,8 @@ export const pluginInstallingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "errors-you-may-see"
     }
   ],
   "sourceDoc": "docs/plugin-installing.md"

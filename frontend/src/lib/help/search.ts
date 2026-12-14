@@ -63,30 +63,81 @@ export function sectionText(section: HelpSection): string {
 
 /**
  * Fold a string to the form matching compares on: lowercase, with every run of
- * non-alphanumerics becoming a single space.
+ * non-alphanumerics becoming a single space, padded with a space each side so
+ * `includes(' ' + term)` is a word-START test.
  *
- * The agent grounds with BM25 over tokens while this searched for one exact
- * substring, so the two surfaces disagreed about the same corpus: `sign-in` did
- * not match "sign in", `api/ask-agent` did not match "api ask agent", and any two-word
- * query failed unless the docs happened to contain that exact run of
- * characters. Folding both sides removes the punctuation disagreement; the term
- * matching below removes the word-order one.
+ * The agent grounds with BM25 over tokens while this once searched for one
+ * exact substring, so the two surfaces disagreed about the same corpus:
+ * `sign-in` did not match "sign in", and `ci` matched every topic through
+ * "specific". Folding punctuation, matching at word starts and folding word
+ * endings brings the two closer without making results unpredictable.
  */
 function normalizeText(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
 }
 
-/** The query as distinct terms, in order. An empty query yields no terms. */
-function queryTerms(query: string): string[] {
-  const n = normalizeText(query);
-  return n ? n.split(' ') : [];
+/**
+ * Words that carry no meaning in a help query. Without dropping them, a
+ * question typed the way people ask it ("How do I generate a pipeline from a
+ * Git URL?") required "how", "do" and "i" to appear too, and found nothing.
+ */
+const FILLER = new Set([
+  'a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'by', 'for', 'from', 'with', 'into', 'about',
+  'how', 'what', 'which', 'where', 'when', 'why', 'who', 'do', 'does', 'did', 'can', 'could', 'should', 'would',
+  'is', 'are', 'was', 'be', 'it', 'its', 'this', 'that', 'there', 'i', 'me', 'my', 'we', 'our', 'you', 'your',
+  'get', 'set', 'up', 'use', 'using', 'want', 'need',
+]);
+
+/** A term this long or shorter matches whole words only ("ci", "ses", "aws"). */
+const WHOLE_WORD_MAX = 3;
+
+/**
+ * Fold common English endings so "variables", "configured" and "deploying"
+ * meet "variable", "configuration" and "deploy". The stem is then matched as
+ * a word PREFIX, so it only needs to be a prefix of the forms in the corpus.
+ * A stem never drops below four letters, which keeps "string" and "region"
+ * intact.
+ */
+function stem(term: string): string {
+  let t = term;
+  for (const suffix of ['ing', 'ion', 'es', 'ed', 's']) {
+    if (t.endsWith(suffix) && !t.endsWith('ss') && t.length - suffix.length >= 4) {
+      t = t.slice(0, -suffix.length);
+      break;
+    }
+  }
+  if (t.endsWith('e') && t.length > 4) t = t.slice(0, -1);
+  return t;
 }
 
-/** Every term present in `text` (AND). Vacuously true for no terms. */
-function matchesAll(text: string, terms: readonly string[]): boolean {
-  if (terms.length === 0) return false;
-  const n = normalizeText(text);
-  return terms.every((term) => n.includes(term));
+/** A query term as matched: the needle to look for in normalized text. */
+interface Term {
+  /** ` stem` for prefix matching, or ` word ` for a short whole-word term. */
+  needle: string;
+  /** The bare stem, used to centre snippets. */
+  text: string;
+}
+
+/** The query as distinct terms, filler removed. An empty query yields no terms. */
+function queryTerms(query: string): Term[] {
+  const words = normalizeText(query).trim().split(' ').filter(Boolean);
+  const meaningful = words.filter((w) => !FILLER.has(w));
+  // A query made only of filler ("how to") still searches for what was typed.
+  const chosen = meaningful.length > 0 ? meaningful : words;
+  const seen = new Set<string>();
+  const terms: Term[] = [];
+  for (const w of chosen) {
+    const t = w.length <= WHOLE_WORD_MAX ? { needle: ` ${w} `, text: w } : { needle: ` ${stem(w)}`, text: stem(w) };
+    if (seen.has(t.needle)) continue;
+    seen.add(t.needle);
+    terms.push(t);
+  }
+  return terms;
+}
+
+/** The terms that occur in normalized `text`. */
+function matched(normalized: string, terms: readonly Term[]): Set<Term> {
+  return new Set(terms.filter((t) => normalized.includes(t.needle)));
 }
 
 /**
@@ -96,57 +147,107 @@ function matchesAll(text: string, terms: readonly string[]): boolean {
  */
 export function snippetAround(text: string, q: string): string {
   const flat = text.replace(/\s+/g, ' ').trim();
-  const at = flat.toLowerCase().indexOf(q);
+  // Prefer a hit at a word start, the way matching works; fall back to any.
+  const lower = flat.toLowerCase();
+  const wordStart = new RegExp(`(?:^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).exec(lower);
+  const at = wordStart ? wordStart.index + (wordStart[0].length - q.length) : lower.indexOf(q);
   if (at < 0) return flat.slice(0, SNIPPET_PAD * 2).trim();
   const start = Math.max(0, at - SNIPPET_PAD);
   const end = Math.min(flat.length, at + q.length + SNIPPET_PAD);
   return `${start > 0 ? '…' : ''}${flat.slice(start, end).trim()}${end < flat.length ? '…' : ''}`;
 }
 
-/**
- * Rank one topic against the query's terms. Returns null when nothing matches.
- *
- * Scoring is deliberately simple and stable: a title hit always outranks a body
- * hit, and among equal fields more matching sections wins. Matching is on
- * normalized TERMS, all of which must be present (AND) — still not fuzzy, so
- * results stay predictable, but "sso setup" and "sign-in" now behave the way a
- * reader expects and the way the agent's own grounding already did.
- *
- * @param terms - Normalized query terms (see {@link queryTerms}).
- * @param first - The first term, used to centre snippets.
- */
-function scoreTopic(topic: HelpTopic, terms: readonly string[], first: string): HelpSearchResult | null {
-  const inTitle = matchesAll(topic.title, terms);
-  const inDescription = matchesAll(topic.description, terms);
+/** A topic folded once for matching. */
+interface IndexedTopic {
+  title: string;
+  description: string;
+  sections: { section: HelpSection; heading: string; body: string; rawBody: string }[];
+}
 
-  const sections: SectionMatch[] = [];
-  for (const section of topic.sections) {
-    const titleHit = matchesAll(section.title, terms);
-    const body = section.blocks.map(blockText).join(' ');
-    const bodyHit = matchesAll(body, terms);
-    if (!titleHit && !bodyHit) continue;
+/**
+ * The corpus is megabytes of text and searched on every keystroke, so each
+ * topic is normalized once and the result kept for as long as the topic
+ * object lives.
+ */
+const INDEX = new WeakMap<HelpTopic, IndexedTopic>();
+
+function indexed(topic: HelpTopic): IndexedTopic {
+  let entry = INDEX.get(topic);
+  if (!entry) {
+    entry = {
+      title: normalizeText(topic.title),
+      description: normalizeText(topic.description),
+      sections: topic.sections.map((section) => {
+        const rawBody = section.blocks.map(blockText).join(' ');
+        return { section, heading: normalizeText(section.title), body: normalizeText(rawBody), rawBody };
+      }),
+    };
+    INDEX.set(topic, entry);
+  }
+  return entry;
+}
+
+/** Field weights: a term in the title says more than the same term in a body. */
+const WEIGHT = { title: 1000, description: 500, section: 250, body: 100 } as const;
+/**
+ * Score per distinct term a topic holds. Larger than every field weight and
+ * the section bonus together, so holding one more term always ranks higher.
+ */
+const ALL_TERMS_STEP = 10_000;
+
+/**
+ * Rank one topic against the query's terms. Returns null when no term matches.
+ *
+ * The topic's primary key is how many distinct terms it holds anywhere, so in
+ * the fallback (no topic has every term) the closest topics come first. Within
+ * that, each field scores by the SHARE of terms it covers, weighted
+ * title > description > heading > body, so a title holding the whole query
+ * beats a title holding half of it.
+ */
+function scoreTopic(topic: HelpTopic, terms: readonly Term[]): HelpSearchResult | null {
+  const idx = indexed(topic);
+  const n = terms.length;
+  const inTitle = matched(idx.title, terms);
+  const inDescription = matched(idx.description, terms);
+  const inTopic = new Set([...inTitle, ...inDescription]);
+
+  const sections: (SectionMatch & { coverage: number })[] = [];
+  let bestHeading = 0;
+  let bestBody = 0;
+  for (const s of idx.sections) {
+    const inHeading = matched(s.heading, terms);
+    const inBody = matched(s.body, terms);
+    if (inHeading.size === 0 && inBody.size === 0) continue;
+    for (const t of inHeading) inTopic.add(t);
+    for (const t of inBody) inTopic.add(t);
+    bestHeading = Math.max(bestHeading, inHeading.size);
+    bestBody = Math.max(bestBody, inBody.size);
+    const firstHit = terms.find((t) => inHeading.has(t) || inBody.has(t))!;
     sections.push({
-      section,
-      where: titleHit ? 'section' : 'body',
-      snippet: snippetAround(titleHit ? sectionText(section) : body, first),
+      section: s.section,
+      where: inHeading.size > 0 ? 'section' : 'body',
+      snippet: snippetAround(inHeading.size > 0 ? sectionText(s.section) : s.rawBody, firstHit.text),
+      // Heading terms count double, so a section named for the query leads.
+      coverage: inHeading.size * 2 + inBody.size,
     });
   }
+  if (inTopic.size === 0) return null;
 
-  // Section-title hits before body hits, otherwise original document order.
-  sections.sort((a, b) => (a.where === b.where ? 0 : a.where === 'section' ? -1 : 1));
+  // Most-covering sections first; ties keep document order (sort is stable).
+  sections.sort((a, b) => b.coverage - a.coverage || (a.where === b.where ? 0 : a.where === 'section' ? -1 : 1));
 
-  const best = sections[0];
-  let where: MatchField;
-  let base: number;
-  if (inTitle) { where = 'title'; base = 1000; }
-  else if (inDescription) { where = 'description'; base = 500; }
-  else if (best) { where = best.where; base = best.where === 'section' ? 250 : 100; }
-  else { return null; }
+  const where: MatchField = inTitle.size > 0 ? 'title' : inDescription.size > 0 ? 'description' : sections[0]!.where;
+  const score = inTopic.size * ALL_TERMS_STEP
+    + (WEIGHT.title * inTitle.size
+      + WEIGHT.description * inDescription.size
+      + WEIGHT.section * bestHeading
+      + WEIGHT.body * bestBody) / n
+    + Math.min(sections.length, 50);
   return {
     topic,
     where,
-    score: base + sections.length,
-    sections: sections.slice(0, MAX_SECTIONS_PER_TOPIC),
+    score,
+    sections: sections.slice(0, MAX_SECTIONS_PER_TOPIC).map(({ coverage: _c, ...m }) => m),
     sectionCount: sections.length,
   };
 }
@@ -154,15 +255,20 @@ function scoreTopic(topic: HelpTopic, terms: readonly string[], first: string): 
 /**
  * Search the corpus. An empty/whitespace query returns [] — the caller is
  * expected to show the browse view instead, not "every topic as a result".
+ *
+ * Topics holding EVERY term are returned when there are any. Only when none
+ * does the search fall back to topics holding some of them, ranked by how
+ * many — so a long natural-language question still lands somewhere useful.
  */
 export function searchHelp(topics: readonly HelpTopic[], query: string): HelpSearchResult[] {
   const terms = queryTerms(query);
-  const [first] = terms;
-  if (first === undefined) return [];
-  return topics
-    .map((t) => scoreTopic(t, terms, first))
+  if (terms.length === 0) return [];
+  const scored = topics
+    .map((t) => scoreTopic(t, terms))
     .filter((r): r is HelpSearchResult => r !== null)
     .sort((a, b) => b.score - a.score);
+  const all = scored.filter((r) => r.score >= terms.length * ALL_TERMS_STEP);
+  return all.length > 0 ? all : scored;
 }
 
 /** Human label for where a hit was found, used in the result row. */

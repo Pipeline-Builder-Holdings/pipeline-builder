@@ -15,8 +15,13 @@ import type { AskUiMode } from '@/types';
  * Two independent reasons to show topics instead of the question box, and the
  * user should not have to discover either by asking a question that fails:
  *   * ASK_UI_MODE=help-topics — this deployment never offers the agent;
- *   * the agent is on but cannot answer — its self-hosted model is outside its
- *     business-hours window, or no provider is configured at all.
+ *   * the agent is on but cannot answer on the platform default (self-hosted
+ *     or Bedrock) — no provider is configured, the default is misconfigured,
+ *     the org turned AI off, or (self-hosted only) the model is outside its
+ *     business-hours window or not answering.
+ *
+ * The panel swaps to topics only for an empty conversation; once the reader has
+ * started, the reason is shown above the conversation instead.
  *
  * The probe is skipped entirely in help-topics mode: nothing would act on the
  * answer, and the route is gated on an entitlement this surface does not need.

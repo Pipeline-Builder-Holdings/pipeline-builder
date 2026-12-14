@@ -1,6 +1,6 @@
 // GENERATED FROM docs/aws-deployment.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: d5b22c08484620bee9f0510c6d4fd9c0924fe7d4cfc786bc5a9db0f52af9965f
+// SOURCE-SHA256: adccb0816438c4320555893b9118b8770d03c88d9a078c4cf38b8fd728b442ab
 // SPDX-License-Identifier: Apache-2.0
 import { Server } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "Two targets: EC2 (a single Minikube instance) or EKS (managed Kubernetes, Auto Mode)."
         }
-      ]
+      ],
+      "anchor": "aws-deployment"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const deploymentTopic: HelpTopic = {
             "Post-deploy steps are not optional on AWS — storing the service credentials and wiring event reporting are what make pipelines and analytics work."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -85,6 +87,10 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "Panels backed by fleet-wide queries are shown only to system admins, and a dashboard with no panel the caller can render is hidden entirely. Audit Activity also has a dedicated page at /dashboard/observability/audit-activity."
         }
+      ],
+      "anchor": "overview",
+      "subAnchors": [
+        "what-you-get-for-observability"
       ]
     },
     {
@@ -103,7 +109,8 @@ export const deploymentTopic: HelpTopic = {
             "Execution events flow back to the reporting service, which is what fills the Reports page and DORA."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -121,7 +128,8 @@ export const deploymentTopic: HelpTopic = {
             "Wire a backup before you need one — nothing is scheduled by default. See Deploy Operations."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "table-of-contents",
@@ -198,7 +206,8 @@ export const deploymentTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "table-of-contents"
     },
     {
       "id": "ai-assisted-install-infra-provision",
@@ -210,7 +219,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "npm install -g @pipeline-builder/pipeline-manager\n\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\npipeline-manager infra provision --target eks --json \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\npipeline-manager infra provision --prompt \"deploy to EKS in us-east-1 with email enabled\"\n\npipeline-manager infra provision --target eks --diagnose ./stack-events.txt",
+          "content": "npm install -g @pipeline-builder/pipeline-manager\n\n# Deploy (shows the plan, then confirms; add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Inspect the plan as JSON without running anything:\npipeline-manager infra provision --target eks --json \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Or describe the goal (needs an AI key — see Environment Variables):\npipeline-manager infra provision --prompt \"deploy to EKS in us-east-1 with email enabled\"\n\n# Diagnose a failed deploy:\npipeline-manager infra provision --target eks --diagnose ./stack-events.txt",
           "language": "bash"
         },
         {
@@ -267,7 +276,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "On EKS, bin/setup.sh runs ten phases and accepts --from-phase / --to-phase / --only-phase, so a re-deploy does not have to re-walk the ~25 minutes of cluster, EFS and ACM work in phases 1-3. bin/startup.sh is the shorthand for phases 4-8 — secrets, IAM, operators, workloads and the Route 53 alias — which is what a config change, a new image tag or an edited manifest actually needs, and it gives EKS the startup.sh the EC2 and minikube targets already have. It does not run init-platform.sh or the smoke checks; both are separate scripts and neither follows from re-applying config."
         }
-      ]
+      ],
+      "anchor": "ai-assisted-install-infra-provision"
     },
     {
       "id": "service-mesh-istio-ambient",
@@ -318,7 +328,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "redis-sentinel:26379 + redis:6379, both meshed."
         }
-      ]
+      ],
+      "anchor": "service-mesh-istio-ambient"
     },
     {
       "id": "deployment-modes-public-vs-private",
@@ -376,7 +387,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "Use the matching quickstart below: Public or Private."
         }
-      ]
+      ],
+      "anchor": "deployment-modes-public-vs-private"
     },
     {
       "id": "public-deployment-quickstart",
@@ -409,7 +421,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode public \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode public \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
+          "content": "# EC2 — single Minikube instance behind an internet-facing ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode public \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internet-facing ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode public \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
           "language": "bash"
         },
         {
@@ -426,7 +438,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "aws cloudformation describe-stacks --stack-name pipeline-builder \\\n  --query 'Stacks[0].Outputs[?OutputKey==`ApplicationURL`].OutputValue' --output text\n\nkubectl get ingress pb-ingress -n pipeline-builder \\\n  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'",
+          "content": "# EC2 — ApplicationURL output is the full https:// URL\naws cloudformation describe-stacks --stack-name pipeline-builder \\\n  --query 'Stacks[0].Outputs[?OutputKey==`ApplicationURL`].OutputValue' --output text\n\n# EKS — the URL is https://<your-domain> (the Route 53 alias setup.sh creates → the ALB Ingress).\n# Confirm the ALB hostname the Ingress was assigned:\nkubectl get ingress pb-ingress -n pipeline-builder \\\n  -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'",
           "language": "bash"
         },
         {
@@ -441,6 +453,13 @@ export const deploymentTopic: HelpTopic = {
           "type": "note",
           "content": "Note: \"public\" exposes only the ALB. The instance/nodes have no public IP and no inbound SSH; admin access is still SSM Session Manager (EC2) or kubectl (EKS). To make a deployment internal-only later, redeploy with --deploy-mode private (default). See Deployment mode (DEPLOY_MODE) for the full mode comparison."
         }
+      ],
+      "anchor": "public-deployment-quickstart",
+      "subAnchors": [
+        "prerequisites-both-targets",
+        "1-deploy-in-public-mode",
+        "2-get-the-url",
+        "3-initialize-the-platform"
       ]
     },
     {
@@ -473,7 +492,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode private \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode private \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
+          "content": "# EC2 — single Minikube instance behind an internal ALB\ncd deploy/aws/ec2\nbash bin/setup.sh --deploy-mode private \\\n  --key-pair my-keypair \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx\n\n# EKS — managed Kubernetes (Auto Mode) behind an internal ALB Ingress\ncd deploy/aws/eks\nbash bin/setup.sh --deploy-mode private \\\n  --domain pipeline.example.com \\\n  --hosted-zone-id Z1234567890 \\\n  --ghcr-token ghp_xxxxxxxxxxxx",
           "language": "bash"
         },
         {
@@ -515,6 +534,13 @@ export const deploymentTopic: HelpTopic = {
           "type": "note",
           "content": "Note: private mode also wires CodeBuild into the VPC (PIPELINE_VPC_ID / SUBNET_IDS from the foundation VPC) so it can reach the internal ALB and pull plugin images over https://<domain>/v2/. You still supply egress (NAT / package mirrors) for build dependencies. See Deployment mode (DEPLOY_MODE) for the full comparison."
         }
+      ],
+      "anchor": "private-deployment-quickstart",
+      "subAnchors": [
+        "prerequisites-both-targets-1",
+        "1-deploy-in-private-mode",
+        "2-get-the-url-1",
+        "3-initialize-the-platform-1"
       ]
     },
     {
@@ -551,7 +577,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/aws/ec2\n\naws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DeployMode=private \\\n    DomainName=pipeline.example.com \\\n    HostedZoneId=Z1234567890 \\\n    KeyPairName=my-keypair \\\n    GhcrToken=ghp_xxxxxxxxxxxx \\\n  --capabilities CAPABILITY_IAM",
+          "content": "cd deploy/aws/ec2\n\naws cloudformation deploy \\\n  --stack-name pipeline-builder \\\n  --template-file template.yaml \\\n  --parameter-overrides \\\n    DeployMode=private \\\n    DomainName=pipeline.example.com \\\n    HostedZoneId=Z1234567890 \\\n    KeyPairName=my-keypair \\\n    GhcrToken=ghp_xxxxxxxxxxxx \\\n  --capabilities CAPABILITY_IAM\n# (DeployMode=public for an internet-facing ALB; domain + zone still required.)",
           "language": "bash"
         },
         {
@@ -843,7 +869,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "docker system prune -af --filter \"until=168h\"",
+          "content": "# /etc/cron.weekly/docker-prune\ndocker system prune -af --filter \"until=168h\"",
           "language": "bash"
         },
         {
@@ -856,7 +882,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "INSTANCE_ID=$(curl -s -H \"X-aws-ec2-metadata-token: $(curl -s -X PUT \\\n  http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')\" \\\n  http://169.254.169.254/latest/meta-data/instance-id)\n\nVOL_ID=$(aws ec2 describe-volumes \\\n  --filters \"Name=attachment.instance-id,Values=$INSTANCE_ID\" \"Name=tag:Name,Values=*data*\" \\\n  --query 'Volumes[0].VolumeId' --output text)\n\naws ec2 modify-volume --volume-id $VOL_ID --size 740\n\nwatch -n5 \"aws ec2 describe-volumes-modifications --volume-ids $VOL_ID \\\n  --query 'VolumesModifications[0].ModificationState' --output text\"\n\nDEVICE=$(lsblk -no PKNAME $(findmnt -n -o SOURCE /opt/pipeline))\nPART=$(lsblk -no PARTNUM $(findmnt -n -o SOURCE /opt/pipeline) 2>/dev/null)\n[ -n \"$PART\" ] && sudo growpart /dev/$DEVICE $PART\nsudo xfs_growfs /opt/pipeline    # XFS filesystem\n\ndf -h /opt/pipeline",
+          "content": "# 1. Find the data volume ID\nINSTANCE_ID=$(curl -s -H \"X-aws-ec2-metadata-token: $(curl -s -X PUT \\\n  http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')\" \\\n  http://169.254.169.254/latest/meta-data/instance-id)\n\nVOL_ID=$(aws ec2 describe-volumes \\\n  --filters \"Name=attachment.instance-id,Values=$INSTANCE_ID\" \"Name=tag:Name,Values=*data*\" \\\n  --query 'Volumes[0].VolumeId' --output text)\n\n# 2. Expand to desired size (e.g., 740 GiB for prebuilt without cleanup)\naws ec2 modify-volume --volume-id $VOL_ID --size 740\n\n# 3. Wait for modification to complete (~30s)\nwatch -n5 \"aws ec2 describe-volumes-modifications --volume-ids $VOL_ID \\\n  --query 'VolumesModifications[0].ModificationState' --output text\"\n# Wait until it shows \"optimizing\" or \"completed\"\n\n# 4. Grow the partition and filesystem (on the EC2 instance)\nDEVICE=$(lsblk -no PKNAME $(findmnt -n -o SOURCE /opt/pipeline))\nPART=$(lsblk -no PARTNUM $(findmnt -n -o SOURCE /opt/pipeline) 2>/dev/null)\n[ -n \"$PART\" ] && sudo growpart /dev/$DEVICE $PART\nsudo xfs_growfs /opt/pipeline    # XFS filesystem\n# or: sudo resize2fs $(findmnt -n -o SOURCE /opt/pipeline)   # ext4 filesystem\n\n# 5. Verify\ndf -h /opt/pipeline",
           "language": "bash"
         },
         {
@@ -898,7 +924,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "aws ssm start-session --target <instance-id>   # then: sudo tail -f /var/log/user-data.log\n\naws ssm start-session --target <instance-id>   # then: sudo -u minikube kubectl get pods -n pipeline-builder",
+          "content": "# Watch bootstrap progress\naws ssm start-session --target <instance-id>   # then: sudo tail -f /var/log/user-data.log\n\n# Check pods\naws ssm start-session --target <instance-id>   # then: sudo -u minikube kubectl get pods -n pipeline-builder",
           "language": "bash"
         },
         {
@@ -959,7 +985,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "aws ssm start-session --target <instance-id>   # then, on the instance:\n\nsudo bash /opt/pipeline/pipeline-builder/deploy/aws/ec2/bin/startup.sh\n\nsudo bash /opt/pipeline/pipeline-builder/deploy/aws/ec2/bin/shutdown.sh\n\nsudo -u minikube kubectl get pods -n pipeline-builder",
+          "content": "aws ssm start-session --target <instance-id>   # then, on the instance:\n\n# Start (after bootstrap or reboot)\nsudo bash /opt/pipeline/pipeline-builder/deploy/aws/ec2/bin/startup.sh\n\n# Stop\nsudo bash /opt/pipeline/pipeline-builder/deploy/aws/ec2/bin/shutdown.sh\n\n# Check pod status\nsudo -u minikube kubectl get pods -n pipeline-builder",
           "language": "bash"
         },
         {
@@ -1004,6 +1030,21 @@ export const deploymentTopic: HelpTopic = {
           "content": "aws cloudformation delete-stack --stack-name pipeline-builder\naws cloudformation wait stack-delete-complete --stack-name pipeline-builder",
           "language": "bash"
         }
+      ],
+      "anchor": "ec2",
+      "subAnchors": [
+        "prerequisites",
+        "deploy",
+        "parameters",
+        "storage-requirements",
+        "expanding-ebs-volume",
+        "what-happens",
+        "post-deploy",
+        "scripts",
+        "security",
+        "tls",
+        "deployment-mode-deploy-mode",
+        "teardown"
       ]
     },
     {
@@ -1220,7 +1261,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl get pods -n pipeline-builder -w\n\nkubectl rollout status deploy/nginx deploy/platform deploy/pipeline deploy/plugin -n pipeline-builder\n\nkubectl exec -it deploy/platform -n pipeline-builder -- /bin/sh",
+          "content": "# Watch the rollout reach a steady state\nkubectl get pods -n pipeline-builder -w\n\n# Wait on the gateway + core services\nkubectl rollout status deploy/nginx deploy/platform deploy/pipeline deploy/plugin -n pipeline-builder\n\n# Shell into a running pod (platform)\nkubectl exec -it deploy/platform -n pipeline-builder -- /bin/sh",
           "language": "bash"
         },
         {
@@ -1461,7 +1502,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "AI_DEFAULT_MODEL and AI_FAILOVER_PROVIDERS to the self-hosted model, and the dashboard's AI pickers follow that default, so Bedrock serves only requests where a user explicitly picks it. After your quality check, set AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS to amazon-bedrock (and AI_DEFAULT_MODEL to a listed profile, or leave it \"\" for the first) in k8s/pipeline.yaml, k8s/plugin.yaml and k8s/ask-agent.yaml. Don't set them in .env: the manifest entries win over .env, and .env also reaches message and reporting, which have no Bedrock route, so phase 4 refuses them there. Then set ASK_SCHEDULE_ENABLED=false so the business-hours schedule stops waking ask-model, and scale it to 0 (kubectl scale deploy/ask-model --replicas=0 -n pipeline-builder). Its Deployment sets no replicas, so the scale survives later applies."
+          "content": "AI_DEFAULT_MODEL and AI_FAILOVER_PROVIDERS to the self-hosted model, and the dashboard's AI pickers follow that default, so Bedrock serves only requests where a user explicitly picks it. After your quality check, follow Switch Ask to Bedrock below."
         },
         {
           "type": "text",
@@ -1473,6 +1514,78 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "Switch Ask to Bedrock"
+        },
+        {
+          "type": "text",
+          "content": "Ask ships on the self-hosted model. Bedrock is ready for it once AI_BEDROCK_PROFILES is granted (steps 1-2 above); moving the default is a deliberate change, made in the manifests after a quality check — never in .env (the manifest entries win over app-env, .env also reaches message and reporting, which have no Bedrock route, and phase 4 refuses the keys there)."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Network. Nothing to do: allow-ask-agent-external-egress (and"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "allow-plugin-external-egress, allow-pipeline-external-egress) already open the EKS Pod Identity agent, 169.254.170.23/32 on TCP 80, so the pods can fetch the role's credentials. Without that leg every Bedrock call times out fetching credentials."
+        },
+        {
+          "type": "list",
+          "items": [
+            "The three pins, in k8s/ask-agent.yaml (and in k8s/pipeline.yaml /"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "k8s/plugin.yaml if drafts move too): AI_DEFAULT_PROVIDER to amazon-bedrock, AI_DEFAULT_MODEL to a profile from AI_BEDROCK_PROFILES (or \"\" for the first), and AI_FAILOVER_PROVIDERS to amazon-bedrock — or \"\", which next to a pinned default means no failover at all. Phase 5 refuses an empty AI_DEFAULT_PROVIDER."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Timeouts back to the defaults. The self-hosted values are sized for a"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "32B model on an L4 GPU. On Bedrock, remove the AI_REQUEST_TIMEOUT_MS (600000) and SSE_STREAM_TIMEOUT_MS (840000) entries from the switched manifests so the defaults apply: AI_REQUEST_TIMEOUT_MS = 120000 and SSE_STREAM_TIMEOUT_MS = 300000. A stalled call then fails in two minutes instead of ten."
+        },
+        {
+          "type": "list",
+          "items": [
+            "Remove the self-hosted model instead of scaling it to 0, once no"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "service still pins openai-compatible. While pipeline or plugin still draft on it, keep it. Delete the OPENAI_COMPATIBLE_* env entries (OPENAI_COMPATIBLE_BASE_URL, OPENAI_COMPATIBLE_MODELS, OPENAI_COMPATIBLE_CONTEXT_TOKENS) from the switched manifests, and remove ask-model.yaml and ask-model-schedule.yaml from k8s/kustomization.yaml. Removing a resource from the kustomization does not delete the live objects, so delete them once: kubectl -n pipeline-builder delete -f k8s/ask-model-schedule.yaml -f k8s/ask-model.yaml. The ask-model-gpu NodePool then has nothing to schedule and Karpenter removes the GPU node. A Deployment scaled to 0 instead would still be re-applied, its CronJobs would wake it, and ASK_SCHEDULE_* would keep describing a window for a model nobody uses."
+        },
+        {
+          "type": "list",
+          "items": [
+            "The quota cost changes. The self-hosted provider has AI_MODEL_WEIGHTS"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "weight 0, so Ask costs no aiCalls today. A Bedrock model has weight 1: a how-to answer costs 1 aiCall and an agent turn up to 3 aiCalls (the turn plus up to ASK_MAX_TURN_GENERATIONS = 2 drafting generations). The Developer tier's 20 aiCalls is therefore about 7 turns a period. Check the tiers in Quotas fit, and watch AiCallsQuotaDenialsHigh."
+        },
+        {
+          "type": "list",
+          "items": [
+            "The deploy contract. test/deploy-contracts/test/ai-default-provider-contract.test.ts"
+          ]
+        },
+        {
+          "type": "text",
+          "content": "asserts the pins from one constant: change EKS_ASK_PIN to { provider: 'amazon-bedrock', model: '<profile>' } in the same change. Then restart the switched services."
+        },
+        {
+          "type": "text",
+          "content": "aws/ec2 cannot make this switch: it has no Bedrock grant."
+        },
+        {
+          "type": "text",
           "content": "Expanding EKS Storage"
         },
         {
@@ -1481,7 +1594,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl patch pvc postgres-data -n pipeline-builder \\\n  -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"30Gi\"}}}}'",
+          "content": "kubectl patch pvc postgres-data -n pipeline-builder \\\n  -p '{\"spec\":{\"resources\":{\"requests\":{\"storage\":\"30Gi\"}}}}'\n# the EBS CSI driver expands the volume + filesystem online (gp3) — no pod restart needed",
           "language": "bash"
         },
         {
@@ -1568,7 +1681,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "kubectl get pods,svc -n pipeline-builder\n\nkubectl logs -f deploy/nginx -n pipeline-builder",
+          "content": "# Pod / service status\nkubectl get pods,svc -n pipeline-builder\n\n# Tail logs for a service\nkubectl logs -f deploy/nginx -n pipeline-builder",
           "language": "bash"
         },
         {
@@ -1596,6 +1709,23 @@ export const deploymentTopic: HelpTopic = {
           "type": "note",
           "content": "EBS volumes on the pb-ebs (Retain) StorageClass are not auto-deleted (they're reported at the end). Remove leftovers manually if you don't need the data."
         }
+      ],
+      "anchor": "eks",
+      "subAnchors": [
+        "prerequisites-1",
+        "deploy-1",
+        "parameters-1",
+        "deployment-mode-deploy-mode-1",
+        "phases",
+        "post-deploy-1",
+        "storage-requirements-1",
+        "switch-ask-to-bedrock",
+        "expanding-eks-storage",
+        "eks-vs-the-other-k8s-targets",
+        "scripts-1",
+        "monitoring",
+        "tls-renewal",
+        "teardown-1"
       ]
     },
     {
@@ -1608,7 +1738,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "bash bin/setup.sh --key-pair my-keypair --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx\n\nbash bin/setup.sh --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx --no-email",
+          "content": "# EC2 — SES is provisioned by default\nbash bin/setup.sh --key-pair my-keypair --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx\n\n# EKS — pass --no-email to opt out\nbash bin/setup.sh --domain pipeline.example.com \\\n  --hosted-zone-id Z123 --ghcr-token ghp_xxx --no-email",
           "language": "bash"
         },
         {
@@ -1806,6 +1936,12 @@ export const deploymentTopic: HelpTopic = {
           "type": "note",
           "content": "Superadmin email. If you replace admin@internal in BOOTSTRAP_SUPERADMIN_EMAILS with a real address so notifications reach a person, add it rather than replacing (fresh installs need admin@internal), and register that account yourself first: any account that registers with a listed email is promoted to superadmin on registration."
         }
+      ],
+      "anchor": "email-ses",
+      "subAnchors": [
+        "verification-the-ses-sandbox",
+        "bounce-complaint-tracking",
+        "going-to-production"
       ]
     },
     {
@@ -1826,7 +1962,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy\n\nbash bin/init-platform.sh ec2         # EC2 (resolves URL from the pipeline-builder stack)\nbash bin/init-platform.sh eks         # EKS (port-forwards svc/nginx via kubectl)\nbash bin/init-platform.sh docker       # Docker Compose\nbash bin/init-platform.sh minikube    # Minikube\n\nexport PLATFORM_BASE_URL=https://pipeline.example.com\nexport PLATFORM_IDENTIFIER=admin@internal\nexport PLATFORM_PASSWORD='<a strong secret you generate>'\nbash bin/init-platform.sh ec2\n\nPLUGIN_BUILD_STRATEGY=prebuilt bash bin/init-platform.sh ec2\n\nPLUGIN_BUILD_STRATEGY=prebuilt PLUGIN_CATEGORY=infrastructure,language bash bin/init-platform.sh ec2\n\nPARALLEL_JOBS=2 bash bin/init-platform.sh docker\n\nPLUGIN_BUILD_STRATEGY=prebuilt FORCE_REBUILD=true bash bin/init-platform.sh ec2\n\nbash bin/init-platform.sh --force ec2\n\n./deploy/bin/init-platform.sh --cleanup docker\n./deploy/bin/load-plugins.sh --rebuild --cleanup\n\nsudo -u minikube PLATFORM_BASE_URL=https://your-ip bash /opt/pipeline/pipeline-builder/deploy/bin/init-platform.sh ec2\nsudo -u minikube PLATFORM_BASE_URL=https://your-ip bash /opt/pipeline/pipeline-builder/deploy/bin/init-platform.sh --cleanup ec2",
+          "content": "cd deploy\n\n# Prompts for build strategy + categories. Admin creds come from PLATFORM_IDENTIFIER /\n# PLATFORM_PASSWORD (defaulting if unset — export real values on ec2/eks)\nbash bin/init-platform.sh ec2         # EC2 (resolves URL from the pipeline-builder stack)\nbash bin/init-platform.sh eks         # EKS (port-forwards svc/nginx via kubectl)\nbash bin/init-platform.sh docker       # Docker Compose\nbash bin/init-platform.sh minikube    # Minikube\n\n# Non-interactive\nexport PLATFORM_BASE_URL=https://pipeline.example.com\nexport PLATFORM_IDENTIFIER=admin@internal\nexport PLATFORM_PASSWORD='<a strong secret you generate>'\nbash bin/init-platform.sh ec2\n\n# Non-interactive with prebuilt images\nPLUGIN_BUILD_STRATEGY=prebuilt bash bin/init-platform.sh ec2\n\n# Non-interactive with prebuilt + specific categories\nPLUGIN_BUILD_STRATEGY=prebuilt PLUGIN_CATEGORY=infrastructure,language bash bin/init-platform.sh ec2\n\n# Control upload parallelism (default: 4, auto-lowered to 1 for prebuilt)\nPARALLEL_JOBS=2 bash bin/init-platform.sh docker\n\n# Force rebuild all prebuilt images even if image.tar exists\nPLUGIN_BUILD_STRATEGY=prebuilt FORCE_REBUILD=true bash bin/init-platform.sh ec2\n\n# Force a from-scratch rebuild of the base images AND the CodeBuild bootstrap\n# image, bypassing the docker-cache / registry-tag skips (equivalent to\n# FORCE_REBUILD=true plus --force/FORCE_PUSH on the bootstrap build)\nbash bin/init-platform.sh --force ec2\n\n# Clean up plugin.zip and image.tar after upload (reclaim disk space)\n./deploy/bin/init-platform.sh --cleanup docker\n./deploy/bin/load-plugins.sh --rebuild --cleanup\n\n# EC2 with sudo (required for minikube user context)\nsudo -u minikube PLATFORM_BASE_URL=https://your-ip bash /opt/pipeline/pipeline-builder/deploy/bin/init-platform.sh ec2\nsudo -u minikube PLATFORM_BASE_URL=https://your-ip bash /opt/pipeline/pipeline-builder/deploy/bin/init-platform.sh --cleanup ec2",
           "language": "bash"
         },
         {
@@ -1938,7 +2074,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/bin\n\nDEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth\n\nDEPLOY_TARGET=ec2 ./load-plugins.sh --category toolchain",
+          "content": "cd deploy/bin\n\n# Build the release: the bootstrap (grype-gated, pushed to library/), then\n# cdk-synth FROM it by digest — and save both image.tars\nDEPLOY_TARGET=ec2 ./build-plugin-images.sh --only pipeline-bootstrap,cdk-synth\n\n# Upload both halves (pipeline-bootstrap first)\nDEPLOY_TARGET=ec2 ./load-plugins.sh --category toolchain",
           "language": "bash"
         },
         {
@@ -2021,7 +2157,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager auth login --no-verify-ssl\n\nexport PLATFORM_PASSWORD='…'\n\npipeline-manager infra store-token --expires-days 30 --region us-east-1\n\npipeline-manager infra store-token --scope registry:push --region us-east-1\n\npipeline-manager infra store-token --scope pipeline_registry:write --region us-east-1\n\npipeline-manager infra store-token --scope reporting:ingest --region us-east-1",
+          "content": "# First sign in (browser device flow — prints a code, no password on the CLI).\n# The session is stored per-platform, so store-token picks it up automatically.\npipeline-manager auth login --no-verify-ssl\n\n# Issuing a service-account key is step-up gated. In a terminal, store-token asks\n# you to approve in the browser (--step-up auto, the default); in CI export\n# PLATFORM_PASSWORD (keep it out of shell history). --step-up totp prompts for an\n# authenticator code instead.\nexport PLATFORM_PASSWORD='…'\n\n# 1. The org's platform automation credential (synth/deploy, plugin lookup,\n#    run-time vulnerability check — the Pipeline Automation Role, not org admin)\npipeline-manager infra store-token --expires-days 30 --region us-east-1\n\n# 2. The CI registry credential CodeBuild presents as Basic auth (REQUIRED:\n#    synth wires this secret into every build image's pull credentials)\npipeline-manager infra store-token --scope registry:push --region us-east-1\n\n# 3. The pipeline-registration credential (the synth registers its step manifest;\n#    without it the synth skips registering and warns)\npipeline-manager infra store-token --scope pipeline_registry:write --region us-east-1\n\n# 4. The event-ingestion credential\npipeline-manager infra store-token --scope reporting:ingest --region us-east-1",
           "language": "bash"
         },
         {
@@ -2210,7 +2346,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "aws cloudformation describe-stacks --stack-name pipeline-builder-reporting-<orgId> \\\n  --query 'Stacks[0].StackStatus' --output text\n\naws events describe-rule --name pipeline-builder-events-<orgId>\naws lambda get-function --function-name pipeline-builder-events-<orgId> --query 'Configuration.LastModified'",
+          "content": "# Check the connector's stack (reporting-only shown; with a runner: pipeline-builder-runner-<connectorId>)\naws cloudformation describe-stacks --stack-name pipeline-builder-reporting-<orgId> \\\n  --query 'Stacks[0].StackStatus' --output text\n\n# Check the rule and the events Lambda (their names end with the connector's suffix)\naws events describe-rule --name pipeline-builder-events-<orgId>\naws lambda get-function --function-name pipeline-builder-events-<orgId> --query 'Configuration.LastModified'",
           "language": "bash"
         },
         {
@@ -2271,7 +2407,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager audit stacks --region us-east-1\n\npipeline-manager audit stacks --region us-east-1 --json\n\npipeline-manager audit stacks --org <orgId> --region us-east-1 --json\n\npipeline-manager audit stacks --profile production --region us-east-1",
+          "content": "# Audit your org in one region\npipeline-manager audit stacks --region us-east-1\n\n# JSON output (suitable for piping into jq / cron alerting)\npipeline-manager audit stacks --region us-east-1 --json\n\n# Another org's registry — only for a credential the platform lets list it (a system admin)\npipeline-manager audit stacks --org <orgId> --region us-east-1 --json\n\n# With a specific AWS profile\npipeline-manager audit stacks --profile production --region us-east-1",
           "language": "bash"
         },
         {
@@ -2342,7 +2478,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "0 6 * * * deploy-bot pipeline-manager audit stacks --region us-east-1 --json > /var/log/pb-audit.json || alert-on-call \"pipeline-builder drift detected\"",
+          "content": "# /etc/cron.d/pipeline-builder-audit\n0 6 * * * deploy-bot pipeline-manager audit stacks --region us-east-1 --json > /var/log/pb-audit.json || alert-on-call \"pipeline-builder drift detected\"",
           "language": "bash"
         },
         {
@@ -2372,6 +2508,22 @@ export const deploymentTopic: HelpTopic = {
             "Mid-deploy states — only *_COMPLETE statuses are considered active. A stack stuck in CREATE_IN_PROGRESS or ROLLBACK_FAILED will look like a missing stack."
           ]
         }
+      ],
+      "anchor": "post-deploy-steps",
+      "subAnchors": [
+        "1-initialize-the-platform",
+        "environment-variables",
+        "build-the-managed-toolchain-release",
+        "2-store-service-credentials",
+        "3-set-up-the-account-connector-reporting",
+        "what-is-and-isn-t-forwarded-to-the-platform",
+        "4-verify-reporting",
+        "how-reporting-works",
+        "drift-detection-audit-stacks",
+        "usage",
+        "exit-codes",
+        "remediation",
+        "what-it-doesn-t-catch"
       ]
     },
     {
@@ -2388,7 +2540,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --dry-run   # the plan + exact IAM, no calls\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2",
+          "content": "# In the pipelines' account, with that account's credentials:\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --dry-run   # the plan + exact IAM, no calls\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2",
           "language": "bash"
         },
         {
@@ -3018,7 +3170,7 @@ export const deploymentTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade --dry-run\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade\npipeline-manager infra setup-account --region us-east-1 --self-upgrade --self-upgrade-min-release-age 72   # only releases at least 3 days old",
+          "content": "# With credentials for the connector's account, as an update of the existing connector (re-state its other flags):\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade --dry-run\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --self-upgrade\npipeline-manager infra setup-account --region us-east-1 --self-upgrade --self-upgrade-min-release-age 72   # only releases at least 3 days old",
           "language": "bash"
         },
         {
@@ -3428,6 +3580,38 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "The pipeline must already be deployed in the target account. --stop also stops the execution the Re-run started and waits for stopped; --teardown finally runs remove-account (it does not run after a failure; the script prints the command instead). --name (default smoke), --regions, --allowed-prefixes and --step-up are passed to setup-account; RUNNER_SMOKE_PM points it at a local build (node packages/pipeline-manager/dist/index.js). The token is read from PLATFORM_TOKEN (or PLATFORM_TOKEN_FILE) and reaches curl on stdin, never on a command line; the connector's endpoint is never printed, and every relayed line has the token and any Function URL or API Gateway host masked."
         }
+      ],
+      "anchor": "cross-account-connector",
+      "subAnchors": [
+        "one-connector-per-aws-account-per-organization",
+        "linking-pipelines-to-connectors",
+        "the-account-connectors-page",
+        "a-run-request-end-to-end",
+        "trust-model",
+        "threats-and-mitigations",
+        "finding-the-pipeline-tag-lookup",
+        "the-stack",
+        "endpoint-protection-function-url-or-api-gateway",
+        "how-install-works",
+        "without-the-platform-pipeline-run-pipeline-stop",
+        "teardown-2",
+        "connector-metrics-and-alerts",
+        "deploying-a-pipeline-through-a-connector",
+        "trust-model-1",
+        "threats-and-mitigations-1",
+        "what-deploy-adds-to-the-stack",
+        "turning-deploys-on",
+        "the-default-connector",
+        "purging-a-deployed-pipeline",
+        "self-upgrade-opt-in",
+        "turning-it-on",
+        "upgrading-from-the-dashboard",
+        "what-the-upgrade-job-does",
+        "result-codes",
+        "upgrading-by-hand",
+        "checking-an-upgrade-first-infra-upgrade-check",
+        "trust-model-2",
+        "two-account-smoke-test"
       ]
     },
     {
@@ -3596,6 +3780,11 @@ export const deploymentTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "report-api-endpoints",
+      "subAnchors": [
+        "pipeline-execution-reports",
+        "plugin-reports"
       ]
     },
     {
@@ -3667,7 +3856,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "After every provision the setup scripts run deploy/bin/post-provision-smoke.sh: a test alert through Alertmanager to Slack, a test email through platform, the managed toolchain default, and a probe that a connection the NetworkPolicies deny is actually denied. There is no CodePipeline check: the platform holds no CodePipeline access (deploy/bin/runner-smoke.sh covers the connector path). Its warnings are non-fatal — read the summary line."
         }
-      ]
+      ],
+      "anchor": "access-points"
     },
     {
       "id": "file-structure",
@@ -3705,7 +3895,8 @@ export const deploymentTopic: HelpTopic = {
           "type": "text",
           "content": "</details>"
         }
-      ]
+      ],
+      "anchor": "file-structure"
     },
     {
       "id": "troubleshooting",
@@ -3780,7 +3971,8 @@ export const deploymentTopic: HelpTopic = {
             "Verify pipeline was deployed after infra setup-account. A pipeline with no pipeline_registry row registers itself on its first event; if it doesn't, the reporting log says Skipped events for unregistered pipeline ids (the pipeline is deleted, belongs to another org, or the pipeline service was unreachable)"
           ]
         }
-      ]
+      ],
+      "anchor": "troubleshooting"
     }
   ],
   "sourceDoc": "docs/aws-deployment.md"

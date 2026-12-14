@@ -1,6 +1,6 @@
 // GENERATED FROM docs/environment-variables.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 1e1b3609e16cf862dd758c3e8f236c9482427490ef511f90406b593157351a3a
+// SOURCE-SHA256: 393af02549b35d716b3b6f677adc90baff8481661e495f633731ab580f8e4582
 // SPDX-License-Identifier: Apache-2.0
 import { FileCode } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Complete reference for every environment variable across the Pipeline Builder services."
         }
-      ]
+      ],
+      "anchor": "environment-variables"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const envVariablesTopic: HelpTopic = {
             "A malformed or out-of-range value refuses to start, it is never silently replaced by the default. The api services check every variable read by the time they start listening and exit naming each bad one. Every service — platform included — reads every one of its knobs at boot for that check, including those it otherwise reads per request, per sweep or on first use: its own settings (a read-every-setting / readEvery…Setting function called before it listens) and those of the shared packages it uses (api-core, api-server, pipeline-core, pipeline-data, ai-core — read by api-server's startServer, or by the service's own read-all). So a bad value refuses the boot even for a knob that is first used long after start-up; the pipeline service's connector settings (see Scaling & multi-replica) included. (Only a value changed in a running process's environment, which no deployment does, could still be read after the check: it logs Invalid environment variable … once and uses the default.) A few settings fall back instead, and their rows say so. The CLI, the Lambdas and the CDK app refuse immediately; the frontend fails next build for a bad NEXT_PUBLIC_* value and checks its server-side values when the server starts. Booleans accept true/false, 1/0, yes/no and on/off (any case); an unset or blank variable takes its default."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -65,7 +67,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "note",
           "content": "Security: generate JWT secrets with openssl rand -base64 32. Never commit .env files to version control."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -81,7 +84,8 @@ export const envVariablesTopic: HelpTopic = {
             "Secrets should not travel as plain env. Provision them as sealed secrets or from SSM, and mount them."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -102,7 +106,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Use the Table of Contents below to jump to a section."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "table-of-contents",
@@ -134,7 +139,8 @@ export const envVariablesTopic: HelpTopic = {
             "CLI (pipeline-manager) -- Environment the CLI reads"
           ]
         }
-      ]
+      ],
+      "anchor": "table-of-contents"
     },
     {
       "id": "core",
@@ -200,7 +206,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "core"
     },
     {
       "id": "authentication",
@@ -1248,6 +1255,20 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "authentication",
+      "subAnchors": [
+        "user-token-signing-es256-platform-only",
+        "multi-team-secret-encryption",
+        "audit-tamper-evidence",
+        "multi-team-rls-context",
+        "multi-team-alert-webhook-relay",
+        "ops-team-slack-alert-delivery",
+        "oauth-social-login-optional",
+        "device-authorization-cli-sign-in",
+        "cli-version-pipeline-manager",
+        "passkeys-webauthn",
+        "authenticator-app-totp"
       ]
     },
     {
@@ -1581,6 +1602,11 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Impersonation needs Redis on every service. A service that cannot read Redis rejects impersonation tokens, because it could not tell whether the session was ended. Ordinary sessions are unaffected."
         }
+      ],
+      "anchor": "postgresql",
+      "subAnchors": [
+        "mongodb",
+        "redis"
       ]
     },
     {
@@ -1960,6 +1986,11 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "docker-registry",
+      "subAnchors": [
+        "registry-garbage-collection",
+        "plugin-image-signing-cosign-image-registry-signs-plugin-verifies"
       ]
     },
     {
@@ -2598,6 +2629,12 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "plugin-builds",
+      "subAnchors": [
+        "how-the-build-runs",
+        "why-rootless-buildkit",
+        "build-queue"
       ]
     },
     {
@@ -3189,7 +3226,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Per-call increments to /quotas/:orgId/increment cap amount at 1000 — bounds the per-request blast radius from a buggy or malicious caller."
         }
-      ]
+      ],
+      "anchor": "quotas-rate-limiting"
     },
     {
       "id": "plugin-ecosystem",
@@ -3423,7 +3461,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "plugin-ecosystem"
     },
     {
       "id": "service-discovery",
@@ -3618,7 +3657,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "service-discovery"
     },
     {
       "id": "messaging-attachments",
@@ -3716,7 +3756,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Attachments are validated against a MIME allow-list (common images + documents; no executables/scripts/HTML). Downloads are auth-gated and inherit the parent message's visibility, so a per-user targeted message's attachment stays private to its target. Blobs are reclaimed when a message is hard-purged by the retention sweep."
         }
-      ]
+      ],
+      "anchor": "messaging-attachments"
     },
     {
       "id": "compliance",
@@ -3782,7 +3823,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "compliance"
     },
     {
       "id": "email",
@@ -3852,7 +3894,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "For AWS SES: set EMAIL_PROVIDER=ses with SES_REGION (and SES_CONFIGURATION_SET for bounce tracking). On the AWS targets leave SES_ACCESS_KEY_ID / SES_SECRET_ACCESS_KEY blank so the instance role or Pod Identity signs; set them only for static-credential SES elsewhere. See Notifications → SES on the AWS targets."
         }
-      ]
+      ],
+      "anchor": "email"
     },
     {
       "id": "billing",
@@ -4170,6 +4213,12 @@ export const envVariablesTopic: HelpTopic = {
           "type": "note",
           "content": "Money-movement caution: the credit drawdown is real billing behavior. Keep BILLING_METERING_ENABLED=false until AWS_MARKETPLACE_DIMENSION_PRICE_MAP is validated (use the dry-run), and note that withholding offsets metered add-on usage only — plan-level reductions belong to AWS Marketplace private offers."
         }
+      ],
+      "anchor": "billing",
+      "subAnchors": [
+        "stripe-billing-provider-stripe",
+        "discounts",
+        "aws-marketplace-metering-credit-realization"
       ]
     },
     {
@@ -4503,7 +4552,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Billing computes the effective window (tierBase + Σ pack grant, -1 = unlimited passthrough) and pushes it to the reporting service (PUT /reports/internal/retention-sync/:orgId, writing dora_settings). The per-org report-query window tracks this effective retention (min(730, orgRetentionDays), absolute ceiling 730 days); an unlimited-tier org queries up to the 730-day ceiling."
         }
-      ]
+      ],
+      "anchor": "reporting-dora"
     },
     {
       "id": "aws-cdk-codebuild",
@@ -4544,7 +4594,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "aws-cdk-codebuild"
     },
     {
       "id": "scaling-multi-replica-optional",
@@ -4760,7 +4811,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "scaling-multi-replica-optional"
     },
     {
       "id": "timeouts",
@@ -4897,6 +4949,11 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "No browser or loader request waits for that call. An approval returns once the publish finishes or after about 20 seconds, whichever is first; a longer publish carries on in the background and the request shows as publishing until it completes. A timeout or a 5xx from image-registry is retried with the approval kept; only a refusal (a conflict, a failed check, a missing image) hands the request back for a decision. registry_public_publish_duration_seconds{step} shows how long each step takes."
         }
+      ],
+      "anchor": "timeouts",
+      "subAnchors": [
+        "plugin-upload-timeout-chain",
+        "plugin-publication-timeout"
       ]
     },
     {
@@ -4973,7 +5030,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "caching"
     },
     {
       "id": "server-sent-events",
@@ -5054,7 +5112,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "server-sent-events"
     },
     {
       "id": "observability-logs",
@@ -5163,7 +5222,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "Loki itself runs with auth_enabled: true so each organization is a tenant — see Logs: Operating for the Loki-side settings that go with it."
         }
-      ]
+      ],
+      "anchor": "observability-logs"
     },
     {
       "id": "admin-consoles-infrastructure",
@@ -5297,7 +5357,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "The RustFS console is the one console that is not a path on the gateway, and cannot be made into one: its UI resolves the S3/admin API from window.location and then calls ROOT paths (GET / for ListBuckets, /<bucket>/... for objects, and /rustfs/admin/v3/* for the admin API), so it only works on an origin whose whole path space belongs to RustFS. Grafana (GF_SERVER_SERVE_FROM_SUB_PATH) and Kiali (server.web_root) rewrite their own API URLs; RustFS has no equivalent, and RUSTFS_CONSOLE_PREFIX=/rustfs is refused at startup (overlaps a reserved server route — /rustfs/* is its internode RPC namespace). So nginx fronts it on :9001, where the console lives at /rustfs/console/."
         }
-      ]
+      ],
+      "anchor": "admin-consoles-infrastructure"
     },
     {
       "id": "pagination-limits",
@@ -5353,7 +5414,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pagination-limits"
     },
     {
       "id": "ai-providers-optional",
@@ -5405,7 +5467,7 @@ export const envVariablesTopic: HelpTopic = {
             [
               "AI_BEDROCK_PROFILES",
               "—",
-              "Comma-separated Bedrock inference profile ids, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. Two effects. Services (via app-env): it is the explicit opt-in for Bedrock (see BEDROCK_ENABLED) and Bedrock's model list — exactly these profiles, in this order, so a picker can never offer a model the role cannot invoke. aws/eks setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh): grants the pipeline, plugin and ask-agent service accounts a Pod Identity role allowing only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through them (bedrock:InferenceProfileArn). The ARNs come from aws bedrock get-inference-profile, resolved in .env's AWS_REGION (the region the services call Bedrock in), so a us. profile's every destination region is covered. A global. profile (or one whose model ARNs carry no region) is refused and the phase stops. ARNs use the caller's partition. Phase 5 reads this value from .env itself, never from the shell, so --only-phase 5 works and a stale exported variable cannot grant anything. A changed list updates the policy (a new default version, dropping the oldest of IAM's five when needed). Removing it detaches and deletes the earlier grant on the next phase 5, and shutdown.sh deletes it too. Change it with --from-phase 4 --to-phase 5, then restart those three services. No Marketplace permissions: enable the Anthropic models (accept the agreement) once in the Bedrock console, and check the account's per-model tokens-per-minute quota is above 0. setup.sh refuses the grant unless each of the three manifests pins AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS to a non-empty value (an empty pin leaves the choice to the implicit default and failover chain instead of pinning it) and carries the AI_DEFAULT_MODEL pin. aws/ec2 has no Bedrock grant: its bootstrap / startup refuse this key."
+              "Comma-separated Bedrock inference profile ids, e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5. Two effects. Services (via app-env): it is the explicit opt-in for Bedrock (see BEDROCK_ENABLED) and Bedrock's model list — exactly these profiles, in this order, so a picker can never offer a model the role cannot invoke. aws/eks setup.sh phase 5 (deploy/aws/eks/bin/bedrock-grant.sh): grants the pipeline, plugin and ask-agent service accounts a Pod Identity role allowing only bedrock:InvokeModel / bedrock:InvokeModelWithResponseStream on these profiles, and on the foundation models behind them only through them (bedrock:InferenceProfileArn). The ARNs come from aws bedrock get-inference-profile, resolved in .env's AWS_REGION (the region the services call Bedrock in), so a us. profile's every destination region is covered. A global. profile (or one whose model ARNs carry no region) is refused and the phase stops. ARNs use the caller's partition. Phase 5 reads this value from .env itself, never from the shell, so --only-phase 5 works and a stale exported variable cannot grant anything. A changed list updates the policy (a new default version, dropping the oldest of IAM's five when needed). Removing it detaches and deletes the earlier grant on the next phase 5, and shutdown.sh deletes it too. Change it with --from-phase 4 --to-phase 5, then restart those three services. No Marketplace permissions: enable the Anthropic models (accept the agreement) once in the Bedrock console, and check the account's per-model tokens-per-minute quota is above 0. setup.sh refuses the grant unless each of the three manifests carries all three pins — AI_DEFAULT_PROVIDER, AI_FAILOVER_PROVIDERS and AI_DEFAULT_MODEL — with AI_DEFAULT_PROVIDER non-empty (empty would leave the choice to the first configured provider). An empty AI_FAILOVER_PROVIDERS is accepted next to a pinned default, because that means no failover; with no default it would be the implicit chain, which is refused. aws/ec2 has no Bedrock grant: its bootstrap / startup refuse this key."
             ],
             [
               "AI_MODEL",
@@ -5714,7 +5776,7 @@ export const envVariablesTopic: HelpTopic = {
           "rows": [
             [
               "ASK_SCHEDULE_ENABLED",
-              "true runs the window; false applies both CronJobs suspended, leaving the model up permanently. Must be exactly true or false — any other value fails the deploy rather than being read as false and silently suspending the schedule. Defaults to true on eks, false on ec2."
+              "true runs the window; false applies both CronJobs suspended, leaving the model up permanently. Must be exactly true or false — any other value fails the deploy rather than being read as false and silently suspending the schedule. Defaults to true on both AWS targets."
             ],
             [
               "ASK_SCHEDULE_TIMEZONE",
@@ -5759,7 +5821,7 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "Two consequences worth knowing before enabling it. Outside the window ask-model has no replicas, so Ask's model calls fail — they do not queue, and nothing wakes the model on demand (ask-agent itself stays up and its non-model routes keep working). The failure is at least explained: the ask service reads these same three variables and answers 503 with \"The Ask assistant's self-hosted model runs 07:45-17:00 UTC and is switched off right now\", rather than surfacing the raw AI_APICallError: Cannot connect to API: other side closed it used to. That notice is deliberately narrow — it appears only when the self-hosted provider failed to connect and a schedule is configured, so a cloud provider's outage is never misattributed to the window, and a model that is unreachable inside its window is reported as \"scheduled to be running now ... may still be starting up\" instead."
+          "content": "Two consequences worth knowing before enabling it. Outside the window ask-model has no replicas, so Ask's model calls fail — they do not queue, and nothing wakes the model on demand (ask-agent itself stays up and its non-model routes keep working). The failure is at least explained: the ask service reads these same three variables and answers 503 with \"The Ask assistant's self-hosted model runs 07:45-17:00 EST and is switched off right now\" (the window, 07:45-17:00 in ASK_SCHEDULE_TIMEZONE — default America/New_York — named by the zone's current abbreviation), rather than surfacing the raw AI_APICallError: Cannot connect to API: other side closed it used to. That notice is deliberately narrow — it appears only when the self-hosted provider failed to connect and a schedule is configured, so a cloud provider's outage is never misattributed to the window, and a model that is unreachable inside its window is reported as \"scheduled to be running now ... may still be starting up\" instead."
         },
         {
           "type": "text",
@@ -5771,12 +5833,29 @@ export const envVariablesTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "A failed scale-up is not alerted: neither tree runs kube-state-metrics, so if the GPU cannot be provisioned (no capacity, a vCPU quota) Ask is unavailable for the day and the first signal is a user's question failing. kubectl -n pipeline-builder get job is the manual check; both CronJobs retain 3 failed jobs for it."
+          "content": "A failed scale-up is alerted, through kube-state-metrics on both AWS targets: a failed up-job fires CronJobRunFailed, and a model that should be up (spec.replicas >= 1) with no available replica for 45 minutes — a GPU that cannot be provisioned (no capacity, a vCPU quota), weights that never load — fires AskModelNotReady. kubectl -n pipeline-builder get job is the manual check; both CronJobs retain 3 failed jobs for it."
         },
         {
           "type": "text",
           "content": "Override the model with OLLAMA_MODEL (defaults: qwen2.5:32b-instruct on eks, qwen2.5:1.5b-instruct on ec2, docker and minikube) together with OLLAMA_SERVED_MODEL (the k8s manifests; docker derives it as <OLLAMA_MODEL>-ctx16k). OPENAI_COMPATIBLE_MODELS must name that served model — advertising one the container has not pulled sends the request to a server that has never heard of it, which closes the connection mid-stream (AI_APICallError: Cannot connect to API: other side closed). Guarding that is why the workload is held NotReady/unhealthy until ollama list actually shows the model (a startupProbe in k8s, a healthcheck on docker) rather than merely until the server is listening. Model weights persist on the ask-model-models volume/PVC."
+        },
+        {
+          "type": "text",
+          "content": "Ask metrics and alerts (every target)"
+        },
+        {
+          "type": "text",
+          "content": "The Ask routes (agent, howto, howto-stream) emit ai_requests_total{route,provider,model,outcome} (outcome success, error, aborted or scheduled_off — the self-hosted model switched off by this window, which is not counted as an error), ai_generation_duration_seconds{route,provider,model}, ai_ttft_seconds (time to the first streamed token), ai_failover_total{route,from,to} (a request the AI_FAILOVER_PROVIDERS chain re-ran on another provider), ask_retrieval_hits / ask_retrieval_empty_total (docs chunks retrieved per question, and questions that retrieved none) and the ask_docs_index_chunks gauge. Quota refusals count on quota_denied_total{type=\"aiCalls\"}. Every target's alert-rules.yml alerts on them: AskErrorRatioHigh (more than 25% of Ask turns erroring for 10m, with at least 3 turns), AskLatencyHigh (more than 10% of successful turns slower than 300s — p90 > 300s — per provider for 15m), AiCallsQuotaDenialsHigh (more than 20 aiCalls denials in an hour), AskFailoverHigh (5 or more failovers per route/from/to in 30m, sustained 15m) and, on the Kubernetes targets, AskModelNotReady (ask-model wanted but with no available replica for 45m; needs kube-state-metrics, so it can fire on aws/eks and aws/ec2 only). The Product health dashboard's \"Ask health\" row graphs the same series."
         }
+      ],
+      "anchor": "ai-providers-optional",
+      "subAnchors": [
+        "per-call-limits-failover-and-org-keys",
+        "self-hosted-local-model-openai-compatible",
+        "nightly-database-backup-aws-ec2-aws-eks",
+        "assistant-surface-all-targets",
+        "business-hours-window-aws-ec2-aws-eks",
+        "ask-metrics-and-alerts-every-target"
       ]
     },
     {
@@ -5889,7 +5968,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "frontend"
     },
     {
       "id": "cli-pipeline-manager",
@@ -5958,7 +6038,8 @@ export const envVariablesTopic: HelpTopic = {
           "type": "text",
           "content": "The CLI's per-request platform HTTP timeout comes from config.yml, not the environment: api.timeout defaults to 30000 ms and must be a positive whole number of milliseconds (anything else stops the command). Every platform call uses it — auth login, auth logout, auth pat, org export, the store-token step-up and deploy sessions included. PLATFORM_TLS_VERIFY, AI_PROVIDER / AI_MODEL and PIPELINE_MANAGER_* are documented in their own sections above."
         }
-      ]
+      ],
+      "anchor": "cli-pipeline-manager"
     },
     {
       "id": "deploy-template-settings",
@@ -6098,7 +6179,8 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "deploy-template-settings"
     },
     {
       "id": "operational-tuning",
@@ -6961,6 +7043,19 @@ export const envVariablesTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "operational-tuning",
+      "subAnchors": [
+        "alerts-notifications",
+        "auth-sessions-audit",
+        "org-lifecycle-invitations",
+        "billing-reconciliation",
+        "compliance-1",
+        "quotas",
+        "dashboards",
+        "plugin-upload-safety",
+        "reporting-retention",
+        "service-to-service-resilience"
       ]
     }
   ],

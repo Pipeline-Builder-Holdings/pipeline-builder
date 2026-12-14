@@ -109,7 +109,9 @@ spec:
             # provider's first model, and is pinned so a .env value cannot apply.
             # Switch the default HERE (all three, after a quality check), never in
             # .env — setup.sh refuses AI_DEFAULT_PROVIDER / AI_DEFAULT_MODEL there.
-            # Empty provider / failover values are refused too (= every provider).
+            # An empty provider is refused (= the first configured provider); an
+            # empty failover list is accepted only next to a pinned default (= no
+            # failover), never with an empty default (= the implicit chain).
             - name: AI_DEFAULT_PROVIDER
               value: "openai-compatible"
             - name: AI_DEFAULT_MODEL

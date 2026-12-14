@@ -52,13 +52,20 @@ import { AskPanel } from '../src/components/ask/AskPanel';
 import { loadTranscript, saveTranscript, clearTranscript, resetTranscriptSession } from '../src/components/ask/transcript-store';
 import { at } from './helpers/at';
 
-/** One finished turn citing two docs: one with an in-app topic, one without. */
+/**
+ * One finished turn citing three docs, as the server sends them: one entry per
+ * retrieved CHUNK (`id` = chunk id, `doc` = the file), so a doc can appear more
+ * than once. One has an in-app topic, one does not, and one is a folder README
+ * (served by the docs site at the folder URL).
+ */
 async function* answerWithSources() {
   yield {
     type: 'sources',
     data: [
-      { id: 'authentication.md', title: 'Authentication & SSO', url: 'docs/authentication' },
-      { id: 'plugins/security.md', title: 'Security plugins', url: 'docs/plugins/security' },
+      { id: 'authentication.md#setting-up-sso', doc: 'authentication.md', title: 'Setting up SSO', url: 'docs/authentication#setting-up-sso' },
+      { id: 'authentication.md#passwords', doc: 'authentication.md', title: 'Passwords', url: 'docs/authentication#passwords' },
+      { id: 'plugins/security.md#scanners', doc: 'plugins/security.md', title: 'Security plugins', url: 'docs/plugins/security#scanners' },
+      { id: 'plugins/README.md#catalog', doc: 'plugins/README.md', title: 'Plugin catalog', url: 'docs/plugins/#catalog' },
     ],
   };
   yield { type: 'token', data: 'Use SSO.' };
@@ -80,19 +87,32 @@ async function ask() {
 }
 
 describe('Ask citations', () => {
-  it('links a cited doc to the in-app topic generated from it', async () => {
+  it('links a cited doc to the in-app topic generated from it, at the cited section', async () => {
     await ask();
     const link = await screen.findByRole('link', { name: /Authentication & SSO/ });
-    // The anchor the help page renders for that topic — not the docs site.
-    expect(link).toHaveAttribute('href', '/dashboard/help#topic-authentication');
+    // The help page's topic anchor plus the top-ranked chunk's section — not the docs site.
+    expect(link).toHaveAttribute('href', '/dashboard/help#topic-authentication/setting-up-sso');
   });
 
-  it('falls back to the published docs site for a doc with no topic', async () => {
+  it('shows one row per doc, however many of its chunks were cited', async () => {
+    await ask();
+    await screen.findByRole('link', { name: /Authentication & SSO/ });
+    expect(screen.getAllByRole('link', { name: /Authentication & SSO/ })).toHaveLength(1);
+    expect(screen.queryByText('Passwords')).not.toBeInTheDocument();
+  });
+
+  it('falls back to the published docs site for a doc with no topic, keeping the anchor', async () => {
     await ask();
     const link = await screen.findByRole('link', { name: /Security plugins/ });
     // Jekyll serves these at `<path>.html`; the server's url carries no extension.
-    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/security.html');
+    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/security.html#scanners');
     expect(link).toHaveAttribute('target', '_blank');
+  });
+
+  it('links a folder README to the folder URL, with no .html', async () => {
+    await ask();
+    const link = await screen.findByRole('link', { name: /Plugin catalog/ });
+    expect(link).toHaveAttribute('href', 'https://docs.pipeline-builder.io/docs/plugins/#catalog');
   });
 });
 
@@ -106,8 +126,8 @@ describe('Ask feedback', () => {
     expect(body).toEqual({
       kind: 'answer',
       rating: 'down',
-      // The actionable half: which docs produced the bad answer.
-      sources: ['authentication.md', 'plugins/security.md'],
+      // The actionable half: which docs produced the bad answer — one per doc.
+      sources: ['authentication.md', 'plugins/security.md', 'plugins/README.md'],
     });
   });
 

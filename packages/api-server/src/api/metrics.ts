@@ -272,6 +272,18 @@ const HISTOGRAM_BUCKETS: Readonly<Record<string, readonly number[]>> = {
   // CLS 0.1/0.25, INP 0.2/0.5, TTFB 0.8/1.8, FCP 1.8/3, LCP 2.5/4. Kept short
   // (13 boundaries) because it multiplies by every page pattern.
   frontend_web_vitals: [0.05, 0.1, 0.2, 0.25, 0.5, 0.8, 1, 1.8, 2.5, 3, 4, 6, 10],
+  // One AI turn, end to end. An Ask agent turn may run to the SSE stream's
+  // timeout less 10s — about 600s on EKS — so the default 300s ceiling read
+  // every slow turn back as exactly 300. `AskLatencyHigh` compares p90 against
+  // 300, so 300 stays a boundary (exact); 600 is the EKS turn bound, 900 headroom.
+  ai_generation_duration_seconds: [0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 180, 300, 450, 600, 900],
+  // Time to the first answer token: what the reader waits on before anything
+  // appears. Sub-second for a warm hosted model, tens of seconds for a cold
+  // self-hosted one; 120s is AI_REQUEST_TIMEOUT_MS's default.
+  ai_ttft_seconds: [0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60, 120],
+  // A COUNT of retrieved doc chunks per Ask retrieval, not a duration: 0 is its
+  // own boundary (nothing found — the corpus gap), 8 is ASK_TOP_K.
+  ask_retrieval_hits: [0, 1, 2, 4, 8, 16],
 };
 
 /** The lazy business-metric helpers, bound to one registry. */

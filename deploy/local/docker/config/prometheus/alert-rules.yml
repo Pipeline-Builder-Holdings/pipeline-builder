@@ -3307,6 +3307,90 @@ groups:
           summary: "Platform-key AI token spend surging on the {{ $labels.tier }} tier"
           description: "Platform-key tokens on the {{ $labels.tier }} tier have run above 3x their trailing-week rate for 30m ({{ $value | humanize }} tokens/s). Check the Product health dashboard's AI rows (tokens by route, charged tool generations) and the ask.agent.turn / ai usage audit rows for the orgs driving it; per-org AI controls (member share, token budget) are the lever."
 
+      # ---- Ask assistant health ----
+      # The routes the Ask panel serves: `agent` (the tool-using agent) and
+      # `howto` / `howto-stream` (grounded how-to answers), from
+      # api/ask-agent/src/services/ai-metrics.ts. `outcome` is success | error |
+      # aborted | scheduled_off. scheduled_off — the self-hosted model switched
+      # off by its ASK_SCHEDULE_* window — is a supported state, not a failure:
+      # it counts in the denominator, never the numerator. The floor of 3 turns
+      # keeps one failed question on a quiet deployment silent.
+      - alert: AskErrorRatioHigh
+        expr: |
+          sum(rate(ai_requests_total{route=~"agent|howto|howto-stream",outcome="error"}[15m]))
+            / sum(rate(ai_requests_total{route=~"agent|howto|howto-stream"}[15m])) > 0.25
+          and
+          sum(increase(ai_requests_total{route=~"agent|howto|howto-stream"}[15m])) >= 3
+        for: 10m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Ask is failing {{ $value | humanizePercentage }} of turns"
+          description: "More than 25% of Ask turns (agent, howto, howto-stream) have ended in an error over 15m, sustained for 10m. AIProviderErrorBurst names the provider when one is browning out; otherwise check the ask-agent logs for the error class (timeout, quota, a model that refuses tools). Scheduled-off turns are not counted as errors."
+
+      # p90 Ask latency above 300s, per provider — written as "more than 10% of
+      # successful turns took longer than 300s", which IS p90 > 300 and is exact:
+      # ai_generation_duration_seconds uses the default buckets, whose last
+      # finite boundary is 300, so histogram_quantile can never return more than
+      # 300 and a `histogram_quantile(...) > 300` rule could never fire. The
+      # le="300" bucket is pinned by prometheus-contract.test.ts.
+      - alert: AskLatencyHigh
+        expr: |
+          (
+            sum by (provider) (rate(ai_generation_duration_seconds_count{route=~"agent|howto-stream"}[30m]))
+            - sum by (provider) (rate(ai_generation_duration_seconds_bucket{route=~"agent|howto-stream",le="300"}[30m]))
+          )
+          / sum by (provider) (rate(ai_generation_duration_seconds_count{route=~"agent|howto-stream"}[30m]))
+          > 0.1
+        for: 15m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "Ask p90 latency on {{ $labels.provider }} is above 5 minutes"
+          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. On the self-hosted model that is usually a saturated GPU or CPU (one model, queued requests) or a prompt near the context window; on a hosted provider, its own latency. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+
+      # quota_denied_total{type="aiCalls"} counts every 429 a user got for the
+      # AI-call quota (api-core quota middleware and sendQuotaExceeded). A few
+      # are a tier working as designed; more than 20 an hour fleet-wide means
+      # the tier limits no longer fit how people use Ask (an agent turn costs
+      # up to 3 aiCalls) or one org is looping. Per-org detail is on the audit
+      # rows, not here.
+      - alert: AiCallsQuotaDenialsHigh
+        expr: sum(increase(quota_denied_total{type="aiCalls"}[1h])) > 20
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "{{ $value | humanize }} AI-call quota denials in the last hour"
+          description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
+
+      # ai_failover_total{route,from,to} counts a request a platform provider
+      # failed retryably (5xx, a refused connection) and the AI_FAILOVER_PROVIDERS
+      # chain re-ran elsewhere. A few are the chain doing its job; a steady
+      # stream means `from` is down and every request is paying for the failed
+      # attempt first — and is being served (and billed) by `to`.
+      - alert: AskFailoverHigh
+        expr: sum by (route, from, to) (increase(ai_failover_total[30m])) >= 5
+        for: 15m
+        labels:
+          severity: warning
+          component: ai
+          tenancy: platform
+        annotations:
+          summary: "AI requests on {{ $labels.route }} failing over from {{ $labels.from }} to {{ $labels.to }}"
+          description: "{{ $value | humanize }} requests on route {{ $labels.route }} failed over from {{ $labels.from }} to {{ $labels.to }} in 30m, sustained for 15m. The primary is failing retryably: if it is the self-hosted model, check ask-model (AskModelNotReady, its pod and GPU); if hosted, the provider's status page. Requests are being served by {{ $labels.to }} meanwhile."
+
+      # AskModelNotReady is NOT here: it reads kube-state-metrics' Deployment
+      # replicas, and compose has no Kubernetes API. Docker has no container-
+      # health signal in Prometheus either (no cAdvisor, no exporter for
+      # `docker compose ps` health), so a substitute would be a rule that can
+      # never fire. `docker compose ps ask-model` shows its healthcheck.
+
       # ---- Managed toolchain releases ----
       # A toolchain release whose synth / self-mutation actions fail markedly more
       # often than the platform default's. Fed by api/reporting's ingest, which

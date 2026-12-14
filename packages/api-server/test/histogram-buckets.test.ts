@@ -126,6 +126,28 @@ describe('frontend_web_vitals carries every web-vitals threshold', () => {
   });
 });
 
+describe('the Ask / AI distributions', () => {
+  it('ai_generation_duration_seconds reaches past a 600s agent turn, with 300 (AskLatencyHigh) and 600 on boundaries', async () => {
+    // An EKS agent turn may run to SSE_STREAM_TIMEOUT_MS − 10s (≈ 600s there):
+    // on the 300s default ceiling every slow turn read back as exactly 300.
+    const b = await bucketsOf('ai_generation_duration_seconds', { route: 'agent', provider: 'p', model: 'm' });
+    for (const t of [300, 600, 900]) expect([t, b.includes(t)]).toEqual([t, true]);
+    expect(ceiling(b)).toBe(900);
+    expect(b[0]).toBeLessThanOrEqual(1);
+  });
+
+  it('ai_ttft_seconds runs from sub-second to 120s', async () => {
+    const b = await bucketsOf('ai_ttft_seconds', { route: 'howto-stream', provider: 'p', model: 'm' });
+    expect(b[0]).toBeLessThan(1);
+    expect(ceiling(b)).toBe(120);
+  });
+
+  it('ask_retrieval_hits counts chunks: 0 (nothing found) and 8 (ASK_TOP_K) are boundaries', async () => {
+    const b = await bucketsOf('ask_retrieval_hits', { route: 'howto' });
+    expect(b).toEqual([0, 1, 2, 4, 8, 16]);
+  });
+});
+
 describe('every declared distribution is well-formed', () => {
   it('is strictly ascending, so no boundary is unreachable', async () => {
     const names: [string, Record<string, string>][] = [
@@ -135,6 +157,9 @@ describe('every declared distribution is well-formed', () => {
       ['plugin_build_duration_seconds', { buildType: 'docker' }],
       ['plugin_vuln_scan_duration_seconds', { trigger: 'manual' }],
       ['support_satisfaction', { level: 'support_premium', severity: 'normal' }],
+      ['ai_generation_duration_seconds', { route: 'agent', provider: 'p', model: 'm' }],
+      ['ai_ttft_seconds', { route: 'agent', provider: 'p', model: 'm' }],
+      ['ask_retrieval_hits', { route: 'agent' }],
     ];
     for (const [name, labels] of names) {
       const b = await bucketsOf(name, labels);

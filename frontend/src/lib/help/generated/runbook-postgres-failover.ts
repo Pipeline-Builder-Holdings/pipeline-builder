@@ -19,7 +19,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
           "type": "text",
           "content": "Promoting the streaming standby when the primary is gone. Read the first Highlight before doing anything — the failure this runbook exists to prevent is reaching for the nightly dump when a standby is seconds behind."
         }
-      ]
+      ],
+      "anchor": "postgres-failover-runbook"
     },
     {
       "id": "highlights",
@@ -95,7 +96,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
           "type": "text",
           "content": "incident, not cleanup for next week."
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -134,7 +136,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
           "type": "text",
           "content": "Every service writes through DB_HOST=pgbouncer:6432, and pgbouncer's pipeline_builder pool is host=postgres. So the write path is service → pgbouncer → postgres Service → primary pod, and the single thing on that path that has to change on promotion is which pod that Service selects."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -375,6 +378,15 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
           "type": "text",
           "content": "If the old primary's volume survived, it still holds a permanent slot for the standby you just promoted. It retains WAL for a consumer that is never coming back, so if that volume is ever mounted again it will fill — see PostgresReplicationSlotRetainedBytes and Postgres Scaling. Drop the slot before reusing the volume for anything, or discard the volume."
         }
+      ],
+      "anchor": "deciding-to-promote",
+      "subAnchors": [
+        "step-1-record-how-much-you-are-about-to-lose",
+        "step-2-stop-the-old-primary-coming-back",
+        "step-3-promote",
+        "step-4-repoint-the-write-path",
+        "step-5-re-seed-a-standby",
+        "step-6-the-replication-slot-on-the-old-primary"
       ]
     },
     {
@@ -410,7 +422,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "what-this-does-not-cover",
@@ -446,7 +459,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
           "type": "text",
           "content": "runbook exists and is kept short enough to follow under pressure. Automating it (Patroni, CNPG) is an architectural choice to make deliberately rather than a step to add here."
         }
-      ]
+      ],
+      "anchor": "what-this-does-not-cover"
     },
     {
       "id": "related",
@@ -460,7 +474,8 @@ export const runbookPostgresFailoverTopic: HelpTopic = {
             "Secret Rotation — rotating DB_REPLICATION_PASSWORD"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/runbooks/postgres-failover.md"

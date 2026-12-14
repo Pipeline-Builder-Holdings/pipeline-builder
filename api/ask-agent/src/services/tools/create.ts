@@ -16,7 +16,7 @@
  *    or a reference cycle would be creatable and surface only at synth.
  */
 
-import { aiCallSettings, asPromptDataBlock, Output, runWithFailover, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
+import { aiCallSettings, asPromptData, asPromptDataBlock, Output, runWithFailover, streamText, tokenUsage, tool } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, ToolSet } from '@pipeline-builder/ai-core';
 import { AIGenerateBodySchema, AIGenerateFromUrlBodySchema, InstantiateTemplateSchema, PipelineTemplateCreateSchema } from '@pipeline-builder/api-core';
 import { validateTemplateDraft } from '@pipeline-builder/pipeline-core';
@@ -27,9 +27,9 @@ import { DownstreamError } from '../downstream-error.js';
 import type { ServiceClient } from '../internal-http.js';
 import { ASK_MAX_TURN_GENERATIONS } from '../model.js';
 import { ASK_PROVENANCE, declined, type DeclinedProposal, type ProposalKind } from '../proposals.js';
-import type { AgentToolDeps } from '../tool-deps.js';
+import type { AgentToolDeps, AiToolCharge } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { AI_QUOTA_EXHAUSTED, asRecord, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
+import { AI_QUOTA_EXHAUSTED, asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, listPage, peerRefusal, schemaProblems, unwrap } from '../tool-helpers.js';
 
 /**
  * Shape the model drafts for a reusable pipeline template: the template CREATE
@@ -126,9 +126,9 @@ export function createTools(deps: AgentToolDeps): ToolSet {
    * org/platform key.
    */
   const generationBody = (base: Record<string, unknown>): Record<string, unknown> => {
-    const body = { ...base };
-    if (defaults.provider) body.provider = defaults.provider;
-    if (defaults.model) body.model = defaults.model;
+    // The CURRENT selection: after a failover, the provider that is answering.
+    const current = selection();
+    const body: Record<string, unknown> = { ...base, provider: current.provider, model: current.modelId };
     if (defaults.apiKey) body.apiKey = defaults.apiKey;
     return body;
   };
@@ -144,13 +144,25 @@ export function createTools(deps: AgentToolDeps): ToolSet {
    */
   const draftTemplate = async (
     prompt: string,
-    onSend: () => void,
+    charge: AiToolCharge,
     onUsage: (usage: AITokenUsage) => void,
   ): Promise<z.infer<typeof TemplateSchema> | undefined> => {
     let responded = false;
-    const { value } = await runWithFailover(selection, async (sel) => {
+    // A failover's quota refusal is final: never "fail over" past it (a 503
+    // quota-unavailable would otherwise read as retryable).
+    let quotaRefused = false;
+    const first = selection();
+    const { value } = await runWithFailover(first, async (sel) => {
       let failure: unknown;
-      onSend();
+      if (sel !== first) {
+        try {
+          await charge.failover(sel);
+        } catch (err) {
+          quotaRefused = true;
+          throw err;
+        }
+      }
+      charge.markConsumed();
       const result = streamText({
         model: sel.model,
         ...aiCallSettings({ selection: sel, signal: abortSignal, maxOutputTokens, temperature: TEMPLATE_TEMPERATURE }),
@@ -167,7 +179,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       if (failure !== undefined) throw failure;
       onUsage(tokenUsage(await Promise.resolve(result.totalUsage).catch(() => undefined)));
       return (await Promise.resolve(result.output).catch(() => undefined)) ?? undefined;
-    }, { contacted: () => responded });
+    }, { contacted: () => responded || quotaRefused, onFailover: (from, to) => deps.onFailover?.(from, to) });
     return value;
   };
 
@@ -334,7 +346,11 @@ export function createTools(deps: AgentToolDeps): ToolSet {
         let usage: AITokenUsage | undefined;
         let object: z.infer<typeof TemplateSchema> | undefined;
         try {
-          object = await draftTemplate(prompt, charge.markConsumed, (u) => { usage = u; });
+          object = await draftTemplate(prompt, charge, (u) => { usage = u; });
+        } catch (err) {
+          // A failover the org could not pay for declines like the first slot's denial.
+          if ((err as { name?: unknown } | null)?.name === 'AiCallQuotaDeniedError') return declined('template', AI_QUOTA_EXHAUSTED);
+          throw err;
         } finally {
           // Every path settles: a slot whose request was never sent is refunded, the tokens recorded.
           charge.settle(usage);
@@ -367,11 +383,21 @@ export function createTools(deps: AgentToolDeps): ToolSet {
 
     list_templates: tool({
       description:
-        "List the org's reusable pipeline templates with their declared input variables. Use this to find a "
-        + 'template to instantiate into a pipeline, and to see which inputs it needs.',
+        `List the org's reusable pipeline templates (the first ${CATALOG_PAGE}) with their declared input variables. `
+        + 'Use this to find a template to instantiate into a pipeline, and to see which inputs it needs.',
       inputSchema: z.object({}),
+      // Shaped, not dumped: id, name, a capped quoted description and each
+      // input's name/type/required — what choosing and filling a template needs.
+      // A template's props stay out (propose_template_edit reads it whole).
       execute: async () => {
-        return { templates: unwrap(await pipeline.get('/pipeline-templates')) };
+        const { rows, hasMore } = listPage(await pipeline.get(`/pipeline-templates?limit=${CATALOG_PAGE}`), 'templates');
+        const templates = rows.map((t) => ({
+          id: t.id,
+          name: t.name,
+          description: asPromptData(typeof t.description === 'string' ? t.description : '', CATALOG_DESCRIPTION_CHARS),
+          inputs: asArray(t.inputs).map(asRecord).map((i) => ({ name: i.name, type: i.type, required: i.required === true })),
+        }));
+        return { templates, hasMore };
       },
     }),
 

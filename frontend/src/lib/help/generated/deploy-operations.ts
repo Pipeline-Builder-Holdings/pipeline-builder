@@ -1,6 +1,6 @@
 // GENERATED FROM docs/deploy-operations.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 9d4917a0fb5504633a962e02b8fa3ccb857d1f52355ade50014d73dc863b8dba
+// SOURCE-SHA256: c1eb66cc54401be55ac2490f99d7e27d58903aeb4c744af4c2365604e39c5564
 // SPDX-License-Identifier: Apache-2.0
 import { Wrench } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -23,7 +23,8 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "See deploy/README.md for the target map and bring-up flow."
         }
-      ]
+      ],
+      "anchor": "deploy-operations-runbook"
     },
     {
       "id": "highlights",
@@ -42,7 +43,8 @@ export const deployOperationsTopic: HelpTopic = {
             "An untested backup is not a backup, and a drill that restores only the dumps proves less than it looks."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -56,7 +58,8 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "The single most important thing on it: read What the data tier actually is before you commit to an RPO, because the topology is the constraint, not the backup script."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -114,6 +117,10 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Neither .env nor mongodb-keyfile is tracked in git. A fresh checkout ships none; setup generates them."
         }
+      ],
+      "anchor": "backup-and-restore-are-one-implementation",
+      "subAnchors": [
+        "secret-generation-is-automatic-and-per-deploy"
       ]
     },
     {
@@ -311,6 +318,14 @@ export const deployOperationsTopic: HelpTopic = {
             "A source that is present but whose SHA-256 no longer matches fails its remediation closed (SOURCE_CHECKSUM_MISMATCH, PluginRemediationErrors). A restore never causes that — the bytes are the same — so treat it as tampering."
           ]
         }
+      ],
+      "anchor": "preflight",
+      "subAnchors": [
+        "eks-enabling-the-nightly-cronjob",
+        "ec2-the-same-cronjob-not-a-host-timer",
+        "local-targets",
+        "object-storage-mirror",
+        "kept-plugin-sources-plugin-sources"
       ]
     },
     {
@@ -403,6 +418,11 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Always update the k8s Secret — not just .env — on the k8s targets, then kubectl rollout restart the affected Deployments."
         }
+      ],
+      "anchor": "secret-rotation",
+      "subAnchors": [
+        "secrets-with-an-overlap-window",
+        "datastore-credentials-database-first-always"
       ]
     },
     {
@@ -584,6 +604,12 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Periodically restore the latest backup into a scratch namespace or instance and verify — an untested backup is not a backup. For the cheap check you can run often, restore.sh --verify is read-only: it resolves the keys, downloads each archive and runs the same integrity checks a real restore runs, then stops before anything is dropped — so it needs no --confirm-destructive and no scratch database. It answers \"is there a restorable archive?\", not \"does the data come back correctly\"; only a real drill answers the second. A drill that restores only the dumps proves less than it looks: include the object-store mirror and a .env / certs/ restore, or you have not tested the parts that fail hardest."
         }
+      ],
+      "anchor": "what-the-data-tier-actually-is",
+      "subAnchors": [
+        "rpo-and-rto",
+        "what-is-not-backed-up",
+        "dr-drill"
       ]
     },
     {
@@ -770,6 +796,13 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "PROMETHEUS_URL points ops-center's Observability query endpoint at the querier (http://thanos-query:9090) so PromQL spans recent plus archived history; set it back to http://prometheus:9090 for recent-only. KEDA autoscaling deliberately still targets Prometheus directly — recent-only, lower latency."
         }
+      ],
+      "anchor": "object-storage-rustfs",
+      "subAnchors": [
+        "topology-by-target",
+        "registry-blob-garbage-collection",
+        "registry-storage-snapshot",
+        "long-term-metrics-thanos-read-path"
       ]
     },
     {
@@ -951,6 +984,18 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Tenant organizations' unused plugin versions are tidied by a separate daily job (leader-locked, plugin-auto-tidy), under each org's own setting (notify by default: a weekly N41 digest only; on: deactivate, then soft-delete 30 days later). See Automatic tidying. PLUGIN_AUTO_TIDY_ENABLED=false stops it for every org. Signals: plugin_tidy_versions_total{outcome} (warned, deactivated, retired, reactivated, kept), plugin_tidy_skipped_total{reason}, and plugin_tidy_failed_total{stage}, which alerts as PluginTidyFailing. A use_stamp failure matters most: lookups could not record use, so versions in use can look stale; the in-use check still protects every version a pipeline references."
         }
+      ],
+      "anchor": "plugin-version-retention",
+      "subAnchors": [
+        "what-it-keeps",
+        "the-dry-run",
+        "enabling-it",
+        "the-two-stages",
+        "restoring-a-version",
+        "how-long-until-the-bytes-come-back",
+        "the-safety-limit",
+        "alerts",
+        "automatic-tidying-tenant-orgs"
       ]
     },
     {
@@ -991,7 +1036,8 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "See Service Mesh for the full troubleshooting table."
         }
-      ]
+      ],
+      "anchor": "service-mesh-istio-ambient"
     },
     {
       "id": "teardown",
@@ -1078,6 +1124,11 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Destructive resets print raw one-liners today — dump first with backup.sh before wiping data you might want."
         }
+      ],
+      "anchor": "teardown",
+      "subAnchors": [
+        "lean-deploy-lean-1",
+        "lifecycle-scripts-minikube-ec2"
       ]
     },
     {
@@ -1136,7 +1187,8 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "Expect roughly 7–9× the pre-deploy bytes per line. If the bucket would outgrow the RustFS volume at your LOG_RETENTION_HOURS, lower the retention or grow the volume before it fills."
         }
-      ]
+      ],
+      "anchor": "log-ingestion"
     },
     {
       "id": "operator-consoles-all-five",
@@ -1896,7 +1948,7 @@ export const deployOperationsTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "At 266 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
+          "content": "At 271 rules one root cause is a pager flood, and a flood is functionally the same as no alert. The inhibition tree in alertmanager.yml suppresses the consequences of DNS failure, a dead waypoint, Redis at its cap, node saturation, and a service being down."
         },
         {
           "type": "text",
@@ -2394,6 +2446,33 @@ export const deployOperationsTopic: HelpTopic = {
           "type": "text",
           "content": "This is a stage of init, not all of it. A blocked build leaves the admin user, the pipeline templates and the compliance rules in place — the deploy banner says INITIALIZATION INCOMPLETE and points at the stage that stopped, rather than claiming nothing loaded."
         }
+      ],
+      "anchor": "operator-consoles-all-five",
+      "subAnchors": [
+        "access-and-authentication",
+        "two-limits-worth-knowing",
+        "provisioned-dashboards",
+        "plugin-ecosystem-alerts",
+        "plugin-build-alerts",
+        "plugin-remediation-alerts",
+        "storage-alerts",
+        "scheduled-job-alerts",
+        "connector-deploy-alerts",
+        "paid-signup-billing-alerts",
+        "billing-compensation-alerts",
+        "passkey-alerts",
+        "the-monitoring-stack-itself",
+        "inhibition-suppressing-consequences-and-what-cannot-be-suppressed",
+        "on-call-paging-the-three-receivers-that-do-not-go-to-slack",
+        "the-platform-health-dashboard",
+        "the-product-health-dashboard",
+        "network-dns-the-waypoint-and-the-layers-between",
+        "cpu-throttling-node-saturation-and-autoscaler-health",
+        "memory-oomkills-node-pressure-and-the-redis-cliff",
+        "node-s-heap-and-why-only-reporting-pins-it",
+        "automatic-pvc-expansion-eks-only",
+        "automatic-data-volume-expansion-ec2-only",
+        "plugin-uploads-are-accepted-not-built"
       ]
     },
     {
@@ -2410,7 +2489,8 @@ export const deployOperationsTopic: HelpTopic = {
             "Ecosystem Moderation — the queue the alerts above watch"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/deploy-operations.md"

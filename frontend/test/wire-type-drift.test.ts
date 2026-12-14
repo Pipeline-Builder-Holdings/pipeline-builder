@@ -52,6 +52,8 @@ const REGISTERED: ReadonlyArray<readonly [string, string, string]> = [
   ['AppliedUpgrade', 'frontend/src/lib/api/pipeline-security-types.ts', 'api/pipeline/src/helpers/plugin-upgrades.ts'],
   ['ApproverCount', 'frontend/src/types/ecosystem.ts', 'api/plugin/src/services/ecosystem/platform-reads.ts'],
   ['AskSource', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
+  // One client-held conversation turn (the Ask request's `history`; ai-core, not importable).
+  ['AskTurn', 'frontend/src/lib/api/domains/ask.ts', 'packages/ai-core/src/ask-agent.ts'],
   ['AuditChainBreak', 'frontend/src/types/audit.ts', 'platform/src/helpers/audit-chain.ts'],
   ['BlockedInfo', 'frontend/src/types/plugin-installs.ts', 'api/plugin/src/services/ecosystem/installs-views.ts'],
   ['BuildHealth', 'frontend/src/lib/api/domains/reporting.ts', 'packages/pipeline-data/src/api/reporting/types.ts'],

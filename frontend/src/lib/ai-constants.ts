@@ -17,7 +17,7 @@
 
 // Re-exported from api-core so the server and the client cannot drift: this
 // was a second, identical declaration of a shape that crosses the wire.
-import { AI_PROVIDER_MODELS, AI_PROVIDER_NAMES, type AIModelInfo } from '@pipeline-builder/api-core/ai-catalog';
+import { AI_PROVIDER_MODELS, AI_PROVIDER_NAMES, isKeylessProviderId, type AIModelInfo } from '@pipeline-builder/api-core/ai-catalog';
 export type { AIModelInfo };
 
 /**
@@ -72,6 +72,27 @@ export function routesViaAskAgent(providerId: string): boolean {
   return providerId === ASK_AGENT_PROVIDER_ID;
 }
 
+/**
+ * Whether a per-request API key ("use your own key") means anything for this
+ * provider — the one test every key field and every request that forwards a
+ * key reads.
+ *
+ * False for:
+ *  - a KEYLESS catalog provider (Amazon Bedrock): it authenticates with the
+ *    platform's AWS role, and a typed key would be silently ignored;
+ *  - the self-hosted model ({@link OPENAI_COMPATIBLE_PROVIDER_ID}): the
+ *    operator's own endpoint — a key the user typed for some vendor must never
+ *    be forwarded to it;
+ *  - the Ask agent route ({@link ASK_AGENT_PROVIDER_ID}), whose delegated
+ *    generation cannot forward one;
+ *  - no provider at all.
+ */
+export function acceptsApiKey(providerId: string): boolean {
+  if (!providerId) return false;
+  if (providerId === OPENAI_COMPATIBLE_PROVIDER_ID || providerId === ASK_AGENT_PROVIDER_ID) return false;
+  return !isKeylessProviderId(providerId);
+}
+
 /** Separator for composite Ask-agent model ids — never occurs in a provider id. */
 const ASK_AGENT_MODEL_SEP = '|';
 
@@ -114,7 +135,9 @@ export { AI_PROVIDER_NAMES };
  * Returns a display label for a provider's source/configuration status.
  */
 export function getProviderSourceLabel(provider: AIProviderInfo): string {
-  if (provider.source === 'none') return 'API key required';
+  // A keyless provider the platform has not configured cannot be rescued by a
+  // key, so "API key required" would send the reader looking for one.
+  if (provider.source === 'none') return acceptsApiKey(provider.id) ? 'API key required' : 'not configured';
   if (provider.unavailable) return 'unavailable';
   if (provider.source === 'local') return 'default';
   return provider.source;

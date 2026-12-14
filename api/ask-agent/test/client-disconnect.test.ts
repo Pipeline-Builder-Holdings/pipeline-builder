@@ -83,6 +83,14 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   streamHowTo,
   stepCountIs: (n: number) => n,
   getAvailableProviders: jest.fn(() => []),
+  // The turn's combined signal, as the real helper builds it (client signal OR its deadline).
+  aiCallSignal: (s: AbortSignal | undefined, ms: number) => (s ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)),
+  // Prompt planning/fitting is ai-core's suite: no declared window, nothing trimmed.
+  modelContextWindow: () => undefined,
+  planHowTo: () => ({ messages: [], sources: [] }),
+  normalizeHistory: (h?: unknown[]) => h ?? [],
+  promptBudgetChars: () => undefined,
+  fitAskPrompt: (o: { history: unknown[]; hits: unknown[] }) => ({ history: o.history, hits: o.hits }),
 }));
 
 const mockDecrementQuota = jest.fn();
@@ -114,6 +122,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   rateLimitByOrg: () => (_req: unknown, _res: unknown, next: () => void) => next(),
   withAiCallReservation: (...a: any[]) => realWithAiCallReservation(...a),
   reserveAiCallSlot: (...a: any[]) => realReserveAiCallSlot(...a),
+  reserveFailoverAiCallSlot: jest.fn(),
   withRoute: (handler: Function) => async (req: any, res: any) => {
     await handler({ req, res, ctx: req.context, orgId: 'org-1', userId: 'u1' });
     req.context.done();

@@ -6,11 +6,22 @@ import type { ApiResponse } from '@/types';
 import type { AiDraftFeature, AiDraftOutcome } from '@pipeline-builder/api-core/ai-catalog';
 import { boundAskHistory } from '@/lib/ask-history';
 
-/** A documentation source the "Ask" answer was grounded in. */
+/**
+ * A documentation source the "Ask" answer was grounded in — one per retrieved
+ * CHUNK, so one doc can arrive several times (the panel shows one row per `doc`).
+ */
 export interface AskSource {
+  /** The chunk id, e.g. `authentication.md#setting-up-sso`. */
   id: string;
+  /** The file, relative to `docs/`, e.g. `authentication.md` or `plugins/README.md`. */
+  doc: string;
   title?: string;
-  url?: string;
+  /**
+   * The docs-site path with the chunk's anchor and no extension, e.g.
+   * `docs/authentication#setting-up-sso`; a folder README ends in `/` before
+   * the anchor (`docs/plugins/#catalog`, `docs/#intro`).
+   */
+  url: string;
 }
 
 /** A prior conversation turn sent back for multi-turn context (client-held in v1). */
@@ -44,8 +55,9 @@ export interface AskStreamOptions {
  * Whether the assistant can answer right now, from `GET /ask-agent/availability`.
  *
  * The panel asks BEFORE offering the question box, so a deployment whose
- * self-hosted model is scaled to zero by its business-hours schedule opens
- * straight into help topics instead of inviting a question that will fail.
+ * platform default (self-hosted or Bedrock) cannot serve opens straight into
+ * help topics instead of inviting a question that will fail — for example a
+ * self-hosted model scaled to zero by its business-hours schedule.
  *
  * The server PREDICTS this from the configured schedule rather than probing the
  * model, so `available: true` means "no reason to think it is off" — a turn can
@@ -56,20 +68,20 @@ export type AskAvailability =
   | {
     available: false;
     /**
-     * `scheduled-off` returns by itself; `not-configured` does not; `misconfigured`
+     * `scheduled-off` (self-hosted only) returns by itself; `not-configured` does not; `misconfigured`
      * means the operator's default (`AI_DEFAULT_PROVIDER` / `AI_DEFAULT_MODEL`)
      * cannot serve — it returns once an operator corrects the setting the message
      * names; `disabled` means the organization's administrators turned AI off
      * (`AI_DISABLED`) — it returns only when one turns it back on in Settings;
-     * `unreachable` comes only from a live probe (`probe: true`) that found the
-     * self-hosted model not answering.
+     * `unreachable` (self-hosted only) comes only from a live probe
+     * (`probe: true`) that found the self-hosted model not answering.
      */
     reason: 'scheduled-off' | 'not-configured' | 'misconfigured' | 'disabled' | 'unreachable';
-    /** A ready sentence for the user, with times already stated as UTC. */
+    /** A ready sentence for the user, with times already stated in the schedule's timezone (ASK_SCHEDULE_TIMEZONE). */
     message: string;
-    /** When it returns, e.g. `07:45 UTC`. */
+    /** When it returns, e.g. `07:45 EST`. */
     resumesAt?: string;
-    /** The configured window, e.g. `07:45-17:00 UTC, Monday to Friday`. */
+    /** The configured window, e.g. `07:45-17:00 EST, Monday to Friday`. */
     window?: string;
   };
 
@@ -80,13 +92,15 @@ export type AskAvailability =
 export function askApi(core: ApiCore) {
   return {
     /**
-     * Whether the assistant can answer right now. Cheap and side-effect free:
-     * the server resolves provider CONFIGURATION only and never opens a socket
-     * to the model, so this neither wakes nor probes it.
+     * Whether the assistant can answer right now on the platform default
+     * (self-hosted or Bedrock). Cheap and side-effect free: the server resolves
+     * provider CONFIGURATION only and never opens a socket to the model, so this
+     * neither wakes nor probes it.
      *
      * `probe: true` additionally has the server make one short live request to
-     * the self-hosted model (cached server-side for a few seconds); `provider`
-     * asks about that provider instead of the predicted default.
+     * the self-hosted model (cached server-side for a few seconds) — the probe,
+     * like the schedule, applies only to a self-hosted default; `provider` asks
+     * about that provider instead of the predicted default.
      */
     getAskAvailability: async (opts: { probe?: boolean; provider?: string } = {}) => {
       const params = new URLSearchParams();

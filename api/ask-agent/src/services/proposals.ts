@@ -186,6 +186,14 @@ export interface EditProposal extends ProposalBase {
    * refused outright — see the edit tools.)
    */
   addedSecrets?: string[];
+  /**
+   * Secret positions (dotted paths, e.g. `props.stages[1].steps[0].env.NPM_TOKEN`)
+   * whose value was restored from a placeholder the CURRENT document holds at a
+   * different path — the model moved it. Legitimate when a step moved; worth a
+   * look when it did not, because the secret now reaches a different step. Absent
+   * when nothing moved.
+   */
+  relocatedSecrets?: string[];
 }
 
 /**

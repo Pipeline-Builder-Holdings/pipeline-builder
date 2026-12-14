@@ -19,7 +19,8 @@ export const apiReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "REST endpoints for pipelines, plugins, the Ask assistant, compliance, quota, organizations and reporting."
         }
-      ]
+      ],
+      "anchor": "api-reference"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const apiReferenceTopic: HelpTopic = {
             "Reporting endpoints are split by entitlement. Build health is standard on every tier; DORA needs advanced_reporting."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const apiReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "It is for API integrators and operators calling the platform directly. Endpoints are grouped by service, followed by common query parameters, worked curl examples, and the shared response envelope. For the permission names in the Organization table, see Roles & Permissions."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -69,7 +72,8 @@ export const apiReferenceTopic: HelpTopic = {
             "The response comes back in the shared envelope, success or error."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -86,7 +90,8 @@ export const apiReferenceTopic: HelpTopic = {
             "Expect quota refusals (429) on the metered routes, and read the limit from the response."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "authentication",
@@ -185,6 +190,10 @@ export const apiReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "They require a token signed by one of a named set of internal services, so there is no credential a client can hold that reaches them — a request with any user token or access key gets 403 INSUFFICIENT_PERMISSIONS. (POST /plugins/toolchain/initial-default is refused the same way, but is reachable through the gateway for the deploy scripts' own deploy-bootstrap service token.) They are listed below only so the surface is complete. See Authentication → internal routes."
         }
+      ],
+      "anchor": "authentication",
+      "subAnchors": [
+        "internal-routes-are-not-part-of-this-api"
       ]
     },
     {
@@ -2498,6 +2507,25 @@ export const apiReferenceTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "endpoints",
+      "subAnchors": [
+        "pipeline-service",
+        "plugin-service",
+        "plugin-ecosystem-publishers-and-publish-requests",
+        "plugin-ecosystem-installs-and-consumption-policy",
+        "plugin-security-notifications",
+        "plugin-ecosystem-reviews-and-ratings",
+        "plugin-ecosystem-ecosystem-console-system-org-only",
+        "ask-agent-service",
+        "compliance-service",
+        "quota-service",
+        "message-service",
+        "organization-access-service",
+        "scim-2-0-api-scim-v2",
+        "account-sessions",
+        "image-registry-service",
+        "common-query-parameters"
       ]
     },
     {
@@ -8503,6 +8531,20 @@ export const apiReferenceTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "route-index",
+      "subAnchors": [
+        "pipeline-service-every-route",
+        "plugin-service-every-route",
+        "ask-agent-service-every-route",
+        "compliance-service-every-route",
+        "quota-service-every-route",
+        "message-service-every-route",
+        "platform-service-organizations-access-accounts-and-sessions-every-route",
+        "billing-service-every-route",
+        "image-registry-service-every-route",
+        "ops-center-service-every-route",
+        "reporting-service-every-route"
       ]
     },
     {
@@ -8598,9 +8640,14 @@ export const apiReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "curl -X POST https://localhost:8443/api/plugins/generate \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"prompt\": \"A Node.js 20 build plugin that runs npm ci, npm test, and npm run build\",\n    \"provider\": \"anthropic\",\n    \"model\": \"claude-sonnet-5-5\"\n  }'\n\ncurl -X POST https://localhost:8443/api/plugins/deploy-generated \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"nodejs-build\",\n    \"version\": \"1.0.0\",\n    \"commands\": [\"npm run build\"],\n    \"installCommands\": [\"npm ci\"],\n    \"dockerfile\": \"FROM plugin-node-base:1.0\\nWORKDIR /app\\nUSER 1000:1000\\n\"\n  }'",
+          "content": "# Step 1: Generate\ncurl -X POST https://localhost:8443/api/plugins/generate \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"prompt\": \"A Node.js 20 build plugin that runs npm ci, npm test, and npm run build\",\n    \"provider\": \"anthropic\",\n    \"model\": \"claude-sonnet-5-5\"\n  }'\n\n# Step 2: Deploy (review/edit the generated output, then submit)\ncurl -X POST https://localhost:8443/api/plugins/deploy-generated \\\n  -H \"Authorization: Bearer $TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"name\": \"nodejs-build\",\n    \"version\": \"1.0.0\",\n    \"commands\": [\"npm run build\"],\n    \"installCommands\": [\"npm ci\"],\n    \"dockerfile\": \"FROM plugin-node-base:1.0\\nWORKDIR /app\\nUSER 1000:1000\\n\"\n  }'",
           "language": "bash"
         }
+      ],
+      "anchor": "plugins",
+      "subAnchors": [
+        "pipelines",
+        "ai-generation"
       ]
     },
     {
@@ -8642,7 +8689,8 @@ export const apiReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "An unexpected failure answers 500 INTERNAL_ERROR with details.requestId to quote when reporting it; the underlying message is never returned. See Error Handling for how codes map to statuses."
         }
-      ]
+      ],
+      "anchor": "response-format"
     },
     {
       "id": "reporting-endpoints",
@@ -8768,7 +8816,8 @@ export const apiReferenceTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "reporting-endpoints"
     }
   ],
   "sourceDoc": "docs/api-reference.md"

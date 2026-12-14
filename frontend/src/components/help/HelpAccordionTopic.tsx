@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { revealStyle } from '@/components/ui/RevealOnView';
 import { HelpSectionCard } from './HelpSection';
 import { PluginDirectoryLinks } from './PluginDirectoryLinks';
+import { sectionElementId } from './section-anchor';
 
 interface HelpAccordionTopicProps {
   topic: HelpTopic;
@@ -68,7 +69,15 @@ export function HelpAccordionTopic({ topic, defaultOpen = false, bare = false }:
                 sections), so the index disambiguates the key. */}
             {topic.sections.map((section, i) => (
               <div key={`${section.id}:${i}`}>
-                <HelpSectionCard title={section.title} blocks={section.blocks} />
+                {/* `section.anchor` is the anchor the Ask chunker gave this
+                    heading (written by generate-help), so a citation's
+                    `#topic-<id>/<anchor>` is this element's id. A citation of
+                    an `###` chunk names one of `subAnchors`: an empty marker
+                    per anchor lands it on this section. */}
+                {section.subAnchors?.map((a) => (
+                  <span key={a} id={sectionElementId(topic.id, a)} className="block scroll-mt-24" aria-hidden />
+                ))}
+                <HelpSectionCard id={sectionElementId(topic.id, section.anchor)} title={section.title} blocks={section.blocks} />
                 {topic.id === 'plugins' && section.id === 'plugin-catalog' && (
                   <PluginDirectoryLinks />
                 )}

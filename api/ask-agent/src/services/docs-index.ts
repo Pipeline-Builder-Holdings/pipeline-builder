@@ -7,6 +7,7 @@ import { join, relative, sep } from 'node:path';
 import { buildDocsIndexFromFiles } from '@pipeline-builder/ai-core';
 import type { GroundingIndex, DocFile } from '@pipeline-builder/ai-core';
 import { createLogger } from '@pipeline-builder/api-core';
+import { setGauge } from '@pipeline-builder/api-server';
 import { config } from '../config.js';
 
 const logger = createLogger('ask-docs-index');
@@ -18,6 +19,14 @@ const DOCS_DIR = config.docsDir;
 
 let cached: GroundingIndex | null = null;
 let building: Promise<GroundingIndex> | null = null;
+
+/**
+ * How long an EMPTY index is served before the corpus is walked again. Without
+ * it a broken image (no docs bundled) re-walked the directory on every
+ * question; with it the retry is bounded and a late-mounted corpus still loads.
+ */
+export const EMPTY_INDEX_RETRY_MS = 60_000;
+let empty: { index: GroundingIndex; at: number } | null = null;
 
 /** Recursively collect `*.md` file paths under `dir`. */
 async function walkMarkdown(dir: string, out: string[] = []): Promise<string[]> {
@@ -54,15 +63,32 @@ async function walkMarkdown(dir: string, out: string[] = []): Promise<string[]> 
  * already cover them, and an agent is a better fit for that long tail than an
  * accordion is.
  *
- * Kept in step with the generator's manifest by `test/docs-index.test.ts`, which
- * also pins that `docs/runbooks/**` is indexed — the in-app help now carries the
- * five runbooks as topics too, so a citation to one resolves in the Ask panel
- * instead of linking out to the public docs site.
+ * `README.md` and `content-index.md` are the corpus's own tables of contents:
+ * every heading in them names another doc, so they out-ranked the doc they
+ * point at and the answer cited an index instead of the page.
+ *
+ * `test/docs-index.test.ts` pins this against the REAL `docs/` tree: the indexed
+ * ids are exactly `docs/**\/*.md` minus this set, and every `docs/runbooks/*.md`
+ * is among them — so a doc added (or a runbook) is grounded without anyone
+ * remembering to list it, and only this set can take one out.
  */
-const NON_PRODUCT_DOCS: ReadonlySet<string> = new Set([
-  'testing.md',
+export const NON_PRODUCT_DOCS: ReadonlySet<string> = new Set([
+  'README.md',
+  'content-index.md',
   'permission-contract.md',
+  'testing.md',
 ]);
+
+/**
+ * The docs-site page for a doc id: `authentication.md` → `docs/authentication`;
+ * a README is its folder's index page (`plugins/README.md` → `docs/plugins/`,
+ * `README.md` → `docs/`).
+ */
+export function docsUrlOf(rel: string): string {
+  if (rel === 'README.md') return 'docs/';
+  if (rel.endsWith('/README.md')) return `docs/${rel.slice(0, -'README.md'.length)}`;
+  return `docs/${rel.replace(/\.md$/, '')}`;
+}
 
 /** Load every product `docs/**.md` file into {@link DocFile}s (id + content + docs-site url). */
 async function loadDocFiles(): Promise<DocFile[]> {
@@ -72,7 +98,7 @@ async function loadDocFiles(): Promise<DocFile[]> {
     const rel = relative(DOCS_DIR, path).split(sep).join('/');
     if (NON_PRODUCT_DOCS.has(rel)) continue;
     const content = await readFile(path, 'utf8');
-    files.push({ id: rel, content, url: `docs/${rel.replace(/\.md$/, '')}` });
+    files.push({ id: rel, content, url: docsUrlOf(rel) });
   }
   return files;
 }
@@ -85,18 +111,23 @@ async function loadDocFiles(): Promise<DocFile[]> {
  */
 export async function getDocsIndex(): Promise<GroundingIndex> {
   if (cached) return cached;
+  if (empty && Date.now() - empty.at < EMPTY_INDEX_RETRY_MS) return empty.index;
   // Dedupe concurrent first-callers by caching the in-flight promise, not just the result.
   if (building) return building;
   building = (async () => {
     const files = await loadDocFiles();
     const index = buildDocsIndexFromFiles(files);
+    // Published on every build, zero included: an alert on an empty corpus needs the 0.
+    setGauge('ask_docs_index_chunks', {}, index.size);
     if (index.size === 0) {
-      // Do NOT cache an empty index — a missing/transient corpus would otherwise leave
-      // every how-to answer ungrounded for the whole process lifetime. Warn loudly and
-      // retry on the next call.
-      logger.warn('Docs grounding index is EMPTY — how-to answers will be ungrounded', { files: files.length, dir: DOCS_DIR });
+      // Do NOT cache an empty index for good — a missing/transient corpus would
+      // otherwise leave every how-to answer ungrounded for the whole process
+      // lifetime. Warn loudly and retry after EMPTY_INDEX_RETRY_MS.
+      logger.warn('Docs grounding index is EMPTY — how-to answers will be ungrounded', { files: files.length, dir: DOCS_DIR, retryInMs: EMPTY_INDEX_RETRY_MS });
+      empty = { index, at: Date.now() };
       return index;
     }
+    empty = null;
     cached = index;
     logger.info('Docs grounding index built', { files: files.length, chunks: index.size, dir: DOCS_DIR });
     return index;

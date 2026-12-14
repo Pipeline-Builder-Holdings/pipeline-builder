@@ -34,10 +34,12 @@
 # in another region would not match a single call.
 #
 # The three manifests pin AI_DEFAULT_PROVIDER / AI_FAILOVER_PROVIDERS /
-# AI_DEFAULT_MODEL (checked by pb_bedrock_check_pins): an EMPTY failover list
-# means "every configured provider", so without the pin every failover from a
-# scaled-down self-hosted model would move to Bedrock, and the default pin is
-# what the dashboard's pickers follow. Switch the default to Bedrock by changing
+# AI_DEFAULT_MODEL (checked by pb_bedrock_check_pins): the default pin is what
+# the dashboard's pickers follow and what makes the failover chain explicit — an
+# empty AI_FAILOVER_PROVIDERS next to a pinned default means NO failover, and the
+# failover pin names exactly where a request refused by a scaled-down
+# self-hosted model may be re-run. An entry left out entirely would let a .env
+# value (app-env) decide instead. Switch the default to Bedrock by changing
 # them in the manifests, after a quality check — never in .env (phase 4 refuses
 # that: container env beats app-env, and .env reaches message/reporting, which
 # have no Bedrock route).
@@ -67,23 +69,40 @@ pb_manifest_env_value() {
 }
 
 # pb_bedrock_check_pins <k8s_dir> — refuse (return 1) unless every Bedrock SA's
-# manifest pins AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS to a NON-EMPTY
-# value, and carries the AI_DEFAULT_MODEL pin. Empty is not a pin: an empty
-# AI_FAILOVER_PROVIDERS means "every configured provider" and an empty
-# AI_DEFAULT_PROVIDER means "the first configured one" — exactly what the pins
-# exist to prevent. AI_DEFAULT_MODEL may be "" (the provider's first model); it
-# must be present so a .env value cannot reach these services.
+# manifest carries all three entries and pins AI_DEFAULT_PROVIDER to a NON-EMPTY
+# value. An empty AI_DEFAULT_PROVIDER means "the first configured provider" and,
+# with no default, an empty AI_FAILOVER_PROVIDERS means the IMPLICIT chain (every
+# configured key-based / self-hosted provider) — the choices the pins exist to
+# make explicit. With the default pinned, an empty AI_FAILOVER_PROVIDERS is NO
+# failover (ai-core platformFailoverChain), which is accepted. AI_DEFAULT_MODEL
+# may be "" (the provider's first model). Every entry must be present so a .env
+# value cannot reach these services.
 pb_bedrock_check_pins() {
-  local _dir="$1" _sa _key _v _bad=0
+  local _dir="$1" _sa _key _v _default _bad=0
   for _sa in $PB_BEDROCK_SAS; do
+    _default=""
     for _key in AI_DEFAULT_PROVIDER AI_FAILOVER_PROVIDERS AI_DEFAULT_MODEL; do
       if ! _v=$(pb_manifest_env_value "$_dir/${_sa}.yaml" "$_key"); then
         echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml does not set ${_key}." >&2
         _bad=1
-      elif [ -z "$_v" ] && [ "$_key" != AI_DEFAULT_MODEL ]; then
-        echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml pins ${_key} to an EMPTY value (= every provider)." >&2
-        _bad=1
+        continue
       fi
+      case "$_key" in
+        AI_DEFAULT_PROVIDER)
+          _default="$_v"
+          if [ -z "$_v" ]; then
+            echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml pins AI_DEFAULT_PROVIDER to an EMPTY value (= the first configured provider)." >&2
+            _bad=1
+          fi ;;
+        AI_FAILOVER_PROVIDERS)
+          # Empty WITH a default pinned = no failover: accepted. Empty with no
+          # default = the implicit chain; the default's own error covers it, and
+          # this one names the second half.
+          if [ -z "$_v" ] && [ -z "$_default" ]; then
+            echo "ERROR: AI_BEDROCK_PROFILES is set but k8s/${_sa}.yaml leaves AI_FAILOVER_PROVIDERS EMPTY with no default pinned (= the implicit chain over every configured key-based / self-hosted provider)." >&2
+            _bad=1
+          fi ;;
+      esac
     done
   done
   if [ "$_bad" = 1 ]; then

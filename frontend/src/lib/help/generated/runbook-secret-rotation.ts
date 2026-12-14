@@ -19,7 +19,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Every rotatable secret rotates the same way: add the new value while the old one is still accepted, cut over, then remove the old one."
         }
-      ]
+      ],
+      "anchor": "secret-rotation-runbook"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
             "Roll a public bundle out BEFORE its private key, never the other way around."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -56,7 +58,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "The datastore credentials — Postgres, Mongo, the Mongo keyfile — have no overlap mechanism and are covered in Deploy Operations instead."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -102,6 +105,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "the-four-without-an-overlap-window"
       ]
     },
     {
@@ -119,7 +126,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
             "Back up .env, certs/ and mongodb-keyfile first. They are not in any database backup — see Deploy Operations → What is NOT backed up."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "where-the-values-live-per-target",
@@ -223,7 +231,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy/<target>\n. ../../bin/gen-env-secrets.sh            # path relative to the target dir\npb_rotate_env_secret .env SECRET_ENCRYPTION_KEY hex   # old → *_PREVIOUS, new generated\npb_finish_env_rotation .env SECRET_ENCRYPTION_KEY     # clears *_PREVIOUS",
+          "content": "cd deploy/<target>\n. ../../bin/gen-env-secrets.sh            # path relative to the target dir\npb_rotate_env_secret .env SECRET_ENCRYPTION_KEY hex   # old → *_PREVIOUS, new generated\n# … cut over …\npb_finish_env_rotation .env SECRET_ENCRYPTION_KEY     # clears *_PREVIOUS",
           "language": "bash"
         },
         {
@@ -252,6 +260,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "content": "cd deploy/local/docker\ndocker compose up -d --force-recreate platform nginx image-registry   # …or the services listed per-secret below",
           "language": "bash"
         }
+      ],
+      "anchor": "where-the-values-live-per-target",
+      "subAnchors": [
+        "shared-mechanics"
       ]
     },
     {
@@ -458,6 +470,12 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — platform/test/token-signing.test.ts (both signers, the JWKS document, rotation overlap), platform/test/jwt-options-parity.test.ts (platform ↔ api-core agreement, including the rotation), packages/api-core/test/jwt-rotation.test.ts (verifier-side kid rotation, unknown-kid refetch, fail-closed), platform/test/refresh-token-rotation.test.ts (the refresh-token half), api/image-registry/test/platform-jwt-rotation.test.ts (/token mint path)."
         }
+      ],
+      "anchor": "user-token-signing-key-es256-rotated-by-kid",
+      "subAnchors": [
+        "steps-local-mode",
+        "steps-kms-mode",
+        "compromise-response"
       ]
     },
     {
@@ -584,7 +602,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — packages/api-core/test/secret-rotation.test.ts (the bundle-overlap drill), packages/api-core/test/jwt-rotation.test.ts (retiring key accepted, dropped key refused, wrong-signer refused), platform/test/jwt-options-parity.test.ts (platform ↔ api-core agreement)."
         }
-      ]
+      ],
+      "anchor": "internal-service-signing-keys-es256-per-service"
     },
     {
       "id": "secret-encryption-key",
@@ -815,7 +834,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — packages/api-core/test/secret-rotation.test.ts (overlap → rewrite → old blob rejected), platform/test/secret-reencrypt.test.ts (the fleet-wide tool, including the unreadable-row path), packages/api-core/test/secret-encryption.test.ts (cross-replica eviction and the TTL backstop), platform/test/kms-config-verify.test.ts (the post-change verification: claim, supersede, KMS outage, report)."
         }
-      ]
+      ],
+      "anchor": "secret-encryption-key"
     },
     {
       "id": "db-replication-password-read-replicas",
@@ -961,6 +981,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "On docker, the equivalent is docker compose rm -sf postgres-replica plus deleting deploy/local/docker/data/db-data/postgres-replica/, then docker compose up -d postgres-replica."
         }
+      ],
+      "anchor": "db-replication-password-read-replicas",
+      "subAnchors": [
+        "steps"
       ]
     },
     {
@@ -1023,7 +1047,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — api/ops-center/test/alert-webhook-token-rotation.test.ts and api/ops-center/test/alert-webhook-instances.test.ts."
         }
-      ]
+      ],
+      "anchor": "alert-webhook-instance-token-alert-relay"
     },
     {
       "id": "image-registry-signing-key",
@@ -1113,7 +1138,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — api/image-registry/test/token-signing-rotation.test.ts (simulates the registry's own x5c-against-bundle check)."
         }
-      ]
+      ],
+      "anchor": "image-registry-signing-key"
     },
     {
       "id": "plugin-signing-key",
@@ -1275,6 +1301,11 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Rollback — local: restore the previous plugin-signing.{key,pub} from backup, re-run setup, restart both services; images re-signed with the new key then need rebuilding again. kms: point the alias back at the old key and re-run setup."
         }
+      ],
+      "anchor": "plugin-signing-key",
+      "subAnchors": [
+        "set-up-kms-mode-aws-targets",
+        "rotate"
       ]
     },
     {
@@ -1652,6 +1683,17 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Anything else is refused at registration (and the address is SSRF-checked at delivery), so a connector cannot be pointed at an in-cluster or arbitrary host."
         }
+      ],
+      "anchor": "connector-signing-keys-per-org-ed25519",
+      "subAnchors": [
+        "signing-flow-at-a-glance",
+        "rotate-an-org-s-key-org-admins",
+        "switch-a-team-between-inherit-and-own",
+        "emergency-revoke",
+        "master-key-rotation-and-the-re-encrypt-job",
+        "unreadable-key",
+        "deploy-grants-and-sessions",
+        "accepted-connector-url-hosts"
       ]
     },
     {
@@ -1740,7 +1782,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — platform/test/saml-service.test.ts (\"certificate rotation overlap\") verifies assertions signed by either certificate while both are trusted, and refuses the retired one once the list is trimmed."
         }
-      ]
+      ],
+      "anchor": "idp-saml-signing-certificates-per-org"
     },
     {
       "id": "saml-service-provider-keys-signing-encryption-test-marker",
@@ -1911,7 +1954,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Proof — platform/test/saml-sp-keys.test.ts (generated once, private halves stored ENCRYPTED, reused rather than regenerated, and the two-replica race converging on one winner)."
         }
-      ]
+      ],
+      "anchor": "saml-service-provider-keys-signing-encryption-test-marker"
     },
     {
       "id": "service-account-keys",
@@ -1981,6 +2025,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "Rotate it exactly as above, with step 2 being \"paste it into the IdP's provisioning config (Okta/Entra: Provisioning → API token) and run a test sync\". Verify with a successful sync after the revoke, and watch platform_scim_requests_total{result=\"denied\"} / platform_scim_errors_total{reason=\"wrong_credential\"} stay flat — a bump there means the IdP is still presenting the revoked key."
         }
+      ],
+      "anchor": "service-account-keys",
+      "subAnchors": [
+        "scim-provisioning-keys"
       ]
     },
     {
@@ -2046,7 +2094,7 @@ export const runbookSecretRotationTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "curl -fsS https://mds.fidoalliance.org/ -o /tmp/fido-mds.jwt\nkubectl -n pipeline-builder create secret generic fido-mds \\\n  --from-file=fido-mds.jwt=/tmp/fido-mds.jwt \\\n  --dry-run=client -o yaml | kubectl apply -f -\nkubectl -n pipeline-builder rollout restart deploy/platform\ncd deploy/local/docker && docker compose up -d --force-recreate platform",
+          "content": "curl -fsS https://mds.fidoalliance.org/ -o /tmp/fido-mds.jwt\n# k8s targets — replace the mounted object, then restart\nkubectl -n pipeline-builder create secret generic fido-mds \\\n  --from-file=fido-mds.jwt=/tmp/fido-mds.jwt \\\n  --dry-run=client -o yaml | kubectl apply -f -\nkubectl -n pipeline-builder rollout restart deploy/platform\n# docker — replace the bind-mounted file, then recreate platform\ncd deploy/local/docker && docker compose up -d --force-recreate platform",
           "language": "bash"
         },
         {
@@ -2061,6 +2109,10 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "If it fails — a failed load keeps the previous snapshot: stale signed metadata is still signed metadata, and dropping it would refuse every allowlisted registration until the next success. So a bad file is not an immediate outage, and platform_fido_mds_loads_total{outcome=\"failure\"} is the only signal you get. A load is not retried for 5 minutes after a failure (FIDO_MDS_RETRY_AFTER_FAILURE_MS), so an unreachable or malformed source costs one timeout per window, not one per request. With no snapshot at all — a first boot with a bad file — allowlisted registrations are refused; orgs with no allowlist are unaffected either way."
         }
+      ],
+      "anchor": "auth-material-that-is-not-a-secret-and-does-not-rotate",
+      "subAnchors": [
+        "refreshing-the-fido-mds-blob-fido-mds-blob-path"
       ]
     },
     {
@@ -2172,7 +2224,8 @@ export const runbookSecretRotationTopic: HelpTopic = {
           "type": "text",
           "content": "jwks_unknown_kid_refetch_total{service,source} counts the one-per-cooldown refetch a verifier makes when it sees a kid it does not know — a small bump is the expected signature of a rotation; a sustained rate means something is presenting forged kids."
         }
-      ]
+      ],
+      "anchor": "alert-and-metric-reference"
     }
   ],
   "sourceDoc": "docs/runbooks/secret-rotation.md"

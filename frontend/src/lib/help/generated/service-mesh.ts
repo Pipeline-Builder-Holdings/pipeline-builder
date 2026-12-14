@@ -19,7 +19,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "An Istio ambient (sidecar-less) service mesh on every deploy target, giving STRICT mutual TLS and identity-based L4 authorization between every service."
         }
-      ]
+      ],
+      "anchor": "service-mesh-istio-ambient"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const serviceMeshTopic: HelpTopic = {
             "LEAN=1 trims the footprint so the stack plus mesh fits an ~8-core laptop or a t3.xlarge."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -56,7 +58,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "note",
           "content": "NetworkPolicy interaction. Standard Kubernetes NetworkPolicy files CAN be enforced — minikube's kindnet CNI enforces them via an inet kindnet-network-policies nftables table, as does the EKS VPC CNI. Because ambient delivers traffic on the HBONE port (HTTP-Based Overlay Network Environment, the mTLS tunnel ztunnel carries traffic in) rather than the app's port, each target's networkpolicy.yaml must carry allow-ambient-hbone."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -74,7 +77,8 @@ export const serviceMeshTopic: HelpTopic = {
             "Egress is explicit. Outbound destinations are allow-listed rather than open."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -105,7 +109,8 @@ export const serviceMeshTopic: HelpTopic = {
             "Check Cross-target parity before assuming behaviour is the same everywhere; docker runs no mesh at all."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "why-ambient-not-sidecars",
@@ -159,7 +164,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "AWS recommends EKS Auto Mode + Istio ambient, so eks uses the same data plane as local/ec2 — the design is uniform across all three targets."
         }
-      ]
+      ],
+      "anchor": "why-ambient-not-sidecars"
     },
     {
       "id": "architecture",
@@ -195,7 +201,8 @@ export const serviceMeshTopic: HelpTopic = {
             "Policies: k8s/istio.yaml in each tree."
           ]
         }
-      ]
+      ],
+      "anchor": "architecture"
     },
     {
       "id": "mtls-posture",
@@ -233,7 +240,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "Kubelet health probes are a third case, and they are handled at the authorization layer rather than here. Ambient is meant to exempt them in the data plane: istio-cni SNATs probe traffic on the node to a link-local address and accepts from it ahead of redirection. Where that node-side half is not in effect the probe reaches ztunnel, matches no ALLOW rule, and is reset — kubelet reports a connect timeout and the pod walks Unhealthy → Killing → BackOff, with 25 of the 26 probed workloads failing together. Each probed workload's policy therefore carries an explicit carve-out; see Kubelet probe carve-outs below."
         }
-      ]
+      ],
+      "anchor": "mtls-posture"
     },
     {
       "id": "authorization-identity-based-l4",
@@ -523,6 +531,13 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "test/deploy-contracts/test/network-contract.test.ts asserts, per target, that every probe port is admitted and that no carve-out outlives the probe that justified it. These are a workaround, not the design: if the data-plane exemption is restored, delete them and that test together."
         }
+      ],
+      "anchor": "authorization-identity-based-l4",
+      "subAnchors": [
+        "egress",
+        "per-route-policies-for-internal-routes-l7-via-a-waypoint",
+        "aws-specifics",
+        "kubelet-probe-carve-outs"
       ]
     },
     {
@@ -537,7 +552,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "Those rules all share one shape — cidr: 0.0.0.0/0 with the private ranges, CGNAT, IMDS and the container-credential agents excepted — because several of them carry user-supplied destinations (per-org alert webhooks, OIDC discovery documents, SAML IdP metadata), which makes the except list an SSRF boundary rather than housekeeping. On eks that list also carries ${VPC_CIDR}, substituted at apply time from aws ec2 describe-vpcs: the RFC1918 constants alone assume the VPC sits in private space, and it need not — eksctl's default is 192.168.0.0/16, a BYO VPC can be anything, and AWS permits publicly-routable VPC CIDRs. bin/setup.sh also refuses to deploy a VPC whose secondary CIDR associations the list does not cover. ec2 needs no token (its own template pins 10.0.0.0/16); minikube has no VPC."
         }
-      ]
+      ],
+      "anchor": "external-egress"
     },
     {
       "id": "queues-keda-buildkit",
@@ -573,7 +589,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "buildkitd → registry:5000 is meshed; base-image pulls are passthrough egress."
         }
-      ]
+      ],
+      "anchor": "queues-keda-buildkit"
     },
     {
       "id": "verify",
@@ -581,14 +598,15 @@ export const serviceMeshTopic: HelpTopic = {
       "blocks": [
         {
           "type": "code",
-          "content": "kubectl get pods -n istio-system                 # istiod, ztunnel, istio-cni Ready\nistioctl analyze -n pipeline-builder             # no errors\n\nistioctl ztunnel-config workloads                # PROTOCOL=HBONE for each pod\n\nkubectl run probe --rm -it --image=curlimages/curl -- \\\n  curl -m5 http://platform.pipeline-builder:3000/health   # expect connection reset/denied\n\ncurl -sk https://localhost:8443/health           # local\ncurl -s  https://<alb-dns>/health                # aws",
+          "content": "# control plane\nkubectl get pods -n istio-system                 # istiod, ztunnel, istio-cni Ready\nistioctl analyze -n pipeline-builder             # no errors\n\n# every pod enrolled in ambient (HBONE)\nistioctl ztunnel-config workloads                # PROTOCOL=HBONE for each pod\n\n# mTLS is enforced: a pod OUTSIDE the mesh is denied\nkubectl run probe --rm -it --image=curlimages/curl -- \\\n  curl -m5 http://platform.pipeline-builder:3000/health   # expect connection reset/denied\n\n# ingress still works\ncurl -sk https://localhost:8443/health           # local\ncurl -s  https://<alb-dns>/health                # aws",
           "language": "bash"
         },
         {
           "type": "text",
           "content": "eks adds: confirm capture across all Auto Mode nodes, node SecurityGroups allow node↔node :15008 (HBONE), and a Karpenter scale-up captures pods on fresh nodes (ztunnel/istio-cni Ready first)."
         }
-      ]
+      ],
+      "anchor": "verify"
     },
     {
       "id": "lean-mode-trimming-the-footprint",
@@ -600,14 +618,15 @@ export const serviceMeshTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "LEAN=1 ./deploy/local/minikube/bin/setup.sh\n\nLEAN=1 sudo -E bash deploy/aws/ec2/bin/startup.sh   # -E preserves LEAN through sudo",
+          "content": "# minikube (~8-core laptop)\nLEAN=1 ./deploy/local/minikube/bin/setup.sh\n# clean restart: minikube delete --profile=pipeline-builder, then re-run\n\n# ec2 (fits a t3.xlarge / 4 vCPU instead of requiring t3.2xlarge)\nLEAN=1 sudo -E bash deploy/aws/ec2/bin/startup.sh   # -E preserves LEAN through sudo\n# ...or at launch: set the CFN `Lean` param — LEAN=1 deploy/aws/ec2/bin/setup.sh\n#    (or: pipeline-manager infra provision --target ec2 --lean --instance-type t3.xlarge)",
           "language": "bash"
         },
         {
           "type": "text",
           "content": "LEAN omits the optional observability/admin services (prometheus, thanos, loki, alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali; on ec2 also ask-model) and collapses every workload to a single replica, leaving the core stack + mesh room to schedule. Both targets drive the same pb_lean_filter (deploy/bin/k8s-resources.sh) over the kustomize stream. The full stack is the default (LEAN=0) for larger machines; eks is unaffected (Karpenter provisions more nodes instead)."
         }
-      ]
+      ],
+      "anchor": "lean-mode-trimming-the-footprint"
     },
     {
       "id": "troubleshooting",
@@ -650,7 +669,8 @@ export const serviceMeshTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "troubleshooting"
     },
     {
       "id": "kiali-mesh-console",
@@ -677,7 +697,8 @@ export const serviceMeshTopic: HelpTopic = {
           "content": "kubectl -n pipeline-builder create token kiali",
           "language": "bash"
         }
-      ]
+      ],
+      "anchor": "kiali-mesh-console"
     },
     {
       "id": "cross-target-parity",
@@ -687,7 +708,8 @@ export const serviceMeshTopic: HelpTopic = {
           "type": "text",
           "content": "The three k8s/ trees are parallel copies. The policy model is identical across them (same SAs, PeerAuthentications, AuthorizationPolicies); only these differ: nginx carve-out port (local adds 8443), Redis Sentinel (aws), per-org + db-backup (ec2 and eks), and the install mechanics (istiod HA + Auto Mode notes on eks). Keep them in sync when editing."
         }
-      ]
+      ],
+      "anchor": "cross-target-parity"
     }
   ],
   "sourceDoc": "docs/service-mesh.md"

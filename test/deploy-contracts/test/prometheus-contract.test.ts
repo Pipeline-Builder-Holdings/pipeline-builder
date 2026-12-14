@@ -489,6 +489,9 @@ describe('alert-rules.yml is one file, copied', () => {
     // An OOMKill is reported as a container's last_terminated_reason — an
     // API-object field. The kubelet exposes no metric for it.
     'ContainerOOMKilled',
+    // ask-model's wanted-vs-available replicas: Deployment state. Compose has
+    // no equivalent signal in Prometheus (no cAdvisor, no healthcheck exporter).
+    'AskModelNotReady',
   ];
   /**
    * Alerts needing the pgbouncer-exporter sidecar, which docker does not run at
@@ -666,6 +669,10 @@ describe('plugin ecosystem operations', () => {
         // and what its generation budget refused, and the off-allowlist fields a
         // propose tool refused (alerted as AskProposalRefusedFields).
         'ai_tool_generation_charged_total', 'ask_turn_generation_budget_refused_total', 'ask_proposal_refused_fields_total',
+        // Ask health — the series behind AskErrorRatioHigh, AiCallsQuotaDenialsHigh,
+        // AskFailoverHigh and AskLatencyHigh's companion, so a page lands on a panel.
+        'ai_requests_total', 'quota_denied_total{type="aiCalls"}', 'ai_failover_total',
+        'ai_ttft_seconds_bucket', 'ask_retrieval_empty_total', 'ask_docs_index_chunks',
         'billing_invoice_ingested_total',
         'mongo_index_unknown', 'platform_cascade_dead_total',
         // Alert delivery. `alert_delivery_enabled` is the one panel that answers
@@ -945,5 +952,55 @@ describe('ConfigMaps survive the 256 KB annotation cap', () => {
   it('applies ConfigMaps server-side', () => {
     expect(res).toMatch(/^pb_kube_apply_ss\(\) \{.*apply --server-side --force-conflicts --field-manager=pb-deploy -f - ; \}$/m);
     expect(res).toMatch(/^pb_configmap\(\) \{.*pb_kube_apply_ss create configmap/m);
+  });
+});
+
+/**
+ * The Ask alerts (docs/runbooks + the Product health dashboard's Ask rows) read
+ * metric and label names the services emit. Each name is checked against the
+ * source that emits it, so a rename on either side fails here instead of
+ * leaving an alert with no series — which looks exactly like a healthy Ask.
+ */
+describe('Ask alerts read series the services actually emit', () => {
+  const ASK = ['AskErrorRatioHigh', 'AskLatencyHigh', 'AiCallsQuotaDenialsHigh', 'AskFailoverHigh'];
+  const METRICS_SRC = read('api/ask-agent/src/services/ai-metrics.ts');
+  const ruleOf = (text: string, alert: string) => {
+    const block = text.split(/\n(?= {6}- alert: )/).find((b) => b.startsWith(`      - alert: ${alert}\n`));
+    return block ?? '';
+  };
+
+  it.each([...K8S_TARGETS, 'deploy/local/docker'])('%s ships every Ask alert', (target) => {
+    const rules = read(`${target}/config/prometheus/alert-rules.yml`);
+    for (const a of ASK) expect([a, ruleOf(rules, a) !== '']).toEqual([a, true]);
+    // AskModelNotReady reads kube-state-metrics: every k8s copy, never docker.
+    expect(ruleOf(rules, 'AskModelNotReady') !== '').toBe(target !== 'deploy/local/docker');
+  });
+
+  it('uses the route and outcome values recordAi emits', () => {
+    for (const route of ['agent', 'howto', 'howto-stream']) {
+      expect([route, read('api/ask-agent/src/routes/agent.ts') + read('api/ask-agent/src/routes/ask.ts')])
+        .toEqual([route, expect.stringContaining(`recordAi('${route}'`)]);
+    }
+    expect(METRICS_SRC).toContain("incCounter('ai_requests_total', { route, provider, model, outcome })");
+    expect(METRICS_SRC).toContain("observe('ai_generation_duration_seconds', { route, provider, model }");
+  });
+
+  it('counts aiCalls quota denials under the label the quota middleware emits', () => {
+    expect(read('packages/api-core/src/services/quota.ts')).toContain("emitCounter('quota_denied_total', { type: quotaType })");
+    expect(read('packages/api-core/src/types/common.ts')).toContain("'aiCalls'");
+  });
+
+  it('measures Ask latency on a bucket boundary that exists (le="300")', () => {
+    // AskLatencyHigh is "more than 10% of turns over 300s" = p90 > 300. It needs
+    // 300 to be a REAL boundary of ai_generation_duration_seconds: without it the
+    // le="300" series is absent and the alert is silently dead.
+    const rule = ruleOf(read('deploy/aws/eks/config/prometheus/alert-rules.yml'), 'AskLatencyHigh');
+    expect(rule).toContain('ai_generation_duration_seconds_bucket{route=~"agent|howto-stream",le="300"}');
+    const src = read('packages/api-server/src/api/metrics.ts');
+    const table = /const HISTOGRAM_BUCKETS[\s\S]*?\n\};/.exec(src)![0];
+    const explicit = /ai_generation_duration_seconds:\s*\[([^\]]+)\]/.exec(table)?.[1];
+    const fallback = /HISTOGRAM_BUCKETS\[name\] \?\? \[([^\]]+)\]/.exec(src)![1]!;
+    const bounds = (explicit ?? fallback).split(',').map((n) => Number(n.trim()));
+    expect(bounds).toContain(300);
   });
 });

@@ -19,7 +19,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "How a failure inside the codebase becomes an HTTP response: throw a typed AppError."
         }
-      ]
+      ],
+      "anchor": "error-handling"
     },
     {
       "id": "highlights",
@@ -35,7 +36,8 @@ export const errorHandlingTopic: HelpTopic = {
             "The plugin ecosystem adds narrow codes so a client can react without parsing prose, with the specifics in details."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -49,7 +51,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "This is for anyone writing service or route code in this repo. If you are instead consuming the API and want to know what a given code means, the code tables below — pipeline naming, pipeline source and repository, AI generation, plugin ecosystem, authentication, general, template, submission, plugin security fix, billing and account connector — and Plugin Installing are the reference you want."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -145,6 +148,10 @@ export const errorHandlingTopic: HelpTopic = {
           "content": "import { NotFoundError, ConflictError } from '@pipeline-builder/api-core';\n\nconst plan = await Plan.findById(id);\nif (!plan) throw new NotFoundError('Plan not found');         // → 404 NOT_FOUND\nif (existing) throw new ConflictError('Alias already taken');  // → 409 CONFLICT",
           "language": "ts"
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "the-typed-classes"
       ]
     },
     {
@@ -161,7 +168,8 @@ export const errorHandlingTopic: HelpTopic = {
             "Attach machine-readable specifics to details when the caller needs to act on them (which gates failed, which findings blocked a build) rather than burying them in the message."
           ]
         }
-      ]
+      ],
+      "anchor": "applying-the-convention"
     },
     {
       "id": "pipeline-naming-codes",
@@ -217,7 +225,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-naming-codes"
     },
     {
       "id": "pipeline-source-and-repository-codes",
@@ -267,7 +276,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "pipeline-source-and-repository-codes"
     },
     {
       "id": "ai-generation-codes",
@@ -292,7 +302,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "ai-generation-codes"
     },
     {
       "id": "plugin-ecosystem-codes",
@@ -755,6 +766,17 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "plugin-ecosystem-codes",
+      "subAnchors": [
+        "publisher-and-publishing",
+        "verified-publisher-eligibility",
+        "governance-and-moderation",
+        "consuming-a-listing",
+        "vulnerability-gates",
+        "managed-toolchain",
+        "how-pipeline-create-reports-install-failures",
+        "failure-behavior-of-security-steps"
       ]
     },
     {
@@ -865,7 +887,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "authentication-and-session-codes"
     },
     {
       "id": "general-codes",
@@ -931,7 +954,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "general-codes"
     },
     {
       "id": "template-codes",
@@ -941,7 +965,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "Synth-time template errors, raised when a pipeline config or plugin spec with {{ … }} templates is uploaded or synthesized: TEMPLATE_PARSE_ERROR, TEMPLATE_UNKNOWN_PATH, TEMPLATE_CYCLE, TEMPLATE_TYPE_MISMATCH, TEMPLATE_SECRETS_RESERVED, TEMPLATE_CONTRACT_VIOLATION, TEMPLATE_SIZE_EXCEEDED and TEMPLATE_VALIDATION_FAILED, all 400. Each is explained in Template Syntax → Error catalog."
         }
-      ]
+      ],
+      "anchor": "template-codes"
     },
     {
       "id": "anonymous-submission-codes",
@@ -967,7 +992,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "anonymous-submission-codes"
     },
     {
       "id": "plugin-security-fix-codes",
@@ -1008,7 +1034,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "plugin-security-fix-codes"
     },
     {
       "id": "billing-codes",
@@ -1054,7 +1081,8 @@ export const errorHandlingTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "billing-codes"
     },
     {
       "id": "account-connector-codes",
@@ -1152,7 +1180,8 @@ export const errorHandlingTopic: HelpTopic = {
           "type": "text",
           "content": "A connector's own answers (recorded on the run request as its errorCode): SIGNATURE_INVALID (401); RUNNER_REFUSED, RUNNER_PERMISSION_DENIED, DEPLOY_NOT_ENABLED, SOURCE_REGION_NOT_ALLOWED (403); PIPELINE_NOT_FOUND, DEPLOY_BUILD_NOT_FOUND, SOURCE_CONNECTION_NOT_FOUND, INSPECT_BUILD_NOT_FOUND (404); AMBIGUOUS_PIPELINE, PIPELINE_NOT_TAGGED, PIPELINE_IDENTITY_MISMATCH, PIPELINE_ALREADY_DEPLOYED, SOURCE_CONNECTION_NOT_AVAILABLE, SOURCE_CONNECTION_WRONG_ACCOUNT, SOURCE_CONNECTION_WRONG_REGION, SOURCE_CONNECTION_WRONG_PROVIDER, GITHUB_TOKEN_MISSING, INSPECT_REGION_UNSUPPORTED, INSPECT_BUSY (409); RUNNER_ERROR (500). To the self-upgrade actions (recorded on the upgrade as its errorCode): UPGRADE_NOT_ENABLED (403), UPGRADE_BUILD_NOT_FOUND (404), UPGRADE_IN_PROGRESS, UPGRADE_VERSION_REFUSED (409). Only NOT_YET_VISIBLE, DUPLICATE and DEPLOY_BUSY (409) are retried. The platform also records RUNNER_IDENTITY_MISMATCH, RUN_REQUEST_EXPIRED, NO_MATCH and RUNNER_NOT_ELIGIBLE on a request, and UPGRADE_TIMED_OUT and UPGRADE_VERSION_NOT_REPORTED on an upgrade, by itself; they are never an HTTP answer. The upgrade job's own result codes (UPGRADE_INTEGRITY_FAILED, UPGRADE_PROVENANCE_FAILED, UPGRADE_JOB_ERROR, …) are a separate catalog, RUNNER_UPGRADE_ERRORS, never an HTTP answer either: see Result codes."
         }
-      ]
+      ],
+      "anchor": "account-connector-codes"
     },
     {
       "id": "related",
@@ -1166,7 +1195,8 @@ export const errorHandlingTopic: HelpTopic = {
             "Plugin Publishing — the publisher and Verified flows"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/error-handling.md"

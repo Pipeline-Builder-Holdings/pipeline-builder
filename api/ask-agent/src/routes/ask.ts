@@ -5,7 +5,7 @@ import {
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
-  getAvailableProviders, platformDefault, platformDefaultProblem,
+  getAvailableProviders, modelContextWindow, planHowTo, platformDefault, platformDefaultProblem,
   resolveModelSelection,
   resolveOrgModelSelection,
   runWithFailover,
@@ -32,18 +32,19 @@ import {
   type AiQuotaSettlement,
   type QuotaService,
 } from '@pipeline-builder/api-core';
-import { rateLimitByOrg, withAiCallReservation, withRoute, type AiCallSlot, type AiSlotWaiver } from '@pipeline-builder/api-server';
+import { rateLimitByOrg, withAiCallReservation, withRoute, type AiCallReservationOptions, type AiCallSlot, type AiSlotWaiver } from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 
 import { requireAskAccess } from '../authz.js';
 import { config } from '../config.js';
 import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
-import { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss } from '../services/ai-metrics.js';
+import { recordAi, recordAiTokens, recordAskFeedback, recordFailover, recordHelpSearchMiss, recordRetrieval, recordTtft, type AiOutcome } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { probeSelfHostedModel } from '../services/model-probe.js';
-import { askDefaultMisconfigured, askModelAvailability, sendAskFailure } from '../services/model-window.js';
+import { askDefaultMisconfigured, askModelAvailability, askModelScheduleNotice, sendAskFailure } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
+import { turnBilling, type TurnBilling } from '../services/turn-billing.js';
 
 const logger = createLogger('ask-agent');
 
@@ -140,16 +141,56 @@ export interface AskQuotaDetail {
   amount?: number;
   used?: number;
   limit?: number;
+  /**
+   * The slots platform FAILOVER attempts reserved, in order — each a second AI
+   * call on the next provider, billed at that model's weight. Absent when the
+   * turn did not fail over.
+   */
+  failover?: AskFailoverSlotDetail[];
 }
 
-/** Build {@link AskQuotaDetail} from the call's slot (absent when the body never ran). */
-export function askQuotaDetail(slot: Pick<AiCallSlot, 'reservation' | 'waived' | 'amount'> | undefined, kept: boolean): AskQuotaDetail {
-  if (slot?.waived) return { type: 'aiCalls', slot: 'waived', waived: slot.waived, amount: 0 };
+/** One failover attempt's slot, as {@link AskQuotaDetail.failover} records it. */
+export interface AskFailoverSlotDetail {
+  slot: AiQuotaSettlement;
+  waived?: AiSlotWaiver;
+  /** The model the attempt was sent to. */
+  model?: string;
+  amount: number;
+  used?: number;
+  limit?: number;
+}
+
+type DetailSlot = Pick<AiCallSlot, 'reservation' | 'waived' | 'amount'> & Partial<Pick<AiCallSlot, 'isConsumed' | 'attribution'>>;
+
+function failoverDetail(slot: DetailSlot): AskFailoverSlotDetail {
+  if (slot.waived) return { slot: 'waived', waived: slot.waived, ...(slot.attribution?.model ? { model: slot.attribution.model } : {}), amount: 0 };
+  return {
+    slot: slot.isConsumed?.() ? 'kept' : 'refunded',
+    ...(slot.attribution?.model ? { model: slot.attribution.model } : {}),
+    amount: slot.amount,
+    used: slot.reservation.quota.used,
+    limit: slot.reservation.quota.limit,
+  };
+}
+
+/**
+ * Build {@link AskQuotaDetail} from the call's slot (absent when the body never
+ * ran) and any slots its failover attempts reserved.
+ */
+export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean, failoverSlots: readonly DetailSlot[] = []): AskQuotaDetail {
+  const failover = failoverSlots.length ? { failover: failoverSlots.map(failoverDetail) } : {};
+  if (slot?.waived) return { type: 'aiCalls', slot: 'waived', waived: slot.waived, amount: 0, ...failover };
   return {
     type: 'aiCalls',
     slot: kept ? 'kept' : 'refunded',
     ...(slot ? { amount: slot.amount, used: slot.reservation.quota.used, limit: slot.reservation.quota.limit } : {}),
+    ...failover,
   };
+}
+
+/** `scheduled_off` when the self-hosted model's schedule explains the failure, else `error`. */
+export function failureOutcome(error: unknown, provider: string | undefined): AiOutcome {
+  return askModelScheduleNotice(provider, typeof error === 'string' ? error : errorMessage(error)) ? 'scheduled_off' : 'error';
 }
 
 
@@ -326,36 +367,40 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     let served: ResolvedModelSelection | undefined;
     let usage: LanguageModelUsage | undefined;
     let aiSlot: AiCallSlot | undefined;
+    let billing: TurnBilling | undefined;
     // The provider RESPONDED: gates failover only (the slot is consumed at send).
     let providerResponded = false;
     const clientGone = clientAbortSignal(res);
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
     // The model is resolved BEFORE the reservation: it decides the charge (a
     // BYOK key reserves nothing, a weighted model reserves its weight).
     await withAiCallReservation({
-      quotaService,
-      orgId,
-      serviceName: 'ask-agent',
-      res,
-      logWarn: ctx.log.bind(null, 'WARN'),
-      req,
-      feature: 'ask',
+      ...reservation,
       resolve: () => resolveOrgModelSelection({ orgId, provider, model, apiKey }),
     }, async (slot, selection) => {
       aiSlot = slot;
+      billing = turnBilling({ ...reservation, res: undefined }, slot, selection);
+      const bill = billing;
       ctx.log('INFO', 'Ask how-to requested', { queryLength: query.length, provider, model, waived: slot.waived });
       const index = await getDocsIndex();
       served = selection;
+      let retrievalRecorded = false;
       // A platform-key provider that fails retryably BEFORE responding is
-      // retried on the next platform provider; a BYO/org-key turn never is.
+      // retried on the next platform provider (its own slot); a BYO/org-key turn never is.
       const { value: result } = await runWithFailover(selection, async (sel) => {
+        await bill.enter(sel);
         served = sel;
+        // Fitted to the SERVING model's window before anything is sent, so a
+        // question that cannot fit is a 400 with the slot refunded.
+        const plan = planHowTo({ query, index, history, contextWindow: modelContextWindow(sel.provider), maxOutputTokens: ASK_MAX_OUTPUT_TOKENS });
+        if (!retrievalRecorded) { recordRetrieval('howto', plan.sources.length); retrievalRecorded = true; }
         // The request is sent below: the slot is spent from here on.
-        slot.markConsumed();
+        bill.slot.markConsumed();
         const { sources, events } = streamHowTo({
           model: sel.model,
           query,
           index,
-          history,
+          plan,
           ...aiCallSettings({ selection: sel, signal: clientGone, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
         });
         let text = '';
@@ -365,38 +410,62 @@ export function createAskRoutes(quotaService: QuotaService): Router {
           } else if (event.type === 'usage') {
             usage = event.usage;
           } else {
+            if (!text) recordTtft('howto', { provider: sel.provider, model: sel.modelId }, startedAt);
             text += event.text;
           }
         }
         return { text, sources };
-      }, { contacted: () => providerResponded, onFailover: (from, to) => ctx.log('WARN', 'Ask how-to failed over', { from, to }) });
-      ctx.log('COMPLETED', 'Ask how-to answered', { sources: result.sources.length });
-      recordAi('howto', { provider: served.provider, model: served.modelId }, 'success', startedAt);
+      }, {
+        contacted: () => providerResponded || bill.quotaRefused,
+        onFailover: (from, to) => {
+          recordFailover('howto', from, to);
+          ctx.log('WARN', 'Ask how-to failed over', { from, to });
+        },
+      });
+      const labels = { provider: served.provider, model: served.modelId };
+      const kept = bill.slot.isConsumed();
       recordAiTokens('howto', { provider: served.provider, keySource: served.keySource, tier: req.user?.tier }, tokenUsage(usage));
-      slot.reportUsage(tokenUsage(usage));
+      bill.reportUsage(tokenUsage(usage));
+      if (clientGone.aborted) {
+        // Nobody is left to answer: no response, and the slot stays spent (the
+        // request was sent — the provider billed what it processed).
+        recordAi('howto', labels, 'aborted', startedAt);
+        auditAskQuery(userId, orgId, {
+          queryLength: query.length,
+          streamed: false,
+          outcome: 'failure',
+          quota: askQuotaDetail(slot, slot.isConsumed(), bill.failoverSlots),
+          ai: usageBlock(served, usage, kept),
+        });
+        return;
+      }
+      ctx.log('COMPLETED', 'Ask how-to answered', { sources: result.sources.length });
+      recordAi('howto', labels, 'success', startedAt);
       auditAskQuery(userId, orgId, {
         queryLength: query.length,
         sources: result.sources.length,
         streamed: false,
         outcome: 'success',
-        quota: askQuotaDetail(slot, true),
+        quota: askQuotaDetail(slot, true, bill.failoverSlots),
         ai: usageBlock(served, usage, true),
       });
       sendSuccess(res, 200, result);
     }, (error) => {
       logger.error('Ask how-to failed', { requestId: ctx.requestId, error: errorMessage(error) });
+      billing?.refundUnsent();
       const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto', { provider: served?.provider, model: served?.modelId }, 'error', startedAt);
+      recordAi('howto', { provider: served?.provider, model: served?.modelId }, failureOutcome(error, served?.provider), startedAt);
       // A failed turn still paid for whatever the provider reported before it
       // failed — counted exactly as the stream route counts it.
       recordAiTokens('howto', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, tokenUsage(usage));
-      aiSlot?.reportUsage(tokenUsage(usage));
+      if (billing) billing.reportUsage(tokenUsage(usage));
+      else aiSlot?.reportUsage(tokenUsage(usage));
       auditAskQuery(userId, orgId, {
         queryLength: query.length,
         streamed: false,
         outcome: 'failure',
-        quota: askQuotaDetail(aiSlot, kept),
-        ai: usageBlock(served, usage, kept),
+        quota: askQuotaDetail(aiSlot, kept, billing?.failoverSlots),
+        ai: usageBlock(served, usage, billing?.slot.isConsumed() ?? kept),
       });
       sendAskFailure(res, error, 'Failed to answer the question', served?.provider);
     });
@@ -411,38 +480,44 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     let served: ResolvedModelSelection | undefined;
     let usage: LanguageModelUsage | undefined;
     let aiSlot: AiCallSlot | undefined;
+    let billing: TurnBilling | undefined;
     // The provider RESPONDED: gates failover only. The slot is consumed at SEND, so
     // a later failure, timeout or abort keeps it; a failure before the send refunds.
     let providerResponded = false;
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn: ctx.log.bind(null, 'WARN'), req, feature: 'ask' };
     // Resolved BEFORE the reservation (it decides the charge) and before the
     // stream opens, so an AI-off org, an unloadable org key or a missing
     // configuration is an ordinary HTTP error rather than an SSE frame.
     await withAiCallReservation({
-      quotaService,
-      orgId,
-      serviceName: 'ask-agent',
-      res,
-      logWarn: ctx.log.bind(null, 'WARN'),
-      req,
-      feature: 'ask',
+      ...reservation,
       resolve: () => resolveOrgModelSelection({ orgId, provider, model, apiKey }),
     }, async (slot, selection) => {
       aiSlot = slot;
+      billing = turnBilling({ ...reservation, res: undefined }, slot, selection);
+      const bill = billing;
       ctx.log('INFO', 'Ask how-to stream requested', { queryLength: query.length, provider, model, waived: slot.waived });
       const index = await getDocsIndex();
       served = selection;
+      // Fitted before the stream opens, so a question too long for the model's
+      // window is an ordinary 400 rather than an SSE frame. Re-planned on a
+      // failover to a provider with a different window.
+      let plan = planHowTo({ query, index, history, contextWindow: modelContextWindow(selection.provider), maxOutputTokens: ASK_MAX_OUTPUT_TOKENS });
+      recordRetrieval('howto-stream', plan.sources.length);
 
       const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
       let sourcesSent = false;
+      let firstToken = true;
       await runWithFailover(selection, async (sel) => {
+        await bill.enter(sel);
         served = sel;
+        if (sel !== selection) plan = planHowTo({ query, index, history, contextWindow: modelContextWindow(sel.provider), maxOutputTokens: ASK_MAX_OUTPUT_TOKENS });
         // The request is sent below: the slot is spent from here on.
-        slot.markConsumed();
+        bill.slot.markConsumed();
         const { sources, events } = streamHowTo({
           model: sel.model,
           query,
           index,
-          history,
+          plan,
           ...aiCallSettings({ selection: sel, signal: sse.signal, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
         });
         // Emit the grounded sources up-front so the UI can show them while tokens
@@ -459,10 +534,17 @@ export function createAskRoutes(quotaService: QuotaService): Router {
           }
           if (event.type === 'usage') { usage = event.usage; continue; }
           if (sse.aborted()) break;
+          if (firstToken) { recordTtft('howto-stream', { provider: sel.provider, model: sel.modelId }, startedAt); firstToken = false; }
           sse.send({ type: 'token', data: event.text });
         }
         return sources.length;
-      }, { contacted: () => providerResponded, onFailover: (from, to) => ctx.log('WARN', 'Ask how-to stream failed over', { from, to }) });
+      }, {
+        contacted: () => providerResponded || bill.quotaRefused,
+        onFailover: (from, to) => {
+          recordFailover('howto-stream', from, to);
+          ctx.log('WARN', 'Ask how-to stream failed over', { from, to });
+        },
+      });
 
       const labels = { provider: served.provider, model: served.modelId };
       if (!sse.aborted()) {
@@ -475,39 +557,41 @@ export function createAskRoutes(quotaService: QuotaService): Router {
           queryLength: query.length,
           streamed: true,
           outcome: 'success',
-          quota: askQuotaDetail(slot, true),
+          quota: askQuotaDetail(slot, true, bill.failoverSlots),
           ai: usageBlock(served, usage, true),
         });
       } else {
         // A no-op once the request was sent: a sent call is never refunded.
-        slot.refund();
+        bill.refundUnsent();
         recordAi('howto-stream', labels, 'aborted', startedAt);
         auditAskQuery(userId, orgId, {
           queryLength: query.length,
           streamed: true,
           outcome: 'failure',
-          quota: askQuotaDetail(slot, slot.isConsumed()),
-          ai: usageBlock(served, usage, slot.isConsumed()),
+          quota: askQuotaDetail(slot, slot.isConsumed(), bill.failoverSlots),
+          ai: usageBlock(served, usage, bill.slot.isConsumed()),
         });
       }
       recordAiTokens('howto-stream', { provider: served.provider, keySource: served.keySource, tier: req.user?.tier }, tokenUsage(usage));
-      slot.reportUsage(tokenUsage(usage));
+      bill.reportUsage(tokenUsage(usage));
       res.end();
     }, (error) => {
       logger.error('Ask how-to stream failed', { requestId: ctx.requestId, error: errorMessage(error) });
+      billing?.refundUnsent();
       const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto-stream', { provider: served?.provider, model: served?.modelId }, 'error', startedAt);
+      recordAi('howto-stream', { provider: served?.provider, model: served?.modelId }, failureOutcome(error, served?.provider), startedAt);
       // Whatever the provider reported before failing (a how-to answer is ONE
       // step, so there is no per-step usage to sum — a call cut off mid-stream
       // reports none, and nothing is invented in its place).
       recordAiTokens('howto-stream', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, tokenUsage(usage));
-      aiSlot?.reportUsage(tokenUsage(usage));
+      if (billing) billing.reportUsage(tokenUsage(usage));
+      else aiSlot?.reportUsage(tokenUsage(usage));
       auditAskQuery(userId, orgId, {
         queryLength: query.length,
         streamed: true,
         outcome: 'failure',
-        quota: askQuotaDetail(aiSlot, kept),
-        ai: usageBlock(served, usage, kept),
+        quota: askQuotaDetail(aiSlot, kept, billing?.failoverSlots),
+        ai: usageBlock(served, usage, billing?.slot.isConsumed() ?? kept),
       });
       sendAskFailure(res, error, 'Failed to answer the question', served?.provider);
     });

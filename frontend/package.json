@@ -41,6 +41,7 @@
     "@axe-core/playwright": "4.14.1",
     "@jest/globals": "30.5.2",
     "@lhci/cli": "0.16.1",
+    "@pipeline-builder/ai-core": "workspace:*",
     "@playwright/test": "1.65.2",
     "@storybook/addon-a11y": "11.0.1",
     "@storybook/addon-themes": "11.0.1",
@@ -198,6 +199,7 @@
       "!src/lib/api/pipeline-security-types.ts",
       "!src/lib/api/plugin-vulnerability-types.ts",
       "!src/lib/help/types.ts",
+      "!src/lib/help/whats-new.ts",
       "!src/types/ai-usage.ts",
       "!src/types/api.ts",
       "!src/types/audit.ts",
@@ -218,6 +220,7 @@
       "!src/types/plugin.ts",
       "!src/types/registry.ts",
       "!src/types/sso.ts",
+      "!src/types/storage-cleanup.ts",
       "!src/types/storage-reclaim.ts",
       "!src/types/toolchain.ts"
     ],

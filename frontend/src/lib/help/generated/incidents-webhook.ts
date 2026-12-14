@@ -19,7 +19,8 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "Point your existing incident tooling at the platform once, and two DORA metrics fill themselves in."
         }
-      ]
+      ],
+      "anchor": "incident-webhook"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const incidentsWebhookTopic: HelpTopic = {
             "environment must match the deploy stage. This is the single most common wiring mistake."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -73,7 +75,8 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "note",
           "content": "Incident data only surfaces through DORA, which is an advanced_reporting feature (Enterprise, or the Advanced Reporting add-on). Ingesting incidents without the entitlement is harmless — they are stored but never shown."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -90,7 +93,8 @@ export const incidentsWebhookTopic: HelpTopic = {
             "DORA reads it. That deploy becomes a post-deploy failure, and a resolved incident supplies the MTTR gap."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -161,6 +165,12 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "Use Send test incident in the Admin UI, or POST /api/reports/incidents/test. It is a non-persisting dry-run, so it proves the wiring without writing anything."
         }
+      ],
+      "anchor": "1-mint-a-token",
+      "subAnchors": [
+        "2-set-the-correlation-window-if-the-default-doesn-t-fit",
+        "3-point-your-tool-at-the-endpoint",
+        "4-verify-before-relying-on-it"
       ]
     },
     {
@@ -187,6 +197,10 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "See Configuration step 1 above for both the Admin UI and CLI paths."
         }
+      ],
+      "anchor": "authentication",
+      "subAnchors": [
+        "getting-a-token-self-serve"
       ]
     },
     {
@@ -272,7 +286,8 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "The two ingest routes are metered against the org's apiCalls quota but never refused for it: a dropped incident cannot be re-sent, so the DORA history would be wrong for good."
         }
-      ]
+      ],
+      "anchor": "contract"
     },
     {
       "id": "idempotency",
@@ -293,7 +308,8 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "The resolve POST updates resolvedAt, and any other changed fields, in place. Retries and at-least-once webhook deliveries are therefore safe. A write that changes something (new, resolved, re-opened, re-ranked) is audited as reporting.incident.record with before/after; an unchanged re-post is not."
         }
-      ]
+      ],
+      "anchor": "idempotency"
     },
     {
       "id": "correlation-window",
@@ -335,6 +351,10 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "The GET also returns the two retention values (eventRetentionDays / doraRetentionDays), but they are read-only here: retention is billing-owned, written only by the billing → reporting retention sync from the plan and any purchased Retention / DORA History packs. The PUT body is strict, so sending either field is a 400 — see DORA Metrics → Retention."
         }
+      ],
+      "anchor": "correlation-window",
+      "subAnchors": [
+        "per-org-correlation-window"
       ]
     },
     {
@@ -390,7 +410,8 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "Alerts missing an environment label, a fingerprint (and no groupKey), or a valid startsAt, or whose endsAt is before startsAt, are skipped, and the response reports { received, ingested, skipped, ok }. A batch of more than 1000 alerts is rejected with 400 VALIDATION_ERROR so the sender re-batches; it is never silently truncated. Set an environment label on your alerting rules that matches the environment you declared on the deploy stage."
         }
-      ]
+      ],
+      "anchor": "alertmanager-adapter-native"
     },
     {
       "id": "point-your-tool-here",
@@ -453,6 +474,14 @@ export const incidentsWebhookTopic: HelpTopic = {
           "type": "text",
           "content": "Any tool that can POST JSON works — map its stable alert id, open and resolve timestamps, environment and severity to the generic contract, and send the bearer token. Use the Send test incident button to verify the wiring before relying on it."
         }
+      ],
+      "anchor": "point-your-tool-here",
+      "subAnchors": [
+        "alertmanager",
+        "pagerduty",
+        "datadog",
+        "opsgenie",
+        "anything-else"
       ]
     },
     {
@@ -494,6 +523,10 @@ export const incidentsWebhookTopic: HelpTopic = {
             "List returns incidents newest-first with pagination (hasMore), each with incidentId, environment, severity, openedAt, resolvedAt, createdAt, its resolved state and its correlated deploy (correlatedExecutionId / deployCompletedAt, or null)."
           ]
         }
+      ],
+      "anchor": "admin-ui",
+      "subAnchors": [
+        "test-list-endpoints"
       ]
     },
     {
@@ -510,7 +543,8 @@ export const incidentsWebhookTopic: HelpTopic = {
             "Billing Bundles — the Advanced Reporting add-on that surfaces this data"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/incidents-webhook.md"

@@ -14,15 +14,18 @@ interface AskModelSettingsProps {
   onRepoTokenChange: (token: string) => void;
   /** A turn is streaming: the choice is locked until it settles. */
   busy: boolean;
+  /** Start expanded — the reader came here to enter their own key. */
+  defaultOpen?: boolean;
 }
 
 /** The Ask panel's provider/model picker and private-repository token, collapsed by default. */
-export function AskModelSettings({ ai, repoToken, onRepoTokenChange, busy }: AskModelSettingsProps) {
+export function AskModelSettings({ ai, repoToken, onRepoTokenChange, busy, defaultOpen }: AskModelSettingsProps) {
   // Which model answers, and what it may read. Collapsed by default — the
   // defaults are the ask-agent service's own and work untouched.
   return (
     <Disclosure
       title="Model and repository access"
+      defaultOpen={defaultOpen}
       className="group mt-3 border border-default rounded-xl"
       summaryClassName="cursor-pointer list-none w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-fg-muted hover:text-fg"
       bodyClassName="px-3 pb-3 pt-1 space-y-3 border-t border-default"

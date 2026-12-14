@@ -33,7 +33,7 @@
  * `inspect_plugin_build` does not read the queue legs for one.
  */
 
-import { tool } from '@pipeline-builder/ai-core';
+import { asPromptData, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { compareSemver, isSemver, isSystemOrgId } from '@pipeline-builder/api-core';
 import { z } from 'zod';
@@ -41,7 +41,7 @@ import { z } from 'zod';
 import { redactTextForModel } from '../secret-redaction.js';
 import type { AgentToolDeps } from '../tool-deps.js';
 import { ResourceId } from '../tool-deps.js';
-import { asArray, asRecord, settle, unwrap } from '../tool-helpers.js';
+import { asArray, asRecord, CATALOG_DESCRIPTION_CHARS, CATALOG_PAGE, listPage, settle, unwrap } from '../tool-helpers.js';
 
 /** How many rows any one diagnosis returns. A card lists; it does not page. */
 const MAX_ROWS = 20;
@@ -450,11 +450,27 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
       },
     }),
 
+    // ONE page of the catalog fields — never every pipeline's whole props: a
+    // large org's list blew the context window, and each description is
+    // free text someone else wrote, so it is quoted as data and capped.
+    // `hasMore` tells the model the list is a page, not the catalog.
     list_pipelines: tool({
-      description: "List the current organization's existing pipelines, to reason about what is already there.",
+      description: "List the current organization's existing pipelines (the first "
+        + `${CATALOG_PAGE}: id, name, project, description, active, last update), to reason about what is already there. `
+        + 'Use inspect_pipeline for one pipeline\'s configuration.',
       inputSchema: z.object({}),
       execute: async () => {
-        return { pipelines: unwrap(await pipeline.get('/pipelines')) };
+        const { rows, hasMore } = listPage(
+          await pipeline.get(`/pipelines?limit=${CATALOG_PAGE}&fields=${PIPELINE_LIST_FIELDS.join(',')}`),
+          'pipelines',
+        );
+        const pipelines = rows.map((r) => {
+          const out: Record<string, unknown> = {};
+          for (const f of PIPELINE_LIST_FIELDS) if (r[f] !== undefined && f !== 'description') out[f] = r[f];
+          out.description = asPromptData(typeof r.description === 'string' ? r.description : '', CATALOG_DESCRIPTION_CHARS);
+          return out;
+        });
+        return { pipelines, hasMore };
       },
     }),
 
@@ -472,6 +488,9 @@ export function diagnoseTools(deps: AgentToolDeps): ToolSet {
     }),
   };
 }
+
+/** The catalog fields `list_pipelines` reads (the pipeline list route's sparse fieldset). */
+const PIPELINE_LIST_FIELDS = ['id', 'pipelineName', 'project', 'description', 'isActive', 'updatedAt'] as const;
 
 /**
  * The failure-triage summary: categories, counts and plugin names, with each

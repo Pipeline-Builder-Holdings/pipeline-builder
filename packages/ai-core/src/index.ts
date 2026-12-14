@@ -29,10 +29,12 @@ export {
   AI_MAX_OUTPUT_TOKENS,
   AI_MAX_RETRIES,
   aiCallSettings,
+  aiCallSignal,
   cachedSystemPrompt,
   asPromptData,
   asPromptDataBlock,
   runWithFailover,
+  platformFailoverChain,
   tokenUsage,
   aiUsageAuditDetails,
 } from './ai-call.js';
@@ -49,15 +51,22 @@ export type {
 // `buildGroundingIndex` are the index-building internals `buildDocsIndexFromFiles`
 // composes — consumers hand it doc files and get an index back.
 export { buildDocsIndexFromFiles } from './grounding.js';
-export type { GroundingIndex, DocFile } from './grounding.js';
+export type { GroundingIndex, GroundingHit, DocFile } from './grounding.js';
 
 // "Ask" agent — read-only how-to (RAG) core
 export {
   streamHowTo,
+  planHowTo,
   buildGroundingContext,
+  askSources,
+  normalizeHistory,
+  fitAskPrompt,
+  promptBudgetChars,
+  AskPromptTooLargeError,
+  ASK_TOP_K,
   ASK_HOWTO_PROMPT_VERSION,
 } from './ask-agent.js';
-export type { AskSource, AskStreamEvent } from './ask-agent.js';
+export type { AskSource, AskStreamEvent, AskTurn, HowToPlan } from './ask-agent.js';
 
 // Re-export AI SDK types consumers commonly need
 export type { LanguageModel, LanguageModelUsage, SystemModelMessage, ToolSet } from 'ai';

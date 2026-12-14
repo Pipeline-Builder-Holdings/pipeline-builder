@@ -19,7 +19,8 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "Application logs from every Pipeline Builder service, searchable in the dashboard at Deliver → Logs (/dashboard/logs)."
         }
-      ]
+      ],
+      "anchor": "logs"
     },
     {
       "id": "highlights",
@@ -36,7 +37,8 @@ export const observabilityLogsTopic: HelpTopic = {
             "Not the audit trail. /dashboard/audit records who did what; these are the services' own log lines."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -50,7 +52,8 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "It is for two audiences: developers debugging their own pipelines and plugins, and operators standing up or tuning the logging stack. If you want the audit record of an action rather than a service's log line, see Audit Events."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -110,6 +113,12 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "Masking is a net under the rule that services should not log secrets in the first place — not a licence to log them."
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "lines-about-another-organization",
+        "why-your-view-is-sparser-than-a-raw-container-log",
+        "why-masking-happens-at-ingest"
       ]
     },
     {
@@ -268,6 +277,12 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "If Loki is unreachable — a LEAN deployment omits it — the pages render an empty state with a banner rather than an error."
         }
+      ],
+      "anchor": "platform-settings",
+      "subAnchors": [
+        "loki-settings",
+        "storage-size",
+        "steps"
       ]
     },
     {
@@ -291,7 +306,8 @@ export const observabilityLogsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "what-you-can-see"
     },
     {
       "id": "searching",
@@ -342,6 +358,10 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "Presets (15m / 1h / 6h / 24h / 7d / 30d), or an absolute range. Clicking a bar in the volume histogram zooms to that bucket. A request wider than LOG_RETENTION_HOURS (30 days by default) is narrowed to that window with a banner; a to in the future is refused."
         }
+      ],
+      "anchor": "searching",
+      "subAnchors": [
+        "time-range"
       ]
     },
     {
@@ -364,7 +384,8 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "View as text renders the current selection as a plain-text extract."
         }
-      ]
+      ],
+      "anchor": "reading-an-entry"
     },
     {
       "id": "downloading",
@@ -411,7 +432,8 @@ export const observabilityLogsTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "downloading"
     },
     {
       "id": "what-gets-masked",
@@ -421,7 +443,8 @@ export const observabilityLogsTopic: HelpTopic = {
           "type": "text",
           "content": "The platform's own access keys, JWTs, Bearer tokens, AWS access keys, Stripe / GitHub (classic and fine-grained) / GitLab / Slack tokens, credentials embedded in connection strings and URLs, ?token=-style query parameters, inline secret= assignments, JSON fields whose key is on the sensitive-key list, private-key headers, and AWS account identifiers."
         }
-      ]
+      ],
+      "anchor": "what-gets-masked"
     },
     {
       "id": "related",
@@ -435,7 +458,8 @@ export const observabilityLogsTopic: HelpTopic = {
             "Environment Variables — LOKI_URL, LOKI_BASE_SELECTOR"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/observability-logs.md"

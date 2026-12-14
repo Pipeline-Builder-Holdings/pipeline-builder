@@ -733,7 +733,8 @@ pb__enabled_to_suspend() {
 pb_ask_schedule_env() {
   local _name _expr
   : "${ASK_SCHEDULE_ENABLED:=true}"
-  # Mon-Fri 07:45-17:00 UTC, matching every target's .env.example. These are
+  # Mon-Fri 07:45-17:00 in ASK_SCHEDULE_TIMEZONE (default America/New_York),
+  # matching every target's .env.example. These are
   # the LAST resort (an old .env with none of the keys); keeping them in step
   # with the examples is what stops a deploy running a schedule nobody wrote.
   : "${ASK_SCHEDULE_UP:=45 7 * * 1-5}"

@@ -19,7 +19,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Scheduled, manager-facing reports: a saved report runs every week, month or quarter, freezes that period's numbers, waits for the lead to add the context the data cannot, and then goes out — by email, in-app, Slack or Teams, or as an expiring link for someone with no account here."
         }
-      ]
+      ],
+      "anchor": "stakeholder-reports"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const stakeholderReportsTopic: HelpTopic = {
             "Paid add-on (stakeholder_reports). The on-demand dashboards under Reports stay free on every plan; what this sells is saving, scheduling and publishing."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -56,7 +58,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Written for team leads who compose reports and for administrators who decide where reports may go. For the metric definitions themselves, see DORA Metrics."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -75,7 +78,8 @@ export const stakeholderReportsTopic: HelpTopic = {
             "A correction is a new version. Regenerating produces version N+1 and repoints the row; the previous version stays exactly as its recipients read it."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -135,7 +139,8 @@ export const stakeholderReportsTopic: HelpTopic = {
             "Create the first report and generate one period on demand (report run) before trusting the schedule."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "why-it-is-not-just-the-dashboard-emailed",
@@ -157,7 +162,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "A report leaves the platform. Its audience is managers and stakeholders who will not be provisioned an account to read a weekly summary. That is why publishing is a separate permission from authoring, why recipients confirm their own addresses, and why public links are an administrator's decision."
         }
-      ]
+      ],
+      "anchor": "why-it-is-not-just-the-dashboard-emailed"
     },
     {
       "id": "permissions",
@@ -208,7 +214,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "The policy is on org_settings:write rather than reports:write for the same kind of reason: if a report author could widen the allowed domains or turn on public links, the policy would only be a suggestion."
         }
-      ]
+      ],
+      "anchor": "permissions"
     },
     {
       "id": "what-a-report-covers",
@@ -362,6 +369,12 @@ export const stakeholderReportsTopic: HelpTopic = {
             "Selecting them. The templates are a fixed code list and are unchanged. Add either section by id to a definition's sections. Each section's report headline is \"Open critical findings\" or \"Blocked checks\". The tab offers a CSV for each table."
           ]
         }
+      ],
+      "anchor": "what-a-report-covers",
+      "subAnchors": [
+        "data-quality-notes",
+        "the-insights-tab",
+        "the-security-tab-and-its-two-report-sections"
       ]
     },
     {
@@ -376,7 +389,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Once published, the summary is frozen. Editing it afterwards would make the delivered version unreconstructable; regenerate instead."
         }
-      ]
+      ],
+      "anchor": "runs-and-versions"
     },
     {
       "id": "scheduling",
@@ -426,6 +440,10 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "The same goes for a rollup's team list: when platform cannot answer which teams sit under the org (unreachable, or an error response), the run is not composed rather than composed over the parent org alone. A report labelled as covering the teams that quietly does not is a wrong report — and with autoSend, one already in a manager's inbox."
         }
+      ],
+      "anchor": "scheduling",
+      "subAnchors": [
+        "what-a-scheduled-run-re-checks"
       ]
     },
     {
@@ -507,6 +525,10 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "The unsubscribe applies to every report from that organization, not just the one it was clicked in, and it survives being re-added: re-adding an address keeps its unsubscribe state rather than resetting it."
         }
+      ],
+      "anchor": "delivery",
+      "subAnchors": [
+        "unsubscribing"
       ]
     },
     {
@@ -525,7 +547,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Each half degrades on its own. If compliance is unreachable the compliance half says so and the access half is unaffected, and the rest of the report still reaches the lead. A weekly report that did not arrive because one optional panel's upstream was down is a support ticket; a panel that says it could not be computed is information."
         }
-      ]
+      ],
+      "anchor": "compliance-and-access-posture"
     },
     {
       "id": "recipients",
@@ -555,7 +578,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "The recipient list shows each address's real state — confirmed, awaiting confirmation, unsubscribed, bouncing — because a list that shows an address but not that it has never confirmed is how a report silently reaches nobody. Three bounces stop delivery; one does not, since a single bounce is often an out-of-office reply or a full mailbox."
         }
-      ]
+      ],
+      "anchor": "recipients"
     },
     {
       "id": "share-links",
@@ -598,7 +622,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Managers read a shared report at /reports/shared?token=…, which signs nobody in and has no control on it that writes anything. The link the product hands you is that URL, not a bare token."
         }
-      ]
+      ],
+      "anchor": "share-links"
     },
     {
       "id": "pdf-downloads",
@@ -641,6 +666,10 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "What the review confirmed rather than changed: one indistinguishable 404 for every dead link; expiry and revocation checked on every read; per-address rate limits; credentials stripped at the gateway so a logged-in employee and an outside manager get identical behaviour; recipient addresses never written to a log; and member checks asked one address at a time, so no flow can enumerate an organization's people."
         }
+      ],
+      "anchor": "pdf-downloads",
+      "subAnchors": [
+        "what-the-security-review-changed"
       ]
     },
     {
@@ -666,7 +695,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "A paused report always says why: the add-on lapsed, the owner lost access, or the owner lost the permission. \"Paused\" with no reason is a support ticket."
         }
-      ]
+      ],
+      "anchor": "ownership"
     },
     {
       "id": "audit-trail",
@@ -684,7 +714,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Tokens never appear in an audit event. An audit row carrying a working credential would turn read access to the trail into read access to the report."
         }
-      ]
+      ],
+      "anchor": "audit-trail"
     },
     {
       "id": "the-ai-drafted-summary",
@@ -706,7 +737,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Cost is bounded two ways: a per-run output cap, and an aiCalls quota slot reserved before generating. Over quota is not a failure — the report ships and the lead writes three sentences, with the reason shown."
         }
-      ]
+      ],
+      "anchor": "the-ai-drafted-summary"
     },
     {
       "id": "the-cli",
@@ -761,7 +793,8 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Every gate is the server's. The CLI checks nothing and prints a refusal as the server worded it — a CLI that pre-judged would be a second copy of the rules, wrong the first time either changed."
         }
-      ]
+      ],
+      "anchor": "the-cli"
     },
     {
       "id": "plans",
@@ -797,6 +830,10 @@ export const stakeholderReportsTopic: HelpTopic = {
           "type": "text",
           "content": "Enforcement does not depend on billing reaching us: every scheduled run re-checks the entitlement against the platform service, so a lost push delays enforcement to the next run rather than defeating it."
         }
+      ],
+      "anchor": "plans",
+      "subAnchors": [
+        "when-it-lapses"
       ]
     },
     {
@@ -813,7 +850,8 @@ export const stakeholderReportsTopic: HelpTopic = {
             "Billing Bundles — the Analytics Suite combo and add-on pricing."
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/stakeholder-reports.md"

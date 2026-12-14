@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  AppError,
   aiCallWeight,
   emitCounter,
+  ErrorCode,
   getServiceAuthHeader,
   quotaAttributionFromRequest,
   serviceIdentity,
@@ -177,6 +179,43 @@ export async function reserveAiCallSlot(
     },
   };
   return { status: 'reserved', slot };
+}
+
+/**
+ * A failover's reservation was refused. An {@link AppError}, so every AI error
+ * path (`handleAIError`) answers it as what it is — 429 `QUOTA_EXCEEDED` (or the
+ * org AI control's own code and message), 503 when the quota service could not
+ * confirm the slot — rather than as a provider failure.
+ */
+export class AiCallQuotaDeniedError extends AppError {
+  constructor(public readonly reservation: QuotaReserveResult) {
+    super(
+      reservation.code ? 429 : reservation.unavailable ? 503 : 429,
+      reservation.code ? (reservation.code as ErrorCode) : reservation.unavailable ? ErrorCode.SERVICE_UNAVAILABLE : ErrorCode.QUOTA_EXCEEDED,
+      reservation.message
+        ?? (reservation.unavailable
+          ? 'Unable to confirm aiCalls quota right now. Please try again shortly.'
+          : 'Your organization\'s aiCalls limit for this period has been reached.'),
+      { quota: reservation.quota, quotaType: 'aiCalls' },
+    );
+    this.name = 'AiCallQuotaDeniedError';
+  }
+}
+
+/**
+ * Reserve the slot for a FAILOVER attempt: the next provider is a second AI call,
+ * billed at ITS model's weight and attributed to ITS model (the first provider's
+ * slot was already spent — its request was sent). Throws
+ * {@link AiCallQuotaDeniedError} when the org has no unit left for it, so the
+ * turn fails as a quota refusal instead of being served unbilled.
+ */
+export async function reserveFailoverAiCallSlot(opts: AiCallReservationOptions, selection: AiCallSelection): Promise<AiCallSlot> {
+  const reserved = await reserveAiCallSlot(opts, selection);
+  if (reserved.status === 'denied') {
+    emitCounter('quota_denied_total', { type: 'aiCalls' });
+    throw new AiCallQuotaDeniedError(reserved.reservation);
+  }
+  return reserved.slot;
 }
 
 /**

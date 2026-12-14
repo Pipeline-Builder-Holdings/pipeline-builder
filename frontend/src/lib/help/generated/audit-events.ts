@@ -19,7 +19,8 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "A tamper-evident audit trail in the platform service's MongoDB audit_events collection."
         }
-      ]
+      ],
+      "anchor": "audit-events"
     },
     {
       "id": "highlights",
@@ -38,7 +39,8 @@ export const auditEventsTopic: HelpTopic = {
             "Exactly one terminal outcome per plugin build — a job that fails the tier queue but succeeds in the DLQ emits only plugin.build.completed."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -52,7 +54,8 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "It covers the emitter paths, the per-tenant HMAC hash-chain integrity model with write-once published heads, sensitive-data scrubbing, and the full action catalog — platform-emitted lifecycle events plus the REMOTE_AUDIT_ACTIONS subset. The catalog stays in sync with the AuditAction union in code; see Adding a new audit event to extend it."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -108,7 +111,8 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "orgId and affectedOrgId diverge when a sysadmin acts on another org, which is what lets the trail answer \"what did a sysadmin do to org X?\" — SOC2 evidence for impersonation-style access (see Impersonation). admin.* actions and admin.impersonate.start set affectedOrgId to the target org so the affected org's own admins can see them."
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -201,6 +205,10 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "Purging an org destroys its live rows, so the org-purge cascade first copies them, verbatim and in batches of ORG_PURGE_AUDIT_ARCHIVE_BATCH_SIZE (default 1000), into the archived_audit_events collection, keyed by the original _id so a retried purge does not duplicate them. The archive keeps them only for the rest of their retention, not forever: each copy carries expiresAt = its original createdAt + AUDIT_RETENTION_DAYS, enforced by a TTL index."
         }
+      ],
+      "anchor": "configuration",
+      "subAnchors": [
+        "reading-the-trail"
       ]
     },
     {
@@ -289,6 +297,10 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "appendAuditEvent runs scrubAwsIdentifiers() over every event's details before hashing and storing, redacting AWS-account-id-shaped tokens (including the account segment of any ARN) and account-named keys. An AWS account id is never persisted — orgId is the platform org id (a Marketplace customer is keyed on its license ARN, in subscription metadata), never an AWS account id. Emitters must also keep secrets/tokens out of details; the frontend applies a second redaction pass before rendering or exporting."
         }
+      ],
+      "anchor": "integrity-tamper-evidence",
+      "subAnchors": [
+        "sensitive-data-scrubbing"
       ]
     },
     {
@@ -462,6 +474,10 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "Observability — audit loss is metered, not just logged: audit_emitted_total, audit_dropped_total, audit_events_rejected_total, audit_spool_{enqueued,dropped,redelivered}_total."
         }
+      ],
+      "anchor": "service-remote-ingest-post-audit-events",
+      "subAnchors": [
+        "auto-captured-context"
       ]
     },
     {
@@ -505,7 +521,8 @@ export const auditEventsTopic: HelpTopic = {
           "content": "{service_name=\"pipeline-image-registry\", eventCategory=\"audit\", event=\"registry.tag.copy\"}\n  | json\n  | isPromotionToSystem=`true`",
           "language": "logql"
         }
-      ]
+      ],
+      "anchor": "querying-the-trail"
     },
     {
       "id": "action-catalog",
@@ -897,6 +914,14 @@ export const auditEventsTopic: HelpTopic = {
           "type": "note",
           "content": "Plugin build terminal outcome — plugin.build.failed / plugin.build.timeout is emitted at TRUE dead-letter-queue exhaustion, not at the tier queue's final attempt. A job that fails the tier queue but later succeeds in the DLQ emits only plugin.build.completed — the trail records exactly one terminal outcome per build, never a \"failed\" that a later \"completed\" contradicts."
         }
+      ],
+      "anchor": "action-catalog",
+      "subAnchors": [
+        "platform-emitted",
+        "alertmanager-silences",
+        "log-surface-egress",
+        "service-emitted-remote-audit-actions",
+        "plugin-ecosystem-actor-and-affected-org-rules"
       ]
     },
     {
@@ -1064,6 +1089,12 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "Every registry structured-log event also carries the optional correlation fields requestId (the originating HTTP request) and traceId (the active OpenTelemetry trace), so a Loki line can be lined up with the Mongo trail."
         }
+      ],
+      "anchor": "registry-structured-log-events",
+      "subAnchors": [
+        "registry-tag-copy",
+        "registry-tag-delete",
+        "registry-repo-delete"
       ]
     },
     {
@@ -1145,7 +1176,8 @@ export const auditEventsTopic: HelpTopic = {
           "type": "text",
           "content": "Use the dot-separated <area>.<entity>.<verb> naming convention so events sort and filter cleanly."
         }
-      ]
+      ],
+      "anchor": "adding-a-new-audit-event"
     },
     {
       "id": "related",
@@ -1160,7 +1192,8 @@ export const auditEventsTopic: HelpTopic = {
             "Environment Variables — the full audit configuration reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/audit-events.md"

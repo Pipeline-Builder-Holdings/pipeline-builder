@@ -22,7 +22,7 @@ jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
   getServiceAuthHeader: (o: { serviceName: string }) => `Bearer svc-${o.serviceName}`,
 }));
 
-const { withAiCallReservation, reserveAiCallSlot } = await import('../src/api/ai-call-reservation.js');
+const { withAiCallReservation, reserveAiCallSlot, reserveFailoverAiCallSlot, AiCallQuotaDeniedError } = await import('../src/api/ai-call-reservation.js');
 
 const GRANTED = { exceeded: false, quota: { type: 'aiCalls', limit: 10, used: 1, remaining: 9, resetAt: '2026-10-01T00:00:00Z' } };
 const PLATFORM = { provider: 'anthropic', modelId: 'claude-opus-4-1', keySource: 'platform' as const };
@@ -150,5 +150,36 @@ describe('reserveAiCallSlot (a slot the caller settles)', () => {
       r.slot.markConsumed();
       expect(r.slot.isConsumed()).toBe(true);
     }
+  });
+});
+
+describe('reserveFailoverAiCallSlot — a failover is a second AI call', () => {
+  beforeEach(() => {
+    mockReserveQuota.mockReset().mockResolvedValue(GRANTED);
+    mockDecrementQuota.mockReset();
+  });
+
+  it('reserves the FAILOVER model\'s weight, attributed to that model', async () => {
+    const next = { provider: 'openai', modelId: 'gpt-5', keySource: 'platform' as const };
+    const slot = await reserveFailoverAiCallSlot(opts(), next);
+    expect(slot.amount).toBe(1);
+    expect(mockReserveQuota.mock.calls[0]![5]).toMatchObject({ model: 'gpt-5', keySource: 'platform', feature: 'ask' });
+  });
+
+  it('THROWS a 429 quota error when the org has no unit left for the failover', async () => {
+    mockReserveQuota.mockResolvedValue({ exceeded: true, quota: { type: 'aiCalls', limit: 10, used: 10, remaining: 0, resetAt: '2026-10-01T00:00:00Z' } });
+    const err = await reserveFailoverAiCallSlot(opts(), PLATFORM).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AiCallQuotaDeniedError);
+    expect(err).toMatchObject({ statusCode: 429, code: 'QUOTA_EXCEEDED' });
+  });
+
+  it('answers 503 (not 429) when the quota service could not confirm the slot', async () => {
+    mockReserveQuota.mockResolvedValue({ exceeded: true, unavailable: true, quota: { type: 'aiCalls', limit: -1, used: 0, remaining: -1 } });
+    await expect(reserveFailoverAiCallSlot(opts(), PLATFORM)).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('keeps an org AI control\'s own code and message', async () => {
+    mockReserveQuota.mockResolvedValue({ exceeded: true, code: 'AI_MEMBER_SHARE_EXCEEDED', message: 'Your share is spent.', quota: { type: 'aiCalls', limit: 10, used: 5, remaining: 5 } });
+    await expect(reserveFailoverAiCallSlot(opts(), PLATFORM)).rejects.toMatchObject({ statusCode: 429, code: 'AI_MEMBER_SHARE_EXCEEDED', message: 'Your share is spent.' });
   });
 });

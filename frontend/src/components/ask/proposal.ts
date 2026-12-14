@@ -106,6 +106,12 @@ export interface Proposal {
   provenance?: { proposedBy?: string };
   /** Fields the TOOL refused (outside its allowlist): the injection signal. */
   refusedFields?: string[];
+  /**
+   * Paths where a redacted secret's placeholder was restored somewhere OTHER
+   * than where it came from — the stored secret would be copied to a new field
+   * on apply. Shown as a warning, so the move is a choice the reviewer makes.
+   */
+  relocatedSecrets?: string[];
   /** The tool declined (quota, not found, validation); nothing else is meaningful. */
   error?: string;
 

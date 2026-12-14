@@ -262,3 +262,19 @@ export function buildDiff(
 
   return { changedFields, current, proposed, changedPaths: paths.slice(0, MAX_CHANGED_PATHS), refusedFields };
 }
+
+/** The most rows a catalog read (`list_pipelines`, `list_templates`) puts in front of the model. */
+export const CATALOG_PAGE = 20;
+/** The most characters of a catalog entry's free-text description the model is shown. */
+export const CATALOG_DESCRIPTION_CHARS = 200;
+
+/**
+ * One page of a paginated list route (`{ <key>: [...], pagination: { hasMore } }`),
+ * tolerating a bare array. `hasMore` says the catalog has more than the model saw.
+ */
+export function listPage(res: unknown, key: string): { rows: Record<string, unknown>[]; hasMore: boolean } {
+  const body = unwrap<unknown>(res);
+  if (Array.isArray(body)) return { rows: body.map(asRecord), hasMore: false };
+  const rec = asRecord(body);
+  return { rows: asArray(rec[key]).map(asRecord), hasMore: asRecord(rec.pagination).hasMore === true };
+}

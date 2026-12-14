@@ -37,6 +37,34 @@ Check these before you roll the release out, and watch the last one straight aft
    - runner `accepted_at`, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.
 3. **After deploying, watch for the first successful storage snapshot.** The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap **cannot push images** (the gate fails closed). Confirm that `registry_storage_snapshot_last_success_timestamp_seconds` appears and advances, and that `RegistryStorageSnapshotStale` does not fire. See [Deploy Operations](deploy-operations.md) for the snapshot's signals.
 
+## December 2026: a more reliable Ask assistant and help search
+
+Ask could report a timed-out answer as a success, kept using a provider that had already failed, and cited a document once per matching section. Help search found nothing for a question typed the way people ask it. This release fixes those and adds alerts for when Ask is unhealthy.
+
+### What changed
+
+- **Bedrock works on EKS for Ask and AI plugin drafts.** The opt-in Bedrock grant (`AI_BEDROCK_PROFILES`, setup.sh phase 5) gave the ask-agent and plugin service accounts a Pod Identity role, but their network policy blocked the node's Pod Identity agent, so every Bedrock call timed out fetching credentials. Both pods can now reach the agent (`169.254.170.23`, TCP 80), as pipeline already could; the instance metadata endpoint stays closed.
+- **Pinning a default no longer requires a failover list.** Phase 5 accepts an empty `AI_FAILOVER_PROVIDERS` when `AI_DEFAULT_PROVIDER` is pinned (no failover at all); it still refuses an empty default.
+- **Switching Ask to Bedrock is documented.** [Switch Ask to Bedrock](aws-deployment.md#switch-ask-to-bedrock) lists the steps: the pins, the timeouts to reset, and removing the self-hosted model. On Bedrock (weight 1) a how-to answer costs 1 `aiCalls` and an agent turn at most 3, so the Developer tier's 20 `aiCalls` is about 7 agent turns a period. See [AI calls](quotas.md#ai-calls).
+- **A timed-out answer is an error.** An agent turn that runs out of time is reported and recorded as a failure, not as a finished answer, and the tools it was running stop with it.
+- **Failover is billed and followed.** When a provider fails and Ask moves to the next one, the attempt reserves its own AI call, usage is recorded against the model that answered, and the tools in that turn (drafting a pipeline, generating a template) use the new provider instead of the failed one.
+- **Long conversations fit the model.** Ask trims the oldest history, then the least relevant documentation, to fit the model's context window, and answers `400` only when the question alone is too long. A conversation that starts with an assistant turn, or repeats a role, is tidied before it is sent.
+- **Better grounding.** Ask searches your question together with your last message, splits long sections, and drops weak matches. The docs indexes are no longer cited.
+- **One citation per document.** Sources list each document once and open the matching Help topic, at the section when the topic has it.
+- **Stop an answer.** A **Stop** button ends an answer in progress and keeps what was written so far, marked "(stopped)". A question that failed goes back into the box, and closing the panel keeps the conversation.
+- **Ask stays usable when the platform model is off.** If the self-hosted model is outside its hours or unreachable, the conversation stays on screen with a notice, and **Use your own API key** lets you continue with a provider that accepts a key. The key field is hidden for providers that use the platform's AWS role.
+- **Accessibility.** The message box keeps focus while an answer streams, Enter no longer sends while an input method is composing, and errors are announced to screen readers.
+- **Org settings changes that partly applied** retry only the parts that failed. A proposal that would copy a stored secret to a new place says so.
+- **Help search understands questions.** Filler words ("how", "do", "my") are ignored, words match at their start, plurals and -ing/-ed/-ion endings fold together, and when no topic has every word the closest ones are shown. A title match ranks above a heading or body match. A short term such as `ci` matches only the whole word.
+- **Every Help topic comes from the docs.** Getting Started, Pipelines, Pipeline toolchain, Plugins, AI Generation and Registry are now docs ([Getting Started](getting-started.md), [Pipelines](pipelines.md), [Pipeline Toolchain](pipeline-toolchain.md), [Plugins](plugins.md), [AI Generation](ai-generation.md), [Registry](registry.md)), so Ask can cite them, and their content was brought up to date. The Help page's **What's new** feed is built from these release notes.
+- **New alerts.** `AskErrorRatioHigh` (more than a quarter of Ask turns failing), `AskLatencyHigh` (slow answers), `AiCallsQuotaDenialsHigh` (many AI calls refused by quota), `AskFailoverHigh` (Ask often failing over to another provider) and, on aws/eks and aws/ec2 where the self-hosted model runs, `AskModelNotReady`. A turn refused because the self-hosted model is scheduled off is recorded as `scheduled_off`, not as an error, so it does not trip the error alert. New metrics: `ai_failover_total`, `ask_retrieval_hits`, `ask_retrieval_empty_total`, `ai_ttft_seconds` and `ask_docs_index_chunks`. See [Ask metrics and alerts](environment-variables.md#ask-metrics-and-alerts-every-target).
+
+### What you will see
+
+- A **Stop** button while Ask is answering, and one source row per document.
+- Help search results for questions such as "How do I generate a pipeline from a Git URL?".
+- New Ask and AI quota alerts in Alertmanager, and an **Ask health** row on the Product health dashboard (Ask requests by outcome, aiCalls quota denials and failovers).
+
 ## December 2026: a security step always stops the pipeline
 
 ### What changed

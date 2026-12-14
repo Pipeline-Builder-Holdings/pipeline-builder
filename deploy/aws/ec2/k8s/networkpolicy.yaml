@@ -1551,8 +1551,12 @@ spec:
 
 ---
 # =============================================================================
-# Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
-# Bedrock) over 443. The self-hosted ask-model is in-namespace.
+# Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI)
+# over 443. The self-hosted ask-model is in-namespace. NO credential endpoint:
+# this target has no Bedrock path (bootstrap / startup refuse BEDROCK_ENABLED and
+# AI_BEDROCK_PROFILES; the instance role carries no bedrock:*), so IMDS stays
+# closed to ask-agent — and to plugin, the other AI-drafting pod. Bedrock on AWS
+# is the aws/eks target's opt-in (a per-pod Pod Identity grant).
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

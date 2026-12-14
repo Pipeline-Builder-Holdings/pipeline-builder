@@ -23,7 +23,8 @@ export const samplesTopic: HelpTopic = {
           "type": "text",
           "content": "Everything indexed here lives in deploy/samples/."
         }
-      ]
+      ],
+      "anchor": "samples"
     },
     {
       "id": "highlights",
@@ -40,7 +41,8 @@ export const samplesTopic: HelpTopic = {
             "Templates land in the reserved system org as public, so every logged-in org sees them in the golden-path catalog."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -79,7 +81,8 @@ export const samplesTopic: HelpTopic = {
           "type": "text",
           "content": "Each template is intentionally minimal — a build and/or security-scan stage — which you extend with tests, linting and container packaging. Every sample directory has its own README with that guidance."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -96,7 +99,8 @@ export const samplesTopic: HelpTopic = {
             "At deploy time, secrets resolve per org. Plugins declaring secrets: [...] get them from pipeline-builder/{orgId}/{secretName} in Secrets Manager, injected as SECRETS_MANAGER-type CodeBuild environment variables."
           ]
         }
-      ]
+      ],
+      "anchor": "how-it-works"
     },
     {
       "id": "configuration",
@@ -108,7 +112,7 @@ export const samplesTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "cd deploy\nbash bin/load-templates.sh\n\nPLATFORM_BASE_URL=https://pipeline.example.com bash bin/load-templates.sh\n\nbash bin/load-templates.sh --dry-run",
+          "content": "cd deploy\nbash bin/load-templates.sh\n\n# Custom platform URL\nPLATFORM_BASE_URL=https://pipeline.example.com bash bin/load-templates.sh\n\n# Validate the template files without uploading\nbash bin/load-templates.sh --dry-run",
           "language": "bash"
         },
         {
@@ -187,6 +191,12 @@ export const samplesTopic: HelpTopic = {
             "Toolchain (every sample installs it): Node 26.14+ (what pipeline-manager requires), plus pipeline-manager and aws-cdk on PATH — --deploy shells out to cdk deploy. The instantiate step needs nothing extra."
           ]
         }
+      ],
+      "anchor": "1-load-the-templates",
+      "subAnchors": [
+        "2-create-the-github-source-token",
+        "3-instantiate-and-deploy",
+        "4-for-a-ci-run-set-the-secrets"
       ]
     },
     {
@@ -302,6 +312,11 @@ export const samplesTopic: HelpTopic = {
             "Compute sizing — heavier steps override the default compute to MEDIUM or LARGE via the aws:cdk:codebuild:buildenvironment:computetype metadata key."
           ]
         }
+      ],
+      "anchor": "pipeline-template-samples",
+      "subAnchors": [
+        "anatomy-of-a-template-json",
+        "patterns-worth-copying"
       ]
     },
     {
@@ -399,6 +414,11 @@ export const samplesTopic: HelpTopic = {
             "It is injected as a SECRETS_MANAGER-type CodeBuild environment variable automatically."
           ]
         }
+      ],
+      "anchor": "cdk-typescript-examples",
+      "subAnchors": [
+        "the-three-iam-role-levels",
+        "the-secrets-flow"
       ]
     },
     {
@@ -494,6 +514,13 @@ export const samplesTopic: HelpTopic = {
           "type": "text",
           "content": "If create succeeds but the deploy fails, the command exits non-zero and prints pipeline-manager pipeline deploy --id <id> so you can retry the deploy without recreating the record."
         }
+      ],
+      "anchor": "ci-cd-samples",
+      "subAnchors": [
+        "github-actions",
+        "gitlab-ci-cd",
+        "circleci",
+        "exit-codes"
       ]
     },
     {
@@ -511,7 +538,8 @@ export const samplesTopic: HelpTopic = {
             "API Reference — the endpoints behind them"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/samples.md"

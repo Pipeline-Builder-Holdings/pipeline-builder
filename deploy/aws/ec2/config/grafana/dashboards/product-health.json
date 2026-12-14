@@ -1906,6 +1906,222 @@
     }
    },
    "description": "Field names a propose_* tool refused because they are outside its allowlist. The prompt-injection signal: a legitimate user never produces one. Alerted as AskProposalRefusedFields; the turn's ask.agent.turn audit row names the fields."
-  }
+  },
+ {
+  "id": 49,
+  "type": "row",
+  "title": "Ask health - whether people get answers",
+  "collapsed": false,
+  "gridPos": {
+   "x": 0,
+   "y": 156,
+   "w": 24,
+   "h": 1
+  },
+  "panels": []
+ },
+ {
+  "id": 50,
+  "type": "timeseries",
+  "title": "Ask turns by outcome",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 157,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (route, outcome) (rate(ai_requests_total{route=~\"agent|howto|howto-stream\"}[5m]))",
+    "legendFormat": "{{route}} {{outcome}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "reqps"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Ask turns per route by outcome: success, error, aborted (the reader stopped or left) and scheduled_off (the self-hosted model switched off by its ASK_SCHEDULE_* window, a supported state, not an error). AskErrorRatioHigh fires above 25% errors."
+ },
+ {
+  "id": 51,
+  "type": "timeseries",
+  "title": "AI-call quota denials",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 157,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (service) (increase(quota_denied_total{type=\"aiCalls\"}[1h]))",
+    "legendFormat": "{{service}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Requests refused for the aiCalls quota per hour, by the service that refused them. An Ask agent turn costs up to 3 aiCalls on a weight-1 provider (docs/quotas.md). AiCallsQuotaDenialsHigh fires above 20 an hour."
+ },
+ {
+  "id": 52,
+  "type": "timeseries",
+  "title": "AI failovers by route",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 0,
+   "y": 165,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum by (route, from, to) (increase(ai_failover_total[30m]))",
+    "legendFormat": "{{route}}: {{from}} -> {{to}}"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Requests a platform provider failed retryably that the AI_FAILOVER_PROVIDERS chain re-ran on another provider, per 30m. A steady stream means `from` is down and `to` is serving (and billing) the traffic. AskFailoverHigh fires at 5 per 30m sustained."
+ },
+ {
+  "id": 53,
+  "type": "timeseries",
+  "title": "Ask time to first token and retrieval",
+  "datasource": {
+   "type": "prometheus",
+   "uid": "${datasource}"
+  },
+  "gridPos": {
+   "x": 12,
+   "y": 165,
+   "w": 12,
+   "h": 8
+  },
+  "targets": [
+   {
+    "refId": "A",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.5, sum by (le) (rate(ai_ttft_seconds_bucket[30m])))",
+    "legendFormat": "TTFT p50"
+   },
+   {
+    "refId": "B",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "histogram_quantile(0.9, sum by (le) (rate(ai_ttft_seconds_bucket[30m])))",
+    "legendFormat": "TTFT p90"
+   },
+   {
+    "refId": "C",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "sum(rate(ask_retrieval_empty_total[30m]))",
+    "legendFormat": "retrieval found nothing /s"
+   },
+   {
+    "refId": "D",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "${datasource}"
+    },
+    "expr": "max(ask_docs_index_chunks)",
+    "legendFormat": "docs index chunks"
+   }
+  ],
+  "fieldConfig": {
+   "defaults": {
+    "unit": "short"
+   },
+   "overrides": []
+  },
+  "options": {
+   "legend": {
+    "displayMode": "list",
+    "placement": "bottom",
+    "showLegend": true
+   },
+   "tooltip": {
+    "mode": "multi",
+    "sort": "desc"
+   }
+  },
+  "description": "Seconds until the first streamed token (p50/p90), what a reader waits before anything appears; questions whose docs retrieval returned no chunk (the answer is ungrounded); and the size of the docs index (0 means it is empty and every answer is ungrounded)."
+ }
  ]
 }

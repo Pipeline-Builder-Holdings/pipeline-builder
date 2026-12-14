@@ -5,7 +5,7 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
-import { getProviderSourceLabel, routesViaAskAgent } from '@/lib/ai-constants';
+import { acceptsApiKey, getProviderSourceLabel, OPENAI_COMPATIBLE_PROVIDER_ID, routesViaAskAgent } from '@/lib/ai-constants';
 import type { UseAIProvidersResult } from '@/hooks/useAIProviders';
 
 /** Props for the {@link AiProviderModelPicker} component. */
@@ -21,9 +21,10 @@ interface AiProviderModelPickerProps {
  *
  * Renders a Provider `<Select>` over `ai.providers`, a Model `<Select>` over
  * `ai.currentModels`, and the API-key override toggle whose copy adapts to the
- * selected provider's source (`none` / `org` / `server`; the `local` entry — the
- * self-hosted "Local model" — shows a short note instead, as neither of its
- * routes takes a key override). Used by all three AI
+ * selected provider's source (`none` / `org` / `server`). A provider that takes
+ * no key ({@link acceptsApiKey}: the `local` entry — the self-hosted "Local
+ * model" — the self-hosted provider itself, and keyless Amazon Bedrock) shows a
+ * short note saying how it authenticates instead. Used by all three AI
  * generation tabs (prompt, git-url, plugin) to keep the picker UX identical.
  *
  * While the organization's AI switch is off it renders the locked notice INSTEAD
@@ -73,13 +74,22 @@ export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerPro
           and no local provider is configured), so another provider was selected. */}
       {ai.localModelUnavailable && <WarningAlert message={ai.localModelUnavailable} />}
 
-      {/* Local model takes no per-request key override: the Ask agent's delegated
-          generation can't forward one, and the local provider is keyless. */}
+      {/* No per-request key for these: the Local model (the Ask agent's
+          delegated generation can't forward one, and the local provider is
+          keyless), the self-hosted provider, and Bedrock (the platform's AWS
+          role). A field here would take a key that is ignored — or forwarded
+          to an endpoint it was never meant for. */}
       {ai.currentSource === 'local' ? (
         <p className="text-xs text-fg-muted">
           {routesViaAskAgent(ai.selectedProvider)
             ? 'Runs on your self-hosted model, drafted with your platform docs. Review the result before creating.'
             : 'Runs on your self-hosted model. Review the result before creating.'}
+        </p>
+      ) : ai.selectedProvider && !acceptsApiKey(ai.selectedProvider) ? (
+        <p className="text-xs text-fg-muted">
+          {ai.selectedProvider === OPENAI_COMPATIBLE_PROVIDER_ID
+            ? 'Uses this deployment\'s self-hosted model — no key.'
+            : 'Uses the platform\'s AWS role — no key.'}
         </p>
       ) : (
         <div>

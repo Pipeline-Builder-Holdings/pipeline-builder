@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Permission } from '@pipeline-builder/api-core/permissions';
-import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 import type { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
 import { formatError } from '@/lib/constants';
 import type { ChatMessage } from './ask-chat';
 import type { Proposal } from './proposal';
 import { requiredPermissions } from './proposal';
-import { StaleDraftError, commitProposal as runCommit } from './proposal-commit';
+import { PartialApplyError, StaleDraftError, commitProposal as runCommit } from './proposal-commit';
 
 interface ProposalActionsArgs {
   messages: ChatMessage[];
@@ -42,10 +42,19 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
   // a create kind committed twice is two pipelines.
   const committing = useRef(new Set<number>());
 
+  // The transcript as of the last render, read through a ref so `commitProposal`
+  // keeps one identity while answers stream: it is a prop of every memoized
+  // bubble, and a callback that changed per token re-rendered them all.
+  const messagesRef = useRef(messages);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
+
   /** Commit a proposal via the normal write API (the user's own session). */
   const commitProposal = useCallback(async (index: number) => {
-    const p = messages[index]?.proposal;
+    const message = messagesRef.current[index];
+    const p = message?.proposal;
     if (!p || committing.current.has(index)) return;
+    // What an earlier partial apply of this proposal already wrote.
+    const alreadyApplied = message?.proposalApplied ?? [];
     // Re-checked here, not only on the button: the write call would 403 anyway,
     // and a refused proposal should never look like a failed draft.
     if (!commitAllowed(p)) return;
@@ -53,7 +62,7 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
     committing.current.add(index);
     patch({ proposalStatus: 'creating', proposalError: undefined });
     try {
-      await runCommit(p);
+      await runCommit(p, { skipSurfaces: alreadyApplied });
       patch({ proposalStatus: 'created' });
       if (pendingDraftIndex.current === index) {
         pendingDraftIndex.current = null;
@@ -65,11 +74,13 @@ export function useProposalActions({ messages, setMessages, can, isReadOnly, dra
       patch({
         proposalStatus: e instanceof StaleDraftError ? 'stale' : 'error',
         proposalError: formatError(e, 'Failed to apply.'),
+        // A partial apply: remember what landed so the retry skips it.
+        ...(e instanceof PartialApplyError ? { proposalApplied: [...new Set([...alreadyApplied, ...e.applied])] } : {}),
       });
     } finally {
       committing.current.delete(index);
     }
-  }, [messages, setMessages, commitAllowed, draftOutcome, pendingDraftIndex]);
+  }, [setMessages, commitAllowed, draftOutcome, pendingDraftIndex]);
 
   /** Dismiss a proposal: its card goes, and a pending draft is reported discarded. */
   const dismissProposal = useCallback((index: number) => {

@@ -740,16 +740,8 @@ Two things move this number far more than any tuning:
   3. Nothing changes yet: the manifests pin `AI_DEFAULT_PROVIDER`,
      `AI_DEFAULT_MODEL` and `AI_FAILOVER_PROVIDERS` to the self-hosted model,
      and the dashboard's AI pickers follow that default, so Bedrock serves only
-     requests where a user explicitly picks it. After your quality check, set
-     `AI_DEFAULT_PROVIDER` and `AI_FAILOVER_PROVIDERS` to `amazon-bedrock` (and
-     `AI_DEFAULT_MODEL` to a listed profile, or leave it `""` for the first) in
-     `k8s/pipeline.yaml`, `k8s/plugin.yaml` and `k8s/ask-agent.yaml`. Don't set
-     them in `.env`: the manifest entries win over `.env`, and `.env` also
-     reaches message and reporting, which have no Bedrock route, so phase 4
-     refuses them there. Then set `ASK_SCHEDULE_ENABLED=false` so the
-     business-hours schedule stops waking `ask-model`, and scale it to 0
-     (`kubectl scale deploy/ask-model --replicas=0 -n pipeline-builder`). Its
-     Deployment sets no `replicas`, so the scale survives later applies.
+     requests where a user explicitly picks it. After your quality check,
+     follow [Switch Ask to Bedrock](#switch-ask-to-bedrock) below.
 
   See [Environment Variables](environment-variables.md) (`AI_BEDROCK_PROFILES`,
   `AI_DEFAULT_PROVIDER`, `AI_DEFAULT_MODEL`).
@@ -757,6 +749,58 @@ Two things move this number far more than any tuning:
 Node cost is the dominant, workload-dependent term: Karpenter scales nodes to
 fit scheduled pods, and the NodePool ceiling in `cluster/nodepool.yaml`
 (48 vCPU / 96Gi) is what bounds the worst case rather than the typical one.
+
+#### Switch Ask to Bedrock
+
+Ask ships on the self-hosted model. Bedrock is ready for it once
+`AI_BEDROCK_PROFILES` is granted (steps 1-2 above); moving the default is a
+deliberate change, made in the manifests after a quality check — never in
+`.env` (the manifest entries win over app-env, `.env` also reaches message and
+reporting, which have no Bedrock route, and phase 4 refuses the keys there).
+
+1. **Network.** Nothing to do: `allow-ask-agent-external-egress` (and
+   `allow-plugin-external-egress`, `allow-pipeline-external-egress`) already
+   open the EKS Pod Identity agent, `169.254.170.23/32` on TCP 80, so the pods
+   can fetch the role's credentials. Without that leg every Bedrock call times
+   out fetching credentials.
+2. **The three pins**, in `k8s/ask-agent.yaml` (and in `k8s/pipeline.yaml` /
+   `k8s/plugin.yaml` if drafts move too): `AI_DEFAULT_PROVIDER` to
+   `amazon-bedrock`, `AI_DEFAULT_MODEL` to a profile from
+   `AI_BEDROCK_PROFILES` (or `""` for the first), and `AI_FAILOVER_PROVIDERS`
+   to `amazon-bedrock` — or `""`, which next to a pinned default means no
+   failover at all. Phase 5 refuses an empty `AI_DEFAULT_PROVIDER`.
+3. **Timeouts back to the defaults.** The self-hosted values are sized for a
+   32B model on an L4 GPU. On Bedrock, remove the `AI_REQUEST_TIMEOUT_MS`
+   (`600000`) and `SSE_STREAM_TIMEOUT_MS` (`840000`) entries from the
+   switched manifests so the defaults apply: `AI_REQUEST_TIMEOUT_MS` = `120000`
+   and `SSE_STREAM_TIMEOUT_MS` = `300000`. A stalled call then fails in two
+   minutes instead of ten.
+4. **Remove the self-hosted model instead of scaling it to 0**, once no
+   service still pins `openai-compatible`. While pipeline or plugin still
+   draft on it, keep it. Delete the `OPENAI_COMPATIBLE_*` env entries
+   (`OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_MODELS`,
+   `OPENAI_COMPATIBLE_CONTEXT_TOKENS`) from the switched manifests, and remove
+   `ask-model.yaml` and `ask-model-schedule.yaml` from `k8s/kustomization.yaml`.
+   Removing a resource from the kustomization does not delete the live
+   objects, so delete them once:
+   `kubectl -n pipeline-builder delete -f k8s/ask-model-schedule.yaml -f k8s/ask-model.yaml`.
+   The `ask-model-gpu` NodePool then has nothing to schedule and Karpenter
+   removes the GPU node. A Deployment scaled to 0 instead would still be
+   re-applied, its CronJobs would wake it, and `ASK_SCHEDULE_*` would keep
+   describing a window for a model nobody uses.
+5. **The quota cost changes.** The self-hosted provider has `AI_MODEL_WEIGHTS`
+   weight 0, so Ask costs no `aiCalls` today. A Bedrock model has weight 1: a
+   how-to answer costs 1 aiCall and an agent turn up to 3 `aiCalls` (the turn
+   plus up to `ASK_MAX_TURN_GENERATIONS` = 2 drafting generations). The
+   Developer tier's 20 `aiCalls` is therefore about 7 turns a period. Check the
+   tiers in [Quotas](quotas.md#ai-calls) fit, and watch
+   `AiCallsQuotaDenialsHigh`.
+6. **The deploy contract.** `test/deploy-contracts/test/ai-default-provider-contract.test.ts`
+   asserts the pins from one constant: change `EKS_ASK_PIN` to
+   `{ provider: 'amazon-bedrock', model: '<profile>' }` in the same change.
+   Then restart the switched services.
+
+aws/ec2 cannot make this switch: it has no Bedrock grant.
 
 ### Expanding EKS Storage
 

@@ -1191,6 +1191,10 @@ const frontend = new FrontEndProject({
     'web-vitals@6.2.3',
   ],
   devDeps: [
+    // Build-time only: scripts/generate-help.mjs (and its drift / section-id
+    // tests) runs ai-core's built `chunkMarkdown` so every help section's anchor
+    // is the one Ask's citations use. Declared so nx builds ai-core first.
+    `@pipeline-builder/ai-core@${pkg.aiCore}`,
     typesNode, '@types/react@19.3.3', '@types/react-dom@19.3.0',
     // No autoprefixer: Tailwind 4's @tailwindcss/postcss does the vendor
     // prefixing itself (postcss.config.mjs loads nothing else).

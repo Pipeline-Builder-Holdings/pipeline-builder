@@ -277,3 +277,38 @@ describe('ask-model schedule — the scaler can reach the API server', () => {
     expect([...values].sort()).toEqual([...apiEgressApps('deploy/aws/eks')].sort());
   });
 });
+
+/**
+ * The window is READ IN ASK_SCHEDULE_TIMEZONE (spec.timeZone, default
+ * America/New_York), so prose that still calls it "07:45-17:00 UTC" tells an
+ * operator the GPU comes up five hours earlier than it does — and the older
+ * "CronJob carries no timezone" note tells them to convert a time that is
+ * already local. The docs also state the ENABLED default, which the two
+ * .env.example files set.
+ */
+describe('ask-model schedule — the prose matches the timezone-aware window', () => {
+  const PROSE = [
+    'deploy/bin/k8s-resources.sh',
+    'deploy/aws/eks/.env.example', 'deploy/aws/ec2/.env.example',
+    'deploy/aws/eks/k8s/ask-model-schedule.yaml', 'deploy/aws/ec2/k8s/ask-model-schedule.yaml',
+    'deploy/aws/eks/k8s/kustomization.yaml', 'deploy/aws/eks/cluster/nodepool.yaml',
+    'docs/environment-variables.md', 'docs/aws-deployment.md',
+  ];
+
+  it.each(PROSE)('%s never describes the window as UTC', (file) => {
+    const text = read(file);
+    expect(text.match(/\d\d:\d\d-\d\d:\d\d UTC|CronJob carries no timezone/g)).toBeNull();
+  });
+
+  it('docs/environment-variables.md states the ASK_SCHEDULE_ENABLED default both .env.example files ship', () => {
+    expect(TARGETS.every((t) => t.envDefault === 'true')).toBe(true);
+    const row = read('docs/environment-variables.md').split('\n').find((l) => l.startsWith('| `ASK_SCHEDULE_ENABLED` |'))!;
+    expect(row).toContain('Defaults to `true` on both AWS targets');
+  });
+
+  it('no longer claims a failed scale-up goes unalerted (kube-state-metrics runs on both AWS targets)', () => {
+    for (const file of ['docs/environment-variables.md', 'deploy/aws/eks/k8s/ask-model-schedule.yaml', 'deploy/aws/ec2/k8s/ask-model-schedule.yaml']) {
+      expect([file, /no kube-state-metrics|neither tree runs kube-state-metrics/.test(read(file))]).toEqual([file, false]);
+    }
+  });
+});

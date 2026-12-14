@@ -105,13 +105,30 @@ function deploymentsBySa(target: string): Map<string, string> {
   return map;
 }
 
+/** The self-hosted pin every AI service ships with. */
+const SELF_HOSTED_PIN = { provider: 'openai-compatible', model: '' } as const;
+
+/**
+ * Ask's pin on aws/eks. Switching Ask to Bedrock (docs/aws-deployment.md,
+ * "Switch Ask to Bedrock") is the ask-agent.yaml edit plus THIS one line, e.g.
+ * `{ provider: 'amazon-bedrock', model: 'us.anthropic.claude-haiku-5-5' }`.
+ * aws/ec2 has no Bedrock path, so it always keeps the self-hosted pin.
+ */
+const EKS_ASK_PIN: { provider: string; model: string } = SELF_HOSTED_PIN;
+
+const expectedPin = (target: string, service: string) =>
+  (target === 'deploy/aws/eks' && service === 'ask-agent' ? EKS_ASK_PIN : SELF_HOSTED_PIN);
+
 function expectPinned(target: string, service: string) {
   const env = envOf(yamlDocs<Doc>(`${target}/k8s/${service}.yaml`), service);
-  // Guards a vacuous pass: the pins only mean something next to the provider they name.
-  expect(valueOf(env, 'OPENAI_COMPATIBLE_BASE_URL')).toBe('http://ask-model:11434/v1');
-  expect(valueOf(env, 'AI_DEFAULT_PROVIDER')).toBe('openai-compatible');
-  expect(valueOf(env, 'AI_FAILOVER_PROVIDERS')).toBe('openai-compatible');
-  expect(valueOf(env, 'AI_DEFAULT_MODEL')).toBe('');
+  const pin = expectedPin(target, service);
+  // Guards a vacuous pass: the pins only mean something next to the provider they
+  // name — and a service moved off the self-hosted model drops its endpoint.
+  expect(valueOf(env, 'OPENAI_COMPATIBLE_BASE_URL'))
+    .toBe(pin.provider === SELF_HOSTED_PIN.provider ? 'http://ask-model:11434/v1' : undefined);
+  expect(valueOf(env, 'AI_DEFAULT_PROVIDER')).toBe(pin.provider);
+  expect(valueOf(env, 'AI_FAILOVER_PROVIDERS')).toBe(pin.provider);
+  expect(valueOf(env, 'AI_DEFAULT_MODEL')).toBe(pin.model);
   // LEAN strips the model pin as "the entry after a stripped default": keep them adjacent.
   const names = env.map((e) => e.name);
   expect(names.indexOf('AI_DEFAULT_MODEL')).toBe(names.indexOf('AI_DEFAULT_PROVIDER') + 1);
@@ -202,9 +219,9 @@ describe('LEAN=1 … ask-model (ec2) strips the pins with the self-hosted model'
 
   it.each(bedrockSas())('%s: kept when ask-model is not dropped', (service) => {
     const env = envAfter(read(`${EC2}/${service}.yaml`), service, '0');
-    expect(valueOf(env, 'AI_DEFAULT_PROVIDER')).toBe('openai-compatible');
-    expect(valueOf(env, 'AI_DEFAULT_MODEL')).toBe('');
-    expect(valueOf(env, 'AI_FAILOVER_PROVIDERS')).toBe('openai-compatible');
+    expect(valueOf(env, 'AI_DEFAULT_PROVIDER')).toBe(SELF_HOSTED_PIN.provider);
+    expect(valueOf(env, 'AI_DEFAULT_MODEL')).toBe(SELF_HOSTED_PIN.model);
+    expect(valueOf(env, 'AI_FAILOVER_PROVIDERS')).toBe(SELF_HOSTED_PIN.provider);
   });
 });
 
@@ -417,12 +434,14 @@ describe('eks setup.sh phase 5: the Bedrock grant (executed)', () => {
     expect(callsOf(run, 'iam create-policy')).toEqual([]);
   });
 
-  describe('refuses to grant while a manifest lacks a pin, or pins it EMPTY (= every provider)', () => {
+  describe('refuses to grant while a manifest lacks a pin, or leaves the default to the implicit choice', () => {
     const pipeline = read('deploy/aws/eks/k8s/pipeline.yaml');
+    const emptyDefault = (text: string) => text.replace(/(- name: AI_DEFAULT_PROVIDER\n\s+value: )"openai-compatible"/, '$1""');
+    const emptyFailover = (text: string) => text.replace(/(- name: AI_FAILOVER_PROVIDERS\n\s+value: )"openai-compatible"/, '$1""');
     const cases: [string, string][] = [
       ['AI_DEFAULT_MODEL missing', pipeline.replace(/\n\s+- name: AI_DEFAULT_MODEL\n\s+value: ""/, '')],
-      ['AI_DEFAULT_PROVIDER empty', pipeline.replace(/(- name: AI_DEFAULT_PROVIDER\n\s+value: )"openai-compatible"/, '$1""')],
-      ['AI_FAILOVER_PROVIDERS empty', pipeline.replace(/(- name: AI_FAILOVER_PROVIDERS\n\s+value: )"openai-compatible"/, '$1""')],
+      ['AI_DEFAULT_PROVIDER empty', emptyDefault(pipeline)],
+      ['AI_DEFAULT_PROVIDER and AI_FAILOVER_PROVIDERS both empty', emptyFailover(emptyDefault(pipeline))],
       ['AI_FAILOVER_PROVIDERS missing', pipeline.replace(/\n\s+- name: AI_FAILOVER_PROVIDERS\n\s+value: "openai-compatible"/, '')],
     ];
     it.each(cases)('%s', (_label, text) => {
@@ -431,6 +450,22 @@ describe('eks setup.sh phase 5: the Bedrock grant (executed)', () => {
       expect(run.status).not.toBe(0);
       expect(run.stderr).toMatch(/k8s\/pipeline\.yaml/);
       expect(callsOf(run, 'bedrock get-inference-profile')).toEqual([]);
+    });
+
+    // ai-core's platformFailoverChain(): an EMPTY AI_FAILOVER_PROVIDERS with
+    // AI_DEFAULT_PROVIDER set is NO failover at all — the operator chose where
+    // requests go — so it pins as tightly as naming the default does.
+    it('accepts an EMPTY AI_FAILOVER_PROVIDERS when the default provider is pinned (= no failover)', () => {
+      const text = emptyFailover(pipeline);
+      expect(text).not.toBe(pipeline); // guards a vacuous pass
+      const run = runPhase5({
+        env: ENV,
+        fixtures: { [`bedrock_get-inference-profile_${PROFILE}`]: profileDesc(), 'iam_get-policy.err': '(NoSuchEntity)' },
+        k8s: { 'pipeline.yaml': text },
+      });
+      expect(run.stderr).toBe('');
+      expect(run.status).toBe(0);
+      expect(callsOf(run, 'iam create-policy')).toHaveLength(bedrockSas().length);
     });
   });
 
@@ -546,5 +581,39 @@ describe('pb_check_ai_env refuses what .env cannot safely say', () => {
     expect(phase4).toContain('pb_check_ai_env "$ENV_FILE" eks || exit 1');
     expect(read('deploy/aws/ec2/bin/bootstrap.sh')).toContain('pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1');
     expect(read('deploy/aws/ec2/bin/startup.sh')).toContain('pb_check_ai_env "$ENV_FILE" ec2 || exit 1');
+  });
+});
+
+// ---- Switching Ask to Bedrock: the operator runbook ---------------------------
+
+describe('docs: the switch-to-Bedrock steps cover everything the switch touches', () => {
+  const doc = read('docs/aws-deployment.md');
+  const section = doc.slice(doc.indexOf('#### Switch Ask to Bedrock'), doc.indexOf('\n#', doc.indexOf('#### Switch Ask to Bedrock') + 5));
+
+  it('has the section (guards a vacuous pass)', () => {
+    expect(doc).toContain('#### Switch Ask to Bedrock');
+    expect(section.length).toBeGreaterThan(500);
+  });
+
+  it.each([
+    ['the Pod Identity egress', /169\.254\.170\.23/],
+    ['all three pins', /AI_DEFAULT_PROVIDER[\s\S]*AI_DEFAULT_MODEL[\s\S]*AI_FAILOVER_PROVIDERS/],
+    ['the request timeout back to its default', /AI_REQUEST_TIMEOUT_MS[^\n]*120000/],
+    ['the stream timeout back to its default', /SSE_STREAM_TIMEOUT_MS[^\n]*300000/],
+    ['the OPENAI_COMPATIBLE_* env removed', /OPENAI_COMPATIBLE_\*/],
+    ['ask-model removed from the kustomization, not scaled to 0', /ask-model\.yaml[\s\S]*ask-model-schedule\.yaml[\s\S]*kustomization/],
+    ['the quota cost', /weight 1[\s\S]*3 `aiCalls`[\s\S]*20 `aiCalls`[\s\S]*7 turns/],
+    ['the one-line test change', /EKS_ASK_PIN/],
+  ])('covers %s', (_label, re) => {
+    expect(section).toMatch(re);
+  });
+
+  it('quotes the timeout defaults ai-core and api-server actually use', () => {
+    expect(read('packages/ai-core/src/config.ts')).toContain("envInt('AI_REQUEST_TIMEOUT_MS', 120_000");
+    expect(read('docs/environment-variables.md')).toContain('| `SSE_STREAM_TIMEOUT_MS` | `300000` |');
+  });
+
+  it('docs/quotas.md states the same Ask cost on a weighted provider', () => {
+    expect(read('docs/quotas.md')).toMatch(/agent turn[^\n]*at most 3 `aiCalls`[^\n]*Developer[^\n]*20[^\n]*7/);
   });
 });

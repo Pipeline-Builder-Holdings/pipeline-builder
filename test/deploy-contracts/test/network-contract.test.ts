@@ -260,11 +260,47 @@ describe.each(K8S_TARGETS)('network contract — %s', (target) => {
     // resize document) as the INSTANCE role, so it needs IMDS; nowhere else
     // does it hold an AWS grant.
     const opsGranted = target.endsWith('ec2');
-    const granted = ['platform', 'pipeline', ...(billingGranted ? ['billing'] : []), ...(opsGranted ? ['ops-center'] : [])];
-    const denied = ['plugin', 'plugin-quarantine-builder', 'ask-agent', 'compliance', 'alertmanager', ...(billingGranted ? [] : ['billing']), ...(opsGranted ? [] : ['ops-center'])];
+    // On EKS, plugin and ask-agent hold the opt-in Bedrock grant (bedrock-grant.sh,
+    // PB_BEDROCK_SAS): without the agent every Bedrock call times out fetching
+    // credentials. aws/ec2 has NO Bedrock path (bootstrap / startup refuse the
+    // opt-in; the instance role carries no bedrock:*), and minikube authenticates
+    // Bedrock with .env access keys, so neither needs a credential endpoint.
+    const bedrockGranted = target.endsWith('eks');
+    const granted = ['platform', 'pipeline', ...(billingGranted ? ['billing'] : []), ...(opsGranted ? ['ops-center'] : []),
+      ...(bedrockGranted ? ['plugin', 'ask-agent'] : [])];
+    const denied = ['plugin-quarantine-builder', 'compliance', 'alertmanager', ...(billingGranted ? [] : ['billing']), ...(opsGranted ? [] : ['ops-center']),
+      ...(bedrockGranted ? [] : ['plugin', 'ask-agent'])];
     for (const app of granted) expect([app, reaches(app)]).toEqual([app, true]);
     for (const app of denied) expect([app, reaches(app)]).toEqual([app, false]);
   });
+
+  /**
+   * The Bedrock grant's service accounts are DERIVED from bedrock-grant.sh, not
+   * hand-kept: a service added to PB_BEDROCK_SAS gets a Pod Identity role it can
+   * only use if its egress reaches the node-local agent. That hole is silent —
+   * the SDK times out fetching credentials and the call surfaces as a generic
+   * provider error. The deployment labels come from each SA's own manifest.
+   */
+  if (target === 'deploy/aws/eks') {
+    it('lets every Bedrock service account reach the Pod Identity agent on :80', () => {
+      const m = read('deploy/aws/eks/bin/bedrock-grant.sh').match(/^PB_BEDROCK_SAS="([^"]+)"$/m);
+      expect(m).not.toBeNull();
+      const sas = m![1]!.split(/\s+/);
+      expect(sas).toEqual(expect.arrayContaining(['pipeline', 'plugin', 'ask-agent'])); // guards the parser
+      const appBySa = new Map<string, string>();
+      for (const d of docs) {
+        const sa = d.kind === 'Deployment' ? d.spec?.template?.spec?.serviceAccountName : undefined;
+        if (sa) appBySa.set(sa, d.spec.template.metadata.labels.app);
+      }
+      const unreachable = sas.filter((sa) => {
+        const app = appBySa.get(sa);
+        return !app || !egressRules(docs, { app }).some((r) =>
+          (r.to ?? []).some((t: Doc) => t.ipBlock?.cidr === '169.254.170.23/32' && !(t.ipBlock.except ?? []).length)
+          && (r.ports ?? []).some((p: Doc) => Number(p.port) === 80 && (p.protocol ?? 'TCP') === 'TCP'));
+      });
+      expect(unreachable).toEqual([]);
+    });
+  }
 
   /**
    * eks excepts the cluster's REAL VPC CIDR, not just the RFC1918 constants.

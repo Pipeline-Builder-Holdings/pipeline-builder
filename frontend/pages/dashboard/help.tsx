@@ -15,6 +15,18 @@ import { HelpTopicGroup } from '@/components/help/HelpTopicGroup';
 import { WhatsNewPanel } from '@/components/help/WhatsNewPanel';
 import { ContactSupportCard } from '@/components/help/ContactSupportCard';
 import { useHelpSearch } from '@/lib/help/use-help-search';
+import { sectionElementId } from '@/components/help/section-anchor';
+
+/**
+ * The topic (and optional section) a `#topic-<id>[/<section>]` hash names, or
+ * null for any other hash. Ask citations append the cited section; the page
+ * scrolls to it when the topic has that section, and to the topic otherwise.
+ */
+function topicFromHash(hash: string): { id: string; section?: string } | null {
+  const m = /^#topic-([^/]+)(?:\/(.+))?$/.exec(hash);
+  if (!m) return null;
+  return { id: decodeURIComponent(m[1]!), ...(m[2] ? { section: decodeURIComponent(m[2]) } : {}) };
+}
 
 export default function HelpPage() {
   const { user, isReady, can } = useAuthGuard();
@@ -25,19 +37,58 @@ export default function HelpPage() {
   // reader can hand a colleague the URL of the thing they are reading — neither
   // worked while the page kept all of its state in `useState`.
   const [openId, setOpenId] = useState<string | undefined>(undefined);
+  // The section of `openId` the link cited, if any.
+  const [openSection, setOpenSection] = useState<string | undefined>(undefined);
+  // Bumped per followed link, so following the SAME link again scrolls again.
+  const [scrollTick, setScrollTick] = useState(0);
   // The `?q=` being seeded into `query`, until it lands (see the mirror effect).
   const seedRef = useRef<string | null>(null);
+  // The `?q=` this page last wrote itself: its echo back through the router is
+  // not a navigation, and re-seeding from it would clobber keystrokes typed
+  // since (the URL lags the box by one `replace`).
+  const writtenRef = useRef<string | null>(null);
+
+  /** Open (and scroll to) the topic a `#topic-…` hash names; a search would hide it. */
+  const followHash = useEffectEvent((hash: string) => {
+    const target = topicFromHash(hash);
+    if (!target) return;
+    setQuery('');
+    setOpenId(target.id);
+    setOpenSection(target.section);
+    setScrollTick((n) => n + 1);
+  });
 
   // Seed from the URL once the router has parsed it. `isReady` matters on a cold
   // load: query is an empty object during prerender, and seeding from that would
-  // clear a `?q=` the reader arrived with.
+  // clear a `?q=` the reader arrived with. ANY change of `q` is applied — to ''
+  // too, so a link from `?q=x` to the bare page leaves no stale search behind.
   useEffect(() => {
     if (!router.isReady) return;
     const q = typeof router.query.q === 'string' ? router.query.q : '';
-    if (q) { seedRef.current = q; setQuery(q); }
-    const hash = window.location.hash.replace(/^#topic-/, '');
-    if (hash && hash !== window.location.hash) setOpenId(hash);
+    if (q !== writtenRef.current) {
+      writtenRef.current = q;
+      seedRef.current = q || null;
+      setQuery(q);
+    }
+    followHash(window.location.hash);
   }, [router.isReady, router.query.q]);
+
+  // A `#topic-…` link followed while the page is ALREADY mounted — an Ask
+  // citation clicked from here, or a second citation. Next reports a same-path
+  // hash change as `hashChangeComplete`, and one that also changed the query as
+  // `routeChangeComplete`; the mount-time read above sees neither.
+  useEffect(() => {
+    const onNavigate = (url: string) => {
+      const i = url.indexOf('#');
+      followHash(i < 0 ? '' : url.slice(i));
+    };
+    router.events.on('hashChangeComplete', onNavigate);
+    router.events.on('routeChangeComplete', onNavigate);
+    return () => {
+      router.events.off('hashChangeComplete', onNavigate);
+      router.events.off('routeChangeComplete', onNavigate);
+    };
+  }, [router.events]);
 
   // Mirror the search back into the URL so a result set is linkable. `replace`,
   // not `push`: typing would otherwise write one history entry per keystroke and
@@ -53,6 +104,7 @@ export default function HelpPage() {
   const writeQueryToUrl = useEffectEvent((q: string) => {
     const current = typeof router.query.q === 'string' ? router.query.q : '';
     if (current === q) return;
+    writtenRef.current = q;
     const url = { pathname: router.pathname, query: q ? { q } : {}, hash: window.location.hash };
     void router.replace(url, undefined, { shallow: true });
   });
@@ -74,10 +126,24 @@ export default function HelpPage() {
   // The browser cannot honour the fragment itself: the anchor does not exist
   // until the corpus chunk has arrived and rendered, which is long after the
   // initial scroll. Scroll once both the topic and its element are present.
+  //
+  // A cited SECTION is scrolled to by id: it renders as `topic-<id>/<anchor>`,
+  // the citation's own hash (see components/help/section-anchor). An anchor
+  // the topic has no section for — a sub-heading, a renamed heading — falls
+  // back to the topic itself.
   useEffect(() => {
     if (!openId || groups === null) return;
-    document.getElementById(`topic-${openId}`)?.scrollIntoView({ block: 'start' });
-  }, [openId, groups]);
+    const topicEl = document.getElementById(`topic-${openId}`);
+    if (!topicEl) return;
+    const findSection = () => (openSection ? document.getElementById(sectionElementId(openId, openSection)) : null);
+    const now = findSection();
+    if (now || !openSection) { (now ?? topicEl).scrollIntoView({ block: 'start' }); return; }
+    // An already-mounted topic expands in its own effect, one render after
+    // this one — so its sections may not exist yet. Look once more after that
+    // render lands, then settle for the topic.
+    const retry = window.setTimeout(() => { (findSection() ?? topicEl).scrollIntoView({ block: 'start' }); }, 0);
+    return () => window.clearTimeout(retry);
+  }, [openId, openSection, scrollTick, groups]);
 
   const totalSections = useMemo(
     () => results.reduce((n, r) => n + r.sectionCount, 0),

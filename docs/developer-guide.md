@@ -532,68 +532,68 @@ operate it.
 
 ## Complete Pipeline Example
 
-A full pipeline definition for a Spring Boot application (`organization` is
-omitted: the platform sets your org's identity):
+A full pipeline definition for a Spring Boot application. The file is the
+pipeline's **props**: `pipeline create --file` reads the whole file as props and
+builds the request around it, so it is not wrapped in a `props` key. The
+project comes from the file's `project` (or `--project`), visibility from
+`--visibility` (default `org`), and `organization` is omitted because the
+platform sets your org's identity:
 
 ```json
 {
   "project": "my-api",
-  "visibility": "public",
-  "props": {
-    "project": "my-api",
-    "synth": {
-      "source": {
-        "type": "github",
-        "options": { "repo": "my-org/my-api", "branch": "main", "trigger": "AUTO" }
-      },
-      "plugin": { "name": "cdk-synth" }
+  "synth": {
+    "source": {
+      "type": "github",
+      "options": { "repo": "my-org/my-api", "branch": "main", "trigger": "AUTO" }
     },
-    "stages": [
-      {
-        "stageName": "Build",
-        "steps": [{
-          "plugin": { "name": "java-corretto" },
-          "metadata": { "GRADLE_TASK": "assemble" },
-          "timeout": 30
-        }]
-      },
-      {
-        "stageName": "Test",
-        "steps": [{
-          "plugin": { "name": "java-corretto" },
-          "metadata": { "GRADLE_TASK": "test" },
-          "timeout": 45
-        }]
-      },
-      {
-        "stageName": "Security",
-        "steps": [
-          { "plugin": { "name": "semgrep" } },
-          { "plugin": { "name": "trivy" } }
-        ]
-      },
-      {
-        "stageName": "Approval",
-        "steps": [{
-          "plugin": { "name": "manual-approval" },
-          "metadata": { "APPROVAL_COMMENT": "Deploy to production?" }
-        }]
-      },
-      {
-        "stageName": "Deploy",
-        "steps": [{
-          "plugin": { "name": "cdk-deploy" }
-        }]
-      }
-    ]
-  }
+    "plugin": { "name": "cdk-synth" }
+  },
+  "stages": [
+    {
+      "stageName": "Build",
+      "steps": [{
+        "plugin": { "name": "java-corretto" },
+        "metadata": { "GRADLE_TASK": "assemble" },
+        "timeout": 30
+      }]
+    },
+    {
+      "stageName": "Test",
+      "steps": [{
+        "plugin": { "name": "java-corretto" },
+        "metadata": { "GRADLE_TASK": "test" },
+        "timeout": 45
+      }]
+    },
+    {
+      "stageName": "Security",
+      "steps": [
+        { "plugin": { "name": "semgrep" } },
+        { "plugin": { "name": "trivy" } }
+      ]
+    },
+    {
+      "stageName": "Approval",
+      "steps": [{
+        "plugin": { "name": "manual-approval" },
+        "metadata": { "APPROVAL_COMMENT": "Deploy to production?" }
+      }]
+    },
+    {
+      "stageName": "Deploy",
+      "steps": [{
+        "plugin": { "name": "cdk-deploy" }
+      }]
+    }
+  ]
 }
 ```
 
 Save as `pipeline.json` and deploy:
 
 ```bash
-pipeline-manager pipeline create --file pipeline.json --no-verify-ssl
+pipeline-manager pipeline create --file pipeline.json --visibility public --no-verify-ssl
 pipeline-manager pipeline deploy --id <returned-id> --no-verify-ssl --store-tokens
 ```
 

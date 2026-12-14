@@ -29,7 +29,7 @@ jest.unstable_mockModule('@pipeline-builder/api-server', () => stubModule('@pipe
   setGauge: jest.fn(),
 }));
 
-const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss } = await import('../src/services/ai-metrics.js');
+const { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordFailover, recordRetrieval, recordTtft } = await import('../src/services/ai-metrics.js');
 
 /** The labels a metric was emitted with, by series kind. */
 const emitted = (name: string) => incCounter.mock.calls.filter((c) => c[0] === name);
@@ -135,5 +135,34 @@ describe('recordAi', () => {
     expect(emitted('ai_requests_total')[0]?.[1]).toEqual({
       route: 'ask', provider: 'unresolved', model: 'unresolved', outcome: 'error',
     });
+  });
+});
+
+describe('the Ask reliability metrics', () => {
+  it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
+    recordAi('howto', { provider: 'openai-compatible', model: 'qwen3' }, 'scheduled_off', Date.now());
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'openai-compatible', model: 'qwen3', outcome: 'scheduled_off' });
+    expect(observe).not.toHaveBeenCalled();
+  });
+
+  it('ai_failover_total{route,from,to}', () => {
+    recordFailover('agent', 'openai-compatible', 'bedrock');
+    expect(emitted('ai_failover_total')).toEqual([['ai_failover_total', { route: 'agent', from: 'openai-compatible', to: 'bedrock' }]]);
+  });
+
+  it('ask_retrieval_hits{route} histogram, and ask_retrieval_empty_total{route} when nothing matched', () => {
+    recordRetrieval('howto', 3);
+    expect(observe).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'howto' }, 3);
+    expect(emitted('ask_retrieval_empty_total')).toHaveLength(0);
+    recordRetrieval('agent', 0);
+    expect(observe).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'agent' }, 0);
+    expect(emitted('ask_retrieval_empty_total')).toEqual([['ask_retrieval_empty_total', { route: 'agent' }]]);
+  });
+
+  it('ai_ttft_seconds{route,provider,model}', () => {
+    recordTtft('howto-stream', { provider: 'anthropic', model: 'm' }, Date.now() - 1500);
+    const [name, labels, value] = observe.mock.calls[0]!;
+    expect([name, labels]).toEqual(['ai_ttft_seconds', { route: 'howto-stream', provider: 'anthropic', model: 'm' }]);
+    expect(value).toBeGreaterThanOrEqual(1.4);
   });
 });

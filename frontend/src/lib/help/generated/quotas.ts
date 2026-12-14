@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: f28f55b38034d952e4f8ad0bc3561b2e2a2a7604915fb48819b1a3591addd033
+// SOURCE-SHA256: 3b46ef101073703dea4393d7cbafe07097b5acd739032b9a75517cad0bd90bb7
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -19,7 +19,8 @@ export const quotasTopic: HelpTopic = {
           "type": "text",
           "content": "How every service meters and enforces the per-period call budgets — apiCalls for people, automationCalls for automation — which routes count, which deliberately don't, and what a client sees when a budget runs out."
         }
-      ]
+      ],
+      "anchor": "api-quotas"
     },
     {
       "id": "highlights",
@@ -39,7 +40,8 @@ export const quotasTopic: HelpTopic = {
             "Coverage is enforced by a test, not a convention. Each service's route-coverage test fails on an unmetered or unchecked user route, and on any route metered twice."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -79,7 +81,8 @@ export const quotasTopic: HelpTopic = {
             ]
           ]
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -662,6 +665,10 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
+          "content": "What Ask costs. On the self-hosted provider (weight 0) Ask spends no aiCalls. On a weight-1 provider such as Bedrock or a hosted key: a how-to answer is 1 aiCall, and an agent turn costs at most 3 aiCalls (the turn plus up to ASK_MAX_TURN_GENERATIONS = 2 generations), so the Developer tier's 20 aiCalls is about 7 agent turns a period. AiCallsQuotaDenialsHigh fires when more than 20 requests an hour are refused for this quota fleet-wide."
+        },
+        {
+          "type": "text",
           "content": "Size bounds. Each unit's input is bounded, so a unit can't carry an unbounded bill: Ask's client-held history totals at most 32,000 characters (20 messages × 8,000 each), a refinement's previousConfig at most 64,000 serialized characters, every model call is capped at ASK_MAX_OUTPUT_TOKENS / AI_MAX_OUTPUT_TOKENS, and one Ask agent turn may start at most ASK_MAX_TURN_GENERATIONS (default 2) generations that charge their own aiCalls slot."
         },
         {
@@ -696,6 +703,27 @@ export const quotasTopic: HelpTopic = {
             "Costs. Reading the report is free. A draft-outcome ping costs nothing: it is mounted outside the /ask-agent apiCalls meter and check and outside the per-org Ask rate limit (an exhausted org still records outcomes, and they never use up its Asks); it keeps auth, the Ask access check, ai_generation, the org's AI switch and its per-user cap (ASK_DRAFT_OUTCOME_RATE_LIMIT_PER_MIN, default 20). It is counted on ai_draft_outcomes_total{feature,outcome} (lost forwards: ai_draft_outcome_forward_failures_total)."
           ]
         }
+      ],
+      "anchor": "where-it-is-mounted",
+      "subAnchors": [
+        "what-is-not-counted",
+        "hot-path-cost-check-cache-fast-timeout-batched-increments",
+        "automation-calls",
+        "machine-ingest-metered-never-refused",
+        "exempt-routes",
+        "when-a-budget-runs-out",
+        "cpu-credits",
+        "what-is-charged-and-what-is-not",
+        "build-capacity-is-separate-and-is-not-a-budget",
+        "registry-storage",
+        "how-the-number-is-calculated-and-why-it-is-in-your-favour",
+        "what-happens-at-the-cap",
+        "how-to-free-space",
+        "the-storage-cleanup-overview",
+        "threshold-notices",
+        "ai-calls",
+        "usage-ledger",
+        "ai-assistant-usage-report"
       ]
     },
     {
@@ -759,7 +787,8 @@ export const quotasTopic: HelpTopic = {
           "type": "text",
           "content": "Adding a route. Put it under a prefix that already mounts apiCallsQuota, or mount it for the new prefix. Never add a per-route meterQuotaOnSuccess(…, 'apiCalls') under a covered prefix — the route-coverage test fails a route metered twice. A route that genuinely must not be metered or checked needs a QUOTA_EXCEPTIONS entry with its reason in that service's test/route-coverage.test.ts; a new console-polling read belongs in QUOTA_EXEMPT_ROUTES. The generated route tables (frontend/src/generated/route-table/*.json) show each route's quota: { metered, checked, exempt }."
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "related",
@@ -773,7 +802,8 @@ export const quotasTopic: HelpTopic = {
             "Service Mesh — the internal routes the quota service calls (and is called on)"
           ]
         }
-      ]
+      ],
+      "anchor": "related"
     }
   ],
   "sourceDoc": "docs/quotas.md"

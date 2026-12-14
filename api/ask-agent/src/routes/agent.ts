@@ -3,15 +3,20 @@
 
 import {
   aiCallSettings,
+  aiCallSignal,
   aiUsageAuditDetails,
   cachedSystemPrompt,
+  fitAskPrompt,
+  modelContextWindow,
+  normalizeHistory,
+  promptBudgetChars,
   resolveOrgModelSelection,
   runWithFailover,
   stepCountIs,
   streamText,
   tokenUsage,
 } from '@pipeline-builder/ai-core';
-import type { AITokenUsage, LanguageModelUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
+import type { AITokenUsage, AskTurn, LanguageModelUsage, ResolvedModelSelection, ToolSet } from '@pipeline-builder/ai-core';
 import {
   audited,
   clientAbortSignal,
@@ -28,19 +33,23 @@ import {
   validateBody,
 } from '@pipeline-builder/api-core';
 import type { QuotaService } from '@pipeline-builder/api-core';
-import { reserveAiCallSlot, withAiCallReservation, withRoute, incCounter, withSpan, type AiCallSlot } from '@pipeline-builder/api-server';
+import {
+  reserveAiCallSlot, reserveFailoverAiCallSlot, withAiCallReservation, withRoute, incCounter, withSpan,
+  type AiCallReservationOptions, type AiCallSlot,
+} from '@pipeline-builder/api-server';
 import { CoreConstants } from '@pipeline-builder/pipeline-core';
 import { Router } from 'express';
 
 import { requireAskAccess } from '../authz.js';
 import { AskBodySchema } from '../request-schema.js';
-import { askQuotaDetail, servedByOf, type AskQuotaDetail } from './ask.js';
+import { askQuotaDetail, failureOutcome, servedByOf, type AskQuotaDetail } from './ask.js';
 import { buildAgentTools } from '../services/agent-tools.js';
-import { addTokens, NO_TOKENS, recordAi, recordAiTokens, type TurnTokens } from '../services/ai-metrics.js';
+import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordFailover, recordRetrieval, recordTtft, type TurnTokens } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { complianceClient, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
 import { sendAskFailure } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
+import { turnBilling, type TurnBilling } from '../services/turn-billing.js';
 
 const logger = createLogger('ask-agent');
 
@@ -108,6 +117,38 @@ const AGENT_SYSTEM = [
   '',
   'Be concise and concrete. This assistant never changes anything: it reads, and it proposes.',
 ].join('\n');
+
+/**
+ * The agent turn's own deadline: a multi-step turn (several model steps plus
+ * tool calls) routinely outlives one AI call's `AI_REQUEST_TIMEOUT_MS`, so it is
+ * bounded by the SSE stream instead, 10s short of it — the turn ends (and says
+ * so) before the stream is cut from under it. Every forwarded tool call and
+ * in-process generation shares the deadline.
+ */
+export const AGENT_TURN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS - 10_000;
+
+/** What the tool definitions cost in the prompt, estimated for the fitter: descriptions plus a schema allowance per tool. */
+function toolDefinitionChars(tools: ToolSet): number {
+  return Object.values(tools).reduce((n, t) => n + String((t as { description?: unknown }).description ?? '').length + 400, 0);
+}
+
+/**
+ * The turn's messages: the (normalized, fitted) history, then the question —
+ * marked as a cache point (Bedrock `cachePoint`, Anthropic `cacheControl`), so
+ * every later step of the tool loop re-reads the system prompt, tool
+ * definitions and conversation from the provider's cache instead of paying for
+ * them again.
+ */
+function turnMessages(history: AskTurn[], query: string) {
+  return [
+    ...history.map((m) => ({ role: m.role, content: m.content })),
+    {
+      role: 'user' as const,
+      content: query,
+      providerOptions: { bedrock: { cachePoint: { type: 'default' as const } }, anthropic: { cacheControl: { type: 'ephemeral' as const } } },
+    },
+  ];
+}
 
 /**
  * The tool-calling "Ask" agent. Streams the model's reasoning and any tool
@@ -189,6 +230,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     let stepTokens: TurnTokens = NO_TOKENS;
     const turnTokens = (): TurnTokens => (usage ? tokenUsage(usage) : stepTokens);
     let aiSlot: AiCallSlot | undefined;
+    // Who serves the turn now and which slots pay for it (set once the turn's slot is reserved).
+    let billing: TurnBilling | undefined;
     // The turn's generation budget (ASK_MAX_TURN_GENERATIONS) and what it drew,
     // for the `done` event.
     let generationsClaimed = 0;
@@ -207,7 +250,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         outcome,
         details: {
           queryLength: query.length,
-          quota: askQuotaDetail(aiSlot, slotKept),
+          quota: askQuotaDetail(aiSlot, slotKept, billing?.failoverSlots),
           // The shared AI usage block: who answered, whose key paid, tokens, prompt
           // version. Absent when the turn failed before a provider was chosen.
           ...(served ? { ai: aiUsageAuditDetails(served, { usage: turnTokens(), quotaSlot: slotKept ? 'kept' : 'refunded', promptVersion: AGENT_PROMPT_VERSION }) } : {}),
@@ -219,6 +262,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       });
 
     const logWarn = ctx.log.bind(null, 'WARN');
+    const reservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', res, logWarn, req, feature: 'agent' };
     // Org-aware: the caller's own key, else the org's key for the provider, else
     // the platform's — and an AI-off org or an unloadable org key fails HERE,
     // before any reservation or stream. Resolved FIRST because it decides the
@@ -226,16 +270,14 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     // requested one) is what the error path needs to decide whether the
     // ask-model schedule is the explanation.
     await withAiCallReservation({
-      quotaService,
-      orgId,
-      serviceName: 'ask-agent',
-      res,
-      logWarn,
-      req,
-      feature: 'agent',
+      ...reservation,
       resolve: () => resolveOrgModelSelection({ orgId, provider, model, apiKey }),
     }, async (slot, selection) => {
       aiSlot = slot;
+      // Who serves the turn NOW and which slot pays — moves on a failover, and
+      // every tool reads it (`selection: () => …`) instead of the resolved one.
+      billing = turnBilling({ ...reservation, res: undefined }, slot, selection);
+      const bill = billing;
       ctx.log('INFO', 'Ask agent turn requested', { queryLength: query.length, provider, model, waived: slot.waived });
       const index = await getDocsIndex();
       served = selection;
@@ -245,10 +287,24 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       const onBehalf = req.user?.sub && req.user.organizationId
         ? { sub: req.user.sub, organizationId: req.user.organizationId }
         : undefined;
-      // The client-disconnect signal: in-process generations AND every forwarded
-      // call stop with the turn, so closing the panel cancels a delegated
-      // generation instead of leaving it to run (and keep its slot) unseen.
-      const turnSignal = clientAbortSignal(res);
+      // The client-disconnect signal combined with the turn's own deadline
+      // (AGENT_TURN_TIMEOUT_MS): in-process generations AND every forwarded
+      // call stop with the turn, so closing the panel — or the turn running out
+      // of time — cancels a delegated generation instead of leaving it to run
+      // (and keep its slot) unseen.
+      const turnSignal = aiCallSignal(clientAbortSignal(res), AGENT_TURN_TIMEOUT_MS);
+      const conversation = normalizeHistory(history);
+      // Set once the tools exist (their definitions are part of the fixed prompt).
+      let fixedChars = AGENT_SYSTEM.length;
+      let fittedHistory = conversation;
+      /** The history that fits `sel`'s window beside the fixed prompt and the query; throws a 400 when the query cannot. */
+      const fitFor = (sel: ResolvedModelSelection): AskTurn[] => fitAskPrompt({
+        budgetChars: promptBudgetChars(modelContextWindow(sel.provider), ASK_MAX_OUTPUT_TOKENS),
+        fixedChars,
+        query,
+        history: conversation,
+        hits: [],
+      }).history;
       const tools = buildAgentTools({
         // Advisory only — see `withAppliability`. Read from the VERIFIED token,
         // never from anything the model can reach, and `isSuperAdmin` counts
@@ -267,38 +323,53 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         // boolean, so ask-agent's own service identity asks for it (see
         // readInstanceEmailStatus).
         emailStatus: readInstanceEmailStatus,
-        selection,
+        selection: () => bill.current,
         abortSignal: turnSignal,
-        // Delegated generators get the RESOLVED provider/model (they require both),
-        // plus the caller's own key out-of-band — never in the model's context.
-        defaults: { provider: selection.provider, model: selection.modelId, apiKey, repoToken, repoRead, connectionArn, runnerId, region },
+        // The caller's own key (and repository read) out-of-band — never in the
+        // model's context. Delegated generators get the CURRENT provider/model
+        // from `selection`.
+        defaults: { apiKey, repoToken, repoRead, connectionArn, runnerId, region },
         // The authenticated org, for tool inputs that name it — so a draft never
         // carries a model-chosen org. Tenancy is enforced downstream by the
         // caller's forwarded token, not by this value.
         orgId,
         // An in-process generating tool pays its OWN aiCalls slot (the turn's slot
-        // covers the agent's reasoning only), on the turn's model — waived exactly
-        // when the turn's is. The handle settles by the same rule as every slot:
-        // kept once the tool's request was sent, refunded otherwise.
+        // covers the agent's reasoning only), on the turn's CURRENT model — waived
+        // exactly when the turn's is. The handle settles by the same rule as every
+        // slot: kept once the tool's request was sent, refunded otherwise. A
+        // failover inside the generation reserves a slot for the next model.
         chargeAiCall: async (toolName, promptVersion) => {
-          const reserved = await reserveAiCallSlot({ quotaService, orgId, serviceName: 'ask-agent', logWarn, req, feature: `agent-tool:${toolName}` }, selection);
+          const toolReservation: AiCallReservationOptions = { quotaService, orgId, serviceName: 'ask-agent', logWarn, req, feature: `agent-tool:${toolName}` };
+          const reserved = await reserveAiCallSlot(toolReservation, bill.current);
           if (reserved.status === 'denied') return null;
-          const toolSlot = reserved.slot;
-          if (!toolSlot.waived) incCounter('ai_tool_generation_charged_total', { tool: toolName });
+          let toolSlot = reserved.slot;
+          const earlier: AiCallSlot[] = [];
+          const charged = (s: AiCallSlot) => { if (!s.waived) incCounter('ai_tool_generation_charged_total', { tool: toolName }); };
+          charged(toolSlot);
           let contacted = false;
           let settled = false;
+          let servedBy = bill.current;
           return {
             markConsumed: () => {
               if (!contacted) toolSlotsKept += toolSlot.amount;
               contacted = true;
               toolSlot.markConsumed();
             },
+            failover: async (sel) => {
+              const next = await reserveFailoverAiCallSlot(toolReservation, sel);
+              earlier.push(toolSlot);
+              toolSlot = next;
+              servedBy = sel;
+              contacted = false;
+              charged(next);
+            },
             settle: (toolUsage) => {
               if (settled) return;
               settled = true;
               // A no-op once the request was sent (QuotaSlot.refund).
-              toolSlot.refund();
+              for (const s of [...earlier, toolSlot]) s.refund();
               const tokens = toolUsage ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 };
+              for (const s of earlier) s.reportUsage(undefined);
               toolSlot.reportUsage(tokens);
               toolGenerations.push({
                 tool: toolName,
@@ -306,7 +377,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 tokens,
                 ...(promptVersion ? { promptVersion } : {}),
               });
-              recordAiTokens(`agent-tool:${toolName}`, { provider: selection.provider, keySource: selection.keySource, tier: req.user?.tier }, tokens);
+              recordAiTokens(`agent-tool:${toolName}`, { provider: servedBy.provider, keySource: servedBy.keySource, tier: req.user?.tier }, tokens);
             },
           };
         },
@@ -323,6 +394,15 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           delegated: () => { delegatedGenerations++; },
         },
         maxOutputTokens: ASK_MAX_OUTPUT_TOKENS,
+        // What answer_how_to may spend on docs: the serving model's prompt budget
+        // less the fixed prompt, the query and the history it was fitted with.
+        retrievalBudgetChars: () => {
+          const budget = promptBudgetChars(modelContextWindow(bill.current.provider), ASK_MAX_OUTPUT_TOKENS);
+          if (budget === undefined) return undefined;
+          return Math.max(0, budget - fixedChars - query.length - fittedHistory.reduce((n, m) => n + m.content.length, 0));
+        },
+        onRetrieval: (hits) => recordRetrieval('agent', hits),
+        onFailover: (from, to) => recordFailover('agent-tool', from, to),
         // A proposal naming a field outside the tool's allowlist is the
         // injection signal — a prompt-injected message asking
         // for a setting the agent may not touch. Counted (so an operator can
@@ -333,10 +413,15 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           ctx.log('WARN', 'Ask agent proposal named fields outside the allowlist', { tool: toolName, fields });
         },
       });
+      fixedChars = AGENT_SYSTEM.length + toolDefinitionChars(tools);
+      // Fitted BEFORE the stream opens: a question too long for the model's
+      // window is an ordinary 400, and nothing has been sent (slot refunded).
+      fittedHistory = fitFor(selection);
 
       const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
       // Abort the model loop when the client disconnects (avoids wasted spend).
       const abortSignal = sse.signal;
+      let firstToken = true;
       // Custom span around the model's tool-calling loop — the AI path is the
       // thing an operator actually debugs (slow/hung generation, provider stalls),
       // and auto-instrumentation gives it no detail. `span` records tool usage.
@@ -345,32 +430,48 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         // may already have run (a delegated generation, a charged slot), and
         // re-running the turn would repeat it. Platform-key turns only.
         await runWithFailover(selection, async (sel) => {
+          // A failover is a second AI call: its own slot, or a quota refusal.
+          await bill.enter(sel);
           served = sel;
+          if (sel !== selection) fittedHistory = fitFor(sel);
           // One event per attempt, so a failover is visible on the trace.
           span.addEvent('model-attempt', { provider: sel.provider, model: sel.modelId });
+          // The turn's deadline rides the call's combined signal; its reason
+          // tells a timeout (`TimeoutError`) from a client that left.
+          const settings = aiCallSettings({ selection: sel, signal: turnSignal, timeoutMs: AGENT_TURN_TIMEOUT_MS, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE });
+          const callSignal = settings.abortSignal;
           // The request is sent by `streamText`: the slot is spent from here on.
-          slot.markConsumed();
+          bill.slot.markConsumed();
           const stream = streamText({
             model: sel.model,
             // Static instructions, marked cacheable — with the tool definitions
             // ahead of them, the largest per-turn prefix this service sends.
             system: cachedSystemPrompt(AGENT_SYSTEM),
-            messages: [...(history ?? []), { role: 'user', content: query }],
+            messages: turnMessages(fittedHistory, query),
             tools,
             stopWhen: stepCountIs(ASK_MAX_AGENT_STEPS),
             // Per-step output cap: with the step bound this caps what the
             // turn's OWN aiCalls slot can cost. The generating tools draw their
             // own slots on top, capped separately by `generations` above.
-            ...aiCallSettings({ selection: sel, signal: abortSignal, maxOutputTokens: ASK_MAX_OUTPUT_TOKENS, temperature: ASK_TEMPERATURE }),
+            ...settings,
           });
 
           for await (const part of stream.fullStream) {
             if (part.type === 'start-step') providerResponded = true;
             if (part.type === 'finish-step') stepTokens = addTokens(stepTokens, tokenUsage(part.usage));
             if (part.type === 'finish') usage = part.totalUsage;
+            if (part.type === 'abort') {
+              // ai@7 reports an aborted call as a closing `abort` part, not an
+              // error. A TIMEOUT is a failure (504) — never a truncated answer
+              // reported as success; a client abort just ends the turn.
+              const reason: unknown = callSignal.reason;
+              if ((reason as { name?: unknown } | undefined)?.name === 'TimeoutError') throw reason;
+              break;
+            }
             if (abortSignal.aborted) break;
             switch (part.type) {
               case 'text-delta':
+                if (firstToken) { recordTtft('agent', { provider: sel.provider, model: sel.modelId }, startedAt); firstToken = false; }
                 sse.send({ type: 'token', data: part.text });
                 break;
               case 'tool-call':
@@ -406,20 +507,29 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
                 break;
             }
           }
-        }, { contacted: () => providerResponded, onFailover: (from, to) => ctx.log('WARN', 'Ask agent turn failed over', { from, to }) });
+        }, {
+          contacted: () => providerResponded || bill.quotaRefused,
+          onFailover: (from, to) => {
+            recordFailover('agent', from, to);
+            ctx.log('WARN', 'Ask agent turn failed over', { from, to });
+          },
+        });
       }, { 'pb.provider': selection.provider });
 
       if (!abortSignal.aborted) {
         // Who answered and what the turn cost, for the panel's footer — never key material.
         const toolUsage = toolGenerations.reduce<TurnTokens>((sum, g) => addTokens(sum, g.tokens), NO_TOKENS);
-        const turnWeight = slot.waived ? 0 : slot.amount;
+        // The turn's own slots (the first, plus one per failover), and one
+        // serving-model weight per delegated generation that answered.
+        const ownWeight = [slot, ...bill.failoverSlots].reduce((n, s) => n + (s.waived ? 0 : s.amount), 0);
+        const servingWeight = bill.slot.waived ? 0 : bill.slot.amount;
         sse.done({
           type: 'done',
           data: {
             ...(served ? { servedBy: servedByOf(served) } : {}),
             usage: turnTokens(),
             toolUsage,
-            slotsCharged: turnWeight + toolSlotsKept + delegatedGenerations * turnWeight,
+            slotsCharged: ownWeight + toolSlotsKept + delegatedGenerations * servingWeight,
           },
         });
         recordAi('agent', { provider: served?.provider, model: served?.modelId }, 'success', startedAt);
@@ -427,21 +537,23 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       } else {
         // A no-op once the request was sent: an abort after the send still cost
         // us the call (QuotaSlot.refund never gives that back).
-        slot.refund();
+        bill.refundUnsent();
         recordAi('agent', { provider: served?.provider, model: served?.modelId }, 'aborted', startedAt);
         auditTurn('failure', slot.isConsumed()); // client aborted mid-turn
       }
       // Token accounting: the stream's own 'finish' total, or — on an abort —
       // the sum of the steps that completed.
       recordAiTokens('agent', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, turnTokens());
-      slot.reportUsage(turnTokens());
+      bill.reportUsage(turnTokens());
       res.end();
     }, (error) => {
       logger.error('Ask agent turn failed', { requestId: ctx.requestId, error: errorMessage(error) });
+      billing?.refundUnsent();
       // A failed turn still paid for the steps that completed before it failed.
       recordAiTokens('agent', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, turnTokens());
-      aiSlot?.reportUsage(turnTokens());
-      recordAi('agent', { provider: served?.provider, model: served?.modelId }, 'error', startedAt);
+      if (billing) billing.reportUsage(turnTokens());
+      else aiSlot?.reportUsage(turnTokens());
+      recordAi('agent', { provider: served?.provider, model: served?.modelId }, failureOutcome(error, served?.provider), startedAt);
       auditTurn('failure', aiSlot?.isConsumed() ?? false);
       sendAskFailure(res, error, 'The assistant failed to respond', served?.provider);
     });

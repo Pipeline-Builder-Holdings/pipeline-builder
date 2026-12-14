@@ -25,6 +25,13 @@ describe('AskBodySchema history', () => {
   });
 });
 
+describe('AskBodySchema history entries', () => {
+  it('refuses an EMPTY history message (a provider refuses an empty turn)', () => {
+    expect(AskBodySchema.safeParse({ query: 'q', history: [{ role: 'user', content: '' }] }).success).toBe(false);
+    expect(AskBodySchema.safeParse({ query: 'q', history: [{ role: 'user', content: 'x' }] }).success).toBe(true);
+  });
+});
+
 describe('AskBodySchema model selection', () => {
   it('accepts the repository read choice the create dialog sends, by the generator\'s own rules', () => {
     const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
@@ -49,6 +56,16 @@ describe('AskFeedbackSchema', () => {
     expect(AskFeedbackSchema.safeParse({ kind: 'answer' }).success).toBe(false);
     expect(AskFeedbackSchema.safeParse({ kind: 'answer', rating: 'up' }).success).toBe(true);
     expect(AskFeedbackSchema.safeParse({ kind: 'help-search-miss' }).success).toBe(true);
+  });
+
+  it('accepts only doc ids as sources — never free text', () => {
+    const ok = (sources: string[]) => AskFeedbackSchema.safeParse({ kind: 'answer', rating: 'down', sources }).success;
+    // A README keeps its upper-case name: that IS its doc id (plugins/README.md).
+    expect(ok(['authentication.md', 'plugins/README.md', 'runbooks/secret-rotation.md#steps'])).toBe(true);
+    expect(ok(['how do I reset my password'])).toBe(false);
+    expect(ok(['my password.md'])).toBe(false);
+    expect(ok(['x.md#Has Spaces'])).toBe(false);
+    expect(ok(['notes.txt'])).toBe(false);
   });
 });
 

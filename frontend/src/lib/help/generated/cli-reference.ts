@@ -19,7 +19,8 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "pipeline-manager is the command-line interface for Pipeline Builder."
         }
-      ]
+      ],
+      "anchor": "pipeline-manager-cli"
     },
     {
       "id": "highlights",
@@ -37,7 +38,8 @@ export const cliReferenceTopic: HelpTopic = {
             "Exit codes are stable and specific, so CI can fail on the right things rather than on \"non-zero\"."
           ]
         }
-      ]
+      ],
+      "anchor": "highlights"
     },
     {
       "id": "overview",
@@ -51,7 +53,8 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "This page covers installation, the infra provision installer, the full command reference, configuration precedence, and typical workflows."
         }
-      ]
+      ],
+      "anchor": "overview"
     },
     {
       "id": "how-it-works",
@@ -243,7 +246,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager toolchain export --output toolchain.json\n\npipeline-manager pipeline get --id <pipeline-id> --output pipeline.json\n\npipeline-manager pipeline deploy --local-spec pipeline.json --toolchain-file toolchain.json",
+          "content": "# Against the platform, once (add --release <V> to export a specific release):\npipeline-manager toolchain export --output toolchain.json\n\n# The spec, with its identity block (also against the platform):\npipeline-manager pipeline get --id <pipeline-id> --output pipeline.json\n\n# Anywhere, without the platform:\npipeline-manager pipeline deploy --local-spec pipeline.json --toolchain-file toolchain.json",
           "language": "bash"
         },
         {
@@ -298,6 +301,11 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "What the registry records. pipeline deploy (and pipeline create --deploy, and a self-mutating synth) registers the names actually deployed: the stack and the AWS::CodePipeline::Pipeline Name read from the cloud assembly in --output, each falling back to the derivation above when the assembly does not state it. pipeline register --id sends the derivation from the stored props. The platform compares them with the names its record derives; when they differ the CLI warns Deployed as <actual>, expected <expected>: account connectors can't operate it — recreate the pipeline under your org's identity, or deploy it again from the platform. The registration sends no project or organization: the platform reads its own record."
         }
+      ],
+      "anchor": "how-it-works",
+      "subAnchors": [
+        "the-toolchain-release-synth-and-deploy",
+        "pipeline-stack-names"
       ]
     },
     {
@@ -315,7 +323,8 @@ export const cliReferenceTopic: HelpTopic = {
             "Wire CI on the exit codes rather than on non-zero alone."
           ]
         }
-      ]
+      ],
+      "anchor": "configuration"
     },
     {
       "id": "install",
@@ -444,6 +453,11 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "In CodeBuild this is handled for you — the bootstrap image ships the CDK CLI (see AWS deployment → the managed toolchain release)."
         }
+      ],
+      "anchor": "install",
+      "subAnchors": [
+        "upgrading",
+        "prerequisites-for-local-pipeline-deploys"
       ]
     },
     {
@@ -452,10 +466,11 @@ export const cliReferenceTopic: HelpTopic = {
       "blocks": [
         {
           "type": "code",
-          "content": "pipeline-manager auth login --url https://platform.example.com\n\nexport PLATFORM_TOKEN=$(pipeline-manager auth login --token)\n\npipeline-manager infra bootstrap --account 123456789012 --region us-east-1\n\npipeline-manager pipeline create -f props.json\n\npipeline-manager pipeline synth --id <pipelineId>\n\npipeline-manager pipeline deploy --id <pipelineId>",
+          "content": "# Sign in — prints a code, opens your browser to approve it, stores the session\npipeline-manager auth login --url https://platform.example.com\n\n# Or capture just the token for this shell (CI, or a one-off scripted run).\n# PLATFORM_TOKEN takes precedence over the stored session everywhere in the CLI.\nexport PLATFORM_TOKEN=$(pipeline-manager auth login --token)\n\n# One-time per AWS account/region: deploy the CDK toolkit stack pipelines deploy into\npipeline-manager infra bootstrap --account 123456789012 --region us-east-1\n\n# Register a pipeline definition (props.json from `template instantiate`, or your own)\npipeline-manager pipeline create -f props.json\n\n# Synthesize the CDK app into a CloudFormation template\npipeline-manager pipeline synth --id <pipelineId>\n\n# Deploy the pipeline to AWS (also registers it with the platform)\npipeline-manager pipeline deploy --id <pipelineId>",
           "language": "bash"
         }
-      ]
+      ],
+      "anchor": "quick-start"
     },
     {
       "id": "installing-the-platform-infra-provision",
@@ -467,7 +482,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra provision --target docker\n\npipeline-manager infra provision --target docker --json\n\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\npipeline-manager infra provision --target eks --teardown\n\npipeline-manager infra provision --target docker --repo --yes \\\n  --admin-email admin@acme.com --admin-password 's3cret'\n\npipeline-manager infra provision --target docker --repo --with-all --with-smoke-test",
+          "content": "# Deploy local — show the plan, confirm, deploy, verify /health + /ready, init-platform:\npipeline-manager infra provision --target docker\n\n# Inspect the plan as JSON, run nothing (the only non-executing mode):\npipeline-manager infra provision --target docker --json\n\n# Deploy to EKS Auto Mode (add --yes for non-interactive CI):\npipeline-manager infra provision --target eks \\\n  --domain pipeline.example.com --hosted-zone-id Z123 --ghcr-token ghp_xxx --email\n\n# Tear it down (AWS targets prompt you to TYPE the cluster/target id to confirm):\npipeline-manager infra provision --target eks --teardown\n\n# Bootstrap a fresh machine — sparse-clone only the deploy folders this target needs,\n# then deploy + register the admin:\npipeline-manager infra provision --target docker --repo --yes \\\n  --admin-email admin@acme.com --admin-password 's3cret'\n\n# Add post-install loads (each also adds its folder to the sparse clone):\npipeline-manager infra provision --target docker --repo --with-all --with-smoke-test",
           "language": "bash"
         },
         {
@@ -490,6 +505,10 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "The underlying bin/setup.sh / bin/shutdown.sh scripts (and aws cloudformation delete-stack for ec2) remain the source of truth and can always be run directly. Full guide: AWS deployment → AI-assisted install."
         }
+      ],
+      "anchor": "installing-the-platform-infra-provision",
+      "subAnchors": [
+        "what-infra-provision-handles"
       ]
     },
     {
@@ -785,7 +804,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "for w in 34 35 36 37 38; do\n  pipeline-manager report run --id \"$DEF\" --period \"2026-W$w\" || break\ndone",
+          "content": "# Backfill five weeks, oldest first, stopping at the first failure.\nfor w in 34 35 36 37 38; do\n  pipeline-manager report run --id \"$DEF\" --period \"2026-W$w\" || break\ndone",
           "language": "bash"
         },
         {
@@ -837,6 +856,16 @@ export const cliReferenceTopic: HelpTopic = {
             ]
           ]
         }
+      ],
+      "anchor": "command-reference",
+      "subAnchors": [
+        "platform-installation",
+        "project-lifecycle",
+        "resource-management",
+        "auth-infrastructure",
+        "stakeholder-reports",
+        "operator-audits-cron-friendly",
+        "misc"
       ]
     },
     {
@@ -916,7 +945,8 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "Codes are defined in src/types/error.ts; the derivation lives in src/utils/error-handler.ts (resolveExitCode). The operator-audit commands keep their own contract instead: exit 1 means \"findings present\" and exit 2 any AWS or platform failure, whatever its type (see Operator audits). org export exits 3 (API_REQUEST) on a partial dump, even though the file is written."
         }
-      ]
+      ],
+      "anchor": "exit-codes"
     },
     {
       "id": "configuration-precedence",
@@ -1089,6 +1119,10 @@ export const cliReferenceTopic: HelpTopic = {
           "type": "text",
           "content": "Full reference: Environment Variables."
         }
+      ],
+      "anchor": "configuration-precedence",
+      "subAnchors": [
+        "environment-variables"
       ]
     },
     {
@@ -1212,7 +1246,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager template instantiate \\\n  --name react-javascript \\\n  --project react \\\n  --output pipeline-props.json\n\npipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1",
+          "content": "# Render the template into concrete props (nothing is created yet) …\npipeline-manager template instantiate \\\n  --name react-javascript \\\n  --project react \\\n  --output pipeline-props.json\n\n# … then create + deploy from them, through the normal (compliance + quota) path\npipeline-manager pipeline create --file pipeline-props.json --deploy --region us-east-1",
           "language": "bash"
         },
         {
@@ -1225,7 +1259,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager plugin new --list-bases\npipeline-manager plugin new --name acme-lint --category quality --base node --license MIT\n\npipeline-manager plugin validate --dir ./acme-lint --lint\npipeline-manager plugin test --dir ./acme-lint --workspace ./sample-app --metadata STAGE=dev\npipeline-manager plugin publish --dir ./acme-lint",
+          "content": "pipeline-manager plugin new --list-bases\npipeline-manager plugin new --name acme-lint --category quality --base node --license MIT\n\n# Edit Dockerfile (install the tool via fetch-verified) and plugin-spec.yaml (commands), then:\npipeline-manager plugin validate --dir ./acme-lint --lint\npipeline-manager plugin test --dir ./acme-lint --workspace ./sample-app --metadata STAGE=dev\npipeline-manager plugin publish --dir ./acme-lint",
           "language": "bash"
         },
         {
@@ -1274,7 +1308,7 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager infra store-token --scope reporting:ingest --region us-east-1   # reporting's key (or pass --no-reporting)\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --bootstrap --dry-run   # review the IAM\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --bootstrap\npipeline-manager pipeline run  --id <pipelineId> --profile customer-account\npipeline-manager pipeline stop --id <pipelineId> --execution <executionId> --profile customer-account\npipeline-manager infra store-token --scope registry:push --region us-east-1   # the deploy image's pull credential\npipeline-manager infra bootstrap --region us-east-1                           # every allowlisted region (v21+)\npipeline-manager infra bootstrap --region eu-west-2\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --deploy --require-bootstrap\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --deploy --self-upgrade --permissions-boundary <arn>\npipeline-manager infra upgrade-check --account <connector id or name>\npipeline-manager infra remove-account --region us-east-1\npipeline-manager runner signing-key status\npipeline-manager runner signing-key rotate      # signs in ~10 minutes\npipeline-manager runner signing-key finish      # after the old key's hour is up (the sweep also does it)",
+          "content": "# In the pipelines' account, with that account's credentials (once per account):\npipeline-manager infra store-token --scope reporting:ingest --region us-east-1   # reporting's key (or pass --no-reporting)\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --bootstrap --dry-run   # review the IAM\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --bootstrap\n# Run / Stop in the dashboard now reach those pipelines. Without the platform, with your own credentials:\npipeline-manager pipeline run  --id <pipelineId> --profile customer-account\npipeline-manager pipeline stop --id <pipelineId> --execution <executionId> --profile customer-account\n# Let the dashboard deploy new pipelines into this account through the connector:\npipeline-manager infra store-token --scope registry:push --region us-east-1   # the deploy image's pull credential\npipeline-manager infra bootstrap --region us-east-1                           # every allowlisted region (v21+)\npipeline-manager infra bootstrap --region eu-west-2\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --deploy --require-bootstrap\n# Let an org admin upgrade the connector from the dashboard, and dry-run an upgrade first:\npipeline-manager infra setup-account --region us-east-1 --regions us-east-1,eu-west-2 --deploy --self-upgrade --permissions-boundary <arn>\npipeline-manager infra upgrade-check --account <connector id or name>\n# Remove it (revokes on the platform first, then deletes the forwarders and the stack):\npipeline-manager infra remove-account --region us-east-1\n# The organization's signing key (rotate yearly; the dashboard reminds you):\npipeline-manager runner signing-key status\npipeline-manager runner signing-key rotate      # signs in ~10 minutes\npipeline-manager runner signing-key finish      # after the old key's hour is up (the sweep also does it)",
           "language": "bash"
         },
         {
@@ -1283,9 +1317,19 @@ export const cliReferenceTopic: HelpTopic = {
         },
         {
           "type": "code",
-          "content": "pipeline-manager audit stacks --region us-east-1 || alert \"stack drift detected\"\npipeline-manager audit tokens --warn-days 14 || alert \"tokens expiring soon\"",
+          "content": "# Non-zero exit on findings makes these CI/cron friendly\npipeline-manager audit stacks --region us-east-1 || alert \"stack drift detected\"\npipeline-manager audit tokens --warn-days 14 || alert \"tokens expiring soon\"",
           "language": "bash"
         }
+      ],
+      "anchor": "stand-up-a-platform-and-load-everything",
+      "subAnchors": [
+        "build-and-ship-a-pipeline",
+        "plugin-security-fixes-from-the-definition",
+        "start-from-a-golden-path-template",
+        "author-test-and-publish-a-plugin",
+        "reference-an-ecosystem-plugin",
+        "run-pipelines-through-a-connector",
+        "schedule-drift-detection-cron"
       ]
     },
     {
@@ -1302,7 +1346,8 @@ export const cliReferenceTopic: HelpTopic = {
             "Environment Variables — full configuration reference"
           ]
         }
-      ]
+      ],
+      "anchor": "related-documentation"
     }
   ],
   "sourceDoc": "docs/pipeline-manager.md"

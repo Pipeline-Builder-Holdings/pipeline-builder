@@ -1447,7 +1447,9 @@ spec:
 ---
 # =============================================================================
 # Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
-# Bedrock) over 443. The self-hosted ask-model is in-namespace.
+# Bedrock) over 443. The self-hosted ask-model is in-namespace. Bedrock here
+# authenticates with the .env access keys (BEDROCK_ENABLED / AI_BEDROCK_PROFILES
+# plus AWS_ACCESS_KEY_ID), so no credential endpoint is opened.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -5426,3 +5426,161 @@ tests:
       - eval_time: 30m
         alertname: BillingWebhookClaimReleaseFailing
         exp_alerts: []
+
+  # ---- Ask assistant health ----
+  # AskErrorRatioHigh: half the Ask turns erroring fires; scheduled_off turns
+  # are a supported state and never count as errors.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="error"}'
+        values: '0+1x40'
+      - series: 'ai_requests_total{route="howto-stream",provider="openai-compatible",model="m",outcome="success"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AskErrorRatioHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+            exp_annotations:
+              summary: "Ask is failing 50% of turns"
+              description: "More than 25% of Ask turns (agent, howto, howto-stream) have ended in an error over 15m, sustained for 10m. AIProviderErrorBurst names the provider when one is browning out; otherwise check the ask-agent logs for the error class (timeout, quota, a model that refuses tools). Scheduled-off turns are not counted as errors."
+
+  # Negative control: a model switched off by its window answers every turn
+  # scheduled_off — no errors, no alert.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="scheduled_off"}'
+        values: '0+5x40'
+      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",outcome="error"}'
+        values: '0+0x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AskErrorRatioHigh
+        exp_alerts: []
+
+  # Negative control: one failed question on a quiet deployment (below the
+  # 3-turn floor) stays silent even at a 100% ratio.
+  - interval: 1m
+    input_series:
+      - series: 'ai_requests_total{route="howto",provider="openai-compatible",model="m",outcome="error"}'
+        values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AskErrorRatioHigh
+        exp_alerts: []
+
+  # AskLatencyHigh: 20% of turns over 300s (p90 > 300) fires per provider;
+  # 5% over 300s does not.
+  - interval: 1m
+    input_series:
+      - series: 'ai_generation_duration_seconds_count{route="agent",provider="openai-compatible",model="m"}'
+        values: '0+10x60'
+      - series: 'ai_generation_duration_seconds_bucket{route="agent",provider="openai-compatible",model="m",le="300"}'
+        values: '0+8x60'
+      - series: 'ai_generation_duration_seconds_count{route="howto-stream",provider="anthropic",model="m"}'
+        values: '0+20x60'
+      - series: 'ai_generation_duration_seconds_bucket{route="howto-stream",provider="anthropic",model="m",le="300"}'
+        values: '0+19x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AskLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              provider: openai-compatible
+            exp_annotations:
+              summary: "Ask p90 latency on openai-compatible is above 5 minutes"
+              description: "20% of successful Ask turns (agent, howto-stream) on provider openai-compatible took longer than 300s over 30m, sustained for 15m. On the self-hosted model that is usually a saturated GPU or CPU (one model, queued requests) or a prompt near the context window; on a hosted provider, its own latency. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+
+  # AiCallsQuotaDenialsHigh: 30 aiCalls denials in an hour fires; denials of
+  # another quota type never count.
+  - interval: 1m
+    input_series:
+      - series: 'quota_denied_total{service="ask-agent",type="aiCalls"}'
+        values: '0+0.5x70'
+      - series: 'quota_denied_total{service="pipeline",type="apiCalls"}'
+        values: '0+100x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: AiCallsQuotaDenialsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+            exp_annotations:
+              summary: "30 AI-call quota denials in the last hour"
+              description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
+
+  - interval: 1m
+    input_series:
+      - series: 'quota_denied_total{service="ask-agent",type="aiCalls"}'
+        values: '0+0.1x70'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: AiCallsQuotaDenialsHigh
+        exp_alerts: []
+
+  # AskFailoverHigh: a steady stream of failovers fires per (route, from, to);
+  # an occasional one does not.
+  - interval: 1m
+    input_series:
+      - series: 'ai_failover_total{service="ask-agent",route="agent",from="openai-compatible",to="amazon-bedrock"}'
+        values: '0+1x60'
+      - series: 'ai_failover_total{service="ask-agent",route="howto",from="openai-compatible",to="anthropic"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AskFailoverHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              route: agent
+              from: openai-compatible
+              to: amazon-bedrock
+            exp_annotations:
+              summary: "AI requests on agent failing over from openai-compatible to amazon-bedrock"
+              description: "30 requests on route agent failed over from openai-compatible to amazon-bedrock in 30m, sustained for 15m. The primary is failing retryably: if it is the self-hosted model, check ask-model (AskModelNotReady, its pod and GPU); if hosted, the provider's status page. Requests are being served by amazon-bedrock meanwhile."
+
+  # AskModelNotReady: wanted 1, available 0 for 45m fires; the off-window
+  # (spec 0, available 0) never does, and a short cold start does not either.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="ask-model"}'
+        values: '1+0x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="ask-model"}'
+        values: '0+0x60'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: AskModelNotReady
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: AskModelNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: ai
+              tenancy: platform
+              namespace: pipeline-builder
+              deployment: ask-model
+            exp_annotations:
+              summary: "ask-model has had no ready replica for 45m"
+              description: "The ask-model Deployment wants a replica but none has been available for 45m, so Ask answers from the self-hosted model fail (the panel falls back to help topics). Check: kubectl -n pipeline-builder describe deploy/ask-model; kubectl -n pipeline-builder get pods -l app=ask-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
+
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="ask-model"}'
+        values: '0+0x60'
+      - series: 'kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="ask-model"}'
+        values: '0+0x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: AskModelNotReady
+        exp_alerts: []

@@ -151,3 +151,79 @@ describe('buildDocsIndexFromFiles', () => {
     expect(hits[0].doc.url).toBe('/docs/deployment');
   });
 });
+
+describe('chunkMarkdown — long sections and breadcrumbs', () => {
+  const para = (word: string, n = 60) => Array.from({ length: n }, () => word).join(' ');
+
+  it('splits a section over ~1500 chars on PARAGRAPH boundaries, repeating the heading in every part', () => {
+    const md = ['# Guide', '## Setting up SSO', para('alpha'), '', para('bravo'), '', para('charlie'), '', para('delta')].join('\n');
+    const chunks = chunkMarkdown(md, { id: 'auth.md' }).filter((c) => c.anchor === 'setting-up-sso');
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.text.startsWith('Guide > Setting up SSO\n')).toBe(true);
+      expect(c.text.length).toBeLessThanOrEqual(1500 + 'Guide > Setting up SSO\n'.length);
+      // A paragraph is never cut in half.
+      for (const w of ['alpha', 'bravo', 'charlie', 'delta']) {
+        if (c.text.includes(w)) expect(c.text).toContain(para(w));
+      }
+    }
+    // Every part keeps a unique id, but they all point at the SAME page anchor.
+    expect(new Set(chunks.map((c) => c.id)).size).toBe(chunks.length);
+    expect(chunks[0].id).toBe('auth.md#setting-up-sso');
+  });
+
+  it('splits a long TABLE between rows, repeating its header row', () => {
+    const rows = Array.from({ length: 60 }, (_, i) => `| VAR_${i} | ${para('value', 4)} |`);
+    const md = ['## Variables', '| Name | Meaning |', '| --- | --- |', ...rows].join('\n');
+    const chunks = chunkMarkdown(md, { id: 'env.md' });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.text).toContain('| Name | Meaning |\n| --- | --- |');
+      expect(c.text.split('\n').every((l) => !l.startsWith('|') || l.endsWith('|'))).toBe(true);
+    }
+    const all = chunks.map((c) => c.text).join('\n');
+    for (let i = 0; i < 60; i++) expect(all).toContain(`| VAR_${i} |`);
+  });
+
+  it('prefixes each chunk with a "DocTitle > parent > heading" breadcrumb and records its doc and anchor', () => {
+    const md = '# Authentication\nintro\n## SSO\nsso body\n### Setting up\nsteps';
+    const chunks = chunkMarkdown(md, { id: 'authentication.md', url: 'docs/authentication' });
+    const deep = chunks.find((c) => c.title === 'Setting up')!;
+    expect(deep.text.split('\n')[0]).toBe('Authentication > SSO > Setting up');
+    expect(deep.breadcrumb).toBe('Authentication > SSO > Setting up');
+    expect(deep.doc).toBe('authentication.md');
+    expect(deep.anchor).toBe('setting-up');
+    // A heading BEFORE any H1 falls back to the file id as the doc title.
+    expect(chunkMarkdown('## Orphan\nbody', { id: 'x.md' })[0].breadcrumb).toBe('x.md > Orphan');
+  });
+});
+
+describe('buildGroundingIndex — retrieval quality', () => {
+  it('weights the breadcrumb x2, so a section ABOUT a term outranks one that mentions it', () => {
+    const index = buildDocsIndexFromFiles([
+      { id: 'a.md', content: '# Platform\n## Webhooks\nConfigure delivery retries and signing secrets here.' },
+      { id: 'b.md', content: '# Platform\n## Billing\nInvoices are sent; webhooks can notify you of invoices.' },
+    ]);
+    expect(index.search('webhooks')[0].doc.id).toBe('a.md#webhooks');
+  });
+
+  it('dedupes query terms, so repeating a word does not inflate its weight', () => {
+    const docs = [
+      { id: 'a', text: 'alertmanager receivers' },
+      { id: 'b', text: 'stripe billing plans' },
+    ];
+    const index = buildGroundingIndex(docs);
+    const once = index.search('alertmanager stripe');
+    const repeated = index.search('alertmanager alertmanager alertmanager stripe');
+    expect(repeated.map((h) => [h.doc.id, h.score])).toEqual(once.map((h) => [h.doc.id, h.score]));
+  });
+
+  it('drops hits scoring below 0.35x the top hit', () => {
+    const docs = [
+      { id: 'strong', text: 'alertmanager receivers routing alertmanager receivers routing' },
+      { id: 'weak', text: 'a long unrelated paragraph about billing plans invoices metering and one passing word routing among many many other words here' },
+    ];
+    const hits = buildGroundingIndex(docs).search('alertmanager receivers routing');
+    expect(hits.map((h) => h.doc.id)).toEqual(['strong']);
+  });
+});
