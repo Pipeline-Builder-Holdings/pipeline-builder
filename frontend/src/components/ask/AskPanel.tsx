@@ -38,7 +38,7 @@ import { useProposalActions } from './useProposalActions';
  * (the organization's saved key or their own): only the Platform model is
  * missing. Not `disabled` — the org turned AI off, and the server refuses every key.
  */
-const PROVIDER_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['own-key-only', 'scheduled-off', 'unreachable']);
+const PROVIDER_RESCUABLE: ReadonlySet<string> = new Set<Extract<AskAvailability, { available: false }>['reason']>(['own-key-only', 'scheduled-off']);
 
 export function AskPanel({ onClose }: { onClose: () => void }) {
   // Committing a proposal calls the SAME create route the dashboard's own button

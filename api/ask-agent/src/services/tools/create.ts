@@ -107,7 +107,7 @@ export function createTools(deps: AgentToolDeps): ToolSet {
     } catch (err) {
       const refusal = peerRefusal(err, opts);
       // A repository refusal keeps its code and allowlisted details, so the
-      // create dialog can ask how to read the repository instead of only showing prose.
+      // card can say how the repository could be read instead of only showing prose.
       if (refusal) {
         const code = opts.repository && err instanceof DownstreamError ? err.code : undefined;
         return { declined: declined(kind, refusal, code ? { code, details: (err as DownstreamError).details } : undefined) };
@@ -204,14 +204,8 @@ export function createTools(deps: AgentToolDeps): ToolSet {
       execute: async ({ gitUrl }) => {
         if (!generations.claim('propose_pipeline_from_repo')) return declined('pipeline', GENERATION_BUDGET_SPENT);
         const body = generationBody({ gitUrl });
-        // How a private repository is read comes from the request (the person's
-        // choice in the create dialog), never from the model: a pasted token, or
-        // the stored token / a CodeConnections connection through a runner.
+        // Private-repo token comes from the request, never from the model.
         if (defaults.repoToken) body.repoToken = defaults.repoToken;
-        if (defaults.repoRead) body.repoRead = defaults.repoRead;
-        if (defaults.connectionArn) body.connectionArn = defaults.connectionArn;
-        if (defaults.runnerId) body.runnerId = defaults.runnerId;
-        if (defaults.region) body.region = defaults.region;
         const generated = await delegate('pipeline', 'propose_pipeline_from_repo', pipeline, '/pipelines/generate/from-url', body, { repository: true });
         if ('declined' in generated) return generated.declined;
         const { data } = generated;

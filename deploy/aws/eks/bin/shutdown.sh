@@ -208,7 +208,7 @@ fi
 # -plugin and -pipeline (SECRET_ENCRYPTION_KMS_KEY_ID) and
 # -eks-secret-encryption-per-org and -per-org-pipeline
 # (SECRET_ENCRYPTION_PER_ORG_KMS=true), and -eks-bedrock-pipeline, -plugin and
-# -ask-agent (PLATFORM_MODEL_BACKEND=bedrock, bin/bedrock-grant.sh), plus the
+# -ask-agent (PLATFORM_MODEL_ENABLED=true, bin/bedrock-grant.sh), plus the
 # <cluster>-platform-model-bedrock AWS Budget.
 #
 # These are deleted with or without --domain: each is bound to a Pod Identity

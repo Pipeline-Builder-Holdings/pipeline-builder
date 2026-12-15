@@ -89,7 +89,7 @@ export function registerPipelineRoutes(): void {
     method: 'get',
     path: '/pipelines/providers',
     summary: 'List AI providers',
-    description: 'List AI providers for pipeline generation: the Platform model (`platform-bedrock` or `openai-compatible`), and `default`: `{ provider, model, backend, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
+    description: 'List AI providers for pipeline generation: the Platform model (`platform-bedrock`), and `default`: `{ provider, model, window }` — the Platform model when it can serve right now, else null (disabled, outside its schedule window, or not configured), in which case a request must name a provider and key (409 `AI_PROVIDER_REQUIRED` otherwise) — and `window`: `{ state, message, resumesAt, closesAt }` with `state` one of `disabled` | `always-on` | `open` | `closed`, `resumesAt` (closed) and `closesAt` (open) ISO instants a picker times its edges by. A client must follow `default` and never pick an org key implicitly.',
     tags,
     security: auth,
     responses: { 200: { description: 'List of available AI providers with models' } },

@@ -195,9 +195,8 @@ function classifyAIError(error: unknown, fallbackMessage: string, keySource: AiK
     // The BODY never surfaces — it carries org ids, request ids and the prompt
     // (see the leak assertions in handle-ai-error.test.ts) — but the STATUS is
     // a bare number and is the only thing that makes this refusal diagnosable.
-    // The case that drove this: a self-hosted OpenAI-compatible server that
-    // rejects the `tools` field answers 400, and the Ask AGENT always sends
-    // tools, so the whole feature failed with a message that named nothing.
+    // Without it, a provider that refuses a field the Ask AGENT always sends
+    // (its `tools`) fails the whole feature with a message that names nothing.
     return {
       status: 502,
       code: ErrorCode.INTERNAL_ERROR,

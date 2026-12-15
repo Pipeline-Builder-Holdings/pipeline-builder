@@ -118,7 +118,7 @@ describe('dashboard home — member', () => {
   });
 
   it('the hero URL opens the create modal on that URL', async () => {
-    apiFn('getAIProviders').mockResolvedValue(platformAvailable('bedrock', [{ id: 'm', name: 'M' }]));
+    apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm', name: 'M' }]));
     render(<DashboardPage />);
     const hero = await screen.findByPlaceholderText('https://github.com/owner/repo');
     expect(screen.getByRole('button', { name: /^Generate/ })).toBeDisabled();

@@ -365,9 +365,9 @@ export enum ErrorCode {
   // Bad gateway (502)
   /** The AI model answered, but its answer is not a usable structured result: it
    *  was cut off at the output limit, was not valid JSON, or did not match the
-   *  requested format — or the prompt cannot fit the model's context window.
+   *  requested format, or was empty.
    *  `details.reason`: `truncated` \| `invalid-json` \| `schema-mismatch` \|
-   *  `no-output` \| `context-overflow`. */
+   *  `no-output`. */
   AI_OUTPUT_INVALID = 'AI_OUTPUT_INVALID',
 
   // Service unavailable (503)

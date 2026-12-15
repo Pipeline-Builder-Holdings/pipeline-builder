@@ -13,7 +13,7 @@
 /**
  * The few STRUCTURED fields of a peer's error kept beside its code — each a flag
  * or a short identifier, never free text (see `errorDetailsOf`). A repository
- * refusal needs them so the create dialog can ask how to read the repository:
+ * refusal needs them so the card can say how the repository could be read:
  * whether the org's stored GitHub token is on offer, and why a read failed.
  */
 export interface DownstreamErrorDetails {

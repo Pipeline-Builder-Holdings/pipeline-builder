@@ -983,11 +983,7 @@ spec:
         # without this the controller cannot reach the API server at all.
         # kube-state-metrics joins them: its entire job is LISTing and WATCHing
         # this namespace's API objects, which is API-server traffic like theirs.
-        # platform-model-scaler: the platform-model-up/down CronJobs (platform-model-schedule.yaml)
-        # run `kubectl scale deployment/platform-model` — API-server traffic. Without
-        # it here their pods time out on the TLS handshake and the GPU is never
-        # scaled down (2026-11-23).
-        values: [alloy, prometheus, ops-center, kube-state-metrics, platform-model-scaler]
+        values: [alloy, prometheus, ops-center, kube-state-metrics]
   policyTypes:
     - Egress
   egress:
@@ -1095,7 +1091,7 @@ spec:
         - port: 3000
 ---
 # =============================================================================
-# plugin -> ask-agent (POST /internal/bedrock): with PLATFORM_MODEL_BACKEND=bedrock
+# plugin -> ask-agent (POST /internal/bedrock): with PLATFORM_MODEL_ENABLED=true
 # plugin's Platform-model calls go through ask-agent's authenticated proxy,
 # because plugin has no IMDS on this target (it shares a network namespace with
 # buildkitd running tenant `RUN` steps) and ask-agent does. The route itself
@@ -1121,9 +1117,10 @@ spec:
 ---
 # =============================================================================
 # message -> ask-agent (POST /internal/bedrock): offers sentiment runs on the
-# Platform model, and with PLATFORM_MODEL_BACKEND=bedrock message's calls go
+# Platform model, and with PLATFORM_MODEL_ENABLED=true message's calls go
 # through ask-agent's authenticated proxy, because message holds no AWS
-# credentials. Opened for every backend so a backend switch needs no policy change.
+# credentials. Opened whether or not the Platform model is on, so turning it
+# on needs no policy change.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1457,8 +1454,8 @@ spec:
 #
 # It excepts the METADATA / CREDENTIAL addresses exactly, NOT the whole
 # 169.254.0.0/16 link-local range. That distinction is the resolution of an old
-# contradiction in these manifests: platform-model.yaml recorded that excepting
-# 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
+# contradiction in these manifests: a since-removed model server recorded that
+# excepting 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
 # link-local addresses such as 169.254.7.127 on the node side), while the
 # platform/billing rules carried that very carve-out and reached the internet.
 # The narrow carve-out is correct under either reading: nothing ambient uses
@@ -1601,10 +1598,10 @@ spec:
 ---
 # =============================================================================
 # Ask External Egress — hosted AI providers (an organization's own key) over
-# 443, and IMDS (169.254.169.254:80): with PLATFORM_MODEL_BACKEND=bedrock the
+# 443, and IMDS (169.254.169.254:80): with PLATFORM_MODEL_ENABLED=true the
 # Platform model calls Bedrock as the INSTANCE role (template.yaml
-# InstanceRoleBedrockPolicy: invoke on the granted profiles only). The
-# self-hosted platform-model is in-namespace. Plugin NEVER gets IMDS: it
+# InstanceRoleBedrockPolicy: invoke on the granted profiles only). Plugin
+# NEVER gets IMDS: it
 # shares a network namespace with buildkitd running tenant `RUN` steps, so its
 # Platform-model drafts go through ask-agent on this target. Pipeline has its
 # own IMDS rule (allow-pipeline-external-egress).

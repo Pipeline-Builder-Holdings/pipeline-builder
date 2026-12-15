@@ -14,7 +14,7 @@ const streamText = jest.fn((_args: unknown) => ({
 jest.unstable_mockModule('ai', () => ({ streamText }));
 
 const { buildGroundingIndex, buildDocsIndexFromFiles } = await import('../src/grounding.js');
-const { streamHowTo, buildGroundingContext, askSources, normalizeHistory, planHowTo, fitAskPrompt, ASK_TOP_K } = await import('../src/ask-agent.js');
+const { streamHowTo, buildGroundingContext, askSources, normalizeHistory, planHowTo, ASK_TOP_K } = await import('../src/ask-agent.js');
 
 const fakeModel = { provider: 'test', modelId: 'test' } as never;
 
@@ -221,11 +221,11 @@ describe('normalizeHistory', () => {
   });
 });
 
-describe('planHowTo — retrieval and the prompt fitter', () => {
+describe('planHowTo — retrieval', () => {
   const big = (word: string) => Array.from({ length: 200 }, () => word).join(' ');
   const corpus = Array.from({ length: 12 }, (_, i) => ({ id: `d${i}.md#s`, title: `S${i}`, text: `pipeline stage ${i} ${big('filler')}` }));
 
-  it('with no declared window keeps topK 8 and the full history', () => {
+  it('keeps topK 8 and the full history', () => {
     const index = buildGroundingIndex(corpus);
     const history = [{ role: 'user' as const, content: big('old') }, { role: 'assistant' as const, content: big('reply') }];
     const plan = planHowTo({ query: 'pipeline stage', index, history });
@@ -238,45 +238,5 @@ describe('planHowTo — retrieval and the prompt fitter', () => {
     const index = buildGroundingIndex(docs);
     const plan = planHowTo({ query: 'and how do I test it?', index, history: [{ role: 'user', content: 'alertmanager incidents' }, { role: 'assistant', content: 'ok' }] });
     expect(plan.sources[0]?.id).toBe('deployment.md#alertmanager');
-  });
-
-  it('with a small window drops history OLDEST-first, keeping the newest turns and every chunk when that suffices', () => {
-    const small = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}.md#s`, title: `S${i}`, text: `pipeline stage ${i} ${big('w').slice(0, 180)}` }));
-    const index = buildGroundingIndex(small);
-    const history = [
-      { role: 'user' as const, content: `oldest ${'x'.repeat(1500)}` },
-      { role: 'assistant' as const, content: 'y'.repeat(1500) },
-      { role: 'user' as const, content: 'newest question' },
-      { role: 'assistant' as const, content: 'newest answer' },
-    ];
-    // (window − reserve) × chars/token = 3600 chars: the oldest pair does not fit, the rest does.
-    const plan = planHowTo({ query: 'pipeline stage', index, history, contextWindow: 1700, maxOutputTokens: 500 });
-    const turns = plan.messages.filter((m) => m.role !== 'system').map((m) => String(m.content));
-    expect(turns).toEqual(['newest question', 'newest answer', 'pipeline stage']);
-    expect(plan.sources).toHaveLength(8);
-  });
-
-  it('then drops the LOWEST-ranked chunks, keeping the top of the ranking', () => {
-    const index = buildGroundingIndex(corpus);
-    const history = [{ role: 'user' as const, content: 'q' }, { role: 'assistant' as const, content: 'a' }];
-    const plan = planHowTo({ query: 'pipeline stage', index, history, contextWindow: 3000, maxOutputTokens: 500 });
-    expect(plan.messages.filter((m) => m.role !== 'system').map((m) => m.content)).toEqual(['pipeline stage']);
-    expect(plan.sources.length).toBeGreaterThan(0);
-    expect(plan.sources.length).toBeLessThan(8);
-    const ranked = askSources(index.search('pipeline stage\nq', 8));
-    expect(plan.sources).toEqual(ranked.slice(0, plan.sources.length));
-  });
-
-  it('refuses with a 400 when the query alone does not fit the window', () => {
-    const index = buildGroundingIndex(docs);
-    expect(() => planHowTo({ query: big('huge'), index, contextWindow: 600, maxOutputTokens: 500 }))
-      .toThrow(expect.objectContaining({ statusCode: 400 }));
-  });
-
-  it('fitAskPrompt keeps everything when no budget is declared', () => {
-    const hits = buildGroundingIndex(corpus).search('pipeline', 8);
-    const out = fitAskPrompt({ budgetChars: undefined, fixedChars: 0, query: 'q', history: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }], hits });
-    expect(out.hits).toHaveLength(8);
-    expect(out.history).toHaveLength(2);
   });
 });

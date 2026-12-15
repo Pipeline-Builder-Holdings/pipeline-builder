@@ -13,8 +13,6 @@ import { aiKeySource, aiQuotaBlocked } from '@/lib/ai-quota';
 import { useAIProviders } from '@/hooks/useAIProviders';
 import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import api from '@/lib/api';
-import { routesViaAskAgent } from '@/lib/ai-constants';
-import { streamAgentDraft } from '@/lib/ask-agent-draft';
 import { AI_MAX_PROMPT_LENGTH } from '@/lib/constants';
 import { useUnmountedRef } from '@/hooks/useUnmountedRef';
 import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
@@ -80,7 +78,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
     // A codestar draft's source: a listed connection, the stored GitHub token, or a pasted ARN (the Git URL tab's picker).
     const [sourcePick, setSourcePick] = useState<SourcePick>({ type: 'codestar', connectionArn: '' });
 
-    const ai = useAIProviders(() => api.getAIProviders(), { askAgent: true });
+    const ai = useAIProviders(() => api.getAIProviders());
     const { generating, error, preview: previewJson, setError, setPreview: setPreviewJson, incomplete, failed, generate } = useAiStreamGeneration();
     const generated = useGeneratedDraft(setPreviewJson);
     const {
@@ -156,14 +154,12 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
       generated.reset();
 
       await generate<GeneratedDraftResult>({
-        stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
-          ? streamAgentDraft('pipeline', prompt.trim(), ai.selectedModel, { signal })
-          : api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal })),
+        stream: (signal) => api.streamPipelineFromPrompt(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
         cancelledRef,
         onPartial: generated.onPartial,
         onDone: (data) => {
           generated.accept(data, 'generate');
-          draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', data.props, data.draftId);
+          draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
       });
     };
@@ -179,7 +175,7 @@ const PromptGenerateTab = forwardRef<PromptGenerateTabRef, PromptGenerateTabProp
           generated.accept(data, 'refine');
           // The refined draft is a new draft: the one it replaces is reported
           // discarded and its outcome is reported under its own id.
-          draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', data.props, data.draftId);
+          draftOutcome.offered('pipeline-generate', data.props, data.draftId);
         },
       });
     };

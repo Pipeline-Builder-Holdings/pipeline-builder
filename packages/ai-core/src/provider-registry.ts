@@ -4,11 +4,10 @@
 /**
  * Which model serves an AI request, on whose credential.
  *
- *  - The PLATFORM MODEL is the deployment's one model, of the backend the operator
- *    chose (`PLATFORM_MODEL_BACKEND`): `platform-bedrock` (the deployment's IAM role,
- *    models exactly `AI_BEDROCK_PROFILES`) or `openai-compatible` (the self-hosted
- *    endpoint). It is metered as `keySource: 'platform'` and kept to its schedule
- *    window. Only it is registered in a service.
+ *  - The PLATFORM MODEL is the deployment's own model, `platform-bedrock`: Amazon
+ *    Bedrock on the deployment's IAM role, models exactly `AI_BEDROCK_PROFILES`.
+ *    It is metered as `keySource: 'platform'` and kept to its schedule window.
+ *    Only it is registered in a service.
  *  - BYOK providers (the catalog: Anthropic, OpenAI, Google, xAI, Amazon Bedrock)
  *    serve only on a customer's key — the request's, or the org's saved one.
  *    BYOK Amazon Bedrock (`amazon-bedrock`) is a different provider id from the
@@ -20,7 +19,6 @@ import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenAI } from '@ai-sdk/openai';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { createXai } from '@ai-sdk/xai';
 import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
 import {
@@ -30,7 +28,6 @@ import {
   AIProviderRequiredError,
   AMAZON_BEDROCK_PROVIDER_ID,
   ErrorCode,
-  OPENAI_COMPATIBLE_PROVIDER_ID,
   PLATFORM_BEDROCK_PROVIDER_ID,
   PlatformModelScheduledOffError,
   bedrockKeyProblem,
@@ -40,7 +37,6 @@ import {
   getAIProviderModels,
   getServiceAuthHeader,
   serviceIdentity,
-  getOpenAICompatibleProvider,
   isPlatformProviderId,
   type AIModelInfo,
   type AIProviderInfo,
@@ -48,7 +44,7 @@ import {
   type PlatformProviderId,
 } from '@pipeline-builder/api-core';
 import type { LanguageModel } from 'ai';
-import { aiCoreConfig, aiCoreServiceMode, platformBedrockProfiles, type PlatformModelBackend } from './config.js';
+import { aiCoreConfig, aiCoreServiceMode, platformBedrockProfiles } from './config.js';
 import {
   PLATFORM_MODEL_DISABLED_MESSAGE, platformModelScheduledOff, platformModelWindow, type PlatformModelWindow,
 } from './platform-model-window.js';
@@ -115,42 +111,25 @@ function proxiedBedrock(region: string, proxyUrl: string): (modelId: string) => 
 }
 
 /**
- * The Platform model's entry for the chosen backend, or null when it is disabled
- * or not configured (a service refuses to start in that case).
+ * The Platform model's entry, or null when it is disabled or not configured (a
+ * service refuses to start in that case).
  */
 function platformEntry(): ProviderEntry | null {
   const pm = aiCoreConfig.platformModel;
   if (!pm.enabled) return null;
-  if (pm.backend === 'bedrock') {
-    const region = pm.awsRegion;
-    const models = platformBedrockModels();
-    if (!region || models.length === 0) return null;
-    const info = { id: PLATFORM_BEDROCK_PROVIDER_ID, name: 'Platform model (Amazon Bedrock)', models };
-    if (pm.bedrockProxyUrl) {
-      const proxied = proxiedBedrock(region, pm.bedrockProxyUrl);
-      return { info, createModel: (modelId) => proxied(modelId) };
-    }
-    // The deployment's role through the standard chain (Pod Identity, IRSA, the EC2
-    // instance profile, SSO, static env keys). `apiKey: ''` keeps the SDK from
-    // reading AWS_BEARER_TOKEN_BEDROCK on its own, which would replace the role.
-    const provider = createAmazonBedrock({ apiKey: '', region, credentialProvider: fromNodeProviderChain() });
-    return { info, createModel: (modelId) => provider(modelId) };
+  const region = pm.awsRegion;
+  const models = platformBedrockModels();
+  if (!region || models.length === 0) return null;
+  const info = { id: PLATFORM_BEDROCK_PROVIDER_ID, name: 'Platform model (Amazon Bedrock)', models };
+  if (pm.bedrockProxyUrl) {
+    const proxied = proxiedBedrock(region, pm.bedrockProxyUrl);
+    return { info, createModel: (modelId) => proxied(modelId) };
   }
-  if (pm.backend === 'self-hosted') {
-    const compat = getOpenAICompatibleProvider();
-    if (!compat) return null;
-    const provider = createOpenAICompatible({
-      name: OPENAI_COMPATIBLE_PROVIDER_ID,
-      baseURL: aiCoreConfig.openAiCompatibleBaseUrl,
-      // Local servers usually ignore the key; a placeholder when none is configured.
-      apiKey: aiCoreConfig.openAiCompatibleApiKey || 'not-needed',
-      // Send the JSON Schema (`response_format: json_schema`) so the server
-      // constrains decoding to it: a small model fails a large schema unaided.
-      supportsStructuredOutputs: true,
-    });
-    return { info: compat, createModel: (modelId) => provider(modelId) };
-  }
-  return null;
+  // The deployment's role through the standard chain (Pod Identity, IRSA, the EC2
+  // instance profile, SSO, static env keys). `apiKey: ''` keeps the SDK from
+  // reading AWS_BEARER_TOKEN_BEDROCK on its own, which would replace the role.
+  const provider = createAmazonBedrock({ apiKey: '', region, credentialProvider: fromNodeProviderChain() });
+  return { info, createModel: (modelId) => provider(modelId) };
 }
 
 /**
@@ -178,17 +157,10 @@ export function getAvailableProviders(): AIProviderInfo[] {
   return Array.from(registry.values()).map((e) => e.info);
 }
 
-/** The self-hosted model's declared context window in tokens; undefined for every other provider. */
-export function modelContextWindow(providerId: string): number | undefined {
-  if (providerId !== OPENAI_COMPATIBLE_PROVIDER_ID) return undefined;
-  return aiCoreConfig.openAiCompatibleContextTokens || undefined;
-}
-
 /**
  * A provider's models, whether or not it is registered: the catalog's for a BYOK
- * provider (base ids for Amazon Bedrock), the profiles for `platform-bedrock`, the
- * configured list for `openai-compatible`; empty for an unknown id. Never builds
- * the registry.
+ * provider (base ids for Amazon Bedrock), the profiles for `platform-bedrock`;
+ * empty for an unknown id. Never builds the registry.
  */
 export function getProviderModels(providerId: string): AIModelInfo[] {
   if (providerId === PLATFORM_BEDROCK_PROVIDER_ID) return platformBedrockModels();
@@ -289,9 +261,8 @@ export interface ResolvedModelSelection {
 /** The Platform model as clients see it when it can serve (`GET …/providers` → `default`). */
 export interface PlatformDefault {
   provider: PlatformProviderId;
-  /** Its default model: the first profile / OPENAI_COMPATIBLE_MODELS entry. */
+  /** Its default model: the first profile. */
   model: string;
-  backend: PlatformModelBackend;
   /** `always-on`, or `open` with `closesAt`. */
   window: PlatformModelWindow;
 }
@@ -311,12 +282,11 @@ function registeredPlatform(): ProviderEntry | undefined {
  */
 export function platformDefault(now: Date = new Date()): PlatformDefault | null {
   const entry = registeredPlatform();
-  const backend = aiCoreConfig.platformModel.backend;
   const model = entry?.info.models[0]?.id;
-  if (!entry || !backend || !model) return null;
+  if (!entry || !model) return null;
   const window = platformModelWindow(now);
   if (window.state !== 'always-on' && window.state !== 'open') return null;
-  return { provider: entry.info.id as PlatformProviderId, model, backend, window };
+  return { provider: entry.info.id as PlatformProviderId, model, window };
 }
 
 export { platformModelWindow };
@@ -334,7 +304,7 @@ function platformSelection(named: { provider: string; model?: string } | undefin
   if (!pm.enabled) throw new AIProviderRequiredError(PLATFORM_MODEL_DISABLED_MESSAGE);
   const entry = registeredPlatform();
   if (!entry) {
-    throw new AIConfigurationError('The platform model is enabled but not configured (PLATFORM_MODEL_BACKEND and its settings). An operator must fix it.', 500, ErrorCode.INTERNAL_ERROR);
+    throw new AIConfigurationError('The platform model is enabled but not configured (AWS_REGION and AI_BEDROCK_PROFILES). An operator must fix it.', 500, ErrorCode.INTERNAL_ERROR);
   }
   if (named && named.provider !== entry.info.id) {
     throw new AIConfigurationError(`AI provider "${named.provider}" is not this deployment's platform model ("${entry.info.id}").`, 400, ErrorCode.VALIDATION_ERROR);

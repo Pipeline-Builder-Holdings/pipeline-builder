@@ -19,7 +19,7 @@
 // it would for that user's own request. `orgId` is injected from the
 // authenticated caller and is never a model input.
 
-import { ASK_TOP_K, askSources, buildGroundingContext, fitAskPrompt, tool } from '@pipeline-builder/ai-core';
+import { ASK_TOP_K, askSources, buildGroundingContext, tool } from '@pipeline-builder/ai-core';
 import type { ToolSet } from '@pipeline-builder/ai-core';
 import { ASK_PROPOSAL_PERMISSION, orgSettingSpec, type AskProposalKind, type Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
@@ -131,9 +131,7 @@ export function buildAgentTools(deps: AgentToolDeps): ToolSet {
         + 'Returns grounded context and its sources — call this before answering any "how do I…" question, and answer only from what it returns.',
       inputSchema: z.object({ query: z.string().describe('The question to look up in the docs') }),
       execute: async ({ query }) => {
-        // Trimmed (lowest-ranked first) to the turn's retrieval budget when the
-        // serving model declares a context window; ASK_TOP_K otherwise.
-        const { hits } = fitAskPrompt({ budgetChars: deps.retrievalBudgetChars?.(), fixedChars: 0, query: '', history: [], hits: deps.index.search(query, ASK_TOP_K) });
+        const hits = deps.index.search(query, ASK_TOP_K);
         deps.onRetrieval?.(hits.length);
         return { context: buildGroundingContext(hits), sources: askSources(hits) };
       },

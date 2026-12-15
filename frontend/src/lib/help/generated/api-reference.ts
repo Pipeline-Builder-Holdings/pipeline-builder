@@ -1,6 +1,6 @@
 // GENERATED FROM docs/api-reference.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 69c21760ac7cbca40f4674e8093846b2c92a5aa462e9c2422f248681442a6a2d
+// SOURCE-SHA256: 19ec526fd8d9e3284230a6d62cf1c2a66cd035952632f6634f4ee7f23fa81a81
 // SPDX-License-Identifier: Apache-2.0
 import { Code } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -1198,8 +1198,7 @@ export const apiReferenceTopic: HelpTopic = {
               "/ask-agent/availability",
               "{ available: true }, or `{ available: false, reason: 'own-key-only' \\",
               "'scheduled-off' \\",
-              "'disabled' \\",
-              "'unreachable', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. own-key-only (the Platform model is disabled) and scheduled-off (outside its window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. disabled means the organization switched AI off. ?provider= asks about the provider the caller will name (a BYOK provider is always available); ?probe=true also makes one live request to the self-hosted model (unreachable when it does not answer). Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
+              "'disabled', message, resumesAt?, requiresProvider? } — asked when the panel opens; reads no key. own-key-only (the Platform model is disabled) and scheduled-off (outside its window, with resumesAt) carry requiresProvider: true: a turn must name a provider and key. disabled means the organization switched AI off. A configuration-only read: no provider is contacted. Capped per user too (ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30 a minute)"
             ],
             [
               "POST",

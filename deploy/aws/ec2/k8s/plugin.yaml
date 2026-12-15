@@ -210,10 +210,10 @@ spec:
             # pipeline, plugin and ask-agent ONLY. LAST, so it wins over app-env.
             - configMapRef:
                 name: platform-model-env
-            # Plugin's OWN Platform-model env (ec2 only): with backend=bedrock its
-            # Bedrock calls go through ask-agent's /internal/bedrock proxy —
-            # plugin never gets IMDS (it shares a network namespace with
-            # buildkitd running tenant `RUN` steps). Empty for other backends.
+            # Plugin's OWN Platform-model env (ec2 only): its Bedrock calls go
+            # through ask-agent's /internal/bedrock proxy — plugin never gets
+            # IMDS (it shares a network namespace with buildkitd running tenant
+            # `RUN` steps). Empty while the Platform model is off.
             - configMapRef:
                 name: platform-model-plugin-env
           env:

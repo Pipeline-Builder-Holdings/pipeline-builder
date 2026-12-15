@@ -37,12 +37,6 @@ resources:
   - reporting.yaml
   - ops-center.yaml
   - ask-agent.yaml
-  # The self-hosted Platform model and its schedule (scales it to 0 outside the
-  # PLATFORM_MODEL_SCHEDULE_* window so Karpenter can deprovision the GPU node):
-  # applied only for PLATFORM_MODEL_BACKEND=self-hosted — pb_platform_model_filter
-  # drops their labelled documents for Bedrock (the default) or disabled.
-  - platform-model.yaml
-  - platform-model-schedule.yaml
   - quota.yaml
   - billing.yaml
   - compliance.yaml
@@ -79,7 +73,7 @@ resources:
   # External entrypoint (ALB)
   - ingress.yaml
 
-# Storage: postgres/mongodb/prometheus/grafana/pgadmin/rustfs/redis-sentinel → pb-ebs (RWO); platform-model → pb-model-ebs (RWO, reclaim Delete);
+# Storage: postgres/mongodb/prometheus/grafana/pgadmin/rustfs/redis-sentinel → pb-ebs (RWO);
 # alertmanager → pb-efs (RWX); registry → stateless (blobs in RustFS/S3);
 # loki → emptyDir WAL/cache (durable chunks+index in RustFS/S3); plugin builds+uploads → emptyDir.
 #

@@ -489,9 +489,6 @@ describe('alert-rules.yml is one file, copied', () => {
     // An OOMKill is reported as a container's last_terminated_reason — an
     // API-object field. The kubelet exposes no metric for it.
     'ContainerOOMKilled',
-    // platform-model's wanted-vs-available replicas: Deployment state. Compose has
-    // no equivalent signal in Prometheus (no cAdvisor, no healthcheck exporter).
-    'PlatformModelNotReady',
   ];
   /**
    * Alerts needing the pgbouncer-exporter sidecar, which docker does not run at
@@ -972,8 +969,6 @@ describe('Ask alerts read series the services actually emit', () => {
   it.each([...K8S_TARGETS, 'deploy/local/docker'])('%s ships every Ask alert', (target) => {
     const rules = read(`${target}/config/prometheus/alert-rules.yml`);
     for (const a of ASK) expect([a, ruleOf(rules, a) !== '']).toEqual([a, true]);
-    // PlatformModelNotReady reads kube-state-metrics: every k8s copy, never docker.
-    expect(ruleOf(rules, 'PlatformModelNotReady') !== '').toBe(target !== 'deploy/local/docker');
   });
 
   it('uses the route and outcome values recordAi emits', () => {

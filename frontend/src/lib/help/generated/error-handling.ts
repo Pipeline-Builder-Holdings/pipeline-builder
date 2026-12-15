@@ -1,6 +1,6 @@
 // GENERATED FROM docs/error-handling.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 036e5f981f0412fc09501e6f1b8fe7bcc783429691d86126373f5c3c91484dd5
+// SOURCE-SHA256: 42840ffacce45b918e52570b5538eef9312b7260bcee87706c1f8d140005d48e
 // SPDX-License-Identifier: Apache-2.0
 import { TriangleAlert } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -323,7 +323,7 @@ export const errorHandlingTopic: HelpTopic = {
             [
               "AI_OUTPUT_INVALID",
               "502",
-              "The model answered, but not with a usable pipeline or plugin. details.reason says why, and the message says what to do: truncated (the answer was cut off at the output limit), invalid-json (it was not valid JSON), schema-mismatch (it did not match the pipeline or plugin format), no-output (the model returned nothing), context-overflow (the request was larger than the self-hosted model's context window, OPENAI_COMPATIBLE_CONTEXT_TOKENS). The invalid-json and schema-mismatch messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice"
+              "The model answered, but not with a usable pipeline or plugin. details.reason says why, and the message says what to do: truncated (the answer was cut off at the output limit), invalid-json (it was not valid JSON), schema-mismatch (it did not match the pipeline or plugin format), no-output (the model returned nothing). The invalid-json and schema-mismatch messages name the model and suggest a larger or more capable one. The service log line carries the request id, provider, model, finish reason, output length, token counts and, for a schema mismatch, the failing paths and issue codes; it never carries the model's text, the prompt or any value. An Ask draft that a generator refused this way is declined with the same advice"
             ]
           ]
         }

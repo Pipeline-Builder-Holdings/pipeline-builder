@@ -328,12 +328,11 @@ function repositoryLogFields(parsed: ParsedGitUrl): Record<string, string> {
   return { host: parsed.host, owner: parsed.owner, repo: parsed.repo, gitProvider: parsed.provider };
 }
 
-/** The generation request for an analyzed repository: its prompt (refittable to a small window), plugins and org. */
+/** The generation request for an analyzed repository: its prompt, plugins and org. */
 async function repositoryGenerationRequest(orgId: string, analysis: RepoAnalysis): Promise<GenerationRequest & { plugins: Awaited<ReturnType<typeof pluginsForAnalysis>> }> {
   const [plugins, organization] = await Promise.all([pluginsForAnalysis(orgId, analysis), pipelineOrganizationOf(orgId)]);
   return {
     prompt: buildEnhancedPrompt(analysis),
-    fitPrompt: (maxChars: number) => buildEnhancedPrompt(analysis, { maxChars }),
     plugins,
     orgId,
     organization,
@@ -538,7 +537,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
   router.post( '/generate',
     ...generateGuards,
     // One JSON answer after a whole model call: the server's 25s default would
-    // answer 503 while a slower (e.g. self-hosted) model is still working.
+    // answer 503 while a slower model is still working.
     extendRequestTimeout(AI_ROUTE_TIMEOUT_MS),
     audited('pipeline.ai.generate'),
     withRoute(async ({ req, res, ctx, orgId, userId }) => {
@@ -623,7 +622,7 @@ export function createGeneratePipelineRoutes(quotaService: QuotaService): Router
   router.post( '/generate/from-url',
     ...generateGuards,
     // One JSON answer after a whole model call: the server's 25s default would
-    // answer 503 while a slower (e.g. self-hosted) model is still working — and
+    // answer 503 while a slower model is still working — and
     // a read through a connection waits for the runner's clone first.
     extendRequestTimeout(AI_ROUTE_TIMEOUT_MS + INSPECT_CONNECTION_DEADLINE_MS),
     audited('pipeline.ai.generate'),

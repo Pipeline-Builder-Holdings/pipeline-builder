@@ -71,8 +71,9 @@ describe('withAiCallReservation', () => {
     ['org key (BYOK)', { ...PLATFORM, keySource: 'org' as const }, req(), 'byok'],
     ['request key (BYOK)', { ...PLATFORM, keySource: 'request' as const }, req(), 'byok'],
     ['impersonation session', PLATFORM, req({ sub: 'u1', impersonatorId: 'staff-1' }), 'impersonation'],
-    ['weight-0 self-hosted model', { provider: 'openai-compatible', modelId: 'qwen3', keySource: 'platform' as const }, req(), 'unweighted'],
+    ['model the operator weighs 0', { provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' as const }, req(), 'unweighted'],
   ])('waives the slot for a %s — no reservation, still reported with tokens', async (_label, selection, request, reason) => {
+    process.env.AI_MODEL_WEIGHTS = '{"haiku": 0}';
     await withAiCallReservation({ ...opts({ req: request }), resolve: async () => selection }, async (slot) => {
       expect(slot.waived).toBe(reason);
       expect(slot.amount).toBe(0);

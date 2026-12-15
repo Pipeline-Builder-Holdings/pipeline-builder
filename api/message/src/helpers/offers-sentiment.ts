@@ -43,9 +43,10 @@
  * call fails, the signal degrades. Anything but a Platform model selection is
  * refused before a call.
  *
- * **The text stays in the platform's own estate.** On Bedrock the call goes
- * through ask-agent's proxy to the platform's AWS account; self-hosted, to the
- * model in its own cluster. Identifiers are masked before the call
+ * **The text stays in the platform's own estate.** The Platform model is Amazon
+ * Bedrock, and the call goes through ask-agent's proxy
+ * (`PLATFORM_MODEL_BEDROCK_PROXY_URL`) to the platform's own AWS account:
+ * message holds no AWS credential or Bedrock grant of its own. Identifiers are masked before the call
  * (`redactForPrompt`) and the excerpts are capped, so the model sees tone, not
  * a record. `OFFERS_SENTIMENT_ENABLED=false` turns the read off entirely (no
  * text is read), and `OFFERS_SENTIMENT_MAX_PER_HOUR` caps the calls

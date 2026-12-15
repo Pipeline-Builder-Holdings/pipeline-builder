@@ -1048,11 +1048,7 @@ spec:
         # platform is NOT listed: it holds no Kubernetes RBAC at all.
         # kube-state-metrics joins them: its entire job is LISTing and WATCHing
         # this namespace's API objects, which is API-server traffic like theirs.
-        # platform-model-scaler: the platform-model-up/down CronJobs (platform-model-schedule.yaml)
-        # run `kubectl scale deployment/platform-model` — API-server traffic. Without
-        # it here their pods time out on the TLS handshake and the GPU is never
-        # scaled down (2026-11-23).
-        values: [alloy, prometheus, ops-center, kube-state-metrics, platform-model-scaler]
+        values: [alloy, prometheus, ops-center, kube-state-metrics]
   # NOT SUFFICIENT ON ITS OWN for ops-center: it is ports-only, and
   # allow-ops-center-external-egress `except`s 192.168.0.0/16, where the EKS
   # control-plane ENIs live — the `except` deny wins (see allow-dns-egress).
@@ -1167,9 +1163,10 @@ spec:
 ---
 # =============================================================================
 # message -> ask-agent (POST /internal/bedrock): offers sentiment runs on the
-# Platform model, and with PLATFORM_MODEL_BACKEND=bedrock message's calls go
+# Platform model, and with PLATFORM_MODEL_ENABLED=true message's calls go
 # through ask-agent's authenticated proxy, because message holds no AWS
-# credentials. Opened for every backend so a backend switch needs no policy change.
+# credentials. Opened whether or not the Platform model is on, so turning it
+# on needs no policy change.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -1512,8 +1509,8 @@ spec:
 #
 # It excepts the METADATA / CREDENTIAL addresses exactly, NOT the whole
 # 169.254.0.0/16 link-local range. That distinction is the resolution of an old
-# contradiction in these manifests: platform-model.yaml recorded that excepting
-# 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
+# contradiction in these manifests: a since-removed model server recorded that
+# excepting 169.254.0.0/16 severed its TLS under Istio ambient (ztunnel/istio-cni use
 # link-local addresses such as 169.254.7.127 on the node side), while the
 # platform/billing rules carried that very carve-out and reached the internet.
 # The narrow carve-out is correct under either reading: nothing ambient uses
@@ -1653,7 +1650,6 @@ spec:
 # Ask External Egress — hosted AI providers (Anthropic, OpenAI, Google, xAI,
 # Bedrock) over 443, plus the EKS Pod Identity agent (169.254.170.23:80), which
 #   hands the pod its ServiceAccount's Bedrock role (bin/bedrock-grant.sh).
-# The self-hosted platform-model is in-namespace.
 # =============================================================================
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

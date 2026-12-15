@@ -41,7 +41,7 @@ export interface AskHelpTopicsProps {
  *      about a deliberate configuration invites a support ticket.
  *   2. The agent is enabled but cannot answer right now on the Platform model —
  *      the platform has no model of its own, the model is outside its schedule
- *      window, the org turned AI off, or (self-hosted) the model is not answering.
+ *      window, or the org turned AI off.
  *      `GET /ask-agent/availability` supplies the sentence, which already states
  *      times in the schedule's timezone and, when the schedule is the cause,
  *      when it returns.

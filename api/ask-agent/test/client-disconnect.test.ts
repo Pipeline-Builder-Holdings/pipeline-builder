@@ -84,12 +84,9 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   getAvailableProviders: jest.fn(() => []),
   // The turn's combined signal, as the real helper builds it (client signal OR its deadline).
   aiCallSignal: (s: AbortSignal | undefined, ms: number) => (s ? AbortSignal.any([s, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms)),
-  // Prompt planning/fitting is ai-core's suite: no declared window, nothing trimmed.
-  modelContextWindow: () => undefined,
+  // Prompt planning is ai-core's suite.
   planHowTo: () => ({ messages: [], sources: [] }),
   normalizeHistory: (h?: unknown[]) => h ?? [],
-  promptBudgetChars: () => undefined,
-  fitAskPrompt: (o: { history: unknown[]; hits: unknown[] }) => ({ history: o.history, hits: o.hits }),
 }));
 
 const mockDecrementQuota = jest.fn();

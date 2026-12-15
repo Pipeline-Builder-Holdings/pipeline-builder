@@ -53,7 +53,7 @@ const closed = (resumesAt: string) => ({ state: 'closed', message: CLOSED_MESSAG
 const DISABLED = { state: 'disabled', message: null, resumesAt: null, closesAt: null };
 
 const platform = { id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }] };
-const platformDefault = (window: unknown) => ({ provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', backend: 'bedrock', window });
+const platformDefault = (window: unknown) => ({ provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5', window });
 
 const available = { success: true, data: { providers: [platform], default: platformDefault(OPEN), window: OPEN } };
 const disabled = { success: true, data: { providers: [], default: null, window: DISABLED } };

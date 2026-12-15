@@ -3,7 +3,7 @@
 
 /**
  * Model-class weighting of `aiCalls` (AI_MODEL_WEIGHTS): OFF by default (every
- * model weighs 1), except the self-hosted OpenAI-compatible provider (0).
+ * model weighs 1).
  */
 
 import { describe, it, expect, afterEach } from '@jest/globals';
@@ -14,13 +14,10 @@ afterEach(() => {
 });
 
 describe('aiCallWeight', () => {
-  it('weighs every hosted model 1 when AI_MODEL_WEIGHTS is unset', () => {
+  it('weighs every model 1 when AI_MODEL_WEIGHTS is unset, the Platform model included', () => {
     expect(aiCallWeight({ provider: 'anthropic', modelId: 'claude-opus-4-1' })).toBe(1);
     expect(aiCallWeight({ provider: 'openai', modelId: 'gpt-5' })).toBe(1);
-  });
-
-  it('weighs the self-hosted OpenAI-compatible provider 0 by default', () => {
-    expect(aiCallWeight({ provider: 'openai-compatible', modelId: 'qwen3' })).toBe(0);
+    expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5' })).toBe(1);
   });
 
   it('matches the longest key contained in the model id, and a provider key first', () => {
@@ -32,23 +29,22 @@ describe('aiCallWeight', () => {
     expect(aiCallWeight({ provider: 'google', modelId: 'gemini-pro' })).toBe(1);
   });
 
-  it('the shipped {"sonnet":3}: Platform-model Sonnet weighs 3, Haiku 1, the self-hosted model 0', () => {
+  it('the shipped {"sonnet":3}: Platform-model Sonnet weighs 3, Haiku 1', () => {
     process.env.AI_MODEL_WEIGHTS = '{"sonnet":3}';
     expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5' })).toBe(3);
     expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'eu.anthropic.claude-haiku-5-5' })).toBe(1);
-    expect(aiCallWeight({ provider: 'openai-compatible', modelId: 'qwen2.5:1.5b' })).toBe(0);
   });
 
-  it('lets the operator meter the self-hosted provider like any other', () => {
-    process.env.AI_MODEL_WEIGHTS = '{"openai-compatible": 1}';
-    expect(aiCallWeight({ provider: 'openai-compatible', modelId: 'qwen3' })).toBe(1);
+  it('a weight of 0 for a provider makes its calls reserve nothing', () => {
+    process.env.AI_MODEL_WEIGHTS = '{"platform-bedrock": 0}';
+    expect(aiCallWeight({ provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5' })).toBe(0);
   });
 });
 
 describe('parseAiModelWeights', () => {
   it('ignores malformed JSON, non-objects and out-of-range entries (never fatal)', () => {
-    expect(parseAiModelWeights('not json')).toEqual({ 'openai-compatible': 0 });
-    expect(parseAiModelWeights('[1,2]')).toEqual({ 'openai-compatible': 0 });
-    expect(parseAiModelWeights('{"opus": 3, "bad": -1, "big": 1000, "frac": 1.5, "str": "2"}')).toEqual({ 'openai-compatible': 0, 'opus': 3 });
+    expect(parseAiModelWeights('not json')).toEqual({});
+    expect(parseAiModelWeights('[1,2]')).toEqual({});
+    expect(parseAiModelWeights('{"opus": 3, "bad": -1, "big": 1000, "frac": 1.5, "str": "2"}')).toEqual({ opus: 3 });
   });
 });

@@ -3636,7 +3636,7 @@ groups:
       # brownout, bad key, timeout). Only the Platform model (key_source="platform")
       # pages: a tenant's own bad or rate-limited key is the tenant's to fix, and
       # must never page operators. A burst usually means a provider-side outage, or
-      # the Platform model's grant (Bedrock) or endpoint (self-hosted).
+      # the Platform model's Bedrock grant.
       - alert: AIProviderErrorBurst
         expr: sum by (provider) (rate(ai_requests_total{key_source="platform",outcome="error"}[5m])) > 0.1
         for: 10m
@@ -3646,7 +3646,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "AI provider {{ $labels.provider }} erroring"
-          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's grant or endpoint. Tenants' own keys are not counted. Check the ask-agent/generation logs."
+          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's Bedrock grant. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
       # ---- Ask agent: prompt-injection signal ----
       # ask_proposal_refused_fields_total{tool} counts field names a propose_*
@@ -3735,7 +3735,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "Ask p90 latency on {{ $labels.provider }} is above 5 minutes"
-          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. On the self-hosted model that is usually a saturated GPU or CPU (one model, queued requests) or a prompt near the context window; on a hosted provider, its own latency. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. That is usually the provider's own latency, or a prompt near the context window. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
 
       # quota_denied_total{type="aiCalls"} counts every 429 a user got for the
       # AI-call quota (api-core quota middleware and sendQuotaExceeded). A few
@@ -3752,29 +3752,6 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} AI-call quota denials in the last hour"
           description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
-
-      # platform-model (the self-hosted Platform model) should be up (its
-      # Deployment wants >= 1 replica: inside the PLATFORM_MODEL_SCHEDULE_* window,
-      # or with the schedule off) but has none available. No backend condition:
-      # on bedrock the Deployment is not applied, so there is no series.
-      # A GPU node Karpenter cannot provision (no capacity, a vCPU quota), a
-      # model whose weights never load (the startupProbe holds it NotReady), a
-      # crash loop. 45m covers a cold GPU node plus the model pull. Outside the
-      # window spec replicas is 0, so the off-hours state never fires this.
-      # Needs kube-state-metrics (eks, ec2); inert on minikube, absent on docker.
-      - alert: PlatformModelNotReady
-        expr: |
-          kube_deployment_spec_replicas{namespace="pipeline-builder",deployment="platform-model"} >= 1
-          and on (namespace, deployment)
-          kube_deployment_status_replicas_available{namespace="pipeline-builder",deployment="platform-model"} == 0
-        for: 45m
-        labels:
-          severity: warning
-          component: ai
-          tenancy: platform
-        annotations:
-          summary: "platform-model has had no ready replica for 45m"
-          description: "The platform-model Deployment wants a replica but none has been available for 45m, so Platform-model requests (Generate, AI plugin drafts, Ask) fail and Ask falls back to help topics. Check: kubectl -n pipeline-builder describe deploy/platform-model; kubectl -n pipeline-builder get pods -l app=platform-model; on eks, whether Karpenter could provision the GPU node (kubectl get nodeclaims)."
 
       # ---- Service mesh (Istio ambient) ----
       # Fires when two MESHED workloads talk without mTLS. Ambient applies
@@ -4585,11 +4562,8 @@ groups:
       # (k8s/kube-state-metrics.yaml) is what makes it alertable at all.
       #
       # Generic by design — keyed on CronJobs in the namespace rather than on
-      # `db-backup` by name, so `platform-model-up`/`platform-model-down` and anything
-      # scheduled later are covered without a new rule. platform-model-up is the
-      # case that motivated this: its image is distroless kubectl, with no
-      # shell to curl Alertmanager from, so a GPU node that cannot be
-      # provisioned left Ask down for the day with no signal anywhere.
+      # `db-backup` by name, so anything scheduled later is covered without a
+      # new rule.
       #
       # INERT on minikube and docker, which run no kube-state-metrics: no
       # series, no data, no alert. The usual cost of alert-rules.yml being one
@@ -4613,7 +4587,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "Scheduled job {{ $labels.job_name }} failed"
-          description: "A Job in pipeline-builder reached its Failed condition in the last 6h. For db-backup that means last night's dump did not complete; for platform-model-up it means the model never scaled up and Ask is unavailable for the day. Check: kubectl -n pipeline-builder describe job {{ $labels.job_name }}; kubectl -n pipeline-builder logs job/{{ $labels.job_name }}"
+          description: "A Job in pipeline-builder reached its Failed condition in the last 6h. For db-backup that means last night's dump did not complete. Check: kubectl -n pipeline-builder describe job {{ $labels.job_name }}; kubectl -n pipeline-builder logs job/{{ $labels.job_name }}"
 
       - alert: CronJobNotScheduled
         # The case nothing else can see: a CronJob that has stopped being
@@ -4623,9 +4597,9 @@ groups:
         # it stops advancing the moment runs stop and `time()` marches past it.
         #
         # SUSPENDED CronJobs ARE EXCLUDED, and that is not laziness:
-        # `PLATFORM_MODEL_SCHEDULE_ENABLED=false` legitimately applies both
-        # platform-model scalers suspended, and paging for a supported configuration is how an
-        # alert gets muted permanently.
+        # `BACKUP_ENABLED=false` legitimately applies db-backup suspended, and
+        # paging for a supported configuration is how an alert gets muted
+        # permanently.
         expr: |
           (
             time() - kube_cronjob_next_schedule_time{namespace="pipeline-builder"} > 7200
@@ -4706,7 +4680,7 @@ groups:
       # amount rather than a large one, so those roots are excluded here and
       # counted in `quota_storage_unlimited_orgs` instead. With billing disabled
       # every org is on the unlimited tier, which is why this rule reports 0 and
-      # stays silent on a self-hosted deployment rather than firing on a figure
+      # stays silent on a deployment without billing rather than firing on a figure
       # that means nothing there.
       - alert: StorageCommitmentExceedsCapacity
         expr: |

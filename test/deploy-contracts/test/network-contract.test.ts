@@ -509,7 +509,7 @@ describe('network contract — eks backup + NetworkPolicy enforcement', () => {
     // so that adding a pool has to come past this test: a `for` over an empty
     // or shortened list passes quietly.
     const pools = parseAllDocuments(read('deploy/aws/eks/cluster/nodepool.yaml')).map((d) => d.toJSON()).filter((d: Doc) => d?.kind === 'NodePool');
-    expect(pools.map((p: Doc) => p.metadata.name).sort()).toEqual(['pipeline-builder', 'platform-model-gpu', 'plugin-quarantine']);
+    expect(pools.map((p: Doc) => p.metadata.name).sort()).toEqual(['pipeline-builder', 'plugin-quarantine']);
     for (const p of pools) expect(p.spec.template.spec.nodeClassRef.name).toBe(nc.metadata.name);
   });
 

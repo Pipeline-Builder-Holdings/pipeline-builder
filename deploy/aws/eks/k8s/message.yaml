@@ -107,12 +107,12 @@ spec:
             - secretRef:
                 name: app-secrets
             # Platform model settings: offers sentiment runs on the Platform model
-            # as internal platform usage. message holds no AWS credentials; for
-            # backend=bedrock it calls ask-agent's Bedrock proxy instead.
+            # as internal platform usage. message holds no AWS credentials: it
+            # calls Bedrock through ask-agent's Bedrock proxy.
             - configMapRef:
                 name: platform-model-env
-            # message's own (last): OFFERS_SENTIMENT_* and, for backend=bedrock,
-            # PLATFORM_MODEL_BEDROCK_PROXY_URL (ask-agent /internal/bedrock).
+            # message's own (last): OFFERS_SENTIMENT_* and, with the Platform
+            # model on, PLATFORM_MODEL_BEDROCK_PROXY_URL (ask-agent /internal/bedrock).
             - configMapRef:
                 name: platform-model-message-env
           env:

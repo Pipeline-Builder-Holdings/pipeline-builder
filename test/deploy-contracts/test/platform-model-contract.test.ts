@@ -2,24 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Platform model: the deployment's ONE model, Amazon Bedrock or
- * self-hosted, chosen by the operator with PLATFORM_MODEL_ENABLED and
- * PLATFORM_MODEL_BACKEND.
+ * The Platform model: the deployment's ONE model, on Amazon Bedrock, turned
+ * on or off by the operator with PLATFORM_MODEL_ENABLED.
  *
  * `pb_platform_model_env` (deploy/bin/platform-model.sh) is the single place
  * the deploy reads those settings. It validates them strictly, resolves the
- * defaults (the schedule per backend, the Bedrock profiles from AWS_REGION),
- * and writes the env that ONLY pipeline, plugin and ask-agent receive. Every
- * target runs it, so the settings cannot mean one thing on eks and another on
- * docker.
+ * defaults (the Bedrock profiles from AWS_REGION, the schedule window), and
+ * writes the env that ONLY pipeline, plugin, ask-agent and message receive.
+ * Every target runs it, so the settings cannot mean one thing on eks and
+ * another on docker.
  *
  * What fails silently without these checks, and why each is here:
  *   - a typo such as `PLATFORM_MODEL_ENABLED=yes` that reads as "off";
- *   - a platform setting in app-env, which reaches message and reporting —
- *     services with no Bedrock role and no self-hosted model;
- *   - platform-model workloads left running (a GPU node, a 50Gi volume) after
- *     a switch to Bedrock, because `kubectl apply` never prunes;
- *   - a Bedrock grant that outlives a switch away from Bedrock;
+ *   - a platform setting in app-env, which reaches reporting — a service
+ *     with no Bedrock role;
+ *   - a Bedrock grant that outlives turning the Platform model off;
  *   - tenant build code reaching the instance role on ec2 through IMDS.
  *
  * The phase-5 grant is EXECUTED here with a stub `aws` on PATH — no real AWS
@@ -30,7 +27,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, it, expect } from '@jest/globals';
-import { parseAllDocuments, parseDocument, type Tags } from 'yaml';
+import { parseDocument, type Tags } from 'yaml';
 import { K8S_TARGETS, REPO_ROOT, read, yamlDocs } from '../src/index.js';
 
 type Doc = Record<string, any>;
@@ -70,23 +67,24 @@ function resolve(env: string, target = 'eks', shell = ''): Resolved {
   return { status: r.status, stderr: r.stderr, stdout: r.stdout, out: at('out.env'), plugin: at('plugin.env'), message: at('message.env'), vars: at('vars.env') };
 }
 
-const BEDROCK = 'PLATFORM_MODEL_ENABLED=true\nPLATFORM_MODEL_BACKEND=bedrock\nAWS_REGION=us-west-2\n';
-const SELF_HOSTED = 'PLATFORM_MODEL_ENABLED=true\nPLATFORM_MODEL_BACKEND=self-hosted\nAWS_REGION=us-east-1\n';
+const BEDROCK = 'PLATFORM_MODEL_ENABLED=true\nAWS_REGION=us-west-2\n';
 const DISABLED = 'PLATFORM_MODEL_ENABLED=false\nAWS_REGION=us-east-1\n';
 
 describe('pb_platform_model_env: Bedrock', () => {
-  it('derives Haiku 5.5 then Sonnet 5.5 from AWS_REGION, with the schedule off and no self-hosted env', () => {
+  it('PLATFORM_MODEL_ENABLED=true IS Bedrock: derives Haiku 5.5 then Sonnet 5.5 from AWS_REGION, with the schedule off', () => {
     const r = resolve(BEDROCK);
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
     expect(r.out).toEqual({
       PLATFORM_MODEL_ENABLED: 'true',
-      PLATFORM_MODEL_BACKEND: 'bedrock',
       AI_BEDROCK_PROFILES: 'us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5',
       PLATFORM_MODEL_SCHEDULE_ENABLED: 'false',
     });
-    expect(r.vars.PB_PLATFORM_MODEL_SELF_HOSTED).toBe('false');
     expect(r.vars.PB_AI_BEDROCK_PROFILES).toBe(r.out.AI_BEDROCK_PROFILES);
+    // Nothing is left that a model server would need: no backend, no scaling state.
+    expect(Object.keys(r.vars).sort()).toEqual([
+      'PB_AI_BEDROCK_PROFILES', 'PB_PLATFORM_MODEL_ENABLED', 'PB_PLATFORM_MODEL_MONTHLY_BUDGET_USD', 'PB_PLATFORM_MODEL_SCHEDULE_ENABLED',
+    ]);
   });
 
   it.each([
@@ -105,7 +103,7 @@ describe('pb_platform_model_env: Bedrock', () => {
   });
 
   it('refuses Bedrock with no AWS_REGION at all', () => {
-    const r = resolve('PLATFORM_MODEL_ENABLED=true\nPLATFORM_MODEL_BACKEND=bedrock\n');
+    const r = resolve('PLATFORM_MODEL_ENABLED=true\n');
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/AWS_REGION/);
   });
@@ -132,81 +130,39 @@ describe('pb_platform_model_env: Bedrock', () => {
   });
 });
 
-describe('pb_platform_model_env: self-hosted', () => {
-  it.each([
-    ['eks', 'qwen2.5:32b-instruct-ctx16k|Qwen 2.5 32B Instruct'],
-    ['ec2', 'qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct'],
-    ['minikube', 'qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct'],
-    ['docker', 'qwen2.5:1.5b-instruct-ctx16k|Qwen 2.5 1.5B Instruct'],
-  ])('%s: points the three services at platform-model, with the schedule ON by default', (target, models) => {
-    const r = resolve(SELF_HOSTED, target);
-    expect(r.stderr).toBe('');
+describe('pb_platform_model_env: the schedule window (enforced by the services)', () => {
+  it('is off by default, and turned on resolves the default window for the services', () => {
+    expect(resolve(BEDROCK).out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('false');
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`);
     expect(r.status).toBe(0);
     expect(r.out).toMatchObject({
-      PLATFORM_MODEL_ENABLED: 'true',
-      PLATFORM_MODEL_BACKEND: 'self-hosted',
       PLATFORM_MODEL_SCHEDULE_ENABLED: 'true',
       PLATFORM_MODEL_SCHEDULE_TIMEZONE: 'America/New_York',
       PLATFORM_MODEL_SCHEDULE_UP: '45 7 * * 1-5',
       PLATFORM_MODEL_SCHEDULE_DOWN: '0 17 * * 1-5',
-      OPENAI_COMPATIBLE_BASE_URL: 'http://platform-model:11434/v1',
-      OPENAI_COMPATIBLE_MODELS: models,
-      OPENAI_COMPATIBLE_CONTEXT_TOKENS: '16384',
     });
-    if (target === 'eks') {
-      // The 32B on a GPU: a draft outlasts the 120s code default.
-      expect(Number(r.out.AI_REQUEST_TIMEOUT_MS)).toBeGreaterThan(120000);
-      expect(Number(r.out.SSE_STREAM_TIMEOUT_MS)).toBeGreaterThan(Number(r.out.AI_REQUEST_TIMEOUT_MS) + 30000);
-      expect(Number(r.out.SSE_STREAM_TIMEOUT_MS)).toBeLessThan(900000); // under nginx's / the ALB's 900s
-    } else {
-      expect([r.out.AI_REQUEST_TIMEOUT_MS, r.out.SSE_STREAM_TIMEOUT_MS]).toEqual([undefined, undefined]);
-    }
-    expect(r.out.AI_BEDROCK_PROFILES).toBeUndefined();
-    expect(r.vars.PB_PLATFORM_MODEL_SELF_HOSTED).toBe('true');
   });
 
-  it('fires the CronJobs 30 minutes before the window opens and 15 after it closes', () => {
-    const r = resolve(SELF_HOSTED);
-    expect(r.vars).toMatchObject({
-      PB_PLATFORM_MODEL_SCALE_UP: '15 7 * * 1-5',
-      PB_PLATFORM_MODEL_SCALE_DOWN: '15 17 * * 1-5',
-      PB_PLATFORM_MODEL_SCHEDULE_SUSPEND: 'false',
-      PB_PLATFORM_MODEL_SCHEDULE_TIMEZONE: 'America/New_York',
-    });
-    const wrap = resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_UP="10 8 * * *"\nPLATFORM_MODEL_SCHEDULE_DOWN="50 18 * * *"\n`);
-    expect(wrap.status).toBe(0);
-    expect([wrap.vars.PB_PLATFORM_MODEL_SCALE_UP, wrap.vars.PB_PLATFORM_MODEL_SCALE_DOWN]).toEqual(['40 7 * * *', '5 19 * * *']);
-  });
-
-  it('with the schedule off: no window reaches the services and the CronJobs are applied suspended', () => {
-    const r = resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_ENABLED=false\nPLATFORM_MODEL_SCHEDULE_UP="garbage"\n`);
+  it('with the schedule off, no window reaches the services and a window value is not read', () => {
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=false\nPLATFORM_MODEL_SCHEDULE_UP="garbage"\n`);
     expect(r.status).toBe(0);
     expect(r.out.PLATFORM_MODEL_SCHEDULE_ENABLED).toBe('false');
     expect(r.out.PLATFORM_MODEL_SCHEDULE_UP).toBeUndefined();
-    expect(r.vars.PB_PLATFORM_MODEL_SCHEDULE_SUSPEND).toBe('true');
-    expect(r.vars.PB_PLATFORM_MODEL_SCALE_UP!.split(' ')).toHaveLength(5); // still a valid spec field
   });
 
-  it('a Bedrock schedule turned on is resolved for the services (and suspends nothing: there are no CronJobs)', () => {
-    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`);
-    expect(r.status).toBe(0);
-    expect(r.out).toMatchObject({ PLATFORM_MODEL_SCHEDULE_ENABLED: 'true', PLATFORM_MODEL_SCHEDULE_UP: '45 7 * * 1-5' });
-  });
-
-  it('lets .env override the served model list and window size', () => {
-    const r = resolve(`${SELF_HOSTED}OPENAI_COMPATIBLE_MODELS="qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct"\nOPENAI_COMPATIBLE_CONTEXT_TOKENS=8192\n`, 'docker');
-    expect(r.out.OPENAI_COMPATIBLE_MODELS).toBe('qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct');
-    expect(r.out.OPENAI_COMPATIBLE_CONTEXT_TOKENS).toBe('8192');
+  it('takes the whole day: nothing is scaled, so there is no margin before the opening or after the close', () => {
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_UP="0 0 * * *"\nPLATFORM_MODEL_SCHEDULE_DOWN="59 23 * * *"\n`);
+    expect([r.stderr, r.status]).toEqual(['', 0]);
+    expect([r.out.PLATFORM_MODEL_SCHEDULE_UP, r.out.PLATFORM_MODEL_SCHEDULE_DOWN]).toEqual(['0 0 * * *', '59 23 * * *']);
   });
 });
 
 describe('pb_platform_model_env: disabled', () => {
   it('injects only the switch and a resolved schedule of false', () => {
-    const r = resolve(`${DISABLED}PLATFORM_MODEL_BACKEND=self-hosted\nPLATFORM_MODEL_SCHEDULE_TIMEZONE=EST\nPLATFORM_MODEL_SCHEDULE_UP="nonsense"\n`, 'docker');
+    const r = resolve(`${DISABLED}PLATFORM_MODEL_SCHEDULE_TIMEZONE=EST\nPLATFORM_MODEL_SCHEDULE_UP="nonsense"\n`, 'docker');
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
     expect(r.out).toEqual({ PLATFORM_MODEL_ENABLED: 'false', PLATFORM_MODEL_SCHEDULE_ENABLED: 'false' });
-    expect(r.vars.PB_PLATFORM_MODEL_SELF_HOSTED).toBe('false');
   });
 
   it('refuses PLATFORM_MODEL_SCHEDULE_ENABLED=true', () => {
@@ -225,32 +181,23 @@ describe('pb_platform_model_env: disabled', () => {
 
 describe('pb_platform_model_env: refusals', () => {
   it.each(['yes', 'True', '1', '', ' true', 'on'])('PLATFORM_MODEL_ENABLED=%j', (v) => {
-    const r = resolve(`PLATFORM_MODEL_ENABLED=${v}\nPLATFORM_MODEL_BACKEND=bedrock\nAWS_REGION=us-east-1\n`);
+    const r = resolve(`PLATFORM_MODEL_ENABLED=${v}\nAWS_REGION=us-east-1\n`);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/PLATFORM_MODEL_ENABLED/);
   });
 
   it('a missing PLATFORM_MODEL_ENABLED', () => {
-    expect(resolve('PLATFORM_MODEL_BACKEND=bedrock\nAWS_REGION=us-east-1\n').status).not.toBe(0);
-  });
-
-  it.each(['Bedrock', 'selfhosted', 'ollama', ''])('PLATFORM_MODEL_BACKEND=%j while enabled', (v) => {
-    const r = resolve(`PLATFORM_MODEL_ENABLED=true\nPLATFORM_MODEL_BACKEND=${v}\nAWS_REGION=us-east-1\n`);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toMatch(/PLATFORM_MODEL_BACKEND/);
+    expect(resolve('AWS_REGION=us-east-1\n').status).not.toBe(0);
   });
 
   it.each(['yes', 'TRUE', 'off'])('PLATFORM_MODEL_SCHEDULE_ENABLED=%j', (v) => {
-    expect(resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_ENABLED=${v}\n`).status).not.toBe(0);
+    expect(resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=${v}\n`).status).not.toBe(0);
   });
 
   it.each([
     ['AI_BEDROCK_PROFILES with the platform model disabled', `${DISABLED}AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5\n`],
-    ['AI_BEDROCK_PROFILES with backend=self-hosted', `${SELF_HOSTED}AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5\n`],
-    ['OPENAI_COMPATIBLE_BASE_URL with backend=bedrock', `${BEDROCK}OPENAI_COMPATIBLE_BASE_URL=http://elsewhere:11434/v1\n`],
-    ['OPENAI_COMPATIBLE_MODELS with the platform model disabled', `${DISABLED}OPENAI_COMPATIBLE_MODELS=x\n`],
-    ['a monthly budget with backend=self-hosted', `${SELF_HOSTED}PLATFORM_MODEL_MONTHLY_BUDGET_USD=100\n`],
-  ])('a backend/opt-in mismatch: %s', (_label, env) => {
+    ['a monthly budget with the platform model disabled', `${DISABLED}PLATFORM_MODEL_MONTHLY_BUDGET_USD=100\n`],
+  ])('an opt-in mismatch: %s', (_label, env) => {
     const r = resolve(env);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/ERROR/);
@@ -271,43 +218,26 @@ describe('pb_platform_model_env: refusals', () => {
     ['DOWN before UP', '0 17 * * 1-5', '45 7 * * 1-5'],
     ['DOWN equal to UP', '0 9 * * *', '0 9 * * *'],
     ['an hour of 24', '0 24 * * *', '0 25 * * *'],
-    ['a window opening before 00:30 (the scale-up would fall on the previous day)', '15 0 * * *', '0 9 * * *'],
-    ['a window closing after 23:44 (the scale-down would fall on the next day)', '0 9 * * *', '50 23 * * *'],
   ])('an unreadable window: %s', (_label, up, down) => {
-    const r = resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_UP="${up}"\nPLATFORM_MODEL_SCHEDULE_DOWN="${down}"\n`);
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_UP="${up}"\nPLATFORM_MODEL_SCHEDULE_DOWN="${down}"\n`);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/PLATFORM_MODEL_SCHEDULE_(UP|DOWN)/);
   });
 
   it('accepts a single day, a list and every day', () => {
     for (const dow of ['3', '1,3,5', '*', '0-6']) {
-      expect([dow, resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_UP="0 9 * * ${dow}"\nPLATFORM_MODEL_SCHEDULE_DOWN="30 18 * * ${dow}"\n`).status]).toEqual([dow, 0]);
+      expect([dow, resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_UP="0 9 * * ${dow}"\nPLATFORM_MODEL_SCHEDULE_DOWN="30 18 * * ${dow}"\n`).status]).toEqual([dow, 0]);
     }
   });
 
   it('a timezone abbreviation', () => {
-    const r = resolve(`${SELF_HOSTED}PLATFORM_MODEL_SCHEDULE_TIMEZONE=EST\n`);
+    const r = resolve(`${BEDROCK}PLATFORM_MODEL_SCHEDULE_ENABLED=true\nPLATFORM_MODEL_SCHEDULE_TIMEZONE=EST\n`);
     expect(r.status).not.toBe(0);
     expect(r.stderr).toMatch(/PLATFORM_MODEL_SCHEDULE_TIMEZONE/);
   });
 
   it('an unknown target', () => {
     expect(resolve(BEDROCK, 'kind').status).not.toBe(0);
-  });
-});
-
-describe('pb_platform_model_lean_check (ec2): LEAN cannot carry the self-hosted model', () => {
-  const lean = (env: string, value: string) => spawnSync('bash', ['-c', `. "${PM}"; d=$(mktemp -d); printf '%s' "$ENV" > "$d/.env"; pb_platform_model_env "$d/.env" ec2 >/dev/null && pb_platform_model_lean_check ${value}`],
-    { encoding: 'utf-8', env: { PATH: process.env.PATH!, ENV: env } }).status;
-  it('refuses LEAN=1 with backend=self-hosted', () => { expect(lean(SELF_HOSTED, '1')).not.toBe(0); });
-  it('accepts LEAN=1 with Bedrock, and LEAN=0 with self-hosted', () => {
-    expect(lean(BEDROCK, '1')).toBe(0);
-    expect(lean(SELF_HOSTED, '0')).toBe(0);
-  });
-  it('runs in ec2 startup.sh before the apply', () => {
-    const s = read('deploy/aws/ec2/bin/startup.sh');
-    expect(s).toMatch(/pb_platform_model_lean_check "\$LEAN" \|\| exit 1/);
-    expect(s.indexOf('pb_platform_model_lean_check')).toBeLessThan(s.indexOf('pb_apply_manifests "$K8S_DIR"'));
   });
 });
 
@@ -334,12 +264,33 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
     expect(r.status).toBe(0);
   });
 
+  it.each(['deploy/aws/eks', 'deploy/aws/ec2'])('%s/.env.example declares the window: quoted crons, an IANA zone, opening before closing', (target) => {
+    const env = read(`${target}/.env.example`);
+    const raw = (k: string) => env.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1];
+    const value = (k: string) => { const v = raw(k); return v !== undefined && /^(["']).*\1$/.test(v) ? v.slice(1, -1) : v; };
+    // Uncommented and EMPTY: off (pb_platform_model_env's default).
+    expect(raw('PLATFORM_MODEL_SCHEDULE_ENABLED')).toBe('');
+    const minutes: number[] = [];
+    for (const k of ['PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN']) {
+      expect([k, value(k)]).toEqual([k, expect.stringMatching(/^\d{1,2} \d{1,2} \* \* \S+$/)]);
+      // QUOTED: setup.sh `source`s the .env, and an unquoted `45 7 * * 1-5` is
+      // an env-prefixed COMMAND (bash runs `7`).
+      expect([k, raw(k)]).toEqual([k, expect.stringMatching(/^(["']).*\1$/)]);
+      const [m, h] = value(k)!.split(' ');
+      minutes.push(Number(h) * 60 + Number(m));
+    }
+    expect(minutes[0]).toBeLessThan(minutes[1]!);
+    // An IANA zone, never an abbreviation: "EST" is a fixed -05:00 offset.
+    const tz = value('PLATFORM_MODEL_SCHEDULE_TIMEZONE')!;
+    expect(tz === 'UTC' || /^[A-Za-z_]+\/[A-Za-z_+-]/.test(tz)).toBe(true);
+    expect(resolve(`${env}PLATFORM_MODEL_SCHEDULE_ENABLED=true\n`, target.split('/').pop()).status).toBe(0);
+  });
+
   it.each([
     ['deploy/aws/eks', 'true'], ['deploy/aws/ec2', 'true'], ['deploy/local/minikube', 'false'], ['deploy/local/docker', 'false'],
   ])('%s/.env.example ships PLATFORM_MODEL_ENABLED=%s (AWS on, laptops BYOK-only)', (target, v) => {
     const env = read(`${target}/.env.example`);
     expect(env).toMatch(new RegExp(`^PLATFORM_MODEL_ENABLED=${v}$`, 'm'));
-    if (v === 'true') expect(env).toMatch(/^PLATFORM_MODEL_BACKEND=bedrock$/m);
     expect(env).toMatch(/^AI_MODEL_WEIGHTS='\{"sonnet":3\}'$/m);
   });
 });
@@ -347,18 +298,17 @@ describe('every target runs pb_platform_model_env (through pb_check_ai_env or th
 // ---- app-env never carries the platform settings ----------------------------
 
 describe('pb_split_app_env keeps platform settings out of the shared app-env', () => {
-  it('drops PLATFORM_MODEL_*, AI_BEDROCK_PROFILES and OPENAI_COMPATIBLE_* from both outputs', () => {
+  it('drops PLATFORM_MODEL_*, AI_BEDROCK_PROFILES and OFFERS_SENTIMENT_* from both outputs', () => {
     const dir = tmp('pm-split-');
     writeFileSync(join(dir, 'clean.env'), [
-      'PLATFORM_MODEL_ENABLED=true', 'PLATFORM_MODEL_BACKEND=bedrock', 'PLATFORM_MODEL_SCHEDULE_UP="45 7 * * 1-5"',
+      'PLATFORM_MODEL_ENABLED=true', 'PLATFORM_MODEL_SCHEDULE_UP="45 7 * * 1-5"',
       'PLATFORM_MODEL_MONTHLY_BUDGET_USD=100', 'AI_BEDROCK_PROFILES=us.anthropic.claude-haiku-5-5',
-      'OPENAI_COMPATIBLE_BASE_URL=http://platform-model:11434/v1', `OPENAI_COMPATIBLE_API_KEY=${'z'.repeat(20)}`,
       'AWS_REGION=us-east-1', 'AI_MODEL_WEIGHTS={"sonnet":3}', 'OFFERS_SENTIMENT_ENABLED=true', 'OFFERS_SENTIMENT_MAX_PER_HOUR=200', '',
     ].join('\n'));
     const r = spawnSync('bash', ['-c', `. "${K8S_RES}" >/dev/null 2>&1; pb_split_app_env "${dir}/clean.env" "${dir}/cfg" "${dir}/sec"`], { encoding: 'utf-8' });
     expect(r.status).toBe(0);
     const all = readFileSync(join(dir, 'cfg'), 'utf-8') + readFileSync(join(dir, 'sec'), 'utf-8');
-    expect(all).not.toMatch(/PLATFORM_MODEL_|AI_BEDROCK_PROFILES|OPENAI_COMPATIBLE_|OFFERS_SENTIMENT_/);
+    expect(all).not.toMatch(/PLATFORM_MODEL_|AI_BEDROCK_PROFILES|OFFERS_SENTIMENT_/);
     expect(all).toContain('AWS_REGION=us-east-1');
     expect(all).toContain('AI_MODEL_WEIGHTS=');
   });
@@ -387,7 +337,7 @@ describe.each(K8S_TARGETS)('%s: platform env reaches pipeline, plugin, ask-agent
     expect(from).toContain('app-env');
     const names = (c.env ?? []).map((e) => e.name);
     for (const n of names) {
-      expect([n, /^(OPENAI_COMPATIBLE_|PLATFORM_MODEL_|AI_BEDROCK_PROFILES|AI_REQUEST_TIMEOUT_MS|SSE_STREAM_TIMEOUT_MS|OFFERS_SENTIMENT_)/.test(n)])
+      expect([n, /^(PLATFORM_MODEL_|AI_BEDROCK_PROFILES|AI_REQUEST_TIMEOUT_MS|SSE_STREAM_TIMEOUT_MS|OFFERS_SENTIMENT_)/.test(n)])
         .toEqual([n, false]);
     }
   });
@@ -404,99 +354,39 @@ describe.each(K8S_TARGETS)('%s: platform env reaches pipeline, plugin, ask-agent
   });
 });
 
-// ---- Platform-model resources: labelled, filtered, pruned ---------------------
+// ---- No model server: nothing to apply, filter, prune or schedule -------------
 
-/** The docs of every file a target's kustomization lists, concatenated as kustomize would emit them. */
-function stream(target: string): string {
-  const k = parseDocument(read(`${target}/k8s/kustomization.yaml`)).toJSON() as { resources: string[] };
-  return k.resources.filter((f) => f.endsWith('.yaml')).map((f) => read(`${target}/k8s/${f}`)).join('\n---\n');
-}
-const labelled = (d: Doc) => d?.metadata?.labels?.[LABEL] === 'platform-model';
-const PM_FILES = (target: string) => readdirSync(join(REPO_ROOT, target, 'k8s')).filter((f) => /^platform-model.*\.yaml$/.test(f));
+const K8S_SCRIPT: Record<string, string> = { 'deploy/aws/eks': 'deploy/aws/eks/bin/setup.sh', 'deploy/aws/ec2': 'deploy/aws/ec2/bin/startup.sh', 'deploy/local/minikube': 'deploy/local/minikube/bin/setup.sh' };
 
-function filtered(text: string, keep: string): Doc[] {
-  const r = spawnSync('bash', ['-c', `. "${K8S_RES}" >/dev/null 2>&1; pb_platform_model_filter ${keep}`], { encoding: 'utf-8', input: text, maxBuffer: 64 * 1024 * 1024 });
-  expect(r.status).toBe(0);
-  const docs = parseAllDocuments(r.stdout);
-  expect(docs.flatMap((d) => d.errors.map((e) => e.message))).toEqual([]);
-  return docs.map((d) => d.toJSON() as Doc).filter(Boolean);
-}
-
-describe.each(K8S_TARGETS)('%s: platform-model resources', (target) => {
-  it('every document in the platform-model files carries the label, and nothing else does', () => {
-    const files = PM_FILES(target);
-    expect(files).toContain('platform-model.yaml');
-    for (const f of files) for (const d of yamlDocs<Doc>(`${target}/k8s/${f}`)) expect([f, d.kind, labelled(d)]).toEqual([f, d.kind, true]);
-    const others = readdirSync(join(REPO_ROOT, target, 'k8s')).filter((f) => f.endsWith('.yaml') && !files.includes(f));
-    for (const f of others) for (const d of yamlDocs<Doc>(`${target}/k8s/${f}`)) expect([f, d.metadata?.name, labelled(d)]).toEqual([f, d.metadata?.name, false]);
+describe.each(K8S_TARGETS)('%s: the Platform model is env only', (target) => {
+  it('ships no platform-model workload, and the kustomization lists none', () => {
+    expect(readdirSync(join(REPO_ROOT, target, 'k8s')).filter((f) => /^platform-model/.test(f))).toEqual([]);
+    expect(read(`${target}/k8s/kustomization.yaml`)).not.toMatch(/platform-model/);
+    for (const f of readdirSync(join(REPO_ROOT, target, 'k8s')).filter((x) => x.endsWith('.yaml'))) {
+      for (const d of yamlDocs<Doc>(`${target}/k8s/${f}`)) {
+        expect([f, d.metadata?.name, d.metadata?.labels?.[LABEL] === 'platform-model' || /^platform-model(-up|-down)?$/.test(d.metadata?.name ?? '')])
+          .toEqual([f, d.metadata?.name, false]);
+      }
+    }
   });
 
-  it('the kustomization lists them (the filter, not the file list, decides)', () => {
-    for (const f of PM_FILES(target)) expect(read(`${target}/k8s/kustomization.yaml`)).toMatch(new RegExp(`^\\s+- ${f.replace('.', '\\.')}`, 'm'));
-  });
-
-  it('the rendered stream has ALL of them for self-hosted and NONE for Bedrock or disabled', () => {
-    const all = parseAllDocuments(stream(target)).map((d) => d.toJSON() as Doc).filter(Boolean);
-    const expected = all.filter(labelled).length;
-    expect(expected).toBeGreaterThanOrEqual(5);
-    const kept = filtered(stream(target), 'true');
-    expect(kept.filter(labelled)).toHaveLength(expected);
-    expect(kept).toHaveLength(all.length);
-    const dropped = filtered(stream(target), 'false');
-    expect(dropped.filter(labelled)).toEqual([]);
-    expect(dropped).toHaveLength(all.length - expected);
-  });
-
-  it('the apply runs the filter and, off self-hosted, deletes what an earlier apply left', () => {
+  it('the apply has no platform-model filter or prune, and takes no self-hosted argument', () => {
     const res = read('deploy/bin/k8s-resources.sh');
-    const apply = res.slice(res.indexOf('pb_apply_manifests() {'), res.indexOf('\n}\n', res.indexOf('pb_apply_manifests() {')));
-    expect(apply).toMatch(/\| pb_platform_model_filter "\$_pm" \|/);
-    expect(apply).toMatch(/pb_platform_model_prune/);
-    const script = { 'deploy/aws/eks': 'deploy/aws/eks/bin/setup.sh', 'deploy/aws/ec2': 'deploy/aws/ec2/bin/startup.sh', 'deploy/local/minikube': 'deploy/local/minikube/bin/setup.sh' }[target];
-    // Line continuations folded: eks spreads the call over three lines.
-    expect(read(script).replace(/\\\n\s*/g, ' ')).toMatch(/pb_apply_manifests "\$K8S_DIR"[^\n]*"\$PB_PLATFORM_MODEL_SELF_HOSTED"$/m);
+    expect(res).not.toMatch(/pb_platform_model_(filter|prune|lean_check)/);
+    expect(read(K8S_SCRIPT[target]!).replace(/\\\n\s*/g, ' ')).toMatch(/pb_apply_manifests "\$K8S_DIR" .* ("\$LEAN"|0)$/m);
   });
 
   it('the platform-model-env ConfigMap is built before the apply', () => {
-    const script = { 'deploy/aws/eks': 'deploy/aws/eks/bin/setup.sh', 'deploy/aws/ec2': 'deploy/aws/ec2/bin/startup.sh', 'deploy/local/minikube': 'deploy/local/minikube/bin/setup.sh' }[target];
-    const s = read(script);
+    const s = read(K8S_SCRIPT[target]!);
     expect(s).toMatch(/pb_platform_model_resources "\$ENV_FILE" (eks|ec2|minikube)/);
     expect(s.indexOf('pb_platform_model_resources')).toBeLessThan(s.indexOf('pb_apply_manifests "$K8S_DIR"'));
   });
 });
 
-describe('pb_platform_model_prune', () => {
-  it('deletes every labelled kind the platform-model files ship, PersistentVolumes included', () => {
-    const dir = tmp('pm-prune-');
-    writeFileSync(join(dir, 'kubectl'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$LOG"\n'); chmodSync(join(dir, 'kubectl'), 0o755);
-    const r = spawnSync('bash', ['-c', `. "${K8S_RES}" >/dev/null 2>&1; PB_KUBECTL="${dir}/kubectl" PB_NAMESPACE=pipeline-builder pb_platform_model_prune`],
-      { encoding: 'utf-8', env: { ...process.env, LOG: join(dir, 'log') } });
-    expect(r.status).toBe(0);
-    const calls = readFileSync(join(dir, 'log'), 'utf-8');
-    expect(calls).toMatch(/delete deploy,svc,sa,cronjob,role,rolebinding,pvc,networkpolicy,authorizationpolicy -n pipeline-builder -l app\.kubernetes\.io\/component=platform-model --ignore-not-found/);
-    expect(calls).toMatch(/delete pv -l app\.kubernetes\.io\/component=platform-model --ignore-not-found/);
-    // Covers every kind the files actually contain.
-    const short: Record<string, string> = { Deployment: 'deploy', Service: 'svc', ServiceAccount: 'sa', CronJob: 'cronjob', Role: 'role', RoleBinding: 'rolebinding', PersistentVolumeClaim: 'pvc', NetworkPolicy: 'networkpolicy', AuthorizationPolicy: 'authorizationpolicy', PersistentVolume: 'pv' };
-    for (const t of K8S_TARGETS) for (const f of PM_FILES(t)) for (const d of yamlDocs<Doc>(`${t}/k8s/${f}`)) expect([t, d.kind, !!short[d.kind]]).toEqual([t, d.kind, true]);
-  });
-});
-
-describe('eks: the model volume and the GPU pool', () => {
-  it('the model PVC uses its own StorageClass that DELETES its volume (the weights can be pulled again)', () => {
-    const pvc = yamlDocs<Doc>('deploy/aws/eks/k8s/platform-model.yaml').find((d) => d.kind === 'PersistentVolumeClaim')!;
-    const sc = yamlDocs<Doc>('deploy/aws/eks/k8s/storageclasses.yaml').find((d) => d.metadata.name === pvc.spec.storageClassName)!;
-    expect(pvc.spec.storageClassName).not.toBe('pb-ebs');
-    expect(sc.reclaimPolicy).toBe('Delete');
-    expect(sc.provisioner).toBe('ebs.csi.eks.amazonaws.com');
-    expect(sc.volumeBindingMode).toBe('WaitForFirstConsumer');
-  });
-
-  it('the GPU NodePool stays applied always (an empty pool costs nothing) and the model selects it', () => {
-    const pools = yamlDocs<Doc>('deploy/aws/eks/cluster/nodepool.yaml').filter((d) => d.kind === 'NodePool').map((d) => d.metadata.name);
-    expect(pools).toContain('platform-model-gpu');
-    expect(read('deploy/aws/eks/bin/setup.sh')).toMatch(/^kubectl apply -f "\$DEPLOY_DIR\/cluster\/nodepool\.yaml"$/m);
-    const dep = yamlDocs<Doc>('deploy/aws/eks/k8s/platform-model.yaml').find((d) => d.kind === 'Deployment')!;
-    expect(dep.spec.template.spec.nodeSelector).toEqual({ 'pipeline-builder/pool': 'platform-model-gpu' });
+describe('eks: no model storage or GPU capacity', () => {
+  it('no pb-model-ebs StorageClass and no platform-model-gpu NodePool', () => {
+    expect(yamlDocs<Doc>('deploy/aws/eks/k8s/storageclasses.yaml').map((d) => d.metadata.name)).not.toContain('pb-model-ebs');
+    expect(yamlDocs<Doc>('deploy/aws/eks/cluster/nodepool.yaml').filter((d) => d.kind === 'NodePool').map((d) => d.metadata.name)).not.toContain('platform-model-gpu');
   });
 });
 
@@ -575,11 +465,12 @@ describe('eks phase 5: the Bedrock grant is gated on the Platform model being Be
     expect(JSON.stringify(doc)).not.toMatch(/aws-marketplace:|bedrock:\*|"Resource":"\*"/);
   });
 
-  it.each([['disabled', DISABLED], ['self-hosted', SELF_HOSTED]])('%s: grants nothing and REVOKES an earlier grant', (_label, env) => {
+  it('disabled: grants nothing and REVOKES an earlier grant', () => {
+    const env = DISABLED;
     const arns = bedrockSas().map((s) => `arn:aws:iam::123456789012:policy/pb-eks-bedrock-${s}`);
     const run = runPhase5({
       env,
-      shell: `export AI_BEDROCK_PROFILES=${HAIKU} PLATFORM_MODEL_BACKEND=bedrock`, // a stale shell must not grant
+      shell: `export AI_BEDROCK_PROFILES=${HAIKU} PLATFORM_MODEL_ENABLED=true`, // a stale shell must not grant
       fixtures: { 'iam_list-policies': arns.join('\t'), 'iam_list-entities-for-policy': 'role-a', 'iam_list-policy-versions': 'v1' },
     });
     expect(run.status).toBe(0);
@@ -684,9 +575,9 @@ const CFN_TAGS: Tags = ['Ref', 'Sub', 'If', 'Equals', 'And', 'Or', 'Not', 'Condi
 describe('ec2 template: the Bedrock grant, by CloudFormation', () => {
   const tpl = parseDocument(read('deploy/aws/ec2/template.yaml'), { customTags: CFN_TAGS }).toJSON() as Doc;
 
-  it('takes the backend, the profiles and the budget as parameters', () => {
-    expect(tpl.Parameters.PlatformModelBackend.AllowedValues).toEqual(['bedrock', 'self-hosted', 'disabled']);
-    expect(tpl.Parameters.PlatformModelBackend.Default).toBe('bedrock');
+  it('takes the on/off switch, the profiles and the budget as parameters', () => {
+    expect(tpl.Parameters.PlatformModelEnabled.AllowedValues).toEqual(['true', 'false']);
+    expect(tpl.Parameters.PlatformModelEnabled.Default).toBe('true');
     expect(tpl.Parameters.BedrockProfiles.Type).toBe('String');
     // A geographic profile only — `global.` would route anywhere in the world.
     const re = new RegExp(tpl.Parameters.BedrockProfiles.AllowedPattern);
@@ -696,11 +587,11 @@ describe('ec2 template: the Bedrock grant, by CloudFormation', () => {
     expect(tpl.Parameters.PlatformModelMonthlyBudgetUsd).toBeDefined();
   });
 
-  it('the policy exists only for backend=bedrock and grants models only THROUGH the profiles', () => {
+  it('the policy exists only while the Platform model is on, and grants models only THROUGH the profiles', () => {
     const policy = Object.values(tpl.Resources as Record<string, Doc>).find((r) => r.Type === 'AWS::IAM::Policy' && r.Properties.PolicyName === 'pipeline-builder-bedrock')!;
     expect(policy).toBeDefined();
-    expect(policy.Condition).toBe('PlatformModelIsBedrock');
-    expect(tpl.Conditions.PlatformModelIsBedrock).toEqual({ Equals: [{ Ref: 'PlatformModelBackend' }, 'bedrock'] });
+    expect(policy.Condition).toBe('PlatformModelOn');
+    expect(tpl.Conditions.PlatformModelOn).toEqual({ Equals: [{ Ref: 'PlatformModelEnabled' }, 'true'] });
     const [profiles, models] = policy.Properties.PolicyDocument.Statement as Doc[];
     const actions = ['bedrock:InvokeModel', 'bedrock:InvokeModelWithResponseStream'];
     expect(profiles!.Action).toEqual(actions);
@@ -711,7 +602,7 @@ describe('ec2 template: the Bedrock grant, by CloudFormation', () => {
     expect(JSON.stringify(policy)).not.toMatch(/aws-marketplace|"bedrock:\*"/);
   });
 
-  it('requires profiles when the backend is Bedrock (bin/setup.sh derives them from the region)', () => {
+  it('requires profiles while the Platform model is on (bin/setup.sh derives them from the region)', () => {
     const rule = tpl.Rules.BedrockNeedsProfiles;
     expect(JSON.stringify(rule)).toContain('BedrockProfiles');
     expect(read('deploy/aws/ec2/bin/setup.sh')).toMatch(/"BedrockProfiles=\$\{BEDROCK_PROFILES\}"/);
@@ -728,22 +619,21 @@ describe('ec2 template: the Bedrock grant, by CloudFormation', () => {
 
   it('UserData hands the choice to bootstrap.sh, which persists it to .env', () => {
     const text = read('deploy/aws/ec2/template.yaml');
-    expect(text).toContain('export PLATFORM_MODEL_BACKEND="${PlatformModelBackend}"');
+    expect(text).toContain('export PLATFORM_MODEL_ENABLED="${PlatformModelEnabled}"');
     expect(text).toContain('export AI_BEDROCK_PROFILES="${BedrockProfiles}"');
     const boot = read('deploy/aws/ec2/bin/bootstrap.sh');
     expect(boot).toMatch(/_pb_set_env_value "\$DEPLOY_DIR\/\.env" AI_BEDROCK_PROFILES/);
-    expect(boot).toMatch(/_pb_set_env_value "\$DEPLOY_DIR\/\.env" PLATFORM_MODEL_BACKEND/);
     expect(boot).toMatch(/_pb_set_env_value "\$DEPLOY_DIR\/\.env" PLATFORM_MODEL_ENABLED/);
     expect(boot.indexOf('_pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES')).toBeLessThan(boot.indexOf('pb_check_ai_env "$DEPLOY_DIR/.env" ec2'));
   });
 
-  it('says nothing about a GPU (ec2 runs the 1.5B on the CPU)', () => {
-    for (const f of ['deploy/aws/ec2/template.yaml', 'deploy/aws/ec2/k8s/platform-model.yaml', 'deploy/aws/ec2/k8s/platform-model-schedule.yaml', 'deploy/aws/ec2/.env.example']) {
+  it('says nothing about a GPU', () => {
+    for (const f of ['deploy/aws/ec2/template.yaml', 'deploy/aws/ec2/.env.example']) {
       expect([f, read(f).match(/\bGPU\b/g)]).toEqual([f, null]);
     }
   });
 
-  it('LEAN no longer strips anything AI: the backend decides', () => {
+  it('LEAN strips nothing AI', () => {
     expect(read('deploy/bin/k8s-resources.sh')).not.toMatch(/_strip_ask_env|extra-names/);
     expect(read('deploy/aws/ec2/bin/startup.sh')).not.toMatch(/"\$LEAN" platform-model/);
   });
@@ -774,7 +664,7 @@ const LOCAL_BEDROCK = BEDROCK + AWS_KEYS;
 
 describe('the Bedrock proxy URL: message on every target, plugin on ec2', () => {
   it.each([['eks', BEDROCK, PROXY], ['ec2', BEDROCK, PROXY], ['minikube', LOCAL_BEDROCK, PROXY], ['docker', LOCAL_BEDROCK, DOCKER_PROXY]])(
-    'reaches message on %s for backend=bedrock (that target\'s ask-agent address)', (target, env, url) => {
+    'reaches message on %s while the Platform model is on (that target\'s ask-agent address)', (target, env, url) => {
       const r = resolve(env, target);
       expect([r.stderr, r.status]).toEqual(['', 0]);
       expect(r.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe(url);
@@ -782,8 +672,9 @@ describe('the Bedrock proxy URL: message on every target, plugin on ec2', () => 
       expect(r.plugin).toEqual(target === 'ec2' ? { PLATFORM_MODEL_BEDROCK_PROXY_URL: PROXY } : {});
     });
 
-  it.each([['ec2', SELF_HOSTED], ['ec2', DISABLED], ['eks', SELF_HOSTED], ['minikube', DISABLED], ['docker', SELF_HOSTED]])(
-    'reaches nobody on %s for %j (no Bedrock to proxy)', (target, env) => {
+  it.each(['ec2', 'eks', 'minikube', 'docker'])(
+    'reaches nobody on %s with the Platform model off (no Bedrock to proxy)', (target) => {
+      const env = DISABLED;
       const r = resolve(env, target);
       expect(r.status).toBe(0);
       expect(r.message.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBeUndefined();
@@ -798,7 +689,7 @@ describe('the Bedrock proxy URL: message on every target, plugin on ec2', () => 
 });
 
 describe('the proxy itself has AWS credentials (docker / minikube: the .env keys)', () => {
-  it.each(['minikube', 'docker'])('%s refuses backend=bedrock without AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY', (target) => {
+  it.each(['minikube', 'docker'])('%s refuses the Platform model without AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY', (target) => {
     for (const env of [BEDROCK, `${BEDROCK}AWS_ACCESS_KEY_ID=AKIA${'X'.repeat(16)}\n`, `${BEDROCK}AWS_SECRET_ACCESS_KEY=${'s'.repeat(40)}\n`]) {
       const r = resolve(env, target);
       expect(r.status).not.toBe(0);
@@ -870,7 +761,7 @@ const egressOpenTo = (target: string, app: string) => yamlDocs<Doc>(`${target}/k
     && !(d.spec.podSelector.matchExpressions?.[0]?.values ?? []).includes(app)
     && (d.spec.egress ?? []).some((r: Doc) => (r.to ?? []).some((t: Doc) => t.podSelector && Object.keys(t.podSelector).length === 0)));
 
-describe.each(K8S_TARGETS)('%s: message and plugin reach the proxy, message reaches the self-hosted model', (target) => {
+describe.each(K8S_TARGETS)('%s: message and plugin reach the proxy', (target) => {
   it('ask-agent admits message on :3000 (NetworkPolicy + mesh), and message may egress in-namespace', () => {
     expect(admitsIngress(target, 'networkpolicy.yaml', 'ask-agent', 'message', 3000)).toBe(true);
     expect(meshAdmits(target, 'istio.yaml', 'ask-agent', 'message', '3000')).toBe(true);
@@ -881,11 +772,6 @@ describe.each(K8S_TARGETS)('%s: message and plugin reach the proxy, message reac
     const ec2 = target === 'deploy/aws/ec2';
     expect(admitsIngress(target, 'networkpolicy.yaml', 'ask-agent', 'plugin', 3000)).toBe(ec2);
     expect(meshAdmits(target, 'istio.yaml', 'ask-agent', 'plugin', '3000')).toBe(ec2);
-  });
-
-  it('platform-model admits message on :11434 (NetworkPolicy + mesh), labelled so a switch away prunes it', () => {
-    expect(admitsIngress(target, 'platform-model.yaml', 'platform-model', 'message', 11434)).toBe(true);
-    expect(meshAdmits(target, 'platform-model.yaml', 'platform-model', 'message', '11434')).toBe(true);
   });
 
   it('plugin never reaches IMDS', () => {
@@ -928,7 +814,7 @@ describe('OFFERS_SENTIMENT_*: message only', () => {
     expect(msg.OFFERS_SENTIMENT_ENABLED).toBe('${OFFERS_SENTIMENT_ENABLED:-true}');
     expect(msg.OFFERS_SENTIMENT_MAX_PER_HOUR).toBe('${OFFERS_SENTIMENT_MAX_PER_HOUR:-200}');
     expect(msg.PLATFORM_MODEL_BEDROCK_PROXY_URL).toBe('${PLATFORM_MODEL_BEDROCK_PROXY_URL:-}');
-    for (const k of ['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'AI_BEDROCK_PROFILES', 'OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_MODELS']) expect(Object.keys(msg)).toContain(k);
+    for (const k of ['PLATFORM_MODEL_ENABLED', 'AI_BEDROCK_PROFILES', 'PLATFORM_MODEL_SCHEDULE_ENABLED']) expect(Object.keys(msg)).toContain(k);
     for (const [name, svc] of Object.entries(compose.services as Record<string, Doc>)) {
       if (name === 'message') continue;
       for (const k of Object.keys(svc.environment ?? {})) expect([name, k, /^(OFFERS_SENTIMENT_|PLATFORM_MODEL_BEDROCK_PROXY_URL$)/.test(k)]).toEqual([name, k, false]);
@@ -967,9 +853,8 @@ describe('docker compose: the platform anchor', () => {
   it('passes AWS_REGION, AWS_SESSION_TOKEN and the platform settings to pipeline, plugin and ask-agent', () => {
     for (const s of SERVICES) {
       const want = [
-        'AWS_REGION', 'AWS_SESSION_TOKEN', 'PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'AI_BEDROCK_PROFILES',
+        'AWS_REGION', 'AWS_SESSION_TOKEN', 'PLATFORM_MODEL_ENABLED', 'AI_BEDROCK_PROFILES',
         'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN',
-        'OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_MODELS',
       ];
       expect([s, Object.keys(compose.services[s].environment)]).toEqual([s, expect.arrayContaining(want)]);
     }
@@ -977,19 +862,15 @@ describe('docker compose: the platform anchor', () => {
 
   it('keeps the platform settings out of the shared x-ai-env, and away from reporting', () => {
     expect(Object.keys(raw['x-ai-env'])).not.toEqual(expect.arrayContaining(['PLATFORM_MODEL_ENABLED']));
-    for (const k of Object.keys(raw['x-ai-env'])) expect([k, /^(PLATFORM_MODEL_|AI_BEDROCK_PROFILES|OPENAI_COMPATIBLE_)/.test(k)]).toEqual([k, false]);
-    for (const k of Object.keys(compose.services.reporting.environment)) expect(['reporting', k, /^(PLATFORM_MODEL_|AI_BEDROCK_PROFILES|OPENAI_COMPATIBLE_)/.test(k)]).toEqual(['reporting', k, false]);
+    for (const k of Object.keys(raw['x-ai-env'])) expect([k, /^(PLATFORM_MODEL_|AI_BEDROCK_PROFILES)/.test(k)]).toEqual([k, false]);
+    for (const k of Object.keys(compose.services.reporting.environment)) expect(['reporting', k, /^(PLATFORM_MODEL_|AI_BEDROCK_PROFILES)/.test(k)]).toEqual(['reporting', k, false]);
   });
 
-  it('runs the platform-model service under the platform-model profile', () => {
-    expect(compose.services['platform-model'].profiles).toEqual(['platform-model']);
-  });
-
-  it('setup.sh starts the profile exactly for backend=self-hosted, and refuses a mismatch', () => {
-    const s = read('deploy/local/docker/bin/setup.sh');
-    expect(s).toMatch(/--profile platform-model/);
-    expect(s).toMatch(/PB_PLATFORM_MODEL_SELF_HOSTED/);
-    expect(s).toMatch(/COMPOSE_PROFILES[\s\S]*platform-model[\s\S]*ERROR/);
+  it('runs no model server: no platform-model service, profile or volume', () => {
+    expect(compose.services['platform-model']).toBeUndefined();
+    expect(Object.keys(raw.volumes ?? {}).filter((v) => /platform-model|model-cache/.test(v))).toEqual([]);
+    for (const [name, svc] of Object.entries(compose.services as Record<string, Doc>)) expect([name, svc.profiles]).toEqual([name, undefined]);
+    expect(read('deploy/local/docker/bin/setup.sh')).not.toMatch(/--profile|COMPOSE_PROFILES|PB_COMPOSE_PROFILE_ARGS/);
   });
 });
 
@@ -1006,6 +887,18 @@ describe('the removed names are gone from every deploy file', () => {
   it('no alert, promtool case or dashboard is left on the failover series (one backend has nothing to fail over to)', () => {
     const r = spawnSync('git', ['grep', '--untracked', '-l', '-E', 'ai_failover_total|AskFailoverHigh', '--', 'deploy'], { cwd: REPO_ROOT, encoding: 'utf-8' });
     expect(r.stdout.split('\n').filter(Boolean)).toEqual([]);
+  });
+
+  it('no deploy file or contract test names the self-hosted model, its settings or its resources', () => {
+    const pattern = 'self-hosted|openai-compatible|OPENAI_COMPATIBLE|PLATFORM_MODEL_BACKEND|PlatformModelBackend|platform-model-gpu|pb-model-ebs|qwen|ollama|PLATFORM_MODEL_PROBE|platform-model-scaler|PlatformModelNotReady|PLATFORM_MODEL_SCALE_|PLATFORM_MODEL_SCHEDULE_SUSPEND|PB_PLATFORM_MODEL_SELF_HOSTED|PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS';
+    const paths = ['deploy', 'test/deploy-contracts', 'scripts', ':!test/deploy-contracts/test/platform-model-contract.test.ts'];
+    const r = spawnSync('git', ['grep', '--untracked', '-n', '-I', '-i', '-E', pattern, '--', ...paths], { cwd: REPO_ROOT, encoding: 'utf-8' });
+    // Unrelated uses of the word, each named: a self-hosted DORA incident feed,
+    // docs fonts served by us rather than a CDN, the product's own description,
+    // a self-hosted GitLab instance, plugin publishing on a self-hosted install,
+    // and the proof-of-work challenges the plugin service serves itself.
+    const UNRELATED = /DORA incident feed \(self-hosted single-tenant\)|\(self-hosted vs CDN\)|description: "Self-hosted platform for standing up|\(self-hosted: Admin → Applications\)|for self-hosted GitLab$|Off by default for self-hosted$|HMAC key for the self-hosted proof-of-work challenges\./;
+    expect(r.stdout.split('\n').filter(Boolean).filter((l) => !UNRELATED.test(l))).toEqual([]);
   });
 
   it.each(['deploy/aws/eks', 'deploy/aws/ec2', 'deploy/local/minikube', 'deploy/local/docker'])('%s pages on Platform-model AI errors only (key_source="platform")', (target) => {

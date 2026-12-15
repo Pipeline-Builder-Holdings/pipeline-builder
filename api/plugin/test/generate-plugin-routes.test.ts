@@ -497,7 +497,7 @@ describe('Platform model selection on the plugin routes', () => {
 });
 
 // POST /generate answers once the whole model call is done; the server-wide 25s
-// deadline would answer 503 while a self-hosted model is still working.
+// deadline would answer 503 while a slower model is still working.
 describe('AI route deadline', () => {
   const layerFor = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path && l.route?.methods.post);
 

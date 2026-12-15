@@ -43,9 +43,8 @@ const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', mess
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   tool: (def: unknown) => def,
   buildGroundingContext: (hits: Array<{ doc: { title?: string; text: string } }>) => hits.map((h) => `${h.doc.title}: ${h.doc.text}`).join('\n'),
-  // The citation contract and the fitter, reduced (their behaviour is ai-core's suite).
+  // The citation contract, reduced (its behaviour is ai-core's suite).
   askSources: (hits: Array<{ doc: { id: string; title?: string; url?: string } }>) => hits.map((h) => ({ id: h.doc.id, doc: h.doc.id.split('#')[0], title: h.doc.title, url: `${h.doc.url}#${h.doc.id.split('#')[1]}` })),
-  fitAskPrompt: (o: { budgetChars?: number; hits: unknown[] }) => ({ history: [], hits: o.budgetChars === undefined ? o.hits : o.hits.slice(0, Math.floor(o.budgetChars / 100)) }),
   asPromptData: (text: string | null | undefined, max: number) => JSON.stringify((text ?? '').slice(0, max)),
   ASK_TOP_K: 8,
   streamText: mockStreamText,
@@ -152,12 +151,6 @@ describe('buildAgentTools — docs + catalog reads', () => {
     expect(String(out.context)).toContain('Deploy steps here.');
     expect(out.sources).toEqual([{ id: 'deployment.md#x', doc: 'deployment.md', title: 'Deploy', url: 'docs/deployment#x' }]);
     expect(onRetrieval).toHaveBeenCalledWith(1);
-  });
-
-  it('answer_how_to trims its chunks to the turn\'s retrieval budget when the model declares a window', async () => {
-    search.mockReturnValueOnce([1, 2, 3].map((i) => ({ doc: { id: `d${i}.md#s`, title: `D${i}`, url: `docs/d${i}`, text: 't' }, score: 4 - i })));
-    const out = await makeTools({ retrievalBudgetChars: () => 200 }).answer_how_to.execute({ query: 'q' }, {});
-    expect((out.sources as unknown[]).length).toBe(2);
   });
 
   it('list_pipelines reads ONE bounded page of the catalog fields, not every pipeline whole', async () => {
@@ -895,27 +888,10 @@ describe('create proposals', () => {
     expect(String(out.error)).not.toContain('400');
   });
 
-  it('a refused repository read keeps its code and allowlisted details, for the create dialog\'s read prompt (QA 2026-12-07)', async () => {
+  it('a refused repository read keeps its code and allowlisted details, for the card (QA 2026-12-07)', async () => {
     pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 400', 400, 'REPOSITORY_NOT_ACCESSIBLE', { storedToken: { available: true } }));
     const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
     expect(out).toMatchObject({ kind: 'pipeline', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } });
-  });
-
-  it('a read the person chose that failed (409 REPOSITORY_CONNECTION_READ_FAILED) DECLINES with its code, not a crash', async () => {
-    pipeline.post.mockRejectedValue(new DownstreamError('POST /pipelines/generate/from-url -> 409', 409, 'REPOSITORY_CONNECTION_READ_FAILED', { reason: 'clone_failed' }));
-    const out = await call('propose_pipeline_from_repo', { gitUrl: 'https://github.com/o/app' });
-    expect(out).toMatchObject({ kind: 'pipeline', code: 'REPOSITORY_CONNECTION_READ_FAILED', details: { reason: 'clone_failed' }, error: expect.stringContaining('couldn\'t clone') });
-  });
-
-  it('forwards the request\'s read choice to the generator, never from the model', async () => {
-    pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
-    const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
-    const tools = makeTools({ defaults: { repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1' } });
-    await tools.propose_pipeline_from_repo.execute({ gitUrl: 'https://github.com/o/app' }, {});
-    expect(pipeline.post).toHaveBeenCalledWith('/pipelines/generate/from-url', {
-      gitUrl: 'https://github.com/o/app', provider: 'anthropic', model: 'claude-sonnet-5', repoRead: 'connection', connectionArn: arn, runnerId: 'r1', region: 'us-east-1',
-    }, GEN);
-    expect(Object.keys(tools.propose_pipeline_from_repo.inputSchema.shape ?? {})).toEqual(['gitUrl']);
   });
 
   it.each(['propose_pipeline_from_repo', 'propose_plugin_from_repo'])('%s DECLINES a refused URL (400 VALIDATION_ERROR) saying what URL to give', async (toolName) => {
@@ -1737,14 +1713,14 @@ describe('edge cases', () => {
   it('a delegated generation follows the CURRENT selection, so a failed-over turn does not pin its drafts to the failed provider', async () => {
     pipeline.get.mockResolvedValue({ data: {} });
     pipeline.post.mockResolvedValue({ data: { props: { project: 'p' } } });
-    let current = { model: { id: 'm' }, provider: 'openai-compatible', modelId: 'qwen3', keySource: 'platform' };
+    let current = { model: { id: 'm' }, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-4-5', keySource: 'platform' };
     const tools = makeTools({ selection: () => current as never });
     await tools.propose_pipeline.execute({ prompt: 'x' }, {});
     current = { model: { id: 'm2' }, provider: 'bedrock', modelId: 'us.anthropic.claude-sonnet-5-5', keySource: 'platform' };
     await tools.propose_pipeline.execute({ prompt: 'y' }, {});
     const generated = pipeline.post.mock.calls.filter((c: unknown[]) => c[0] === '/pipelines/generate').map((c: unknown[]) => c[1]);
     expect(generated).toEqual([
-      { prompt: 'x', provider: 'openai-compatible', model: 'qwen3' },
+      { prompt: 'x', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5' },
       { prompt: 'y', provider: 'bedrock', model: 'us.anthropic.claude-sonnet-5-5' },
     ]);
   });

@@ -79,11 +79,6 @@
       "type": "runtime"
     },
     {
-      "name": "@ai-sdk/openai-compatible",
-      "version": "3.0.98",
-      "type": "runtime"
-    },
-    {
       "name": "@ai-sdk/openai",
       "version": "4.0.127",
       "type": "runtime"

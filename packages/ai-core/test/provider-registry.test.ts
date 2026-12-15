@@ -4,9 +4,9 @@
 /**
  * The provider registry and model resolution.
  *
- *  - A SERVICE (after `readEveryAiCoreSetting`) registers ONLY the Platform model
- *    of the chosen backend: `platform-bedrock` (the deployment's IAM role, models =
- *    AI_BEDROCK_PROFILES) or `openai-compatible`. Never an env key.
+ *  - A SERVICE (after `readEveryAiCoreSetting`) registers ONLY the Platform model,
+ *    `platform-bedrock` (the deployment's IAM role, models = AI_BEDROCK_PROFILES).
+ *    Never an env key.
  *  - The CLI (no service start-up) keeps registering env-key providers.
  *  - BYOK Amazon Bedrock (`amazon-bedrock`) is a separate provider that only ever
  *    takes a customer's long-term key and a region, and can never fall back to SigV4.
@@ -23,21 +23,18 @@ const mockOpenAIFactory = mockFactory('openai');
 const mockGoogleFactory = mockFactory('google');
 const mockXaiFactory = mockFactory('xai');
 const mockBedrockFactory = mockFactory('amazon-bedrock');
-const mockCompatFactory = mockFactory('openai-compatible');
 
 const createAnthropic = jest.fn((_opts?: unknown) => mockAnthropicFactory);
 const createOpenAI = jest.fn((_opts?: unknown) => mockOpenAIFactory);
 const createGoogleGenerativeAI = jest.fn((_opts?: unknown) => mockGoogleFactory);
 const createXai = jest.fn((_opts?: unknown) => mockXaiFactory);
 const createAmazonBedrock = jest.fn((_opts?: unknown) => mockBedrockFactory);
-const createOpenAICompatible = jest.fn((_opts?: unknown) => mockCompatFactory);
 
 jest.unstable_mockModule('@ai-sdk/anthropic', () => ({ createAnthropic }));
 jest.unstable_mockModule('@ai-sdk/openai', () => ({ createOpenAI }));
 jest.unstable_mockModule('@ai-sdk/google', () => ({ createGoogleGenerativeAI }));
 jest.unstable_mockModule('@ai-sdk/xai', () => ({ createXai }));
 jest.unstable_mockModule('@ai-sdk/amazon-bedrock', () => ({ createAmazonBedrock }));
-jest.unstable_mockModule('@ai-sdk/openai-compatible', () => ({ createOpenAICompatible }));
 
 const credentialChain = jest.fn<AnyFn>();
 const fromNodeProviderChain = jest.fn((_opts?: unknown) => credentialChain);
@@ -47,9 +44,8 @@ const ENV_KEYS = [
   'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'XAI_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK',
   'AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_ACCESS_KEY_ID', 'AWS_PROFILE', 'AWS_WEB_IDENTITY_TOKEN_FILE',
   'AWS_CONTAINER_CREDENTIALS_FULL_URI', 'AWS_CONTAINER_CREDENTIALS_RELATIVE_URI',
-  'PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'AI_BEDROCK_PROFILES',
+  'PLATFORM_MODEL_ENABLED', 'AI_BEDROCK_PROFILES',
   'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN',
-  'OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_MODELS', 'OPENAI_COMPATIBLE_NAME', 'OPENAI_COMPATIBLE_API_KEY', 'OPENAI_COMPATIBLE_CONTEXT_TOKENS',
   'PLATFORM_MODEL_BEDROCK_PROXY_URL', 'SERVICE_NAME',
 ];
 
@@ -73,20 +69,8 @@ const SONNET = 'us.anthropic.claude-sonnet-5-5';
 function bedrockPlatform(extra: Record<string, string> = {}): void {
   Object.assign(process.env, {
     PLATFORM_MODEL_ENABLED: 'true',
-    PLATFORM_MODEL_BACKEND: 'bedrock',
     AWS_REGION: 'us-east-1',
     AI_BEDROCK_PROFILES: `${HAIKU},${SONNET}`,
-    PLATFORM_MODEL_SCHEDULE_ENABLED: 'false',
-    ...extra,
-  });
-}
-
-function selfHostedPlatform(extra: Record<string, string> = {}): void {
-  Object.assign(process.env, {
-    PLATFORM_MODEL_ENABLED: 'true',
-    PLATFORM_MODEL_BACKEND: 'self-hosted',
-    OPENAI_COMPATIBLE_BASE_URL: 'http://platform-model:12434/v1',
-    OPENAI_COMPATIBLE_MODELS: 'qwen2.5:1.5b|Qwen 2.5 1.5B',
     PLATFORM_MODEL_SCHEDULE_ENABLED: 'false',
     ...extra,
   });
@@ -117,15 +101,15 @@ beforeEach(() => {
 });
 afterAll(() => { process.env = originalEnv; });
 
-describe('registry: a service registers only the chosen Platform model backend', () => {
+describe('registry: a service registers only the Platform model', () => {
   it('nothing when the Platform model is disabled — an env key is ignored, never registered', async () => {
     process.env.ANTHROPIC_API_KEY = 'x'.repeat(24);
     const { getAvailableProviders } = await serviceImport();
     expect(getAvailableProviders()).toEqual([]);
   });
 
-  it('backend=bedrock → platform-bedrock only, models exactly AI_BEDROCK_PROFILES with catalog names', async () => {
-    bedrockPlatform({ OPENAI_COMPATIBLE_BASE_URL: 'http://platform-model:12434/v1' });
+  it('PLATFORM_MODEL_ENABLED=true → platform-bedrock only, models exactly AI_BEDROCK_PROFILES with catalog names', async () => {
+    bedrockPlatform();
     const { getAvailableProviders } = await serviceImport();
     expect(getAvailableProviders()).toEqual([{
       id: 'platform-bedrock',
@@ -150,17 +134,6 @@ describe('registry: a service registers only the chosen Platform model backend',
     const { getAvailableProviders, getProviderModels } = await serviceImport();
     expect(getAvailableProviders()[0]!.models.map((m) => m.id)).toEqual(['eu.anthropic.claude-haiku-5-5', 'eu.anthropic.claude-sonnet-5-5']);
     expect(getProviderModels('platform-bedrock').map((m) => m.id)).toEqual(['eu.anthropic.claude-haiku-5-5', 'eu.anthropic.claude-sonnet-5-5']);
-  });
-
-  it('backend=self-hosted → openai-compatible only, even with AWS credentials around', async () => {
-    selfHostedPlatform({ AWS_REGION: 'us-east-1', AWS_WEB_IDENTITY_TOKEN_FILE: '/var/run/token' });
-    const { getAvailableProviders, resolveModel } = await serviceImport();
-    expect(getAvailableProviders()).toEqual([{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [{ id: 'qwen2.5:1.5b', name: 'Qwen 2.5 1.5B' }] }]);
-    resolveModel('openai-compatible', 'qwen2.5:1.5b');
-    expect(createOpenAICompatible).toHaveBeenCalledWith(expect.objectContaining({
-      baseURL: 'http://platform-model:12434/v1', name: 'openai-compatible', supportsStructuredOutputs: true,
-    }));
-    expect(createAmazonBedrock).not.toHaveBeenCalled();
   });
 
   it('BYOK amazon-bedrock is never registered — not from AWS keys, a region or a role', async () => {
@@ -268,13 +241,6 @@ describe('getProviderModels', () => {
     ]);
     expect(getProviderModels('nope')).toEqual([]);
   });
-
-  it('the self-hosted context window is read for openai-compatible only', async () => {
-    process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-    const { modelContextWindow } = await cliImport();
-    expect(modelContextWindow('openai-compatible')).toBe(8192);
-    expect(modelContextWindow('platform-bedrock')).toBeUndefined();
-  });
 });
 
 describe('createModelWithKey', () => {
@@ -297,14 +263,10 @@ describe('createModelWithKey', () => {
     expect(caught(() => createModelWithKey('anthropic', 'no-such-model', 'k'))).toMatchObject({ statusCode: 400 });
   });
 
-  it('refuses a key for either Platform model id: it is the deployment\'s, never the caller\'s', async () => {
+  it('refuses a key for the Platform model: it is the deployment\'s, never the caller\'s', async () => {
     bedrockPlatform();
     const { createModelWithKey } = await serviceImport();
     expect(caught(() => createModelWithKey('platform-bedrock', HAIKU, 'x'.repeat(24)))).toMatchObject({ statusCode: 400, message: expect.stringContaining('does not accept an API key') });
-    selfHostedPlatform();
-    const again = await serviceImport();
-    expect(caught(() => again.createModelWithKey('openai-compatible', 'qwen2.5:1.5b', 'x'.repeat(24)))).toMatchObject({ statusCode: 400, message: expect.stringContaining('does not accept an API key') });
-    expect(createOpenAICompatible).not.toHaveBeenCalled();
   });
 
   describe('BYOK Amazon Bedrock', () => {
@@ -367,34 +329,29 @@ describe('resolveModelSelection (a service)', () => {
     });
   });
 
-  it('no provider + outside the window → 409 with resumesAt (both backends)', async () => {
-    for (const setup of [bedrockPlatform, selfHostedPlatform]) {
-      for (const k of ENV_KEYS) delete process.env[k];
-      setup(WEEKDAY_WINDOW);
-      const { resolveModelSelection } = await serviceImport();
-      expect(caught(() => resolveModelSelection({}, CLOSED))).toMatchObject({
-        statusCode: 409,
-        code: 'AI_PROVIDER_REQUIRED',
-        message: 'The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.',
-        details: { resumesAt: '2026-12-14T12:45:00.000Z' },
-      });
-      expect(resolveModelSelection({}, OPEN)).toMatchObject({ keySource: 'platform' });
-    }
+  it('no provider + outside the window → 409 with resumesAt', async () => {
+    bedrockPlatform(WEEKDAY_WINDOW);
+    const { resolveModelSelection } = await serviceImport();
+    expect(caught(() => resolveModelSelection({}, CLOSED))).toMatchObject({
+      statusCode: 409,
+      code: 'AI_PROVIDER_REQUIRED',
+      message: 'The platform model is off right now (back at 07:45 EST) — choose an AI provider and key.',
+      details: { resumesAt: '2026-12-14T12:45:00.000Z' },
+    });
+    expect(resolveModelSelection({}, OPEN)).toMatchObject({ keySource: 'platform' });
   });
 
-  it('a NAMED Platform model outside the window → 503 PLATFORM_MODEL_SCHEDULED_OFF (both backends)', async () => {
-    for (const [setup, provider] of [[bedrockPlatform, 'platform-bedrock'], [selfHostedPlatform, 'openai-compatible']] as const) {
-      for (const k of ENV_KEYS) delete process.env[k];
-      setup(WEEKDAY_WINDOW);
-      const { resolveModelSelection } = await serviceImport();
-      expect(caught(() => resolveModelSelection({ provider }, CLOSED))).toMatchObject({
-        statusCode: 503,
-        code: 'PLATFORM_MODEL_SCHEDULED_OFF',
-        message: 'The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45',
-        details: { resumesAt: '2026-12-14T12:45:00.000Z' },
-      });
-      expect(resolveModelSelection({ provider }, OPEN)).toMatchObject({ provider, keySource: 'platform' });
-    }
+  it('a NAMED Platform model outside the window → 503 PLATFORM_MODEL_SCHEDULED_OFF', async () => {
+    bedrockPlatform(WEEKDAY_WINDOW);
+    const provider = 'platform-bedrock';
+    const { resolveModelSelection } = await serviceImport();
+    expect(caught(() => resolveModelSelection({ provider }, CLOSED))).toMatchObject({
+      statusCode: 503,
+      code: 'PLATFORM_MODEL_SCHEDULED_OFF',
+      message: 'The platform model runs 07:45-17:00 EST, Monday to Friday, and is off right now; back at 07:45',
+      details: { resumesAt: '2026-12-14T12:45:00.000Z' },
+    });
+    expect(resolveModelSelection({ provider }, OPEN)).toMatchObject({ provider, keySource: 'platform' });
   });
 
   it('a NAMED Platform model while it is disabled → 409 AI_PROVIDER_REQUIRED', async () => {
@@ -444,24 +401,22 @@ describe('platformDefault', () => {
     expect(platformModelWindow()).toMatchObject({ state: 'disabled', message: 'This platform has no model of its own — choose an AI provider and key.' });
   });
 
-  it('the backend, its first model and the window when available', async () => {
+  it('the Platform model, its first profile and the window when available', async () => {
     bedrockPlatform();
     const { platformDefault } = await serviceImport();
     expect(platformDefault()).toEqual({
       provider: 'platform-bedrock',
       model: HAIKU,
-      backend: 'bedrock',
       window: { state: 'always-on', message: null, resumesAt: null, closesAt: null },
     });
   });
 
   it('inside the window carries closesAt; outside it is null with the closed window', async () => {
-    selfHostedPlatform(WEEKDAY_WINDOW);
+    bedrockPlatform(WEEKDAY_WINDOW);
     const { platformDefault, platformModelWindow } = await serviceImport();
     expect(platformDefault(OPEN)).toEqual({
-      provider: 'openai-compatible',
-      model: 'qwen2.5:1.5b',
-      backend: 'self-hosted',
+      provider: 'platform-bedrock',
+      model: HAIKU,
       window: { state: 'open', message: null, resumesAt: null, closesAt: '2026-12-14T22:00:00.000Z' },
     });
     expect(platformDefault(CLOSED)).toBeNull();

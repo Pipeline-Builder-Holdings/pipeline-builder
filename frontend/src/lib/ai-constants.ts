@@ -23,9 +23,6 @@ import {
 } from '@pipeline-builder/api-core/ai-catalog';
 export type { AIModelInfo };
 
-/** The Platform model's backend (`PLATFORM_MODEL_BACKEND`). */
-export type PlatformModelBackend = 'bedrock' | 'self-hosted';
-
 /**
  * The Platform model's schedule window, as every service's `GET …/providers`
  * reports it (ai-core `platformModelWindow()`):
@@ -56,7 +53,6 @@ export interface PlatformModelWindow {
 export interface PlatformDefault {
   provider: PlatformProviderId;
   model: string;
-  backend: PlatformModelBackend;
   window: PlatformModelWindow;
 }
 
@@ -84,36 +80,16 @@ export interface AIProviderInfo {
    * (the window's message). Never selected by default; the picker shows it disabled.
    */
   unavailable?: string;
-  /** The Platform model's backend (`platform` entries only), for its hint. */
-  backend?: PlatformModelBackend;
   /** The region saved with the organization's Amazon Bedrock key (`org` Bedrock only). */
   orgRegion?: string;
 }
 
 /**
  * Display name of the single "Platform model" entry every picker leads with: the
- * deployment's own model (Amazon Bedrock on the deployment's role, or the
- * self-hosted model), reached through whichever route can serve. Its `id` names
- * that route — {@link ASK_AGENT_PROVIDER_ID} when the create dialogs' drafts go
- * through the Ask agent (doc-grounded), else the platform provider id
- * (`platform-bedrock` / `openai-compatible`) — so the tabs pass `id`/model
- * through unchanged and branch only on {@link routesViaAskAgent}.
+ * deployment's own model (Amazon Bedrock on the deployment's role), id
+ * `platform-bedrock`, drafted on by the service the surface calls.
  */
 export const PLATFORM_MODEL_NAME = 'Platform model';
-
-/**
- * The "Platform model" entry's id while it routes through the Ask agent: the draft
- * is produced by the Ask agent (the `ask-agent` service's tool-calling loop)
- * instead of calling the pipeline/plugin generator directly. Its models are the
- * ask-agent service's Platform models, each identified by a composite
- * `provider|model` id — see {@link askAgentModelId}.
- */
-export const ASK_AGENT_PROVIDER_ID = 'ask-agent';
-
-/** True when the selected provider routes generation through the Ask agent (`streamAgentDraft`). */
-export function routesViaAskAgent(providerId: string): boolean {
-  return providerId === ASK_AGENT_PROVIDER_ID;
-}
 
 /** True for the Amazon Bedrock BYOK provider, whose own key also needs a region. */
 export function isBedrockByok(providerId: string): boolean {
@@ -126,30 +102,13 @@ export function isBedrockByok(providerId: string): boolean {
  * key reads. True for every BYOK catalog provider, Amazon Bedrock included.
  *
  * False for:
- *  - the Platform model ids (`platform-bedrock`, `openai-compatible`): the
- *    deployment's own model, which never accepts a key — a key the user typed
- *    for some vendor must never be forwarded to it;
- *  - the Ask agent route ({@link ASK_AGENT_PROVIDER_ID}), which only serves the
- *    Platform model;
+ *  - the Platform model id (`platform-bedrock`): the deployment's own model,
+ *    which never accepts a key — a key the user typed for some vendor must
+ *    never be forwarded to it;
  *  - no provider at all.
  */
 export function acceptsApiKey(providerId: string): boolean {
-  if (!providerId || providerId === ASK_AGENT_PROVIDER_ID) return false;
-  return !isPlatformProviderId(providerId);
-}
-
-/** Separator for composite Ask-agent model ids — never occurs in a provider id. */
-const ASK_AGENT_MODEL_SEP = '|';
-
-/** Build the composite model id for an Ask-agent model entry. */
-export function askAgentModelId(provider: string, model: string): string {
-  return `${provider}${ASK_AGENT_MODEL_SEP}${model}`;
-}
-
-/** Split a composite Ask-agent model id back into the real provider + model. */
-export function splitAskAgentModel(id: string): { provider: string; model: string } {
-  const i = id.indexOf(ASK_AGENT_MODEL_SEP);
-  return i < 0 ? { provider: '', model: id } : { provider: id.slice(0, i), model: id.slice(i + 1) };
+  return !!providerId && !isPlatformProviderId(providerId);
 }
 
 // ---------------------------------------------------------------------------

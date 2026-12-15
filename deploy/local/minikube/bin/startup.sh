@@ -25,9 +25,8 @@ PROFILE="pipeline-builder"
 ENV_FILE="$DEPLOY_DIR/.env"
 MK_PROFILE_DIR="${MINIKUBE_HOME:-$HOME/.minikube}/profiles/$PROFILE"
 # Resumes what setup.sh provisioned; it changes nothing. A change to
-# PLATFORM_MODEL_* (or AI_BEDROCK_PROFILES / OPENAI_COMPATIBLE_*) in .env takes
-# effect by re-running setup.sh, which rebuilds the platform-model-env ConfigMap
-# and applies (or deletes) the self-hosted platform-model.
+# PLATFORM_MODEL_* (or AI_BEDROCK_PROFILES / OFFERS_SENTIMENT_*) in .env takes
+# effect by re-running setup.sh, which rebuilds the platform-model ConfigMaps.
 #
 # (LEAN is a PROVISION-time choice — what setup.sh applied — so it has no effect
 # here; a warning below says so rather than letting it look honoured.)
@@ -81,10 +80,8 @@ kubectl wait --for=condition=Ready pod -l app=mongodb  -n "$NAMESPACE" --timeout
 # Mirrors the wait in setup.sh: `-l app` is an EXISTENCE selector, so it also
 # matches one-shot Job pods (rustfs-init), whose Ready condition stays
 # False/PodCompleted forever — without the phase filter this can never be
-# satisfied and burns the full 300s. platform-model is excluded too: its startupProbe
-# holds the pod NotReady until the model is pulled (~1GB on first run), which
-# nothing else here depends on.
-kubectl wait --for=condition=Ready pod -l 'app,app!=platform-model' -n "$NAMESPACE" \
+# satisfied and burns the full 300s.
+kubectl wait --for=condition=Ready pod -l app -n "$NAMESPACE" \
   --field-selector=status.phase!=Succeeded --timeout=300s 2>/dev/null || true
 kubectl wait --for=condition=Ready pod -l app=nginx -n "$NAMESPACE" --timeout=180s 2>/dev/null || echo "  nginx not ready"
 

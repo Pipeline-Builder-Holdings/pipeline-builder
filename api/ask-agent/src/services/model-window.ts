@@ -17,15 +17,12 @@
  *    "Use an AI provider" while the Platform model is disabled (`own-key-only`) or
  *    outside its window (`scheduled-off`) — both `requiresProvider: true`, since a
  *    turn naming no provider would be refused with 409 `AI_PROVIDER_REQUIRED`.
- *  - {@link sendAskFailure}: a self-hosted Platform model that did not answer is
- *    explained by the schedule when that is what it is
- *    (`platformModelScheduleNotice`), else the failure goes to `handleAIError`
- *    with whose key failed.
+ *  - {@link isScheduledOff}: whether a failed turn was the server's own 503
+ *    `PLATFORM_MODEL_SCHEDULED_OFF`, so it is metered apart from errors.
  */
 
-import { platformModelScheduleNotice, platformModelWindow, type ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import { ErrorCode, errorMessage, handleAIError, sendError } from '@pipeline-builder/api-core';
-import type { Response } from 'express';
+import { platformModelWindow } from '@pipeline-builder/ai-core';
+import { ErrorCode } from '@pipeline-builder/api-core';
 
 /** Why the assistant cannot answer, when it cannot. */
 export type AskUnavailableReason =
@@ -34,12 +31,7 @@ export type AskUnavailableReason =
   /** The Platform model is outside its window. Comes back by itself (`resumesAt`). */
   | 'scheduled-off'
   /** The organization's administrators switched AI features off. */
-  | 'disabled'
-  /**
-   * A live probe (`?probe=true`) found the self-hosted Platform model not
-   * answering — switched off by hand, crashed, still starting, or missing its weights.
-   */
-  | 'unreachable';
+  | 'disabled';
 
 /** The answer `GET /ask-agent/availability` serves. */
 export type AskAvailability =
@@ -58,8 +50,8 @@ export type AskAvailability =
 /**
  * Whether a turn naming NO provider can be answered right now — the Platform
  * model's window, read in `PLATFORM_MODEL_SCHEDULE_TIMEZONE`. A PREDICTION from
- * configuration (it never opens a socket); a turn that still fails is explained
- * by {@link sendAskFailure}.
+ * configuration (it never opens a socket); a turn that still fails explains
+ * itself through `handleAIError`.
  *
  * @param now - Injectable clock.
  */
@@ -82,40 +74,8 @@ export function askModelAvailability(now: Date = new Date()): AskAvailability {
 
 /**
  * True when a failed turn is the Platform model's window, not a fault: the
- * server's own 503 `PLATFORM_MODEL_SCHEDULED_OFF`, or a self-hosted model that
- * did not answer while its window is closed.
+ * server's own 503 `PLATFORM_MODEL_SCHEDULED_OFF`.
  */
-export function isScheduledOff(error: unknown, providerId: string | undefined, now: Date = new Date()): boolean {
-  if ((error as { code?: unknown } | null)?.code === ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF) return true;
-  const notice = platformModelScheduleNotice(providerId, typeof error === 'string' ? error : errorMessage(error), now);
-  return notice !== undefined && platformModelWindow(now).state === 'closed';
-}
-
-/**
- * Send an Ask failure, preferring a SCHEDULE explanation when that is what it is.
- *
- * A self-hosted Platform model with zero replicas fails at TCP, which read as
- * "Ask is broken" rather than "the model is off until 07:45";
- * `platformModelScheduleNotice` returns a sentence only for that case. Otherwise
- * the failure goes to `handleAIError` with whose key served the turn, so a 401/403
- * names the operator's Platform model grant or the customer's key correctly.
- *
- * 503 on the non-streamed path: the model is temporarily unavailable by
- * configuration. Once headers are flushed only the error TEXT can change.
- *
- * @param served - The selection that served the turn; undefined when it failed before one was resolved.
- * @param now - Injectable clock, forwarded to the notice; the routes omit it.
- */
-export function sendAskFailure(
-  res: Response,
-  error: unknown,
-  fallback: string,
-  served: Pick<ResolvedModelSelection, 'provider' | 'keySource'> | undefined,
-  now?: Date,
-): void {
-  const notice = platformModelScheduleNotice(served?.provider, typeof error === 'string' ? error : errorMessage(error), now);
-  if (!notice) return handleAIError(res, error, fallback, served?.keySource);
-  if (!res.headersSent) return sendError(res, 503, notice, ErrorCode.SERVICE_UNAVAILABLE);
-  res.write(`data: ${JSON.stringify({ type: 'error', message: notice })}\n\n`);
-  res.end();
+export function isScheduledOff(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === ErrorCode.PLATFORM_MODEL_SCHEDULED_OFF;
 }

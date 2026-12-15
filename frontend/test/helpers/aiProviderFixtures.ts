@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * `GET …/providers` responses for the AI pickers' tests : the
+ * `GET …/providers` responses for the AI pickers' tests: the
  * Platform model available (THE default), outside its window, or disabled.
  */
 
@@ -18,31 +18,28 @@ export const CLOSED_MESSAGE = 'The platform model runs 07:45-17:00 EST and is of
 const closedWindow = (resumesAt = '2099-01-01T12:45:00.000Z'): PlatformModelWindow => ({ state: 'closed', message: CLOSED_MESSAGE, resumesAt, closesAt: null });
 
 const BEDROCK_MODELS: Model[] = [{ id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }];
-const SELF_HOSTED_MODELS: Model[] = [{ id: 'qwen', name: 'Qwen 2.5 7B Instruct' }];
 
-/** The Platform model as a service lists it. */
-function platformProvider(backend: 'bedrock' | 'self-hosted' = 'bedrock', models?: Model[]) {
-  return backend === 'bedrock'
-    ? { id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: models ?? BEDROCK_MODELS }
-    : { id: 'openai-compatible', name: 'Platform model (self-hosted)', models: models ?? SELF_HOSTED_MODELS };
+/** The Platform model (Amazon Bedrock) as a service lists it. */
+function platformProvider(models: Model[] = BEDROCK_MODELS) {
+  return { id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models };
 }
 
 /** The Platform model available and THE default. */
-export function platformAvailable(backend: 'bedrock' | 'self-hosted' = 'bedrock', models?: Model[]): { success: true; data: AIProvidersResponseData } {
-  const provider = platformProvider(backend, models);
+export function platformAvailable(models?: Model[]): { success: true; data: AIProvidersResponseData } {
+  const provider = platformProvider(models);
   return {
     success: true,
     data: {
       providers: [provider],
-      default: { provider: provider.id as 'platform-bedrock' | 'openai-compatible', model: provider.models[0]!.id, backend, window: ALWAYS_ON },
+      default: { provider: 'platform-bedrock', model: provider.models[0]!.id, window: ALWAYS_ON },
       window: ALWAYS_ON,
     },
   };
 }
 
 /** The Platform model outside its window: listed, no default. */
-export function platformScheduledOff(backend: 'bedrock' | 'self-hosted' = 'bedrock', resumesAt?: string): { success: true; data: AIProvidersResponseData } {
-  return { success: true, data: { providers: [platformProvider(backend)], default: null, window: closedWindow(resumesAt) } };
+export function platformScheduledOff(resumesAt?: string): { success: true; data: AIProvidersResponseData } {
+  return { success: true, data: { providers: [platformProvider()], default: null, window: closedWindow(resumesAt) } };
 }
 
 /** No Platform model (`PLATFORM_MODEL_ENABLED=false`): nothing listed, no default. */

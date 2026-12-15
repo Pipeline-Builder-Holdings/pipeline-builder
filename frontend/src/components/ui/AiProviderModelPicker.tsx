@@ -5,7 +5,7 @@ import { FormField } from '@/components/ui/FormField';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { AIDisabledNotice } from '@/components/ui/AIServedBy';
-import { acceptsApiKey, getProviderSourceLabel, isBedrockByok, routesViaAskAgent } from '@/lib/ai-constants';
+import { acceptsApiKey, getProviderSourceLabel, isBedrockByok } from '@/lib/ai-constants';
 import type { UseAIProvidersResult } from '@/hooks/useAIProviders';
 
 /** Props for the {@link AiProviderModelPicker} component. */
@@ -18,8 +18,6 @@ interface AiProviderModelPickerProps {
 
 /** The placeholder while nothing is chosen (no Platform model default, plan v4 §4b). */
 const CHOOSE_PROVIDER_LABEL = 'Choose an AI provider';
-
-const BACKEND_LABEL = { bedrock: 'Amazon Bedrock', 'self-hosted': 'self-hosted' } as const;
 
 /**
  * Shared provider/model selector, used by every AI surface (prompt, Git URL,
@@ -90,8 +88,7 @@ export function AiProviderModelPicker({ ai, disabled }: AiProviderModelPickerPro
         // The Platform model never takes a key: a field here would take one that
         // is ignored — or forwarded to an endpoint it was never meant for.
         <p className="text-xs text-fg-muted">
-          {`Runs on this platform's own model (${[current.backend ? BACKEND_LABEL[current.backend] : null, modelName].filter(Boolean).join(' · ')}) — no key needed.`}
-          {routesViaAskAgent(ai.selectedProvider) ? ' Drafted with your platform docs. Review the result before creating.' : ''}
+          {`Runs on this platform's own model (${['Amazon Bedrock', modelName].filter(Boolean).join(' · ')}) — no key needed.`}
         </p>
       ) : current && acceptsApiKey(current.id) ? (
         <div>

@@ -12,7 +12,7 @@
 # WHY. The deploy scripts (eks bin/setup.sh, ec2 bin/startup.sh, minikube
 # bin/setup.sh) sed `${TOKEN}` placeholders into the stream at apply time. CI
 # validated the stream WITHOUT that step, so a token in a typed field reached the
-# schema as a literal string: `suspend: ${PLATFORM_MODEL_SCHEDULE_SUSPEND}` is a string where
+# schema as a literal string: `suspend: ${BACKUP_SUSPEND}` is a string where
 # CronJob.spec.suspend must be a boolean. Every change touching deploy/ failed
 # "Render and schema-check every k8s target" from the day those tokens landed.
 #
@@ -29,10 +29,6 @@ set -euo pipefail
 target="${1:?usage: render-for-schema-check.sh <deploy/target-dir>}"
 
 kubectl kustomize "$target/k8s" | sed \
-  -e 's|[$]{PLATFORM_MODEL_SCALE_UP}|15 7 * * 1-5|g' \
-  -e 's|[$]{PLATFORM_MODEL_SCALE_DOWN}|15 17 * * 1-5|g' \
-  -e 's|[$]{PLATFORM_MODEL_SCHEDULE_SUSPEND}|false|g' \
-  -e 's|[$]{PLATFORM_MODEL_SCHEDULE_TIMEZONE}|America/New_York|g' \
   -e 's|[$]{BACKUP_SCHEDULE}|0 2 * * *|g' \
   -e 's|[$]{BACKUP_SUSPEND}|true|g' \
   -e 's|[$]{BACKUP_IMAGE_VERSION}|latest|g' \

@@ -82,7 +82,7 @@ describe('AskPanel', () => {
     window.sessionStorage.clear();
     // A viewer holding every write permission, unless a test says otherwise.
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable('bedrock', [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
+    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
   });
 
@@ -314,7 +314,7 @@ describe('AskPanel model + repository controls', () => {
     // the same proposal card on screen. Each test starts from no history.
     window.sessionStorage.clear();
     mockAuthGuard({ can: () => true });
-    getAskProviders.mockResolvedValue(platformAvailable('bedrock', [{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
+    getAskProviders.mockResolvedValue(platformAvailable([{ id: 'claude-x', name: 'Claude X' }, { id: 'claude-y', name: 'Claude Y' }]));
     getOrgAIConfig.mockResolvedValue({ data: { providers: {} } });
     askAgentStream.mockReturnValue(gen([{ type: 'token', data: 'ok' }, { type: 'done' }]));
   });

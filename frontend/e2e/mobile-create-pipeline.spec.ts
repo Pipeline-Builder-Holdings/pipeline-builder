@@ -37,14 +37,9 @@ const noHorizontalScroll = (page: Page, dialog: Locator) => noHorizontalScrollAt
 async function openGitUrlTab(page: Page, stream?: Array<Record<string, unknown>>) {
   const api = await signedInPage(page, { ...OWNER, features: ['ai_generation'] });
   api.on('GET /api/pipelines/identity', ok({ organization: 'acme' }));
-  // As the deployment the defect was seen on: the self-hosted Platform model
-  // (the default) beside an org-saved Anthropic key. The Ask agent's model is
-  // not answering, so the Platform model goes straight to the service's own
-  // provider: the from-URL stream.
-  const platform = platformModelAvailable({ id: 'qwen2.5:7b-instruct-ctx8k', name: 'Qwen 2.5 7B Instruct' });
-  api.on('GET /api/pipelines/providers', ok(platform));
-  api.on('GET /api/ask-agent/providers', ok(platform));
-  api.on('GET /api/ask-agent/availability', ok({ available: false, message: 'The self-hosted model is not responding.' }));
+  // The Platform model (the default) beside an org-saved Anthropic key; a draft
+  // goes to the pipeline service's from-URL stream.
+  api.on('GET /api/pipelines/providers', ok(platformModelAvailable()));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: { anthropic: { configured: true } } }));
   if (stream) {
     await page.route('**/api/pipelines/generate/from-url/stream', (route) => route.fulfill({
@@ -110,7 +105,7 @@ test('Git URL tab at 390 px, a generation that failed: one error with Regenerate
   const { api, dialog } = await openGitUrlTab(page, [
     { type: 'analyzing' },
     { type: 'analyzed', data: ANALYZED },
-    { type: 'error', message: "The answer from the AI model (qwen2.5:7b-instruct-ctx8k) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
+    { type: 'error', message: "The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
   ]);
   await generate(dialog);
   const error = dialog.getByRole('alert').filter({ hasText: "didn't match the pipeline format" });

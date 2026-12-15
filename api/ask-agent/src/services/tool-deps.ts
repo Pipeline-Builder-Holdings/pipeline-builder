@@ -7,7 +7,7 @@
  */
 
 import type { GroundingIndex, ResolvedModelSelection } from '@pipeline-builder/ai-core';
-import type { Permission, RepositoryReadMode } from '@pipeline-builder/api-core';
+import type { Permission } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
 import type { EmailSwitch, ServiceClient } from './internal-http.js';
@@ -46,18 +46,13 @@ export interface AgentToolDeps {
   /**
    * Out-of-band request values a tool adds to its peer call — never model input,
    * never logged: the caller's own bring-your-own key (`apiKey`, with
-   * `providerRegion` for an Amazon Bedrock key), a private-repo token for the
-   * from-repo tools, and `repoRead` / `connectionArn` / `runnerId` / `region` —
-   * how a repository that can't be read anonymously is read (see `AskBodySchema`).
+   * `providerRegion` for an Amazon Bedrock key) and a private-repo token for the
+   * from-repo tools.
    */
   defaults: {
     apiKey?: string;
     providerRegion?: string;
     repoToken?: string;
-    repoRead?: RepositoryReadMode;
-    connectionArn?: string;
-    runnerId?: string;
-    region?: string;
   };
   /**
    * The turn's own abort signal (client disconnect). In-process generations combine
@@ -90,12 +85,6 @@ export interface AgentToolDeps {
   generations: TurnGenerations;
   /** Output-token cap for in-process generations. */
   maxOutputTokens: number;
-  /**
-   * The prompt characters `answer_how_to` may spend on retrieved docs, when the
-   * serving model declares a context window (see ai-core `fitAskPrompt`): the
-   * lowest-ranked chunks are dropped to fit. Undefined ⇒ no trimming.
-   */
-  retrievalBudgetChars?: () => number | undefined;
   /** A retrieval happened (`answer_how_to`): how many chunks it returned, for `ask_retrieval_hits`. */
   onRetrieval?: (hits: number) => void;
   /**

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * ai-core's settings: strict Platform model values, the removed
- * names refused, and the cross-setting rules a SERVICE's start-up enforces
+ * ai-core's settings: strict Platform model values (the Platform model is
+ * Amazon Bedrock on the deployment's IAM role), and the cross-setting rules a SERVICE's start-up enforces
  * (`readEveryAiCoreSetting`). The CLI never calls it, so its env-key behaviour
  * is unchanged.
  */
@@ -11,9 +11,8 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const KEYS = [
-  'PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'AI_BEDROCK_PROFILES', 'AWS_REGION', 'AWS_DEFAULT_REGION',
+  'PLATFORM_MODEL_ENABLED', 'AI_BEDROCK_PROFILES', 'AWS_REGION', 'AWS_DEFAULT_REGION',
   'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN',
-  'OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_API_KEY', 'OPENAI_COMPATIBLE_CONTEXT_TOKENS', 'OPENAI_COMPATIBLE_MODELS',
   'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'XAI_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK',
   'PLATFORM_MODEL_BEDROCK_PROXY_URL',
 ];
@@ -35,7 +34,6 @@ async function startupProblems(): Promise<Map<string, string>> {
 
 const bedrock = (): void => {
   process.env.PLATFORM_MODEL_ENABLED = 'true';
-  process.env.PLATFORM_MODEL_BACKEND = 'bedrock';
   process.env.AWS_REGION = 'us-east-1';
   process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
 };
@@ -44,10 +42,9 @@ beforeEach(() => { for (const k of KEYS) delete process.env[k]; });
 afterEach(() => { for (const k of KEYS) delete process.env[k]; });
 
 describe('Platform model settings: strict values', () => {
-  it('defaults to disabled with no backend, schedule unset', async () => {
+  it('defaults to disabled, schedule unset', async () => {
     const { aiCoreConfig } = await load();
     expect(aiCoreConfig.platformModel.enabled).toBe(false);
-    expect(aiCoreConfig.platformModel.backend).toBeNull();
     expect(aiCoreConfig.platformModel.schedule.enabled).toBeNull();
     expect(aiCoreConfig.platformModel.schedule.timeZone).toBe('America/New_York');
   });
@@ -59,20 +56,11 @@ describe('Platform model settings: strict values', () => {
     expect(envProblems().get('PLATFORM_MODEL_ENABLED')).toMatch(/must be exactly true or false/);
   });
 
-  it.each(['Bedrock', 'self_hosted', 'ollama'])('PLATFORM_MODEL_BACKEND=%s is refused (exactly bedrock|self-hosted)', async (raw) => {
-    process.env.PLATFORM_MODEL_BACKEND = raw;
-    const { aiCoreConfig, envProblems } = await load();
-    expect(aiCoreConfig.platformModel.backend).toBeNull();
-    expect(envProblems().get('PLATFORM_MODEL_BACKEND')).toMatch(/bedrock, self-hosted/);
-  });
-
   it('reads the exact values', async () => {
     process.env.PLATFORM_MODEL_ENABLED = 'true';
-    process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
     process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
     const { aiCoreConfig, envProblems } = await load();
     expect(aiCoreConfig.platformModel.enabled).toBe(true);
-    expect(aiCoreConfig.platformModel.backend).toBe('self-hosted');
     expect(aiCoreConfig.platformModel.schedule.enabled).toBe(false);
     expect(envProblems().size).toBe(0);
   });
@@ -135,13 +123,7 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
     expect([...(await startupProblems()).keys()]).toEqual([]);
   });
 
-  it('an enabled Platform model needs a backend', async () => {
-    process.env.PLATFORM_MODEL_ENABLED = 'true';
-    process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
-    expect((await startupProblems()).get('PLATFORM_MODEL_BACKEND')).toMatch(/required/);
-  });
-
-  it('backend=bedrock needs AWS_REGION, and profiles when the region has no geography default', async () => {
+  it('PLATFORM_MODEL_ENABLED=true is Bedrock: it needs AWS_REGION, and profiles when the region has no geography default', async () => {
     bedrock();
     delete process.env.AWS_REGION;
     expect((await startupProblems()).get('AWS_REGION')).toMatch(/required/);
@@ -149,17 +131,6 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
     expect((await startupProblems()).get('AI_BEDROCK_PROFILES')).toMatch(/ca-central-1/);
     process.env.AI_BEDROCK_PROFILES = 'us.anthropic.claude-haiku-5-5';
     expect((await startupProblems()).has('AI_BEDROCK_PROFILES')).toBe(false);
-  });
-
-  it('backend=self-hosted needs OPENAI_COMPATIBLE_BASE_URL', async () => {
-    process.env.PLATFORM_MODEL_ENABLED = 'true';
-    process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
-    process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'true';
-    process.env.PLATFORM_MODEL_SCHEDULE_UP = '45 7 * * 1-5';
-    process.env.PLATFORM_MODEL_SCHEDULE_DOWN = '0 17 * * 1-5';
-    expect((await startupProblems()).get('OPENAI_COMPATIBLE_BASE_URL')).toMatch(/required/);
-    process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:12434/v1';
-    expect((await startupProblems()).size).toBe(0);
   });
 
   it('an enabled Platform model refuses a missing PLATFORM_MODEL_SCHEDULE_ENABLED (the deploy resolves it)', async () => {
@@ -178,7 +149,7 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
   });
 
   describe('PLATFORM_MODEL_BEDROCK_PROXY_URL', () => {
-    it('accepts an http(s) URL with backend=bedrock', async () => {
+    it('accepts an http(s) URL with the Platform model enabled', async () => {
       bedrock();
       process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/platform-model/bedrock';
       expect((await startupProblems()).size).toBe(0);
@@ -192,14 +163,10 @@ describe('readEveryAiCoreSetting: a service\'s start-up', () => {
       expect((await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toMatch(/http\(s\) URL/);
     });
 
-    it('refuses it with any backend but bedrock, or with the Platform model disabled', async () => {
+    it('refuses it with the Platform model disabled', async () => {
       process.env.PLATFORM_MODEL_BEDROCK_PROXY_URL = 'http://ask-agent:3000/internal/platform-model/bedrock';
-      expect((await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toMatch(/PLATFORM_MODEL_BACKEND=bedrock/);
-      process.env.PLATFORM_MODEL_ENABLED = 'true';
-      process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
-      process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:12434/v1';
-      process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
-      expect((await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL')).toMatch(/PLATFORM_MODEL_BACKEND=bedrock/);
+      const problem = (await startupProblems()).get('PLATFORM_MODEL_BEDROCK_PROXY_URL');
+      expect(problem).toBe('PLATFORM_MODEL_BEDROCK_PROXY_URL applies only with PLATFORM_MODEL_ENABLED=true');
     });
   });
 
@@ -246,23 +213,13 @@ describe('CLI (no service start-up)', () => {
 });
 
 describe('the other settings', () => {
-  it('reads the self-hosted endpoint settings', async () => {
-    process.env.OPENAI_COMPATIBLE_BASE_URL = ' http://model:8080/v1 ';
-    process.env.OPENAI_COMPATIBLE_API_KEY = 'k';
-    process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '8192';
-    const { aiCoreConfig } = await load();
-    expect(aiCoreConfig.openAiCompatibleBaseUrl).toBe('http://model:8080/v1');
-    expect(aiCoreConfig.openAiCompatibleApiKey).toBe('k');
-    expect(aiCoreConfig.openAiCompatibleContextTokens).toBe(8192);
-  });
-
   it('reads every per-call getter at start-up, so a bad value refuses the boot', async () => {
-    process.env.OPENAI_COMPATIBLE_CONTEXT_TOKENS = '32k';
+    process.env.PLATFORM_MODEL_SCHEDULE_TIMEZONE = 'Mars/Olympus';
     process.env.PLATFORM_MODEL_ENABLED = 'yes';
     const m = await load();
     expect(m.envProblems().size).toBe(0);
     m.readEveryAiCoreSetting();
-    expect([...m.envProblems().keys()].sort()).toEqual(['OPENAI_COMPATIBLE_CONTEXT_TOKENS', 'PLATFORM_MODEL_ENABLED']);
+    expect([...m.envProblems().keys()].sort()).toEqual(['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE']);
     expect(() => m.assertEnvValid()).toThrow(/Invalid environment configuration/);
   });
 });

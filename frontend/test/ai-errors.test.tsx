@@ -46,7 +46,7 @@ describe('formatAIError', () => {
   });
 
   it('shows the server\'s sentence for an unusable model answer (AI_OUTPUT_INVALID), with our own when it sent none', () => {
-    const named = new ApiError("The answer from the AI model (qwen2.5:7b) didn't match the pipeline format. Choose a larger or more capable model and try again.", 502, 'AI_OUTPUT_INVALID');
+    const named = new ApiError("The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", 502, 'AI_OUTPUT_INVALID');
     expect(formatAIError(named, 'Failed to generate pipeline from URL')).toBe(named.message);
     const bare = new ApiError('', 502, 'AI_OUTPUT_INVALID');
     expect(formatAIError(bare, 'Failed to generate pipeline from URL')).toMatch(/not a usable result.*larger or more capable model/);

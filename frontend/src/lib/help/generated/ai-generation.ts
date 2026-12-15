@@ -1,6 +1,6 @@
 // GENERATED FROM docs/ai-generation.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 888b325ada54b3aeb5d38bedbbf6d728d5c14bedcb0f8073a5b3e7fdcdef3852
+// SOURCE-SHA256: 56cf4c8c77538df763051e490269bd87735d56147ded720e3ba55c321d9a959a
 // SPDX-License-Identifier: Apache-2.0
 import { Sparkles } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -42,9 +42,9 @@ export const aiGenerationTopic: HelpTopic = {
           "rows": [
             [
               "Platform model (the deployment's own)",
-              "platform-bedrock (Amazon Bedrock backend) or openai-compatible (self-hosted backend)",
-              "Bedrock: the inference profiles in AI_BEDROCK_PROFILES (by default Claude Haiku 5.5 and Sonnet 5.5 in the deployment region's geography). Self-hosted: the models in OPENAI_COMPATIBLE_MODELS",
-              "None from you: the deployment's IAM role, or the in-cluster server",
+              "platform-bedrock (Amazon Bedrock)",
+              "The inference profiles in AI_BEDROCK_PROFILES (by default Claude Haiku 5.5 and Sonnet 5.5 in the deployment region's geography)",
+              "None from you: the deployment's IAM role",
               "The operator; metered on your aiCalls quota"
             ],
             [
@@ -86,7 +86,7 @@ export const aiGenerationTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "The operator chooses the Platform model's backend (PLATFORM_MODEL_ENABLED, PLATFORM_MODEL_BACKEND; see AWS Deployment). The Platform model on Bedrock and your own Amazon Bedrock key are separate providers: one runs on the deployment's role and is metered, the other on your key and is billed to your AWS account."
+          "content": "The operator switches the Platform model on or off (PLATFORM_MODEL_ENABLED; see AWS Deployment). The Platform model on Bedrock and your own Amazon Bedrock key are separate providers: one runs on the deployment's role and is metered, the other on your key and is billed to your AWS account."
         },
         {
           "type": "text",
@@ -194,7 +194,7 @@ export const aiGenerationTopic: HelpTopic = {
           "items": [
             "Your prompt, and what the feature reads for it: for a Git URL, the repository's summary and selected files; for Ask, the question, the conversation and the docs and resources its tools read.",
             "Masked first. Secret values are masked before anything leaves the platform: values that look like credentials in repository files (provider API keys, AWS keys, private keys and tokens), and secret properties of pipelines and plugins, which Ask's tools replace with placeholders the model never sees through. Repository descriptions, topics and language names are masked too.",
-            "Where it goes. On the Platform model with Bedrock, to the profile's geography: a us., eu. or apac. profile may be served from any region of that geography. global. profiles, which may route anywhere, are refused. On the self-hosted Platform model, nothing leaves the cluster. On a BYOK provider, to that provider under your own agreement with it; for your own Amazon Bedrock key, the geography of the region you chose.",
+            "Where it goes. On the Platform model with Bedrock, to the profile's geography: a us., eu. or apac. profile may be served from any region of that geography. global. profiles, which may route anywhere, are refused. On a BYOK provider, to that provider under your own agreement with it; for your own Amazon Bedrock key, the geography of the region you chose.",
             "Never sent: your keys. They authenticate the call and are never put in a prompt. The audit trail records only the provider, model, key source and token counts of a call, never the prompt or the answer."
           ]
         }

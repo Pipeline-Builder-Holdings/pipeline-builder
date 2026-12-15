@@ -15,7 +15,6 @@
  * branch and directory back out of it. Free of React and of the api client.
  */
 
-import { GIT_PROVIDERS, providerForHost, repositoryLocation } from '@pipeline-builder/api-core/pipeline-source';
 import type { BuilderProps } from '@/types';
 
 /** A draft's source, as the review reads it. */
@@ -71,22 +70,6 @@ export function applySourceOverrides(props: BuilderProps, overrides: SourceOverr
     else delete options.connectionArn;
   }
   return { ...props, synth: { ...props.synth, source: { type, options } } };
-}
-
-/**
- * The browse URL naming `branch` (and `subdirectory`) of the repository at
- * `gitUrl` — GitLab `/-/tree/`, Bitbucket `/src/`, else `/tree/`. The URL as
- * typed when there is no branch to name, or it does not parse.
- */
-export function browseUrl(gitUrl: string, branch: string, subdirectory: string): string {
-  const repo = branch.trim() ? repositoryLocation(gitUrl) : null;
-  if (!repo) return gitUrl.trim();
-  const marker = GIT_PROVIDERS[providerForHost(repo.host)].browse;
-  // The server reads the ref as the FIRST segment after the marker and decodes
-  // each segment, so a branch holding `/` (`feature/login`) must travel as one
-  // encoded segment — raw, its tail would be read as the directory.
-  const dir = subdirectory.split('/').map((p) => p.trim()).filter(Boolean).map(encodeURIComponent).join('/');
-  return `https://${repo.host}/${repo.path}/${marker}/${encodeURIComponent(branch.trim())}${dir ? `/${dir}` : ''}`;
 }
 
 /**

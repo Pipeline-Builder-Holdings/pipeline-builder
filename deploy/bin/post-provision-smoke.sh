@@ -35,7 +35,7 @@
 #   5. Platform model — inside the ask-agent pod, with ITS env and credentials
 #      (Pod Identity on eks, the instance role on ec2, .env keys locally), one
 #      tiny call to the Platform model: Bedrock answers a 5-token prompt on the
-#      first profile; self-hosted lists the served model. AccessDenied (no or a
+#      first profile. AccessDenied (no or a
 #      wrong Bedrock grant) and a model not enabled in the Bedrock console WARN
 #      with the fix. SKIP when PLATFORM_MODEL_ENABLED=false.
 #
@@ -236,21 +236,13 @@ const { createRequire } = await import('node:module');
 const req = createRequire(import.meta.resolve('@pipeline-builder/ai-core'));
 const line = (s) => String(s).replace(/\\s+/g, ' ').slice(0, 300);
 try {
-  if (env.PLATFORM_MODEL_BACKEND === 'bedrock') {
-    const profile = (env.AI_BEDROCK_PROFILES || '').split(',')[0].trim();
-    if (!profile) { console.log('ERR no AI_BEDROCK_PROFILES in the ask-agent env'); process.exit(0); }
-    const { generateText } = await import(req.resolve('ai'));
-    const { createAmazonBedrock } = await import(req.resolve('@ai-sdk/amazon-bedrock'));
-    const bedrock = createAmazonBedrock({ region: env.AWS_REGION });
-    const r = await generateText({ model: bedrock(profile), prompt: 'Reply with OK.', maxOutputTokens: 5, maxRetries: 0 });
-    console.log(['OK', 'bedrock', profile, r.text ? 'text' : 'empty'].join(' '));
-  } else {
-    const base = (env.OPENAI_COMPATIBLE_BASE_URL || '').replace(/\\/+\$/, '');
-    const want = (env.OPENAI_COMPATIBLE_MODELS || '').split(',')[0].split('|')[0].trim();
-    const res = await fetch(base + '/models', { signal: AbortSignal.timeout(15000) });
-    const ids = res.ok ? ((await res.json()).data || []).map((m) => m.id) : [];
-    console.log(ids.includes(want) ? ['OK', 'self-hosted', want].join(' ') : ['NOMODEL', want, res.status, ids.join(',')].join(' '));
-  }
+  const profile = (env.AI_BEDROCK_PROFILES || '').split(',')[0].trim();
+  if (!profile) { console.log('ERR no AI_BEDROCK_PROFILES in the ask-agent env'); process.exit(0); }
+  const { generateText } = await import(req.resolve('ai'));
+  const { createAmazonBedrock } = await import(req.resolve('@ai-sdk/amazon-bedrock'));
+  const bedrock = createAmazonBedrock({ region: env.AWS_REGION });
+  const r = await generateText({ model: bedrock(profile), prompt: 'Reply with OK.', maxOutputTokens: 5, maxRetries: 0 });
+  console.log(['OK', 'bedrock', profile, r.text ? 'text' : 'empty'].join(' '));
 } catch (e) {
   const m = line((e.name || 'Error') + ': ' + (e.message || e));
   if (/AccessDenied|not authorized/i.test(m)) console.log('DENIED ' + m);
@@ -264,14 +256,10 @@ process.exit(0);"
       skip "Platform model — PLATFORM_MODEL_ENABLED=false (organizations use their own keys)" ;;
     'OK bedrock '*)
       pass "Platform model — Bedrock answered on $(printf '%s' "$out" | awk '{print $3}')" ;;
-    'OK self-hosted '*)
-      pass "Platform model — the self-hosted model serves $(printf '%s' "$out" | awk '{print $3}')" ;;
     'DENIED '*)
       warn "Platform model — Bedrock AccessDenied: the services' Bedrock grant is missing or does not cover the profile (eks: setup.sh --from-phase 4 --to-phase 5; ec2: the stack's BedrockProfiles). ${out#DENIED }" ;;
     'NOTENABLED '*)
       warn "Platform model — the model is not enabled for this account: enable the Anthropic models in the Bedrock console (Model access) in AWS_REGION. ${out#NOTENABLED }" ;;
-    'NOMODEL '*)
-      warn "Platform model — the self-hosted endpoint does not list the configured model yet (first start pulls it; the pod stays NotReady until then): $out" ;;
     *)
       warn "Platform model — the probe failed: $out" ;;
   esac

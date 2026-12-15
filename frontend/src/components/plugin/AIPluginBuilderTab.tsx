@@ -22,8 +22,6 @@ import { useAiStreamGeneration } from '@/hooks/useAiStreamGeneration';
 import { useBuildStatus } from '@/hooks/useBuildStatus';
 import { BuildFailureMessage } from './BuildFailureMessage';
 import api from '@/lib/api';
-import { routesViaAskAgent } from '@/lib/ai-constants';
-import { streamAgentDraft } from '@/lib/ask-agent-draft';
 import { AI_MAX_PROMPT_LENGTH, formatError, formatJSON } from '@/lib/constants';
 import type { PluginGenerationDone, SimilarPlugin, Visibility } from '@/types';
 import { useAutoCloseTimer } from '@/hooks/useAutoCloseTimer';
@@ -136,7 +134,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
 
   const { status: buildStatus, events, lastEvent } = useBuildStatus(requestId);
 
-  const ai = useAIProviders(() => api.getPluginAIProviders(), { askAgent: true });
+  const ai = useAIProviders(() => api.getPluginAIProviders());
   const { generating, error, preview: streamPreview, setError, setPreview: setStreamPreview, generate } = useAiStreamGeneration();
   // Read on open and after each generation — "N AI calls left" before the click.
   const { quota } = useAIQuota(generating);
@@ -174,9 +172,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
     setServed(null);
 
     await generate<PluginGenerationDone<GeneratedConfig>>({
-      stream: (signal) => (routesViaAskAgent(ai.selectedProvider)
-        ? streamAgentDraft('plugin', prompt.trim(), ai.selectedModel, { signal })
-        : api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal })),
+      stream: (signal) => api.streamPluginGeneration(prompt.trim(), ai.selectedProvider, ai.selectedModel, { ...ai.credentials, signal }),
       onDone: (data) => {
         setGeneratedConfig(data.config);
         setGeneratedDockerfile(data.dockerfile);
@@ -184,7 +180,7 @@ export default function AIPluginBuilderTab({ canPublish, disabled, onCreated, on
         setDockerfileViolations(data.dockerfileViolations ?? []);
         setServed({ servedBy: data.servedBy, usage: data.usage });
         setStreamPreview(null);
-        draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'plugin-generate', { config: data.config, dockerfile: data.dockerfile }, data.draftId);
+        draftOutcome.offered('plugin-generate', { config: data.config, dockerfile: data.dockerfile }, data.draftId);
       },
       onSettled: () => setStreamPreview(null),
     });

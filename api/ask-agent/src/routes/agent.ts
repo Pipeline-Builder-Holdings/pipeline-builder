@@ -6,21 +6,19 @@ import {
   aiCallSignal,
   aiUsageAuditDetails,
   cachedSystemPrompt,
-  fitAskPrompt,
-  modelContextWindow,
   normalizeHistory,
-  promptBudgetChars,
   resolveOrgModelSelection,
   stepCountIs,
   streamText,
   tokenUsage,
 } from '@pipeline-builder/ai-core';
-import type { AITokenUsage, AskTurn, LanguageModelUsage, ResolvedModelSelection, ToolSet } from '@pipeline-builder/ai-core';
+import type { AITokenUsage, AskTurn, LanguageModelUsage, ResolvedModelSelection } from '@pipeline-builder/ai-core';
 import {
   audited,
   clientAbortSignal,
   createLogger,
   errorMessage,
+  handleAIError,
   hasPermission,
   initSSEStream,
   issueAiDraftId,
@@ -46,7 +44,6 @@ import { buildAgentTools } from '../services/agent-tools.js';
 import { addTokens, NO_TOKENS, recordAi, recordAiTokens, recordRetrieval, recordTtft, type TurnTokens } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
 import { complianceClient, opsCenterClient, pipelineClient, platformClient, pluginClient, quotaClient, readInstanceEmailStatus, reportingClient } from '../services/internal-http.js';
-import { sendAskFailure } from '../services/model-window.js';
 import { ASK_MAX_AGENT_STEPS, ASK_MAX_OUTPUT_TOKENS, ASK_MAX_TURN_GENERATIONS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -125,13 +122,8 @@ const AGENT_SYSTEM = [
  */
 export const AGENT_TURN_TIMEOUT_MS = CoreConstants.SSE_STREAM_TIMEOUT_MS - 10_000;
 
-/** What the tool definitions cost in the prompt, estimated for the fitter: descriptions plus a schema allowance per tool. */
-function toolDefinitionChars(tools: ToolSet): number {
-  return Object.values(tools).reduce((n, t) => n + String((t as { description?: unknown }).description ?? '').length + 400, 0);
-}
-
 /**
- * The turn's messages: the (normalized, fitted) history, then the question —
+ * The turn's messages: the normalized history, then the question —
  * marked as a cache point (Bedrock `cachePoint`, Anthropic `cacheControl`), so
  * every later step of the tool loop re-reads the system prompt, tool
  * definitions and conversation from the provider's cache instead of paying for
@@ -196,7 +188,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     if (!userAuth) {
       return sendBadRequest(res, 'Missing Authorization header');
     }
-    const { query, provider, model, apiKey, providerRegion, history, repoToken, repoRead, connectionArn, runnerId, region } = parsed.value;
+    const { query, provider, model, apiKey, providerRegion, history, repoToken } = parsed.value;
 
     // The turn's slot is consumed when the request is SENT (just before
     // `streamText`): an abort, a timeout or a provider error after the send keeps
@@ -260,9 +252,8 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
     // region for Amazon Bedrock), else the org's saved key. An AI-off org, an
     // unloadable org key, a missing provider or the Platform model outside its
     // window fails HERE, before any reservation or stream. Resolved FIRST because
-    // it decides the charge (a BYOK key reserves nothing). The RESOLVED provider
-    // is what the error path needs to decide whether the Platform model's
-    // schedule is the explanation.
+    // it decides the charge (a BYOK key reserves nothing). The RESOLVED
+    // selection tells the error path whose key served the turn.
     await withAiCallReservation({
       ...reservation,
       resolve: async () => (served = await resolveOrgModelSelection({ orgId, provider, model, apiKey, region: providerRegion })),
@@ -283,17 +274,6 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       // (and keep its slot) unseen.
       const turnSignal = aiCallSignal(clientAbortSignal(res), AGENT_TURN_TIMEOUT_MS);
       const conversation = normalizeHistory(history);
-      // Set once the tools exist (their definitions are part of the fixed prompt).
-      let fixedChars = AGENT_SYSTEM.length;
-      let fittedHistory = conversation;
-      /** The history that fits `sel`'s window beside the fixed prompt and the query; throws a 400 when the query cannot. */
-      const fitFor = (sel: ResolvedModelSelection): AskTurn[] => fitAskPrompt({
-        budgetChars: promptBudgetChars(modelContextWindow(sel.provider), ASK_MAX_OUTPUT_TOKENS),
-        fixedChars,
-        query,
-        history: conversation,
-        hits: [],
-      }).history;
       const tools = buildAgentTools({
         // Advisory only — see `withAppliability`. Read from the VERIFIED token,
         // never from anything the model can reach, and `isSuperAdmin` counts
@@ -314,10 +294,10 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
         emailStatus: readInstanceEmailStatus,
         selection: () => selection,
         abortSignal: turnSignal,
-        // The caller's own key (with its Bedrock region) and repository read,
+        // The caller's own key (with its Bedrock region) and private-repo token,
         // out-of-band — never in the model's context. Delegated generators get
         // the turn's provider/model from `selection`.
-        defaults: { apiKey, providerRegion, repoToken, repoRead, connectionArn, runnerId, region },
+        defaults: { apiKey, providerRegion, repoToken },
         // The authenticated org, for tool inputs that name it — so a draft never
         // carries a model-chosen org. Tenancy is enforced downstream by the
         // caller's forwarded token, not by this value.
@@ -370,13 +350,6 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           delegated: () => { delegatedGenerations++; },
         },
         maxOutputTokens: ASK_MAX_OUTPUT_TOKENS,
-        // What answer_how_to may spend on docs: the serving model's prompt budget
-        // less the fixed prompt, the query and the history it was fitted with.
-        retrievalBudgetChars: () => {
-          const budget = promptBudgetChars(modelContextWindow(selection.provider), ASK_MAX_OUTPUT_TOKENS);
-          if (budget === undefined) return undefined;
-          return Math.max(0, budget - fixedChars - query.length - fittedHistory.reduce((n, m) => n + m.content.length, 0));
-        },
         onRetrieval: (hits) => recordRetrieval('agent', hits),
         // A proposal naming a field outside the tool's allowlist is the
         // injection signal — a prompt-injected message asking
@@ -388,11 +361,6 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           ctx.log('WARN', 'Ask agent proposal named fields outside the allowlist', { tool: toolName, fields });
         },
       });
-      fixedChars = AGENT_SYSTEM.length + toolDefinitionChars(tools);
-      // Fitted BEFORE the stream opens: a question too long for the model's
-      // window is an ordinary 400, and nothing has been sent (slot refunded).
-      fittedHistory = fitFor(selection);
-
       const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
       // Abort the model loop when the client disconnects (avoids wasted spend).
       const abortSignal = sse.signal;
@@ -413,7 +381,7 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
           // Static instructions, marked cacheable — with the tool definitions
           // ahead of them, the largest per-turn prefix this service sends.
           system: cachedSystemPrompt(AGENT_SYSTEM),
-          messages: turnMessages(fittedHistory, query),
+          messages: turnMessages(conversation, query),
           tools,
           stopWhen: stepCountIs(ASK_MAX_AGENT_STEPS),
           // Per-step output cap: with the step bound this caps what the
@@ -509,9 +477,9 @@ export function createAgentRoutes(quotaService: QuotaService): Router {
       // A failed turn still paid for the steps that completed before it failed.
       recordAiTokens('agent', { provider: served?.provider, keySource: served?.keySource, tier: req.user?.tier }, turnTokens());
       aiSlot?.reportUsage(turnTokens());
-      recordAi('agent', metricLabelsOf(served), failureOutcome(error, served?.provider), startedAt);
+      recordAi('agent', metricLabelsOf(served), failureOutcome(error), startedAt);
       auditTurn('failure', aiSlot?.isConsumed() ?? false);
-      sendAskFailure(res, error, 'The assistant failed to respond', served);
+      handleAIError(res, error, 'The assistant failed to respond', served?.keySource);
     });
   }));
 

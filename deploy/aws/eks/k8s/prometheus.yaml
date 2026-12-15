@@ -85,7 +85,7 @@ spec:
       # upload — but it does have to hold ALL of that.
       #
       # 20Gi matches every other data volume in this tree (postgres, mongodb,
-      # the four rustfs shards, platform-model), which keeps one number to reason
+      # the four rustfs shards), which keeps one number to reason
       # about, and costs about $1.60/month on gp3.
       #
       # NOTHING WOULD HAVE GROWN THIS ON ITS OWN. The PVC auto-expander exists

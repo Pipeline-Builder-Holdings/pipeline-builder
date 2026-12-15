@@ -1,7 +1,7 @@
 // Copyright 2026 Pipeline Builder Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, it, expect } from '@jest/globals';
 
 import {
   AI_KEY_PROVIDER_IDS,
@@ -18,9 +18,7 @@ import {
   bedrockProfileFor,
   bedrockModelRegions,
   isPlatformProviderId,
-  OPENAI_COMPATIBLE_PROVIDER_ID,
   getAIProviderModels,
-  getOpenAICompatibleProvider,
   type AIProviderInfo,
   type AIModelInfo,
 } from '../src/constants/ai-providers.js';
@@ -121,63 +119,6 @@ describe('getAIProviderModels', () => {
   });
 });
 
-// getOpenAICompatibleProvider (deployment-defined local endpoint)
-
-describe('getOpenAICompatibleProvider', () => {
-  const keys = [
-    'OPENAI_COMPATIBLE_BASE_URL',
-    'OPENAI_COMPATIBLE_MODELS',
-    'OPENAI_COMPATIBLE_NAME',
-  ] as const;
-  const saved: Record<string, string | undefined> = {};
-
-  beforeEach(() => {
-    for (const k of keys) {
-      saved[k] = process.env[k];
-      delete process.env[k];
-    }
-  });
-  afterEach(() => {
-    for (const k of keys) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
-    }
-  });
-
-  it('returns null when no base URL is configured', () => {
-    expect(getOpenAICompatibleProvider()).toBeNull();
-    expect(getAIProviderModels(OPENAI_COMPATIBLE_PROVIDER_ID)).toEqual([]);
-  });
-
-  it('is NOT part of the static catalog', () => {
-    expect(AI_PROVIDER_CATALOG).not.toHaveProperty(OPENAI_COMPATIBLE_PROVIDER_ID);
-  });
-
-  it('parses id[|name] model entries and honors the name override', () => {
-    process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:12434/v1';
-    process.env.OPENAI_COMPATIBLE_MODELS = 'qwen2.5-coder|Qwen 2.5 Coder, llama3.3';
-    process.env.OPENAI_COMPATIBLE_NAME = 'On-prem model';
-
-    const provider = getOpenAICompatibleProvider();
-    expect(provider).toEqual({
-      id: OPENAI_COMPATIBLE_PROVIDER_ID,
-      name: 'On-prem model',
-      models: [
-        { id: 'qwen2.5-coder', name: 'Qwen 2.5 Coder' },
-        { id: 'llama3.3', name: 'llama3.3' },
-      ],
-    });
-    // getAIProviderModels routes through the dynamic resolver for this provider id
-    expect(getAIProviderModels(OPENAI_COMPATIBLE_PROVIDER_ID)).toEqual(provider!.models);
-  });
-
-  it('defaults to a single "local" model when only a base URL is set', () => {
-    process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:12434/v1';
-    expect(getOpenAICompatibleProvider()!.models).toEqual([{ id: 'local', name: 'Platform model' }]);
-    expect(getOpenAICompatibleProvider()!.name).toBe('Platform model (self-hosted)');
-  });
-});
-
 // BYOK providers and the Platform model ids
 
 describe('AI_KEY_PROVIDER_IDS', () => {
@@ -188,12 +129,11 @@ describe('AI_KEY_PROVIDER_IDS', () => {
   });
 });
 
-describe('Platform model provider ids', () => {
-  it('are platform-bedrock and openai-compatible, never a catalog (BYOK) id', () => {
-    expect([...PLATFORM_PROVIDER_IDS]).toEqual([PLATFORM_BEDROCK_PROVIDER_ID, OPENAI_COMPATIBLE_PROVIDER_ID]);
+describe('Platform model provider id', () => {
+  it('is platform-bedrock alone, never a catalog (BYOK) id', () => {
+    expect([...PLATFORM_PROVIDER_IDS]).toEqual([PLATFORM_BEDROCK_PROVIDER_ID]);
     expect(PLATFORM_BEDROCK_PROVIDER_ID).toBe('platform-bedrock');
     expect(isPlatformProviderId('platform-bedrock')).toBe(true);
-    expect(isPlatformProviderId('openai-compatible')).toBe(true);
     expect(isPlatformProviderId('amazon-bedrock')).toBe(false);
     expect(AI_PROVIDER_CATALOG).not.toHaveProperty('platform-bedrock');
   });

@@ -3,14 +3,12 @@
 
 // A SERVICE's start-up read of every ai-core knob (switches the Platform model
 // gating on and records every cross-setting problem before its env check).
-export { readEveryAiCoreSetting, aiCoreServiceMode, platformBedrockProfiles, PLATFORM_MODEL_BACKENDS } from './config.js';
-export type { PlatformModelBackend } from './config.js';
+export { readEveryAiCoreSetting, aiCoreServiceMode, platformBedrockProfiles } from './config.js';
 
 export {
   createModelWithKey,
   getAvailableProviders,
   getProviderModels,
-  modelContextWindow,
   platformDefault,
   resolveModel,
   resolveModelSelection,
@@ -21,7 +19,6 @@ export type { ModelSelection, PlatformDefault, ResolvedModelSelection } from './
 export {
   PLATFORM_MODEL_DISABLED_MESSAGE,
   parsePlatformModelSchedule,
-  platformModelScheduleNotice,
   platformModelScheduledOff,
   platformModelWindow,
 } from './platform-model-window.js';
@@ -78,9 +75,6 @@ export {
   buildGroundingContext,
   askSources,
   normalizeHistory,
-  fitAskPrompt,
-  promptBudgetChars,
-  AskPromptTooLargeError,
   ASK_TOP_K,
   ASK_HOWTO_PROMPT_VERSION,
 } from './ask-agent.js';
@@ -93,6 +87,6 @@ export type { LanguageModel, LanguageModelUsage, SystemModelMessage, ToolSet } f
 export { generateText, streamText, Output, tool, generateObject, stepCountIs } from 'ai';
 
 // A model that answered, but not with a usable structured result (cut off, not
-// JSON, wrong shape, nothing, or a prompt that overflowed its context window).
-export { contextOverflow, outputFailure } from './output-failure.js';
+// JSON, wrong shape, or nothing).
+export { outputFailure } from './output-failure.js';
 export type { OutputFailureContext } from './output-failure.js';

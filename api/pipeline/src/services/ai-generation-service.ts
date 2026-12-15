@@ -7,15 +7,12 @@ import {
   asPromptData,
   asPromptDataBlock,
   cachedSystemPrompt,
-  contextOverflow,
-  modelContextWindow,
   outputFailure,
   streamText,
   tokenUsage,
 } from '@pipeline-builder/ai-core';
 import type { AITokenUsage, OutputFailureContext, ResolvedModelSelection, SystemModelMessage } from '@pipeline-builder/ai-core';
 import { codePipelineSafeStageName, createLogger, failureBehaviorProblem, managedRefPinsVersion, MANAGED_TOOLCHAIN, organizationNameSegment, pipelineNameError, PUBLISHER_HANDLE_PATTERN, stageNameError } from '@pipeline-builder/api-core';
-import { config } from '../config.js';
 import { PipelineGenerationSchema } from './generation-schema.js';
 import type { PluginSummary } from './plugin-catalog.js';
 
@@ -62,12 +59,6 @@ export interface GenerationRequest {
   organization?: string;
   /** Previous config for iterative refinement (conversation memory). */
   previousConfig?: Record<string, unknown>;
-  /**
-   * The prompt rebuilt to at most `maxChars` characters — for a model whose
-   * context window `prompt` does not fit beside the plugin list. A repository
-   * prompt shortens its file contents (`buildEnhancedPrompt`'s `maxChars`).
-   */
-  fitPrompt?: (maxChars: number) => string;
 }
 
 /** HOW one generation call runs: on which resolved model, under which signal. */
@@ -201,8 +192,7 @@ The plugins you may use are listed in the "Available Plugins" section that follo
  * Characters of a refine's previous config the prompt carries: all of it — the
  * request schema (api-core `AIGenerateBodySchema`) already caps it at 64,000.
  * A 4,000-character cut handed the model a config ending mid-stage, and the
- * refined draft silently lost every stage past the cut. A window it does not
- * fit is refused up front (`fitToContextWindow`).
+ * refined draft silently lost every stage past the cut.
  */
 const PREVIOUS_CONFIG_PROMPT_CHARS = 64_000;
 
@@ -425,71 +415,6 @@ function applyCallerOrganization(props: Record<string, unknown>, organization: s
   return warnings;
 }
 
-// -- Fitting a small context window -------------------------------------------
-
-/** Characters per token assumed when fitting a prompt — conservative for English prose mixed with quoted JSON. */
-const CHARS_PER_TOKEN = 3.5;
-/** The share of the room left after the static prompt the request prompt keeps when the plugin list also needs it. */
-const PROMPT_SHARE = 0.4;
-
-/** What one generation sends, fitted to the model's window. */
-interface FittedRequest {
-  prompt: string;
-  /** The plugins OFFERED in the prompt (validation still checks against the full list). */
-  plugins: PluginSummary[];
-  warnings: string[];
-}
-
-/**
- * Fit the prompt to a declared context window (`modelContextWindow`: the
- * self-hosted model's `OPENAI_COMPATIBLE_CONTEXT_TOKENS`).
- *
- * The plugin catalog alone can outgrow a small window (all 118 shipped plugins
- * render to ~45k characters, ~13k tokens; a Python repository's filtered set to
- * ~14k characters), and a repository prompt adds up to 8 files. A server like
- * Ollama does not refuse an over-long prompt — it keeps the TAIL, silently
- * dropping the rules at the head — so the prompt is fitted here instead:
- *  1. the request prompt is rebuilt shorter through `fitPrompt` (a repository
- *     prompt shortens its file contents) when it and the plugin list do not fit;
- *  2. the plugin list keeps its best-ranked entries (it is ordered best-first)
- *     that fit in what remains.
- * A request that cannot fit even so is refused before the model is called.
- * Each shortening is reported in the result's warnings.
- */
-function fitToContextWindow(request: GenerationRequest, ctx: OutputFailureContext): FittedRequest {
-  const window = ctx.contextWindow;
-  if (!window) return { prompt: request.prompt, plugins: request.plugins, warnings: [] };
-
-  // The answer's room (config.generate.answerReserveTokens, default 4096 — a
-  // generated pipeline runs ~1–3k tokens), at most a quarter of the window: a 16k
-  // window keeps ~12.3k for the prompt, an 8k one still keeps 2048.
-  const budget = Math.floor((window - Math.min(config.generate.answerReserveTokens, Math.floor(window / 4))) * CHARS_PER_TOKEN);
-  const room = budget - STATIC_SYSTEM_PROMPT.length - buildRequestContext([], request.previousConfig).length;
-  const entries = request.plugins.map((p) => renderPlugin(p).length + 1);
-  const pluginChars = entries.reduce((sum, n) => sum + n, 0);
-  const warnings: string[] = [];
-
-  let prompt = request.prompt;
-  if (prompt.length + pluginChars > room && request.fitPrompt) {
-    const shorter = request.fitPrompt(Math.max(Math.floor(room * PROMPT_SHARE), room - pluginChars));
-    if (shorter.length < prompt.length) {
-      prompt = shorter;
-      warnings.push(`The repository details were shortened to fit the model's ${window}-token context window`);
-    }
-  }
-  const overflow = { promptChars: prompt.length, budgetChars: budget };
-  if (prompt.length >= room) throw contextOverflow(ctx, overflow);
-
-  let left = room - prompt.length;
-  let kept = 0;
-  while (kept < entries.length && entries[kept]! <= left) left -= entries[kept++]!;
-  if (kept === 0 && request.plugins.length > 0) throw contextOverflow(ctx, overflow);
-  if (kept < request.plugins.length) {
-    warnings.push(`Only the first ${kept} of ${request.plugins.length} available plugins were offered to the model, to fit its ${window}-token context window`);
-  }
-  return { prompt, plugins: request.plugins.slice(0, kept), warnings };
-}
-
 // -- Streaming generation -----------------------------------------------------
 
 export interface StreamingGenerationResult {
@@ -536,18 +461,15 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
     provider: selection.provider,
     model: selection.modelId,
     format: 'pipeline',
-    contextWindow: modelContextWindow(selection.provider),
   };
-  const fitted = fitToContextWindow(request, failureContext);
 
   logger.info('Generating pipeline config via AI', {
     orgId: request.orgId,
     provider: servedBy.provider,
     model: servedBy.model,
     keySource: selection.keySource,
-    promptLength: fitted.prompt.length,
-    pluginCount: fitted.plugins.length,
-    ...(failureContext.contextWindow ? { contextWindow: failureContext.contextWindow } : {}),
+    promptLength: request.prompt.length,
+    pluginCount: request.plugins.length,
     promptVersion: PIPELINE_PROMPT_VERSION,
     hasConversationContext: !!request.previousConfig,
   });
@@ -555,8 +477,8 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
   let failure: unknown;
   const result = streamText({
     model: selection.model,
-    system: buildSystemMessages(fitted.plugins, request.previousConfig),
-    prompt: fitted.prompt,
+    system: buildSystemMessages(request.plugins, request.previousConfig),
+    prompt: request.prompt,
     output: Output.object({ schema: PipelineGenerationSchema }),
     ...aiCallSettings({ selection, signal: call.signal, temperature: PIPELINE_TEMPERATURE }),
     // An answer that is not a usable pipeline (cut off, not JSON, wrong shape,
@@ -572,7 +494,6 @@ export function streamPipelineConfig(request: GenerationRequest, call: Generatio
       const props: Record<string, unknown> = generated;
       // Each mutates `props` in place and lists what it changed.
       const validationWarnings = [
-        ...fitted.warnings,
         ...fitToPipelineValidator(props, request.previousConfig),
         ...validateGeneratedPlugins(props, request.plugins),
         ...applyCallerOrganization(props, request.organization),

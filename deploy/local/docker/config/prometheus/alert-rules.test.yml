@@ -1157,9 +1157,9 @@ tests:
   # are a supported state and never count as errors.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
+      - series: 'ai_requests_total{route="agent",provider="platform-bedrock",model="m",key_source="platform",outcome="error"}'
         values: '0+1x40'
-      - series: 'ai_requests_total{route="howto-stream",provider="openai-compatible",model="m",key_source="platform",outcome="success"}'
+      - series: 'ai_requests_total{route="howto-stream",provider="platform-bedrock",model="m",key_source="platform",outcome="success"}'
         values: '0+1x40'
     alert_rule_test:
       - eval_time: 30m
@@ -1177,9 +1177,9 @@ tests:
   # scheduled_off — no errors, no alert.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="scheduled_off"}'
+      - series: 'ai_requests_total{route="agent",provider="platform-bedrock",model="m",key_source="platform",outcome="scheduled_off"}'
         values: '0+5x40'
-      - series: 'ai_requests_total{route="agent",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
+      - series: 'ai_requests_total{route="agent",provider="platform-bedrock",model="m",key_source="platform",outcome="error"}'
         values: '0+0x40'
     alert_rule_test:
       - eval_time: 30m
@@ -1190,7 +1190,7 @@ tests:
   # 3-turn floor) stays silent even at a 100% ratio.
   - interval: 1m
     input_series:
-      - series: 'ai_requests_total{route="howto",provider="openai-compatible",model="m",key_source="platform",outcome="error"}'
+      - series: 'ai_requests_total{route="howto",provider="platform-bedrock",model="m",key_source="platform",outcome="error"}'
         values: '0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
     alert_rule_test:
       - eval_time: 15m
@@ -1229,15 +1229,15 @@ tests:
               provider: platform-bedrock
             exp_annotations:
               summary: "AI provider platform-bedrock erroring"
-              description: "166.7m failed Platform-model AI turns/sec for provider platform-bedrock over 5m sustained for 10m — likely a provider brownout, or the Platform model's grant or endpoint. Tenants' own keys are not counted. Check the ask-agent/generation logs."
+              description: "166.7m failed Platform-model AI turns/sec for provider platform-bedrock over 5m sustained for 10m — likely a provider brownout, or the Platform model's Bedrock grant. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
   # AskLatencyHigh: 20% of turns over 300s (p90 > 300) fires per provider;
   # 5% over 300s does not.
   - interval: 1m
     input_series:
-      - series: 'ai_generation_duration_seconds_count{route="agent",provider="openai-compatible",model="m"}'
+      - series: 'ai_generation_duration_seconds_count{route="agent",provider="platform-bedrock",model="m"}'
         values: '0+10x60'
-      - series: 'ai_generation_duration_seconds_bucket{route="agent",provider="openai-compatible",model="m",le="300"}'
+      - series: 'ai_generation_duration_seconds_bucket{route="agent",provider="platform-bedrock",model="m",le="300"}'
         values: '0+8x60'
       - series: 'ai_generation_duration_seconds_count{route="howto-stream",provider="anthropic",model="m"}'
         values: '0+20x60'
@@ -1251,10 +1251,10 @@ tests:
               severity: warning
               component: ai
               tenancy: platform
-              provider: openai-compatible
+              provider: platform-bedrock
             exp_annotations:
-              summary: "Ask p90 latency on openai-compatible is above 5 minutes"
-              description: "20% of successful Ask turns (agent, howto-stream) on provider openai-compatible took longer than 300s over 30m, sustained for 15m. On the self-hosted model that is usually a saturated GPU or CPU (one model, queued requests) or a prompt near the context window; on a hosted provider, its own latency. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+              summary: "Ask p90 latency on platform-bedrock is above 5 minutes"
+              description: "20% of successful Ask turns (agent, howto-stream) on provider platform-bedrock took longer than 300s over 30m, sustained for 15m. That is usually the provider's own latency, or a prompt near the context window. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
 
   # AiCallsQuotaDenialsHigh: 30 aiCalls denials in an hour fires; denials of
   # another quota type never count.

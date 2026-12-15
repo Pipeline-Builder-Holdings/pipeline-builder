@@ -5,8 +5,7 @@
  * The Platform model's schedule window. Moved here from ask-agent's
  * `model-window.ts` so pipeline, plugin and ask-agent read ONE window: the
  * server enforces it in `resolveModelSelection` (before any reservation), every
- * `GET …/providers` reports it, and a self-hosted call that died at TCP is
- * explained by it.
+ * and every `GET …/providers` reports it.
  *
  * The window is `PLATFORM_MODEL_SCHEDULE_UP` / `_DOWN`, each `M H * * <dow>` with
  * the same days and DOWN later than UP (the cron-shape rule the deploy enforces
@@ -16,7 +15,7 @@
  */
 
 import {
-  OPENAI_COMPATIBLE_PROVIDER_ID, civilIn, isUsableTimeZone, nextCronRun, parseCron, timeZoneAbbreviation, weekdayOf,
+  civilIn, isUsableTimeZone, nextCronRun, parseCron, timeZoneAbbreviation, weekdayOf,
   type ParsedCron,
 } from '@pipeline-builder/api-core';
 import { aiCoreConfig } from './config.js';
@@ -115,7 +114,7 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 type Evaluated =
   | { kind: 'disabled' }
   | { kind: 'always-on' }
-  | { kind: 'open'; span: string; closesAt: Date }
+  | { kind: 'open'; closesAt: Date }
   | { kind: 'closed'; when: string; back: string; zone: string; resumesAt: Date };
 
 function evaluate(now: Date): Evaluated {
@@ -133,7 +132,7 @@ function evaluate(now: Date): Evaluated {
   const span = `${asClock(s.startMinute)}-${asClock(s.endMinute)} ${zone}`;
   const dayAllowed = s.days === null || s.days.has(weekdayOf(c));
   if (dayAllowed && minute >= s.startMinute && minute < s.endMinute) {
-    return { kind: 'open', span, closesAt: nextCronRun(s.down, now, tz)! };
+    return { kind: 'open', closesAt: nextCronRun(s.down, now, tz)! };
   }
   const resumesAt = nextCronRun(s.up, now, tz)!;
   const r = civilIn(resumesAt, tz);
@@ -173,29 +172,4 @@ export function platformModelScheduledOff(now: Date = new Date()): { sentence: s
     providerRequired: `The platform model is off right now (back ${e.back} ${e.zone}) — choose an AI provider and key.`,
     resumesAt: e.resumesAt.toISOString(),
   };
-}
-
-/** "Nothing answered at this address", however Node, undici or the SDK phrase it. */
-const CONNECTION_FAILURE =
-  /cannot connect|econnrefused|econnreset|enotfound|eai_again|etimedout|fetch failed|socket hang up|other side closed|terminated|network error/i;
-
-/**
- * Explain a SELF-HOSTED Platform model call that failed at TCP, or undefined when
- * this is not the explanation. Resolution already refuses a request outside the
- * window, so this covers the edges: a call crossing the close, a model scaled down
- * by hand, or one still starting. Only for `openai-compatible` and a connection
- * failure — a cloud outage or a 404 keeps its own message.
- *
- * @param providerId - The RESOLVED provider that failed.
- * @param failure - The error message.
- * @param now - Injectable clock.
- */
-export function platformModelScheduleNotice(providerId: string | undefined, failure: string, now: Date = new Date()): string | undefined {
-  if (providerId !== OPENAI_COMPATIBLE_PROVIDER_ID || !CONNECTION_FAILURE.test(failure)) return undefined;
-  const e = evaluate(now);
-  if (e.kind === 'closed') return scheduledOffSentence(e);
-  if (e.kind === 'open') {
-    return `The platform model is scheduled to be running now (${e.span}) but is not responding. It may still be starting up — try again in a few minutes.`;
-  }
-  return 'The platform model is not responding. It may be switched off — ask an operator to check it.';
 }

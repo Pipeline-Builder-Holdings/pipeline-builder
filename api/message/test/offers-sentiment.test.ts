@@ -267,7 +267,7 @@ describe('it degrades, never throws', () => {
   it('runs on the Platform model, named by nobody: no org, no key, no customer quota', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'hello' }]);
-    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'openai-compatible', modelId: 'local', keySource: 'platform' });
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' });
     generateText.mockResolvedValueOnce({ output: { frustrated: false, confidence: 0.9 } });
     const signal = await frustrationSignalFor('org-1');
     expect(resolveModelSelection).toHaveBeenLastCalledWith({});
@@ -290,7 +290,7 @@ describe('it degrades, never throws', () => {
   it('meters a failed call as an error', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'hello' }]);
-    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'openai-compatible', modelId: 'local', keySource: 'platform' });
+    resolveModelSelection.mockReturnValueOnce({ model: {}, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' });
     generateText.mockRejectedValueOnce(new Error('down'));
     await frustrationSignalFor('org-1');
     expect(incCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'offers-sentiment', outcome: 'error', key_source: 'platform' }));
@@ -370,7 +370,7 @@ describe('the sentiment outcome counter', () => {
   it('labels a provider failure as ai_failed, distinctly from a bad read', async () => {
     queueSelect([{ threadId: 't1' }]);
     queueSelect([{ subject: 's', content: 'still waiting' }]);
-    resolveModelSelection.mockImplementationOnce(() => ({ provider: 'openai-compatible', model: {}, modelId: 'local', keySource: 'platform' }));
+    resolveModelSelection.mockImplementationOnce(() => ({ provider: 'platform-bedrock', model: {}, modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' }));
     generateText.mockImplementationOnce(() => Promise.reject(new Error('provider down')));
     await frustrationSignalFor('org-1');
     expect(emitCounter).toHaveBeenCalledWith('offers_sentiment_total', { outcome: 'ai_failed' });

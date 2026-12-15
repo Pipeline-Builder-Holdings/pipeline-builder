@@ -382,7 +382,6 @@ rules:
     verbs: ["get", "patch"]
     resourceNames:
       - alertmanager-data
-      - platform-model-models
       - grafana-data
       - mongodb-data
       - pgadmin-data

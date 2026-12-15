@@ -8,8 +8,8 @@
  * (`@pipeline-builder/api-core/ai-catalog`) — the frontend's model picker and the
  * backend's provider registry read the one list, instead of the frontend keeping a
  * hand-maintained mirror that drifted every time a model shipped. Anything that
- * reads the environment (the OpenAI-compatible endpoint, provider key env vars)
- * stays in `constants/ai-providers.ts`, which re-exports this.
+ * reads the environment (provider key env vars) stays in
+ * `constants/ai-providers.ts`, which re-exports this.
  */
 
 /** Metadata for a single AI model. */
@@ -43,20 +43,13 @@ export const AMAZON_BEDROCK_PROVIDER_ID = 'amazon-bedrock';
 
 /**
  * The Platform model on Amazon Bedrock: the DEPLOYMENT's IAM role, models exactly
- * `AI_BEDROCK_PROFILES`. Deployment-defined like {@link OPENAI_COMPATIBLE_PROVIDER_ID}:
- * not in the catalog, never accepts a key, and never the same id as BYOK Bedrock.
+ * `AI_BEDROCK_PROFILES`. Deployment-defined: not in the catalog, never accepts a
+ * key, and never the same id as BYOK Bedrock.
  */
 export const PLATFORM_BEDROCK_PROVIDER_ID = 'platform-bedrock';
 
-/**
- * The Platform model self-hosted: an OpenAI-compatible endpoint (Ollama, vLLM,
- * Docker Model Runner) at `OPENAI_COMPATIBLE_BASE_URL`. Deployment-defined, so
- * not in the static catalog; never accepts a key.
- */
-export const OPENAI_COMPATIBLE_PROVIDER_ID = 'openai-compatible';
-
-/** The two ids the Platform model can have, one per backend (`PLATFORM_MODEL_BACKEND`). */
-export const PLATFORM_PROVIDER_IDS = [PLATFORM_BEDROCK_PROVIDER_ID, OPENAI_COMPATIBLE_PROVIDER_ID] as const;
+/** The Platform model's provider ids. */
+export const PLATFORM_PROVIDER_IDS = [PLATFORM_BEDROCK_PROVIDER_ID] as const;
 export type PlatformProviderId = (typeof PLATFORM_PROVIDER_IDS)[number];
 
 /** True for a Platform model provider id (served on the deployment's own credentials, metered as `platform`). */

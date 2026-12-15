@@ -198,10 +198,10 @@ export const config = {
   // NEXT_PUBLIC_* inline could not differ per deployment.
   //
   // `help-topics` is for a deployment that does not want to run the assistant at
-  // all — no GPU node, no provider key, or a policy against sending questions to
-  // a model. It is NOT the switch for the Platform model's schedule window: that
-  // is PLATFORM_MODEL_SCHEDULE_* on the services that run the Platform model
-  // (pipeline, plugin, ask-agent), and the panel falls back to help topics on
+  // all — no Bedrock access, no provider key, or a policy against sending
+  // questions to a model. It is NOT the switch for the Platform model's schedule
+  // window: that is PLATFORM_MODEL_SCHEDULE_* on the services that use the
+  // Platform model (pipeline, plugin, ask-agent, message), and the panel falls back to help topics on
   // its own via GET /ask-agent/availability.
   //
   // Case-insensitive; any other value falls back to the Ask agent and is

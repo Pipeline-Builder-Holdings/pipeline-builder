@@ -3256,7 +3256,7 @@ groups:
       # brownout, bad key, timeout). Only the Platform model (key_source="platform")
       # pages: a tenant's own bad or rate-limited key is the tenant's to fix, and
       # must never page operators. A burst usually means a provider-side outage, or
-      # the Platform model's grant (Bedrock) or endpoint (self-hosted).
+      # the Platform model's Bedrock grant.
       - alert: AIProviderErrorBurst
         expr: sum by (provider) (rate(ai_requests_total{key_source="platform",outcome="error"}[5m])) > 0.1
         for: 10m
@@ -3266,7 +3266,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "AI provider {{ $labels.provider }} erroring"
-          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's grant or endpoint. Tenants' own keys are not counted. Check the ask-agent/generation logs."
+          description: "{{ $value | humanize }} failed Platform-model AI turns/sec for provider {{ $labels.provider }} over 5m sustained for 10m — likely a provider brownout, or the Platform model's Bedrock grant. Tenants' own keys are not counted. Check the ask-agent/generation logs."
 
       # ---- Ask agent: prompt-injection signal ----
       # ask_proposal_refused_fields_total{tool} counts field names a propose_*
@@ -3355,7 +3355,7 @@ groups:
           tenancy: platform
         annotations:
           summary: "Ask p90 latency on {{ $labels.provider }} is above 5 minutes"
-          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. On the self-hosted model that is usually a saturated GPU or CPU (one model, queued requests) or a prompt near the context window; on a hosted provider, its own latency. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
+          description: "{{ $value | humanizePercentage }} of successful Ask turns (agent, howto-stream) on provider {{ $labels.provider }} took longer than 300s over 30m, sustained for 15m. That is usually the provider's own latency, or a prompt near the context window. Check the Product health dashboard's Ask rows and ai_ttft_seconds."
 
       # quota_denied_total{type="aiCalls"} counts every 429 a user got for the
       # AI-call quota (api-core quota middleware and sendQuotaExceeded). A few
@@ -3372,12 +3372,6 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} AI-call quota denials in the last hour"
           description: "More than 20 requests were refused for the aiCalls quota in 1h. An Ask agent turn costs up to 3 aiCalls (docs/quotas.md), so a Developer tier's 20 runs out after about 7 turns. Check whether one org is looping (quota audit rows) or the tier limits need raising."
-
-      # PlatformModelNotReady is NOT here: it reads kube-state-metrics' Deployment
-      # replicas, and compose has no Kubernetes API. Docker has no container-
-      # health signal in Prometheus either (no cAdvisor, no exporter for
-      # `docker compose ps` health), so a substitute would be a rule that can
-      # never fire. `docker compose ps platform-model` shows its healthcheck.
 
       # ---- Managed toolchain releases ----
       # A toolchain release whose synth / self-mutation actions fail markedly more

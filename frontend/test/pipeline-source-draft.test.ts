@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from '@jest/globals';
-import { applySourceOverrides, browseUrl, draftSource } from '@/lib/pipeline-source-draft';
+import { applySourceOverrides, draftSource } from '@/lib/pipeline-source-draft';
 import type { BuilderProps } from '@/types';
 
 const ARN = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc-123';
@@ -50,24 +50,5 @@ describe('applySourceOverrides', () => {
     const s3 = { ...DRAFT, synth: { source: { type: 's3', options: { bucketName: 'b' } } } } as BuilderProps;
     expect(draftSource(applySourceOverrides(s3, { source: { type: 'github' } }))).toEqual({ type: 's3', options: { bucketName: 'b' } });
     expect(draftSource(applySourceOverrides(s3, { source: { type: 'codestar', connectionArn: ARN } }))).toEqual({ type: 's3', options: { bucketName: 'b' } });
-  });
-});
-
-describe('browseUrl', () => {
-  it('composes each provider\'s browse form, replacing a ref already in the URL', () => {
-    expect(browseUrl('https://github.com/acme/web', 'develop', 'services/api')).toBe('https://github.com/acme/web/tree/develop/services/api');
-    expect(browseUrl('https://github.com/acme/web/tree/main/old', 'main', '')).toBe('https://github.com/acme/web/tree/main');
-    expect(browseUrl('https://gitlab.com/g/sub/web.git', 'dev', 'app')).toBe('https://gitlab.com/g/sub/web/-/tree/dev/app');
-    expect(browseUrl('git@bitbucket.org:acme/svc.git', 'release', '')).toBe('https://bitbucket.org/acme/svc/src/release');
-  });
-
-  it('encodes a branch holding "/" as ONE segment, so the server does not read its tail as the directory', () => {
-    // The server takes the ref as the first segment after /tree/ and decodes it.
-    expect(browseUrl('https://github.com/acme/web', 'feature/login', 'app')).toBe('https://github.com/acme/web/tree/feature%2Flogin/app');
-    expect(browseUrl('https://github.com/acme/web', 'main', '/my dir/sub/')).toBe('https://github.com/acme/web/tree/main/my%20dir/sub');
-  });
-
-  it('returns the URL as typed when there is no branch to name', () => {
-    expect(browseUrl('https://github.com/acme/web', '', '')).toBe('https://github.com/acme/web');
   });
 });

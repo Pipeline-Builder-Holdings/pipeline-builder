@@ -294,9 +294,9 @@ export interface DeclinedProposal {
   error: string;
   /**
    * The peer's ErrorCode when a REPOSITORY read was refused (REPOSITORY_NOT_ACCESSIBLE,
-   * REPOSITORY_RATE_LIMITED, REPOSITORY_CONNECTION_READ_FAILED, …) and its
-   * allowlisted details (the stored-token offer, a reason): what the create
-   * dialog needs to ask how to read the repository. Absent otherwise.
+   * REPOSITORY_RATE_LIMITED, …) and its allowlisted details (the stored-token
+   * offer, a reason), so the card can say how the repository could be read.
+   * Absent otherwise.
    */
   code?: string;
   details?: DownstreamErrorDetails;

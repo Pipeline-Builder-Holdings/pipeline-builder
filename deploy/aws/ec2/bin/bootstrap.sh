@@ -381,24 +381,19 @@ sed -i "s|^SES_ACCESS_KEY_ID=.*|SES_ACCESS_KEY_ID=|" .env
 sed -i "s|^SES_SECRET_ACCESS_KEY=.*|SES_SECRET_ACCESS_KEY=|" .env
 
 # The Platform model, PERSISTED from the stack (like LEAN below): the instance
-# role's Bedrock grant is the stack's (template.yaml PlatformModelBackend /
+# role's Bedrock grant is the stack's (template.yaml PlatformModelEnabled /
 # BedrockProfiles), so .env must say the same, and every later startup.sh —
-# the boot-recovery unit included — reads it from here. `disabled` is
-# PLATFORM_MODEL_ENABLED=false. A `global.` profile is refused below
-# (pb_check_ai_env) as well as by the stack parameter's pattern.
-case "${PLATFORM_MODEL_BACKEND:-bedrock}" in
-  disabled)
-    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_ENABLED false ;;
-  bedrock|self-hosted)
+# the boot-recovery unit included — reads it from here. A `global.` profile is
+# refused below (pb_check_ai_env) as well as by the stack parameter's pattern.
+case "${PLATFORM_MODEL_ENABLED:-true}" in
+  true)
     _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_ENABLED true
-    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_BACKEND "${PLATFORM_MODEL_BACKEND:-bedrock}" ;;
-  *) echo "ERROR: PLATFORM_MODEL_BACKEND='${PLATFORM_MODEL_BACKEND}' from the stack is not bedrock, self-hosted or disabled" >&2; exit 1 ;;
+    _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES "${AI_BEDROCK_PROFILES:-}" ;;
+  false)
+    _pb_set_env_value "$DEPLOY_DIR/.env" PLATFORM_MODEL_ENABLED false
+    _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES "" ;;
+  *) echo "ERROR: PLATFORM_MODEL_ENABLED='${PLATFORM_MODEL_ENABLED}' from the stack is not true or false" >&2; exit 1 ;;
 esac
-if [ "${PLATFORM_MODEL_BACKEND:-bedrock}" = bedrock ]; then
-  _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES "${AI_BEDROCK_PROFILES:-}"
-else
-  _pb_set_env_value "$DEPLOY_DIR/.env" AI_BEDROCK_PROFILES ""
-fi
 # Platform model pre-flight: a pure .env check (pb_platform_model_env,
 # validate-only), run here for the same reason as the alert check above.
 pb_check_ai_env "$DEPLOY_DIR/.env" ec2 || exit 1
@@ -454,7 +449,7 @@ export LEAN
 # startup.sh — the boot-recovery unit from Phase 12, or an operator re-running it
 # by hand — would default LEAN=0 and re-apply the FULL manifest set onto a box
 # sized for lean. That is not a cosmetic difference: a t3.xlarge would be
-# pushed into OOM (and startup.sh refuses LEAN with the self-hosted model). Writing it here makes the shape of the
+# pushed into OOM. Writing it here makes the shape of the
 # deployment a property of the instance rather than of one shell's environment.
 _lean_norm=0
 case "${LEAN:-0}" in 1|true|TRUE|True|yes|y) _lean_norm=1 ;; esac

@@ -9,7 +9,6 @@
 // mutated. The HTTP service wires a model (via the provider registry) + a docs index
 // to it and streams the result over SSE.
 
-import { ValidationError } from '@pipeline-builder/api-core';
 import { streamText } from 'ai';
 import type { LanguageModel, LanguageModelUsage } from 'ai';
 
@@ -39,16 +38,8 @@ export interface AskTurn {
   content: string;
 }
 
-/** How many chunks a how-to answer retrieves when the window allows it. */
+/** How many chunks a how-to answer retrieves. */
 export const ASK_TOP_K = 8;
-
-/**
- * Characters per token the prompt fitter assumes. Deliberately LOW (English
- * prose runs ~4, code and tables nearer 3): over-estimating the tokens a prompt
- * costs drops a chunk that would have fit; under-estimating overflows a small
- * window, and a local server then silently drops the prompt's head.
- */
-export const ASK_CHARS_PER_TOKEN = 3;
 
 export interface HowToOptions {
   model: LanguageModel;
@@ -61,15 +52,8 @@ export interface HowToOptions {
   /** Optional prior turns for multi-turn context (client-held in v1). */
   history?: AskTurn[];
   /**
-   * The serving model's context window in tokens, when the deployment declares
-   * one (ai-core `modelContextWindow`). Set ⇒ the prompt is fitted to it
-   * ({@link fitAskPrompt}); unset ⇒ {@link ASK_TOP_K} chunks and the full history.
-   */
-  contextWindow?: number;
-  /**
-   * A plan already made by {@link planHowTo} — the routes plan BEFORE they mark
-   * the call's slot consumed, so a prompt that cannot fit is refused (400) without
-   * spending it. Given ⇒ `query`/`index`/`history` are not read again.
+   * A plan already made by {@link planHowTo} (the routes plan before the call, to
+   * report its sources). Given ⇒ `query`/`index`/`history` are not read again.
    */
   plan?: HowToPlan;
   /** Aborts the provider call when the client disconnects (avoids wasted spend). */
@@ -169,78 +153,23 @@ export function normalizeHistory(history: ReadonlyArray<{ role: string; content:
   return out;
 }
 
-/**
- * The prompt budget in characters for a model with `contextWindow` tokens,
- * keeping `outputReserve` tokens for the answer; undefined when no window is declared.
- */
-export function promptBudgetChars(contextWindow: number | undefined, outputReserve: number): number | undefined {
-  if (!contextWindow) return undefined;
-  return Math.max(0, (contextWindow - outputReserve) * ASK_CHARS_PER_TOKEN);
-}
-
-/** What one retrieved chunk costs in the context block ({@link buildGroundingContext}). */
-function hitChars(hit: GroundingHit): number {
-  return hit.doc.text.length + hit.doc.id.length + (hit.doc.title?.length ?? 0) + 24;
-}
-
-/** Thrown when the question alone does not fit the serving model's window: a 400 — the request, not the server, is the problem. */
-export class AskPromptTooLargeError extends ValidationError {
-  constructor() {
-    super('The question is too long for the assistant\'s model. Shorten it and ask again.');
-    this.name = 'AskPromptTooLargeError';
-  }
-}
-
-/**
- * Fit a prompt into `budgetChars`: the fixed part (instructions, tool
- * definitions) and the query must fit, or {@link AskPromptTooLargeError}; then
- * history is dropped OLDEST-first (re-normalized, so it still opens with the
- * user), then the LOWEST-ranked chunks. No budget ⇒ everything is kept.
- */
-export function fitAskPrompt<H extends GroundingHit>(opts: {
-  budgetChars: number | undefined;
-  fixedChars: number;
-  query: string;
-  history: AskTurn[];
-  hits: H[];
-}): { history: AskTurn[]; hits: H[] } {
-  const { budgetChars, fixedChars, query } = opts;
-  if (budgetChars === undefined) return { history: opts.history, hits: opts.hits };
-  const base = fixedChars + query.length;
-  if (base > budgetChars) throw new AskPromptTooLargeError();
-  let history = [...opts.history];
-  const hits = [...opts.hits];
-  const size = () => base + history.reduce((n, m) => n + m.content.length, 0) + hits.reduce((n, h) => n + hitChars(h), 0);
-  while (size() > budgetChars && history.length > 0) history = normalizeHistory(history.slice(1));
-  while (size() > budgetChars && hits.length > 0) hits.pop();
-  return { history, hits };
-}
-
-/** A fitted how-to prompt: the messages to send and the sources they cite. */
+/** A planned how-to prompt: the messages to send and the sources they cite. */
 export interface HowToPlan {
   messages: ReturnType<typeof buildMessages>;
   sources: AskSource[];
 }
 
 /**
- * Retrieve and fit a how-to prompt. Retrieval searches the query PLUS the last
- * user turn of the (normalized) history, so a follow-up ("and how do I test
- * it?") keeps its topic. Throws {@link AskPromptTooLargeError} when the query
- * alone does not fit `contextWindow`.
+ * Retrieve a how-to prompt. Retrieval searches the query PLUS the last user turn
+ * of the (normalized) history, so a follow-up ("and how do I test it?") keeps
+ * its topic.
  */
-export function planHowTo(opts: Pick<HowToOptions, 'query' | 'index' | 'history' | 'topK' | 'contextWindow' | 'maxOutputTokens'>): HowToPlan {
+export function planHowTo(opts: Pick<HowToOptions, 'query' | 'index' | 'history' | 'topK'>): HowToPlan {
   const history = normalizeHistory(opts.history);
   const lastUser = [...history].reverse().find((m) => m.role === 'user')?.content;
   const hits = opts.index.search(lastUser ? `${opts.query}\n${lastUser}` : opts.query, opts.topK ?? ASK_TOP_K);
-  const fitted = fitAskPrompt({
-    budgetChars: promptBudgetChars(opts.contextWindow, opts.maxOutputTokens ?? 0),
-    fixedChars: SYSTEM_PROMPT.length + 64,
-    query: opts.query,
-    history,
-    hits,
-  });
-  const context = buildGroundingContext(fitted.hits);
-  return { messages: buildMessages(fitted.history, opts.query, context), sources: askSources(fitted.hits) };
+  const context = buildGroundingContext(hits);
+  return { messages: buildMessages(history, opts.query, context), sources: askSources(hits) };
 }
 
 /**

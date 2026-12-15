@@ -8,7 +8,6 @@ import {
   cachedSystemPrompt,
   getAvailableProviders,
   getProviderModels,
-  modelContextWindow,
   outputFailure,
   streamText,
   tokenUsage,
@@ -338,7 +337,6 @@ export function streamPluginConfig(request: PluginGenerationRequest, call: Plugi
     provider: selection.provider,
     model: selection.modelId,
     format: 'plugin',
-    contextWindow: modelContextWindow(selection.provider),
   };
   let failure: unknown;
   const result = streamText({

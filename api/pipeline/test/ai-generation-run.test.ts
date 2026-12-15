@@ -4,7 +4,7 @@
 /**
  * Which model a pipeline generation runs on, through the route's real
  * seam — `GenerationRun.resolve` / `run` → `resolveOrgModelSelection` — over the
- * REAL ai-core registry, in service mode, with a self-hosted Platform model.
+ * REAL ai-core registry, in service mode, with the Platform model on Amazon Bedrock.
  *
  *  - No provider named while the Platform model is available → the Platform model,
  *    even when the org has saved keys (an org key is never picked implicitly).
@@ -22,12 +22,10 @@ import type { AnyFn } from '@pipeline-builder/api-core/testing';
 import { stubModule } from '@pipeline-builder/api-core/testing';
 import { apiCoreMock } from './helpers/mock-api-core.js';
 
-const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record<string, unknown>;
-
-// A self-hosted Platform model, always on unless a case schedules it.
+// The Platform model on Amazon Bedrock, always on unless a case schedules it.
 process.env.PLATFORM_MODEL_ENABLED = 'true';
-process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
-process.env.OPENAI_COMPATIBLE_BASE_URL = 'http://platform-model:8000/v1';
+process.env.AWS_REGION = 'us-east-1';
+process.env.AI_BEDROCK_PROFILES = 'us.anthropic.claude-haiku-5-5';
 process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
 
 jest.unstable_mockModule('ai', () => ({
@@ -51,9 +49,6 @@ jest.unstable_mockModule('@ai-sdk/anthropic', () => ({
 jest.unstable_mockModule('@ai-sdk/openai', () => ({ createOpenAI: jest.fn(() => jest.fn((modelId: string) => ({ provider: 'openai', modelId }))) }));
 jest.unstable_mockModule('@ai-sdk/google', () => ({ createGoogleGenerativeAI: jest.fn(() => jest.fn((modelId: string) => ({ provider: 'google', modelId }))) }));
 jest.unstable_mockModule('@ai-sdk/xai', () => ({ createXai: jest.fn(() => jest.fn((modelId: string) => ({ provider: 'xai', modelId }))) }));
-jest.unstable_mockModule('@ai-sdk/openai-compatible', () => ({
-  createOpenAICompatible: jest.fn(() => jest.fn((modelId: string) => ({ provider: 'openai-compatible', modelId }))),
-}));
 jest.unstable_mockModule('@aws-sdk/credential-providers', () => ({ fromNodeProviderChain: jest.fn() }));
 
 /** The org's saved keys; a case changes it. */
@@ -63,7 +58,6 @@ const fetchOrgAIKey = jest.fn(async (_orgId: string, provider: string) =>
   (provider === 'amazon-bedrock' ? { apiKey: BEDROCK_ORG_KEY, region: 'us-east-1' } : { apiKey: 'k'.repeat(24) }));
 
 jest.unstable_mockModule('@pipeline-builder/api-core', () => apiCoreMock({
-  getOpenAICompatibleProvider: actualApiCore.getOpenAICompatibleProvider,
   assertOrgAIEnabled: async () => ({ aiEnabled: true, providers: orgProviders }),
   fetchOrgAIKey,
 }));
@@ -118,10 +112,10 @@ describe('GenerationRun model selection: the Platform model while available, els
   it('no provider + Platform model available → the Platform model, even with org keys saved', async () => {
     const run = newRun();
     const served = await run.run({}, async (selection) => selection);
-    expect(served).toMatchObject({ provider: 'openai-compatible', modelId: 'local', keySource: 'platform' });
+    expect(served).toMatchObject({ provider: 'platform-bedrock', modelId: 'us.anthropic.claude-haiku-5-5', keySource: 'platform' });
     expect(fetchOrgAIKey).not.toHaveBeenCalled();
     run.succeed({ inputTokens: 1, outputTokens: 1, cachedInputTokens: 0 });
-    expect(requestMetrics()).toEqual([expect.objectContaining({ provider: 'openai-compatible', outcome: 'success', key_source: 'platform' })]);
+    expect(requestMetrics()).toEqual([expect.objectContaining({ provider: 'platform-bedrock', outcome: 'success', key_source: 'platform' })]);
   });
 
   it('no provider + Platform model disabled → 409 AI_PROVIDER_REQUIRED, nothing sent', async () => {
@@ -153,7 +147,7 @@ describe('GenerationRun model selection: the Platform model while available, els
     jest.setSystemTime(MON_0600_EST);
     const run = newRun();
     let error: unknown;
-    await run.run({ provider: 'openai-compatible' }, jest.fn<AnyFn>()).catch((e: unknown) => { error = e; });
+    await run.run({ provider: 'platform-bedrock' }, jest.fn<AnyFn>()).catch((e: unknown) => { error = e; });
     expect(error).toMatchObject({ statusCode: 503, code: 'PLATFORM_MODEL_SCHEDULED_OFF' });
     run.fail({ error });
     expect(requestMetrics()).toEqual([expect.objectContaining({ outcome: 'scheduled_off', key_source: 'unresolved' })]);

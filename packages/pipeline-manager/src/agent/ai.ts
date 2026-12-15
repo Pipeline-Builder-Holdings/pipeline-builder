@@ -86,16 +86,14 @@ async function loadAiCore(): Promise<typeof import('@pipeline-builder/ai-core') 
 /**
  * Naming Bedrock on the command line (`--ai-provider bedrock`, or `AI_PROVIDER`) is
  * the operator's explicit choice of the Platform model on Amazon Bedrock, so it is
- * passed to ai-core as `PLATFORM_MODEL_ENABLED=true` and
- * `PLATFORM_MODEL_BACKEND=bedrock`, each unless the environment already states it
- * (an explicit value wins). The CLI's region resolution also accepts
+ * passed to ai-core as `PLATFORM_MODEL_ENABLED=true` unless the environment
+ * already states it (an explicit value wins). The CLI's region resolution also accepts
  * `CDK_DEFAULT_REGION`, which ai-core does not read, so that region is handed over
  * as `AWS_REGION`. Set for this process only, before ai-core builds its registry.
  */
 function enableChosenPlatformBedrock(provider: string): void {
   if (provider !== PLATFORM_BEDROCK_PROVIDER_ID) return;
   process.env.PLATFORM_MODEL_ENABLED ??= 'true';
-  process.env.PLATFORM_MODEL_BACKEND ??= 'bedrock';
   if (!process.env.AWS_REGION && !process.env.AWS_DEFAULT_REGION) {
     const region = envAwsRegion();
     if (region) process.env.AWS_REGION = region;

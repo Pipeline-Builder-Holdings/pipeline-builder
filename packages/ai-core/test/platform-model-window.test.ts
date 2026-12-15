@@ -8,9 +8,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { parsePlatformModelSchedule, platformModelScheduleNotice, platformModelWindow } from '../src/platform-model-window.js';
+import { parsePlatformModelSchedule, platformModelWindow } from '../src/platform-model-window.js';
 
-const KEYS = ['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_BACKEND', 'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN'];
+const KEYS = ['PLATFORM_MODEL_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_TIMEZONE', 'PLATFORM_MODEL_SCHEDULE_UP', 'PLATFORM_MODEL_SCHEDULE_DOWN'];
 
 // 2026-12-14 is a Monday; New York is on EST (UTC-5).
 const MON_0600_EST = new Date('2026-12-14T11:00:00Z');
@@ -20,7 +20,6 @@ const SAT_1000_EST = new Date('2026-12-19T15:00:00Z');
 
 function schedule(up: string, down: string): void {
   process.env.PLATFORM_MODEL_ENABLED = 'true';
-  process.env.PLATFORM_MODEL_BACKEND = 'self-hosted';
   process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'true';
   process.env.PLATFORM_MODEL_SCHEDULE_TIMEZONE = 'America/New_York';
   process.env.PLATFORM_MODEL_SCHEDULE_UP = up;
@@ -92,31 +91,5 @@ describe('parsePlatformModelSchedule (the cron-shape rule)', () => {
     expect(parsePlatformModelSchedule('*/5 7 * * *', '0 17 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_UP' });
     expect(parsePlatformModelSchedule('45 7 * * 1-5', '0 17 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
     expect(parsePlatformModelSchedule('0 17 * * *', '45 7 * * *')).toMatchObject({ ok: false, setting: 'PLATFORM_MODEL_SCHEDULE_DOWN' });
-  });
-});
-
-describe('platformModelScheduleNotice (a self-hosted call that failed at TCP)', () => {
-  const REFUSED = 'Cannot connect to API: connect ECONNREFUSED 10.0.0.1:12434';
-
-  it('says nothing for a cloud provider or a failure that is not a connection failure', () => {
-    schedule('45 7 * * *', '0 17 * * *');
-    expect(platformModelScheduleNotice('platform-bedrock', REFUSED, MON_0600_EST)).toBeUndefined();
-    expect(platformModelScheduleNotice('openai-compatible', 'HTTP 404 model not found', MON_0600_EST)).toBeUndefined();
-  });
-
-  it('outside the window, the scheduled-off sentence', () => {
-    schedule('45 7 * * *', '0 17 * * *');
-    expect(platformModelScheduleNotice('openai-compatible', REFUSED, MON_0600_EST)).toBe('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45');
-  });
-
-  it('inside the window, "may still be starting"', () => {
-    schedule('45 7 * * *', '0 17 * * *');
-    expect(platformModelScheduleNotice('openai-compatible', REFUSED, MON_1000_EST)).toMatch(/scheduled to be running now \(07:45-17:00 EST\).*starting up/);
-  });
-
-  it('with no schedule, "may be switched off" — never a guessed window', () => {
-    process.env.PLATFORM_MODEL_ENABLED = 'true';
-    process.env.PLATFORM_MODEL_SCHEDULE_ENABLED = 'false';
-    expect(platformModelScheduleNotice('openai-compatible', REFUSED, MON_1000_EST)).toMatch(/not responding\. It may be switched off/);
   });
 });

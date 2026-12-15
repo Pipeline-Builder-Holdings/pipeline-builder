@@ -6,7 +6,7 @@
  * how much it may write, how often the SDK retries, whether the provider may cache
  * the static prompt, how untrusted text is fenced into a prompt, and what the audit
  * trail records about the call afterwards. There is no cross-provider failover: the
- * Platform model is one backend, and a customer's key is never re-run on another.
+ * Platform model is one provider, and a customer's key is never re-run on another.
  *
  * One module so that a new AI entry point gets every one of these by calling
  * {@link aiCallSettings} and {@link aiUsageAuditDetails}, rather than re-deciding each

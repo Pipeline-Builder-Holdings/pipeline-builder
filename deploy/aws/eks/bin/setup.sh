@@ -528,7 +528,8 @@ set +a
 # from healthy alerting, so it has to be caught here and not at 3am.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
 # Platform model pre-flight (pb_check_ai_env = pb_platform_model_env, validate-only):
-# strict values, no backend/opt-in mismatch, a readable schedule, no env cloud key.
+# strict values, no setting that needs the model on while it is off, a readable
+# schedule, no env cloud key.
 pb_check_ai_env "$ENV_FILE" eks || exit 1
 
 kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
@@ -556,8 +557,8 @@ fi
 # superuser/admin creds go to neither (see pb_split_app_env).
 pb_app_env_resources "$CLEAN_ENV"
 rm -f "$CLEAN_ENV"
-# The Platform model's env, for pipeline, plugin and ask-agent ONLY (the
-# platform-model-env ConfigMap; app-env never carries it).
+# The Platform model's env, for pipeline, plugin, ask-agent and message ONLY
+# (the platform-model ConfigMaps; app-env never carries it).
 pb_platform_model_resources "$ENV_FILE" eks
 
 # Application secrets + optional GHCR pull secret (shared creators).
@@ -925,8 +926,7 @@ else
 fi
 
 # ---- The Platform model on Amazon Bedrock ----------------------------------
-# PLATFORM_MODEL_ENABLED=true + PLATFORM_MODEL_BACKEND=bedrock grants pipeline,
-# plugin and ask-agent a scoped Pod Identity role (invoke only, models only
+# PLATFORM_MODEL_ENABLED=true grants pipeline, plugin and ask-agent a scoped Pod Identity role (invoke only, models only
 # THROUGH the profiles — AI_BEDROCK_PROFILES or AWS_REGION's default; a
 # `global.` profile is refused); otherwise an earlier grant is detached and
 # deleted. PLATFORM_MODEL_MONTHLY_BUDGET_USD creates the AWS Budget.
@@ -1040,21 +1040,17 @@ case "$PB_DNS_CLUSTER_IP" in
 esac
 export PB_DNS_CLUSTER_IP
 echo "  DNS egress allowed to the cluster resolver: $PB_DNS_CLUSTER_IP"
-# The Platform model (PLATFORM_MODEL_* in .env), resolved and validated before
-# the apply: its documents are applied exactly for backend=self-hosted (and
-# deleted otherwise), and the schedule's CronJob tokens come from here. A bad
-# value must fail HERE, not as one rejected doc partway through the apply.
-pb_platform_model_env "$ENV_FILE" eks >/dev/null || exit 1
-# The nightly backup schedule (BACKUP_* in .env). Same treatment, same reason:
-# `schedule` and `suspend` are CronJob spec fields.
+# The nightly backup schedule (BACKUP_* in .env), resolved and validated before
+# the apply: `schedule` and `suspend` are CronJob spec fields, and a bad value
+# must fail HERE, not as one rejected doc partway through the apply.
 pb_backup_schedule_env || exit 1
 # The read replica's KEDA floor/ceiling (PG_READ_REPLICA_* in .env). Validated
 # before the apply: a MAX above the declared standby PV count would scale into a
 # pod that sits Pending forever, and nothing pages for a pod that was never Ready.
 pb_read_replica_env "$K8S_DIR" || exit 1
 pb_apply_manifests "$K8S_DIR" \
-  "s|[\$]{PG_READ_REPLICA_MIN}|${PB_PG_READ_REPLICA_MIN}|g; s|[\$]{PG_READ_REPLICA_MAX}|${PB_PG_READ_REPLICA_MAX}|g; s|[\$]{EFS_FILESYSTEM_ID}|${EFS_FILESYSTEM_ID}|g; s|[\$]{ACM_CERT_ARN}|${ACM_CERT_ARN}|g; s|[\$]{DOMAIN}|${DOMAIN}|g; s|[\$]{ALB_SCHEME}|${ALB_SCHEME}|g; s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g; s|[\$]{VPC_CIDR}|${PB_VPC_CIDR}|g; s|[\$]{DNS_CLUSTER_IP}|${PB_DNS_CLUSTER_IP}|g; s|[\$]{PLATFORM_MODEL_SCALE_UP}|${PB_PLATFORM_MODEL_SCALE_UP}|g; s|[\$]{PLATFORM_MODEL_SCALE_DOWN}|${PB_PLATFORM_MODEL_SCALE_DOWN}|g; s|[\$]{PLATFORM_MODEL_SCHEDULE_TIMEZONE}|${PB_PLATFORM_MODEL_SCHEDULE_TIMEZONE}|g; s|[\$]{PLATFORM_MODEL_SCHEDULE_SUSPEND}|${PB_PLATFORM_MODEL_SCHEDULE_SUSPEND}|g; s|[\$]{BACKUP_SCHEDULE}|${PB_BACKUP_SCHEDULE}|g; s|[\$]{BACKUP_SUSPEND}|${PB_BACKUP_SUSPEND}|g; s|[\$]{BACKUP_IMAGE_VERSION}|${PB_BACKUP_IMAGE_VERSION}|g; s|[\$]{BACKUP_IMAGE}|${PB_BACKUP_IMAGE}|g; s|: [\$]{BACKUP_RETENTION_DAYS}$|: \"${PB_BACKUP_RETENTION_DAYS}\"|; s|[\$]{BACKUP_RETENTION_DAYS}|${PB_BACKUP_RETENTION_DAYS}|g" \
-  0 "$PB_PLATFORM_MODEL_SELF_HOSTED"
+  "s|[\$]{PG_READ_REPLICA_MIN}|${PB_PG_READ_REPLICA_MIN}|g; s|[\$]{PG_READ_REPLICA_MAX}|${PB_PG_READ_REPLICA_MAX}|g; s|[\$]{EFS_FILESYSTEM_ID}|${EFS_FILESYSTEM_ID}|g; s|[\$]{ACM_CERT_ARN}|${ACM_CERT_ARN}|g; s|[\$]{DOMAIN}|${DOMAIN}|g; s|[\$]{ALB_SCHEME}|${ALB_SCHEME}|g; s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g; s|[\$]{VPC_CIDR}|${PB_VPC_CIDR}|g; s|[\$]{DNS_CLUSTER_IP}|${PB_DNS_CLUSTER_IP}|g; s|[\$]{BACKUP_SCHEDULE}|${PB_BACKUP_SCHEDULE}|g; s|[\$]{BACKUP_SUSPEND}|${PB_BACKUP_SUSPEND}|g; s|[\$]{BACKUP_IMAGE_VERSION}|${PB_BACKUP_IMAGE_VERSION}|g; s|[\$]{BACKUP_IMAGE}|${PB_BACKUP_IMAGE}|g; s|: [\$]{BACKUP_RETENTION_DAYS}$|: \"${PB_BACKUP_RETENTION_DAYS}\"|; s|[\$]{BACKUP_RETENTION_DAYS}|${PB_BACKUP_RETENTION_DAYS}|g" \
+  0
 
 # The API server, named EXPLICITLY for the pods that call it. Same VPC CNI
 # behaviour as the DNS rule above: allow-kube-api-egress is ports-only, and for
@@ -1088,7 +1084,7 @@ spec:
       - key: app
         operator: In
         # Same set as allow-kube-api-egress in k8s/networkpolicy.yaml (keep in step).
-        values: [alloy, prometheus, ops-center, kube-state-metrics, platform-model-scaler]
+        values: [alloy, prometheus, ops-center, kube-state-metrics]
   policyTypes:
     - Egress
   egress:
@@ -1110,14 +1106,11 @@ echo "  API server egress allowed to: $PB_KUBE_API_CLUSTER_IP $(echo $PB_KUBE_AP
 # and exit 0 while workloads were still starting — or crash-looping. A phase
 # that applies manifests has not finished when the API server has accepted them.
 #
-# Mirrors deploy/local/minikube/bin/setup.sh, including the two selector
-# subtleties that make the broad wait usable at all:
-#   * `-l app` is an EXISTENCE selector, so it also matches one-shot Job pods
-#     (rustfs-init carries `app: rustfs-init`). A Succeeded pod's Ready condition
-#     is False/PodCompleted forever, so without the phase filter the wait can
-#     never be satisfied and burns the whole timeout.
-#   * platform-model is excluded: its startupProbe deliberately holds the pod NotReady
-#     until `ollama list` shows the model, and the first run pulls ~1GB.
+# Mirrors deploy/local/minikube/bin/setup.sh, including the selector subtlety
+# that makes the broad wait usable at all: `-l app` is an EXISTENCE selector, so
+# it also matches one-shot Job pods (rustfs-init carries `app: rustfs-init`). A
+# Succeeded pod's Ready condition is False/PodCompleted forever, so without the
+# phase filter the wait can never be satisfied and burns the whole timeout.
 #
 # Advisory, not fatal. On EKS the pods are also waiting on node provisioning and
 # an ALB, so a slow first bring-up is normal and failing the phase would be
@@ -1125,7 +1118,7 @@ echo "  API server egress allowed to: $PB_KUBE_API_CLUSTER_IP $(echo $PB_KUBE_AP
 log "Phase 7b: waiting for pods"
 kubectl wait --for=condition=Ready pod -l app=postgres -n "$NAMESPACE" --timeout=300s 2>/dev/null || echo "  postgres not ready"
 kubectl wait --for=condition=Ready pod -l app=mongodb  -n "$NAMESPACE" --timeout=300s 2>/dev/null || echo "  mongodb not ready"
-if ! kubectl wait --for=condition=Ready pod -l 'app,app!=platform-model' -n "$NAMESPACE" \
+if ! kubectl wait --for=condition=Ready pod -l app -n "$NAMESPACE" \
      --field-selector=status.phase!=Succeeded --timeout=600s >/dev/null 2>&1; then
   echo "  some pods are not ready yet:"
   kubectl get pods -n "$NAMESPACE" \

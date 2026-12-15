@@ -404,8 +404,7 @@ LEAN=1 sudo -E bash deploy/aws/ec2/bin/startup.sh   # -E preserves LEAN through 
 LEAN omits the optional observability/admin services (prometheus, thanos, loki,
 alloy, jaeger, alertmanager, mongo-express, pgadmin, grafana, kiali) and collapses
 every workload to a single replica, leaving the core stack + mesh room to
-schedule. On ec2, LEAN together with `PLATFORM_MODEL_BACKEND=self-hosted` is
-refused: LEAN is sized without the self-hosted model. Both targets drive the
+schedule. Both targets drive the
 same `pb_lean_filter` (`deploy/bin/k8s-resources.sh`) over the kustomize stream. The full stack is the default (LEAN=0) for
 larger machines; **eks** is unaffected (Karpenter provisions more nodes instead).
 

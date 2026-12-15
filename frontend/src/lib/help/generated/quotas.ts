@@ -1,6 +1,6 @@
 // GENERATED FROM docs/quotas.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: 21de94404bb4124daf3d9aaa92055c6fa1ff8476803e6a11443fb6ea23bcabd2
+// SOURCE-SHA256: 2791f5f5925a74c73fe79fb4ff2c6d34a02eae2ca16ef9c932f58a308c063800
 // SPDX-License-Identifier: Apache-2.0
 import { Gauge } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -617,7 +617,7 @@ export const quotasTopic: HelpTopic = {
             "Waives the slot when the call costs the platform nothing — the call is still audited (quota.slot: \"waived\", waived: byok | impersonation | unweighted), counted on ai_quota_waived_total{feature,reason}, and recorded in the usage ledger with zero units, its model, key source and tokens:",
             "BYOK — keySource org or request: the customer pays the provider. The route's ordinary apiCalls is still charged.",
             "Impersonation — a sysadmin impersonation session (impersonatorId), mirroring the apiCalls exemption.",
-            "Weight 0 — the model's AI_MODEL_WEIGHTS weight is 0. By default that is the self-hosted Platform model (provider openai-compatible), which runs on hardware the operator already pays for.",
+            "Weight 0 — the model's AI_MODEL_WEIGHTS weight is 0. No model weighs 0 unless an operator sets it.",
             "Otherwise reserves the model's weight in units — 1 unless AI_MODEL_WEIGHTS says otherwise — attributed to the route, principal, feature, model and key source. The slot is consumed the moment the request is sent to the provider — an abort, a timeout or a provider error after the send keeps it, because the provider bills the tokens it processed — and refunded (with the same attribution) only when the call failed before the send.",
             "Reports the tokens after the call (slot.reportUsage): a zero-unit report write on the quota service's internal increment route that adds tokensIn / tokensOut to the call's hourly bucket. A lost report is counted on quota_usage_report_failures_total; enforcement is unaffected."
           ]
@@ -654,7 +654,7 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "AI_MODEL_WEIGHTS (env)",
-              "Model-class weighting: JSON key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. Built-in: {\"openai-compatible\":0} (override it to meter the self-hosted model). Every deploy target's .env.example ships {\"sonnet\":3}.",
+              "Model-class weighting: JSON key → integer weight (0–100), e.g. {\"opus\":3,\"sonnet\":1,\"haiku\":1}. A key equal to the provider id wins, else the longest key contained in the model id; no match = 1. There are no built-in weights. Every deploy target's .env.example ships {\"sonnet\":3}.",
               "— (a heavier call reserves more units of the same cap)"
             ]
           ]
@@ -665,7 +665,7 @@ export const quotasTopic: HelpTopic = {
         },
         {
           "type": "text",
-          "content": "What the Platform model costs. With the shipped AI_MODEL_WEIGHTS={\"sonnet\":3}, a Bedrock Haiku call reserves 1 unit, a Sonnet call 3, and the self-hosted model 0 (Ask then spends no aiCalls). A how-to answer is one call. An agent-routed draft reserves the turn plus each delegated generation: on Haiku, the default Bedrock model, a turn that drafts once costs 2 units and one that drafts twice (ASK_MAX_TURN_GENERATIONS = 2) costs 3, so the Developer tier's 20 aiCalls is about 10 drafts a period. A call on an organization's own key (org or request) is waived, whatever the model. AiCallsQuotaDenialsHigh fires when more than 20 requests an hour are refused for this quota fleet-wide."
+          "content": "What the Platform model costs. With the shipped AI_MODEL_WEIGHTS={\"sonnet\":3}, a Bedrock Haiku call reserves 1 unit and a Sonnet call 3. A how-to answer is one call. An agent-routed draft reserves the turn plus each delegated generation: on Haiku, the default Bedrock model, a turn that drafts once costs 2 units and one that drafts twice (ASK_MAX_TURN_GENERATIONS = 2) costs 3, so the Developer tier's 20 aiCalls is about 10 drafts a period. A call on an organization's own key (org or request) is waived, whatever the model. AiCallsQuotaDenialsHigh fires when more than 20 requests an hour are refused for this quota fleet-wide."
         },
         {
           "type": "text",
@@ -779,7 +779,7 @@ export const quotasTopic: HelpTopic = {
             ],
             [
               "AI_MODEL_WEIGHTS",
-              "aiCalls units per model class (default: every model 1, the self-hosted provider 0) — see AI calls"
+              "aiCalls units per model class (default: every model 1) — see AI calls"
             ]
           ]
         },

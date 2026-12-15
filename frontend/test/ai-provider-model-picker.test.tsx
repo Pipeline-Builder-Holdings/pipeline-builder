@@ -4,8 +4,8 @@
 /**
  * AiProviderModelPicker (plan v4 §4b, §5):
  *  - the "Platform model" option: labelled "— default", no key field, helper
- *    text naming its backend and model (and the doc-grounded drafting only when
- *    routed via the Ask agent); "— unavailable" and disabled outside its window;
+ *    text naming Amazon Bedrock and the model; "— unavailable" and disabled
+ *    outside its window;
  *  - BYOK providers labelled "Org key" (a Bedrock key with its region) / "key required";
  *  - nothing chosen: the "Choose an AI provider" placeholder and the reason.
  */
@@ -37,21 +37,14 @@ function state(platform: AIProviderInfo | null, over: Partial<UseAIProvidersResu
 }
 
 describe('AiProviderModelPicker: Platform model', () => {
-  it('via the Ask agent: "Platform model — default", doc-grounded helper text, no key field', () => {
-    render(<AiProviderModelPicker ai={state({ id: 'ask-agent', name: 'Platform model', source: 'platform', backend: 'bedrock', models: [{ id: 'platform-bedrock|us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }] })} />);
-    expect(screen.getByRole('option', { name: 'Platform model — default' })).toBeInTheDocument();
-    expect(screen.getByText(/Runs on this platform's own model \(Amazon Bedrock · Claude Haiku 5\.5\) — no key needed\./)).toHaveTextContent(/docs/);
-    expect(screen.queryByLabelText(/API key/)).not.toBeInTheDocument();
-  });
-
-  it('direct, self-hosted: helper text without the docs mention, no key field', () => {
-    render(<AiProviderModelPicker ai={state({ id: 'openai-compatible', name: 'Platform model', source: 'platform', backend: 'self-hosted', models: [{ id: 'qwen', name: 'Qwen' }] })} />);
-    expect(screen.getByText(/own model \(self-hosted · Qwen\)/)).not.toHaveTextContent(/docs/);
+  it('"Platform model — default": helper text naming Amazon Bedrock and the model, no key field', () => {
+    render(<AiProviderModelPicker ai={state({ id: 'platform-bedrock', name: 'Platform model', source: 'platform', models: [{ id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' }] })} />);
+    expect(screen.getByText(/own model \(Amazon Bedrock · Claude Haiku 5\.5\)/)).not.toHaveTextContent(/docs/);
     expect(screen.queryByLabelText(/API key/)).not.toBeInTheDocument();
   });
 
   it('outside its window: a disabled "— unavailable" option, the placeholder and the reason', () => {
-    const platform: AIProviderInfo = { id: 'platform-bedrock', name: 'Platform model', source: 'platform', backend: 'bedrock', unavailable: 'Off until 07:45', models: [{ id: 'x', name: 'X' }] };
+    const platform: AIProviderInfo = { id: 'platform-bedrock', name: 'Platform model', source: 'platform', unavailable: 'Off until 07:45', models: [{ id: 'x', name: 'X' }] };
     render(<AiProviderModelPicker ai={state(platform, { selectedProvider: '', platformNotice: 'Off until 07:45', missing: 'Choose an AI provider.', ready: false })} />);
     const provider = screen.getByLabelText('Provider');
     expect(within(provider).getByRole('option', { name: 'Platform model — unavailable' })).toBeDisabled();

@@ -20,14 +20,14 @@ There are two kinds of model, and every AI feature uses one or the other.
 
 | Kind | Provider id | Models | Credential | Who pays |
 |------|-------------|--------|------------|----------|
-| **Platform model** (the deployment's own) | `platform-bedrock` (Amazon Bedrock backend) or `openai-compatible` (self-hosted backend) | Bedrock: the inference profiles in `AI_BEDROCK_PROFILES` (by default Claude Haiku 5.5 and Sonnet 5.5 in the deployment region's geography). Self-hosted: the models in `OPENAI_COMPATIBLE_MODELS` | None from you: the deployment's IAM role, or the in-cluster server | The operator; metered on your `aiCalls` quota |
+| **Platform model** (the deployment's own) | `platform-bedrock` (Amazon Bedrock) | The inference profiles in `AI_BEDROCK_PROFILES` (by default Claude Haiku 5.5 and Sonnet 5.5 in the deployment region's geography) | None from you: the deployment's IAM role | The operator; metered on your `aiCalls` quota |
 | Anthropic | `anthropic` | Claude Sonnet 5.5, Claude Opus 5.5, Claude Fable 5.2, Claude Fable 5.1, Claude Haiku 5.5 | Your API key | You (your provider bill); `aiCalls` waived |
 | OpenAI | `openai` | GPT-5.6 Sol, GPT-5.6 Terra, GPT-5.6 Luna | Your API key | You |
 | Google | `google` | Gemini 3.7 Flash, Gemini 3.1 Pro | Your API key | You |
 | xAI (Grok) | `xai` | Grok 4.6, Grok 4.5, Grok 4.3 | Your API key | You |
 | Amazon Bedrock | `amazon-bedrock` | Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5 (us., eu. and apac. profiles), Amazon Nova Pro (US only) | Your long-term Bedrock API key plus a region ([how to](#use-your-own-amazon-bedrock-api-key)) | You |
 
-The operator chooses the Platform model's backend (`PLATFORM_MODEL_ENABLED`, `PLATFORM_MODEL_BACKEND`; see [AWS Deployment](aws-deployment.md#the-platform-model-choosing-a-backend)). The Platform model on Bedrock and your own Amazon Bedrock key are separate providers: one runs on the deployment's role and is metered, the other on your key and is billed to your AWS account.
+The operator switches the Platform model on or off (`PLATFORM_MODEL_ENABLED`; see [AWS Deployment](aws-deployment.md#the-platform-model-amazon-bedrock)). The Platform model on Bedrock and your own Amazon Bedrock key are separate providers: one runs on the deployment's role and is metered, the other on your key and is billed to your AWS account.
 
 The other providers are **bring your own key (BYOK)**. A key comes from one of two places: an administrator saves one per provider under **Settings → AI providers** (an Amazon Bedrock key is saved with its region), or a user types one into the dialog for a single request. A service never reads a cloud provider key from its environment.
 
@@ -108,7 +108,7 @@ A key AWS rejects (401/403) is reported as a problem with your key. A rejection 
 
 - **Your prompt, and what the feature reads for it**: for a Git URL, the repository's summary and selected files; for Ask, the question, the conversation and the docs and resources its tools read.
 - **Masked first.** Secret values are masked before anything leaves the platform: values that look like credentials in repository files (provider API keys, AWS keys, private keys and tokens), and secret properties of pipelines and plugins, which Ask's tools replace with placeholders the model never sees through. Repository descriptions, topics and language names are masked too.
-- **Where it goes.** On the Platform model with Bedrock, to the profile's geography: a `us.`, `eu.` or `apac.` profile may be served from any region of that geography. `global.` profiles, which may route anywhere, are refused. On the self-hosted Platform model, nothing leaves the cluster. On a BYOK provider, to that provider under your own agreement with it; for your own Amazon Bedrock key, the geography of the region you chose.
+- **Where it goes.** On the Platform model with Bedrock, to the profile's geography: a `us.`, `eu.` or `apac.` profile may be served from any region of that geography. `global.` profiles, which may route anywhere, are refused. On a BYOK provider, to that provider under your own agreement with it; for your own Amazon Bedrock key, the geography of the region you chose.
 - **Never sent:** your keys. They authenticate the call and are never put in a prompt. The audit trail records only the provider, model, key source and token counts of a call, never the prompt or the answer.
 
 ## Generate a pipeline

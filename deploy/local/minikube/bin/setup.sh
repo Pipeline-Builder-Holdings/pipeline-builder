@@ -140,11 +140,9 @@ set +a
 # healthy alerting. Set both SLACK_*_WEBHOOK_URL empty in .env to run without it.
 pb_check_alert_delivery "$ENV_FILE" "$CONFIG_DIR/alertmanager/alertmanager.yml" || exit 1
 # Platform model pre-flight (pb_check_ai_env = pb_platform_model_env, validate-only):
-# strict values, no backend/opt-in mismatch, a readable schedule, no env cloud
-# key. .env.example ships PLATFORM_MODEL_ENABLED=false: a laptop is BYOK-only
-# unless the operator turns it on. PLATFORM_MODEL_BACKEND=self-hosted deploys
-# k8s/platform-model.yaml (Ollama: a 2Gi request on an already-tight VM, so
-# size the VM for it); bedrock needs AWS credentials in .env.
+# strict values, no opt-in mismatch, a readable schedule, no env cloud key.
+# .env.example ships PLATFORM_MODEL_ENABLED=false: a laptop is BYOK-only unless
+# the operator turns it on, and then Bedrock needs AWS credentials in .env.
 pb_check_ai_env "$ENV_FILE" minikube || exit 1
 
 # Generate the MongoDB replica-set keyfile per-deploy if absent (idempotent —
@@ -458,12 +456,8 @@ bash "$BIN_DIR/ensure-binfmt.sh" "${PUBLISH_PLATFORM:-linux/amd64}"
 
 log "Applying Kubernetes manifests"
 # Only ${BUILDKIT_MEMORY_LIMIT} is expanded; istiod gate + apply + mesh
-# re-enrollment restart are shared with ec2/eks (pb_apply_manifests). The
-# platform-model resources are applied only for PLATFORM_MODEL_BACKEND=self-hosted
-# (and deleted otherwise); the first start pulls the model (~1GB) and the pod
-# stays NotReady until it is present (startupProbe).
-pb_platform_model_env "$ENV_FILE" minikube >/dev/null || exit 1
-pb_apply_manifests "$K8S_DIR" "s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g" "$LEAN" "$PB_PLATFORM_MODEL_SELF_HOSTED"
+# re-enrollment restart are shared with ec2/eks (pb_apply_manifests).
+pb_apply_manifests "$K8S_DIR" "s|[\$]{BUILDKIT_MEMORY_LIMIT}|${BUILDKIT_MEMORY_LIMIT}|g" "$LEAN"
 
 log "Post-deploy fixups"
 pb_registry_hosts_fixup "$PROFILE"
@@ -479,11 +473,7 @@ kubectl wait --for=condition=Ready pod -l app=mongodb  -n "$NAMESPACE" --timeout
 # satisfied and burns the full 300s — silently, if the timeout is swallowed.
 # Exclude finished pods, and say which pods are actually lagging instead of
 # hiding the result.
-#
-# platform-model is excluded for a second reason: its startupProbe deliberately holds
-# the pod NotReady until `ollama list` shows the model, and the first run pulls
-# ~1GB — longer than this wait, and not something the rest of the stack depends on.
-if ! kubectl wait --for=condition=Ready pod -l 'app,app!=platform-model' -n "$NAMESPACE" \
+if ! kubectl wait --for=condition=Ready pod -l app -n "$NAMESPACE" \
      --field-selector=status.phase!=Succeeded --timeout=300s >/dev/null 2>&1; then
   echo "  some pods are not ready yet:"
   kubectl get pods -n "$NAMESPACE" \

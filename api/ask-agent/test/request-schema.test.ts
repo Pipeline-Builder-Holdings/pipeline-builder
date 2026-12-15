@@ -33,14 +33,11 @@ describe('AskBodySchema history entries', () => {
 });
 
 describe('AskBodySchema model selection', () => {
-  it('accepts the repository read choice the create dialog sends, by the generator\'s own rules', () => {
+  it('carries no repository read choice: repoRead, connectionArn, runnerId and region are dropped, repoToken kept', () => {
     const arn = 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc';
-    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'stored_token', runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' }).success).toBe(true);
-    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection', connectionArn: arn }).success).toBe(true);
-    // A pasted token IS the read mode; a connection read names its connection.
-    expect(AskBodySchema.safeParse({ query: 'q', repoToken: 'ghp_x', repoRead: 'stored_token' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'connection' }).success).toBe(false);
-    expect(AskBodySchema.safeParse({ query: 'q', repoRead: 'anything' }).success).toBe(false);
+    const parsed = AskBodySchema.safeParse({ query: 'q', repoToken: 't', repoRead: 'connection', connectionArn: arn, runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({ query: 'q', repoToken: 't' });
   });
 
   it('bounds provider, model and apiKey so an oversized value is a 400, not a provider call', () => {
@@ -99,7 +96,4 @@ describe('AskBodySchema providerRegion (BYOK Amazon Bedrock)', () => {
     expect(AskBodySchema.safeParse({ query: 'q', provider: 'amazon-bedrock', apiKey: `bedrock-api-key-${'x'.repeat(24)}`, providerRegion: 'us-east-1' }).success).toBe(false);
   });
 
-  it('keeps the repository read rule beside it', () => {
-    expect(AskBodySchema.safeParse({ query: 'q', repoToken: 't', repoRead: 'skip' }).success).toBe(false);
-  });
 });

@@ -1,6 +1,6 @@
 // GENERATED FROM docs/release-notes.md — DO NOT EDIT.
 // Regenerate: npm run generate:help  (see frontend/scripts/generate-help.mjs)
-// SOURCE-SHA256: ed0940e0ee3dbad62125ee1db6a35244833a59a6143f9202199c620d840f089d
+// SOURCE-SHA256: d2c8b29fc638e5214954dd4386e6c56f8b7a269df7ff669de995ab69d7d73fad
 // SPDX-License-Identifier: Apache-2.0
 import { Megaphone } from 'lucide-react';
 import type { HelpTopic } from '../types';
@@ -29,7 +29,7 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "One Platform model, and your own key for every provider (December 2026): the deployment's own model (Amazon Bedrock or self-hosted) is the default while it is on; while it is off or outside its schedule window, you choose a provider and key, Amazon Bedrock included. See Which model answers",
+            "One Platform model, and your own key for every provider (December 2026): the deployment's own model on Amazon Bedrock is the default while it is on; while it is off or outside its schedule window, you choose a provider and key, Amazon Bedrock included. See Which model answers",
             "Storage & cleanup overview (December 2026): Usage & billing → Storage & cleanup shows your storage against its quota, an estimate after cleanup, old plugin versions, recently deleted items with when they are permanently deleted, attachments and report snapshots, and links to the tool for each. Operators also see toolchain cleanup and registry GC history. The near-quota banner links to it. See Quotas.",
             "Upgrade account connectors from the dashboard (December 2026): a new Account connectors page shows each connector's version against your organization's toolchain release, and a connector set up with --self-upgrade upgrades itself in its own AWS account after an admin clicks Upgrade, or several at once with Upgrade all. The page is now the one place to view and manage connectors, and \"pipeline runner\" is now called \"connector\" throughout. Operators get a Runner fleet view.",
             "Create and deploy from the dashboard (December 2026): a pipeline generated from a Git URL or a prompt picks its source connection from the deploy account, is checked before it is created, and deploys through a pipeline runner without the CLI.",
@@ -61,7 +61,7 @@ export const releaseNotesTopic: HelpTopic = {
             "CodeBuild queue and provisioning phases;",
             "AI draft outcomes (accepted or discarded) and AI call counts;",
             "runner accepted_at, the time a runner accepted a start or stop request. The Delivery report's runner latency is exact for requests with it and estimated for older ones, and it says which.",
-            "Set the Platform model in .env and remove any provider keys from it. PLATFORM_MODEL_ENABLED is required (and PLATFORM_MODEL_BACKEND when it is true); the deploy and every service refuse ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, XAI_API_KEY, AWS_BEARER_TOKEN_BEDROCK and the removed AI default, failover and schedule settings. With Bedrock, enable the models in the Bedrock console first; smoke check 5 warns when the grant or the model access is missing. See The Platform model.",
+            "Set the Platform model in .env and remove any provider keys from it. PLATFORM_MODEL_ENABLED is required; the deploy and every service refuse ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, XAI_API_KEY, AWS_BEARER_TOKEN_BEDROCK and the removed AI default, failover and schedule settings. With Bedrock, enable the models in the Bedrock console first; smoke check 5 warns when the grant or the model access is missing. See The Platform model.",
             "After deploying, watch for the first successful storage snapshot. The registry's push gate reads per-org storage from a background snapshot. Until the first run completes, storage reads as unknown, and an org with a storage cap cannot push images (the gate fails closed). Confirm that registry_storage_snapshot_last_success_timestamp_seconds appears and advances, and that RegistryStorageSnapshotStale does not fire. See Deploy Operations for the snapshot's signals."
           ]
         }
@@ -83,17 +83,17 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "One Platform model, on one backend. The operator sets PLATFORM_MODEL_ENABLED and PLATFORM_MODEL_BACKEND: bedrock (provider platform-bedrock, on the deployment's IAM role, models from AI_BEDROCK_PROFILES or derived from AWS_REGION; global. profiles are refused) or self-hosted (provider openai-compatible). The AWS targets default to Bedrock; docker and minikube ship with it disabled. Pickers show it as \"Platform model — default\". See The Platform model.",
+            "One Platform model, on Amazon Bedrock. The operator sets PLATFORM_MODEL_ENABLED: the model is provider platform-bedrock, on the deployment's IAM role, with models from AI_BEDROCK_PROFILES or derived from AWS_REGION (global. profiles are refused). The AWS targets ship with it on (ec2: the PlatformModelEnabled stack parameter, --no-platform-model to turn it off); docker and minikube ship with it off, and turning it on there needs both AWS keys in .env. The in-cluster model server, its GPU node pool and its scale CronJobs are gone. Pickers show it as \"Platform model — default\". See The Platform model.",
             "The default rule. While the Platform model is available, it is the default in every picker and for every request that names no provider, even when your organization saved keys. While it is disabled or outside its schedule window there is no default: pickers start on \"Choose an AI provider\", and a request naming no provider is answered 409 AI_PROVIDER_REQUIRED (with resumesAt when it is only scheduled off). Naming the Platform model outside its window is answered 503 PLATFORM_MODEL_SCHEDULED_OFF. An organization's saved key is used only when you pick that provider. See Which model answers.",
             "No failover. A failed call is never retried on another provider.",
             "Bring your own Amazon Bedrock key. Amazon Bedrock joins Anthropic, OpenAI, Google and xAI as a BYOK provider: a long-term Bedrock API key (ABSK…) plus a region, saved under Settings → AI providers or typed in the dialog (providerRegion in the API). Short-term bedrock-api-key- keys are refused. See Use your own Amazon Bedrock API key, with the IAM policy it needs.",
-            "A schedule for the Platform model. PLATFORM_MODEL_SCHEDULE_ENABLED, _TIMEZONE, _UP and _DOWN set a weekly window (off by default for Bedrock, on for self-hosted). With self-hosted, the model scales up 30 minutes before the window opens and down 15 minutes after it closes. Open dialogs follow the window: at the close a Platform-model selection is cleared, and at the opening an untouched picker switches to it.",
+            "A schedule for the Platform model. PLATFORM_MODEL_SCHEDULE_ENABLED, _TIMEZONE, _UP and _DOWN set a weekly window (off by default; empty means off). The services enforce it and nothing is scaled. Open dialogs follow the window: at the close a Platform-model selection is cleared, and at the opening an untouched picker switches to it.",
             "Env cloud keys are refused. The services and the deploy refuse ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, XAI_API_KEY and AWS_BEARER_TOKEN_BEDROCK, whether the Platform model is on or off, so nobody is served on a provider nobody chose. Only the CLI reads them.",
             "Report summaries use the key you name. A manual draft takes the saved-key provider you choose, and a scheduled report uses its aiProvider setting (no_ai_provider when unset, no_org_key when that key was removed). The model is that provider's catalog default. Summaries never use the Platform model.",
             "Offers sentiment runs on the Platform model. Masked support-ticket text is sent to the Platform model to hold back an offer to a frustrated account. It is metered as internal usage (ai_requests_total, route=\"offers-sentiment\", key_source=\"platform\") and charges no customer. OFFERS_SENTIMENT_ENABLED=false turns it off, and OFFERS_SENTIMENT_MAX_PER_HOUR (default 200) caps it.",
-            "Cost controls. PLATFORM_MODEL_MONTHLY_BUDGET_USD creates an AWS Budget on Bedrock spend (eks and ec2). AI_MODEL_WEIGHTS ships as {\"sonnet\":3}: a Sonnet call reserves 3 aiCalls, Haiku 1, the self-hosted model 0. See AI calls.",
+            "Cost controls. PLATFORM_MODEL_MONTHLY_BUDGET_USD creates an AWS Budget on Bedrock spend (eks and ec2). There are no built-in model weights: every model counts 1 unless AI_MODEL_WEIGHTS says otherwise, and the .env.example files ship {\"sonnet\":3} (a Sonnet call reserves 3 aiCalls, Haiku 1). See AI calls.",
             "Plugin on aws/ec2 reaches Bedrock through ask-agent. The plugin pod has no instance-metadata access (it shares a network namespace with buildkitd), so its Platform-model calls go through ask-agent's internal Bedrock proxy, which signs them with its own role.",
-            "Alerts page only on the Platform model. AIProviderErrorBurst and AskErrorRatioHigh count only key_source=\"platform\" calls, so a tenant's bad key never pages. PlatformModelNotReady replaces the old self-hosted readiness alert, and the Ask failover alert is gone."
+            "Alerts page only on the Platform model. AIProviderErrorBurst and AskErrorRatioHigh count only key_source=\"platform\" calls, so a tenant's bad key never pages. The Ask failover alert and the model-server readiness alert are gone."
           ]
         },
         {
@@ -103,8 +103,8 @@ export const releaseNotesTopic: HelpTopic = {
         {
           "type": "list",
           "items": [
-            "Operators: the old default-provider, failover and Bedrock opt-in settings and the old Ask schedule settings are removed; a service refuses to start while one is set, naming it. The self-hosted model's Kubernetes resources are now platform-model, and they are applied only with PLATFORM_MODEL_BACKEND=self-hosted. The availability probe settings are PLATFORM_MODEL_PROBE_TIMEOUT_MS and PLATFORM_MODEL_PROBE_CACHE_MS.",
-            "Users: while the Platform model is off, Generate, Ask's send button and Regenerate stay disabled until a provider, model and key (and a region for Amazon Bedrock) are set. Ask opens on the help topics with the reason and Use an AI provider.",
+            "Operators: the old default-provider, failover and Bedrock opt-in settings and the old Ask schedule settings are removed; a service refuses to start while one is set, naming it. The in-cluster model server's settings and resources are removed with it, as are Ask's live availability probe (?probe=true, the unreachable reason) and the pipeline service's prompt fitting to a model context window, with the output-failure reason that went with it.",
+            "Users: Create pipeline and the plugin AI Builder always draft on the pipeline or plugin service itself, never through the Ask agent. While the Platform model is off, Generate, Ask's send button and Regenerate stay disabled until a provider, model and key (and a region for Amazon Bedrock) are set. Ask opens on the help topics with the reason and Use an AI provider.",
             "A provider 401/403 on the Platform model now says an operator must check its Bedrock grant, instead of asking you to check a key you never gave."
           ]
         }

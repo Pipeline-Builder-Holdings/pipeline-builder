@@ -65,8 +65,7 @@ spec:
         #
         # This is OUR floor, not Auto Mode's. The comment here used to claim
         # Auto Mode would not go below generation 5, and that is false: a
-        # gen-4 g4dn.xlarge provisioned fine on this cluster (it ran platform-model
-        # before that pool's GPU-memory floor excluded the 16GB T4).
+        # gen-4 g4dn.xlarge provisioned fine on this cluster.
         # Keep the floor here by choice for general workloads; do not repeat
         # the claim as a platform limit.
         - key: "eks.amazonaws.com/instance-generation"
@@ -74,12 +73,13 @@ spec:
           values: ["4"]
         # Skip the 1- and 2-vCPU sizes. A t-shirt too small wastes a whole node
         # on DaemonSets (ztunnel, istio-cni, alloy) before any workload fits,
-        # and the largest pod here (platform-model, 4 cpu / 10Gi) would never pack.
+        # and the largest pods here (the plugin pod with its buildkitd sidecar)
+        # would never pack.
         - key: "eks.amazonaws.com/instance-cpu"
           operator: Gt
           values: ["2"]
         # On-demand only. Spot reclamation on a single-writer RWO volume
-        # (postgres, mongodb, platform-model — all `strategy: Recreate`) means a hard
+        # (postgres, mongodb — both `strategy: Recreate`) means a hard
         # restart, and the Redis Sentinel quorum would rather not chase spot.
         - key: "karpenter.sh/capacity-type"
           operator: In
@@ -130,164 +130,6 @@ spec:
     # of the fleet at once.
     budgets:
       - nodes: "10%"
----
-# =============================================================================
-# platform-model-gpu — the ONLY accelerated pool, and the only pod allowed on it
-# =============================================================================
-# platform-model serves Qwen 2.5 32B Instruct (k8s/platform-model.yaml). On a CPU node
-# even a 7B model measured 3.0 tokens/s prompt eval and 3.3 tokens/s
-# generation on this cluster — a 300-token answer in about a minute and a half,
-# which reads as "Ask is broken" — and the 32B is ~4x the work per token. The
-# pool above is c/m/r only ("Nothing here needs local NVMe or accelerators"),
-# and that is still true of everything except this one pod.
-#
-# THE CARD MUST HAVE >=24GB. The 32B's Q4_K_M weights are ~18.5GiB, and with
-# the 16k window's q8_0 KV cache (~2.1GiB) plus compute buffers the model needs
-# ~22GiB of VRAM: it fits an A10G (g5) or an L4 (g6), both 24GB, and does NOT
-# fit a T4 (g4dn, 16GB), where ollama would split layers onto the CPU and
-# generation would fall back to a few tokens/s. See instance-gpu-memory below.
-#
-# COST (ESTIMATES — on-demand us-east-1, Linux/Shared, before the Auto Mode
-# fee; re-check with the AWS Pricing API before treating any of it as a budget).
-# Karpenter picks the cheapest instance that fits, which is now a g6.xlarge;
-# when g6 is short in a zone it falls back to a g5.xlarge:
-#
-#                     $/hr    24/7 (730h)   every day (281h)   Mon-Fri (201h, default)
-#   g6.xlarge   L4    ~0.80   ~$587         ~$226              ~$162
-#   g5.xlarge   A10G  ~1.01   ~$734         ~$283              ~$202
-#   g6.2xlarge  L4    ~0.98   ~$714         ~$275              ~$197
-#   g5.2xlarge  A10G  ~1.21   ~$885         ~$341              ~$244
-#
-# The xlarge sizes (4 vCPU / 16GiB host RAM) are enough: with every layer on
-# the GPU the pod holds ~2-3GiB of host memory, and loading the ~20GB file goes
-# through the page cache, which is reclaimed rather than OOM-killed (see the
-# resources block in k8s/platform-model.yaml). The 2xlarge rows are what `limits`
-# below still admits if an xlarge is unavailable in a zone. For comparison the
-# previous 7B model ran on a g4dn.xlarge at ~$0.53/hr (~$106/month on the
-# default schedule).
-#
-# SPEED (ESTIMATES, memory-bandwidth bound): ~9-10 tokens/s generation on an L4,
-# ~18-20 on an A10G; ~350 tokens/s prompt eval on either. Karpenter's cheapest-
-# first choice is therefore the slower card. That is deliberate: ~9 tokens/s
-# still streams faster than people read, and the timeouts are sized for it. To
-# buy ~2x generation speed for ~25% more, add `eks.amazonaws.com/instance-family
-# In ["g5"]` to the requirements below.
-#
-# THE NODE ONLY GOES AWAY WHEN platform-model DOES, which is what
-# k8s/platform-model-schedule.yaml is for. The pod holds the model resident
-# (OLLAMA_KEEP_ALIVE=24h), so while it has a replica Karpenter cannot
-# consolidate this node away — scaling the Deployment to 0 is the only thing
-# that releases it. With PLATFORM_MODEL_BACKEND=self-hosted, two CronJobs do
-# that around the PLATFORM_MODEL_SCHEDULE_* window — up 30 minutes before it
-# opens, down 15 minutes after it closes — which for the default Mon-Fri
-# 07:45-17:00 window (in PLATFORM_MODEL_SCHEDULE_TIMEZONE, default
-# America/New_York) is 07:15-17:15, ~217 h/month instead of 730:
-#
-#   24/7                            730 h/mo   ~$587/mo   (g6.xlarge; see COST above)
-#   07:15-17:15 every day           304 h/mo   ~$245/mo
-#   07:15-17:15 Mon-Fri (default)   217 h/mo   ~$175/mo
-#
-# With PLATFORM_MODEL_BACKEND=bedrock nothing is ever scheduled here; the pool
-# stays applied and, empty, costs nothing.
-#
-# This pool needs no change for that; it simply has nothing to schedule.
-#
-# NOT ZONE-PINNED, deliberately. `platform-model-models` is a ReadWriteOnce EBS
-# volume and EBS is single-AZ, so it is tempting to pin this pool to the zone
-# the volume already lives in. Don't: `pb-ebs` is `WaitForFirstConsumer`, so a
-# FRESH claim is not bound to any zone until a pod is scheduled — the scheduler
-# picks the GPU node first and the volume is created beside it. Pinning would
-# instead make a GPU capacity shortfall in one zone fatal, and accelerated
-# capacity is exactly what runs out zone by zone.
-#
-# THE CATCH, once only: an ALREADY-BOUND PV keeps its zone forever. The volume
-# in a cluster that has run platform-model on a CPU node carries
-# `topology.kubernetes.io/zone` for that node's zone, and the pod will sit
-# Pending on a volume-node-affinity conflict until the claim is recreated:
-#
-#   kubectl -n pipeline-builder delete pvc platform-model-models   # pod must be down
-#
-# The model is re-pulled on next start (the container's script retries), so
-# nothing is lost but the download. `pb-ebs` is `reclaimPolicy: Retain`, so the
-# old PV and its EBS volume survive the delete and keep billing — release and
-# delete them too, or they are invisible waste.
-#
-# TAINTED, so nothing else drifts onto expensive silicon: only platform-model
-# tolerates it (k8s/platform-model.yaml), and it nodeSelects this pool so it cannot
-# land back on a CPU node and silently go slow again.
-apiVersion: karpenter.sh/v1
-kind: NodePool
-metadata:
-  name: platform-model-gpu
-spec:
-  template:
-    metadata:
-      labels:
-        pipeline-builder/pool: platform-model-gpu
-    spec:
-      nodeClassRef:
-        group: eks.amazonaws.com
-        kind: NodeClass
-        name: pipeline-builder
-      taints:
-        - key: pipeline-builder/accelerator
-          value: "true"
-          effect: NoSchedule
-      requirements:
-        # amd64, as everywhere else — every image is built linux/amd64.
-        - key: "kubernetes.io/arch"
-          operator: In
-          values: ["amd64"]
-        # `g` only: the accelerated families (g5/g6 — NVIDIA A10G/L4 — once the
-        # GPU-memory floor below drops g4dn). `p` is deliberately excluded,
-        # being multi-GPU training hardware this never needs and an order of
-        # magnitude dearer.
-        - key: "eks.amazonaws.com/instance-category"
-          operator: In
-          values: ["g"]
-        # >=24GB of GPU memory — what the 32B model needs (see THE CARD MUST
-        # HAVE >=24GB above). EKS Auto Mode's label, in MiB (the EC2 API's
-        # GpuInfo figure): a T4 reports 16384, an A10G and an L4 ~22-24k. Gt 20000 drops g4dn (and the fractional-GPU g6f
-        # sizes) and keeps g5/g6; the larger-memory g6e (L40S, 48GB) also
-        # passes but is never the cheapest fit, so Karpenter does not pick it.
-        # The G-instance vCPU quota (L-DB2E81BA) covers every family alike.
-        - key: "eks.amazonaws.com/instance-gpu-memory"
-          operator: Gt
-          values: ["20000"]
-        # One GPU is all a single model uses; this keeps Karpenter off the
-        # 4- and 8-GPU sizes, which cost several times more and would sit idle.
-        - key: "eks.amazonaws.com/instance-gpu-count"
-          operator: In
-          values: ["1"]
-        # On-demand: a spot reclamation on this RWO volume is a hard restart of
-        # the one pod that takes minutes (the 32B's cold load) to become useful
-        # again.
-        - key: "karpenter.sh/capacity-type"
-          operator: In
-          values: ["on-demand"]
-
-  # ONE node, and `nvidia.com/gpu` is what enforces it — every instance this
-  # pool can pick has exactly one card (see instance-gpu-count above), so a
-  # ceiling of 1 GPU is a ceiling of 1 node, whatever its size.
-  #
-  # The cpu/memory figures are headroom, NOT the cap. Setting them to a
-  # g5.xlarge's exact shape (4 / 16Gi) looked tidy and broke the pool: Karpenter
-  # compares a candidate's whole capacity against these, so every GPU type came
-  # back `all available instance types exceed limits for nodepool` and nothing
-  # ever launched. They are now loose enough to admit a 2xlarge if the xlarge is
-  # unavailable in a zone, while the GPU count still allows only one machine.
-  limits:
-    cpu: "8"
-    memory: 32Gi
-    nvidia.com/gpu: "1"
-
-  disruption:
-    # Never consolidate voluntarily. Moving this pod costs a fresh model load
-    # (~2.5 min for the 32B off gp3) AND an EBS detach/attach, to save nothing — the pool holds exactly
-    # one node and one pod.
-    consolidationPolicy: WhenEmpty
-    consolidateAfter: 30m
-
 ---
 # =============================================================================
 # plugin-quarantine — the isolated build pool for anonymous plugin submissions

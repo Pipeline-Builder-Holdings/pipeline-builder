@@ -28,41 +28,25 @@ Providers or typed in the dialog (Anthropic, OpenAI, Google, xAI, Amazon Bedrock
 
 ### The Platform model
 
-The deployment's own model, for Generate (pipeline), AI plugin drafts (plugin) and
-Ask (ask-agent) — ONE backend. Set it in `.env` and re-run `bin/setup.sh`, which
-validates and resolves the settings (`deploy/bin/platform-model.sh`) and hands the
-result to those three services only (the `x-platform-model-env` anchor):
+The deployment's own model on Amazon Bedrock, for Generate (pipeline), AI plugin
+drafts (plugin), Ask (ask-agent) and offers sentiment (message). Turn it on in
+`.env` and re-run `bin/setup.sh`, which validates and resolves the settings
+(`deploy/bin/platform-model.sh`) and hands the result to those four services only
+(the `x-platform-model-env` anchor):
 
 ```bash
 PLATFORM_MODEL_ENABLED=true
-PLATFORM_MODEL_BACKEND=self-hosted   # or bedrock
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
 ```
 
-- **bedrock** signs with `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and
-  `AWS_SESSION_TOKEN`) in `AWS_REGION`; that identity must allow
-  `bedrock:InvokeModel*` on the profiles. `AI_BEDROCK_PROFILES` empty = Haiku 5.5
-  and Sonnet 5.5 in the region's geography.
-- **self-hosted** runs Ollama: `setup.sh` starts the `platform-model` compose
-  profile itself and points the services at `http://platform-model:11434/v1`. It
-  refuses a `COMPOSE_PROFILES=platform-model` while the backend is not
-  self-hosted, and on a switch away removes the container and its model cache.
-  There are no deploy-level provider keys: `setup.sh` refuses
-  `ANTHROPIC_API_KEY` and the like in `.env`.
-
-The self-hosted default is the 1.5B Instruct model (`qwen2.5:1.5b-instruct`, the same
-one the minikube and ec2 targets run, and the Instruct family eks runs at 32B): the
-first start downloads ~1GB, it needs ~1.5-2GiB of RAM with its 16k context window,
-and it runs on any machine that runs this stack. The container stays **unhealthy**
-until the model is actually present, so no service is pointed at a server whose
-catalogue is still empty.
-
-The container serves the model under a derived name, `<OLLAMA_MODEL>-ctx16k`, which
-pins a 16k context window (ollama's default window is smaller than the Ask prompt, and
-an overflowing prompt silently loses its system prompt). For a larger model on a
-bigger machine set `OLLAMA_MODEL=qwen2.5:7b-instruct` with
-`OPENAI_COMPATIBLE_MODELS="qwen2.5:7b-instruct-ctx16k|Qwen 2.5 7B Instruct"` (~6-8Gi
-of RAM, a ~4.7GB pull) and raise the `platform-model` memory limit in
-`docker-compose.yml`. Watch the pull with `docker compose logs -f platform-model`.
+pipeline, plugin and ask-agent sign with `AWS_ACCESS_KEY_ID` /
+`AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN`) in `AWS_REGION`; that identity
+must allow `bedrock:InvokeModel*` on the profiles, and `setup.sh` refuses the
+Platform model without both keys. message holds no AWS credentials: it calls
+Bedrock through ask-agent's proxy. `AI_BEDROCK_PROFILES` empty = Haiku 5.5 and
+Sonnet 5.5 in the region's geography. There are no deploy-level provider keys:
+`setup.sh` refuses `ANTHROPIC_API_KEY` and the like in `.env`.
 
 ## RustFS console (object store)
 

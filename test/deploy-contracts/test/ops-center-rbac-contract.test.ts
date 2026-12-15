@@ -204,7 +204,7 @@ describe('ops-center RBAC is pinned by resourceNames', () => {
   });
 
   it('finds the claim-bearing manifests it expects (guards the scan itself)', () => {
-    expect(claimManifests().length).toBeGreaterThanOrEqual(10);
+    expect(claimManifests().length).toBeGreaterThanOrEqual(9);
     expect(eksClaims()).toContain('postgres-data');
     expect(eksClaims()).toContain('data-rustfs-0');
   });

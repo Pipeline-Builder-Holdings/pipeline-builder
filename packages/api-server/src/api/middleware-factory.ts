@@ -89,7 +89,7 @@ export function createAuthenticatedWithOrgRoute(): RequestHandler[] {
 /**
  * Move this request's deadline from the server-wide 25s (`REQUEST_TIMEOUT_MS`,
  * app-factory) to `ms`, for a route that legitimately runs longer, such as one
- * waiting on an AI model (a self-hosted model can take more than 25s to answer).
+ * waiting on an AI model (a long generation can take more than 25s).
  * Place it before the handler; the default 503 answer stays, only its deadline moves.
  */
 export function extendRequestTimeout(ms: number): RequestHandler {

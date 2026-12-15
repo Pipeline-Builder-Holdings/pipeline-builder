@@ -48,8 +48,7 @@ export interface AiCallSelection {
  *  - `impersonation` — a sysadmin impersonation session: vendor staff neither
  *    spend the tenant's budget nor get locked out by it (mirrors the apiCalls
  *    exemption; the call is still audited);
- *  - `unweighted` — the model's `AI_MODEL_WEIGHTS` weight is 0 (by default the
- *    self-hosted OpenAI-compatible provider).
+ *  - `unweighted` — the operator set the model's `AI_MODEL_WEIGHTS` weight to 0.
  * A waived call is still recorded in the usage ledger (zero units, its tokens).
  */
 export type AiSlotWaiver = 'byok' | 'impersonation' | 'unweighted';

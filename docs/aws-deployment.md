@@ -170,14 +170,10 @@ install it right after KEDA; policies live in `k8s/istio.yaml`. See
   in `setup.sh`. Validate capture across all nodes and under a Karpenter scale-up.
 - **EC2** is single-node Minikube; ambient installs trivially. The mesh adds
   ~0.3–0.7 GiB (istiod + ztunnel). The default is **m5.4xlarge** — the smallest
-  allowed instance on which every HPA can reach maxReplicas at once alongside the
-  self-hosted Platform model when `PlatformModelBackend=self-hosted` (Qwen 2.5 1.5B
-  Instruct, 1536Mi request / 3Gi limit, on the CPU — the same model and values as
-  docker and minikube); **t3.2xlarge** still runs the stack at steady state (lower
-  the ResourceQuota to match — see `k8s/resource-limits.yaml`). The 32B model needs
-  a ≥24GB GPU and runs only on eks (`deploy/aws/eks/k8s/platform-model.yaml` is the
-  reference). To run a **t3.xlarge** instead, deploy with **`LEAN=1`**, which
-  refuses `PlatformModelBackend=self-hosted` (use `bedrock` or `disabled`) — it drops the
+  allowed instance on which every HPA can reach maxReplicas at once; **t3.2xlarge**
+  still runs the stack at steady state (lower the ResourceQuota to match — see
+  `k8s/resource-limits.yaml`). To run a **t3.xlarge** instead, deploy with
+  **`LEAN=1`** — it drops the
   optional observability/admin services and single-replicas every workload so the core
   stack + mesh fits. Set it at launch (CFN `Lean` param): `LEAN=1 deploy/aws/ec2/bin/setup.sh`
   (or `pipeline-manager infra provision --target ec2 --lean --instance-type t3.xlarge`),
@@ -364,13 +360,13 @@ aws cloudformation describe-stacks --stack-name pipeline-builder \
 | `GhcrToken` | Yes | — | GHCR token for pulling images |
 | `DomainName` | **Yes** | — | FQDN — ACM cert + Route 53 alias to the ALB |
 | `HostedZoneId` | **Yes** | — | Public Route 53 zone ID (ACM DNS validation + alias) |
-| `InstanceType` | No | `m5.4xlarge` | EC2 instance type (16 vCPU / 64 GiB) — the smallest size on which every HPA can reach `maxReplicas` alongside the mesh and the self-hosted Platform model (when `PlatformModelBackend=self-hosted`). `t3.2xlarge` (8 vCPU / 32 GiB) runs the stack at steady state with less headroom; use `t3.xlarge` only with `Lean=true`. |
-| `Lean` | No | `false` | When `true`, omit the optional observability/admin services + single-replica everything so the core stack + mesh fits a `t3.xlarge`. Pair with `InstanceType=t3.xlarge`. Refused together with `PlatformModelBackend=self-hosted`. See [Service Mesh: LEAN mode](service-mesh.md#lean-mode-trimming-the-footprint). |
-| `PlatformModelBackend` | No | `bedrock` | The [Platform model](#the-platform-model-choosing-a-backend)'s backend: `bedrock` (the instance role may invoke exactly `BedrockProfiles`), `self-hosted` (Qwen 2.5 1.5B on the instance CPU) or `disabled` (every AI request names a provider and a key). `bin/setup.sh --platform-model-backend` sets it; `bootstrap.sh` writes the choice to `.env`. |
-| `BedrockProfiles` | No | *(empty)* | Up to four comma-separated geographic inference profile ids (`us.`, `us-gov.`, `eu.`, `apac.`) for `PlatformModelBackend=bedrock`; the first is the default model. `bin/setup.sh` fills in Haiku 5.5 + Sonnet 5.5 for the region's geography when you give none; deploying the template directly with `bedrock` requires it. `global.` is refused. |
-| `PlatformModelMonthlyBudgetUsd` | No | *(empty)* | An AWS Budget (USD/month) on Bedrock spend, alerting `AlertEmail` at 80% actual and 100% forecast. `bedrock` only; `bin/setup.sh --platform-model-budget`. |
+| `InstanceType` | No | `m5.4xlarge` | EC2 instance type (16 vCPU / 64 GiB) — the smallest size on which every HPA can reach `maxReplicas` alongside the mesh. `t3.2xlarge` (8 vCPU / 32 GiB) runs the stack at steady state with less headroom; use `t3.xlarge` only with `Lean=true`. |
+| `Lean` | No | `false` | When `true`, omit the optional observability/admin services + single-replica everything so the core stack + mesh fits a `t3.xlarge`. Pair with `InstanceType=t3.xlarge`. See [Service Mesh: LEAN mode](service-mesh.md#lean-mode-trimming-the-footprint). |
+| `PlatformModelEnabled` | No | `true` | Whether the deployment runs the [Platform model](#the-platform-model-amazon-bedrock) on Amazon Bedrock: `true` grants the instance role invoke on exactly `BedrockProfiles`; `false` leaves every AI request to name a provider and a key. `bin/setup.sh --platform-model` / `--no-platform-model` sets it; `bootstrap.sh` writes the choice to `.env`. |
+| `BedrockProfiles` | No | *(empty)* | Up to four comma-separated geographic inference profile ids (`us.`, `us-gov.`, `eu.`, `apac.`) for the Platform model; the first is the default model. `bin/setup.sh` fills in Haiku 5.5 + Sonnet 5.5 for the region's geography when you give none; deploying the template directly with `PlatformModelEnabled=true` requires it. `global.` is refused. |
+| `PlatformModelMonthlyBudgetUsd` | No | *(empty)* | An AWS Budget (USD/month) on Bedrock spend, alerting `AlertEmail` at 80% actual and 100% forecast. Only with `PlatformModelEnabled=true`; `bin/setup.sh --platform-model-budget`. |
 | `EbsVolumeSize` | No | `60` | Root volume size in GiB (OS, binaries) |
-| `DataVolumeSize` | No | `580` | Data volume size in GiB (`/opt/pipeline`, gp3 encrypted) — Docker, plugins, registry, databases. **Minimum 520**, which is 2x what the stack commits to this volume: 180 GiB of declared PersistentVolume claims (9 x 20 GiB) plus the 80 GiB minikube node disk, which lives here because Docker's data-root does. Two of those claims are the Postgres read replica — one per ordinal its KEDA autoscaler may reach, because automation must not be able to scale into a Pending pod. A standby holds a FULL copy of the database, not a subset; hostPath capacity is nominal, so unused ordinals consume nothing in practice. |
+| `DataVolumeSize` | No | `580` | Data volume size in GiB (`/opt/pipeline`, gp3 encrypted) — Docker, plugins, registry, databases. **Minimum 520**, above 2x what the stack commits to this volume: 160 GiB of declared PersistentVolume claims (8 x 20 GiB) plus the 80 GiB minikube node disk, which lives here because Docker's data-root does. Two of those claims are the Postgres read replica — one per ordinal its KEDA autoscaler may reach, because automation must not be able to scale into a Pending pod. A standby holds a FULL copy of the database, not a subset; hostPath capacity is nominal, so unused ordinals consume nothing in practice. |
 | `GitRepo` | No | *(this repo)* | Git repository URL |
 | `GitBranch` | No | `main` | Branch to deploy |
 | `GitRef` | No | *(empty)* | Tag, branch or commit SHA to pin the checkout to (a reproducible deploy or rollback); empty tracks the tip of `GitBranch` |
@@ -697,44 +693,32 @@ Two things move this number far more than any tuning:
 - **Shut it down when idle.** Measured days with the cluster down came in at
   **$3-6/day** against ~$29/day running (`deploy/aws/eks/bin/shutdown.sh`).
   For a dev or demo cluster this dwarfs every other saving available.
-- **The Platform model's backend.** The default, `PLATFORM_MODEL_BACKEND=bedrock`,
-  adds no node: Bedrock bills per token. Claude Haiku 5.5 through the `us.`
-  inference profile is **$0.11 / $0.55 per 1M input / output tokens** in
-  us-east-1 (AWS Pricing API, 2026-12-13) — at roughly 15k input and 3k output
-  tokens per AI draft (an estimate; measure yours from the usage ledger), about
-  **$0.003 a draft**. Set `PLATFORM_MODEL_MONTHLY_BUDGET_USD` to have phase 5
-  create an AWS Budget on that spend. `self-hosted` instead runs Qwen 2.5 32B
-  Instruct on a dedicated GPU node, which then becomes the single largest line:
-  it needs a ≥24GB card, so the pool excludes the 16GB g4dn and prefers
-  **g6.xlarge (L4) at ~$0.80/hr — ~$587/mo on its own** at 24/7, with
-  g5.xlarge (A10G, ~$1.01/hr, ~$734/mo) as the fallback when g6 capacity is
-  short (estimates; re-check current pricing). The A10G generates about twice
-  as fast (~18-20 vs ~9-10 tokens/s, estimated); pin it with an
-  `instance-family` requirement if that matters more than the ~25%. The
-  schedule window, on by default for self-hosted, scales the model to 0
-  outside business hours so Karpenter deprovisions the node: roughly
-  **$162/mo** (g6.xlarge) for the default Mon-Fri 07:45-17:00 window, **~$226/mo**
-  every day. See [The Platform model](#the-platform-model-choosing-a-backend) below.
+- **The Platform model.** Amazon Bedrock adds no node: it bills per token.
+  Claude Haiku 5.5 through the `us.` inference profile is **$0.11 / $0.55 per
+  1M input / output tokens** in us-east-1 (AWS Pricing API, 2026-12-13) — at
+  roughly 15k input and 3k output tokens per AI draft (an estimate; measure
+  yours from the usage ledger), about **$0.003 a draft**. Set
+  `PLATFORM_MODEL_MONTHLY_BUDGET_USD` to have phase 5 create an AWS Budget on
+  that spend. See [The Platform model](#the-platform-model-amazon-bedrock) below.
 
 Node cost is the dominant, workload-dependent term: Karpenter scales nodes to
 fit scheduled pods, and the NodePool ceiling in `cluster/nodepool.yaml`
 (48 vCPU / 96Gi) is what bounds the worst case rather than the typical one.
 
-#### The Platform model: choosing a backend
+#### The Platform model (Amazon Bedrock)
 
 The **Platform model** is the deployment's own model for Generate (pipeline), AI
 plugin drafts (plugin), Ask (ask-agent) and offers sentiment (message, scoring
-support-case messages as internal platform usage). There is exactly one, on one
-backend, set in `.env`:
+support-case messages as internal platform usage). It is Amazon Bedrock
+(provider `platform-bedrock`) on the deployment's IAM role, set in `.env`:
 
 | Setting | AWS default | Meaning |
 |---------|-------------|---------|
 | `PLATFORM_MODEL_ENABLED` | `true` | `false` = no model of its own: every AI request names a provider and a key |
-| `PLATFORM_MODEL_BACKEND` | `bedrock` | `bedrock` (provider `platform-bedrock`, the services' IAM role) or `self-hosted` (provider `openai-compatible`, Qwen 2.5 32B on eks, 1.5B on ec2) |
 | `AI_BEDROCK_PROFILES` | *(empty)* | The inference profiles offered; the first is the default model. Empty = Haiku 5.5 + Sonnet 5.5 in `AWS_REGION`'s geography (`us.`, `eu.`, `apac.`). `global.` is refused |
-| `PLATFORM_MODEL_SCHEDULE_ENABLED` | *(empty)* | Empty = the backend's default: off for bedrock, on for self-hosted |
+| `PLATFORM_MODEL_SCHEDULE_ENABLED` | *(empty)* | `true` limits the model to a weekly window; empty or `false` = always on |
 | `PLATFORM_MODEL_SCHEDULE_TIMEZONE` / `_UP` / `_DOWN` | `America/New_York`, `45 7 * * 1-5`, `0 17 * * 1-5` | The weekly window, as `M H * * <dow>` with the same day field |
-| `PLATFORM_MODEL_MONTHLY_BUDGET_USD` | *(empty)* | An AWS Budget on Bedrock spend (bedrock only), alerting the alert email |
+| `PLATFORM_MODEL_MONTHLY_BUDGET_USD` | *(empty)* | An AWS Budget on Bedrock spend, alerting the alert email |
 | `OFFERS_SENTIMENT_ENABLED` | `true` | `false` = message scores no support-case sentiment. Read by message only |
 | `OFFERS_SENTIMENT_MAX_PER_HOUR` | `200` | The cap on messages scored per hour (a positive whole number). Read by message only |
 
@@ -749,34 +733,33 @@ typed in; a request naming no provider is answered `409 AI_PROVIDER_REQUIRED`
 used only when the user picks that provider, and there is no failover between
 providers. See [AI Generation](ai-generation.md#which-model-answers).
 
-**Bedrock (the default).**
+**Setting it up.**
 
 1. Enable the Anthropic models once in the Bedrock console (Model access:
    accept the agreement), and check their **tokens-per-minute quota** in
    Service Quotas is above 0 — a new account can show 0.
-2. **eks:** leave `PLATFORM_MODEL_ENABLED=true` and `PLATFORM_MODEL_BACKEND=bedrock`,
-   optionally list `AI_BEDROCK_PROFILES` and set
-   `PLATFORM_MODEL_MONTHLY_BUDGET_USD`, then run setup (`--from-phase 4
-   --to-phase 5` on a running cluster). Phase 5 (`bin/bedrock-grant.sh`) gives
-   pipeline, plugin and ask-agent a Pod Identity role that may only
-   `bedrock:InvokeModel` / `bedrock:InvokeModelWithResponseStream` on those
-   profiles, and on the foundation models behind them only *through* them, so
-   requests stay in the profile's geography. The profiles are resolved in
-   `.env`'s `AWS_REGION`. It creates the AWS Budget when the budget is set,
-   removes it when unset, and `shutdown.sh` deletes it. With any other backend,
-   or the model disabled, phase 5 revokes the grant.
-   **ec2:** choose it at stack creation (`bin/setup.sh --platform-model-backend
-   bedrock`, optionally `--platform-model-budget <usd>`). The template's
-   `InstanceRoleBedrockPolicy` grants the instance role the same two statements,
-   and `PlatformModelBudget` is the AWS Budget. ask-agent and pipeline take the
-   role's credentials from the instance metadata service; plugin, which shares
-   a network namespace with buildkitd running tenant `RUN` steps, never reaches
-   it, so its
-   Platform-model calls go through ask-agent's internal Bedrock proxy
-   (`PLATFORM_MODEL_BEDROCK_PROXY_URL`, set by the deploy).
+2. **eks:** leave `PLATFORM_MODEL_ENABLED=true`, optionally list
+   `AI_BEDROCK_PROFILES` and set `PLATFORM_MODEL_MONTHLY_BUDGET_USD`, then run
+   setup (`--from-phase 4 --to-phase 5` on a running cluster). Phase 5
+   (`bin/bedrock-grant.sh`) gives pipeline, plugin and ask-agent a Pod Identity
+   role that may only `bedrock:InvokeModel` /
+   `bedrock:InvokeModelWithResponseStream` on those profiles, and on the
+   foundation models behind them only *through* them, so requests stay in the
+   profile's geography. The profiles are resolved in `.env`'s `AWS_REGION`. It
+   creates the AWS Budget when the budget is set, removes it when unset, and
+   `shutdown.sh` deletes it. With the model disabled, phase 5 revokes the grant.
+   **ec2:** it is on by default at stack creation (`bin/setup.sh`, or
+   `--no-platform-model` to turn it off; optionally `--platform-model-budget
+   <usd>`). The template's `InstanceRoleBedrockPolicy` grants the instance role
+   the same two statements, and `PlatformModelBudget` is the AWS Budget.
+   ask-agent and pipeline take the role's credentials from the instance
+   metadata service; plugin, which shares a network namespace with buildkitd
+   running tenant `RUN` steps, never reaches it, so its Platform-model calls go
+   through ask-agent's internal Bedrock proxy (`PLATFORM_MODEL_BEDROCK_PROXY_URL`,
+   set by the deploy).
    **message, every target:** message holds no AWS credentials (no Pod
-   Identity, no instance metadata, its AWS keys pinned empty), so with bedrock
-   its offers-sentiment calls always go through the same ask-agent proxy
+   Identity, no instance metadata, its AWS keys pinned empty), so its
+   offers-sentiment calls always go through the same ask-agent proxy
    (`PLATFORM_MODEL_BEDROCK_PROXY_URL` in its own `platform-model-message-env`
    ConfigMap); the network policy and the mesh admit message → ask-agent on
    port 3000.
@@ -784,42 +767,27 @@ providers. See [AI Generation](ai-generation.md#which-model-answers).
    from inside ask-agent and warns on AccessDenied or a model that is not
    enabled.
 
-**Self-hosted.** Set `PLATFORM_MODEL_BACKEND=self-hosted`. The deploy then
-applies every resource labelled `app.kubernetes.io/component: platform-model`
-(`k8s/platform-model.yaml`, `k8s/platform-model-schedule.yaml`) and writes the
-`OPENAI_COMPATIBLE_*` values for pipeline, plugin, ask-agent and message. On eks the
-model runs on the `platform-model-gpu` NodePool, which stays applied whatever
-the backend (an empty pool costs nothing), and the deploy raises
-`AI_REQUEST_TIMEOUT_MS` / `SSE_STREAM_TIMEOUT_MS` to 600000 / 840000 for the
-32B's speed. On ec2, `LEAN=1` is refused with self-hosted.
-
-**Switching backends.** Change `.env` and re-run the deploy. Switching away from
-self-hosted deletes the platform-model Deployment, Service, CronJobs, RBAC,
-network policies and the model volume by that label (its StorageClass deletes
-the disk; the weights can be downloaded again). Switching away from bedrock on
-eks revokes the grant in phase 5.
+**Turning it off.** Set `PLATFORM_MODEL_ENABLED=false` and re-run the deploy;
+on eks, phase 5 revokes the grant.
 
 **The schedule window.** With the schedule on, pipeline, plugin, ask-agent and
-message refuse new Platform-model requests outside the window: a request naming no
-provider gets `409 AI_PROVIDER_REQUIRED` with `resumesAt`, one naming the
+message refuse new Platform-model requests outside the window: a request naming
+no provider gets `409 AI_PROVIDER_REQUIRED` with `resumesAt`, one naming the
 Platform model gets `503 PLATFORM_MODEL_SCHEDULED_OFF`. Organizations' own keys
-keep working. With self-hosted, two CronJobs scale the model up **30 minutes
-before** the window opens and down **15 minutes after** it closes, so the model
-is warm at the opening minute and requests in flight finish. With Bedrock the
-window only limits *when* the model may be used. See
+keep working. Bedrock bills per token, so the window limits *when* the model may
+be used, not what it costs while idle; nothing is scaled. See
 [Environment Variables](environment-variables.md#the-platform-models-schedule-window-every-target).
 
-**The quota cost.** `AI_MODEL_WEIGHTS` ships as `{"sonnet":3}`: a Sonnet call
-reserves 3 `aiCalls`, Haiku 1, the self-hosted model 0. An Ask agent turn that
+**The quota cost.** Every model counts 1 `aiCalls` unit unless
+`AI_MODEL_WEIGHTS` says otherwise, and the shipped `.env.example` sets
+`{"sonnet":3}`: a Sonnet call reserves 3, Haiku 1. An Ask agent turn that
 drafts reserves the turn plus each delegated generation. Check the tiers in
 [Quotas](quotas.md#ai-calls) fit, and watch `AiCallsQuotaDenialsHigh`.
 
-**Rolling out.** `scripts/compare-platform-backends.mjs` runs the sample
-templates' prompts through Bedrock and the self-hosted model (port-forwarded),
-validates each draft against the template schema and writes a side-by-side
-report. Deploy with a monthly budget set, confirm smoke check 5 passes, then
-watch the Platform-model alerts (`AIProviderErrorBurst`, `AskErrorRatioHigh`,
-both filtered on `key_source="platform"`) and the budget for a week.
+**Rolling out.** Deploy with a monthly budget set, confirm smoke check 5
+passes, then watch the Platform-model alerts (`AIProviderErrorBurst`,
+`AskErrorRatioHigh`, both filtered on `key_source="platform"`) and the budget
+for a week.
 
 ### Expanding EKS Storage
 
@@ -2045,7 +2013,7 @@ deploy/aws/eks/
 │   ├── cluster.yaml       # eksctl ClusterConfig (Auto Mode)
 │   ├── addons.yaml        # Cluster addons (incl. aws-efs-csi-driver)
 │   ├── nodeclass.yaml     # NodeClass (NetworkPolicy enforcement)
-│   └── nodepool.yaml      # NodePools (compute ceiling, platform-model GPU pool)
+│   └── nodepool.yaml      # NodePools (compute ceiling)
 ├── k8s/
 │   ├── kustomization.yaml # Standalone manifests (not shared with ec2/minikube)
 │   ├── storageclasses.yaml# pb-ebs (RWO) + pb-efs (RWX)

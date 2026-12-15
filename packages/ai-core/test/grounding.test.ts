@@ -11,8 +11,8 @@ describe('tokenize', () => {
   });
 
   it('splits identifiers on underscores/symbols and keeps the parts', () => {
-    const t = tokenize('Set OPENAI_COMPATIBLE_BASE_URL to http://x');
-    expect(t).toEqual(expect.arrayContaining(['set', 'openai', 'compatible', 'base', 'url', 'http']));
+    const t = tokenize('Set AI_BEDROCK_PROFILES to http://x');
+    expect(t).toEqual(expect.arrayContaining(['set', 'ai', 'bedrock', 'profiles', 'http']));
     expect(t).not.toContain('to'); // stopword
     expect(t).not.toContain('x'); // 1-char
   });

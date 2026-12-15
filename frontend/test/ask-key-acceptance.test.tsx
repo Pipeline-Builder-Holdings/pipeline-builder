@@ -4,9 +4,9 @@
 /**
  * Which providers take a per-request API key (plan v4 §1, §3). Every BYOK
  * provider does — Amazon Bedrock included (a long-term key plus a region). The
- * Platform model (`platform-bedrock` on the deployment's role, or the
- * self-hosted `openai-compatible`) and the Ask agent route never do: a key typed
- * there would either be ignored or be forwarded to an endpoint nobody chose for it.
+ * Platform model (`platform-bedrock`, on the deployment's role) never does: a
+ * key typed there would either be ignored or be forwarded to an endpoint nobody
+ * chose for it.
  */
 
 import { describe, it, expect, jest } from '@jest/globals';
@@ -17,7 +17,7 @@ import { platformAvailable } from './helpers/aiProviderFixtures';
 const getOrgAIConfig = jest.fn(async () => ({ success: true, data: { providers: {} } }));
 jest.mock('@/lib/api', () => ({
   __esModule: true,
-  default: { getOrgAIConfig: () => getOrgAIConfig(), getAskProviders: async () => null, getAskAvailability: async () => null },
+  default: { getOrgAIConfig: () => getOrgAIConfig(), getAskProviders: async () => null },
 }));
 
 import { useAIProviders } from '../src/hooks/useAIProviders';
@@ -26,8 +26,6 @@ describe('acceptsApiKey', () => {
   it('is true for every BYOK provider, Amazon Bedrock included; false for the Platform model and the agent route', () => {
     for (const id of ['anthropic', 'openai', 'google', 'xai', 'amazon-bedrock']) expect(acceptsApiKey(id)).toBe(true);
     expect(acceptsApiKey('platform-bedrock')).toBe(false);
-    expect(acceptsApiKey('openai-compatible')).toBe(false);
-    expect(acceptsApiKey('ask-agent')).toBe(false);
     expect(acceptsApiKey('')).toBe(false);
   });
 

@@ -878,7 +878,7 @@ const aiCore = new PackageProject({
     `@pipeline-builder/api-core@${pkg.apiCore}`,
     'ai@7.0.187',
     '@ai-sdk/anthropic@4.0.113', '@ai-sdk/openai@4.0.127', '@ai-sdk/google@4.0.130',
-    '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152', '@ai-sdk/openai-compatible@3.0.98',
+    '@ai-sdk/xai@5.0.54', '@ai-sdk/amazon-bedrock@5.0.152',
     // The Platform model on Bedrock authenticates with the runtime's IAM role
     // (EKS Pod Identity / IRSA / EC2 instance profile / SSO / profiles): the
     // ai-sdk provider only reads static keys unless it is handed a credential

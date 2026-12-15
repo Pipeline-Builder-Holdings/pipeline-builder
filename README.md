@@ -32,7 +32,7 @@ It is multi-tenant from the ground up, which is what makes running many factorie
 - **Evidence an auditor will accept.** The audit trail is hash-chained and tamper-evident, so you can demonstrate it has not been edited. Each organization's logs are isolated, and delivery metrics use measured lead times rather than estimates.
 - **One installation, many teams.** Organizations nest teams, bring their own SSO, and see each other only through deliberate, audited sharing. Quotas, secrets, billing and logs all stop at the organization boundary.
 - **Five ways in, one set of rules.** The dashboard, AI prompt, CLI, REST API and CDK construct all pass through the same checks, quotas and audit trail — so the convenient path and the governed path are the same path.
-- **AI that proposes, never disposes.** Generate a pipeline from a sentence or a Git URL on the deployment's Platform model (Amazon Bedrock or self-hosted), or on your own key for 5 cloud providers and 16 models. The assistant reads and suggests; it cannot change anything on its own.
+- **AI that proposes, never disposes.** Generate a pipeline from a sentence or a Git URL on the deployment's Platform model (Amazon Bedrock), or on your own key for 5 cloud providers and 16 models. The assistant reads and suggests; it cannot change anything on its own.
 - **Nothing to be locked into.** Pipelines are native AWS CodePipeline and CodeBuild in your own account. Remove Pipeline Builder and they keep running.
 - **Runs where you need it to.** A laptop, a single EC2 host, or EKS — including private, inside-AWS-only installs with no public surface. The same security model on every target.
 
@@ -40,7 +40,7 @@ It is multi-tenant from the ground up, which is what makes running many factorie
 
 | 118 | 5 | 16 | 18 | 4 | 4 |
 |:---:|:-:|:--:|:--:|:-:|:-:|
-| **Official plugins** in 10 categories | **interfaces** to build pipelines | **AI models** across 5 cloud providers, plus self-hosted | **compliance operators** | **plugin trust tiers** | **deploy targets**, from laptop to EKS |
+| **Official plugins** in 10 categories | **interfaces** to build pipelines | **AI models** across 5 cloud providers | **compliance operators** | **plugin trust tiers** | **deploy targets**, from laptop to EKS |
 
 ## Who it is for
 
@@ -91,9 +91,8 @@ It is multi-tenant from the ground up, which is what makes running many factorie
 | Google | Gemini 3.7 Flash, Gemini 3.1 Pro |
 | xAI | Grok 4.6, Grok 4.5, Grok 4.3 |
 | Amazon Bedrock | Claude Haiku 5.5, Claude Sonnet 5.5, Claude Opus 5.5, Amazon Nova Pro |
-| Self-hosted (OpenAI-compatible) | Qwen 2.5 32B Instruct on EKS (GPU); Qwen 2.5 1.5B Instruct on EC2, Docker and Minikube — or any model you point it at |
 
-The deployment's own **Platform model** runs on one backend the operator picks: Amazon Bedrock on the deployment's IAM role, or the self-hosted model. While it is on, it is the default everywhere. While it is off or outside its schedule window, users pick a provider and use their organization's saved key or their own, Amazon Bedrock included (a long-term API key plus a region). See [Which model answers](docs/ai-generation.md#which-model-answers).
+The deployment's own **Platform model** is Amazon Bedrock on the deployment's IAM role, switched on by the operator. While it is on, it is the default everywhere. While it is off or outside its schedule window, users pick a provider and use their organization's saved key or their own, Amazon Bedrock included (a long-term API key plus a region). See [Which model answers](docs/ai-generation.md#which-model-answers).
 
 - **Pipeline generation** from a Git URL or natural language. It draws on the plugins your org can actually use and prefers your own, Official, and Verified plugins. A private repository is read with a token you paste, the stored GitHub token (through your account connector, so it never leaves your account) or a CodeConnections connection; the review then picks the source connection the pipeline deploys with.
 - **Plugin generation** writes a Dockerfile and spec checked against the same lint rules the catalog enforces.

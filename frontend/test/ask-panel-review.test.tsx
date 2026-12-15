@@ -174,8 +174,8 @@ describe('F7 — dead ends offer "Use an AI provider"', () => {
     await waitFor(() => expect(askAgentStream).toHaveBeenCalledWith('hello', expect.objectContaining({ apiKey: 'k'.repeat(24), provider: 'anthropic' })));
   });
 
-  it('offers the button for own-key-only, scheduled-off and unreachable, never for disabled', async () => {
-    for (const [reason, offered] of [['own-key-only', true], ['scheduled-off', true], ['unreachable', true], ['disabled', false]] as const) {
+  it('offers the button for own-key-only and scheduled-off, never for disabled', async () => {
+    for (const [reason, offered] of [['own-key-only', true], ['scheduled-off', true], ['disabled', false]] as const) {
       getAskAvailability.mockResolvedValue({ success: true, data: { available: false, reason, message: `Reason ${reason}.` } });
       const { unmount } = render(<AskPanel onClose={jest.fn<AnyFn>()} />);
       await screen.findByText(`Reason ${reason}.`);

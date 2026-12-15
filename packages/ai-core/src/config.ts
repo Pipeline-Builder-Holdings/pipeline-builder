@@ -21,10 +21,6 @@ import {
 } from '@pipeline-builder/api-core';
 import { parsePlatformModelSchedule } from './platform-model-window.js';
 
-/** The Platform model's backends (`PLATFORM_MODEL_BACKEND`). */
-export const PLATFORM_MODEL_BACKENDS = ['bedrock', 'self-hosted'] as const;
-export type PlatformModelBackend = (typeof PLATFORM_MODEL_BACKENDS)[number];
-
 /** `true` | `false`, exactly; unset → `def`. */
 function exactBool<T extends boolean | null>(name: string, def: T): boolean | T {
   return envParsed<boolean | T>(name, def, (raw) => {
@@ -54,10 +50,8 @@ export interface PlatformModelScheduleConfig {
 }
 
 export interface PlatformModelConfig {
-  /** `PLATFORM_MODEL_ENABLED`, exactly true|false; unset = false. */
+  /** `PLATFORM_MODEL_ENABLED`, exactly true|false; unset = false. True = Amazon Bedrock on the deployment's IAM role. */
   readonly enabled: boolean;
-  /** `PLATFORM_MODEL_BACKEND`, exactly bedrock|self-hosted; null = unset. */
-  readonly backend: PlatformModelBackend | null;
   /** `AI_BEDROCK_PROFILES` as set (empty = derived, see {@link platformBedrockProfiles}). */
   readonly bedrockProfiles: readonly string[];
   /** `AWS_REGION` (else `AWS_DEFAULT_REGION`); '' = unset. */
@@ -68,7 +62,7 @@ export interface PlatformModelConfig {
    * gets IMDS because it shares a network namespace with buildkitd running tenant
    * RUN steps): platform-bedrock then calls this authenticated proxy (in
    * ask-agent) with this service's own token, and never signs anything itself.
-   * Only with `PLATFORM_MODEL_BACKEND=bedrock`.
+   * Only with `PLATFORM_MODEL_ENABLED=true`.
    */
   readonly bedrockProxyUrl: string;
   readonly schedule: PlatformModelScheduleConfig;
@@ -81,13 +75,7 @@ export interface AiCoreConfig {
   readonly maxOutputTokens: number;
   /** SDK-level retries on the same provider (`AI_MAX_RETRIES`). */
   readonly maxRetries: number;
-  /** Base URL of the self-hosted OpenAI-compatible endpoint; `''` = not configured (`OPENAI_COMPATIBLE_BASE_URL`). */
-  readonly openAiCompatibleBaseUrl: string;
-  /** Key sent to that endpoint; `''` sends a placeholder (`OPENAI_COMPATIBLE_API_KEY`). Secret. */
-  readonly openAiCompatibleApiKey: string;
-  /** The self-hosted model's context window in tokens; 0 = not declared (`OPENAI_COMPATIBLE_CONTEXT_TOKENS`). */
-  readonly openAiCompatibleContextTokens: number;
-  /** The Platform model: the deployment's ONE model, of one backend, metered as the platform's. */
+  /** The Platform model: the deployment's own model on Amazon Bedrock, metered as the platform's. */
   readonly platformModel: PlatformModelConfig;
 }
 
@@ -95,17 +83,8 @@ export const aiCoreConfig: AiCoreConfig = {
   requestTimeoutMs: envInt('AI_REQUEST_TIMEOUT_MS', 120_000, { min: 1_000, max: MAX_TIMER_MS }),
   maxOutputTokens: envInt('AI_MAX_OUTPUT_TOKENS', 8192, { min: 64 }),
   maxRetries: envInt('AI_MAX_RETRIES', 2, { min: 0, max: 5 }),
-  get openAiCompatibleBaseUrl() { return envStr('OPENAI_COMPATIBLE_BASE_URL', '').trim(); },
-  get openAiCompatibleApiKey() { return envStr('OPENAI_COMPATIBLE_API_KEY', ''); },
-  get openAiCompatibleContextTokens() { return envInt('OPENAI_COMPATIBLE_CONTEXT_TOKENS', 0, { min: 0 }); },
   platformModel: {
     get enabled() { return exactBool('PLATFORM_MODEL_ENABLED', false); },
-    get backend() {
-      return envParsed<PlatformModelBackend | null>('PLATFORM_MODEL_BACKEND', null, (raw) => {
-        if ((PLATFORM_MODEL_BACKENDS as readonly string[]).includes(raw)) return raw as PlatformModelBackend;
-        throw new Error(`must be exactly one of ${PLATFORM_MODEL_BACKENDS.join(', ')}`);
-      });
-    },
     get bedrockProfiles() { return envParsed<string[]>('AI_BEDROCK_PROFILES', [], parseProfiles); },
     get awsRegion() { return envStr('AWS_REGION', envStr('AWS_DEFAULT_REGION', '')).trim(); },
     get bedrockProxyUrl() {
@@ -168,8 +147,8 @@ function recordPlatformModelProblems(): void {
   }
   const pm = aiCoreConfig.platformModel;
   const schedule = pm.schedule.enabled;
-  if (pm.bedrockProxyUrl && (!pm.enabled || pm.backend !== 'bedrock')) {
-    recordEnvProblem('PLATFORM_MODEL_BEDROCK_PROXY_URL', 'PLATFORM_MODEL_BEDROCK_PROXY_URL applies only with PLATFORM_MODEL_ENABLED=true and PLATFORM_MODEL_BACKEND=bedrock');
+  if (pm.bedrockProxyUrl && !pm.enabled) {
+    recordEnvProblem('PLATFORM_MODEL_BEDROCK_PROXY_URL', 'PLATFORM_MODEL_BEDROCK_PROXY_URL applies only with PLATFORM_MODEL_ENABLED=true');
   }
   if (!pm.enabled) {
     if (schedule === true) {
@@ -177,20 +156,14 @@ function recordPlatformModelProblems(): void {
     }
     return;
   }
-  if (pm.backend === null) {
-    if (envStr('PLATFORM_MODEL_BACKEND', '').trim() === '') {
-      recordEnvProblem('PLATFORM_MODEL_BACKEND', 'PLATFORM_MODEL_BACKEND is required (bedrock or self-hosted) when PLATFORM_MODEL_ENABLED=true');
-    }
-  } else if (pm.backend === 'bedrock') {
-    if (!pm.awsRegion) {recordEnvProblem('AWS_REGION', 'AWS_REGION is required for PLATFORM_MODEL_BACKEND=bedrock');} else if (platformBedrockProfiles().length === 0) {
-      recordEnvProblem('AI_BEDROCK_PROFILES', `AI_BEDROCK_PROFILES is required: AWS_REGION=${pm.awsRegion} is outside the us/eu/apac geographies, so no default profiles can be derived`);
-    }
-  } else if (!aiCoreConfig.openAiCompatibleBaseUrl) {
-    recordEnvProblem('OPENAI_COMPATIBLE_BASE_URL', 'OPENAI_COMPATIBLE_BASE_URL is required for PLATFORM_MODEL_BACKEND=self-hosted');
+  if (!pm.awsRegion) {
+    recordEnvProblem('AWS_REGION', 'AWS_REGION is required when PLATFORM_MODEL_ENABLED=true (the Platform model runs on Amazon Bedrock in it)');
+  } else if (platformBedrockProfiles().length === 0) {
+    recordEnvProblem('AI_BEDROCK_PROFILES', `AI_BEDROCK_PROFILES is required: AWS_REGION=${pm.awsRegion} is outside the us/eu/apac geographies, so no default profiles can be derived`);
   }
   if (schedule === null) {
     if (envStr('PLATFORM_MODEL_SCHEDULE_ENABLED', '').trim() === '') {
-      recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED must be set (true or false) when PLATFORM_MODEL_ENABLED=true; the deploy resolves the backend default');
+      recordEnvProblem('PLATFORM_MODEL_SCHEDULE_ENABLED', 'PLATFORM_MODEL_SCHEDULE_ENABLED must be set (true or false) when PLATFORM_MODEL_ENABLED=true');
     }
   } else if (schedule) {
     const parsed = parsePlatformModelSchedule(pm.schedule.up, pm.schedule.down);

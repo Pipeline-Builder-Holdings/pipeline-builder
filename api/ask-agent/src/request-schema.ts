@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
-  AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, AIProviderRegionShape, oneReadMode, refineAIProviderRegion, RepositoryReadShape,
+  AI_DRAFT_FEATURES, AI_DRAFT_ID_PATTERN, AI_DRAFT_OUTCOMES, AIProviderRegionShape, refineAIProviderRegion,
 } from '@pipeline-builder/api-core';
 import { z } from 'zod';
 
@@ -20,8 +20,7 @@ export const MAX_HISTORY_CHARS = 32_000;
  * (there is no server-side conversation store); it is bounded to keep the prompt sane.
  */
 export const AskBodySchema = z.object({
-  // Sized to carry a full generation prompt (the create dialogs allow 5000 chars)
-  // plus the short instruction the dialogs wrap it in when routed via the agent.
+  // Sized to carry a full generation prompt (5000 chars) plus a short instruction.
   query: z.string().trim().min(1, 'query is required').max(6000),
   // Bounded like every other free-form input: each value reaches provider
   // resolution (and `apiKey` an outbound request header), so an oversized one
@@ -41,16 +40,6 @@ export const AskBodySchema = z.object({
    * context, so the model can neither see nor echo it.
    */
   repoToken: z.string().min(1).max(500).optional(),
-  /**
-   * How `propose_pipeline_from_repo` reads a repository that can't be read
-   * anonymously — the org's stored GitHub token (`stored_token`), a CodeConnections
-   * connection (`connection` + `connectionArn`), or not at all (`skip`) — and the
-   * runner / region that reads it. The same fields, and the same rule (a token or
-   * a read mode, never both), as the generator it delegates to. Set by the create
-   * dialog from the person's choice and handed to the tool out-of-band like
-   * `repoToken`: the model never sees or chooses them.
-   */
-  ...RepositoryReadShape,
   history: z
     // min(1): a provider refuses an empty turn, and an empty one carries nothing.
     .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().min(1).max(8000) }))
@@ -58,7 +47,6 @@ export const AskBodySchema = z.object({
     .refine((h) => h.reduce((n, m) => n + m.content.length, 0) <= MAX_HISTORY_CHARS, `history may total at most ${MAX_HISTORY_CHARS} characters`)
     .optional(),
 }).superRefine((body, ctx) => {
-  oneReadMode(body, ctx);
   refineAIProviderRegion(body, ctx);
 });
 

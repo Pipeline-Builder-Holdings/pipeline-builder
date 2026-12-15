@@ -34,9 +34,6 @@ resources:
   - reporting.yaml
   - ops-center.yaml
   - ask-agent.yaml
-  # The self-hosted Platform model: applied only for PLATFORM_MODEL_BACKEND=self-hosted
-  # (pb_platform_model_filter drops its labelled documents otherwise).
-  - platform-model.yaml
   - quota.yaml
   - billing.yaml
   - compliance.yaml

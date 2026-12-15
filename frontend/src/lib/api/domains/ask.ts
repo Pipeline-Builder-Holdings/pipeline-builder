@@ -40,16 +40,6 @@ export interface AskStreamOptions {
   history?: AskTurn[];
   /** Private-repo token for the agent's repo-analysis tool (never shown to the model). */
   repoToken?: string;
-  /**
-   * How the agent's repo-analysis tool reads a repository that can't be read
-   * anonymously — the org's stored GitHub token, a CodeConnections connection
-   * (`connectionArn`), or not at all — and the runner / region that reads it. The
-   * person's choice in the create dialog, never shown to the model. Never with `repoToken`.
-   */
-  repoRead?: 'stored_token' | 'connection' | 'skip';
-  connectionArn?: string;
-  runnerId?: string;
-  region?: string;
   /** Aborts the stream (see `streamRequest`). */
   signal?: AbortSignal;
 }
@@ -86,15 +76,12 @@ export type AskAvailability =
  * - `scheduled-off` — the Platform model is outside its window and returns by
  *   itself (`resumesAt`); a provider can be chosen meanwhile;
  * - `disabled`      — the organization's administrators turned AI off
- *   (`AI_DISABLED`); it returns only when one turns it back on in Settings;
- * - `unreachable`   — comes only from a live probe (`probe: true`) that found
- *   the self-hosted Platform model not answering.
+ *   (`AI_DISABLED`); it returns only when one turns it back on in Settings.
  */
 type AskUnavailableReason =
   | 'own-key-only'
   | 'scheduled-off'
-  | 'disabled'
-  | 'unreachable';
+  | 'disabled';
 
 /**
  * "Ask" agent client — read-only, grounded how-to over the platform docs. Talks to
@@ -104,20 +91,11 @@ export function askApi(core: ApiCore) {
   return {
     /**
      * Whether the assistant can answer right now on the Platform model. Cheap and
-     * side-effect free: the server reads CONFIGURATION only (switch and window)
-     * and never opens a socket to the model, so this neither wakes nor probes it.
-     *
-     * `probe: true` additionally has the server make one short live request to
-     * the self-hosted Platform model (cached server-side for a few seconds);
-     * `provider` asks about that provider instead of the predicted default.
+     * side-effect free: the server reads CONFIGURATION only (the AI switch and
+     * the Platform model's window).
      */
-    getAskAvailability: async (opts: { probe?: boolean; provider?: string } = {}) => {
-      const params = new URLSearchParams();
-      if (opts.probe) params.set('probe', 'true');
-      if (opts.provider) params.set('provider', opts.provider);
-      const qs = params.toString();
-      return core.request<ApiResponse<AskAvailability>>(`/api/ask-agent/availability${qs ? `?${qs}` : ''}`);
-    },
+    getAskAvailability: async () =>
+      core.request<ApiResponse<AskAvailability>>('/api/ask-agent/availability'),
 
     /**
      * Record a reader's verdict on an answer, or a help search that found
@@ -164,10 +142,6 @@ export function askApi(core: ApiCore) {
         ...(opts.providerRegion ? { providerRegion: opts.providerRegion } : {}),
         ...(opts.history ? { history: boundAskHistory(opts.history) } : {}),
         ...(opts.repoToken ? { repoToken: opts.repoToken } : {}),
-        ...(opts.repoRead ? { repoRead: opts.repoRead } : {}),
-        ...(opts.connectionArn ? { connectionArn: opts.connectionArn } : {}),
-        ...(opts.runnerId ? { runnerId: opts.runnerId } : {}),
-        ...(opts.region ? { region: opts.region } : {}),
       }, { signal: opts.signal });
     },
   };

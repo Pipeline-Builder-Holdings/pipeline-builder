@@ -11,19 +11,21 @@ type Model = { id: string; name: string };
 
 const ALWAYS_ON = { state: 'always-on', message: null, resumesAt: null, closesAt: null };
 
-/** The self-hosted Platform model, available — the picker preselects it. */
-export function platformModelAvailable(model: Model = { id: 'qwen2.5:7b-instruct', name: 'Qwen 2.5 7B Instruct' }) {
+const CLAUDE_HAIKU: Model = { id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' };
+
+/** The Platform model (Amazon Bedrock), available — the picker preselects it. */
+export function platformModelAvailable(model: Model = CLAUDE_HAIKU) {
   return {
-    providers: [{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [model] }],
-    default: { provider: 'openai-compatible', model: model.id, backend: 'self-hosted', window: ALWAYS_ON },
+    providers: [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [model] }],
+    default: { provider: 'platform-bedrock', model: model.id, window: ALWAYS_ON },
     window: ALWAYS_ON,
   };
 }
 
-/** The self-hosted Platform model outside its window: no default. */
-export function platformModelScheduledOff(message: string, resumesAt: string, model: Model = { id: 'qwen2.5:7b-instruct', name: 'Qwen 2.5 7B Instruct' }) {
+/** The Platform model outside its window: listed, no default. */
+export function platformModelScheduledOff(message: string, resumesAt: string, model: Model = CLAUDE_HAIKU) {
   return {
-    providers: [{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [model] }],
+    providers: [{ id: 'platform-bedrock', name: 'Platform model (Amazon Bedrock)', models: [model] }],
     default: null,
     window: { state: 'closed', message, resumesAt, closesAt: null },
   };

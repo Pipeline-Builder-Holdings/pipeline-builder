@@ -66,7 +66,7 @@ beforeEach(() => {
   // The org identity is a cached read; each test sets its own.
   clearQueryCache();
   mockAuthGuard({ can: () => true });
-  apiFn('getAIProviders').mockResolvedValue(platformAvailable('bedrock', [{ id: 'm1', name: 'M1' }]));
+  apiFn('getAIProviders').mockResolvedValue(platformAvailable([{ id: 'm1', name: 'M1' }]));
   apiFn('getAskProviders').mockResolvedValue(platformDisabled());
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
   apiFn('getPipelineIdentity').mockResolvedValue({ success: true, data: { organization: 'acme' } });
@@ -152,7 +152,7 @@ describe('GitUrlTab inside the create modal', () => {
       { type: 'analyzing' },
       { type: 'analyzed', data: { owner: 'dbarnett', repo: 'python-helloworld', provider: 'github', defaultBranch: 'main', projectType: 'python', languages: { Python: 100 }, frameworks: [], packageManager: 'unknown', hasDockerfile: false, hasCdkJson: false, description: '' } },
       { type: 'partial', data: { project: 'python-helloworld' } },
-      { type: 'error', message: "The answer from the AI model (qwen2.5:7b) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
+      { type: 'error', message: "The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.", code: 'AI_OUTPUT_INVALID', status: 502 },
     ]));
     renderModal();
     await screen.findByLabelText('Git repository URL');
@@ -219,67 +219,13 @@ describe('GitUrlTab: a repository with no project at its root (QA 2026-12-07)', 
   });
 });
 
-describe('GitUrlTab default provider: Platform model, routed by a live check of the Ask agent', () => {
+describe('GitUrlTab default provider: Platform model', () => {
   beforeEach(() => {
-    apiFn('getAIProviders').mockResolvedValue(platformAvailable('self-hosted'));
-    apiFn('getAskProviders').mockResolvedValue(platformAvailable('self-hosted'));
-  });
-
-  it('routes the Platform model via the Ask agent when it answers', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('ask-agent'));
-    expect(apiFn('getAskAvailability')).toHaveBeenCalledWith({ probe: true, provider: 'openai-compatible' });
-    expect(screen.getByRole('option', { name: 'Platform model — default' })).toBeInTheDocument();
-    expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
-  });
-
-  it('asks how to read a private repository through the Ask agent too, and reads it with the stored token (QA 2026-12-07)', async () => {
-    // With the Platform model the tab routes via the Ask agent; a private repository
-    // used to end in the agent's prose, with no way to use the stored token.
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
-    apiFn('getSourceOptions').mockResolvedValue({ success: true, data: { available: false } });
-    apiFn('askAgentStream').mockImplementationOnce(() => stream([
-      { type: 'proposal', data: { kind: 'pipeline', error: 'The repository is private.', code: 'REPOSITORY_NOT_ACCESSIBLE', details: { storedToken: { available: true } } } },
-    ])).mockImplementationOnce(() => stream([
-      { type: 'proposal', data: { kind: 'pipeline', props: { ...GENERATED }, description: 'd' } },
-    ]));
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('ask-agent'));
-    fireEvent.change(screen.getByLabelText('Git repository URL'), { target: { value: 'https://github.com/acme/private-app' } });
-    await waitFor(() => expect(screen.getByRole('button', { name: /Generate from URL/ })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
-
-    const stored = await screen.findByRole('radio', { name: /Use the stored GitHub token/ });
-    expect(stored).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: /Generate from URL/ }));
-    await waitFor(() => expect(apiFn('askAgentStream')).toHaveBeenCalledTimes(2));
-    expect(apiFn('askAgentStream').mock.calls[1]![1]).toMatchObject({ repoRead: 'stored_token' });
-    expect(apiFn('askAgentStream').mock.calls[1]![1]).not.toHaveProperty('repoToken');
-  });
-
-  it('routes the Platform model straight to the pipeline service, with no warning, when the Ask agent is not responding', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({
-      success: true,
-      data: { available: false, reason: 'unreachable', message: 'The Ask assistant\'s self-hosted model is not responding.' },
-    });
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('openai-compatible'));
-    expect(screen.getByRole('option', { name: 'Platform model — default' })).toBeInTheDocument();
-    expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /^Ask agent/ })).not.toBeInTheDocument();
-  });
-
-  it('routes straight to the pipeline service\'s Platform model when the check itself fails', async () => {
-    apiFn('getAskAvailability').mockRejectedValue(new Error('network'));
-    renderModal();
-    await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue('openai-compatible'));
-    expect(screen.queryByText(/Could not confirm/)).not.toBeInTheDocument();
+    apiFn('getAIProviders').mockResolvedValue(platformAvailable());
   });
 
   it('with no Platform model: nothing preselected, and Generate waits for a provider and key', async () => {
     apiFn('getAIProviders').mockResolvedValue(platformDisabled());
-    apiFn('getAskProviders').mockResolvedValue(platformDisabled());
     renderModal();
     await screen.findByRole('option', { name: 'Choose an AI provider' });
     expect(screen.getByLabelText('Provider')).toHaveValue('');

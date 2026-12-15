@@ -20,7 +20,6 @@ import { SourceConnectionPicker } from '@/components/pipeline/SourceConnectionPi
 import type { SourcePick } from '@/lib/pipeline-source-draft';
 import type { SourceSummary } from '@/lib/source-options';
 import { useAiDraftOutcome } from '@/hooks/useAiDraftOutcome';
-import { routesViaAskAgent } from '@/lib/ai-constants';
 import { PipelineNamesModal, repoNameFromGitUrl } from '@/components/pipeline/PipelineNamesModal';
 import { usePipelineIdentity } from '@/hooks/usePipelineIdentity';
 import { IDLE_PIPELINE_CHECK, useReportCheckDraft, type CheckDraft, type PipelineCheckState } from '@/hooks/usePipelineCheck';
@@ -218,7 +217,7 @@ const GitUrlTab = forwardRef<GitUrlTabRef, GitUrlTabProps>(
     const draftOutcome = useAiDraftOutcome();
     const generationSettled = useEffectEvent(() => {
       const offered = draftContent();
-      if (offered) draftOutcome.offered(routesViaAskAgent(ai.selectedProvider) ? 'agent' : 'pipeline-generate', offered, draftId);
+      if (offered) draftOutcome.offered('pipeline-generate', offered, draftId);
     });
     useEffect(() => {
       if (!generating) generationSettled();

@@ -473,7 +473,7 @@ _pb_send_slack_test() {
 # Pre-flight for the AI settings: pb_platform_model_env (deploy/bin/
 # platform-model.sh) in validate-only form, in a subshell so nothing is
 # exported. Refuses (returns 1) a Platform model setting that is not exactly
-# one of its values, a backend/opt-in mismatch, an unreadable schedule, and an
+# one of its values, a Bedrock setting while the model is off, an unreadable schedule, and an
 # env cloud key (ANTHROPIC_API_KEY and the like), which the services never use.
 pb_check_ai_env() {
   ( pb_platform_model_env "$1" "$2" ) >/dev/null

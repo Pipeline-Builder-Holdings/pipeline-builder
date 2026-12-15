@@ -5,10 +5,10 @@
  * mergeAIProviders / pickDefaultProvider: the AI picker's entries and its default
  * (plan v4 §4b, §5).
  *
- *  - ONE "Platform model" entry (the deployment's own backend: Amazon Bedrock on
- *    the deployment's role, or the self-hosted model), then every BYOK provider
- *    in CATALOG order — Anthropic, OpenAI, Google, xAI, Amazon Bedrock — each
- *    marked by whether the organization saved a key for it.
+ *  - ONE "Platform model" entry (Amazon Bedrock on the deployment's role) while
+ *    it is available, then the BYOK providers the organization saved a key for,
+ *    then the rest — each group in CATALOG order (Anthropic, OpenAI, Google,
+ *    xAI, Amazon Bedrock).
  *  - The Platform model is THE default while it is available (`default` on
  *    `GET …/providers` is non-null), even when the organization saved keys.
  *  - Otherwise there is NO default: nothing is preselected and the user picks.
@@ -33,9 +33,8 @@ const bedrockPlatform = { id: 'platform-bedrock', name: 'Platform model (Amazon 
   { id: 'us.anthropic.claude-haiku-5-5', name: 'Claude Haiku 5.5' },
   { id: 'us.anthropic.claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
 ] };
-const selfHosted = { id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [{ id: 'qwen', name: 'Qwen' }] };
 
-const bedrockDefault: PlatformDefault = { provider: 'platform-bedrock', model: 'us.anthropic.claude-sonnet-5-5', backend: 'bedrock', window: OPEN };
+const bedrockDefault: PlatformDefault = { provider: 'platform-bedrock', model: 'us.anthropic.claude-sonnet-5-5', window: OPEN };
 
 const providersRes = (providers: unknown[], d: PlatformDefault | null, window: PlatformModelWindow) =>
   ({ data: { providers, default: d, window } }) as never;
@@ -54,7 +53,7 @@ describe('mergeAIProviders', () => {
       'google:none',
       'xai:none',
     ]);
-    expect(merged[0]).toMatchObject({ name: 'Platform model', backend: 'bedrock', models: bedrockPlatform.models });
+    expect(merged[0]).toMatchObject({ name: 'Platform model', models: bedrockPlatform.models });
   });
 
   it('labels an org-saved Amazon Bedrock key `org` and carries its saved region', () => {
@@ -89,19 +88,6 @@ describe('mergeAIProviders', () => {
     expect(merged.filter((p) => /bedrock/.test(p.id)).map((p) => p.id)).toEqual(['platform-bedrock', 'amazon-bedrock']);
   });
 
-  it('routes the Platform model via the Ask agent (composite ids) when the agent serves it and answers', () => {
-    const agent = providersRes([bedrockPlatform], bedrockDefault, OPEN);
-    const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), null, { agent, agentAnswering: true });
-    expect(merged[0]).toMatchObject({ id: 'ask-agent', name: 'Platform model', source: 'platform' });
-    expect(merged[0]!.models.map((m) => m.id)).toEqual(['platform-bedrock|us.anthropic.claude-haiku-5-5', 'platform-bedrock|us.anthropic.claude-sonnet-5-5']);
-  });
-
-  it('goes straight to the service\'s Platform model when the agent is not answering', () => {
-    const agent = providersRes([selfHosted], { provider: 'openai-compatible', model: 'qwen', backend: 'self-hosted', window: OPEN }, OPEN);
-    const merged = mergeAIProviders(providersRes([selfHosted], null, OPEN), null, { agent, agentAnswering: false });
-    expect(merged[0]).toMatchObject({ id: 'openai-compatible', name: 'Platform model', backend: 'self-hosted', models: selfHosted.models });
-  });
-
   it('never lists a cloud provider the service registered as a Platform entry', () => {
     const merged = mergeAIProviders(providersRes([{ id: 'anthropic', name: 'Anthropic', models: [{ id: 'x', name: 'X' }] }], null, DISABLED), null);
     expect(merged.some((p) => p.source === 'platform')).toBe(false);
@@ -125,13 +111,5 @@ describe('pickDefaultProvider (§4b)', () => {
   it('preselects NOTHING outside the window, even with the org-key providers listed first', () => {
     const merged = mergeAIProviders(providersRes([bedrockPlatform], null, CLOSED), orgRes({ openai: { configured: true } }));
     expect(pickDefaultProvider(merged, null)).toBeUndefined();
-  });
-
-  it('selects the default\'s model through the Ask agent\'s composite ids', () => {
-    const agent = providersRes([bedrockPlatform], bedrockDefault, OPEN);
-    const merged = mergeAIProviders(providersRes([bedrockPlatform], bedrockDefault, OPEN), null, { agent, agentAnswering: true });
-    const picked = pickDefaultProvider(merged, bedrockDefault)!;
-    expect(picked.id).toBe('ask-agent');
-    expect(pickDefaultModel(picked, bedrockDefault)).toBe('platform-bedrock|us.anthropic.claude-sonnet-5-5');
   });
 });

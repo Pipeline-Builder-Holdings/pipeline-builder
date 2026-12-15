@@ -5,7 +5,7 @@ import {
   ASK_HOWTO_PROMPT_VERSION,
   aiCallSettings,
   aiUsageAuditDetails,
-  getAvailableProviders, modelContextWindow, planHowTo, platformDefault, platformModelWindow,
+  getAvailableProviders, planHowTo, platformDefault, platformModelWindow,
   resolveOrgModelSelection,
   streamHowTo,
   tokenUsage,
@@ -16,11 +16,9 @@ import {
   clientAbortSignal,
   createLogger,
   errorMessage,
-  AI_PROVIDER_CATALOG,
   fetchOrgAIAccess,
+  handleAIError,
   initSSEStream,
-  isPlatformProviderId,
-  OPENAI_COMPATIBLE_PROVIDER_ID,
   requireFeature,
   requireOrgAIEnabled,
   sendBadRequest,
@@ -40,8 +38,7 @@ import { config } from '../config.js';
 import { AskBodySchema, AskFeedbackSchema } from '../request-schema.js';
 import { recordAi, recordAiTokens, recordAskFeedback, recordHelpSearchMiss, recordRetrieval, recordTtft, type AiMetricLabels, type AiOutcome } from '../services/ai-metrics.js';
 import { getDocsIndex } from '../services/docs-index.js';
-import { probeSelfHostedModel } from '../services/model-probe.js';
-import { askModelAvailability, isScheduledOff, sendAskFailure } from '../services/model-window.js';
+import { askModelAvailability, isScheduledOff } from '../services/model-window.js';
 import { ASK_MAX_OUTPUT_TOKENS, ASK_TEMPERATURE } from '../services/model.js';
 
 const logger = createLogger('ask-agent');
@@ -122,8 +119,8 @@ export function askQuotaDetail(slot: DetailSlot | undefined, kept: boolean): Ask
 }
 
 /** `scheduled_off` when the Platform model's window explains the failure, else `error`. */
-export function failureOutcome(error: unknown, provider: string | undefined): AiOutcome {
-  return isScheduledOff(error, provider) ? 'scheduled_off' : 'error';
+export function failureOutcome(error: unknown): AiOutcome {
+  return isScheduledOff(error) ? 'scheduled_off' : 'error';
 }
 
 
@@ -166,16 +163,12 @@ export function createAskRoutes(quotaService: QuotaService): Router {
   // so they do not make the assistant "available" here. An org whose
   // administrators switched AI off is told so (`reason: 'disabled'`).
   //
-  // CONFIGURATION ONLY without `?probe=true`: a cheap, side-effect free read that
-  // never wakes the model and reserves no quota. `?provider=<id>` asks about a
-  // provider the caller will name: a BYOK provider is the caller's own key, so it
-  // is available; the Platform model's id is its window. `?probe=true` (opt-in;
-  // the three AI create forms use it) additionally makes ONE live request to a
-  // self-hosted Platform model — see services/model-probe.ts.
+  // CONFIGURATION ONLY: a cheap, side-effect free read that never calls a model
+  // and reserves no quota.
   //
   // Capped per USER (`ASK_AVAILABILITY_RATE_LIMIT_PER_MIN`, default 30) on top
-  // of the per-org Ask limit at the mount: the probe reaches the model server,
-  // so this route gets a bound of its own (the probe's cache bounds it too).
+  // of the per-org Ask limit at the mount, because the panel asks it on every
+  // open.
   const availabilityPerUser = rateLimitByOrg({
     name: 'ask-availability',
     keyBy: 'user',
@@ -183,7 +176,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
     windowMs: 60_000,
     message: 'Too many Ask availability checks',
   });
-  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ req, res, orgId }) => {
+  router.get('/availability', requireAskAccess, requireFeature('ai_generation'), availabilityPerUser, withRoute(async ({ res, orgId }) => {
     let aiEnabled = true;
     try {
       aiEnabled = (await fetchOrgAIAccess(orgId)).aiEnabled;
@@ -198,28 +191,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
         message: 'AI features are turned off for this organization. The help topics below cover the same material.',
       });
     }
-    const query = req.query ?? {};
-    const requested = typeof query.provider === 'string' ? query.provider : undefined;
-    // A BYOK provider the caller names runs on their (or their org's) key: the
-    // Platform model's window has nothing to do with it.
-    if (requested && !isPlatformProviderId(requested) && Object.hasOwn(AI_PROVIDER_CATALOG, requested)) {
-      return sendSuccess(res, 200, { available: true });
-    }
-
-    const availability = askModelAvailability();
-    // Cloud providers are never probed: their uptime is not this deployment's to
-    // observe. Only a self-hosted Platform model is.
-    if (query.probe === 'true' && availability.available && platformDefault()?.provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
-      const { reachable } = await probeSelfHostedModel();
-      if (!reachable) {
-        return sendSuccess(res, 200, {
-          available: false,
-          reason: 'unreachable',
-          message: 'The platform model is not responding. It may be switched off or still starting up — ask an operator to check it.',
-        });
-      }
-    }
-    return sendSuccess(res, 200, availability);
+    return sendSuccess(res, 200, askModelAvailability());
   }));
 
   // -- POST /ask-agent/feedback  was that answer any good? -------------------------
@@ -300,9 +272,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to requested', { queryLength: query.length, provider, model, waived: slot.waived });
       const index = await getDocsIndex();
-      // Fitted to the model's window before anything is sent, so a question that
-      // cannot fit is a 400 with the slot refunded.
-      const plan = planHowTo({ query, index, history, contextWindow: modelContextWindow(selection.provider), maxOutputTokens: ASK_MAX_OUTPUT_TOKENS });
+      const plan = planHowTo({ query, index, history });
       recordRetrieval('howto', plan.sources.length);
       // The request is sent below: the slot is spent from here on.
       slot.markConsumed();
@@ -354,7 +324,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
       logger.error('Ask how-to failed', { requestId: ctx.requestId, error: errorMessage(error) });
       aiSlot?.refund();
       const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto', metricLabelsOf(served), failureOutcome(error, served?.provider), startedAt);
+      recordAi('howto', metricLabelsOf(served), failureOutcome(error), startedAt);
       // A failed turn still paid for whatever the provider reported before it
       // failed — counted exactly as the stream route counts it.
       recordAiTokens('howto', { ...metricLabelsOf(served), tier: req.user?.tier }, tokenUsage(usage));
@@ -366,7 +336,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
         quota: askQuotaDetail(aiSlot, kept),
         ai: usageBlock(served, usage, kept),
       });
-      sendAskFailure(res, error, 'Failed to answer the question', served);
+      handleAIError(res, error, 'Failed to answer the question', served?.keySource);
     });
   }));
 
@@ -391,9 +361,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
       aiSlot = slot;
       ctx.log('INFO', 'Ask how-to stream requested', { queryLength: query.length, provider, model, waived: slot.waived });
       const index = await getDocsIndex();
-      // Fitted before the stream opens, so a question too long for the model's
-      // window is an ordinary 400 rather than an SSE frame.
-      const plan = planHowTo({ query, index, history, contextWindow: modelContextWindow(selection.provider), maxOutputTokens: ASK_MAX_OUTPUT_TOKENS });
+      const plan = planHowTo({ query, index, history });
       recordRetrieval('howto-stream', plan.sources.length);
 
       const sse = initSSEStream(req, res, CoreConstants.SSE_STREAM_TIMEOUT_MS);
@@ -450,7 +418,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
       logger.error('Ask how-to stream failed', { requestId: ctx.requestId, error: errorMessage(error) });
       aiSlot?.refund();
       const kept = aiSlot?.isConsumed() ?? false;
-      recordAi('howto-stream', metricLabelsOf(served), failureOutcome(error, served?.provider), startedAt);
+      recordAi('howto-stream', metricLabelsOf(served), failureOutcome(error), startedAt);
       // Whatever the provider reported before failing (a how-to answer is ONE
       // step, so there is no per-step usage to sum — a call cut off mid-stream
       // reports none, and nothing is invented in its place).
@@ -463,7 +431,7 @@ export function createAskRoutes(quotaService: QuotaService): Router {
         quota: askQuotaDetail(aiSlot, kept),
         ai: usageBlock(served, usage, kept),
       });
-      sendAskFailure(res, error, 'Failed to answer the question', served);
+      handleAIError(res, error, 'Failed to answer the question', served?.keySource);
     });
   }));
 

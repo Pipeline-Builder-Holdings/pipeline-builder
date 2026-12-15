@@ -37,14 +37,14 @@ describe('handleAIError — configuration failures', () => {
     const res = mockRes();
     handleAIError(
       res,
-      new AIConfigurationError('AI is not configured: no provider API key is set and OPENAI_COMPATIBLE_BASE_URL is unset.', 500, ErrorCode.INTERNAL_ERROR),
+      new AIConfigurationError('The platform model is enabled but not configured (AWS_REGION and AI_BEDROCK_PROFILES). An operator must fix it.', 500, ErrorCode.INTERNAL_ERROR),
       'The assistant failed to respond',
       undefined,
     );
 
     // The env var names are the actionable part — and they are KEYS, never values.
     expect(res.statusCode).toBe(500);
-    expect(res.body.message).toContain('OPENAI_COMPATIBLE_BASE_URL');
+    expect(res.body.message).toContain('AI_BEDROCK_PROFILES');
     expect(res.body.message).not.toContain('for the requested provider');
   });
 
@@ -146,10 +146,9 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
   });
 
   it('a provider 4xx names the STATUS but never the body (a tools-rejection must be diagnosable)', () => {
-    // A self-hosted OpenAI-compatible server that does not implement function
-    // calling answers 400 to the Ask agent, which always sends `tools`. The
-    // status is the only safe part of that refusal: the body carries org ids,
-    // request ids and the prompt.
+    // A provider that refuses the `tools` the Ask agent always sends answers
+    // 400. The status is the only safe part of that refusal: the body carries
+    // org ids, request ids and the prompt.
     const res = mockRes();
     handleAIError(res, providerError(400, LEAK), 'The assistant failed to respond', undefined);
     expect(res.statusCode).toBe(502);
@@ -181,8 +180,8 @@ describe('handleAIError — provider failures map on STATUS, with a sanitized me
 describe('handleAIError — an answer that is not a usable structured result', () => {
   const error = () => new AIOutputInvalidError(
     'schema-mismatch',
-    "The answer from the AI model (qwen2.5-7b) didn't match the pipeline format. Choose a larger or more capable model and try again.",
-    { model: 'qwen2.5-7b', issues: [{ path: 'synth.source', code: 'invalid_union' }] },
+    "The answer from the AI model (us.anthropic.claude-haiku-5-5) didn't match the pipeline format. Choose a larger or more capable model and try again.",
+    { model: 'us.anthropic.claude-haiku-5-5', issues: [{ path: 'synth.source', code: 'invalid_union' }] },
   );
 
   it('answers 502 AI_OUTPUT_INVALID with its own message, never the caller fallback', () => {

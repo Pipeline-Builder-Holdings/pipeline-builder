@@ -112,8 +112,8 @@ describe('Ask drawer — the model is scheduled off', () => {
       data: {
         available: false,
         reason: 'scheduled-off',
-        message: "The Ask assistant's self-hosted model runs 07:45-17:00 UTC, Monday to Friday and is switched off right now. It will be available again at 07:45 UTC.",
-        resumesAt: '07:45 UTC',
+        message: "The platform model runs 07:45-17:00 UTC, Monday to Friday and is switched off right now. It will be available again at 07:45 UTC.",
+        resumesAt: '2099-01-02T07:45:00.000Z',
       },
     });
     render(<AskPanel onClose={jest.fn<AnyFn>()} />);

@@ -39,10 +39,6 @@ const actualApiCore = jest.requireActual('@pipeline-builder/api-core') as Record
 const pipelineDefaults = (): Record<string, unknown> => ({
   ...serviceAuditDefaults(),
   loadAndPurge: async () => null,
-  // The `openai-compatible` (self-hosted Platform model) provider is deployment-defined; ai-core's
-  // provider-registry imports these from api-core, so the mock must expose them.
-  OPENAI_COMPATIBLE_PROVIDER_ID: 'openai-compatible',
-  getOpenAICompatibleProvider: () => null,
   // S2S token minter — routes forward a service token (not the user bearer)
   // to quota/compliance. Suites that assert on the forwarded auth override this.
   getServiceAuthHeader: () => 'Bearer service-token',

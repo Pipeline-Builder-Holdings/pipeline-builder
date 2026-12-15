@@ -333,7 +333,7 @@ describe('stakeholder report routes', () => {
 
     it.each([
       ['a provider with no saved org key', 'google'],
-      ['a Platform model id', 'openai-compatible'],
+      ['a Platform model id', 'platform-bedrock'],
     ])('refuses %s as aiProvider on create', async (_label, aiProvider) => {
       await call('/definitions', 'post', { body: { ...body, aiProvider } });
       expect(mockSendBadRequest).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/saved key/), 'VALIDATION_ERROR');

@@ -146,8 +146,8 @@ describe('recordAi', () => {
 
 describe('the Ask reliability metrics', () => {
   it('ai_requests_total carries outcome="scheduled_off" for a scheduled outage (not "error")', () => {
-    recordAi('howto', { provider: 'openai-compatible', model: 'qwen3' }, 'scheduled_off', Date.now());
-    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'openai-compatible', model: 'qwen3', outcome: 'scheduled_off', key_source: 'unresolved' });
+    recordAi('howto', { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5' }, 'scheduled_off', Date.now());
+    expect(emitted('ai_requests_total')[0]![1]).toEqual({ route: 'howto', provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-4-5', outcome: 'scheduled_off', key_source: 'unresolved' });
     expect(observe).not.toHaveBeenCalled();
   });
 

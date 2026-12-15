@@ -31,12 +31,7 @@ export interface OutputFailureContext {
   model?: string;
   /** What the answer should have been, for the message: "pipeline", "plugin". */
   format: string;
-  /** The model's context window in tokens, when the deployment declares it. */
-  contextWindow?: number;
 }
-
-/** At or above this share of the context window, the prompt is taken to have filled it. */
-const CONTEXT_FULL_SHARE = 0.9;
 
 /** Schema issues kept for the log: at most this many. */
 const MAX_LOGGED_ISSUES = 20;
@@ -60,28 +55,14 @@ function schemaIssues(validation: { cause?: unknown }): Issue[] {
   }));
 }
 
-/** "The AI model (qwen2.5-7b)" — or without the parenthesis when the model is unknown. */
+/** "The AI model (us.anthropic.claude-haiku-5-5)" — or without the parenthesis when the model is unknown. */
 function theModel(ctx: OutputFailureContext): string {
   return ctx.model ? `The AI model (${ctx.model})` : 'The AI model';
 }
 
-/** "The answer from the AI model (qwen2.5-7b)" / "The AI model's answer". */
+/** "The answer from the AI model (us.anthropic.claude-haiku-5-5)" / "The AI model's answer". */
 function theAnswer(ctx: OutputFailureContext): string {
   return ctx.model ? `The answer from the AI model (${ctx.model})` : 'The AI model\'s answer';
-}
-
-/**
- * The request does not fit the model's context window — found after the call
- * (the provider reported a prompt that filled it) or before it (a prompt that
- * cannot be shortened enough). `ctx.contextWindow` must be set.
- */
-export function contextOverflow(ctx: OutputFailureContext, diagnostics: Record<string, unknown> = {}): AIOutputInvalidError {
-  return new AIOutputInvalidError(
-    'context-overflow',
-    `The request was larger than the context window (${ctx.contextWindow} tokens) of ${theModel(ctx).replace(/^The/, 'the')}, so the model could not follow its instructions. `
-      + 'Raise the model\'s context window (for Ollama, OLLAMA_NUM_CTX, with OPENAI_COMPATIBLE_CONTEXT_TOKENS set to match) or choose a model with a larger one.',
-    { provider: ctx.provider, model: ctx.model, contextWindow: ctx.contextWindow, ...diagnostics, reason: 'context-overflow' },
-  );
 }
 
 const BIGGER_MODEL = 'Choose a larger or more capable model and try again.';
@@ -114,18 +95,9 @@ export function outputFailure(error: unknown, ctx: OutputFailureContext): AIOutp
     outputLength: error.text?.length ?? 0,
     inputTokens,
     outputTokens,
-    contextWindow: ctx.contextWindow,
     ...(TypeValidationError.isInstance(error.cause) ? { issues: schemaIssues(error.cause) } : {}),
   });
 
-  // A prompt that filled the window: a server like Ollama keeps the prompt's TAIL
-  // when it overflows, so the instructions and format at its head were dropped —
-  // no model could have answered in the format, and "choose a bigger model" would
-  // send the operator the wrong way.
-  if (ctx.contextWindow && inputTokens !== undefined
-    && (inputTokens >= ctx.contextWindow * CONTEXT_FULL_SHARE || inputTokens + outputTokens >= ctx.contextWindow)) {
-    return contextOverflow(ctx, diagnostics('context-overflow'));
-  }
   if (finishReason === 'length') {
     return new AIOutputInvalidError(
       'truncated',

@@ -19,11 +19,10 @@ export interface AiMetricLabels {
 }
 
 /**
- * How a turn ended. `scheduled_off`: the Platform model is outside its window —
- * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`, or a self-hosted model that
- * did not answer for a reason `platformModelScheduleNotice` explains — a
- * deliberate setting, kept apart from `error` so an error-ratio alert does not
- * page every evening.
+ * How a turn ended. `scheduled_off`: the Platform model is outside its window,
+ * refused with 503 `PLATFORM_MODEL_SCHEDULED_OFF`. That is a deliberate
+ * setting, kept apart from `error` so an error-ratio alert does not page every
+ * evening.
  */
 export type AiOutcome = 'success' | 'error' | 'aborted' | 'scheduled_off';
 

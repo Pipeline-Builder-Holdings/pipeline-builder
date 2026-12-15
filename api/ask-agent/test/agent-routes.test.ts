@@ -42,10 +42,8 @@ const streamText = jest.fn((..._args: unknown[]) => ({
 const stepCountIs = jest.fn((n: number) => n);
 /** When set, every model call's combined signal (aiCallSettings) is THIS one — a timeout case sets an already-timed-out signal. */
 let forcedCallSignal: AbortSignal | undefined;
-/** The Platform model's window and self-hosted outage notice (ai-core's own suite covers them). */
+/** The Platform model's window (ai-core's own suite covers it). */
 const mockPlatformModelWindow = jest.fn<AnyFn>(() => ({ state: 'always-on', message: null, resumesAt: null, closesAt: null }));
-const mockScheduleNotice = jest.fn<AnyFn>(() => undefined);
-const mockModelContextWindow = jest.fn<(p: string) => number | undefined>(() => undefined);
 const mockAiCallSignal = jest.fn((s?: AbortSignal, _ms?: number) => s ?? new AbortController().signal);
 jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipeline-builder/ai-core', {
   resolveOrgModelSelection: jest.fn(async () => ({ model: { id: 'model' }, provider: 'anthropic', modelId: 'claude-sonnet-5-5', keySource: 'platform' })),
@@ -54,16 +52,8 @@ jest.unstable_mockModule('@pipeline-builder/ai-core', () => stubModule('@pipelin
   aiCallSettings: jest.fn((o: { signal?: AbortSignal; maxOutputTokens?: number; timeoutMs?: number }) => ({ abortSignal: forcedCallSignal ?? o.signal, maxOutputTokens: o.maxOutputTokens, maxRetries: 2 })),
   aiCallSignal: (s?: AbortSignal, ms?: number) => mockAiCallSignal(s, ms),
   platformModelWindow: (...a: unknown[]) => mockPlatformModelWindow(...a),
-  platformModelScheduleNotice: (...a: unknown[]) => mockScheduleNotice(...a),
-  modelContextWindow: (p: string) => mockModelContextWindow(p),
-  // The history/fitter rules are ai-core's suite: pass-throughs here, except a
-  // budget that cannot fit the query, which refuses as the real one does.
+  // The history rules are ai-core's suite: a pass-through here.
   normalizeHistory: (h?: unknown[]) => h ?? [],
-  promptBudgetChars: (w: number | undefined, r: number) => (w ? (w - r) * 3 : undefined),
-  fitAskPrompt: (o: { budgetChars?: number; fixedChars: number; query: string; history: unknown[]; hits: unknown[] }) => {
-    if (o.budgetChars !== undefined && o.fixedChars + o.query.length > o.budgetChars) throw Object.assign(new Error('The question is too long'), { statusCode: 400 });
-    return { history: o.history, hits: o.hits };
-  },
   aiUsageAuditDetails: (sel: { provider: string; modelId: string; keySource: string }, extra: { quotaSlot?: string; promptVersion?: string }) => ({ provider: sel.provider, model: sel.modelId, keySource: sel.keySource, quotaSlot: extra.quotaSlot, promptVersion: extra.promptVersion }),
   tokenUsage: (u?: { inputTokens?: number; outputTokens?: number }) => ({ inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, cachedInputTokens: 0 }),
   cachedSystemPrompt: (prompt: string) => ({ role: 'system', content: prompt }),
@@ -177,8 +167,6 @@ beforeEach(() => {
   streamParts = [];
   forcedCallSignal = undefined;
   mockPlatformModelWindow.mockReturnValue({ state: 'always-on', message: null, resumesAt: null, closesAt: null });
-  mockScheduleNotice.mockReturnValue(undefined);
-  mockModelContextWindow.mockReturnValue(undefined);
 });
 
 describe('POST /ask-agent/agent/stream', () => {
@@ -629,7 +617,7 @@ describe('POST /ask-agent/agent/stream — cost controls (client disconnect, gen
   });
 });
 
-describe('POST /ask-agent/agent/stream — prompt fitting, caching, metrics, the Platform model window', () => {
+describe('POST /ask-agent/agent/stream — prompt, caching, metrics, the Platform model window', () => {
   it('the tools draft on the turn\'s own model, and an in-process tool slot is reserved on it', async () => {
     streamParts = turn(...text('hi'));
     await handler(mockReq({ query: 'help me' }), mockRes());
@@ -662,6 +650,14 @@ describe('POST /ask-agent/agent/stream — prompt fitting, caching, metrics, the
     expect(deps.defaults).toMatchObject({ apiKey: key, providerRegion: 'eu-west-1' });
   });
 
+  it('hands the tools only the caller\'s key, its region and repoToken: no repository read choice', async () => {
+    streamParts = turn(...text('hi'));
+    await handler(mockReq({ query: 'help me', repoToken: 'tok', repoRead: 'stored_token', runnerId: '6b0f874f-e396-4e21-a540-4f2529000000', region: 'us-east-1' }), mockRes());
+    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ defaults: Record<string, unknown> }])[0];
+    expect(Object.fromEntries(Object.entries(deps.defaults).filter(([, v]) => v !== undefined))).toEqual({ repoToken: 'tok' });
+    expect(Object.keys(deps.defaults).sort()).toEqual(['apiKey', 'providerRegion', 'repoToken']);
+  });
+
   it('labels ai_requests_total with whose key served the turn, and hands handleAIError the key source', async () => {
     streamParts = [{ type: 'start' }, { type: 'error', error: Object.assign(new Error('forbidden'), { statusCode: 403 }) }];
     const res = mockRes();
@@ -683,35 +679,20 @@ describe('POST /ask-agent/agent/stream — prompt fitting, caching, metrics, the
     });
   });
 
-  it('refuses a question that cannot fit the serving model\'s window with a 400, before anything is sent (slot refunded)', async () => {
-    mockModelContextWindow.mockReturnValue(1000);
-    const res = mockRes();
-    await handler(mockReq({ query: 'help me' }), res);
-    expect(mockModelContextWindow).toHaveBeenCalledWith('anthropic');
-    expect(streamText).not.toHaveBeenCalled();
-    expect(mockDecrementQuota).toHaveBeenCalledTimes(1);
-    const apiCore = await import('@pipeline-builder/api-core') as unknown as { handleAIError: jest.Mock };
-    expect(apiCore.handleAIError).toHaveBeenCalledWith(res, expect.objectContaining({ statusCode: 400 }), expect.any(String), 'platform');
-  });
-
-  it('hands answer_how_to a retrieval budget when the window is declared, and records retrievals and TTFT', async () => {
-    mockModelContextWindow.mockReturnValue(200_000);
+  it('records retrievals and TTFT', async () => {
     streamParts = turn(...text('hi'));
     await handler(mockReq({ query: 'help me' }), mockRes());
-    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ retrievalBudgetChars: () => number | undefined; onRetrieval: (n: number) => void }])[0];
-    expect(deps.retrievalBudgetChars()).toBeGreaterThan(0);
+    const deps = (buildAgentTools.mock.calls[0] as unknown as [{ onRetrieval: (n: number) => void }])[0];
     deps.onRetrieval(0);
     expect(mockObserve).toHaveBeenCalledWith('ask_retrieval_hits', { route: 'agent' }, 0);
     expect(mockIncCounter).toHaveBeenCalledWith('ask_retrieval_empty_total', { route: 'agent' });
     expect(mockObserve).toHaveBeenCalledWith('ai_ttft_seconds', { route: 'agent', provider: 'anthropic', model: 'claude-sonnet-5-5' }, expect.any(Number));
   });
 
-  it('records a scheduled-off self-hosted model as outcome="scheduled_off"', async () => {
+  it('records the server\'s 503 PLATFORM_MODEL_SCHEDULED_OFF as outcome="scheduled_off"', async () => {
     const aiCore = await import('@pipeline-builder/ai-core');
-    (aiCore.resolveOrgModelSelection as unknown as jest.Mock<AnyFn>).mockResolvedValueOnce({ model: { id: 'm' }, provider: 'openai-compatible', modelId: 'qwen3', keySource: 'platform' });
-    mockPlatformModelWindow.mockReturnValue({ state: 'closed', message: 'off', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null });
-    mockScheduleNotice.mockReturnValue('The platform model runs 07:45-17:00 EST and is off right now; back at 07:45');
-    streamParts = [{ type: 'start' }, { type: 'error', error: new Error('Cannot connect to API: other side closed') }];
+    (aiCore.resolveOrgModelSelection as unknown as jest.Mock<AnyFn>).mockResolvedValueOnce({ model: { id: 'm' }, provider: 'platform-bedrock', modelId: 'us.anthropic.claude-sonnet-5-5', keySource: 'platform' });
+    streamParts = [{ type: 'start' }, { type: 'error', error: Object.assign(new Error('The platform model is off right now'), { code: 'PLATFORM_MODEL_SCHEDULED_OFF' }) }];
     await handler(mockReq({ query: 'help me' }), mockRes());
     expect(mockIncCounter).toHaveBeenCalledWith('ai_requests_total', expect.objectContaining({ route: 'agent', outcome: 'scheduled_off', key_source: 'platform' }));
   });

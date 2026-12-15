@@ -5,11 +5,9 @@
  * The single "Platform model" option in the three AI create surfaces (Git URL,
  * From prompt, plugin builder). It stands for the deployment's own model and is
  * the default while available (plan v4 §4b). Per surface:
- *  - the Ask agent serving the same Platform model and answering its
- *    availability check → the draft goes through the agent (`askAgentStream`,
- *    doc-grounded);
- *  - the agent not answering → the draft goes straight to the service's
- *    Platform model, with no warning;
+ *  - the draft always goes straight to the service's Platform model
+ *    (`platform-bedrock`) — never through the Ask agent, even when the agent
+ *    lists the same Platform model;
  *  - outside its window → the option is listed but disabled with the window's
  *    message, and NOTHING is preselected (no fall-through to another provider).
  */
@@ -33,8 +31,7 @@ import CreatePipelineModal from '@/components/pipeline/CreatePipelineModal';
 import PromptGenerateTab from '@/components/pipeline/PromptGenerateTab';
 import AIPluginBuilderTab from '@/components/plugin/AIPluginBuilderTab';
 
-
-const NOT_ANSWERING = { success: true, data: { available: false, reason: 'unreachable', message: 'The Ask assistant\'s self-hosted model is not responding.' } };
+const MODEL = 'us.anthropic.claude-haiku-5-5';
 
 interface Surface {
   name: string;
@@ -90,17 +87,16 @@ beforeEach(() => {
   resetApiMock();
   mockAuthGuard({ can: () => true });
   apiFn('getOrgAIConfig').mockResolvedValue({ success: true, data: { providers: {}, aiEnabled: true } });
-  apiFn('getAskProviders').mockResolvedValue(platformAvailable('self-hosted'));
+  apiFn('getAskProviders').mockResolvedValue(platformAvailable());
   apiFn('askAgentStream').mockImplementation(() => (async function* none() { /* no events */ })());
 });
 
 describe.each(SURFACES)('$name: the single "Platform model" option', (s) => {
   beforeEach(() => {
-    apiFn(s.serverProviders).mockResolvedValue(platformAvailable('self-hosted'));
+    apiFn(s.serverProviders).mockResolvedValue(platformAvailable());
   });
 
-  it('is the first option and the default; no separate Ask agent / OpenAI-compatible entries', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
+  it('is the first option and the default; no separate Ask agent / Amazon Bedrock platform entries', async () => {
     s.mount();
     const option = await screen.findByRole('option', { name: 'Platform model — default' });
     const select = screen.getByLabelText('Provider') as HTMLSelectElement;
@@ -108,38 +104,26 @@ describe.each(SURFACES)('$name: the single "Platform model" option', (s) => {
     expect(select.options[0]).toBe(option);
     const providerOptions = within(select);
     expect(providerOptions.queryByRole('option', { name: /^Ask agent/ })).not.toBeInTheDocument();
-    expect(providerOptions.queryByRole('option', { name: /OpenAI-compatible/ })).not.toBeInTheDocument();
     expect(providerOptions.getAllByRole('option', { name: /^Platform model/ })).toHaveLength(1);
     // The model list is the Platform model's, without a redundant provider suffix.
-    expect(screen.getByRole('option', { name: 'Qwen 2.5 7B Instruct' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Claude Haiku 5.5' })).toBeInTheDocument();
   });
 
-  it('routes through the Ask agent when it answers', async () => {
-    apiFn('getAskAvailability').mockResolvedValue({ success: true, data: { available: true } });
-    s.mount();
-    await screen.findByRole('option', { name: 'Platform model — default' });
-    expect(screen.getByText(/Runs on this platform's own model \(self-hosted · Qwen 2\.5 7B Instruct\)/)).toBeInTheDocument();
-    await s.generate();
-    await waitFor(() => expect(apiFn('askAgentStream')).toHaveBeenCalledTimes(1));
-    expect(at(apiFn('askAgentStream').mock.calls, 0)[1]).toMatchObject({ provider: 'openai-compatible', model: 'qwen' });
-    expect(apiFn(s.directStream)).not.toHaveBeenCalled();
-  });
-
-  it('goes straight to the service\'s Platform model, with no warning, when the agent is not answering', async () => {
-    apiFn('getAskAvailability').mockResolvedValue(NOT_ANSWERING);
+  it('drafts straight on the service\'s Platform model, even when the Ask agent lists the same Platform model', async () => {
     s.mount();
     const option = await screen.findByRole('option', { name: 'Platform model — default' });
     await waitFor(() => expect(screen.getByLabelText('Provider')).toHaveValue((option as HTMLOptionElement).value));
-    expect(screen.queryByText(/not responding/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Provider')).toHaveValue('platform-bedrock');
+    expect(screen.getByText(/Runs on this platform's own model \(Amazon Bedrock · Claude Haiku 5\.5\) — no key needed\.$/)).toBeInTheDocument();
     await s.generate();
     await waitFor(() => expect(apiFn(s.directStream)).toHaveBeenCalledTimes(1));
-    expect(at(apiFn(s.directStream).mock.calls, 0).slice(0, 3)).toEqual(s.directArgs('openai-compatible', 'qwen'));
+    expect(at(apiFn(s.directStream).mock.calls, 0).slice(0, 3)).toEqual(s.directArgs('platform-bedrock', MODEL));
     expect(apiFn('askAgentStream')).not.toHaveBeenCalled();
+    expect(apiFn('getAskProviders')).not.toHaveBeenCalled();
   });
 
   it('outside its window: listed but disabled with the window\'s message, and nothing preselected', async () => {
-    apiFn(s.serverProviders).mockResolvedValue(platformScheduledOff('self-hosted'));
-    apiFn('getAskAvailability').mockResolvedValue(NOT_ANSWERING);
+    apiFn(s.serverProviders).mockResolvedValue(platformScheduledOff());
     s.mount();
     const option = await screen.findByRole('option', { name: 'Platform model — unavailable' });
     expect(option).toBeDisabled();

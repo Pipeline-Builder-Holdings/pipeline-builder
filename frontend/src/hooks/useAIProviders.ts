@@ -9,14 +9,11 @@ import {
   type AIProviderInfo,
   type AIProvidersResponseData,
   type PlatformDefault,
-  type PlatformModelBackend,
   type PlatformModelWindow,
-  ASK_AGENT_PROVIDER_ID,
   PLATFORM_MODEL_NAME,
   ORG_PROVIDER_MODELS,
   AI_PROVIDER_NAMES,
   acceptsApiKey,
-  askAgentModelId,
   isBedrockByok,
 } from '@/lib/ai-constants';
 import api from '@/lib/api';
@@ -86,54 +83,25 @@ export interface UseAIProvidersResult {
   aiDisabled: boolean;
 }
 
-/** Options for {@link useAIProviders}. */
-export interface UseAIProvidersOptions {
-  /**
-   * Route the Platform model through the Ask agent when it can (the create
-   * dialogs): when the ask-agent service serves the same Platform model and its
-   * availability check passes (`GET /ask-agent/availability?probe=true`), the
-   * entry drafts through the agent (`streamAgentDraft`, doc-grounded); otherwise
-   * straight to this service's Platform model.
-   */
-  askAgent?: boolean;
-}
-
 type ProvidersResponse = { data?: Partial<AIProvidersResponseData> | null };
-
-/** What {@link mergeAIProviders} needs to route the Platform model via the Ask agent. */
-export interface PlatformAgentRoute {
-  /** The ask-agent service's providers, or null when not offered / unreachable. */
-  agent: ProvidersResponse | null;
-  /** Whether the Ask agent passed its availability check for its Platform model. */
-  agentAnswering: boolean;
-}
 
 /** The Platform model a providers response lists (only the chosen backend is registered), if any. */
 function platformProviderOf(res: ProvidersResponse | null): AIProvidersResponseData['providers'][number] | undefined {
   return (res?.data?.providers ?? []).find((p) => isPlatformProviderId(p.id));
 }
 
-function backendOf(providerId: string): PlatformModelBackend {
-  return providerId === 'platform-bedrock' ? 'bedrock' : 'self-hosted';
-}
-
 /**
  * The single "Platform model" entry, or null when this service lists none or the
  * Platform model is disabled. Outside its window it is listed but unavailable,
- * with the window's message. Routed via the Ask agent (composite `provider|model`
- * ids) when the agent serves the same Platform model and is answering.
+ * with the window's message.
  */
-function platformEntry(server: ProvidersResponse | null, route: PlatformAgentRoute | undefined): AIProviderInfo | null {
+function platformEntry(server: ProvidersResponse | null): AIProviderInfo | null {
   const window = server?.data?.window;
   const listed = platformProviderOf(server);
   if (!listed || window?.state === 'disabled') return null;
-  const base = { name: PLATFORM_MODEL_NAME, source: 'platform' as const, backend: backendOf(listed.id) };
+  const base = { name: PLATFORM_MODEL_NAME, source: 'platform' as const };
   if (window?.state === 'closed') {
     return { ...base, id: listed.id, models: listed.models, unavailable: window.message || 'The platform model is off right now.' };
-  }
-  const viaAgent = route?.agentAnswering ? platformProviderOf(route.agent) : undefined;
-  if (viaAgent && viaAgent.id === listed.id && viaAgent.models.length > 0) {
-    return { ...base, id: ASK_AGENT_PROVIDER_ID, models: viaAgent.models.map((m) => ({ id: askAgentModelId(viaAgent.id, m.id), name: m.name })) };
   }
   return { ...base, id: listed.id, models: listed.models };
 }
@@ -146,14 +114,13 @@ type OrgAIConfigResponse = Awaited<ReturnType<typeof api.getOrgAIConfig>>;
  * organization saved a key for (`org`, with the saved Bedrock region), then the
  * other BYOK providers (`none`: the user's own key) — each group in CATALOG
  * order (Anthropic, OpenAI, Google, xAI, Amazon Bedrock). An unavailable
- * Platform model is listed after the org-key providers. Each source is `null` when it wasn't asked for or its
- * request failed. The Platform model and BYOK Amazon Bedrock are different
- * providers and are never merged.
+ * Platform model is listed after the org-key providers. Each source is `null`
+ * when its request failed. The Platform model and BYOK Amazon Bedrock are
+ * different providers and are never merged.
  */
 export function mergeAIProviders(
   server: ProvidersResponse | null,
   org: OrgAIConfigResponse | null,
-  route?: PlatformAgentRoute,
 ): AIProviderInfo[] {
   const statuses = org?.data?.providers ?? {};
   const byok: AIProviderInfo[] = Object.keys(AI_PROVIDER_CATALOG).map((id) => {
@@ -167,7 +134,7 @@ export function mergeAIProviders(
   // a key for; then the rest (an unavailable Platform model sits between them).
   const saved = byok.filter((p) => p.source === 'org');
   const rest = byok.filter((p) => p.source !== 'org');
-  const entry = platformEntry(server, route);
+  const entry = platformEntry(server);
   if (!entry) return [...saved, ...rest];
   return entry.unavailable ? [...saved, entry, ...rest] : [entry, ...saved, ...rest];
 }
@@ -187,13 +154,12 @@ export function pickDefaultProvider(merged: AIProviderInfo[], serverDefault: Pla
 
 /**
  * The model to select in `entry`: the Platform default's model when `entry` is the
- * Platform model (matching the Ask agent's composite `provider|model` ids too),
- * else the entry's first model.
+ * Platform model, else the entry's first model.
  */
 export function pickDefaultModel(entry: AIProviderInfo, serverDefault: PlatformDefault | null | undefined): string | undefined {
   const wanted = serverDefault?.model;
   if (wanted && entry.source === 'platform') {
-    const hit = entry.models.find((m) => m.id === wanted || m.id === askAgentModelId(serverDefault.provider, wanted));
+    const hit = entry.models.find((m) => m.id === wanted);
     if (hit) return hit.id;
   }
   return entry.models[0]?.id;
@@ -258,11 +224,9 @@ function missingOf(provider: AIProviderInfo | undefined, model: string, key: str
  *    re-read on window focus drive both.
  *
  * @param fetchServerProviders - The service's `GET …/providers` (pipeline, plugin or ask-agent)
- * @param options - See {@link UseAIProvidersOptions}
  */
 export function useAIProviders(
   fetchServerProviders: () => Promise<ProvidersResponse>,
-  options: UseAIProvidersOptions = {},
 ): UseAIProvidersResult {
   const [selectedProvider, setSelectedProviderState] = useState('');
   const [selectedModel, setSelectedModel] = useState('');
@@ -271,33 +235,20 @@ export function useAIProviders(
   const [providerRegion, setProviderRegion] = useState('');
   // The user picked a provider themselves: the window opening never overrides it.
   const touchedRef = useRef(false);
-  // The current selection is the Platform model (whatever its route id is).
+  // The current selection is the Platform model.
   const platformSelectedRef = useRef(false);
 
   // A failed source is NOT fatal: the catalog still lists every BYOK provider,
   // so a user with their own key can proceed — the error only stops an outage
   // from masquerading as "no providers configured".
   const { data, loading, error: loadError, refetch } = useFetch(async () => {
-    const askProviders = options.askAgent ? api.getAskProviders() : Promise.resolve(null);
-    // The availability check is of the agent's PLATFORM model — the only one the
-    // entry may route to — so it chains on the agent's provider list.
-    const askCheck = askProviders.then((res) => {
-      const agentPlatform = platformProviderOf(res as ProvidersResponse | null);
-      return agentPlatform ? api.getAskAvailability({ probe: true, provider: agentPlatform.id }) : null;
-    });
-    const [server, org, ask, check] = await Promise.allSettled([
+    const [server, org] = await Promise.allSettled([
       fetchServerProviders(),
       api.getOrgAIConfig(),
-      askProviders,
-      askCheck,
     ]);
     const value = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
     const serverRes = value(server);
-    // A check that could not complete counts as "not answering": the point is
-    // not to route through an agent that may only fail.
-    const providers = mergeAIProviders(serverRes, value(org), options.askAgent
-      ? { agent: value(ask) as ProvidersResponse | null, agentAnswering: value(check)?.data?.available === true }
-      : undefined);
+    const providers = mergeAIProviders(serverRes, value(org));
     const serverDefault = serverRes?.data?.default ?? null;
     const picked = pickDefaultProvider(providers, serverDefault);
     return {
@@ -306,7 +257,7 @@ export function useAIProviders(
       pickedModel: picked ? pickDefaultModel(picked, serverDefault) : undefined,
       window: serverRes?.data?.window,
       platformNotice: platformNoticeOf(picked ? serverDefault : null, serverRes?.data?.window),
-      degraded: [server, org, ask].some((r) => r.status === 'rejected'),
+      degraded: [server, org].some((r) => r.status === 'rejected'),
       // Explicitly `false` only: an unreadable org config must not lock the UI —
       // the server still refuses a disabled org, and says why.
       aiDisabled: value(org)?.data?.aiEnabled === false,
@@ -314,8 +265,8 @@ export function useAIProviders(
   }, [], {
     onSuccess: ({ picked, pickedModel }) => {
       if (picked) {
-        // Opening (or first load): fill an untouched picker; a Platform selection
-        // follows the entry when its route changed. A user's own pick stays.
+        // Opening (or first load): fill an untouched picker, or re-read a Platform
+        // selection's default. A user's own pick stays.
         if (!touchedRef.current || platformSelectedRef.current) {
           setSelectedProviderState(picked.id);
           setSelectedModel(pickedModel ?? '');

@@ -288,7 +288,6 @@ x-ai-env: &ai-env
   AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-}
   AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-}
   AI_MODEL_WEIGHTS: ${AI_MODEL_WEIGHTS:-}
-  PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS: ${PIPELINE_GENERATE_ANSWER_RESERVE_TOKENS:-}
   AI_MAX_RETRIES: ${AI_MAX_RETRIES:-}
   ORG_AI_ACCESS_TTL_MS: ${ORG_AI_ACCESS_TTL_MS:-}
   ORG_AI_KEY_TTL_MS: ${ORG_AI_KEY_TTL_MS:-}
@@ -297,18 +296,12 @@ x-ai-env: &ai-env
 # pipeline (Generate), plugin (AI plugin drafts), ask-agent (Ask) and message
 # (offers sentiment, internal platform usage) ONLY — reporting never offers it.
 # setup.sh resolves .env through pb_platform_model_env and EXPORTS the result
-# before `compose up`, so these carry the resolved values (the self-hosted
-# defaults, Bedrock's default profiles from AWS_REGION), not just what .env
-# spells out.
+# before `compose up`, so these carry the resolved values (Bedrock's default
+# profiles from AWS_REGION, the schedule's defaults), not just what .env spells
+# out.
 x-platform-model-env: &platform-model-env
   PLATFORM_MODEL_ENABLED: ${PLATFORM_MODEL_ENABLED:-false}
-  PLATFORM_MODEL_BACKEND: ${PLATFORM_MODEL_BACKEND:-}
   AI_BEDROCK_PROFILES: ${AI_BEDROCK_PROFILES:-}
-  OPENAI_COMPATIBLE_BASE_URL: ${OPENAI_COMPATIBLE_BASE_URL:-}
-  OPENAI_COMPATIBLE_MODELS: ${OPENAI_COMPATIBLE_MODELS:-}
-  OPENAI_COMPATIBLE_NAME: ${OPENAI_COMPATIBLE_NAME:-}
-  OPENAI_COMPATIBLE_API_KEY: ${OPENAI_COMPATIBLE_API_KEY:-}
-  OPENAI_COMPATIBLE_CONTEXT_TOKENS: ${OPENAI_COMPATIBLE_CONTEXT_TOKENS:-}
   PLATFORM_MODEL_SCHEDULE_ENABLED: ${PLATFORM_MODEL_SCHEDULE_ENABLED:-false}
   PLATFORM_MODEL_SCHEDULE_TIMEZONE: ${PLATFORM_MODEL_SCHEDULE_TIMEZONE:-}
   PLATFORM_MODEL_SCHEDULE_UP: ${PLATFORM_MODEL_SCHEDULE_UP:-}
@@ -317,7 +310,7 @@ x-platform-model-env: &platform-model-env
 # -- Bedrock signing for the Platform model --
 # pipeline, plugin and ask-agent sign Bedrock calls themselves with
 # AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (x-tunables-env) plus the session
-# token and region here; setup.sh refuses backend=bedrock without both keys.
+# token and region here; setup.sh refuses the Platform model without both keys.
 # message is NOT given these: it holds no AWS credentials and reaches Bedrock
 # through ask-agent's proxy (PLATFORM_MODEL_BEDROCK_PROXY_URL).
 x-bedrock-credentials-env: &bedrock-credentials-env
@@ -438,98 +431,6 @@ services:
         reservations:
           cpus: '0.10'
           memory: 160M
-
-  # The self-hosted Platform model (Ollama, OpenAI-compatible), for
-  # PLATFORM_MODEL_ENABLED=true + PLATFORM_MODEL_BACKEND=self-hosted. setup.sh
-  # starts it (--profile platform-model) exactly then, and points pipeline,
-  # plugin and ask-agent at http://platform-model:11434/v1. Same model and
-  # window as the minikube and ec2 copies: the 1.5B Instruct model (~1GB
-  # download, ~1.5-2GiB resident with its 16k window), which runs on any
-  # machine that runs this stack. A larger model: set OLLAMA_MODEL (e.g.
-  # qwen2.5:7b-instruct, ~6-8Gi RAM) and OPENAI_COMPATIBLE_MODELS to
-  # `<OLLAMA_MODEL>-ctx16k`, and raise the memory limit below to fit it.
-  platform-model:
-    image: 'ollama/ollama@sha256:265409e1d931028a8f7d5a32bcbafddd7bffbc6cc629d77efe9560adf692a5e7'  # ollama/ollama:0.40.6
-    labels:
-      version: "0.40.6"
-      track: stable
-    container_name: platform-model
-    profiles: [platform-model]
-    restart: always
-    environment:
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}
-      OLLAMA_HOST: 0.0.0.0:11434
-      # Keep the model resident and serve one request at a time — as the k8s
-      # copies do (see deploy/aws/eks/k8s/platform-model.yaml for why).
-      OLLAMA_KEEP_ALIVE: 24h
-      OLLAMA_NUM_PARALLEL: "1"
-      # THE CONTEXT WINDOW, and the name ask-agent calls. ollama's default window
-      # is smaller than the Ask agent's ~3.4k-token prompt, and on overflow it
-      # keeps the prompt's TAIL, silently dropping the system prompt and tool
-      # definitions; the OpenAI-compatible endpoint takes no per-request
-      # num_ctx, so the window is baked into a derived model named
-      # `<OLLAMA_MODEL>-ctx16k` (`ollama create` reuses the pulled blobs).
-      # OPENAI_COMPATIBLE_MODELS must name THAT. 16k is cheap at 1.5B: 28 layers
-      # x 2 KV heads x 128 dim x (K+V) x 2B = 28KiB/token, ~448MiB fp16 at 16k.
-      OLLAMA_NUM_CTX: "16384"
-      OLLAMA_SERVED_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b-instruct}-ctx16k
-      # Flash attention + an 8-bit KV cache (supported by this 0.40.6 image;
-      # the KV quantisation requires flash attention). Halves the cache.
-      OLLAMA_FLASH_ATTENTION: "1"
-      OLLAMA_KV_CACHE_TYPE: q8_0
-    entrypoint: ["/bin/sh", "-c"]
-    # Retry the pull rather than `|| true`-ing it once. Nothing re-runs it:
-    # `restart: always` reacts to the container EXITING, not to an unhealthy
-    # healthcheck, so a single transient registry blip would otherwise leave a
-    # permanently model-less container serving an empty catalogue.
-    command:
-      - |
-        ollama serve &
-        sleep 4
-        for i in 1 2 3 4 5; do
-          ollama pull "$$OLLAMA_MODEL" && break
-          echo "ollama pull failed (attempt $$i); retrying in 30s" >&2
-          sleep 30
-        done
-        printf 'FROM %s\nPARAMETER num_ctx %s\n' "$$OLLAMA_MODEL" "$$OLLAMA_NUM_CTX" > /tmp/Modelfile
-        ollama create "$$OLLAMA_SERVED_MODEL" -f /tmp/Modelfile
-        # LOAD it, don't just fetch it — `ollama pull` only puts the weights on
-        # disk, so the first question of a container's life paid the cold load
-        # before a single token (35.9s of a 48.1s reply, measured on EKS).
-        # `--keepalive` matches OLLAMA_KEEP_ALIVE so only startup pays it. Warm
-        # the SERVED model: a different num_ctx is a separate load.
-        ollama run "$$OLLAMA_SERVED_MODEL" ok --keepalive 24h >/dev/null 2>&1 \
-          || echo "warm-up failed; first request will pay the model load" >&2
-        wait
-    volumes:
-      - platform-model-models:/root/.ollama
-    networks:
-      - backend-network
-    # GATE HEALTH ON THE MODEL, NOT THE SERVER. A probe that only reaches the
-    # HTTP server passes the moment it binds — while the pull above is still
-    # downloading — so the container reports healthy with an EMPTY catalogue,
-    # `ask-agent` sends a completion for a model that does not exist and ollama closes
-    # the connection ("AI_APICallError: Cannot connect to API: other side
-    # closed"). Grep for the SERVED model instead — it exists only once the pull
-    # AND the create are done. Mirrors the startupProbe on all three k8s targets.
-    healthcheck:
-      test: ["CMD", "sh", "-c", "ollama list | grep -qF \"$$OLLAMA_SERVED_MODEL\""]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      # The first pull is ~1GB for the 1.5B. Failures during start_period do not
-      # count toward `retries`, so this is the first-pull budget — matching the
-      # k8s startupProbe's ~20 minutes. Too short a value marks the container
-      # unhealthy while a perfectly normal download is still in flight.
-      start_period: 1200s
-    deploy:
-      resources:
-        limits:
-          # Mirrors the minikube copy (limits: cpu 4 / memory 3Gi): the 1.5B
-          # model plus its 16k KV cache sits around 1.5-2GiB. Raise it with
-          # OLLAMA_MODEL — a 7B needs ~10G.
-          cpus: '4.0'
-          memory: 3G
 
   nginx:
     # Unprivileged (UID 101) nginx, matching the k8s gateways. The njs module is
@@ -1669,13 +1570,13 @@ services:
       # internal platform usage: *ai-env is the per-call policy, and
       # *platform-model-env the model. No *bedrock-credentials-env: message
       # holds no AWS credentials (the two keys x-tunables-env carries are
-      # blanked below); for backend=bedrock it calls ask-agent's proxy.
+      # blanked below): it calls Bedrock through ask-agent's proxy.
       <<: [*common-env, *postgres-env, *server-env, *redis-env, *quota-client-env, *ai-env, *platform-model-env, *tunables-env]
       SERVICE_NAME: message
       AWS_ACCESS_KEY_ID: ''
       AWS_SECRET_ACCESS_KEY: ''
-      # Resolved by setup.sh (pb_platform_model_env): set exactly when the
-      # backend is bedrock, to http://ask-agent:3000/internal/bedrock.
+      # Resolved by setup.sh (pb_platform_model_env): set exactly while the
+      # Platform model is on, to http://ask-agent:3000/internal/bedrock.
       PLATFORM_MODEL_BEDROCK_PROXY_URL: ${PLATFORM_MODEL_BEDROCK_PROXY_URL:-}
       # Offers sentiment: on/off and the hourly cap on scored messages.
       OFFERS_SENTIMENT_ENABLED: ${OFFERS_SENTIMENT_ENABLED:-true}
@@ -3389,9 +3290,6 @@ networks:
 # The only named volumes in this compose — everything else is a bind mount under
 # ./data/ for one-command wipeability, so each of these needs its own reason.
 volumes:
-  # The pulled Ollama model (~1-5GB); re-downloading it on every recreate is the
-  # slowest thing in this stack.
-  platform-model-models:
   # The plugin service's grype vulnerability DB (see GRYPE_DB_CACHE_DIR on the
   # plugin service). A named volume rather than a ./data bind mount so it
   # inherits the image's node-owned /var/cache/grype.

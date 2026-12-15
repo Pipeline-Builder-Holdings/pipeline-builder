@@ -5,10 +5,9 @@
  * kube-state-metrics: the only thing that can see a CronJob's outcome.
  *
  * A CronJob's result lives in the API server, not in any pod's /metrics, so
- * without this exporter `db-backup` failing and `platform-model-up` never
- * provisioning a GPU node are both invisible — the second one especially,
- * because its image is distroless kubectl with no shell to curl Alertmanager
- * from. Everything below guards a way that coverage goes quietly missing:
+ * without this exporter a `db-backup` that is suspended, deleted or never
+ * scheduled is invisible: nothing is left running to report it. Everything
+ * below guards a way that coverage goes quietly missing:
  *
  *   - A TRIMMED `--resources` LIST. kube-state-metrics only exports families
  *     for resources it was told to watch. Drop `jobs` and CronJobRunFailed has
@@ -185,8 +184,8 @@ describe.each(TARGETS)('%s — kube-state-metrics', (target) => {
 
 describe('kube-state-metrics — the two standalone copies do not drift', () => {
   it('renders identical documents in eks and ec2', () => {
-    // Nothing about this exporter differs per target, so unlike the platform-model
-    // schedule the whole file is expected to match, prose included.
+    // Nothing about this exporter differs per target, so the whole file is
+    // expected to match, prose included.
     expect(read('deploy/aws/ec2/k8s/kube-state-metrics.yaml')).toBe(read('deploy/aws/eks/k8s/kube-state-metrics.yaml'));
   });
 });
@@ -222,9 +221,9 @@ describe('the CronJob alerts can actually fire', () => {
   });
 
   it('never pages for a deliberately suspended CronJob', () => {
-    // `PLATFORM_MODEL_SCHEDULE_ENABLED=false` applies both platform-model scalers suspended.
-    // A rule that fired on that would be paging for a supported configuration,
-    // which is how an alert gets permanently muted.
+    // `BACKUP_ENABLED=false` applies db-backup suspended. A rule that fired on
+    // that would be paging for a supported configuration, which is how an alert
+    // gets permanently muted.
     const block = rules.slice(rules.indexOf('- alert: CronJobNotScheduled'));
     expect(block.slice(0, block.indexOf('- alert: ', 10))).toContain('kube_cronjob_spec_suspend');
   });

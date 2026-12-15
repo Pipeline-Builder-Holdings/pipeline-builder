@@ -104,7 +104,7 @@ describe('GET /internal/ai/keys/:orgId/:provider', () => {
 
   it('refuses a Platform-model or unknown provider, and 404s (unaudited) when the org has no key', async () => {
     expect((await call(getOrgAIKey, { orgId: ORG, provider: 'platform-bedrock' })).res.statusCode).toBe(400);
-    expect((await call(getOrgAIKey, { orgId: ORG, provider: 'openai-compatible' })).res.statusCode).toBe(400);
+    expect((await call(getOrgAIKey, { orgId: ORG, provider: 'no-such-provider' })).res.statusCode).toBe(400);
     mockKey.mockResolvedValue(null);
     expect((await call(getOrgAIKey, { orgId: ORG, provider: 'openai' })).res.statusCode).toBe(404);
     expect(mockAudit).not.toHaveBeenCalled();

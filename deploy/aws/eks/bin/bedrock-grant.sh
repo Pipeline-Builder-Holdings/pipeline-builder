@@ -8,15 +8,15 @@
 #
 # The services that use the Platform model (pipeline: Generate; plugin: AI
 # plugin drafts; ask-agent: Ask) reach Bedrock on their OWN role, never an API
-# key. The grant exists exactly while PLATFORM_MODEL_ENABLED=true and
-# PLATFORM_MODEL_BACKEND=bedrock; otherwise an earlier grant is detached and
-# deleted. The profiles are AI_BEDROCK_PROFILES, or (empty) Haiku 5.5 and
+# key. The grant exists exactly while PLATFORM_MODEL_ENABLED=true; otherwise
+# an earlier grant is detached and deleted. The profiles are AI_BEDROCK_PROFILES, or (empty) Haiku 5.5 and
 # Sonnet 5.5 in AWS_REGION's geography, resolved by pb_platform_model_env
 # (deploy/bin/platform-model.sh), the same resolver that builds the services'
 # platform-model-env ConfigMap in phase 4, so the grant and the services'
 # model list cannot disagree. Change them with phases 4-5 together
 # (--from-phase 4 --to-phase 5), then restart pipeline, plugin and ask-agent.
-# message and reporting get no role and no platform settings.
+# message gets no role (it calls Bedrock through ask-agent's proxy), and
+# reporting neither a role nor the platform settings.
 #
 # The policy is built from AWS's own description of each profile
 # (`get-inference-profile`), not from a hand-kept region list: a cross-region
@@ -131,10 +131,10 @@ pb_bedrock_grant() {
   done
 }
 
-# pb_bedrock_revoke — the Platform model is not Bedrock: detach and delete every
+# pb_bedrock_revoke — the Platform model is off: detach and delete every
 # Bedrock policy an earlier run created (`<cluster>-eks-bedrock-*`, a name only
 # this script uses). Harmless for routing to leave — the services only call
-# Bedrock for PLATFORM_MODEL_BACKEND=bedrock — but a permission nobody needs is
+# Bedrock while PLATFORM_MODEL_ENABLED=true — but a permission nobody needs is
 # removed, not reported. The attachments are LISTED, not assumed. Non-fatal: a failure is
 # reported with the command to finish by hand, and the deploy goes on.
 pb_bedrock_revoke() {
@@ -174,7 +174,7 @@ pb_bedrock_revoke() {
 
 # pb_platform_model_budget — the monthly AWS Budget on Bedrock spend. Created
 # or updated while PLATFORM_MODEL_MONTHLY_BUDGET_USD is set (pb_platform_model_env
-# accepts it only for backend=bedrock); removed otherwise. Anthropic models on
+# accepts it only while the Platform model is on); removed otherwise. Anthropic models on
 # Bedrock may bill under their own Marketplace service names as well as
 # "Amazon Bedrock" — extend PB_BEDROCK_BUDGET_SERVICES if your bill shows them.
 PB_BEDROCK_BUDGET_SERVICES='["Amazon Bedrock"]'
@@ -218,7 +218,7 @@ pb_platform_model_budget() {
 pb_bedrock_phase5() {
   local _region
   pb_platform_model_env "$ENV_FILE" eks >/dev/null || return 1
-  if [ "$PB_PLATFORM_MODEL_ENABLED" = true ] && [ "$PB_PLATFORM_MODEL_BACKEND" = bedrock ]; then
+  if [ "$PB_PLATFORM_MODEL_ENABLED" = true ]; then
     _region=$(_pb_pm_value "$ENV_FILE" AWS_REGION)
     [ -n "$_region" ] || _region=$(_pb_pm_value "$ENV_FILE" AWS_DEFAULT_REGION)
     pb_bedrock_grant "$PB_AI_BEDROCK_PROFILES" "$_region" || return 1

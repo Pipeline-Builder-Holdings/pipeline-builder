@@ -61,13 +61,14 @@ ALERT_EMAIL="${ALERT_EMAIL:-}"
 # Pass --no-auto-init (or AUTO_INIT=false) to skip it. Adds ~30-60 min to first boot;
 # progress in /var/log/user-data.log. See template AutoInit.
 AUTO_INIT="${AUTO_INIT:-true}"
-# The Platform model (template.yaml PlatformModelBackend / BedrockProfiles /
-# PlatformModelMonthlyBudgetUsd): bedrock (default) | self-hosted | disabled.
-# BEDROCK_PROFILES empty = Haiku 5.5 + Sonnet 5.5 in the region's geography,
+# The Platform model on Amazon Bedrock (template.yaml PlatformModelEnabled /
+# BedrockProfiles / PlatformModelMonthlyBudgetUsd): on by default,
+# --no-platform-model turns it off (every AI request then names a provider and
+# an organization's key). BEDROCK_PROFILES empty = Haiku 5.5 + Sonnet 5.5 in the region's geography,
 # derived HERE with the same resolver the instance uses
 # (pb_platform_model_default_profiles), because CloudFormation cannot. A budget
 # (USD/month) creates an AWS Budget on Bedrock spend, alerting --alert-email.
-PLATFORM_MODEL_BACKEND="${PLATFORM_MODEL_BACKEND:-bedrock}"
+PLATFORM_MODEL_ENABLED="${PLATFORM_MODEL_ENABLED:-true}"
 BEDROCK_PROFILES="${BEDROCK_PROFILES:-}"
 PLATFORM_MODEL_MONTHLY_BUDGET_USD="${PLATFORM_MODEL_MONTHLY_BUDGET_USD:-}"
 
@@ -91,7 +92,8 @@ while [[ $# -gt 0 ]]; do
     --auto-init) AUTO_INIT="true"; shift ;;
     --no-auto-init) AUTO_INIT="false"; shift ;;
     --lean) LEAN="true"; shift ;;
-    --platform-model-backend) PLATFORM_MODEL_BACKEND="$2"; shift 2 ;;
+    --platform-model) PLATFORM_MODEL_ENABLED="true"; shift ;;
+    --no-platform-model) PLATFORM_MODEL_ENABLED="false"; shift ;;
     --bedrock-profiles) BEDROCK_PROFILES="$2"; shift 2 ;;
     --platform-model-budget) PLATFORM_MODEL_MONTHLY_BUDGET_USD="$2"; shift 2 ;;
     *) echo "Unknown option: $1"; exit 1 ;;
@@ -126,11 +128,11 @@ if [ -z "$DOMAIN" ] || [ -z "$HOSTED_ZONE_ID" ]; then
   echo "       you control) — used for ACM DNS validation and the DNS alias to the ALB." >&2
   exit 1
 fi
-case "$PLATFORM_MODEL_BACKEND" in
-  bedrock|self-hosted|disabled) ;;
-  *) echo "ERROR: --platform-model-backend must be bedrock, self-hosted or disabled (got '$PLATFORM_MODEL_BACKEND')." >&2; exit 1 ;;
+case "$PLATFORM_MODEL_ENABLED" in
+  true|false) ;;
+  *) echo "ERROR: PLATFORM_MODEL_ENABLED must be true or false (got '$PLATFORM_MODEL_ENABLED')." >&2; exit 1 ;;
 esac
-if [ "$PLATFORM_MODEL_BACKEND" = bedrock ] && [ -z "$BEDROCK_PROFILES" ]; then
+if [ "$PLATFORM_MODEL_ENABLED" = true ] && [ -z "$BEDROCK_PROFILES" ]; then
   # shellcheck source=../../../bin/platform-model.sh
   . "$SCRIPT_DIR/../../../bin/platform-model.sh"
   if ! BEDROCK_PROFILES=$(pb_platform_model_default_profiles "$REGION"); then
@@ -138,11 +140,7 @@ if [ "$PLATFORM_MODEL_BACKEND" = bedrock ] && [ -z "$BEDROCK_PROFILES" ]; then
     exit 1
   fi
 fi
-if [ "$PLATFORM_MODEL_BACKEND" != bedrock ]; then BEDROCK_PROFILES=""; PLATFORM_MODEL_MONTHLY_BUDGET_USD=""; fi
-if [ "$PLATFORM_MODEL_BACKEND" = self-hosted ] && [ "$LEAN" = true ]; then
-  echo "ERROR: --lean with --platform-model-backend self-hosted — LEAN is sized without the self-hosted model." >&2
-  exit 1
-fi
+if [ "$PLATFORM_MODEL_ENABLED" != true ]; then BEDROCK_PROFILES=""; PLATFORM_MODEL_MONTHLY_BUDGET_USD=""; fi
 if [ -z "$GHCR_TOKEN" ]; then
   echo "WARNING: No --ghcr-token provided. Anonymous ghcr.io pulls are rate-limited (60/hr)."
   echo ""
@@ -163,7 +161,11 @@ echo "  Region:      $REGION"
 echo "  Stack:       $STACK_NAME"
 echo "  Deploy mode: $DEPLOY_MODE"
 echo "  Domain:      ${DOMAIN}"
-echo "  Platform model: ${PLATFORM_MODEL_BACKEND}${BEDROCK_PROFILES:+ (${BEDROCK_PROFILES})}"
+if [ "$PLATFORM_MODEL_ENABLED" = true ]; then
+echo "  Platform model: Amazon Bedrock (${BEDROCK_PROFILES})"
+else
+echo "  Platform model: disabled (--no-platform-model)"
+fi
 if [ "$EMAIL_ENABLED" = "true" ]; then
 echo "  Email (SES): enabled (from: $EMAIL_FROM, create-identity: $CREATE_SES_IDENTITY)"
 else
@@ -198,7 +200,7 @@ BASE_PARAMS=(
   "AlertEmail=${ALERT_EMAIL}"
   "AutoInit=${AUTO_INIT}"
   "Lean=${LEAN}"
-  "PlatformModelBackend=${PLATFORM_MODEL_BACKEND}"
+  "PlatformModelEnabled=${PLATFORM_MODEL_ENABLED}"
   "BedrockProfiles=${BEDROCK_PROFILES}"
   "PlatformModelMonthlyBudgetUsd=${PLATFORM_MODEL_MONTHLY_BUDGET_USD}"
   # Either secret-encryption KMS mode makes the stack attach kms:Decrypt to the

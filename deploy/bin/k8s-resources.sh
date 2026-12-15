@@ -119,8 +119,8 @@ pb_configmap() { local _n="$1"; shift; pb_kube_apply_ss create configmap "$_n" "
 # Every workload that reads app-env via envFrom ALSO lists app-secrets (except frontend,
 # which reads no secret), so the split changes where values live, not what apps see.
 #
-# PLATFORM-MODEL keys (PLATFORM_MODEL_*, AI_BEDROCK_PROFILES, OPENAI_COMPATIBLE_*,
-# OFFERS_SENTIMENT_*) are dropped from both too: pb_platform_model_resources builds
+# PLATFORM-MODEL keys (PLATFORM_MODEL_*, AI_BEDROCK_PROFILES, OFFERS_SENTIMENT_*)
+# are dropped from both too: pb_platform_model_resources builds
 # them into the platform-model-env ConfigMap that only pipeline, plugin, ask-agent
 # and message read, and the offers settings into message's own ConfigMap.
 #
@@ -185,8 +185,8 @@ pb_split_app_env() {
           || key ~ /^(ME_CONFIG_|PGADMIN_|LOKI_S3_|THANOS_S3_|REGISTRY_S3_|REGISTRY_HTTP_|PLUGIN_S3_|RUSTFS_SSE_)/) next
       # The Platform model settings reach ONLY pipeline, plugin and ask-agent,
       # through the platform-model-env ConfigMap (pb_platform_model_resources):
-      # message and reporting have no Bedrock role and no self-hosted model.
-      if (key ~ /^(PLATFORM_MODEL_|OPENAI_COMPATIBLE_|OFFERS_SENTIMENT_)/ || key == "AI_BEDROCK_PROFILES") next
+      # reporting has no Bedrock role, and message has its own ConfigMap.
+      if (key ~ /^(PLATFORM_MODEL_|OFFERS_SENTIMENT_)/ || key == "AI_BEDROCK_PROFILES") next
       # PASSWORD_BREACH_CHECK* are knobs, not credentials — a mode, a public
       # k-anonymity endpoint and a timeout. They only CONTAIN "PASSWORD", so the
       # by-name rule below would otherwise bury them in the Secret, where an
@@ -603,10 +603,6 @@ pb_install_istio_ambient() {
 # the ScaledObject `fallback` replicas is deeper and intentionally left alone.
 # The name pattern is `^(names)(-.*)?$` — a SUFFIX match.
 #
-# The self-hosted Platform model is NOT a LEAN concern: pb_platform_model_filter
-# keeps it exactly for PLATFORM_MODEL_BACKEND=self-hosted, and ec2 refuses LEAN
-# together with that backend (pb_platform_model_lean_check).
-#
 # The filter shapes the APPLY, which does not prune: flipping a provisioned
 # cluster from LEAN=0 to LEAN=1 leaves the dropped workloads running — delete
 # them by hand when downsizing in place.
@@ -626,40 +622,15 @@ pb_lean_filter() {
   ' | sed -E 's/^(  replicas:) [0-9]+/\1 1/; s/^(  (min|max)Replicas:) [0-9]+/\1 1/; s/^(  (min|max)ReplicaCount:) [0-9]+/\1 1/'
 }
 
-# pb_platform_model_filter <keep> — with <keep>=true pass the stream through;
-# otherwise drop every document labelled
-# `app.kubernetes.io/component: platform-model` (the self-hosted model, its
-# schedule, RBAC, volume and network policies). <keep> is
-# PB_PLATFORM_MODEL_SELF_HOSTED from pb_platform_model_env: the documents exist
-# exactly for PLATFORM_MODEL_BACKEND=self-hosted, independent of LEAN.
-pb_platform_model_filter() {
-  if [ "${1:-false}" = true ]; then cat; return; fi
-  awk '
-    function emit() { if (buf != "" && !pm) printf "---\n%s", buf; buf=""; pm=0 }
-    /^---$/ { emit(); next }
-    { buf = buf $0 "\n"
-      if ($0 ~ /(^|[{ ,])app\.kubernetes\.io\/component: *"?platform-model"?([ ,}]|$)/) pm=1 }
-    END { emit() }
-  '
-}
-
-# pb_platform_model_prune — after a switch AWAY from the self-hosted model:
-# delete what an earlier apply left (`kubectl apply` never prunes). Every
-# platform-model document carries the label; the model's volume goes too (its
-# weights can be pulled again), and on ec2 its hostPath PersistentVolume.
-pb_platform_model_prune() {
-  $PB_KUBECTL delete deploy,svc,sa,cronjob,role,rolebinding,pvc,networkpolicy,authorizationpolicy -n "$PB_NAMESPACE" -l app.kubernetes.io/component=platform-model --ignore-not-found || return 1
-  $PB_KUBECTL delete pv -l app.kubernetes.io/component=platform-model --ignore-not-found || return 1
-}
-
 # pb_platform_model_resources <env_file> <eks|ec2|minikube> — resolve the
 # Platform model (pb_platform_model_env, which also exports the PB_PLATFORM_MODEL_*
-# state the apply needs) and build the platform-model-env ConfigMap that ONLY
-# pipeline, plugin and ask-agent read (envFrom, last, so it wins over app-env).
-# Also platform-model-message-env, read by message alone (last): the offers
-# sentiment settings and, for backend=bedrock, ask-agent's Bedrock proxy URL
-# (message holds no AWS credentials); and on ec2 platform-model-plugin-env, read
-# by plugin alone (last): the proxy URL for backend=bedrock, empty otherwise.
+# state the deploy log and the eks grant read) and build the platform-model-env
+# ConfigMap that ONLY pipeline, plugin, ask-agent and message read (envFrom,
+# last, so it wins over app-env). Also platform-model-message-env, read by
+# message alone (last): the offers sentiment settings and, with the Platform
+# model on, ask-agent's Bedrock proxy URL (message holds no AWS credentials);
+# and on ec2 platform-model-plugin-env, read by plugin alone (last): the proxy
+# URL with the Platform model on, empty otherwise.
 pb_platform_model_resources() {
   local _tmp _plugin _message _rc=0
   _tmp=$(mktemp) || return 1
@@ -743,8 +714,7 @@ pb__enabled_to_suspend() {
 # never pulls, and CronJobNotScheduled ignores suspended jobs by design.
 pb_backup_schedule_env() {
   : "${BACKUP_ENABLED:=true}"
-  # 02:00 UTC daily. Early enough to be well clear of the platform-model
-  # schedule and of business hours in every timezone this runs in.
+  # 02:00 UTC daily: clear of business hours in every timezone this runs in.
   : "${BACKUP_SCHEDULE:=0 2 * * *}"
   : "${BACKUP_IMAGE:=REPLACE_ME/backup:1.0.0}"
   # Retention is by AGE, not by archive count: the job prunes objects older than
@@ -847,7 +817,7 @@ pb_backup_schedule_env() {
   fi
 }
 
-# pb_apply_manifests <k8s_dir> <sed-expr> <lean> <self-hosted> — the manifest
+# pb_apply_manifests <k8s_dir> <sed-expr> <lean> — the manifest
 # apply phase every k8s target shares:
 #
 #   1. HARD GATE on istiod. The stream carries AuthorizationPolicy docs, and
@@ -856,9 +826,7 @@ pb_backup_schedule_env() {
 #      after applying an arbitrary PREFIX of the manifests. The install-time
 #      waits are advisory, so this is the second, longer chance: a slow-but-
 #      healthy istiod still succeeds, a broken mesh fails HERE naming the cause.
-#   2. kustomize | sed <sed-expr> | pb_platform_model_filter <self-hosted> |
-#      pb_lean_filter | apply, then (off self-hosted) pb_platform_model_prune
-#      deletes what an earlier self-hosted apply left. <sed-expr> expands
+#   2. kustomize | sed <sed-expr> | pb_lean_filter | apply. <sed-expr> expands
 #      ONLY the deploy tokens (${BUILDKIT_MEMORY_LIMIT}, …) — sed, not envsubst,
 #      so runtime `$` tokens in inline configs (nginx ${NS}/$s, the rustfs-init
 #      `$b` loop) survive.
@@ -958,7 +926,7 @@ pb_read_replica_env() {
 }
 
 pb_apply_manifests() {
-  local _dir="$1" _sed="$2" _lean="${3:-0}" _pm="${4:-false}" _wl _wls _failed=""
+  local _dir="$1" _sed="$2" _lean="${3:-0}" _wl _wls _failed=""
   if ! $PB_KUBECTL wait --for=condition=Available deployment/istiod -n istio-system --timeout=300s >/dev/null 2>&1; then
     echo "ERROR: istiod is not Available — the manifests include Istio AuthorizationPolicy" >&2
     echo "       resources whose admission webhook it serves, so this apply cannot succeed." >&2
@@ -966,11 +934,7 @@ pb_apply_manifests() {
     return 1
   fi
   [ "$_lean" = "1" ] && echo "  LEAN=1 — omitting optional observability + admin services (prometheus/thanos/loki/alloy/jaeger/alertmanager/mongo-express/pgadmin/grafana/kiali)"
-  $PB_KUBECTL kustomize "$_dir" | sed "$_sed" | pb_platform_model_filter "$_pm" | pb_lean_filter "$_lean" | $PB_KUBECTL apply -f - || return 1
-  # Off self-hosted, delete what an earlier apply left: a GPU node, a model volume.
-  if [ "$_pm" != true ]; then
-    pb_platform_model_prune || return 1
-  fi
+  $PB_KUBECTL kustomize "$_dir" | sed "$_sed" | pb_lean_filter "$_lean" | $PB_KUBECTL apply -f - || return 1
   echo ""; echo "=== Restarting workloads to (re)enroll in the ambient mesh ==="
   _wls=$($PB_KUBECTL get deploy,statefulset -n "$PB_NAMESPACE" -o name) || return 1
   while IFS= read -r _wl; do

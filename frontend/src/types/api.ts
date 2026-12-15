@@ -20,7 +20,7 @@
  *
  * Separate from the schedule fallback: with `ask-agent` configured the panel
  * still falls back to help topics when `GET /ask-agent/availability` reports the
- * self-hosted model scaled to zero, or no provider configured at all.
+ * Platform model outside its window, or no Platform model at all.
  */
 export type AskUiMode = 'ask-agent' | 'help-topics';
 

@@ -45,17 +45,15 @@ Parameters:
     Description: >
       EC2 instance type. m5.4xlarge (16 vCPU / 64 GiB) is the default: it is
       the smallest allowed instance on which the full stack (registry + 3
-      buildkitd tiers + image-registry HPA + plugin HPA + observability + the
-      self-hosted 1.5B Platform model, when PlatformModelBackend=self-hosted)
+      buildkitd tiers + image-registry HPA + plugin HPA + observability)
       can reach EVERY HPA maxReplicas at once —
-      ~36 cores / ~37Gi of declared limits, against the 45 / 52Gi quota in
+      ~36 cores / ~34Gi of declared limits, against the 45 / 52Gi quota in
       k8s/resource-limits.yaml. Steady state is far smaller (~4.7 cores /
-      ~9.4Gi of requests), so this is headroom, not baseline consumption.
+      ~7.9Gi of requests), so this is headroom, not baseline consumption.
       t3.2xlarge (8 vCPU / 32 GiB) still runs the stack at steady state and
       is the cheaper choice if you do not need full scale-out — lower the
       ResourceQuota to 7 / 22Gi / 24 / 28Gi if you select it. t3.xlarge
-      (4 vCPU / 16 GiB) requires Lean=true, which refuses the self-hosted
-      Platform model (choose PlatformModelBackend=bedrock or disabled).
+      (4 vCPU / 16 GiB) requires Lean=true.
       m5.2xlarge (8 vCPU / 32 GiB) is a non-burstable t3.2xlarge equivalent.
 
   # Billing provider. `aws-marketplace` makes the stack attach the Marketplace
@@ -99,22 +97,19 @@ Parameters:
       services (prometheus, thanos, loki, alloy, jaeger, alertmanager,
       mongo-express, pgadmin) and single-replicas every workload, so the core
       stack + Istio mesh fits a t3.xlarge (4 vCPU / 16 GiB) instead of requiring
-      t3.2xlarge. Pair with InstanceType=t3.xlarge. LEAN is sized without the
-      self-hosted Platform model: startup.sh refuses Lean=true together with
-      PlatformModelBackend=self-hosted. Default "false" = full stack.
+      t3.2xlarge. Pair with InstanceType=t3.xlarge. Default "false" = full stack.
 
-  # The Platform model: the deployment's ONE model. bedrock = Amazon Bedrock on
-  # the instance role (InstanceRoleBedrockPolicy below); self-hosted = Qwen 2.5
-  # 1.5B on the instance CPU (k8s/platform-model.yaml); disabled = every AI call
+  # The Platform model: the deployment's ONE model, Amazon Bedrock on the
+  # instance role (InstanceRoleBedrockPolicy below). "false" = every AI call
   # uses an organization's own key. bootstrap.sh persists the choice to .env.
-  PlatformModelBackend:
+  PlatformModelEnabled:
     Type: String
-    Default: bedrock
-    AllowedValues: [bedrock, self-hosted, disabled]
+    Default: "true"
+    AllowedValues: ["true", "false"]
     Description: >
-      The Platform model's backend. bedrock (default) grants the instance role
-      invoke on BedrockProfiles only; self-hosted runs the model on this
-      instance; disabled leaves AI to each organization's own key.
+      The Platform model on Amazon Bedrock. "true" (default) grants the instance
+      role invoke on BedrockProfiles only; "false" leaves AI to each
+      organization's own key.
 
   BedrockProfiles:
     Type: String
@@ -123,11 +118,11 @@ Parameters:
     # to any commercial region worldwide.
     AllowedPattern: "^$|^(us|us-gov|eu|apac)\\.[A-Za-z0-9.:-]+(,(us|us-gov|eu|apac)\\.[A-Za-z0-9.:-]+){0,3}$"
     Description: >
-      Comma-separated Bedrock inference profile ids for PlatformModelBackend=bedrock
+      Comma-separated Bedrock inference profile ids for the Platform model
       (up to four), e.g. us.anthropic.claude-haiku-5-5,us.anthropic.claude-sonnet-5-5.
       The first is the default model. bin/setup.sh fills in Haiku 5.5 + Sonnet 5.5
       for the region's geography when you give none; required when deploying the
-      template directly with backend=bedrock. Enable the models in the Bedrock
+      template directly with PlatformModelEnabled=true. Enable the models in the Bedrock
       console first.
 
   PlatformModelMonthlyBudgetUsd:
@@ -136,7 +131,7 @@ Parameters:
     AllowedPattern: "^$|^[0-9]+(\\.[0-9]{1,2})?$"
     Description: >
       Optional monthly AWS Budget (USD) on Bedrock spend, alerting AlertEmail at
-      80% actual and 100% forecast. Only with PlatformModelBackend=bedrock.
+      80% actual and 100% forecast. Only with PlatformModelEnabled=true.
 
   KeyPairName:
     Type: AWS::EC2::KeyPair::KeyName
@@ -190,18 +185,17 @@ Parameters:
       Dedicated data EBS volume size in GiB (gp3, encrypted). Holds EVERY
       service's storage, and is sized at a minimum of 2x what the stack
       commits to it:
-        - 180 GiB of declared PersistentVolume claims. The k8s manifests put
-          all nine hostPaths under /opt/pipeline/pipeline-data, which is this
+        - 160 GiB of declared PersistentVolume claims. The k8s manifests put
+          all eight hostPaths under /opt/pipeline/pipeline-data, which is this
           volume's mount, and each declares 20 GiB: postgres, mongodb,
-          prometheus, grafana, alertmanager, pgadmin, the self-hosted Platform
-          model's weights (backend=self-hosted only), and TWO for
+          prometheus, grafana, alertmanager, pgadmin, and TWO for
           the Postgres read replica — one per ordinal its autoscaler may reach.
         - 80 GiB for the minikube node's own disk (startup.sh DISK_SIZE).
           minikube runs with --driver=docker and bootstrap.sh points Docker's
           data-root at this volume, so the node's disk — and with it every
           emptyDir in the cluster, including the plugin build scratch capped at
           26 GiB — is a file HERE, not on the root volume.
-      That is 260 GiB committed, so MinValue is 520. The read replica accounts
+      That is 240 GiB committed, so MinValue (520) is above 2x. The read replica accounts
       for 40 of it: a standby holds a FULL copy of the database, not a subset,
       and two PVs are declared because a KEDA ScaledObject may take that
       StatefulSet to 2 — automation must not be able to scale into a Pending
@@ -324,11 +318,11 @@ Parameters:
 Rules:
   # CloudFormation cannot derive the profiles from the region; bin/setup.sh does.
   BedrockNeedsProfiles:
-    RuleCondition: !Equals [!Ref PlatformModelBackend, bedrock]
+    RuleCondition: !Equals [!Ref PlatformModelEnabled, "true"]
     Assertions:
       - Assert: !Not [!Equals [!Ref BedrockProfiles, ""]]
         AssertDescription: >
-          PlatformModelBackend=bedrock needs BedrockProfiles (bin/setup.sh derives
+          PlatformModelEnabled=true needs BedrockProfiles (bin/setup.sh derives
           Haiku 5.5 + Sonnet 5.5 for the region when you deploy through it).
 
 # =============================================================================
@@ -351,13 +345,13 @@ Conditions:
   SecretEncryptionKmsEnabled: !Or
     - !Not [!Equals [!Ref SecretEncryptionKmsKeyId, ""]]
     - !Equals [!Ref SecretEncryptionPerOrgKms, "true"]
-  PlatformModelIsBedrock: !Equals [!Ref PlatformModelBackend, bedrock]
+  PlatformModelOn: !Equals [!Ref PlatformModelEnabled, "true"]
   # BedrockProfiles padded with commas so !Select 1..3 always exists.
   HasBedrockProfile2: !Not [!Equals [!Select [1, !Split [",", !Sub "${BedrockProfiles},,,"]], ""]]
   HasBedrockProfile3: !Not [!Equals [!Select [2, !Split [",", !Sub "${BedrockProfiles},,,"]], ""]]
   HasBedrockProfile4: !Not [!Equals [!Select [3, !Split [",", !Sub "${BedrockProfiles},,,"]], ""]]
   HasPlatformModelBudget: !And
-    - !Condition PlatformModelIsBedrock
+    - !Condition PlatformModelOn
     - !Not [!Equals [!Ref PlatformModelMonthlyBudgetUsd, ""]]
   HasAlertEmailAddress: !Not [!Equals [!Ref AlertEmail, ""]]
   CreateSesIdentityCond: !And
@@ -1191,7 +1185,7 @@ Resources:
               - kms:GetPublicKey
             Resource: !GetAtt TokenSigningKey.Arn
 
-  # The Platform model on Amazon Bedrock (PlatformModelBackend=bedrock): invoke
+  # The Platform model on Amazon Bedrock (PlatformModelEnabled=true): invoke
   # on exactly the BedrockProfiles inference profiles, and the foundation
   # models behind them ONLY THROUGH those profiles (bedrock:InferenceProfileArn)
   # — in any region, because a geographic profile routes to the model in
@@ -1200,7 +1194,7 @@ Resources:
   # plugin never does (it shares a network namespace with tenant builds).
   InstanceRoleBedrockPolicy:
     Type: AWS::IAM::Policy
-    Condition: PlatformModelIsBedrock
+    Condition: PlatformModelOn
     Properties:
       PolicyName: pipeline-builder-bedrock
       Roles:
@@ -1435,7 +1429,7 @@ Resources:
             # LEAN mode passthrough — startup.sh reads $LEAN (accepts true/false).
             export LEAN="${Lean}"
             # The Platform model — bootstrap.sh persists both into .env.
-            export PLATFORM_MODEL_BACKEND="${PlatformModelBackend}"
+            export PLATFORM_MODEL_ENABLED="${PlatformModelEnabled}"
             export AI_BEDROCK_PROFILES="${BedrockProfiles}"
             # Boot secrets come from Secrets Manager (see GhcrTokenSecret) — never
             # interpolated here. An ABSENT secret (parameter left empty, so the

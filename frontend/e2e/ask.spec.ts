@@ -27,7 +27,7 @@ const ANSWER = [
   ] },
   { type: 'token', data: 'Open Settings, then ' },
   { type: 'token', data: 'Authentication, and add your identity provider.' },
-  { type: 'done', data: { servedBy: { provider: 'openai-compatible', model: 'qwen2.5:7b-instruct' }, slotsCharged: 1 } },
+  { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
 ];
 
 const OFF_MESSAGE = 'The platform model runs 07:45-17:00 EST, Monday to Friday and is switched off right now. It will be available again at 07:45 EST.';

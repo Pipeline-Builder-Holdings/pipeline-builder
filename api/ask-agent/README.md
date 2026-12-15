@@ -34,10 +34,8 @@ All `/ask-agent` routes require auth + org and any of `pipelines:read` / `plugin
 | `ASK_MAX_TURN_GENERATIONS` | Charged generations one agent turn may start | `2` |
 | `ASK_HTTP_TIMEOUT_MS` | Timeout for an agent tool's downstream call (delegated generations get the AI budget plus a margin) | `30000` |
 | `ASK_DOCS_DIR` | Grounding corpus location | `./docs` |
-| `PLATFORM_MODEL_PROBE_TIMEOUT_MS` | Timeout of the live check `?probe=true` makes against the self-hosted Platform model | `2500` |
-| `PLATFORM_MODEL_PROBE_CACHE_MS` | How long one live-check answer is reused | `15000` |
 
-The Platform model (`PLATFORM_MODEL_*`, `AI_BEDROCK_PROFILES`, `OPENAI_COMPATIBLE_*`), its schedule window and the AI request timeout come from `@pipeline-builder/ai-core`; service discovery, JWT and quota settings from the shared core packages.
+The Platform model (`PLATFORM_MODEL_*`, `AI_BEDROCK_PROFILES`), its schedule window and the AI request timeout come from `@pipeline-builder/ai-core`; service discovery, JWT and quota settings from the shared core packages.
 
 ## Development
 

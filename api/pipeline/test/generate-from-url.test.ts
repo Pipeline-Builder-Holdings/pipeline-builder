@@ -898,9 +898,9 @@ describe('POST /generate/from-url/stream', () => {
   it('logs an unusable answer\'s diagnostics with the request id — never the model\'s text', async () => {
     const { AIOutputInvalidError } = jest.requireActual('@pipeline-builder/api-core') as typeof import('@pipeline-builder/api-core');
     mockStreamPipelineConfig.mockImplementation(() => {
-      throw new AIOutputInvalidError('schema-mismatch', "The answer from the AI model (qwen) didn't match the pipeline format.", {
-        provider: 'openai-compatible',
-        model: 'qwen',
+      throw new AIOutputInvalidError('schema-mismatch', "The answer from the AI model (claude-haiku-5-5) didn't match the pipeline format.", {
+        provider: 'platform-bedrock',
+        model: 'us.anthropic.claude-haiku-5-5',
         finishReason: 'stop',
         outputLength: 812,
         issues: [{ path: 'synth.source', code: 'invalid_union' }],
@@ -912,8 +912,8 @@ describe('POST /generate/from-url/stream', () => {
     const call = mockRouteLogger.error.mock.calls.find((c) => c[0] === 'AI pipeline generation from URL failed');
     expect(call?.[1]).toEqual(expect.objectContaining({
       requestId: expect.anything(),
-      provider: 'openai-compatible',
-      model: 'qwen',
+      provider: 'platform-bedrock',
+      model: 'us.anthropic.claude-haiku-5-5',
       finishReason: 'stop',
       outputLength: 812,
       issues: [{ path: 'synth.source', code: 'invalid_union' }],
@@ -1576,12 +1576,12 @@ describe('Platform model selection on the generate routes', () => {
 
   it('GET /providers answers the providers, the Platform model default and its window', async () => {
     const window = { state: 'closed', message: 'The platform model runs 07:45-17:00 EST and is off right now; back at 07:45', resumesAt: '2026-12-15T12:45:00.000Z', closesAt: null };
-    mockGetAvailableProviders.mockReturnValueOnce([{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [] }]);
+    mockGetAvailableProviders.mockReturnValueOnce([{ id: 'platform-bedrock', name: 'Platform model', models: [] }]);
     mockPlatformModelWindow.mockReturnValueOnce(window);
     const res = mockSseRes();
     await getHandler('get', '/providers')(mockReq(), res);
     expect(mockSendSuccess).toHaveBeenCalledWith(res, 200, {
-      providers: [{ id: 'openai-compatible', name: 'Platform model (self-hosted)', models: [] }],
+      providers: [{ id: 'platform-bedrock', name: 'Platform model', models: [] }],
       default: null,
       window,
     });
@@ -1608,7 +1608,7 @@ describe('Platform model selection on the generate routes', () => {
 });
 
 // The JSON generate routes answer once the whole model call is done; the
-// server-wide 25s deadline answered 503 while a self-hosted model was still
+// server-wide 25s deadline answered 503 while a slower model was still
 // working (the generation then completed with nobody listening).
 describe('AI route deadline', () => {
   const layerFor = (path: string) => (router as any).stack.find((l: any) => l.route?.path === path && l.route?.methods.post);

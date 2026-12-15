@@ -155,13 +155,13 @@ test('axe: settings pipeline toolchain, older releases expanded', async ({ page 
 // on screen: the nav walk never opens it.
 test('axe: Ask drawer with an answer', async ({ page }) => {
   const api = await signedInPage(page, SYSADMIN);
-  api.on('GET /api/ask-agent/providers', ok(platformModelAvailable({ id: 'qwen', name: 'Qwen' })));
+  api.on('GET /api/ask-agent/providers', ok(platformModelAvailable()));
   api.on('GET /api/ask-agent/availability', ok({ available: true }));
   api.on('GET /api/organization/ai-config', ok({ aiEnabled: true, providers: {} }));
   const events = [
     { type: 'sources', data: [{ id: 'authentication.md#setting-up-sso', doc: 'authentication.md', title: 'Setting up SSO', url: 'docs/authentication#setting-up-sso' }] },
     { type: 'token', data: 'Open Settings, then Authentication.' },
-    { type: 'done', data: { servedBy: { provider: 'openai-compatible', model: 'qwen' }, slotsCharged: 1 } },
+    { type: 'done', data: { servedBy: { provider: 'platform-bedrock', model: 'us.anthropic.claude-haiku-5-5' }, slotsCharged: 1 } },
   ];
   await page.route('**/api/ask-agent/agent/stream', (route) => route.fulfill({
     status: 200,

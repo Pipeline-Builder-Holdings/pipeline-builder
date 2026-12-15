@@ -39,7 +39,7 @@ import { organizationService } from '../services/index.js';
  * org ids are ObjectIds plus the system org's well-known id, and a key read names
  * one of the catalog's BYOK providers — the same list the write side stores
  * (services/organization-ai-secrets.ts). The Platform model's providers
- * (`platform-bedrock`, `openai-compatible`) are not in it: they never take an org key.
+ * (`platform-bedrock`) is not in it: it never takes an org key.
  */
 const { orgAIAccess: ACCESS, orgAIKey: KEY } = PLATFORM_INTERNAL;
 
